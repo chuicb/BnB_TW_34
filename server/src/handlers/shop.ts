@@ -12,6 +12,7 @@
  *   S->C 203  (sub_595DA6): u8 status (2=ok + u32 itemUid + u32 itemId; 0=ErrorWhileDeletingItems; 1=SSN; 3=pass)
  *   S->C 204  (sub_4DB643 -> sub_619D29): u8 cnt, cnt * (u8 flag=1, u32 uid, u8 type=200, u32 itemId, u32 days, u8, u8, u16 qty, str sender, str msg)
  *   S->C 205  (sub_58A45C): u8 status (1=ok!), [1: u32 cnt, raw(8) nowOleDate, cnt*(u32 itemId, u32 qty, u32 days, u32 uid)]
+ *   S->C 206  (sub_50BED9 -> sub_50BBA1): dynamic map list SmartStream (fxdynmapinfo.ssd; re-sent on empty C->S 285)
  *   S->C 212  (sub_59967C): u8 status (0=ok: str nick, u32 uid, u32 itemId, u32 deltaPayout; 1=fail; 2=closed)
  *   S->C 213  (sub_4DE4F2): u8 ok (1=ok, 0=fail), u8 playerIdx, [if ok!=0: str newName] (C->S 287)
  *   S->C 214  (sub_58991E): u32 rewardKind (0=none, 1=item(3*u32), 2=lucci(u32 won, u32 0)) (C->S 288)
@@ -20,9 +21,10 @@
  *   S->C 238  (sub_58599C -> sub_612C03): str targetName, u32 itemId, raw(8) oleDate, BuyResult (u8 0 + raw(8) oleDate)
  *   S->C 240  (sub_4C5168): u8 cnt, cnt * UserSummary (C->S 314 friend/extra list)
  *   S->C 255  (sub_58739C): u8 ok (0=ErrorBuying; 1=ok: u32 ticketItemId, str msg, ShopItem SmartStream, 4*(u32 id, u32 qty))
- *   S->C 257  (sub_646DB8): empty (C->S 316 basket clear / refresh)
+ *   S->C 257  (loc_6469F7, undecompiled PE): u8 ok (0=ErrorBuying; 1=ok: u32 consumedItemId, str msg, ShopItem SmartStream,
+ *             u32 totalCnt, max(0, totalCnt-1)*(u32 itemId, u32 qty)) (C->S 315 CBasketDlg break egg)
  *   S->C 258  (sub_646C3A): u32 cnt, cnt * (u32 itemId, u32 a, u32 b, str label) (C->S 317/318 basket)
- *   S->C 259  (sub_64436D): u32 cnt, cnt * (u32 a, u32 b) (C->S 315 basket combo)
+ *   S->C 259  (sub_64436D): u32 cnt, cnt * (u32 itemId, u32 qty) (C->S 316 CBasketDlg egg pool query on open)
  *   S->C 267  (sub_4DBF1D -> sub_6062CD): u8 playerCnt, playerCnt * (u32 n, n * (u32, u32, u32)) (NOT emitted on C->S 275 ack)
  *   S->C 353  (sub_596A60): u8 err (0=ok: u32 itemUid, u8 playerIdx) (C->S 377 guild mark item)
  */
@@ -354,8 +356,20 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
   session.send(w);
 }
 
-/** C->S 285: Extend / renew item duration -> S->C 200 status=2 (sub_612C03: raw(8) expireTime64). */
+/**
+ * C->S 285:
+ *   - Real CA.exe (sub_50903B, called by sub_50BE81 / sub_50BBA1 / sub_4FF6D0 when fxdynmapinfo.ssd is
+ *     missing or corrupt): sends EMPTY payload (0 bytes) -> reply S->C 206 (mapListStream SmartStream)!
+ *     (Previously fell through to sendBuyFail(1), popping "購買商品時發生錯誤" on fresh channel entry!)
+ *   - With u32 itemUid (>=4 bytes): extend / renew item duration -> S->C 200 status=2 (sub_612C03: raw(8) oleDate).
+ */
 export function handleExtendItem(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining === 0) {
+    const p206 = PacketWriter.withOpcode(206, 3);
+    p206.smartStream(world.mapListStream.encoded);
+    session.send(p206);
+    return;
+  }
   const p = session.primary;
   if (!p) return;
   const itemUid = r.remaining >= 4 ? r.u32() : 0;
@@ -513,9 +527,17 @@ export function handleClaimGift(world: WorldState, session: ClientSession, r: Pa
 export function handleRejectGift(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
-  const targetId = r.remaining >= 4 ? r.u32() : 0;
-  if (r.remaining === 0 && targetId > 0) {
-    world.db.db.query("UPDATE gifts SET claimed = 1 WHERE id = ? AND receiver_id = ?").run(targetId, p.character.id);
+  const first = r.remaining >= 4 ? r.u32() : 0;
+  if (r.remaining === 0 && first > 0) {
+    world.db.db.query("UPDATE gifts SET claimed = 1 WHERE id = ? AND receiver_id = ?").run(first, p.character.id);
+  } else if (r.remaining >= 4) {
+    // CA.exe sub_585EFA (L352438): u32 playerIdx, u32 count, count * (u32 itemId, u32 f59, u32 f74)
+    const count = Math.min(r.u32(), Math.floor(r.remaining / 12));
+    for (let i = 0; i < count; i++) {
+      r.u32();
+      r.u32();
+      r.u32();
+    }
   }
   const w = PacketWriter.withOpcode(214, 3);
   w.u32(0); // rewardKind 0 = no-op ack
@@ -625,7 +647,7 @@ function sendBasketList(world: WorldState, session: ClientSession): void {
   session.send(w);
 }
 
-/** C->S 311, 313, 314, 315, 316, 317, 318, 320, 325: Extended shop/basket/event queries. */
+/** C->S 311, 313, 314, 315, 316, 317, 318, 320, 325: Extended shop / CBasketDlg (驚喜蛋) / GM queries. */
 export function handleShopExtQuery(
   world: WorldState,
   session: ClientSession,
@@ -638,23 +660,63 @@ export function handleShopExtQuery(
     w.u8(0);
     session.send(w);
   } else if (opcode === 315) {
-    // S->C 259 (sub_64436D): u32 cnt, cnt * (u32 a, u32 b)
+    // CBasketDlg::sub_646201 (L516785, "BasketDlgBreakingEgg"):
+    //   C->S 315: u8 playerIdx, u32 basketId, u32 hammerItemId, u32 groupId, u32 eggSlot (5 - remain)
+    //   S->C 257 (loc_6469F7 PE disasm): u8 status (0=ErrorBuying 1B; !=0: u32 consumedItemId,
+    //             str rewardMsg, SmartStream single ShopItem [sub_610661->60C3AB->60C05D],
+    //             u32 totalCnt, max(0, totalCnt-1)*(u32 otherItemId, u32 otherQty))
+    const p = session.primary;
+    const w = PacketWriter.withOpcode(257, 3);
+    if (!p || r.remaining < 17) {
+      w.u8(0); // ErrorBuying (1B exact — never sendEmpty(257) which underflows R_u8 at 0x646A0E!)
+      session.send(w);
+      return;
+    }
+    const playerIdx = r.u8();
+    r.u32(); // basketId (v14+8)
+    const hammerItemId = r.u32(); // hammerItemId (v15+4, checked via sub_6189CD)
+    r.u32(); // groupId (*v16)
+    r.u32(); // eggSlot (5 - v17)
+    const target = session.players[playerIdx] ?? p;
+    const hammerInv = world.db.getInventory(target.character.id).find((i) => i.item_id === hammerItemId);
+    if (!hammerInv) {
+      w.u8(0); // ErrorBuying (player does not hold required hammer item)
+      session.send(w);
+      return;
+    }
+    world.db.deleteInventoryItem(target.character.id, hammerInv.uid);
+    const pool = DEFAULT_SHOP_ITEMS.filter((it) => it.category <= 10);
+    const prize = pool[Math.floor(Math.random() * pool.length)] ?? DEFAULT_SHOP_ITEMS[0]!;
+    world.db.addInventoryItem(target.character.id, prize.itemId, prize.quantity);
+
+    w.u8(1); // status != 0 -> success branch at 0x646AE0
+    w.u32(hammerItemId); // 0x646AE2: consumedItemId (passed to sub_6189CD, null-safe at 0x646B9E)
+    w.str(prize.name); // 0x646AF0: rewardMsg (R_strNew)
+    w.smartStream(encodeSingleShopItemStream(prize).encoded); // 0x646B0D: 21-field ShopItem SmartStream
+    w.u32(1); // 0x646B24: totalCnt (dec eax at 0x646B29 -> 0 extra unpicked-egg pairs)
+    session.send(w);
+    sendFullInventory(world, session);
+  } else if (opcode === 316) {
+    // CBasketDlg::sub_6451E1 (L516127, empty request sent on dialog open right before C->S 317)
+    // -> S->C 259 (sub_64436D -> sub_644346 sets loaded flag this[52]=1): u32 cnt, cnt*(u32 itemId, u32 qty)
     const w = PacketWriter.withOpcode(259, 3);
     w.u32(0);
     session.send(w);
-  } else if (opcode === 316) {
-    // CBasketDlg clear/refresh -> S->C 257 (empty)
-    if (session.primary) world.db.clearBasket(session.primary.character.id);
-    session.sendEmpty(257);
   } else if (opcode === 317) {
-    // CBasketDlg list -> S->C 258
+    // CBasketDlg::sub_6451E1 (L516130: u8 playerIdx) -> S->C 258 (sub_646C3A)
+    if (r.remaining >= 1) r.u8();
     sendBasketList(world, session);
   } else if (opcode === 318) {
-    // Add/toggle item in shopping basket -> S->C 258 + balance
+    // CBasketDlg::sub_643138 (L514150: u32 itemId, u8 playerIdx; called on ThrowAwayEggs & before first break)
     if (session.primary && r.remaining >= 4) {
       const itemId = r.u32();
-      const def = SHOP_ITEM_MAP.get(itemId);
-      world.db.addBasketItem(session.primary.character.id, itemId, def?.name ?? "");
+      if (r.remaining >= 1) r.u8(); // playerIdx
+      if (itemId === 0) {
+        world.db.clearBasket(session.primary.character.id);
+      } else {
+        const def = SHOP_ITEM_MAP.get(itemId);
+        world.db.addBasketItem(session.primary.character.id, itemId, def?.name ?? "");
+      }
     }
     sendBasketList(world, session);
   } else if (opcode === 320) {
@@ -662,8 +724,10 @@ export function handleShopExtQuery(
     const w = PacketWriter.withOpcode(261, 3);
     w.u8(1);
     session.send(w);
-  } else {
-    session.sendEmpty(257);
+  } else if (opcode === 325) {
+    // CChatStage::sub_4D27EA (L187036, GM privilege bit 2): str selfName, str inputText — safe no-op
+    if (r.remaining >= 2) r.str();
+    if (r.remaining >= 2) r.str();
   }
 }
 

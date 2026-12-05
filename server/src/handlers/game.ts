@@ -477,12 +477,47 @@ export function handleRespawn(world: WorldState, session: ClientSession, r: Pack
   broadcastRoom(world, room, w);
 }
 
-/** C->S 147: Timebomb mode event (CTimebombModeComponent) -> S->C 186 (PTimebombServer, 0x0043852F). */
+/**
+ * C->S 147: Timebomb mode event (CTimebombComponent) -> S->C 186 (PTimebombServer, 0x0043852F).
+ * Real CA.exe writers use W_u8(subType) (XOR 0x5A):
+ *   - L285423: u8 3, u8 targetSlot   (pass / touch bomb)
+ *   - L286582: u8 4                  (roulette stop / ready)
+ *   - L287362: u8 5, u32 value       (timer / explode tick)
+ *   - L285464: u8 6, str text        (timebomb event text)
+ * Because u8 XOR 0x5A vs u32 byte-0 XOR 0x95 differs by 0xCF, real u8(1..6) and PTimebombClient
+ * u32(1..6) packets are strictly disjoint on byte 0.
+ * NOTE: SC 186 uses sub_43732D -> R_raw -> sub_6F2AB0 -> sub_6F29F0 (XOR 0x96CA5395 = w.u32()).
+ */
 export function handleTimebombEvent(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room) return;
-  const subType = r.remaining >= 4 ? r.u32() : r.remaining >= 1 ? r.u8() : 1;
-  const param = r.remaining >= 4 ? r.u32() : Math.max(0, session.slotIdx);
+  const fallbackSlot = Math.max(0, session.slotIdx);
+  let subType = 1;
+  let param = fallbackSlot;
+  if (r.remaining >= 1) {
+    const start = r.offset;
+    const b0 = r.u8();
+    if (b0 >= 1 && b0 <= 6) {
+      subType = b0;
+      if (b0 === 3) {
+        param = r.remaining >= 1 ? r.u8() : fallbackSlot;
+      } else if (b0 === 5) {
+        param = r.remaining >= 4 ? r.u32() : fallbackSlot;
+      } else if (b0 === 6) {
+        if (r.remaining >= 2) r.str();
+      } else if (b0 === 1 || b0 === 2) {
+        param = r.remaining >= 4 ? r.u32() : r.remaining >= 1 ? r.u8() : fallbackSlot;
+      }
+    } else {
+      r.offset = start;
+      if (r.remaining >= 4) {
+        subType = r.u32();
+        param = r.remaining >= 4 ? r.u32() : fallbackSlot;
+      } else {
+        subType = r.u8();
+      }
+    }
+  }
   const w = PacketWriter.withOpcode(186, 3);
   writeTimebombServer(w, subType, param);
   broadcastRoom(world, room, w);
@@ -661,7 +696,13 @@ export function handleComboAction(world: WorldState, session: ClientSession, r: 
 export function handleStageClearWaveStart(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room) return;
-  const seed = r.remaining >= 4 ? r.u32() : room.randSeed;
+  // CA.exe L250309 sends u8(1); also accept optional u32 seed for deterministic replay/tests
+  let seed = room.randSeed;
+  if (r.remaining >= 4) {
+    seed = r.u32();
+  } else if (r.remaining >= 1) {
+    r.u8();
+  }
   const activeCount = room.slots.filter((s) => s.state === "player" || s.state === "ai").length;
   const w = PacketWriter.withOpcode(171, 3);
   w.u32(seed);

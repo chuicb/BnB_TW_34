@@ -738,13 +738,33 @@ export class GameDatabase {
     );
   }
 
-  public browseMarket(mainCat: number, subCat: number, page = 0, pageSize = 20): MarketListingRow[] {
+  private static marketOrderClause(sortType: number): string {
+    switch (sortType) {
+      case 1:
+        return "m.price ASC, m.id DESC";
+      case 2:
+        return "m.price DESC, m.id DESC";
+      case 3:
+        return "m.item_id ASC, m.price ASC";
+      default:
+        return "m.id DESC";
+    }
+  }
+
+  public browseMarket(
+    mainCat: number,
+    subCat: number,
+    page = 0,
+    pageSize = 20,
+    sortType = 0,
+  ): MarketListingRow[] {
+    const orderBy = GameDatabase.marketOrderClause(sortType);
     if (mainCat === 0 && subCat === 0) {
       return this.db
         .query(
           `SELECT m.*, c.nickname AS seller_name
            FROM market_listings m JOIN characters c ON c.id = m.seller_id
-           WHERE m.status = 0 ORDER BY m.id DESC LIMIT ? OFFSET ?`,
+           WHERE m.status = 0 ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
         )
         .all(pageSize, Math.max(0, page) * pageSize) as MarketListingRow[];
     }
@@ -753,16 +773,24 @@ export class GameDatabase {
         `SELECT m.*, c.nickname AS seller_name
          FROM market_listings m JOIN characters c ON c.id = m.seller_id
          WHERE m.status = 0 AND m.main_cat = ? AND (? = 0 OR m.sub_cat = ?)
-         ORDER BY m.id DESC LIMIT ? OFFSET ?`,
+         ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
       )
       .all(mainCat, subCat, subCat, pageSize, Math.max(0, page) * pageSize) as MarketListingRow[];
   }
 
-  public searchMarket(keyword: string, itemIds: number[]): MarketListingRow[] {
-    const all = this.browseMarket(0, 0, 0, 100);
+  public searchMarket(
+    keyword: string,
+    itemIds: number[],
+    page = 0,
+    pageSize = 20,
+    sortType = 0,
+  ): MarketListingRow[] {
+    const all = this.browseMarket(0, 0, 0, 500, sortType);
     const kw = keyword.toLowerCase();
     const idSet = new Set(itemIds);
-    return all.filter((l) => l.seller_name.toLowerCase().includes(kw) || idSet.has(l.item_id));
+    const matched = all.filter((l) => l.seller_name.toLowerCase().includes(kw) || idSet.has(l.item_id));
+    const offset = Math.max(0, page) * pageSize;
+    return matched.slice(offset, offset + pageSize);
   }
 
   public cancelMarketListing(sellerId: number, listingId: number): boolean {

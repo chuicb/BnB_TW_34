@@ -225,21 +225,23 @@ export function handleSquareState(world: WorldState, session: ClientSession, r: 
   broadcastSquare(world, w);
 }
 
+let nextSquareDominoId = 1;
+
 /**
- * C->S 375 (L433216): Square tile/bomb detonate sync (`u16 objId, u8 flag, u8 param`)
- * -> S->C 339 (sub_5E8705: u16 cnt, cnt*(u16 objId, u8 flag, [if 0: u32 param])).
+ * C->S 375 (sub_5EBB42, L433216): Square domino placement (`u16 slotIdx, u8 tileX, u8 tileY`)
+ * -> S->C 346 (sub_5E87C8 -> sub_5F6947 on CDominoManager `this+15724`: `u32 dominoId, u8 tileX, u8 tileY`).
+ * (Previously mispaired with S->C 339 which treated `tileX` as tile-block flag and dropped `tileY`!)
  */
 export function handleSquareTileInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (session.squareSlot < 0) return;
-  const objId = r.remaining >= 2 ? r.u16() : 0;
-  const flag = r.remaining >= 1 ? r.u8() : 1;
-  // CA.exe writes u8 param; also accept u32 for backward compatibility
-  const bombId = r.remaining >= 4 ? r.u32() : r.remaining >= 1 ? r.u8() : 0;
-  const w = PacketWriter.withOpcode(339, 3);
-  w.u16(1);
-  w.u16(objId);
-  w.u8(flag);
-  if (flag === 0) w.u32(bombId);
+  if (r.remaining >= 2) r.u16(); // slotIdx / objId
+  const tileX = r.remaining >= 1 ? r.u8() : 0;
+  const tileY = r.remaining >= 1 ? r.u8() : 0;
+  const dominoId = nextSquareDominoId++ >>> 0 || (nextSquareDominoId = 2, 1);
+  const w = PacketWriter.withOpcode(346, 3);
+  w.u32(dominoId);
+  w.u8(tileX);
+  w.u8(tileY);
   broadcastSquare(world, w);
 }
 
@@ -257,12 +259,16 @@ export function handleSquareMiscSync(_world: WorldState, session: ClientSession,
   }
 }
 
-/** C->S 376: Square item use (u16 slot, u32 itemUid, u8 x, u8 y) -> S->C 347 (sub_5E8B8B: u16 slot, u32 itemUid, u8 flag). */
+/**
+ * C->S 376 (sub_5E632C, L428445): Square domino remove/interact (`u16 slot, u32 dominoId, u8 tileX, u8 tileY`)
+ * -> S->C 347 (sub_5E8B8B -> sub_5F637F: `u16 slot, u32 dominoId, u8 flag`).
+ */
 export function handleSquareExtraInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (session.squareSlot < 0) return;
   const slotIdx = r.remaining >= 2 ? r.u16() : session.squareSlot;
   const itemUid = r.remaining >= 4 ? r.u32() : 0;
   const flag = r.remaining >= 1 ? r.u8() : 0;
+  if (r.remaining >= 1) r.u8(); // tileY
   const w = PacketWriter.withOpcode(347, 3);
   w.u16(slotIdx);
   w.u32(itemUid);

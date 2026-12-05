@@ -25,7 +25,7 @@
 | `282` | `0x011A` | `sub_61875C` | *(empty)* | 請求 `stringtable.ini` SmartStream（回 `S→C 201`） |
 | `283` | `0x011B` | `sub_57A0BB` (`flag=0`), `sub_612C03` (`flag=1`) | `u32 shopItemId`, `str targetName`, `str giftMsg`, *`[if KR(1)/VN(64) TW=停用: str pwd]`*, `u8 isFromBasket` (`0`/`1`) | **贈送禮物（Gift Item）** |
 | `284` | `0x011C` | `sub_4AA48D` / `sub_4AEF28` | `str couponCode`, `str targetName`（自用為空字串 `""`） | 兌換序號／酷碰券（Coupon） |
-| `285` | `0x011D` | `sub_50903B` | *(empty)* | 請求地圖可用／特別活動資訊 |
+| `285` | `0x011D` | `sub_50903B` (`50BE81` / `50BBA1` / `4FF6D0`) | *(empty)* | **請求重送 `fxdynmapinfo.ssd` 動態地圖清單**（本地檔缺失或雜湊不符時送出，回 **`S→C 206`** `sub_50BED9`；切勿回 `S→C 200(1)`！） |
 | `286` | `0x011E` | `sub_610886` (`L468604`) | `u32 itemId` (`*(itemInfo+8)`), `u32 itemUid` | **道具回售換半價 Lucci**（`itemId` 在前、`itemUid` 在後；回覆 `S→C 212`） |
 | `287` | `0x011F` | `sub_4DF000` (3 sites) | `u8 playerIdx`, `str field1`, `str field2` | 使用改名／密碼／特殊功能券 |
 | `288` | `0x0120` | `sub_63AFFB` (`L507070`) | *(empty)* | **問號優惠券輪盤停止（`Shop/S_BtStopAni`）**（回覆 `S→C 214`） |
@@ -53,15 +53,15 @@
 | `312` | `0x0138` | `sub_6128FF` + `60E9D4` | `str nexonPass`, `u32 shopItemId`, `u32 periodOrOpt` ＋同 `273` 尾隨 | KR 專用密碼確認購（**`IsNation(1)` TW=停用**） |
 | `313` | `0x0139` | `sub_612C03` | `u8 playerIdx` | 購買特殊功能道具後刷新角色旗標 |
 | `314` | `0x013A` | `4C48B5/596A60/596D8D` | *(empty)* | 請求好友／個人清單刷新 |
-| `315` | `0x013B` | `sub_646201` | `u8 playerIdx`, `u32 f8`, `u32 f4`, `u32 f0`, `u32 remain` (`5 - cnt`) | 購物車／賓果／集字組合兌換 |
-| `316` | `0x013C` | `CBasketDlg::sub_6451E1` | *(empty)* | 購物車清空／刷新（緊接送 `317`） |
-| `317` | `0x013D` | `CBasketDlg::sub_6451E1` | `u8 playerIdx` | 請求購物車內容 |
-| `318` | `0x013E` | `sub_643138` | `u32 itemId`, `u8 playerIdx` | 購物車／轉蛋格操作 |
+| `315` | `0x013B` | `sub_646201` (`L516785`) | `u8 playerIdx`, `u32 basketId (f8)`, `u32 hammerItemId (f4)`, `u32 groupId (f0)`, `u32 eggSlot` (`5 - remain`) | **驚喜蛋敲蛋（`CBasketDlg`, `"BasketDlgBreakingEgg"`）**（回 **`S→C 257`** `loc_6469F7`！） |
+| `316` | `0x013C` | `CBasketDlg::sub_6451E1` (`L516127`) | *(empty)* | **開啟驚喜蛋視窗：請求獎池清單**（緊接送 `317`；回 **`S→C 259`** `sub_64436D`，設 `this[52]=1` 已載入旗標） |
+| `317` | `0x013D` | `CBasketDlg::sub_6451E1` (`L516130`) | `u8 playerIdx` | **開啟驚喜蛋視窗：請求彩蛋籃子清單**（回 **`S→C 258`** `sub_646C3A`） |
+| `318` | `0x013E` | `sub_643138` (`L514150`) | `u32 itemId`, `u8 playerIdx` | **驚喜蛋籃子重洗／開局登記**（`BasketDlgThrowAwayEggs` `L516688` 與首敲前 `L516784` 呼叫；回 `S→C 258`） |
 | `319` | `0x013F` | `sub_577A6C`（動態 `v10=319`） | `u8 subParam` | 請求進入商場伺服器位址（Shop/Market） |
 | `320` | `0x0140` | `sub_57780C` | `u8 param` | 通知商場切換狀態 |
 | `321` | `0x0141` | `sub_577B7D` | *(empty)* | 進入市集（`destType == 2`）後緊接送出之初始化請求 |
 | `324` | `0x0144` | `CUserMarketStage::sub_5DEE00` | `u8 playerCnt`, `u8 playerIdx` | 離開玩家市集 |
-| `325` | `0x0145` | `CChatStage::sub_4D27EA` | `str selfName`, `str inputText` | 特殊功能指令／兌換對話框 |
+| `325` | `0x0145` | `CChatStage::sub_4D27EA` (`L187036`) | `str selfName`, `str inputText` | GM 特權指令（需 `sub_676ED8(2)`） |
 | `326` | `0x0146` | `CChatStage::sub_4DE6C3` | `u8 playerIdx`, `u8 itemDataVer` | 請求進入玩家市集（回 **`S→C 280`** `sub_4DE88D`，切入 stage 19；**非** `S→C 261`！） |
 
 > **註 1（C→S `273` 條件尾隨欄位，依商品 `category = sub_43699F(item + 20)`）**：
@@ -135,8 +135,8 @@
 | `372` | `0x0174` | `TCP` | `CSquareMsgCache::sub_5E80FB` | `raw(8)`（2×`u32_LE`：`slot \| (x<<16)`, `y \| (dir<<16)`） | **廣場角色移動同步** |
 | `373` | `0x0175` | `TCP` | `5EA44F`, `5EA5F6` | `u16 slotIdx`, `u8 actionId`, `u16 itemId` | 廣場播放表情動作 |
 | `374` | `0x0176` | `TCP` | `sub_5E9547` | `u16 slotIdx`, `u8 state` | 廣場角色狀態變更 |
-| `375` | `0x0177` | `TCP` | `sub_5EBB42` | `u8 action`, `u8 tileX`, `u8 tileY`（詳見 `CSquareStage`） | 廣場格子互動（坐下／釣魚／機關） |
-| `376` | `0x0178` | `TCP` | `CGOSquareBomber::sub_5E632C` | `u16 slotIdx`, `u32 itemUid`, `u8 tileX`, `u8 tileY` | 廣場使用／放置道具 |
+| `375` | `0x0177` | `TCP` | `sub_5EBB42` (`L433216`) | `u16 slotIdx`, `u8 tileX`, `u8 tileY` | **廣場放置骨牌**（檢查 `sub_5F5E73` / `DominoNotInit` / `DominoDisablePos`；回 **`S→C 346`** `sub_5E87C8`） |
+| `376` | `0x0178` | `TCP` | `CGOSquareBomber::sub_5E632C` (`L428445`) | `u16 slotIdx`, `u32 dominoId`, `u8 tileX`, `u8 tileY` | **廣場骨牌互動／移除**（回 **`S→C 347`** `sub_5E8B8B`） |
 | `377` | `0x0179` | `TCP` | `60278F`, `602B74` + `60FFF4` (`L454071`) | `u32 itemUid`, `u32 guildMarkCode` | 背包使用**公會徽章**道具（`type == 0`，回覆 `S→C 353`） |
 | `378` | `0x017A` | `TCP` | `sub_5EE11E` | `u16 targetSlot` | 廣場互動（**`IsNation(1)` KR 專用**，TW 僅送出？註：`if (IsNation(1))` 才送） |
 | `379` | `0x017B` | `TCP` | `sub_5EBA2C` | `u16 mySlot`, `u16 targetSlot` | 廣場向玩家發起互動／小遊戲 |

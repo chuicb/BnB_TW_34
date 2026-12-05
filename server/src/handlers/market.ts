@@ -43,12 +43,13 @@ export function handleMarketEnter(world: WorldState, session: ClientSession): vo
   session.send(p291);
 }
 
-/** C->S 328: Browse market by category -> S->C 283 (sub_5DD7C6: u8 mainCat, u8 subCat, u16 cnt, MarketItem[]). */
+/** C->S 328 (L421575: u8 mainCat, u8 subCat, u16 page, u8 sortType): Browse market -> S->C 283. */
 export function handleMarketBrowse(world: WorldState, session: ClientSession, r: PacketReader): void {
   const mainCat = r.u8();
   const subCat = r.u8();
   const page = r.u16();
-  const listings = world.db.browseMarket(mainCat, subCat, page, 20);
+  const sortType = r.remaining >= 1 ? r.u8() : 0;
+  const listings = world.db.browseMarket(mainCat, subCat, page, 20, sortType);
   const w = PacketWriter.withOpcode(283, 3);
   w.u8(mainCat);
   w.u8(subCat);
@@ -93,13 +94,15 @@ export function handleMarketCancel(world: WorldState, session: ClientSession, r:
   if (ok) sendFullInventory(world, session);
 }
 
-/** C->S 331: Search market by keyword -> S->C 286. */
+/** C->S 331 (L420132: str keyword, u16 page, u8 sortType): Search market -> S->C 286. */
 export function handleMarketSearch(world: WorldState, session: ClientSession, r: PacketReader): void {
   const keyword = r.str().trim().toLowerCase();
+  const page = r.remaining >= 2 ? r.u16() : 0;
+  const sortType = r.remaining >= 1 ? r.u8() : 0;
   const matchingItemIds = DEFAULT_SHOP_ITEMS.filter((it) => it.name.toLowerCase().includes(keyword)).map(
     (it) => it.itemId,
   );
-  const listings = world.db.searchMarket(keyword, matchingItemIds);
+  const listings = world.db.searchMarket(keyword, matchingItemIds, page, 20, sortType);
   const w = PacketWriter.withOpcode(286, 3);
   w.u16(listings.length);
   for (const l of listings) writeMarketItem(w, l);

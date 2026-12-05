@@ -1169,7 +1169,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     p221.reader.u32();
     expect(p221.reader.remaining).toBe(0);
 
-    // Real CBasketDlg (C->S 318 add -> S->C 258, C->S 317 list -> S->C 258, C->S 316 clear -> S->C 257, C->S 315 -> S->C 259)
+    // Real CBasketDlg (驚喜蛋): C->S 318 add -> S->C 258, C->S 316 open pool -> S->C 259,
+    // C->S 317 list -> S->C 258, C->S 318(0) clear -> S->C 258(0), C->S 315 break egg -> S->C 257 (loc_6469F7)!
     const bAdd = PacketWriter.withOpcode(318, 2);
     bAdd.u32(1002);
     bAdd.u8(0);
@@ -1182,15 +1183,29 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p258a.reader.remaining).toBe(0);
 
     shopP1.send(PacketWriter.withOpcode(316, 2));
-    expect((await shopP1.waitOpcode(257)).reader.remaining).toBe(0);
-    shopP1.send(PacketWriter.withOpcode(317, 2));
-    const p258b = await shopP1.waitOpcode(258);
-    expect(p258b.reader.u32()).toBe(0);
-    expect(p258b.reader.remaining).toBe(0);
-    shopP1.send(PacketWriter.withOpcode(315, 2));
     const p259 = await shopP1.waitOpcode(259);
     expect(p259.reader.u32()).toBe(0);
     expect(p259.reader.remaining).toBe(0);
+
+    const bClr = PacketWriter.withOpcode(318, 2);
+    bClr.u32(0);
+    bClr.u8(0);
+    shopP1.send(bClr);
+    const p258clr = await shopP1.waitOpcode(258);
+    expect(p258clr.reader.u32()).toBe(0);
+    expect(p258clr.reader.remaining).toBe(0);
+
+    const bList = PacketWriter.withOpcode(317, 2);
+    bList.u8(0);
+    shopP1.send(bList);
+    const p258b = await shopP1.waitOpcode(258);
+    expect(p258b.reader.u32()).toBe(0);
+    expect(p258b.reader.remaining).toBe(0);
+
+    shopP1.send(PacketWriter.withOpcode(315, 2));
+    const p257Fail = await shopP1.waitOpcode(257);
+    expect(p257Fail.reader.u8()).toBe(0); // ErrorBuying (1B exact — loc_6469F7 calls R_u8 at 0x646A0E!)
+    expect(p257Fail.reader.remaining).toBe(0);
 
     // Redeem coupon WELCOME2026 -> S->C 205 (sub_58A45C: u8 1, u32 cnt=1, raw(8) now, 4*u32!)
     const cpn = PacketWriter.withOpcode(284, 2);
@@ -1487,18 +1502,17 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p341.reader.u8()).toBe(1);
     expect(p341.reader.remaining).toBe(0);
 
-    // Square tile/bomb detonate sync (C->S 375: u16 objId, u8 flag, u8 param -> S->C 339: sub_5E8705)
+    // Square domino placement (C->S 375 sub_5EBB42: u16 slotIdx, u8 tileX, u8 tileY -> S->C 346 sub_5E87C8)
     const sqDet = PacketWriter.withOpcode(375, 2);
-    sqDet.u16(42);
-    sqDet.u8(0);
-    sqDet.u8(77);
+    sqDet.u16(slot1);
+    sqDet.u8(12);
+    sqDet.u8(7);
     sq1.send(sqDet);
-    const p339 = await sq2.waitOpcode(339);
-    expect(p339.reader.u16()).toBe(1);
-    expect(p339.reader.u16()).toBe(42);
-    expect(p339.reader.u8()).toBe(0);
-    expect(p339.reader.u32()).toBe(77);
-    expect(p339.reader.remaining).toBe(0);
+    const p346 = await sq2.waitOpcode(346);
+    expect(p346.reader.u32()).toBeGreaterThanOrEqual(1);
+    expect(p346.reader.u8()).toBe(12);
+    expect(p346.reader.u8()).toBe(7);
+    expect(p346.reader.remaining).toBe(0);
 
     // Square item use (C->S 376: u16, u32, u8, u8 -> S->C 347: sub_5E8B8B u16, u32, u8)
     const sqUse = PacketWriter.withOpcode(376, 2);
@@ -3207,5 +3221,249 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(r205.reader.remaining).toBe(0);
 
     u.chClient.close();
+  });
+
+  test("30. Phase 14 C->S reverse-audit: CS 285->SC 206, SC 257 (loc_6469F7), CS 325 no-op, CS 147 u8 forms, CS 4 TW, CS 328/331 sort/page, CS 342 mark, CS 291 batch, CS 131 u8", async () => {
+    // 1. CS 4 TW Beanfun/Gamania nickname create (L159158: u8 mode, str nick1, u8 gender1 [, str nick2, u8 gender2])
+    const regClient = await TestClient.open(srv.ports.loginTcp);
+    const reg1 = PacketWriter.withOpcode(4, 2);
+    reg1.u8(1); // 1P mode
+    reg1.str("p14_tw_nick1");
+    reg1.u8(1); // gender
+    regClient.send(reg1);
+    const r6a = await regClient.waitOpcode(6);
+    expect(r6a.reader.u8()).toBe(0);
+    expect(r6a.reader.remaining).toBe(0);
+
+    // Duplicate TW nick returns SC 6(1)
+    const regDup = PacketWriter.withOpcode(4, 2);
+    regDup.u8(0);
+    regDup.str("p14_tw_nick1");
+    regDup.u8(0);
+    regClient.send(regDup);
+    expect((await regClient.waitOpcode(6)).reader.u8()).toBe(1);
+
+    // 2P TW mode (mode=2) creates both characters
+    const reg2 = PacketWriter.withOpcode(4, 2);
+    reg2.u8(2);
+    reg2.str("p14_tw_2p_a");
+    reg2.u8(0);
+    reg2.str("p14_tw_2p_b");
+    reg2.u8(1);
+    regClient.send(reg2);
+    expect((await regClient.waitOpcode(6)).reader.u8()).toBe(0);
+    expect(srv.db.isNicknameTaken("p14_tw_2p_a")).toBe(true);
+    expect(srv.db.isNicknameTaken("p14_tw_2p_b")).toBe(true);
+
+    // CS 35 full CA.exe L163788 layout (5*str, u8, 2*str)
+    const extReg = PacketWriter.withOpcode(35, 2);
+    extReg.str("p14_ext_u");
+    extReg.str("pass123");
+    extReg.str("email@test");
+    extReg.str("0912345678");
+    extReg.str("ssn");
+    extReg.u8(1);
+    extReg.str("extra1");
+    extReg.str("extra2");
+    regClient.send(extReg);
+    expect((await regClient.waitOpcode(36)).reader.u8()).toBe(0);
+    regClient.close();
+
+    // 2. Empty CS 285 (sub_50903B: fxdynmapinfo.ssd resend) -> SC 206 SmartStream, NOT SC 200(1)!
+    const u = await loginAndEnterChannel(srv, "p14_user", "pw14");
+    const uChar = srv.db.getCharacterByNickname("p14_user")!;
+    u.chClient.send(PacketWriter.withOpcode(285, 2));
+    const r206 = await u.chClient.waitFor((p) => p.opcode === 206 || p.opcode === 200);
+    expect(r206.opcode).toBe(206);
+    const mapDec = decodeSmartStream(r206.reader.smartStream());
+    expect(mapDec.streamHash).toBe(srv.world.mapListStream.streamHash);
+    expect(r206.reader.remaining).toBe(0);
+
+    // 3. CS 36 with trailing u8 flag (L164195: str old, str new, u8 flag)
+    const chPwd = PacketWriter.withOpcode(36, 2);
+    chPwd.str("pw14");
+    chPwd.str("pw14_new");
+    chPwd.u8(1);
+    u.chClient.send(chPwd);
+    expect((await u.chClient.waitOpcode(37)).reader.u8()).toBe(0);
+
+    // 4. CS 315 CBasketDlg break egg -> SC 257 (loc_6469F7 PE disasm): fail without hammer, ok with hammer!
+    const brkFail = PacketWriter.withOpcode(315, 2);
+    brkFail.u8(0);
+    brkFail.u32(1);
+    brkFail.u32(4002); // hammerItemId not owned yet (starter inv has 1001..1003)
+    brkFail.u32(1);
+    brkFail.u32(5);
+    u.chClient.send(brkFail);
+    const r257No = await u.chClient.waitOpcode(257);
+    expect(r257No.reader.u8()).toBe(0);
+    expect(r257No.reader.remaining).toBe(0);
+
+    // Grant hammer item 4002 and break egg -> SC 257(1, consumedItemId=4002, str name, 21-field ShopItem stream, u32 1)
+    srv.db.addInventoryItem(uChar.id, 4002, 1);
+    const brkOk = PacketWriter.withOpcode(315, 2);
+    brkOk.u8(0);
+    brkOk.u32(1);
+    brkOk.u32(4002);
+    brkOk.u32(1);
+    brkOk.u32(4);
+    u.chClient.send(brkOk);
+    const r257Ok = await u.chClient.waitOpcode(257);
+    expect(r257Ok.reader.u8()).toBe(1);
+    expect(r257Ok.reader.u32()).toBe(4002);
+    expect(r257Ok.reader.str().length).toBeGreaterThan(0);
+    const prizeStream = decodeSmartStream(r257Ok.reader.smartStream());
+    expect(prizeStream.raw.length).toBeGreaterThan(40);
+    expect(r257Ok.reader.u32()).toBe(1); // dec eax == 0 -> 0 extra pairs
+    expect(r257Ok.reader.remaining).toBe(0);
+    await u.chClient.waitOpcode(196); // inventory refresh
+
+    // 5. CS 325 GM command must NOT emit malformed SC 257
+    const gm325 = PacketWriter.withOpcode(325, 2);
+    gm325.str("p14_user");
+    gm325.str("/test");
+    u.chClient.send(gm325);
+    u.chClient.send(PacketWriter.withOpcode(272, 2));
+    const after325 = await u.chClient.waitFor((p) => p.opcode === 199 || p.opcode === 257);
+    expect(after325.opcode).toBe(199);
+
+    // 6. CS 291 multi-entry shop sync (sub_585EFA L352438) -> SC 214(u32 0)
+    const sync291 = PacketWriter.withOpcode(291, 2);
+    sync291.u32(0); // playerIdx
+    sync291.u32(2); // count = 2
+    sync291.u32(1001); sync291.u32(10); sync291.u32(20);
+    sync291.u32(1002); sync291.u32(30); sync291.u32(40);
+    u.chClient.send(sync291);
+    const r214 = await u.chClient.waitOpcode(214);
+    expect(r214.reader.u32()).toBe(0);
+    expect(r214.reader.remaining).toBe(0);
+
+    // 7. CS 342 trailing u32 mark code persisted on guild
+    const gCreate = PacketWriter.withOpcode(342, 2);
+    gCreate.str("p14_user");
+    gCreate.str("P14Guild");
+    gCreate.str("intro");
+    gCreate.str("notice");
+    gCreate.str("P14");
+    gCreate.u32(0x12345);
+    u.chClient.send(gCreate);
+    const r296 = await u.chClient.waitOpcode(296);
+    expect(r296.reader.u8()).toBe(1);
+    expect(r296.reader.str()).toBe("P14Guild");
+    const gid = r296.reader.u32();
+    expect(srv.db.getGuildById(gid)?.mark).toBe(0x12345);
+
+    // 8. CS 328 & CS 331 market sort byte (1=price ASC, 2=price DESC) & pagination
+    const mi1 = srv.db.addInventoryItem(uChar.id, 1001, 1);
+    const mi2 = srv.db.addInventoryItem(uChar.id, 1001, 1);
+    const mi3 = srv.db.addInventoryItem(uChar.id, 1001, 1);
+    srv.db.createMarketListing(uChar.id, mi1.uid, 500, 1, 0);
+    srv.db.createMarketListing(uChar.id, mi2.uid, 100, 1, 0);
+    srv.db.createMarketListing(uChar.id, mi3.uid, 900, 1, 0);
+
+    const mbAsc = PacketWriter.withOpcode(328, 2);
+    mbAsc.u8(1); mbAsc.u8(0); mbAsc.u16(0); mbAsc.u8(1); // price ASC
+    u.chClient.send(mbAsc);
+    const r283 = await u.chClient.waitOpcode(283);
+    r283.reader.u8(); r283.reader.u8();
+    const ascCnt = r283.reader.u16();
+    expect(ascCnt).toBeGreaterThanOrEqual(3);
+    const ascPrices: number[] = [];
+    for (let i = 0; i < ascCnt; i++) {
+      r283.reader.u32(); r283.reader.u32(); r283.reader.str();
+      ascPrices.push(r283.reader.u32());
+      r283.reader.u16();
+    }
+    expect(r283.reader.remaining).toBe(0);
+    for (let i = 1; i < ascPrices.length; i++) expect(ascPrices[i]!).toBeGreaterThanOrEqual(ascPrices[i - 1]!);
+
+    const msDesc = PacketWriter.withOpcode(331, 2);
+    msDesc.str("p14_user"); msDesc.u16(0); msDesc.u8(2); // price DESC
+    u.chClient.send(msDesc);
+    const r286 = await u.chClient.waitOpcode(286);
+    const descCnt = r286.reader.u16();
+    expect(descCnt).toBe(3);
+    const descPrices: number[] = [];
+    for (let i = 0; i < descCnt; i++) {
+      r286.reader.u32(); r286.reader.u32(); r286.reader.str();
+      descPrices.push(r286.reader.u32());
+      r286.reader.u16();
+    }
+    expect(r286.reader.remaining).toBe(0);
+    expect(descPrices).toEqual([900, 500, 100]);
+
+    // Verify page=1 returns empty page cleanly
+    const msP1 = PacketWriter.withOpcode(331, 2);
+    msP1.str("p14_user"); msP1.u16(1); msP1.u8(2);
+    u.chClient.send(msP1);
+    const r286p1 = await u.chClient.waitOpcode(286);
+    expect(r286p1.reader.u16()).toBe(0);
+    expect(r286p1.reader.remaining).toBe(0);
+
+    // 9. CS 147 real CA.exe W_u8 forms (3+u8, 4, 5+u32, 6+str) -> SC 186 exact & CS 131 u8(1) -> SC 171
+    const u2 = await loginAndEnterChannel(srv, "p14_user2", "pw14");
+    const cr = PacketWriter.withOpcode(75, 2);
+    cr.str("P14 TB Room"); cr.str(""); cr.u8(0); cr.u8(2); cr.u8(0); cr.u8(1); cr.u32(1);
+    u.chClient.send(cr);
+    const r82 = await u.chClient.waitOpcode(82);
+    expect(r82.reader.u8()).toBe(0);
+    const rid = r82.reader.u16();
+    const rkey = r82.reader.u32();
+    const jr = PacketWriter.withOpcode(76, 2);
+    jr.u16(rid); jr.u32(rkey); jr.str(""); jr.u8(1); jr.u8(0);
+    u2.chClient.send(jr);
+    await u2.chClient.waitOpcode(83);
+    const rdy = PacketWriter.withOpcode(85, 2); rdy.u8(0);
+    u2.chClient.send(rdy);
+    await u.chClient.waitOpcode(105);
+    const sg = PacketWriter.withOpcode(93, 2);
+    sg.u32(2); sg.u32(0); sg.u8(0); sg.u32(2);
+    u.chClient.send(sg);
+    await u.chClient.waitOpcode(115);
+    await u2.chClient.waitOpcode(115);
+    u.chClient.send(PacketWriter.withOpcode(130, 2));
+    u2.chClient.send(PacketWriter.withOpcode(130, 2));
+    await u.chClient.waitOpcode(137);
+    await u2.chClient.waitOpcode(137);
+
+    // CS 147(u8 3, u8 5) — previously dropped 2nd u8 and substituted slotIdx=0!
+    const tb3 = PacketWriter.withOpcode(147, 2);
+    tb3.u8(3); tb3.u8(5);
+    u.chClient.send(tb3);
+    const s186_3 = await u2.chClient.waitOpcode(186);
+    expect(s186_3.reader.u32()).toBe(3);
+    expect(s186_3.reader.u32()).toBe(5);
+    expect(s186_3.reader.remaining).toBe(0);
+
+    // CS 147(u8 4)
+    const tb4 = PacketWriter.withOpcode(147, 2); tb4.u8(4);
+    u.chClient.send(tb4);
+    const s186_4 = await u2.chClient.waitOpcode(186);
+    expect(s186_4.reader.u32()).toBe(4);
+    expect(s186_4.reader.remaining).toBe(0);
+
+    // CS 147(u8 5, u32 9999) — previously misread byte 0 + 3 bytes of 9999 as garbage u32 subType!
+    const tb5 = PacketWriter.withOpcode(147, 2); tb5.u8(5); tb5.u32(9999);
+    u.chClient.send(tb5);
+    const s186_5 = await u2.chClient.waitOpcode(186);
+    expect(s186_5.reader.u32()).toBe(5);
+    expect(s186_5.reader.remaining).toBe(0);
+
+    // CS 147(u8 6, str "boom") — previously misread byte 0 + len as garbage u32 subType!
+    const tb6 = PacketWriter.withOpcode(147, 2); tb6.u8(6); tb6.str("boom");
+    u.chClient.send(tb6);
+    const s186_6 = await u2.chClient.waitOpcode(186);
+    expect(s186_6.reader.u32()).toBe(6);
+    expect(s186_6.reader.remaining).toBe(0);
+
+    // CS 131(u8 1) -> SC 171
+    const c131 = PacketWriter.withOpcode(131, 2); c131.u8(1);
+    u.chClient.send(c131);
+    const s171 = await u2.chClient.waitOpcode(171);
+    s171.reader.u32(); s171.reader.u32(); s171.reader.u32();
+    expect(s171.reader.remaining).toBe(2);
+
+    u.chClient.close();
+    u2.chClient.close();
   });
 });

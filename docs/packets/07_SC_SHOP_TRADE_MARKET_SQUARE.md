@@ -27,9 +27,9 @@
 | `215` | `0x00D7` | inline | `u32 itemId` | 刷新單一商品顯示 |
 | `238` | `0x00EE` | `sub_58599C` | `str targetName, u32 shopItemId, raw(8) time64` + `BuyResult` | 贈送禮物確認結果 |
 | `255` | `0x00FF` | `sub_58739C` | `u8 ok`（**非零成功極性：`0`=`ErrorBuying` 無尾欄；`!=0`（送 `1`）為成功**）：`u32 consumedItemId`（`sub_6189CD→604ECE` 扣本地背包）, `str msg`, `SmartStream shopItem`（`sub_610661→60C3AB→60C05D` **單筆 21 欄 `ShopItem`**，非空清單！）, `4 × (u32 itemId, u32 qty)` | **轉蛋／抽獎開獎結果**（對應 `C→S 310`） |
-| `257` | `0x0101` | `sub_646DB8` | *(empty)* | 購物車／轉蛋視窗刷新 |
-| `258` | `0x0102` | `sub_646C3A` | `u32 cnt, cnt × (u32, u32, u32, str)` | 購物車／轉蛋清單（對應 `C→S 317`） |
-| `259` | `0x0103` | `sub_64436D` | `u32 cnt, cnt × (u32 a, u32 b)` | 購物車組合／集字結果（對應 `C→S 315`） |
+| `257` | `0x0101` | `sub_646DB8` → **`loc_6469F7`** *(IDA 未反編譯；PE x86 反組譯確認)* | **`u8 ok`**（**非空！** `0`=`ErrorBuying` 1B 無尾欄；`!=0`（送 `1`）為成功）：`u32 consumedItemId`（`0x646AE2`，傳入 `sub_6189CD` 扣鎚子，null-safe）, `str rewardMsg`（`0x646AF0`）, `SmartStream shopItem`（`0x646B0D` → `sub_610661→60C3AB→60C05D` **單筆 21 欄 `ShopItem`**）, `u32 totalCnt`（`0x646B24`，後接 `dec eax; jle` → 迴圈 `max(0, totalCnt-1)` 次）：`(u32 otherItemId, u32 otherQty)` | **驚喜蛋敲蛋開獎結果**（對應 **`C→S 315`**；舊版送 0B 會讀取越界 EOF！） |
+| `258` | `0x0102` | `sub_646C3A` | `u32 cnt, cnt × (u32, u32, u32, str)`（`0` 時顯示 `ErrorBasketInfoEmpty`） | 驚喜蛋彩蛋籃子清單（對應 `C→S 317 / 318`） |
+| `259` | `0x0103` | `sub_64436D` | `u32 cnt, cnt × (u32 itemId, u32 qty)`（`sub_644346` 設 `this[52]=1`） | **驚喜蛋獎池清單**（對應 **`C→S 316`** 開窗查詢！） |
 | `289, 290` | `0x121,0x122` | `589C86` / `589F59` | 同 `CLobbyStage`（拍賣到期／售出通知） | — |
 | `366` | `0x016E` | `sub_584719` | *(empty)* | 商場狀態重設 |
 | `372` | `0x0174` | `sub_618B11` | `u8 flag` | 裝備／背包狀態旗標 |
@@ -147,7 +147,7 @@
 | `342` | `0x0156` | `sub_5F09D7` | `u8 flag, u32 key, u8 cnt, cnt × (u8 x, u8 y, u8 itemId, u8 sub)` | 廣場掉落道具生成 |
 | `343` | `0x0157` | `sub_5E9DC0` | `u16 cnt, cnt × (u32 id, u8 a, u8 b, u16 subCnt, subCnt×u8, u8 mode, [if mode==2: u32])` | **骨牌（Domino）狀態清單** |
 | `344, 345` | `0x158,0x159` | `5EB304` / `5EB4DE` | `u8 errCode`（`DominoInvalid` / `DominoAlreadyIgnite`） | 骨牌放置／點燃錯誤 |
-| `346` | `0x015A` | `sub_5E87C8` | `u32 dominoId, u8 a, u8 b` | 骨牌事件更新 |
+| `346` | `0x015A` | `sub_5E87C8` → `sub_5F6947` | `u32 dominoId, u8 tileX, u8 tileY` | **廣場新增骨牌**（對應 **`C→S 375`** `sub_5EBB42`） |
 | `347` | `0x015B` | `sub_5E8B8B` | `u16 slot, u32 itemId, u8 flag` | 廣場使用道具廣播 |
 | `348` | `0x015C` | `sub_5EF600` | `u16 cnt, cnt × (u32 a, u32 b, u16 slotCnt, slotCnt×u16, u8 completedFlag)` | 骨牌連鎖／任務完成通知 |
 | `349` | `0x015D` | `sub_5EDE68` | *`[IsNation(1) KR 專用]`* `u16 slot, str text` | KR 廣場訊息 |

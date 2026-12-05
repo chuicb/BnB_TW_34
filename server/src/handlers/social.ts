@@ -276,7 +276,7 @@ export function handleGuildCheckName(world: WorldState, session: ClientSession, 
   session.send(w);
 }
 
-/** C->S 342: Create guild -> S->C 296 (sub_5AEFAE: u8 1=MakeGuildSuccess + str name + u32 guildId; 0=fail). */
+/** C->S 342 (L384356: 5*str, u32 optMark): Create guild -> S->C 296 (sub_5AEFAE: u8 1=ok + str + u32; 0=fail). */
 export function handleGuildCreate(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
@@ -285,6 +285,7 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
   const intro = r.str().slice(0, 200);
   const notice = r.str().slice(0, 200);
   const tag = r.remaining >= 2 ? r.str().slice(0, 12) : "";
+  const optMark = r.remaining >= 4 ? r.u32() : 0;
 
   const created = world.db.createGuild(p.character.id, guildName, intro, notice, tag);
   const w = PacketWriter.withOpcode(296, 3);
@@ -292,6 +293,9 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
     w.u8(0); // fail
     session.send(w);
     return;
+  }
+  if (optMark !== 0) {
+    world.db.db.query("UPDATE guilds SET mark = ? WHERE id = ?").run(optMark, created.id);
   }
   p.character = world.db.getCharacterById(p.character.id)!;
   // sub_5AEFAE: if (R_u8 != 0) { R_strNew(name); R_u32(guildId); MakeGuildSuccess }

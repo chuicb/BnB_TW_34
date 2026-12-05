@@ -223,13 +223,71 @@ export function handleCheckDuplicate(world: WorldState, session: ClientSession, 
   session.send(w);
 }
 
-/** C->S 4: register new account -> S->C 6 (sub_5D4D12: u8 status). */
+/**
+ * C->S 4: Register new account or TW Beanfun nickname creation -> S->C 6 (sub_5D4D12: u8 status; 0=ok, 1=dup).
+ * Supports both CA.exe call sites:
+ *   - L159158 (TW IsNation(4)=False): u8 mode (0|1=1P, 2=2P), str nick1, u8 gender1 [, str nick2, u8 gender2]
+ *   - L160251 (standard register):    str id, str pwd, str s3, str s4, str s5, u8 gender
+ */
 export async function handleRegister(world: WorldState, session: ClientSession, r: PacketReader): Promise<void> {
+  const start = r.offset;
+  if (r.remaining >= 4) {
+    try {
+      const mode = r.u8();
+      if (mode <= 2 && r.remaining >= 3) {
+        const n1 = r.str().trim();
+        const g1 = r.remaining >= 1 ? r.u8() : 0xff;
+        let n2 = "";
+        let g2 = 0;
+        let validTw = n1.length > 0 && n1.length <= 24 && g1 <= 1;
+        if (validTw && mode === 2) {
+          if (r.remaining >= 3) {
+            n2 = r.str().trim();
+            g2 = r.remaining >= 1 ? r.u8() : 0xff;
+            validTw = n2.length > 0 && n2.length <= 24 && g2 <= 1 && n2 !== n1;
+          } else {
+            validTw = false;
+          }
+        }
+        if (validTw && r.remaining === 0) {
+          const w = PacketWriter.withOpcode(6, 3);
+          const dup1 =
+            world.db.isNicknameTaken(n1) || (!session.primary && world.db.findAccountByUsername(n1) !== null);
+          const dup2 =
+            mode === 2 &&
+            (world.db.isNicknameTaken(n2) || (!session.players[1] && world.db.findAccountByUsername(n2) !== null));
+          if (dup1 || dup2) {
+            w.u8(1);
+            session.send(w);
+            return;
+          }
+          if (session.primary) {
+            world.db.renameCharacter(session.primary.character.id, n1);
+            session.primary.character = world.db.getCharacterById(session.primary.character.id)!;
+            if (mode === 2 && session.players[1]) {
+              world.db.renameCharacter(session.players[1].character.id, n2);
+              session.players[1].character = world.db.getCharacterById(session.players[1].character.id)!;
+            }
+          } else {
+            await world.db.createAccount(n1, n1, n1, g1);
+            if (mode === 2) await world.db.createAccount(n2, n2, n2, g2);
+          }
+          w.u8(0);
+          session.send(w);
+          return;
+        }
+      }
+    } catch {
+      // Standard 5*str layout happened to have byte 0 decode <= 2; fall through to standard parse.
+    }
+    r.offset = start;
+  }
+
   const id = r.str().trim();
   const pwd = r.str();
-  if (r.remaining > 0) r.str();
-  if (r.remaining > 0) r.str();
-  if (r.remaining > 0) r.str();
+  if (r.remaining >= 2) r.str();
+  if (r.remaining >= 2) r.str();
+  if (r.remaining >= 2) r.str();
   const gender = r.remaining >= 1 ? r.u8() : 0;
 
   if (!id || !pwd || world.db.findAccountByUsername(id) !== null || world.db.isNicknameTaken(id)) {
@@ -263,12 +321,13 @@ export function handleExtCheckDuplicate(world: WorldState, session: ClientSessio
   session.send(w);
 }
 
-/** C->S 35: extended register -> S->C 36. */
+/** C->S 35 (L163788: 5*str, u8 gender, 2*str): extended register -> S->C 36. */
 export async function handleExtRegister(world: WorldState, session: ClientSession, r: PacketReader): Promise<void> {
   const id = r.str().trim();
   const pwd = r.str();
-  for (let i = 0; i < 3 && r.remaining > 0; i++) r.str();
+  for (let i = 0; i < 3 && r.remaining >= 2; i++) r.str();
   const gender = r.remaining >= 1 ? r.u8() : 0;
+  for (let i = 0; i < 2 && r.remaining >= 2; i++) r.str(); // trailing optional strings at L163788
   if (!id || !pwd || world.db.findAccountByUsername(id) !== null) {
     const w = PacketWriter.withOpcode(36, 3);
     w.u8(1);
@@ -281,7 +340,7 @@ export async function handleExtRegister(world: WorldState, session: ClientSessio
   session.send(w);
 }
 
-/** C->S 36: Change account password -> S->C 37 (u8 0=ok, 1=wrong old password). */
+/** C->S 36 (L164195: str oldPwd, str newPwd, [u8 flag]): Change account password -> S->C 37 (0=ok, 1=fail). */
 export async function handleChangePassword(
   world: WorldState,
   session: ClientSession,
@@ -291,6 +350,7 @@ export async function handleChangePassword(
   if (!p) return;
   const oldPwd = r.str();
   const newPwd = r.str();
+  if (r.remaining >= 1) r.u8(); // L164202: *(this + 1812) == 4
   const ok = newPwd.length >= 1 && (await world.db.verifyAccountPassword(p.account.id, oldPwd));
   if (ok) {
     await world.db.updatePassword(p.account.id, newPwd);
