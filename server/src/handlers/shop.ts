@@ -10,7 +10,8 @@
  *   S->C 200  (sub_587D68 / 59998F / 642AAA -> sub_612C03): direct BuyResult (u8 status, [0/2/21: raw(8) oleDate])
  *             NOTE: all 3 handlers rewind cursor a2[7]=0 to re-read opcode u16(200) — NO leading playerIdx/itemId!
  *   S->C 203  (sub_595DA6): u8 status (2=ok + u32 itemUid + u32 itemId; 0=ErrorWhileDeletingItems; 1=SSN; 3=pass)
- *   S->C 204  (sub_4DB643 -> sub_619D29): u8 cnt, cnt * (u8 flag=1, u32 uid, u8 type=200, u32 itemId, u32 days, u8, u8, u16 qty, str sender, str msg)
+ *   S->C 204  (sub_4DB643 -> sub_619D29 L476242..477408): u8 localPlayerCnt (1|2 — >2 overflows bool[2] at v177+33364!),
+ *             localPlayerCnt * (u8 giftCnt, giftCnt * (u32 giftId, u8 type=200, u32 itemId, u32 days, u8, u8, u16 qty, str sender, str msg))
  *   S->C 205  (sub_58A45C): u8 status (1=ok!), [1: u32 cnt, raw(8) nowOleDate, cnt*(u32 itemId, u32 qty, u32 days, u32 uid)]
  *   S->C 206  (sub_50BED9 -> sub_50BBA1): dynamic map list SmartStream (fxdynmapinfo.ssd; re-sent on empty C->S 285)
  *   S->C 212  (sub_59967C): u8 status (0=ok: str nick, u32 uid, u32 itemId, u32 deltaPayout; 1=fail; 2=closed)
@@ -35,7 +36,7 @@ import { randomInt } from "node:crypto";
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { writeSlotAppearanceCompact } from "../codec/structs.ts";
 import { encodeSingleShopItemStream } from "../data/catalogs.ts";
-import { type InventoryRow, MAX_U32, isInventoryExpired } from "../db/database.ts";
+import { type GiftRow, type InventoryRow, MAX_U32, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { sendFullInventory, sendFullMacros, sendItemCatalog, sendLobbySelfInfo } from "./login.ts";
@@ -424,7 +425,7 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
 
   const qtyOrDays = def.days > 0 ? def.days : def.quantity;
   const txRes = world.db.db.transaction(
-    (): { ok: true; gift: { id: number; sender_name: string } } | { ok: false; err: 1 | 5 } => {
+    (): { ok: true; gift: GiftRow } | { ok: false; err: 1 | 5 } => {
       if (world.db.getUnclaimedGifts(target.id).length >= 255) {
         return { ok: false, err: 1 };
       }
@@ -458,24 +459,60 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
   session.send(w);
   handleQueryBalance(world, session);
 
-  // Push S->C 204 (sub_4DB643 -> sub_619D29) if recipient is online on Channel or Shop (never Square!)
+  // Push S->C 204 (sub_4DB643 -> sub_619D29 L476242..477408) if recipient is online on Channel or Shop (never Square!).
+  // Outer u8 MUST be localPlayerCount (1|2), placing the gift under recipientIdx so 2P dual-account
+  // clients show the popup for playerIdx=1 and reply C->S 275(playerIdx=1, ...) rather than playerIdx=0.
   const online =
     world.findOnlineOnService(target.id, "channel") ?? world.findOnlineOnService(target.id, "shop");
   if (online) {
-    const push = PacketWriter.withOpcode(204, 3);
-    push.u8(1); // count = 1
-    push.u8(1); // hasEntry flag != 0
-    push.u32(gift.id);
-    push.u8(200); // 200 = gift (sub_619D29 L383/L524)
-    push.u32(def.itemId);
-    push.u32(def.days);
-    push.u8(0);
-    push.u8(0);
-    push.u16(Math.max(1, def.quantity));
-    push.str(gift.sender_name);
-    push.str(giftMsg);
-    online.send(push);
+    const localCount = Math.min(2, Math.max(1, online.players.length));
+    const recipientIdx = online.players.findIndex((pl) => pl.character.id === target.id);
+    if (recipientIdx >= 0 && recipientIdx < localCount) {
+      const buckets: GiftRow[][] = Array.from({ length: localCount }, () => []);
+      buckets[recipientIdx]!.push(gift);
+      sendGiftBatch(world, online, buckets);
+    }
   }
+}
+
+/**
+ * Emit S->C 204 (`sub_4DB643` -> `sub_619D29`, CA.exe.c L476242..477408) using the exact nested
+ * per-local-player wire layout:
+ *   `u8 localPlayerCount (1|2)` — NEVER > 2 (`v177+33364` is a 2-byte `bool[2]`!)
+ *   for each player `0..localPlayerCount-1`:
+ *     `u8 giftCount (0..255)`
+ *     for each gift: `u32 id, u8 type, u32 itemId, u32 days, u8 0, u8 0, u16 qty, str sender, str msg`
+ */
+function sendGiftBatch(world: WorldState, session: ClientSession, giftsByPlayer: GiftRow[][]): void {
+  const playerCount = Math.min(2, Math.max(1, giftsByPlayer.length));
+  const w = PacketWriter.withOpcode(204, 3);
+  w.u8(playerCount);
+  let estBytes = 16;
+  for (let pIdx = 0; pIdx < playerCount; pIdx++) {
+    const src = (giftsByPlayer[pIdx] ?? []).slice(0, 255);
+    const batch: GiftRow[] = [];
+    for (const g of src) {
+      const est = 24 + (g.sender_name.length + g.message.length) * 2;
+      if (estBytes + est > 130_000) break;
+      batch.push(g);
+      estBytes += est;
+    }
+    w.u8(batch.length);
+    for (const g of batch) {
+      const def = world.shopItemMap.get(g.item_id);
+      const isTimed = def ? def.days > 0 : false;
+      w.u32(g.id);
+      w.u8(g.gift_type >= 200 ? g.gift_type : 200); // 200 = gift (sub_619D29 L476284)
+      w.u32(g.item_id);
+      w.u32(isTimed ? g.qty_or_days : 0);
+      w.u8(0);
+      w.u8(0);
+      w.u16(Math.max(1, Math.min(0xffff, isTimed ? (def?.quantity ?? 1) : g.qty_or_days)));
+      w.str(g.sender_name);
+      w.str(g.message);
+    }
+  }
+  session.send(w);
 }
 
 /**
@@ -749,32 +786,10 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
 export function handleListGifts(world: WorldState, session: ClientSession): void {
   const p = session.primary;
   if (!p) return;
-  const allGifts = world.db.getUnclaimedGifts(p.character.id).slice(0, 255);
-  if (allGifts.length > 0) {
-    const gifts: typeof allGifts = [];
-    let estBytes = 16;
-    for (const g of allGifts) {
-      const est = 24 + (g.sender_name.length + g.message.length) * 2;
-      if (estBytes + est > 130_000) break;
-      gifts.push(g);
-      estBytes += est;
-    }
-    const w = PacketWriter.withOpcode(204, 3);
-    w.u8(gifts.length);
-    for (const g of gifts) {
-      const def = world.shopItemMap.get(g.item_id);
-      w.u8(1); // hasEntry flag != 0
-      w.u32(g.id);
-      w.u8(g.gift_type >= 200 ? g.gift_type : 200); // 200 = gift
-      w.u32(g.item_id);
-      w.u32(def && def.days > 0 ? g.qty_or_days : 0);
-      w.u8(0);
-      w.u8(0);
-      w.u16(Math.max(1, Math.min(0xffff, def && def.days > 0 ? 1 : g.qty_or_days)));
-      w.str(g.sender_name);
-      w.str(g.message);
-    }
-    session.send(w);
+  const localPlayers = session.players.slice(0, 2);
+  const buckets = localPlayers.map((pl) => world.db.getUnclaimedGifts(pl.character.id).slice(0, 255));
+  if (buckets.some((list) => list.length > 0)) {
+    sendGiftBatch(world, session, buckets);
     return;
   }
   // Real CA.exe QMark roulette stop: per-character 5s cooldown & SQLite-persisted daily cap (survives restart).
@@ -963,8 +978,8 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
 }
 
 /** Send S->C 258 (sub_646C3A: u32 cnt, cnt * (u32 itemId, u32 paramA, u32 paramB, str label)). */
-function sendBasketList(world: WorldState, session: ClientSession): void {
-  const p = session.primary;
+function sendBasketList(world: WorldState, session: ClientSession, playerIdx = 0): void {
+  const p = session.players[playerIdx] ?? session.primary;
   const items = p ? world.db.listBasket(p.character.id) : [];
   const w = PacketWriter.withOpcode(258, 3);
   w.u32(items.length);
@@ -984,7 +999,15 @@ export function handleShopExtQuery(
   opcode: number,
   r: PacketReader,
 ): void {
-  if (opcode === 314) {
+  if (opcode === 311) {
+    // CBasketDlg::sub_643199 (L514161) & CGachaponDlg::sub_6471C1 (L517549):
+    // empty fire-and-forget dialog-close notification (client immediately invokes vtable[+152]).
+    return;
+  } else if (opcode === 313) {
+    // sub_612C03 (CA.exe.c L471701): u8 playerIdx fire-and-forget notify after local item subType 35 use.
+    if (r.remaining >= 1) r.u8();
+    return;
+  } else if (opcode === 314) {
     // C->S 314 (sub_4C48B5 L175140) sets CUserMap[2572]=1; S->C 256 (sub_4C51BC L175642) clears it!
     sendLobbySelfInfo(world, session);
   } else if (opcode === 315) {
@@ -1043,25 +1066,32 @@ export function handleShopExtQuery(
     session.send(w);
   } else if (opcode === 317) {
     // CBasketDlg::sub_6451E1 (L516130: u8 playerIdx) -> S->C 258 (sub_646C3A)
-    if (r.remaining >= 1) r.u8();
-    sendBasketList(world, session);
+    const playerIdx = r.remaining >= 1 ? r.u8() : 0;
+    sendBasketList(world, session, playerIdx);
   } else if (opcode === 318) {
     // CBasketDlg::sub_643138 (L514150: u32 itemId, u8 playerIdx; called on ThrowAwayEggs & before first break)
+    let playerIdx = 0;
     if (session.primary && r.remaining >= 4) {
       const itemId = r.u32();
-      if (r.remaining >= 1) r.u8(); // playerIdx
+      playerIdx = r.remaining >= 1 ? r.u8() : 0;
+      const target = session.players[playerIdx] ?? session.primary;
       if (itemId === 0) {
-        world.db.clearBasket(session.primary.character.id);
+        world.db.clearBasket(target.character.id);
       } else {
         const def = world.shopItemMap.get(itemId);
         if (def) {
-          world.db.addBasketItem(session.primary.character.id, itemId, def.name);
+          world.db.addBasketItem(target.character.id, itemId, def.name);
         }
       }
     }
-    sendBasketList(world, session);
+    sendBasketList(world, session, playerIdx);
   } else if (opcode === 320) {
-    session.stage = "lobby";
+    // sub_57780C (L339787, called from CMyPageDialog tab 9 CGameCardWnd at L364034 when !sub_593B0D()):
+    // payload: u8 playerIdx. Reply S->C 261 (u8 1, sub_577CA3 L340110).
+    // Preserve non-shop stages ("prepare" / "game" / "square" / "chatting" / "exchange") so opening
+    // MyPage inside a waiting room does not corrupt session.stage.
+    if (r.remaining >= 1) r.u8();
+    if (session.stage === "shop") session.stage = "lobby";
     const w = PacketWriter.withOpcode(261, 3);
     w.u8(1);
     session.send(w);

@@ -307,14 +307,45 @@ export interface PlayerResultEntry {
   bonusFlags?: number;
   guildBonus?: number;
   tailByte?: number;
+  /** CSurvivalComponent (`gameMode === 10`, `sub_444E0C` L69052): per-slot `u8` at `this+1024+40*slot`. */
+  survivalA?: number;
+  /** CSurvivalComponent (`gameMode === 10`, `sub_444E0C` L69053): per-slot `u8` at `this+1025+40*slot`. */
+  survivalB?: number;
+  /** CCaptainComponent (`gameMode === 12`, `sub_444D64` L69001): per-slot `u8` at `this+1026+40*slot`. */
+  captainFlag?: number;
+  /** CCaptainComponent (`gameMode === 12`, `sub_444D64` L69002): `u32` captain/MVP slot (`0..7` or `0xFFFFFFFF` = none). */
+  captainKillerSlot?: number;
 }
 
-/** GameResultData standard mode (S->C 151: sub_442C83 + sub_444D0B + sub_444A19 + sub_442C4E). */
-export function writeGameResultStandard(
+export interface GameResultHeader {
+  winTeam: number;
+  isDraw: boolean;
+  f1?: number;
+  f3?: number;
+  f4?: number;
+  /** CStageClearComponent (`gameMode === 14`, `sub_444DED` L69034): trailing `u32` at `this+1309`. */
+  stageClearScore?: number;
+}
+
+/**
+ * Mode-aware GameResultData writer (S->C 151, `CGameStage` L257488..257511 + `CGameResultDocument` L68964..69066):
+ * - Header: `sub_442C83` (5 bytes: winTeam, f1, isDraw, f3, f4).
+ * - When `isDraw === true` (`*(sub_442D04(doc) + 2) != 0` at L257492), CA.exe ALWAYS falls back to standard `sub_444D0B`.
+ * - Otherwise (`isDraw === false`), dispatches by `room.gameMode` (`CComponent` factory `sub_5308FD` L269891):
+ *   - `10` (`CSurvivalComponent`, `sub_444E0C`): `+ u8 survivalA, u8 survivalB` after each `kind === 1` slot.
+ *   - `12` (`CCaptainComponent`, `sub_444D64`): `+ u8 captainFlag, u32 captainKillerSlot` after each `kind === 1` slot.
+ *   - `14` (`CStageClearComponent`, `sub_444DED`): standard + trailing `u32 stageClearScore` after `sub_442C4E`.
+ *   - All other modes (`0` standard, `1` Kart, `2` Bula `sub_444D3A`, `3` Event2004 `sub_444DC3`, `4` RabbitCatch,
+ *     `11` Hedgehog, `13` Timebomb, `15` Tutorial, `16` AIBattle): standard `sub_444D0B` (0 extra wire bytes).
+ * - All TW v34 loops hardcode `0..7`; slots `8..9` (10-slot ladder channels) are never serialized into S->C 151.
+ */
+export function writeGameResultForMode(
   w: PacketWriter,
-  header: { winTeam: number; isDraw: boolean; f1?: number; f3?: number; f4?: number },
+  gameMode: number,
+  header: GameResultHeader,
   slots: PlayerResultEntry[],
 ): void {
+  const effectiveMode = header.isDraw ? 0 : gameMode;
   w.u8(header.winTeam);
   w.u8(header.f1 ?? 0);
   w.u8(header.isDraw ? 1 : 0);
@@ -350,6 +381,13 @@ export function writeGameResultStandard(
       // HasFlag(30) TW=True: u8 guildBonus
       w.u8(s.guildBonus ?? 0);
       // HasFlag(58) TW=False: omitted
+      if (effectiveMode === 10) {
+        w.u8((s.survivalA ?? 0) & 0xff);
+        w.u8((s.survivalB ?? 0) & 0xff);
+      } else if (effectiveMode === 12) {
+        w.u8((s.captainFlag ?? 0) & 0xff);
+        w.u32((s.captainKillerSlot ?? 0xffffffff) >>> 0);
+      }
     }
   }
 
@@ -360,6 +398,19 @@ export function writeGameResultStandard(
       w.u8(s.tailByte ?? 0);
     }
   }
+
+  if (effectiveMode === 14) {
+    w.u32((header.stageClearScore ?? 0) >>> 0);
+  }
+}
+
+/** GameResultData standard mode (S->C 151: sub_442C83 + sub_444D0B + sub_444A19 + sub_442C4E). */
+export function writeGameResultStandard(
+  w: PacketWriter,
+  header: GameResultHeader,
+  slots: PlayerResultEntry[],
+): void {
+  writeGameResultForMode(w, 0, header, slots);
 }
 
 /** PUserInfoResult (S->C 73, CTypedPacket, 0x004374A5) — TW v34 exact (NO CN field!). */

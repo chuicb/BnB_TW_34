@@ -151,7 +151,7 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | `196` | `0x00C4` | `sub_4DB622` → `619550` | `u8 playerCnt, playerCnt × (u32 itemCnt, itemCnt × InventoryItem)` | **完整背包道具清單**（對應 `C→S 280`） |
 | `198` | `0x00C6` | `sub_4DB62D` → `61B9DB` | `u8 playerCnt, playerCnt × 8 × (u32 itemId, str text)` | **8 格語音／稱號巨集清單**（對應 `C→S 282`） |
 | `201` | `0x00C9` | `sub_4DB5DB` → `6183F4` | `SmartStream` | 商場促銷表 |
-| `204` | `0x00CC` | `sub_4DB643` → `619D29` | `u8 cnt, cnt × (u8 flag, [if !=0: u32 giftId, u8 giftType(200=贈禮/201=活動/202=新手/203=VIP/205=情人針), u32 itemId, u32 qtyOrDays, u8 f1, u8 f2, u16 f3, str sender, str msg])` | **收到禮物／活動道具推播** |
+| `204` | `0x00CC` | `sub_4DB643` → `619D29` (`L476242–477408`) | `u8 localPlayerCnt`（**`1` 或 `2`，嚴禁 `>2` 否則溢位 `v177+33364` 之 `bool[2]`！**）, `localPlayerCnt × (u8 giftCnt, giftCnt × (u32 giftId, u8 giftType(200=贈禮/201=活動/202=新手/203=VIP/205=情人針), u32 itemId, u32 qtyOrDays, u8 autoAccepted, u8 f2, u16 qty, str sender, str msg))` | **收到禮物／活動道具推播**（內層依 `playerIdx` 各自回送 `C→S 275(u8 playerIdx, u16 cnt, ...)`） |
 | `206` | `0x00CE` | `sub_50BED9` | `SmartStream` | 地圖目錄表 |
 | `207` | `0x00CF` | `sub_5515D9` | `SmartStream`（`u16 cnt, cnt × (u32, u32, u32, str)`） | 過關／怪物資料表 |
 | `208` | `0x00D0` | `sub_4DEF00` (`Square`:`5E897C`) | `u8 flag72, u32 val, u8 f2, u16 roomId, u32 roomKey, u8 cnt, cnt × u8` | 頻道／大廳進入參數同步 |

@@ -28,7 +28,7 @@ import {
   isTenSlotChannel,
   makeSlotState3,
   type PlayerResultEntry,
-  writeGameResultStandard,
+  writeGameResultForMode,
   writeSlotAccessory,
   writeTimebombServer,
   writeUserSummary,
@@ -1258,6 +1258,9 @@ export function checkAndSettleMatch(
           bonusFlags: 0,
           guildBonus,
           tailByte: 0,
+          survivalA: sl.kills & 0xff,
+          survivalB: sl.alive ? 0 : 1,
+          captainFlag: sl.alive && outcome === "win" ? 1 : 0,
         });
       }
     } else if (i < 8) {
@@ -1265,8 +1268,35 @@ export function checkAndSettleMatch(
     }
   }
 
+  // CCaptainComponent (gameMode === 12, sub_444D64 L69002): highlight winning slot with most kills (or 0xFFFFFFFF).
+  if (!isDraw && room.gameMode === 12) {
+    let killerSlot = 0xffffffff;
+    let bestKills = -1;
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i]!;
+      if (e.kind === 1 && e.isWinner && (e.kills ?? 0) > bestKills) {
+        bestKills = e.kills ?? 0;
+        killerSlot = i;
+      }
+    }
+    for (const e of entries) {
+      if (e.kind === 1) e.captainKillerSlot = killerSlot;
+    }
+  }
+
+  // CStageClearComponent (gameMode === 14, sub_444DED L69034): aggregate human kill score.
+  const stageClearScore =
+    !isDraw && room.gameMode === 14
+      ? entries.reduce((sum, e) => sum + (e.kind === 1 ? (e.kills ?? 0) * 100 : 0), 0)
+      : 0;
+
   const res = PacketWriter.withOpcode(151, 3);
-  writeGameResultStandard(res, { winTeam: isDraw ? 0 : winTeam, isDraw }, entries);
+  writeGameResultForMode(
+    res,
+    room.gameMode,
+    { winTeam: isDraw ? 0 : winTeam, isDraw, stageClearScore },
+    entries,
+  );
   broadcastRoom(world, room, res);
   world.metrics.matchesSettled++;
 

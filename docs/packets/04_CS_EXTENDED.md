@@ -49,16 +49,16 @@
 | `308` | `0x0134` | `sub_63DA1C` | `u8 playerIdx`, `u8 accept` | 回覆情侶求婚 |
 | `309` | `0x0135` | `sub_63E8AC` | `u8 playerIdx` | 解除情侶關係（分手） |
 | `310` | `0x0136` | `CGachaponDlg::sub_647DC8` | `u32 gachaItemId` | **抽轉蛋（Gachapon Spin）** |
-| `311` | `0x0137` | `643199` / `6471C1` | *(empty)* | 查詢／刷新購物車或轉蛋狀態 |
+| `311` | `0x0137` | `CBasketDlg::643199` (`L514161`) / `CGachaponDlg::6471C1` (`L517549`) | *(empty)* | 關閉驚喜蛋／轉蛋視窗單向通知（送出後立即呼叫 `vtable[+152]` 關閉，無需回包） |
 | `312` | `0x0138` | `sub_6128FF` + `60E9D4` | `str nexonPass`, `u32 shopItemId`, `u32 periodOrOpt` ＋同 `273` 尾隨 | KR 專用密碼確認購（**`IsNation(1)` TW=停用**） |
-| `313` | `0x0139` | `sub_612C03` | `u8 playerIdx` | 購買特殊功能道具後刷新角色旗標 |
+| `313` | `0x0139` | `sub_612C03` (`L471701`) | `u8 playerIdx` | 使用 `category==35` 特殊功能道具後之單向通知（已先更新本地旗標，無需回包） |
 | `314` | `0x013A` | `4C48B5` (`L175140`, 設 `CUserMap[2572]=1`) | *(empty)* | **請求自身 1P/2P 大廳名片刷新**（回 **`S→C 256`** `sub_4C51BC` 清除 `CUserMap[2572]=0`） |
 | `315` | `0x013B` | `sub_646201` (`L516785`) | `u8 playerIdx`, `u32 basketId (f8)`, `u32 hammerItemId (f4)`, `u32 groupId (f0)`, `u32 eggSlot` (`5 - remain`) | **驚喜蛋敲蛋（`CBasketDlg`, `"BasketDlgBreakingEgg"`）**（回 **`S→C 257`** `loc_6469F7`！） |
 | `316` | `0x013C` | `CBasketDlg::sub_6451E1` (`L516127`) | *(empty)* | **開啟驚喜蛋視窗：請求獎池清單**（緊接送 `317`；回 **`S→C 259`** `sub_64436D`，設 `this[52]=1` 已載入旗標） |
 | `317` | `0x013D` | `CBasketDlg::sub_6451E1` (`L516130`) | `u8 playerIdx` | **開啟驚喜蛋視窗：請求彩蛋籃子清單**（回 **`S→C 258`** `sub_646C3A`） |
 | `318` | `0x013E` | `sub_643138` (`L514150`) | `u32 itemId`, `u8 playerIdx` | **驚喜蛋籃子重洗／開局登記**（`BasketDlgThrowAwayEggs` `L516688` 與首敲前 `L516784` 呼叫；回 `S→C 258`） |
 | `319` | `0x013F` | `sub_577A6C`（動態 `v10=319`） | `u8 subParam` | 請求進入商場伺服器位址（Shop/Market） |
-| `320` | `0x0140` | `sub_57780C` | `u8 param` | 通知商場切換狀態 |
+| `320` | `0x0140` | `sub_57780C` (`L339787`, 呼叫點 `CMyPageDialog` 分頁 `9` `CGameCardWnd` `L364034`) | `u8 playerIdx` | 未連上商場（`!sub_593B0D()`）時切換 MyPage 分頁 9 觸發；回 `S→C 261(u8 1)`（若在房間內切勿覆寫 `stage`） |
 | `321` | `0x0141` | `sub_577B7D` | *(empty)* | 進入市集（`destType == 2`）後緊接送出之初始化請求 |
 | `324` | `0x0144` | `CUserMarketStage::sub_5DEE00` | `u8 playerCnt`, `u8 playerIdx` | 離開玩家市集 |
 | `325` | `0x0145` | `CChatStage::sub_4D27EA` (`L187036`) | `str selfName`, `str inputText` | GM 特權指令（需 `sub_676ED8(2)`） |

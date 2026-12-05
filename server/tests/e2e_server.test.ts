@@ -3,7 +3,12 @@ import dgram from "node:dgram";
 import type { Socket } from "bun";
 import { PacketReader, PacketWriter } from "../src/codec/packet.ts";
 import { decodeSmartStream, SmartStreamReader } from "../src/codec/smartStream.ts";
-import { writeMarketItem } from "../src/codec/structs.ts";
+import {
+  type PlayerResultEntry,
+  writeGameResultForMode,
+  writeGameResultStandard,
+  writeMarketItem,
+} from "../src/codec/structs.ts";
 import {
   ENC_STR_KEY_PASS,
   ENC_STR_KEY_USER,
@@ -6994,7 +6999,11 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     a.chClient.send(PacketWriter.withOpcode(288, 2));
     const p204 = await a.chClient.waitOpcode(204);
     expect(p204.raw.byteLength).toBeLessThan(MAX_RX_PACKET_LEN);
-    expect(p204.reader.u8()).toBeLessThan(230);
+    // sub_619D29 (L476242): outer u8 is localPlayerCnt (1|2), inner u8 is giftCnt for that player
+    expect(p204.reader.u8()).toBe(1);
+    const giftCnt204 = p204.reader.u8();
+    expect(giftCnt204).toBeGreaterThan(0);
+    expect(giftCnt204).toBeLessThan(230);
     srv.db.deleteAllMemos(chA.id);
     srv.db.db.query("DELETE FROM gifts WHERE to_char_id = ?").run(chA.id);
 
@@ -8698,6 +8707,434 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       await Bun.sleep(25);
     } finally {
       p34Srv.stop();
+    }
+  });
+
+  test("51. Phase 35: S->C 204 nested 1P/2P gift layout (sub_619D29), mode-aware S->C 151 (Survival/Captain/StageClear/isDraw), CS 311/313/317/318 2P & CS 320 stage preservation", async () => {
+    // Helper: parse exact CA.exe sub_619D29 (L476242..477408) S->C 204 packet down to remaining === 0
+    const parseSc204 = (r: PacketReader) => {
+      const playerCnt = r.u8();
+      const players: Array<
+        Array<{
+          giftId: number;
+          giftType: number;
+          itemId: number;
+          days: number;
+          f1: number;
+          f2: number;
+          qty: number;
+          sender: string;
+          msg: string;
+        }>
+      > = [];
+      for (let p = 0; p < playerCnt; p++) {
+        const giftCnt = r.u8();
+        const list = [];
+        for (let g = 0; g < giftCnt; g++) {
+          list.push({
+            giftId: r.u32(),
+            giftType: r.u8(),
+            itemId: r.u32(),
+            days: r.u32(),
+            f1: r.u8(),
+            f2: r.u8(),
+            qty: r.u16(),
+            sender: r.str(),
+            msg: r.str(),
+          });
+        }
+        players.push(list);
+      }
+      expect(r.remaining).toBe(0);
+      return players;
+    };
+
+    // Helper: parse exact CA.exe CGameResultDocument S->C 151 packet down to remaining === 0
+    const parseSc151 = (r: PacketReader, gameMode: number) => {
+      const winTeam = r.u8();
+      const f1 = r.u8();
+      const isDraw = r.u8() !== 0;
+      const f3 = r.u8();
+      const f4 = r.u8();
+      const effective = isDraw ? 0 : gameMode;
+      const slots: Array<{
+        kind: number;
+        authKey?: number;
+        kills?: number;
+        survivalA?: number;
+        survivalB?: number;
+        captainFlag?: number;
+        captainKillerSlot?: number;
+      }> = [];
+      for (let i = 0; i < 8; i++) {
+        const kind = r.u8();
+        if (kind === 2) {
+          r.u8(); r.bool(); r.u8();
+          slots.push({ kind, kills: r.u16() });
+        } else if (kind === 1) {
+          const authKey = r.u32();
+          r.u8(); r.bool(); r.u8();
+          const kills = r.u8();
+          r.u32(); r.bool(); r.u32();
+          r.u16(); r.u16(); r.u16(); r.u8();
+          r.u8(); r.u16(); r.u16(); r.u32(); r.u8();
+          let survivalA: number | undefined;
+          let survivalB: number | undefined;
+          let captainFlag: number | undefined;
+          let captainKillerSlot: number | undefined;
+          if (effective === 10) {
+            survivalA = r.u8();
+            survivalB = r.u8();
+          } else if (effective === 12) {
+            captainFlag = r.u8();
+            captainKillerSlot = r.u32();
+          }
+          slots.push({ kind, authKey, kills, survivalA, survivalB, captainFlag, captainKillerSlot });
+        } else {
+          slots.push({ kind });
+        }
+      }
+      const tails: number[] = [];
+      for (const s of slots) {
+        if (s.kind === 1) tails.push(r.u8());
+      }
+      const stageClearScore = effective === 14 ? r.u32() : undefined;
+      expect(r.remaining).toBe(0);
+      return { winTeam, f1, isDraw, f3, f4, slots, tails, stageClearScore };
+    };
+
+    // (1) Unit verification of all 6 specialized CGameResultDocument subclasses + isDraw fallback + 10-slot cap
+    const sampleSlots: PlayerResultEntry[] = [
+      {
+        kind: 1,
+        authKey: 101,
+        teamId: 0,
+        isWinner: true,
+        rank: 1,
+        kills: 3,
+        totalExp: 500,
+        totalLucci: 1000,
+        gainedExp: 195,
+        gainedLucci: 400,
+        survivalA: 3,
+        survivalB: 0,
+        captainFlag: 1,
+        captainKillerSlot: 0,
+        tailByte: 7,
+      },
+      {
+        kind: 1,
+        authKey: 202,
+        teamId: 1,
+        isWinner: false,
+        rank: 2,
+        kills: 1,
+        totalExp: 200,
+        totalLucci: 800,
+        gainedExp: 65,
+        gainedLucci: 130,
+        survivalA: 1,
+        survivalB: 1,
+        captainFlag: 0,
+        captainKillerSlot: 0,
+        tailByte: 2,
+      },
+      { kind: 2, teamId: 1, isWinner: false, rank: 3, kills: 0 },
+      { kind: 0 }, { kind: 0 }, { kind: 0 }, { kind: 0 }, { kind: 0 },
+      // Extra ladder slots 8..9 must NEVER be serialized (CA.exe loops strictly 0..7)
+      { kind: 1, authKey: 901, kills: 9 },
+      { kind: 1, authKey: 902, kills: 8 },
+    ];
+    const encodeMode = (mode: number, isDraw: boolean, stageClearScore = 0): Uint8Array => {
+      const w = new PacketWriter();
+      writeGameResultForMode(w, mode, { winTeam: 0, isDraw, stageClearScore }, sampleSlots);
+      return w.toBytes();
+    };
+    const wStd = new PacketWriter();
+    writeGameResultStandard(wStd, { winTeam: 0, isDraw: false }, sampleSlots);
+    const stdBytes = wStd.toBytes();
+
+    // Standard / Kart(1) / Bula(2) / Event2004(3) / RabbitCatch(4) / Hedgehog(11) / Timebomb(13) / Tutorial(15) / AIBattle(16)
+    for (const mode of [0, 1, 2, 3, 4, 11, 13, 15, 16]) {
+      const buf = encodeMode(mode, false);
+      expect(buf.byteLength).toBe(stdBytes.byteLength);
+      const parsed = parseSc151(new PacketReader(buf), mode);
+      expect(parsed.slots.length).toBe(8);
+      expect(parsed.tails).toEqual([7, 2]);
+    }
+    // Survival(10): +2 bytes per kind===1 slot (2 human slots -> +4 bytes)
+    const survBuf = encodeMode(10, false);
+    expect(survBuf.byteLength).toBe(stdBytes.byteLength + 4);
+    const survParsed = parseSc151(new PacketReader(survBuf), 10);
+    expect(survParsed.slots[0]?.survivalA).toBe(3);
+    expect(survParsed.slots[0]?.survivalB).toBe(0);
+    expect(survParsed.slots[1]?.survivalA).toBe(1);
+    expect(survParsed.slots[1]?.survivalB).toBe(1);
+
+    // Captain(12): +5 bytes per kind===1 slot (2 human slots -> +10 bytes)
+    const capBuf = encodeMode(12, false);
+    expect(capBuf.byteLength).toBe(stdBytes.byteLength + 10);
+    const capParsed = parseSc151(new PacketReader(capBuf), 12);
+    expect(capParsed.slots[0]?.captainFlag).toBe(1);
+    expect(capParsed.slots[0]?.captainKillerSlot).toBe(0);
+    expect(capParsed.slots[1]?.captainFlag).toBe(0);
+    expect(capParsed.slots[1]?.captainKillerSlot).toBe(0);
+
+    // StageClear(14): +4 trailing bytes after sub_442C4E tail
+    const scBuf = encodeMode(14, false, 45600);
+    expect(scBuf.byteLength).toBe(stdBytes.byteLength + 4);
+    const scParsed = parseSc151(new PacketReader(scBuf), 14);
+    expect(scParsed.stageClearScore).toBe(45600);
+
+    // isDraw=true forces standard sub_444D0B byte length even for modes 10, 12, 14 (CA.exe L257492)
+    for (const mode of [10, 12, 14]) {
+      const drawBuf = encodeMode(mode, true, 9999);
+      expect(drawBuf.byteLength).toBe(stdBytes.byteLength);
+      const drawParsed = parseSc151(new PacketReader(drawBuf), mode);
+      expect(drawParsed.isDraw).toBe(true);
+      expect(drawParsed.stageClearScore).toBeUndefined();
+    }
+
+    // (2) Live server: 1P with 4 gifts (heap-overflow regression — outer u8 MUST be 1, inner u8 MUST be 4!)
+    const p35Srv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        dbPath: ":memory:",
+        assetsDir: "..",
+        matchReturnProbeMs: 100,
+      }),
+    );
+    try {
+      const sender = await loginAndEnterChannel(p35Srv, "p35_send", "pw");
+      const solo = await loginAndEnterChannel(p35Srv, "p35_solo", "pw");
+      const soloChar = p35Srv.db.getCharacterByNickname("p35_solo")!;
+      for (let i = 1; i <= 4; i++) {
+        p35Srv.db.addGift(soloChar.id, "p35_send", 1001, 1, `禮物#${i}`);
+      }
+      solo.chClient.send(PacketWriter.withOpcode(288, 2));
+      const solo204 = parseSc204((await solo.chClient.waitOpcode(204)).reader);
+      expect(solo204.length).toBe(1); // localPlayerCnt === 1 (NOT 4!)
+      expect(solo204[0]!.length).toBe(4); // giftCnt === 4
+      expect(solo204[0]!.map((g) => g.msg).sort()).toEqual(["禮物#1", "禮物#2", "禮物#3", "禮物#4"]);
+
+      // (3) 2P dual-account: online gift push to 2P places gift in bucket [1], list returns both buckets,
+      //     and C->S 275(playerIdx=1) claims into 2P's inventory!
+      const lc = await TestClient.open(p35Srv.ports.loginTcp);
+      const auth2p = PacketWriter.withOpcode(2, 2);
+      auth2p.u8(2);
+      auth2p.encStr("p35_1p", ENC_STR_KEY_USER);
+      auth2p.encStr("pw", ENC_STR_KEY_PASS);
+      auth2p.encStr("p35_2p", ENC_STR_KEY_USER);
+      auth2p.encStr("pw", ENC_STR_KEY_PASS);
+      auth2p.raw(new Uint8Array(16));
+      auth2p.u32(0);
+      auth2p.u32(0x7f000001);
+      lc.send(auth2p);
+      const duoAuth = parseSc4LoginOk((await lc.waitOpcode(4)).reader);
+      expect(duoAuth.length).toBe(2);
+      lc.close();
+
+      const duoCh = await TestClient.open(p35Srv.ports.channelTcp);
+      const c6 = PacketWriter.withOpcode(6, 2);
+      c6.u8(2);
+      c6.str("p35_1p"); c6.u32(duoAuth[0]!.authKey);
+      c6.str("p35_2p"); c6.u32(duoAuth[1]!.authKey);
+      duoCh.send(c6);
+      await duoCh.waitOpcode(196);
+      await duoCh.waitOpcode(78);
+
+      const giftTo2p = PacketWriter.withOpcode(283, 2);
+      giftTo2p.u32(1002);
+      giftTo2p.str("p35_2p");
+      giftTo2p.str("給2P的盾牌");
+      sender.chClient.send(giftTo2p);
+      await sender.chClient.waitOpcode(238);
+
+      const push2p = parseSc204((await duoCh.waitOpcode(204)).reader);
+      expect(push2p.length).toBe(2); // localPlayerCnt === 2
+      expect(push2p[0]!.length).toBe(0); // 1P has 0
+      expect(push2p[1]!.length).toBe(1); // 2P has 1!
+      const gift2pId = push2p[1]![0]!.giftId;
+      expect(push2p[1]![0]!.itemId).toBe(1002);
+      expect(push2p[1]![0]!.msg).toBe("給2P的盾牌");
+
+      // Add an offline gift for 1P -> C->S 288 returns [[1P gift], [2P gift]]
+      const char1p = p35Srv.db.getCharacterByNickname("p35_1p")!;
+      const char2p = p35Srv.db.getCharacterByNickname("p35_2p")!;
+      p35Srv.db.addGift(char1p.id, "p35_send", 1003, 1, "給1P的道具");
+      duoCh.send(PacketWriter.withOpcode(288, 2));
+      const both204 = parseSc204((await duoCh.waitOpcode(204)).reader);
+      expect(both204.length).toBe(2);
+      expect(both204[0]!.length).toBe(1);
+      expect(both204[0]![0]!.itemId).toBe(1003);
+      expect(both204[1]!.length).toBe(1);
+      expect(both204[1]![0]!.giftId).toBe(gift2pId);
+
+      // 2P accepts via C->S 275(playerIdx=1, cnt=1, giftId, 1) -> inventory lands in 2P only
+      const qtyOf = (charId: number, itemId: number) =>
+        p35Srv.db.getInventory(charId).filter((i) => i.item_id === itemId).reduce((s, i) => s + i.quantity, 0);
+      const qty2pBefore = qtyOf(char2p.id, 1002);
+      const qty1pBefore = qtyOf(char1p.id, 1002);
+      const ack275 = PacketWriter.withOpcode(275, 2);
+      ack275.u8(1); // playerIdx = 1 (2P)
+      ack275.u16(1);
+      ack275.u32(gift2pId);
+      ack275.u32(1); // accept
+      duoCh.send(ack275);
+      await duoCh.waitOpcode(196);
+      expect(qtyOf(char2p.id, 1002)).toBeGreaterThan(qty2pBefore);
+      expect(qtyOf(char1p.id, 1002)).toBe(qty1pBefore);
+
+      // (4) C->S 317/318 2P basket isolation & C->S 311/313 silent no-ops
+      const bAdd2p = PacketWriter.withOpcode(318, 2);
+      bAdd2p.u32(1001);
+      bAdd2p.u8(1); // playerIdx = 1 (2P)
+      duoCh.send(bAdd2p);
+      const b258_2p = await duoCh.waitOpcode(258);
+      expect(b258_2p.reader.u32()).toBe(1);
+      expect(b258_2p.reader.u32()).toBe(1001);
+
+      const bList1p = PacketWriter.withOpcode(317, 2);
+      bList1p.u8(0); // playerIdx = 0 (1P) — must stay empty!
+      duoCh.send(bList1p);
+      const b258_1p = await duoCh.waitOpcode(258);
+      expect(b258_1p.reader.u32()).toBe(0);
+
+      duoCh.send(PacketWriter.withOpcode(311, 2)); // close gacha/basket notify -> silent
+      const p313 = PacketWriter.withOpcode(313, 2);
+      p313.u8(1); // subType 35 notify -> silent
+      duoCh.send(p313);
+      // Confirm no spurious packets via immediate ping C->S 13 -> S->C 18
+      const ping35 = PacketWriter.withOpcode(13, 2);
+      ping35.u32(0x3535);
+      duoCh.send(ping35);
+      const afterSilent = await duoCh.waitFor((p) => p.opcode === 18 || p.opcode === 261 || p.opcode === 258);
+      expect(afterSilent.opcode).toBe(18);
+
+      // (5) Live E2E matches in gameMode 10 (Survival), 12 (Captain), and 14 (StageClear) + C->S 320 in waiting room
+      for (const mode of [10, 12, 14] as const) {
+        const cr = PacketWriter.withOpcode(75, 2);
+        cr.str(`mode_${mode}`);
+        cr.str("");
+        cr.u8(mode); // gameMode
+        cr.u8(1); // pCnt = 1
+        cr.u8(0); // charId = 0
+        cr.u32(1); // mapId = 1
+        sender.chClient.send(cr);
+        const r82 = await sender.chClient.waitOpcode(82);
+        expect(r82.reader.u8()).toBe(0);
+        const roomId = r82.reader.u16();
+        const roomKey = r82.reader.u32();
+
+        const jn = PacketWriter.withOpcode(76, 2);
+        jn.u16(roomId);
+        jn.u32(roomKey);
+        jn.str("");
+        solo.chClient.send(jn);
+        expect((await solo.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+        // Verify C->S 320 inside waiting room returns S->C 261(1) WITHOUT stomping session.stage === "prepare"!
+        if (mode === 10) {
+          const senderSess = [...p35Srv.world.sessions].find(
+            (s) => s.primary?.character.nickname === "p35_send" && s.service === "channel",
+          )!;
+          expect(senderSess.stage).toBe("prepare");
+          const c320 = PacketWriter.withOpcode(320, 2);
+          c320.u8(0);
+          sender.chClient.send(c320);
+          expect((await sender.chClient.waitOpcode(261)).reader.u8()).toBe(1);
+          expect(senderSess.stage).toBe("prepare");
+        }
+
+        // Put guest on team 1 & ready up, start match
+        const tm = PacketWriter.withOpcode(87, 2);
+        tm.u8((0 << 4) | 1);
+        solo.chClient.send(tm);
+        await sender.chClient.waitOpcode(107);
+        const rdy = PacketWriter.withOpcode(85, 2);
+        rdy.u8(1);
+        rdy.u32(0);
+        solo.chClient.send(rdy);
+        await sender.chClient.waitOpcode(105);
+
+        const start = PacketWriter.withOpcode(93, 2);
+        start.u32(1);
+        start.u32(0);
+        start.u8(0);
+        start.u32(1);
+        sender.chClient.send(start);
+        await sender.chClient.waitOpcode(115);
+        await solo.chClient.waitOpcode(115);
+
+        // Both report loaded (C->S 130) -> S->C 137
+        sender.chClient.send(PacketWriter.withOpcode(130, 2));
+        solo.chClient.send(PacketWriter.withOpcode(130, 2));
+        await sender.chClient.waitOpcode(137);
+        await solo.chClient.waitOpcode(137);
+
+        // Eliminate guest (slot 1 dies by host slot 0 via C->S 113 subType=4) -> triggers S->C 151!
+        const die = PacketWriter.withOpcode(113, 2);
+        die.u8((0x4 << 4) | 1);
+        die.u16(200);
+        die.u16(240);
+        die.u8(0); // killerSlot = host slot 0
+        die.u8(0); // dropCnt = 0
+        solo.chClient.send(die);
+
+        const res151 = parseSc151((await sender.chClient.waitOpcode(151)).reader, mode);
+        await solo.chClient.waitOpcode(151);
+        expect(res151.isDraw).toBe(false);
+        if (mode === 10) {
+          expect(res151.slots[0]?.survivalA).toBe(1);
+          expect(res151.slots[0]?.survivalB).toBe(0);
+          expect(res151.slots[1]?.survivalB).toBe(1);
+        } else if (mode === 12) {
+          expect(res151.slots[0]?.captainFlag).toBe(1);
+          expect(res151.slots[0]?.captainKillerSlot).toBe(0);
+          expect(res151.slots[1]?.captainKillerSlot).toBe(0);
+        } else if (mode === 14) {
+          expect(res151.stageClearScore).toBe(100);
+        }
+
+        // Wait for post-match S->C 185 probe, answer C->S 146(1), verify S->C 156 return to room & leave
+        await sender.chClient.waitOpcode(185);
+        await solo.chClient.waitOpcode(185);
+        const ack146 = PacketWriter.withOpcode(146, 2);
+        ack146.u8(1);
+        sender.chClient.send(ack146);
+        solo.chClient.send(ack146);
+        await sender.chClient.waitOpcode(156);
+        await solo.chClient.waitOpcode(156);
+        solo.chClient.send(PacketWriter.withOpcode(78, 2));
+        sender.chClient.send(PacketWriter.withOpcode(78, 2));
+        await solo.chClient.waitOpcode(70);
+        await sender.chClient.waitOpcode(70);
+      }
+
+      // Verify C->S 320 on "shop" stage DOES reset back to "lobby"
+      const senderSess = [...p35Srv.world.sessions].find(
+        (s) => s.primary?.character.nickname === "p35_send" && s.service === "channel",
+      )!;
+      senderSess.stage = "shop";
+      const c320Shop = PacketWriter.withOpcode(320, 2);
+      c320Shop.u8(0);
+      sender.chClient.send(c320Shop);
+      expect((await sender.chClient.waitOpcode(261)).reader.u8()).toBe(1);
+      expect(String(senderSess.stage)).toBe("lobby");
+
+      duoCh.close();
+      sender.chClient.close();
+      solo.chClient.close();
+      await Bun.sleep(25);
+    } finally {
+      p35Srv.stop();
     }
   });
 });

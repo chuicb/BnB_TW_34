@@ -274,13 +274,20 @@ u8  guildExpOrBonus;
 // u16 extraBonus (cap 999), u32 ex1, u32 ex2
 ```
 
-### 模式差異
-| 模式 | 解析函式 | 每槽附加（`slotKind == 1` 時） | 8 槽之後 |
+### 模式差異（`CComponent` 工廠 `sub_5308FD` `L269891–269974`；`CGameStage` 分派 `L257488–257511`）
+
+> **重要規則**：
+> 1. **`isDraw != 0` 強制回落標準格式**：`L257492` 檢查 `*((DWORD*)sub_442D04(doc) + 2) != 0`（5 位元組檔頭第 3 個 `u8` = `isDraw`）；若非 `0`，**任何模式皆直接呼叫 `sub_444D0B`**，不讀模式附加欄位。
+> 2. **全部固定 8 槽（`0..7`）**：`sub_444D0B` (`L68969`)、`sub_444D64` (`L69007`)、`sub_444E0C` (`L69063`) 與後處理迴圈 (`L257522`) 皆硬編碼 `i < 8`；10 槽天梯頻道的槽 `8..9` 永不寫入 `S→C 151`。
+
+| 模式（`gameMode` / `CComponent` ID） | 解析函式 | 每槽附加（`slotKind == 1` 時） | 8 槽之後 |
 |---|---|---|---|
-| 一般 / Bula / 捉兔 / AI 對戰 | `sub_444D0B` | 無 | `sub_442C4E`（每 `slotKind==1` 槽 1 個 `u8`） |
-| 隊長模式（Captain） | `sub_444D64` | `u8`, `u32` | `sub_442C4E` |
-| 生存模式（Survival） | `sub_444E0C` | `u8`, `u8` | `sub_442C4E` |
-| 過關模式（StageClear） | `sub_444DED` | 無 | `sub_442C4E` + `u32 stageClearTimeOrScore` |
+| 一般 (`0`) / Kart (`1`) / 捉兔 (`4`) / 刺蝟 (`11`) / 定時炸彈 (`13`) / 練習 (`15`) / AI 對戰 (`16`) | `sub_444D0B` (`L68964`) | 無 | `sub_442C4E`（每 `slotKind==1` 槽 1 個 `u8`） |
+| Bula / 塗鴉 (`2`) | `sub_444D3A` (`L68975`) | 無（僅複製客戶端本地 `a3` 陣列至 `this+1310`） | `sub_442C4E` |
+| Event2004 (`3`) | `sub_444DC3` (`L69012`) | 無（僅掃描本地 `a3` 寫入 `this+1318`） | `sub_442C4E` |
+| 生存模式 Survival (`10`) | `sub_444E0C` (`L69039`) | `u8` (`+1024+40*slot`), `u8` (`+1025+40*slot`) | `sub_442C4E` |
+| 隊長模式 Captain (`12`) | `sub_444D64` (`L68988`) | `u8` (`+1026+40*slot`), `u32 killerSlot`（`+1308`，初始 `-1`/`0xFFFFFFFF`，命中顯示圖示 `24`） | `sub_442C4E` |
+| 過關模式 StageClear (`14`) | `sub_444DED` (`L69028`) | 無 | `sub_442C4E` + `u32 stageClearTimeOrScore` (`+1309`) |
 
 ---
 

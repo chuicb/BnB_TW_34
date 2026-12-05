@@ -116,4 +116,14 @@ Before launching the original TW v34 `CA.exe` against this server on Windows (ke
 4. **GM commands**: Privileged slash commands (`/lucci`, `/cash`, `/notice` via `C→S 364`) are locked to accounts with `is_gm = 1` by default — run `bun run admin -- set-gm <username> 1` (or set `BNB_OPEN_GM_COMMANDS=true` in local dev only).
 5. **Docker `./data` permissions**: The container runs as non-root `bun` (UID 1000). When mounting `./data:/app/data`, ensure the host directory is writable by UID 1000 (`mkdir -p data && chown 1000:1000 data`).
 
+### Live-Connect Smoke Checklist (Windows `CA.exe`)
+
+1. **Pre-flight config check**: `bun run admin -- check-config config.example.json` (or your `BNB_CONFIG_FILE`) exits `0` with zero validation errors; confirm `BNB_PUBLIC_IP` equals the LAN/loopback IP visible from the Windows host.
+2. **Ports open on server host**: TCP `3838` (Login), `3840` (Channel), `3841` (Shop), `3842` (Square) — or your customized `.env` ports — plus UDP `3839` (login probe, `loginPort + 1`) and `3850` (P2P relay), matching `multisvr.ssd` for login.
+3. **Login → Channel → Lobby**: Register or sign in (`C→S 2`), pick a channel, confirm top-3 podium (`C→S 299` → `S→C 240`, `<=3` cards), self card refresh (`C→S 314` → `S→C 256`), and memo list.
+4. **Room & Match settlement**: Create a room, verify 2-player start (`S→C 115` → `S→C 137`), bomb/UDP relay sync, settlement (`S→C 151` — Standard plus Survival `10`, Captain `12`, StageClear `14`, and draw fallback), and automatic return to waiting room (`S→C 185` → `C→S 146` → `S→C 156`).
+5. **Shop, 1P/2P Gifts & Market**: Open Shop (`C→S 319` → `S→C 261`), verify catalog (`S→C 64`) & balance (`S→C 199`), open MyPage (`C→S 298/305` → `S→C 224` with sanitized `chargeUrl`), send `>=3` gifts to 1P and 1 online gift to 2P (`S→C 204` nested `localPlayerCnt` `1|2` → `C→S 275`), spin gachapon / basket (`C→S 315..318`), and list/buy on UserMarket (`C→S 328..333`).
+6. **Square & Guild**: Enter Square (`C→S 388` → `S→C 373`), confirm movement/chat and return (`C→S 389`); verify guild create/join/mark (`C→S 377` → `S→C 353`).
+7. **Toolchain note**: `server/package.json` uses `typescript 7.1.1-rc` (checked `npm view typescript dist-tags`: `latest` is `7.0.2`, `rc` is `7.1.1-rc`; no newer stable `7.1.x` exists yet).
+
 
