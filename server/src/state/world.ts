@@ -578,7 +578,8 @@ export class WorldState {
 
   /** Prune expired entries from per-character/account/IP rate-limit trackers to keep memory bounded. */
   public pruneRateLimitTrackers(now = Date.now()): void {
-    const qmarkCutoff = now - 60_000;
+    const rl = this.config.rateLimits;
+    const qmarkCutoff = now - Math.max(60_000, rl.qmarkCooldownMs);
     for (const [k, ts] of this.lastQmarkByCharId) {
       if (ts < qmarkCutoff) this.lastQmarkByCharId.delete(k);
     }
@@ -586,20 +587,21 @@ export class WorldState {
     for (const [k, rec] of this.dailyQmarkByCharId) {
       if (rec.day !== twDay) this.dailyQmarkByCharId.delete(k);
     }
-    const megaCutoff = now - 60_000;
+    const megaCutoff = now - Math.max(60_000, rl.megaphoneCooldownMs);
     for (const [k, ts] of this.lastMegaphoneByCharId) {
       if (ts < megaCutoff) this.lastMegaphoneByCharId.delete(k);
     }
+    const reportCutoff = now - Math.max(60_000, rl.reportCooldownMs);
     for (const [k, ts] of this.lastReportByCharId) {
-      if (ts < megaCutoff) this.lastReportByCharId.delete(k);
+      if (ts < reportCutoff) this.lastReportByCharId.delete(k);
     }
-    const couponCutoff = now - 10_000;
+    const couponCutoff = now - rl.couponWindowMs;
     for (const [k, arr] of this.couponAttemptsByAccount) {
       const kept = arr.filter((ts) => ts >= couponCutoff);
       if (kept.length === 0) this.couponAttemptsByAccount.delete(k);
       else if (kept.length !== arr.length) this.couponAttemptsByAccount.set(k, kept);
     }
-    const loginCutoff = now - 60_000;
+    const loginCutoff = now - rl.loginWindowMs;
     for (const [ip, arr] of this.loginFailuresByIp) {
       const kept = arr.filter((ts) => ts >= loginCutoff);
       if (kept.length === 0) this.loginFailuresByIp.delete(ip);

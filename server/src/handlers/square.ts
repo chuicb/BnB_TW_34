@@ -31,7 +31,7 @@ import type { SquarePlayerState, WorldState } from "../state/world.ts";
 
 const SQUARE_BOMB_FUSE_MS = 2_500;
 const MAX_SQUARE_BOMBS = 256;
-const SQUARE_ROOM_COOLDOWN_MS = 3_000;
+// Square room shortcut cooldown is read dynamically from `world.config.rateLimits.squareRoomCooldownMs`.
 
 /** Resolve the preferred real battle channel for a Square session (restoring pre-Square channel if valid). */
 function resolveSquareTargetChannel(world: WorldState, session: ClientSession) {
@@ -568,7 +568,7 @@ export function handleSquareChallengeReply(world: WorldState, session: ClientSes
 export function handleSquareRoomShortcut(world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated) return;
   const now = Date.now();
-  if (session.lastSquareRoomAt > 0 && now - session.lastSquareRoomAt < SQUARE_ROOM_COOLDOWN_MS) {
+  if (session.lastSquareRoomAt > 0 && now - session.lastSquareRoomAt < world.config.rateLimits.squareRoomCooldownMs) {
     return;
   }
   session.lastSquareRoomAt = now;

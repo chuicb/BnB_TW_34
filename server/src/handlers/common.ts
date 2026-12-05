@@ -11,8 +11,7 @@ import { writeUserInfoResult } from "../codec/structs.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 
-const MEGAPHONE_COOLDOWN_MS = 3_000;
-const REPORT_COOLDOWN_MS = 5_000;
+// Cooldown windows are read dynamically from `world.config.rateLimits`.
 
 /** C->S 13: Ping / keep-alive -> S->C 18 (sub_4E1393: u32 serverTimeMs, u32 clientEchoMs). */
 export function handlePing(session: ClientSession, r: PacketReader): void {
@@ -165,7 +164,7 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
 
   const now = Date.now();
   const lastAt = Math.max(session.lastMegaphoneAt, world.lastMegaphoneByCharId.get(sender.character.id) ?? 0);
-  if (lastAt > 0 && now - lastAt < MEGAPHONE_COOLDOWN_MS) {
+  if (lastAt > 0 && now - lastAt < world.config.rateLimits.megaphoneCooldownMs) {
     return;
   }
   // Charge the global megaphone Lucci fee atomically inside a transaction.
@@ -399,7 +398,7 @@ export function handleReportPlayer(world: WorldState, session: ClientSession, r:
   if (!p) return;
   const now = Date.now();
   const lastAt = Math.max(session.lastReportAt, world.lastReportByCharId.get(p.character.id) ?? 0);
-  if (lastAt > 0 && now - lastAt < REPORT_COOLDOWN_MS) {
+  if (lastAt > 0 && now - lastAt < world.config.rateLimits.reportCooldownMs) {
     return;
   }
   const targetName = r.remaining >= 2 ? r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32) : "";

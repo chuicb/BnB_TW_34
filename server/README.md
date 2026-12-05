@@ -65,7 +65,7 @@ bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.
 | `BNB_DB_PATH` | `data/bnb_tw34.db` | SQLite database file path |
 | `BNB_SEED_WELCOME_COUPON` | `true` (`false` in Docker) | Seed default `WELCOME2026` coupon on startup |
 | `BNB_ASSETS_DIR` | `..` | Directory of client `.ssd` / `.idx` files for `C→S 0` hot-sync & validation (empty = disable) |
-| `BNB_CONFIG_FILE` | *(empty)* | Optional external JSON config override file (see `config.example.json`) |
+| `BNB_CONFIG_FILE` | *(empty)* | Optional external JSON config override file (`economy`, `settlement`, `rateLimits`, `starterItems`, extra catalogs; see `config.example.json`) |
 | `BNB_CHARGE_URL` | *(empty)* | Optional safe `http(s)` cash-charge URL passed in `S→C 16` / `S→C 224` |
 | `BNB_AUTO_REGISTER` | `true` (`false` in Docker) | Auto-create account on first login (`false` to require explicit registration) |
 | `BNB_OPEN_GM_COMMANDS` | `false` | Allow privileged GM slash commands for non-GM accounts (dev only) |

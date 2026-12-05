@@ -1099,7 +1099,7 @@ export function handleGuildPendingCount(world: WorldState, session: ClientSessio
   session.send(w);
 }
 
-const GUILD_INVITE_TTL_MS = 5 * 60_000;
+// Pending guild invite TTL is read dynamically from `world.config.rateLimits.guildInviteTtlMs`.
 
 /**
  * C->S 357: Decline / refuse guild invite (sub_4E0571: u8 reason, str targetName, str inviterName)
@@ -1117,7 +1117,7 @@ export function handleGuildInviteReply(world: WorldState, session: ClientSession
 
   const pending = session.pendingGuildInvite;
   session.pendingGuildInvite = null;
-  if (!pending || Date.now() - pending.issuedAt > GUILD_INVITE_TTL_MS) return;
+  if (!pending || Date.now() - pending.issuedAt > world.config.rateLimits.guildInviteTtlMs) return;
 
   const inviter = world.findOnlineOnService(pending.fromCharId, "channel");
   if (!inviter) return;

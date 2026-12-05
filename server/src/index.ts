@@ -62,3 +62,22 @@ const shutdown = (sig: string) => {
 
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("unhandledRejection", (reason) => {
+  running.world.logger.error("server.unhandled_rejection", {
+    error: reason instanceof Error ? reason.message : String(reason),
+  });
+});
+process.on("uncaughtException", (err) => {
+  running.world.logger.error("server.fatal_uncaught_exception", {
+    error: err instanceof Error ? err.message : String(err),
+  });
+  if (!stopping) {
+    stopping = true;
+    try {
+      running.stop();
+    } catch {
+      // ignore secondary shutdown error during fatal exit
+    }
+  }
+  process.exit(1);
+});

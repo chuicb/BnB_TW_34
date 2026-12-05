@@ -137,6 +137,7 @@ export function runCheckConfig(configPath?: string): string {
     `starterItems  : ${cfg.starterItems.map((it) => `${it.itemId}x${it.quantity}`).join(", ") || "(none)"}`,
     `economy       : starter=${cfg.economy.starterLucci}L/${cfg.economy.starterCash}C tax=${cfg.economy.marketTaxBps}bps listDays=${cfg.economy.marketListingDays}d giftExp=${cfg.economy.giftExpireDays}d exp=${cfg.economy.expRate}x lucci=${cfg.economy.lucciRate}x expLv=${cfg.economy.expPerLevel} round=${cfg.economy.matchTimeLimitSec}s gacha=${cfg.economy.gachaCashPrice}C qmark=${cfg.economy.qmarkLucciReward}L brick=${cfg.economy.lucciBrickReward}L uncatExt=${cfg.economy.uncatalogedExtendPrice}L/${cfg.economy.uncatalogedExtendDays}d uncatSell=${cfg.economy.uncatalogedSellLucci}L`,
     `settlement    : exp=${cfg.settlement.winExp}/${cfg.settlement.drawExp}/${cfg.settlement.loseExp}+${cfg.settlement.killExp}/k lucci=${cfg.settlement.winLucci}/${cfg.settlement.drawLucci}/${cfg.settlement.loseLucci}+${cfg.settlement.killLucci}/k guildBonus=${cfg.settlement.guildMatchBonus}`,
+    `rateLimits    : loginWin=${cfg.rateLimits.loginWindowMs}ms(fail=${cfg.rateLimits.maxLoginFailsPerIp},reg=${cfg.rateLimits.maxRegistersPerIp},dup=${cfg.rateLimits.maxDupChecksPerIp}) qmark=${cfg.rateLimits.maxDailyQmarkClaims}/d(${cfg.rateLimits.qmarkCooldownMs}ms) coupon=${cfg.rateLimits.maxCouponsPerWindow}/${cfg.rateLimits.couponWindowMs}ms`,
   ];
   const fxIdxPath = join(cfg.assetsDir, "Fx.idx");
   if (existsSync(fxIdxPath)) {

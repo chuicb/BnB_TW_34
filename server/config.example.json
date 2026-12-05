@@ -32,6 +32,20 @@
     "killLucci": 50,
     "guildMatchBonus": 10
   },
+  "rateLimits": {
+    "loginWindowMs": 60000,
+    "maxLoginFailsPerIp": 30,
+    "maxRegistersPerIp": 20,
+    "maxDupChecksPerIp": 60,
+    "megaphoneCooldownMs": 3000,
+    "reportCooldownMs": 5000,
+    "maxDailyQmarkClaims": 20,
+    "qmarkCooldownMs": 5000,
+    "couponWindowMs": 10000,
+    "maxCouponsPerWindow": 6,
+    "guildInviteTtlMs": 300000,
+    "squareRoomCooldownMs": 3000
+  },
   "starterItems": [
     { "itemId": 1001, "quantity": 20 },
     { "itemId": 1002, "quantity": 10 },

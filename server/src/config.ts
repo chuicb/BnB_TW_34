@@ -126,6 +126,48 @@ export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
   matchTimeLimitSec: 180,
 };
 
+export interface RateLimitConfig {
+  /** Sliding window in ms for per-IP login failures, registrations, and duplicate checks (1000..3_600_000; default 60_000). */
+  loginWindowMs: number;
+  /** Max failed login attempts per IP within `loginWindowMs` (1..10_000; default 30). */
+  maxLoginFailsPerIp: number;
+  /** Max unauthenticated account registrations per IP within `loginWindowMs` (1..10_000; default 20). */
+  maxRegistersPerIp: number;
+  /** Max account/nickname duplicate checks (C->S 3/34) per IP within `loginWindowMs` (1..10_000; default 60). */
+  maxDupChecksPerIp: number;
+  /** Per-character megaphone cooldown in ms (0..3_600_000; default 3_000). */
+  megaphoneCooldownMs: number;
+  /** Per-character player-report cooldown in ms (0..3_600_000; default 5_000). */
+  reportCooldownMs: number;
+  /** Max daily QMark roulette claims per character (TW UTC+8 day; 1..10_000; default 20). */
+  maxDailyQmarkClaims: number;
+  /** Per-character QMark roulette cooldown in ms (0..3_600_000; default 5_000). */
+  qmarkCooldownMs: number;
+  /** Sliding window in ms for per-account coupon redemption attempts (1000..3_600_000; default 10_000). */
+  couponWindowMs: number;
+  /** Max coupon redemption attempts per account within `couponWindowMs` (1..1_000; default 6). */
+  maxCouponsPerWindow: number;
+  /** Pending guild invite TTL in ms (5_000..86_400_000; default 300_000). */
+  guildInviteTtlMs: number;
+  /** Per-session Square PK/shortcut room creation cooldown in ms (0..3_600_000; default 3_000). */
+  squareRoomCooldownMs: number;
+}
+
+export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
+  loginWindowMs: 60_000,
+  maxLoginFailsPerIp: 30,
+  maxRegistersPerIp: 20,
+  maxDupChecksPerIp: 60,
+  megaphoneCooldownMs: 3_000,
+  reportCooldownMs: 5_000,
+  maxDailyQmarkClaims: 20,
+  qmarkCooldownMs: 5_000,
+  couponWindowMs: 10_000,
+  maxCouponsPerWindow: 6,
+  guildInviteTtlMs: 5 * 60_000,
+  squareRoomCooldownMs: 3_000,
+};
+
 export interface ServerConfig {
   bindHost: string;
   /** Public IPv4 announced to clients in S->C 7 / S->C 278 / S->C 350 / S->C 137 (e.g. "127.0.0.1"). */
@@ -184,6 +226,8 @@ export interface ServerConfig {
   economy: EconomyConfig;
   /** Configurable base match settlement rewards before expRate/lucciRate multipliers. */
   settlement: SettlementConfig;
+  /** Configurable anti-abuse rate limits and cooldown windows (overridable via external JSON `rateLimits`). */
+  rateLimits: RateLimitConfig;
   /** Starter inventory items granted to newly created characters (default: 1001x20, 1002x10, 1003x10). */
   starterItems: StarterItemDef[];
   /** Optional extra/override shop items merged onto DEFAULT_SHOP_ITEMS per server instance. */
@@ -240,9 +284,10 @@ function parseFloatEnv(name: string, fallback: number, min: number, max: number)
   return n;
 }
 
-export type ServerConfigOverrides = Omit<Partial<ServerConfig>, "economy" | "settlement"> & {
+export type ServerConfigOverrides = Omit<Partial<ServerConfig>, "economy" | "settlement" | "rateLimits"> & {
   economy?: Partial<EconomyConfig>;
   settlement?: Partial<SettlementConfig>;
+  rateLimits?: Partial<RateLimitConfig>;
 };
 
 export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig {
@@ -381,6 +426,49 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       DEFAULT_SETTLEMENT_CONFIG.guildMatchBonus,
   };
 
+  const extRl = ext?.rateLimits ?? {};
+  const rateLimits: RateLimitConfig = {
+    loginWindowMs: overrides.rateLimits?.loginWindowMs ?? extRl.loginWindowMs ?? DEFAULT_RATE_LIMIT_CONFIG.loginWindowMs,
+    maxLoginFailsPerIp:
+      overrides.rateLimits?.maxLoginFailsPerIp ??
+      extRl.maxLoginFailsPerIp ??
+      DEFAULT_RATE_LIMIT_CONFIG.maxLoginFailsPerIp,
+    maxRegistersPerIp:
+      overrides.rateLimits?.maxRegistersPerIp ??
+      extRl.maxRegistersPerIp ??
+      DEFAULT_RATE_LIMIT_CONFIG.maxRegistersPerIp,
+    maxDupChecksPerIp:
+      overrides.rateLimits?.maxDupChecksPerIp ??
+      extRl.maxDupChecksPerIp ??
+      DEFAULT_RATE_LIMIT_CONFIG.maxDupChecksPerIp,
+    megaphoneCooldownMs:
+      overrides.rateLimits?.megaphoneCooldownMs ??
+      extRl.megaphoneCooldownMs ??
+      DEFAULT_RATE_LIMIT_CONFIG.megaphoneCooldownMs,
+    reportCooldownMs:
+      overrides.rateLimits?.reportCooldownMs ??
+      extRl.reportCooldownMs ??
+      DEFAULT_RATE_LIMIT_CONFIG.reportCooldownMs,
+    maxDailyQmarkClaims:
+      overrides.rateLimits?.maxDailyQmarkClaims ??
+      extRl.maxDailyQmarkClaims ??
+      DEFAULT_RATE_LIMIT_CONFIG.maxDailyQmarkClaims,
+    qmarkCooldownMs:
+      overrides.rateLimits?.qmarkCooldownMs ?? extRl.qmarkCooldownMs ?? DEFAULT_RATE_LIMIT_CONFIG.qmarkCooldownMs,
+    couponWindowMs:
+      overrides.rateLimits?.couponWindowMs ?? extRl.couponWindowMs ?? DEFAULT_RATE_LIMIT_CONFIG.couponWindowMs,
+    maxCouponsPerWindow:
+      overrides.rateLimits?.maxCouponsPerWindow ??
+      extRl.maxCouponsPerWindow ??
+      DEFAULT_RATE_LIMIT_CONFIG.maxCouponsPerWindow,
+    guildInviteTtlMs:
+      overrides.rateLimits?.guildInviteTtlMs ?? extRl.guildInviteTtlMs ?? DEFAULT_RATE_LIMIT_CONFIG.guildInviteTtlMs,
+    squareRoomCooldownMs:
+      overrides.rateLimits?.squareRoomCooldownMs ??
+      extRl.squareRoomCooldownMs ??
+      DEFAULT_RATE_LIMIT_CONFIG.squareRoomCooldownMs,
+  };
+
   const starterItems: StarterItemDef[] = (
     overrides.starterItems ??
     ext?.starterItems ??
@@ -440,6 +528,7 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     metricsToken: (overrides.metricsToken ?? process.env.BNB_METRICS_TOKEN ?? "").trim(),
     economy,
     settlement,
+    rateLimits,
     starterItems,
     extraShopItems: overrides.extraShopItems ?? ext?.extraShopItems ?? [],
     extraMaps: overrides.extraMaps ?? ext?.extraMaps ?? [],

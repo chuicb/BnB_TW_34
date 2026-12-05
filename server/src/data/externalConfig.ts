@@ -5,7 +5,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import type { ChannelDef, EconomyConfig, SettlementConfig, StarterItemDef } from "../config.ts";
+import type { ChannelDef, EconomyConfig, RateLimitConfig, SettlementConfig, StarterItemDef } from "../config.ts";
 import type { MapDef, QuestDef, ShopItemDef, ShopItemRole, ShopPackageEntry } from "./catalogs.ts";
 
 const MAX_U32_VAL = 0xffff_ffff;
@@ -25,6 +25,7 @@ export interface ExternalConfigData {
   channels?: ChannelDef[];
   economy?: Partial<EconomyConfig>;
   settlement?: Partial<SettlementConfig>;
+  rateLimits?: Partial<RateLimitConfig>;
   starterItems?: StarterItemDef[];
   extraShopItems?: ShopItemDef[];
   extraMaps?: MapDef[];
@@ -308,6 +309,52 @@ export function parseExternalConfigJson(
     if (kl !== undefined) st.killLucci = kl;
     if (gb !== undefined) st.guildMatchBonus = gb;
     out.settlement = st;
+  }
+  if (root.rateLimits !== undefined) {
+    if (!isRecord(root.rateLimits)) throw new Error("root.rateLimits must be an object");
+    const allowedRl = new Set([
+      "loginWindowMs",
+      "maxLoginFailsPerIp",
+      "maxRegistersPerIp",
+      "maxDupChecksPerIp",
+      "megaphoneCooldownMs",
+      "reportCooldownMs",
+      "maxDailyQmarkClaims",
+      "qmarkCooldownMs",
+      "couponWindowMs",
+      "maxCouponsPerWindow",
+      "guildInviteTtlMs",
+      "squareRoomCooldownMs",
+    ]);
+    for (const k of Object.keys(root.rateLimits)) {
+      if (!allowedRl.has(k)) throw new Error(`Unknown key rateLimits.${k}`);
+    }
+    const rl: Partial<RateLimitConfig> = {};
+    const lwm = readOptInt(root.rateLimits, "loginWindowMs", 1_000, 3_600_000, "rateLimits");
+    const mlf = readOptInt(root.rateLimits, "maxLoginFailsPerIp", 1, 10_000, "rateLimits");
+    const mrg = readOptInt(root.rateLimits, "maxRegistersPerIp", 1, 10_000, "rateLimits");
+    const mdc = readOptInt(root.rateLimits, "maxDupChecksPerIp", 1, 10_000, "rateLimits");
+    const mgc = readOptInt(root.rateLimits, "megaphoneCooldownMs", 0, 3_600_000, "rateLimits");
+    const rpc = readOptInt(root.rateLimits, "reportCooldownMs", 0, 3_600_000, "rateLimits");
+    const mdq = readOptInt(root.rateLimits, "maxDailyQmarkClaims", 1, 10_000, "rateLimits");
+    const qmc = readOptInt(root.rateLimits, "qmarkCooldownMs", 0, 3_600_000, "rateLimits");
+    const cwm = readOptInt(root.rateLimits, "couponWindowMs", 1_000, 3_600_000, "rateLimits");
+    const mcp = readOptInt(root.rateLimits, "maxCouponsPerWindow", 1, 1_000, "rateLimits");
+    const git = readOptInt(root.rateLimits, "guildInviteTtlMs", 5_000, 86_400_000, "rateLimits");
+    const src = readOptInt(root.rateLimits, "squareRoomCooldownMs", 0, 3_600_000, "rateLimits");
+    if (lwm !== undefined) rl.loginWindowMs = lwm;
+    if (mlf !== undefined) rl.maxLoginFailsPerIp = mlf;
+    if (mrg !== undefined) rl.maxRegistersPerIp = mrg;
+    if (mdc !== undefined) rl.maxDupChecksPerIp = mdc;
+    if (mgc !== undefined) rl.megaphoneCooldownMs = mgc;
+    if (rpc !== undefined) rl.reportCooldownMs = rpc;
+    if (mdq !== undefined) rl.maxDailyQmarkClaims = mdq;
+    if (qmc !== undefined) rl.qmarkCooldownMs = qmc;
+    if (cwm !== undefined) rl.couponWindowMs = cwm;
+    if (mcp !== undefined) rl.maxCouponsPerWindow = mcp;
+    if (git !== undefined) rl.guildInviteTtlMs = git;
+    if (src !== undefined) rl.squareRoomCooldownMs = src;
+    out.rateLimits = rl;
   }
   if (root.starterItems !== undefined) {
     if (!Array.isArray(root.starterItems) || root.starterItems.length > 64) {

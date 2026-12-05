@@ -10973,4 +10973,156 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       p41Srv.stop();
     }
   });
+
+  test("58) Phase 42: externalized rateLimits validation, runtime enforcement & pruneRateLimitTrackers window", async () => {
+    // (1) Strict JSON schema validation for `rateLimits`
+    const parsed = parseExternalConfigJson(
+      JSON.stringify({
+        rateLimits: {
+          loginWindowMs: 15_000,
+          maxLoginFailsPerIp: 2,
+          maxDupChecksPerIp: 2,
+          maxRegistersPerIp: 3,
+          megaphoneCooldownMs: 60_000,
+          reportCooldownMs: 60_000,
+          maxDailyQmarkClaims: 1,
+          qmarkCooldownMs: 0,
+          couponWindowMs: 5_000,
+          maxCouponsPerWindow: 1,
+          guildInviteTtlMs: 10_000,
+          squareRoomCooldownMs: 60_000,
+        },
+      }),
+      3840,
+      3842,
+    );
+    expect(parsed.rateLimits?.maxLoginFailsPerIp).toBe(2);
+    expect(parsed.rateLimits?.maxDailyQmarkClaims).toBe(1);
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ rateLimits: { bogusKey: 123 } }), 3840, 3842),
+    ).toThrow(/Unknown key rateLimits\.bogusKey/);
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ rateLimits: { maxLoginFailsPerIp: 0 } }), 3840, 3842),
+    ).toThrow();
+
+    // (2) Runtime enforcement with tight rateLimits overrides
+    const p42Srv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        dbPath: ":memory:",
+        assetsDir: "..",
+        rateLimits: {
+          loginWindowMs: 120_000,
+          maxLoginFailsPerIp: 2,
+          maxDupChecksPerIp: 2,
+          maxDailyQmarkClaims: 1,
+          qmarkCooldownMs: 0,
+          maxCouponsPerWindow: 1,
+          megaphoneCooldownMs: 60_000,
+        },
+      }),
+    );
+    try {
+      // Seed account for password fail test + QMark/coupon/megaphone test
+      const u = await loginAndEnterChannel(p42Srv, "p42_user", "goodpass");
+      const ch = p42Srv.db.getCharacterByNickname("p42_user")!;
+
+      // (2a) Dup-check (C->S 3) allows 2 checks, rejects 3rd (status = 1 = busy/unavailable)
+      const dcClient = await TestClient.open(p42Srv.ports.loginTcp);
+      for (const idx of [1, 2, 3]) {
+        const w = PacketWriter.withOpcode(3, 2);
+        w.str(`fresh_name_${idx}`);
+        dcClient.send(w);
+        const status = (await dcClient.waitOpcode(5)).reader.u8();
+        expect(status).toBe(idx <= 2 ? 0 : 1);
+      }
+      dcClient.close();
+
+      // (2b) Coupon rate limit (C->S 284 -> S->C 205, maxCouponsPerWindow = 1): 1st succeeds (0), 2nd throttled (3)
+      const shopClient = await TestClient.open(p42Srv.ports.shopTcp);
+      const authKey = p42Srv.world.allocateAuthKey();
+      p42Srv.world.authTokens.set(authKey, {
+        authKey,
+        accountId: ch.account_id,
+        charId: ch.id,
+        username: "p42_user",
+        nickname: "p42_user",
+        targetChannelId: 1,
+        targetChannelType: 1,
+        issuedIp: "127.0.0.1",
+        issuedAt: Date.now(),
+      });
+      const sa = PacketWriter.withOpcode(37, 2);
+      sa.u8(1);
+      sa.u8(1);
+      sa.str("p42_user");
+      sa.u32(authKey);
+      sa.u8(0);
+      sa.u32(0);
+      shopClient.send(sa);
+      await shopClient.waitOpcode(198);
+      const c1 = PacketWriter.withOpcode(284, 2);
+      c1.str("WELCOME2026");
+      shopClient.send(c1);
+      expect((await shopClient.waitOpcode(205)).reader.u8()).not.toBe(3); // 1st attempt enters DB lookup (not throttled)
+      const c2 = PacketWriter.withOpcode(284, 2);
+      c2.str("WELCOME2026");
+      shopClient.send(c2);
+      expect((await shopClient.waitOpcode(205)).reader.u8()).toBe(3); // InvalidForAWhileCoupon (throttled)
+
+      // (2c) QMark daily cap = 1 (C->S 288 -> S->C 214 with qmarkCooldownMs = 0)
+      const beforeLucci = p42Srv.db.getCharacterById(ch.id)!.lucci;
+      const q1 = PacketWriter.withOpcode(288, 2);
+      q1.u8(0);
+      shopClient.send(q1);
+      await shopClient.waitOpcode(214);
+      expect(p42Srv.db.getCharacterById(ch.id)!.lucci).toBe(beforeLucci + 500);
+      const q2 = PacketWriter.withOpcode(288, 2);
+      q2.u8(0);
+      shopClient.send(q2);
+      await shopClient.waitOpcode(214);
+      expect(p42Srv.db.getCharacterById(ch.id)!.lucci).toBe(beforeLucci + 500);
+      shopClient.close();
+
+      // (2d) Login fail limit = 2: 2 wrong passwords trigger rate limit, blocking even correct password
+      const badClient = await TestClient.open(p42Srv.ports.loginTcp);
+      for (const pw of ["wrong1", "wrong2", "goodpass"]) {
+        const lw = PacketWriter.withOpcode(2, 2);
+        lw.u8(1);
+        lw.encStr("p42_user", ENC_STR_KEY_USER);
+        lw.encStr(pw, ENC_STR_KEY_PASS);
+        lw.raw(new Uint8Array(16));
+        lw.u32(0);
+        lw.u32(ipv4ToHostU32("127.0.0.1"));
+        badClient.send(lw);
+        const code = (await badClient.waitOpcode(4)).reader.u8();
+        expect(code).not.toBe(0);
+      }
+      badClient.close();
+
+      // (2e) pruneRateLimitTrackers honors custom loginWindowMs = 120_000 (keeps 90s-old entry, drops 130s-old)
+      const now = Date.now();
+      p42Srv.world.loginFailuresByIp.set("10.9.9.9", [now - 90_000]);
+      p42Srv.world.pruneRateLimitTrackers(now);
+      expect(p42Srv.world.loginFailuresByIp.has("10.9.9.9")).toBe(true);
+      p42Srv.world.pruneRateLimitTrackers(now + 40_000);
+      expect(p42Srv.world.loginFailuresByIp.has("10.9.9.9")).toBe(false);
+
+      // (3) check-config displays rateLimits summary line
+      expect(runCheckConfig("config.example.json")).toContain("rateLimits    : loginWin=60000ms");
+
+      u.chClient.close();
+      await Bun.sleep(25);
+    } finally {
+      p42Srv.stop();
+    }
+  });
 });

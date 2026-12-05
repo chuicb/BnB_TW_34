@@ -97,16 +97,12 @@ export function handleVersionSync(world: WorldState, session: ClientSession, r: 
   syncTable(51, filterVer, world.ssdAssets.filterstr);
 }
 
-/** Shared login credential processor for C->S 2 and C->S 31. */
-const LOGIN_FAIL_WINDOW_MS = 60_000;
-const MAX_LOGIN_FAILS_PER_IP = 30;
-const MAX_REGISTERS_PER_IP = 20;
-const MAX_DUP_CHECKS_PER_IP = 60;
-
+/** Shared login credential processor for C->S 2 and C->S 31 (limits read from `world.config.rateLimits`). */
 function allowRegisterForIp(world: WorldState, ip: string, now: number): boolean {
+  const { loginWindowMs, maxRegistersPerIp } = world.config.rateLimits;
   const prev = world.registerAttemptsByIp.get(ip) ?? [];
-  const recent = prev.filter((ts) => now - ts < LOGIN_FAIL_WINDOW_MS);
-  if (recent.length >= MAX_REGISTERS_PER_IP) {
+  const recent = prev.filter((ts) => now - ts < loginWindowMs);
+  if (recent.length >= maxRegistersPerIp) {
     world.registerAttemptsByIp.set(ip, recent);
     return false;
   }
@@ -116,9 +112,10 @@ function allowRegisterForIp(world: WorldState, ip: string, now: number): boolean
 }
 
 function allowDupCheckForIp(world: WorldState, ip: string, now: number): boolean {
+  const { loginWindowMs, maxDupChecksPerIp } = world.config.rateLimits;
   const prev = world.dupCheckAttemptsByIp.get(ip) ?? [];
-  const recent = prev.filter((ts) => now - ts < LOGIN_FAIL_WINDOW_MS);
-  if (recent.length >= MAX_DUP_CHECKS_PER_IP) {
+  const recent = prev.filter((ts) => now - ts < loginWindowMs);
+  if (recent.length >= maxDupChecksPerIp) {
     world.dupCheckAttemptsByIp.set(ip, recent);
     return false;
   }
@@ -128,20 +125,22 @@ function allowDupCheckForIp(world: WorldState, ip: string, now: number): boolean
 }
 
 function isLoginRateLimited(world: WorldState, ip: string, now: number): boolean {
+  const { loginWindowMs, maxLoginFailsPerIp } = world.config.rateLimits;
   const arr = world.loginFailuresByIp.get(ip);
   if (!arr) return false;
-  const recent = arr.filter((ts) => now - ts < LOGIN_FAIL_WINDOW_MS);
+  const recent = arr.filter((ts) => now - ts < loginWindowMs);
   if (recent.length === 0) {
     world.loginFailuresByIp.delete(ip);
     return false;
   }
   if (recent.length !== arr.length) world.loginFailuresByIp.set(ip, recent);
-  return recent.length >= MAX_LOGIN_FAILS_PER_IP;
+  return recent.length >= maxLoginFailsPerIp;
 }
 
 function recordLoginFailure(world: WorldState, ip: string, now: number): void {
+  const { loginWindowMs } = world.config.rateLimits;
   const prev = world.loginFailuresByIp.get(ip) ?? [];
-  const recent = prev.filter((ts) => now - ts < LOGIN_FAIL_WINDOW_MS);
+  const recent = prev.filter((ts) => now - ts < loginWindowMs);
   recent.push(now);
   world.loginFailuresByIp.set(ip, recent);
 }

@@ -71,8 +71,7 @@ function resolveItemPair(
   return null;
 }
 
-const MAX_DAILY_QMARK_CLAIMS = 20;
-const QMARK_COOLDOWN_MS = 5_000;
+// QMark cooldown & daily cap are read dynamically from `world.config.rateLimits`.
 
 /** C->S 272: Query cash balance -> S->C 199 (sub_586535, TW: u32 cash, u8 flag). */
 export function handleQueryBalance(world: WorldState, session: ClientSession): void {
@@ -521,16 +520,15 @@ function sendGiftBatch(world: WorldState, session: ClientSession, giftsByPlayer:
  *     2=UsedCoupon, 3=InvalidForAWhileCoupon, 4=NotYetCoupon, 5=ExpiredCoupon,
  *     6/9/14=WrongCouponNo, 17=NotRegisteredUser, 19=CantPresentExceed(+u16), 20=CouponSNIsNotExist.
  */
-const COUPON_WINDOW_MS = 10_000;
-const MAX_COUPONS_PER_WINDOW = 6;
+// Coupon rate-limit window & cap are read dynamically from `world.config.rateLimits`.
 
 export function handleRedeemCoupon(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || r.remaining < 2) return;
   const now = Date.now();
   const prev = world.couponAttemptsByAccount.get(p.account.id) ?? [];
-  const recent = prev.filter((ts) => now - ts < COUPON_WINDOW_MS);
-  if (recent.length >= MAX_COUPONS_PER_WINDOW) {
+  const recent = prev.filter((ts) => now - ts < world.config.rateLimits.couponWindowMs);
+  if (recent.length >= world.config.rateLimits.maxCouponsPerWindow) {
     world.couponAttemptsByAccount.set(p.account.id, recent);
     const throttled = PacketWriter.withOpcode(205, 3);
     throttled.u8(3); // InvalidForAWhileCoupon
@@ -812,13 +810,17 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
   const now = Date.now();
   const prevQmark = world.lastQmarkByCharId.get(p.character.id) ?? 0;
   const utcDay = Math.floor((now + 8 * 3_600_000) / 86_400_000); // Taiwan UTC+8 day bucket
-  if (prevQmark > 0 && now - prevQmark < QMARK_COOLDOWN_MS) {
+  if (prevQmark > 0 && now - prevQmark < world.config.rateLimits.qmarkCooldownMs) {
     const throttled = PacketWriter.withOpcode(214, 3);
     throttled.u32(0); // rewardKind 0 = no-op ack while on cooldown
     session.send(throttled);
     return;
   }
-  const nextDailyCount = world.db.tryConsumeDailyQmark(p.character.id, utcDay, MAX_DAILY_QMARK_CLAIMS);
+  const nextDailyCount = world.db.tryConsumeDailyQmark(
+    p.character.id,
+    utcDay,
+    world.config.rateLimits.maxDailyQmarkClaims,
+  );
   if (nextDailyCount === null) {
     const throttled = PacketWriter.withOpcode(214, 3);
     throttled.u32(0); // rewardKind 0 = no-op ack when daily cap reached
