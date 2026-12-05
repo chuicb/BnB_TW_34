@@ -386,16 +386,17 @@ str lastLoginOrNote;
 
 | S→C Opcode | 處理函式 | 是否有前導 `u8 needUpdate` | 用途 |
 |---|---|---|---|
-| `1` | `sub_660D5A` | 是（`0`=無需更新，TW 無 CN/VN 雙流） | `filterstr.ssd` 髒話過濾表 |
+| `1` | `sub_660D5A` | 是（`0`=無需更新，TW 為單流） | `multisvr.ssd` 登入伺服器端點表（**非** `filterstr.ssd`！） |
 | `2` | `sub_65814A` | 是（`1`=後接 stream） | `csysstr.ssd` UI 系統字串表 |
 | `10` | `sub_65CE39` | 是（`1`=後接 stream） | 伺服器／頻道清單表 |
 | `11` | `sub_5D3AB8` | 否（直接 stream） | 登入頁公告／活動視窗 |
-| `51` | `sub_64F1EA` | 是（`1`=後接 stream） | `fxdynimginfo.ssd` 動態公告圖 |
+| `51` | `sub_64F1EA` | 是（`1`=後接 stream） | `filterstr.ssd` 髒話／敏感字過濾表 |
 | `61, 64` | `sub_61D6AF` | 否（直接 stream） | 商品主目錄（`FxItem` / `u16 count` + entries） |
-| `65` | `sub_4DB594` → `6182B2` | 否 | 商場分類／推薦表 A |
-| `66` | `sub_4DB677` → `61852D` | 否 | 商場分類／推薦表 B |
+| `65` | `sub_4DB594` → `6182B2` | 否 | `fxstock.ini` 商場庫存／分類表（對應 `C→S 280`） |
+| `66` | `sub_4DB677` → `61852D` | 否 | `packagemap.ini` 商場禮包表 |
 | `67` | `sub_657DDC` | 是（**`HasFlag(37)` TW=停用**） | 額外字串表 |
-| `192` | `sub_4BBE30` | 是（`1`=後接 stream） | 初始版本同步表 A（`dword_8D2A28`） |
+| `192` | `sub_4BBE30` | 是（`1`=後接 stream） | `fxdynimginfo.ssd` 動態公告圖快取（`dword_8D2A28`） |
+| `201` | `sub_4DB5DB` → `6183F4` | 否 | `stringtable.ini` 商場字串表（對應 `C→S 282`） |
 | `201` | `sub_4DB5DB` → `6183F4` | 否 | 商場促銷／套裝表 |
 | `206` | `sub_50BED9` | 否 | 地圖清單與設定表（`dword_8D18A8`） |
 | `207` | `sub_5515D9` | 否 | 怪物／NPC／關卡資料表（`u16 cnt`, `cnt × (u32, u32, u32, str)`） |

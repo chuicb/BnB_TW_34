@@ -89,7 +89,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
         id: 1,
         name: "自由頻道 1",
         serverGroup: 0,
-        channelType: 43,
+        channelType: 1, // Normal 8-slot battle channel (sub_6214B3: allows all maps incl. rookie)
         maxUsers: 500,
         minLevel: 0,
         maxLevel: 999,
@@ -99,7 +99,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
         id: 2,
         name: "自由頻道 2",
         serverGroup: 0,
-        channelType: 44,
+        channelType: 10, // Normal 8-slot battle channel
         maxUsers: 500,
         minLevel: 0,
         maxLevel: 999,
@@ -107,19 +107,19 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
       },
       {
         id: 3,
-        name: "新手頻道 1",
+        name: "激戰頻道 1",
         serverGroup: 0,
-        channelType: 45,
+        channelType: 43, // 10-slot ladder/team battle channel (sub_62136D: 43..71)
         maxUsers: 300,
         minLevel: 0,
-        maxLevel: 50,
+        maxLevel: 999,
         port: channelPort,
       },
       {
         id: 4,
         name: "交易聊天頻道",
         serverGroup: 0,
-        channelType: 128,
+        channelType: 128, // 12-slot exchange/chat channel (sub_621479)
         maxUsers: 300,
         minLevel: 0,
         maxLevel: 999,

@@ -92,14 +92,14 @@ export function handleWhisper(world: WorldState, session: ClientSession, r: Pack
   session.send(echo);
 }
 
-/** C->S 22: Overhead speech bubble / status phrase -> S->C 25 (sub_4CB8F4: str nameOrText, u8 flag). */
+/** C->S 22: Overhead speech bubble / status phrase -> S->C 25 (sub_4CB8F4: str text, u8 strMode; 0=literal, 1=csysstr, 2=csysqstr). */
 export function handleSpeechBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.isAuthenticated) return;
-  const slotIdx = r.u8();
+  r.u8(); // slotIdx (sender)
   const text = r.str().slice(0, 120);
   const w = PacketWriter.withOpcode(25, 3);
   w.str(text);
-  w.u8(slotIdx);
+  w.u8(0); // 0 = literal string (non-zero performs csysstr/csysqstr key lookup!)
   for (const dst of getChatScopeRecipients(world, session)) {
     dst.send(w);
   }
@@ -261,13 +261,13 @@ export function handleSyncSelectedChar(world: WorldState, session: ClientSession
   }
 }
 
-/** C->S 43: Quest accept / advance -> S->C 248 (sub_5A45D7: u8 playerIdx, u32 questId, u8 completed). */
+/** C->S 43 (sub_5A3B6A): Quest accept / advance (u8 playerIdx, u32 questId, u32 param) -> S->C 248 (sub_5A45D7). */
 export function handleQuestAdvance(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
   const playerIdx = r.remaining >= 1 ? r.u8() : 0;
   const questId = r.remaining >= 4 ? r.u32() : 0;
-  const step = r.remaining >= 1 ? r.u8() : 1;
+  const step = r.remaining >= 4 ? r.u32() : r.remaining >= 1 ? r.u8() : 1;
   const target = session.players[playerIdx] ?? p;
   world.db.advanceQuest(target.character.id, questId, step, false);
 
@@ -278,12 +278,13 @@ export function handleQuestAdvance(world: WorldState, session: ClientSession, r:
   session.send(w);
 }
 
-/** C->S 44: Quest complete / claim reward -> S->C 248 (completed = 1) + Lucci bonus. */
+/** C->S 44 (sub_59F41B): Quest complete / claim reward (u8 playerIdx, u32 questId, u32 param) -> S->C 248 + Lucci bonus. */
 export function handleQuestComplete(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
   const playerIdx = r.remaining >= 1 ? r.u8() : 0;
   const questId = r.remaining >= 4 ? r.u32() : 0;
+  if (r.remaining >= 4) r.u32(); // param
   const target = session.players[playerIdx] ?? p;
 
   const existing = world.db.getQuest(target.character.id, questId);
@@ -302,14 +303,15 @@ export function handleQuestComplete(world: WorldState, session: ClientSession, r
   session.send(w);
 }
 
-/** C->S 105: Report abusive player -> persist in SQLite `reports` table. */
+/** C->S 105 (sub_488713): Report abusive player (str target, u16 reason, u8 sub, str desc, u8 hasFlag32). */
 export function handleReportPlayer(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
   const targetName = r.remaining >= 2 ? r.str().trim().slice(0, 32) : "";
-  const reasonCode = r.remaining >= 1 ? r.u8() : 0;
+  const reasonCode = r.remaining >= 2 ? r.u16() : r.remaining >= 1 ? r.u8() : 0;
   const subCode = r.remaining >= 1 ? r.u8() : 0;
   const description = r.remaining >= 2 ? r.str().slice(0, 400) : "";
+  if (r.remaining >= 1) r.u8(); // hasFlag32
   world.db.addReport(p.character.id, targetName, reasonCode, subCode, description);
   sendSystemNotice(session, `已收到檢舉回報 (${targetName || "未知"})`);
 }

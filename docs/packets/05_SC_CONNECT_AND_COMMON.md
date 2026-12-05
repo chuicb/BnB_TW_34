@@ -31,12 +31,12 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 
 | 順序 | S→C Opcode | 處理函式 | 欄位（opcode 後） | 備註 |
 |---|---|---|---|---|
-| 1 | `192` (`0x00C0`) | `sub_4BBE30` | `u8 needUpdate`, *`[if != 0: SmartStream]`* | 資源表 A（`0` = 使用快取） |
-| 2 | `2` (`0x0002`) | `sub_65814A` | `u8 needUpdate`, *`[if != 0: SmartStream]`* | `csysstr.ssd` |
+| 1 | `192` (`0x00C0`) | `sub_4BBE30` | `u8 needUpdate`, *`[if != 0: SmartStream]`* | **`fxdynimginfo.ssd`**（`0` = 使用快取） |
+| 2 | `2` (`0x0002`) | `sub_65814A` | `u8 needUpdate`, *`[if != 0: SmartStream]`* | **`csysstr.ssd`** |
 | *(跳過)* | `67` (`0x0043`) | `sub_657DDC` | *僅 `HasFlag(37)`（TW=停用）* | — |
 | *(重設)* | — | `CPacketSocket::sub_724E70(sock, 3)` | — | 重申 `*(this+8) = 3`（註：`sub_66163D` 收到 `Connect` 時**已**切為 Mode 3，因此 `192, 2, 1, 51` 四包**全部皆為 Mode 3**） |
-| 3 | `1` (`0x0001`) | `sub_660D5A` | `u8 needUpdate`, *`[if != 0: SmartStream]`* | `filterstr.ssd`（CN 尾附 `u8`） |
-| 4 | `51` (`0x0033`) | `sub_64F1EA` | `u8 needUpdate`, *`[if != 0: SmartStream]`* | `fxdynimginfo.ssd` |
+| 3 | `1` (`0x0001`) | `sub_660D5A` | `u8 needUpdate`, *`[if != 0: SmartStream]`* | **`multisvr.ssd`**（TW 單流；注意私服應回傳指向自身的端點，避免覆蓋本機設定！） |
+| 4 | `51` (`0x0033`) | `sub_64F1EA` | `u8 needUpdate`, *`[if != 0: SmartStream]`* | **`filterstr.ssd`** |
 
 > **實作重點**：若伺服器端不需要更新本地 `.ssd`，4 包皆回傳 `u8 0`（僅 3 bytes payload：`u16 opcode + u8 0`）即可瞬間完成同步！
 
@@ -48,30 +48,30 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 - 首 byte `u8 resultCode`：
   - **`0` = 登入成功**（`HasFlag(5)` TW=停用，無前導 2 bytes），緊接 `sub_5D346B`：
     ```text
-    u16 serverFlag;
+    u16 serverFlag;                // 須非 0（如 1）；0 會觸發 ForbiddenAuthenForOne/TwoPlayer 查表！
     u8  playerCount;               // 1 或 2（寫入 dword_8D1AD0+8）
-    playerCount × {                // 每位登入角色（TW: NotNation(2)=True, HasFlag(30)=True）
-      u32 authKey;
-      u32 userUid;
-      u16 charInfoA;
-      u16 level;
-      u32 exp;
-      u32 lucci;
-      str nickName;
-      u8  gender;
-      str extraStr;
-      u32 guildId;
-      u8  guildGrade;
-      u16 emblemA;
-      u8  flagA;
+    playerCount × {                // 每位登入角色（TW: NotNation(2)=True, HasFlag(30)=True，共 20 欄）
+      u32 permissionId;            // f1: sub_676AC0（bit 10 控制 S->C 80 喇叭解析，一般玩家填 0！）
+      u32 restrictionId;           // f2: sub_676ADA（非 0 會觸發 sub_5DAA22 禁言/封鎖彈窗！）
+      u16 restrictionMonth;        // f3: 限制解除月
+      u16 restrictionDay;          // f4: 限制解除日
+      u32 permOverride;            // f5: sub_676B6D
+      u32 authKey;                 // f6: sub_662276（客戶端於 C->S 6 與 C->S 37 原樣回傳！）
+      str nickName;                // f7: sub_66229B
+      u8  subFlagOrGender;         // f8: sub_6623CD
+      str accountName;             // f9: sub_6622D2（無條件讀取！）
+      u32 vipHours;                // f10: sub_676A78
+      u8  vipAllMapPass;           // f11: sub_5CD8AE
+      u16 level;                   // f12: sub_676A5F
+      u8  flagA;                   // f13: sub_676A06
       // [if HasFlag(30) — TW=啟用]
-      u16 guildStatA;
-      u16 guildStatB;
-      u32 points;
-      u8  flagB;
-      u8  flagC;
-      u32 vipExpireOrFlag;
-      u8  flagD;
+      u16 guildGrade;              // f14a: sub_4DC7EC
+      u16 guildStatB;              // f14b: sub_4DC7A6
+      u32 guildId;                 // f15: sub_6623E7 -> sub_662547（於 C->S 6 與 389 回傳！）
+      u8  flagB;                   // f16: sub_662440
+      u8  flagC;                   // f17: sub_66245A
+      u32 extraDword;              // f18: sub_662426
+      u8  flagD;                   // f19: sub_5D24D8
     }
     u8  globalFlag288;
     u8  globalFlag292;
@@ -124,9 +124,9 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 
 | Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
 |---|---|---|---|---|
-| `16` | `0x0010` | `sub_4DD3B1` | `u8 playerIdx, u8 flag, u32 f1, u32 f2, u32 f3, u32 f4, u32 f5, str text`, *`[flag18 TW=停]`*, `u32 cnt, cnt×(u8, u32, str)` (`sub_617874`) | **進入頻道後玩家完整狀態同步** |
+| `16` | `0x0010` | `sub_4DD3B1` | `u8 playerIdx, u8 flag(676A06), u32(676A1C), u32 lucci(676CD1), u32 fxstockVer(618615), u32 strtblVer(61875C), u32 pkgVer(6186BD), str chargeBaseUrl(91D2C0)`, *`[flag18 TW=停]`*, `u32 cnt, cnt×(u8, u32, str)` (`sub_617874`) | **進入新版商場 Stage 14（`CShopStageNew`，回應 `C→S 37`；勿於頻道登入時預發！）** |
 | `18` | `0x0012` | inline + `vtable[+196]` | `u32 serverTimeMs, u32 clientEchoMs` | **心跳 Ping 回覆**（對應 `C→S 13`） |
-| `19` | `0x0013` | `CStage::sub_4DC534` (`+220`) → `676FA7` | `u8 cnt`, `cnt × (u16, u8, u32, u8, u8, u32, u32, u8, u32, u8, u16, u8, u8, str, u8, u8, u32)`, `u32 extra` *(`HasFlag(46)` TW=啟)* | **登入角色數值總表（`CUserInfoMan`）** |
+| `19` | `0x0013` | `CStage::sub_4DC534` (`+220`) → `676FA7` | `u8 cnt`, `cnt × (u16 level, u8(676879), u32(676895), u8(6768B1), u8(60F067), u32 lucci, u32 vipHours, u8 vipPass, u32 permId, u8 charId[12=rand], u16(60D76B), u8(60D785), u8 walletMult[1→3M上限], str(676F6B), u8 coupleRingLv[+560], u8 coupleState[+562], u32(676BB6))`, `u32(676BD0)` *(`HasFlag(46)` TW=啟，迴圈外僅 1 個)* | **登入角色數值總表（`CUserInfoMan`）** |
 | `21` | `0x0015` | `CStage::sub_4E01B6` (`+212`) | `u8 type`：`0`=`str notice`；`1`=`u32 mins`（天梯頻道關閉倒數）；`2`=`u32 mins`（擂台賽即將開始） | 系統全頻公告／倒數提示 |
 | `31` | `0x001F` | `4DD50A` / `4E7C49` (`+224`) | `u8 code`；`0`=`str msg`（Lobby 額外處理 `code==3` 接 `u16`） | 伺服器彈窗／強制登出訊息 |
 | `33` | `0x0021` | `sub_4779BB` / `5C441C` | `u8 errCode` (`0`=成功, `1`=NotExist, `2`=PWNotMatch, `3`=BlackByFail 10分, `4`=Warning, `5`=ParentAuthen, `6`=StolenSSN, `7`=Failed, `8`=Admin) | 二次帳密驗證結果（對應 `C→S 29`） |
@@ -136,7 +136,7 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | `61, 64` | `0x3D,0x40` | `sub_4DB638` → `61D6AF` | `SmartStream`（`FxItem` 商品主表） | 載入商場道具目錄 |
 | `65, 66` | `0x41,0x42` | `4DB594` / `4DB677` | `SmartStream` | 商場分類表 A / B |
 | `69` | `0x0045` | `sub_4C50F2` | `u16 pageIdx, u8 cnt, cnt × UserSummary` | **大廳等待玩家清單分頁**（對應 `C→S 79`） |
-| `72` | `0x0048` | `sub_4C5051` | `u16 totalOrPage, u8 val` | 等待清單狀態更新 |
+| `72` | `0x0048` | `sub_4C5051` | `u16 pageIdx, u8 cnt, cnt × UserSummary` | **頻道全體玩家清單分頁**（對應 `C→S 64`；清除 `*(+1049)=0`） |
 | `78` | `0x004E` | `sub_4DB48D` | `u32 cnt, cnt × (u32, str)`（`6631B1`） | 進頻道完成通知（自動送 `C→S 9` 與 `C→S 82`） |
 | `79` | `0x004F` | `sub_4DB449` | `u32 expectedVer` ＋若相符接 `sub_65D2A1` (`u8, [SmartStream]`) | 條件式更新伺服器清單 |
 | `81` | `0x0051` | `sub_4DB987` → `617874` | `u32 cnt, cnt × (u8 idx, u32 val, str text)` | 更新玩家快捷／屬性文字表 |
@@ -200,7 +200,7 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | `20` | `0x0014` | `sub_4D1115` (`Game`:`521D89`, `Square`:`5EF40F`) | `str sender, [str text], u8 chatType` | **公開聊天廣播**（對應 `C→S 16`） |
 | `22` | `0x0016` | `sub_4C81EB` (`Game`:`521F98`) | `str text` | **悄悄話／密語接收** |
 | `23` | `0x0017` | `sub_4CFFF6` | `u8 ok`, *`[if ok == 0: str targetName]`* | 密語結果（`0`=`NotInSameChannel`） |
-| `25` | `0x0019` | `sub_4CB8F4` | `str name, u8 flag` | 玩家離線／狀態提示 |
+| `25` | `0x0019` | `sub_4CB8F4` | `str textOrKey, u8 strMode`（`0`=字面字串, `1`=查 `csysstr.ssd`, `2`=查 `csysqstr.ssd`） | 系統／對話氣泡文字訊息（**第 2 欄非 `slotIdx`**） |
 | `26` | `0x001A` | `sub_4CD76B` | `u8 eventType, str winnerName` | 活動獲獎廣播（黃金旗幟／酷碰券） |
 | `27` | `0x001B` | `sub_4C819D` | `str message` | 系統聊天欄訊息 |
 | `30` | `0x001E` | `sub_4CBCAD` | `u16 cnt, cnt × str line` | 多行系統／GM 公告 |

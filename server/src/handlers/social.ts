@@ -590,13 +590,20 @@ export function handleGuildUpdateSettings(world: WorldState, session: ClientSess
 }
 
 /**
- * C->S 353 / 354: Guild invite player -> S->C 311 (sub_4E0571) to target,
+ * C->S 353 (sub_5C1AE2) / 354 (sub_5C173B): Guild invite player -> S->C 311 (sub_4E0571) to target,
  * or S->C 315 (sub_4E092D: u8 2, str targetName) to inviter if target is in Square.
+ * CA.exe sends `str selfNick, str targetNick` (+ `u32, u32` on 354); single `str targetNick` also accepted.
  */
 export function handleGuildInvite(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || p.character.guild_id <= 0) return;
-  const targetName = r.remaining >= 2 ? r.str().trim() : "";
+  const first = r.remaining >= 2 ? r.str().trim() : "";
+  const second = r.remaining >= 2 ? r.str().trim() : "";
+  const targetName = second.length > 0 ? second : first;
+  if (r.remaining >= 8) {
+    r.u32();
+    r.u32();
+  }
   const g = world.db.getGuildById(p.character.guild_id);
   if (!g || !targetName) return;
 

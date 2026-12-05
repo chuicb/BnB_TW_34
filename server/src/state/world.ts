@@ -155,7 +155,10 @@ export class WorldState {
     this.mapListStream = encodeMapListStream(DEFAULT_MAPS);
     this.itemCatalogStream = encodeItemCatalogStream(DEFAULT_SHOP_ITEMS);
     this.emptyListStream = encodeEmptyListStream();
-    this.ssdAssets = loadClientSsdAssets(config.assetsDir);
+    this.ssdAssets = loadClientSsdAssets(config.assetsDir, {
+      host: config.publicIp,
+      port: config.loginPort,
+    });
     for (const ch of config.channels) {
       this.roomsByChannel.set(ch.id, new Map());
     }

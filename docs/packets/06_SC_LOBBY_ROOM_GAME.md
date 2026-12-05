@@ -17,13 +17,15 @@
 | `82` | `0x0052` | `sub_4E52D1` | `u8 resultCode`：<br>`0`=成功，依 `CLobbyStrategy` 接：<br>· **Normal** (`4F2EA6`): `u16 roomId, u32 roomKey, u8 mode, u8 maxSlot, u8 opt`<br>· **Ladder/Mission/Special** (`4F15CF/4F2233/4F3ED2`): `u16 roomId, u32 roomKey, u8 mode`<br>· **Exchange** (`4F0C5D`): `u8 kind, u16 roomId, u32 roomKey`<br>失敗碼：`1`=SameRoomExist, `2`=NoEmptySlot, `3`=CantCreateRoom, `4`=NoAuthority, `5`=InvalidGradeCreate, `6`=InvalidLucciCreate, `7/8`=DontHaveTMItemCreate, `9`=UserRejectCreateSession, `10/11`=TournamentAlreadyStarted | **建立房間回覆**（對應 `C→S 75`） |
 | `83` | `0x0053` | `sub_4E5BAD` | `u8 resultCode`：<br>`0`=成功（**Normal** `4F2C4B`: `u8 roomOption` → stage 12）<br>`1`=WrongPassword, `2`=CantJoinRoom, `3`=InvalidGrade, `4/5/6`=DontHaveTMItemJoin, `7`=UserRejectJoinSession | **加入房間回覆**（對應 `C→S 76`） |
 | `84` | `0x0054` | `sub_4E62D9` | `u8 resultCode`：`0`=`u16 roomId, u32 roomKey, u8 mode, u8 slot`（**Normal** `4F2C2E` 無額外欄位 → stage 12）; `2`=CantFindEmptyRoom; `3..8`=同 `83` | **快速加入回覆**（對應 `C→S 77`） |
-| `85, 86` | `0x55,0x56` | `sub_4E51B3` | `u8 err`（非 `0`=`NotValidRoomInfo`）；`0` 時依 `Strategy` 讀 `8` 槽（`ch==128` 為 `12` 槽）：`u8 occ, [if occ: u8, str name, u16 lv, u8 team, u8 flag]` + `u32 mapId` | **房間詳細資訊回覆**（對應 `C→S 67`） |
+| `85, 86` | `0x55,0x56` | `sub_4E51B3` | `u8 ok`（**`1`/非 `0`=成功**，依 `Strategy` 讀 `8` 槽（`ch==128` 為 `12` 槽）：`u8 occ, [if occ: u8, str name, u16 lv, u8 team, u8 flag]` + `u32 mapId`；**`0`=`NotValidRoomInfo`**！） | **房間詳細資訊回覆**（對應 `C→S 67`） |
 | `87` | `0x0057` | `vtable[+372/+376/+380]` | `RoomListEntry` / `RoomDeltaUpdate`（見 `02` §9） | **大廳房間清單更新／新增** |
 | `88, 89` | `0x58,0x59` | `sub_4E3FA0` → `4E3B2F` | `u16 roomId, u32 roomKey` | **大廳移除房間** |
 | `90` | `0x005A` | `sub_4E693D` | `u8 resultCode`（`0`=`vtable[+52]` `4F2C80`: `u16 roomId, u32 roomKey` → stage 18; 失敗同 `82`） | 進入練習模式回覆（對應 `C→S 80`） |
 | `239` | `0x00EF` | `sub_4EA2BC` | *(empty)* | 自動建立特別房間觸發（`sub_4F3409`） |
 | `241` | `0x00F1` | `sub_4EAF19` | `str name, 7 × u32`（舊段位／新段位／排名／變動／WP 扣分等） | 天梯段位升降通知 |
-| `261` | `0x0105` | `sub_4E2BDF` → `577CA3` | `u8 ok`（非 `0`=成功切入商場；`0`=`CannotConnectToShopServer`） | 請求進商場／市集結果（對應 `C→S 319`） |
+| `261` | `0x0105` | `sub_4E2BDF` → `577CA3` | `u8 ok`（非 `0`=成功，客戶端於主 TCP 送 `C→S 37`；`0`=`CannotConnectToShopServer`） | 請求進商場結果（對應 `C→S 319`） |
+| `263` | `0x0107` | `CStage` | `u8 shopReady, u32 fxstockVer` | **頻道登入解鎖商場按鈕**（`*(dword_8D1AC0+39)=1`；應於頻道 bootstrap 下發） |
+| `280` | `0x0118` | `sub_4DE88D` | `u8 ok`（`1`=成功切入 stage 19 `CUserMarketStage`） | **請求進入玩家市集結果**（對應 `C→S 326`） |
 | `289` | `0x0121` | `sub_4EA99E` | `str userName, u32 cnt, cnt × u32 itemId` | 市集拍賣道具到期通知 |
 | `290` | `0x0122` | `sub_4EAC8B` | `str userName, u32 cnt, cnt × (u32 itemId, u32 earnedLucci)` | 市集拍賣道具售出通知 |
 | `366` | `0x016E` | `sub_4E3305` | *(empty)* | 狀態重設（`+1516 = 1`） |
@@ -37,7 +39,7 @@
 
 | Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
 |---|---|---|---|---|
-| `94` | `0x005E` | `sub_501DBA` | 若 `ch ∈ {43..71, 80, 81}`（`4FE0FE`）：`str title, str pwd, u8 opt1, u8 opt2`；否則（`4FDF83`）：`str title, str pwd` | 房間設定變更廣播（對應 `C→S 83`） |
+| `94` | `0x005E` | `sub_501DBA` | 對戰準備室（`CPrepareGameStage::sub_4FE0FE`，所有非交易頻道無條件）：`str title, str pwd, u8 opt1, u8 opt2`；聊天/交易室（`4FDF83`）：`str title, str pwd` | 房間設定變更廣播（對應 `C→S 83`） |
 | `105` (`'i'`) | `0x0069` | `4F7693` (Practice) | `u8 slot, u16 val` | 準備室／練習室槽位同步 |
 | `106` | `0x006A` | `505D3A` (AIBattle) / `507F7E` (Tutorial) | `u16 a, u8 b, u16 c, u16 d` | AI 對戰／教學模式槽位設定 |
 | `107` | `0x006B` | `sub_4FBE7D` | `u8 packed` (`(slot<<4)\|team`), `u8 extra`, `u8 swapPacked` (`0xFF`=無交換) | **切換隊伍廣播**（對應 `C→S 87`） |

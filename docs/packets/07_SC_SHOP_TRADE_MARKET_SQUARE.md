@@ -19,8 +19,8 @@
 | `118` | `0x0076` | `sub_58662A` | `u8 code` | 商場狀態提示 |
 | `199` | `0x00C7` | `sub_586535` / `595C4A` | `u32 cashBalance`, `u8 flag` *(CN 另接 `str`)* | **點數餘額查詢回覆**（對應 `C→S 272`） |
 | `200` | `0x00C8` | `sub_587D68` / `59998F` / `642AAA` + **`sub_612C03`** | `Shop`: `u8 flag, u16 sub` + `BuyResult`<br>`MyPage/Gacha`: `u16 sub` + `BuyResult`<br>**`BuyResult` (`sub_612C03`)**：`u8 status`：<br>· `0, 2, 21` = 成功：`raw(8) expireTime64`<br>· `4` = 對方已持有：`u32 itemId, str target, str msg` *(KR 另有 `str`)*<br>· `6, 9, 15, 18` = 額度／數量／期限／前置限制：`u32 limitOrReqItemId`<br>· 其他失敗碼：`1/5/22`=ErrorBuying, `3`=NotRegisteredUser, `7`=GiftUnderAge, `8`=NotReadyFunction, `10/11`=SSNMismatched, `12`=NexonPassMismatched, `13`=YouGotFreeItemAlready, `16`=CannotPresentForLevel, `19`=QuestItemFail, `20`=CoupleBuyFail | **購買商品／贈禮回覆**（對應 `C→S 273 / 283`） |
-| `202` | `0x00CA` | `sub_60F3F8` | `u8 status, u32 a, u32 b` | 點數儲值／網頁驗證回覆 |
-| `203` | `0x00CB` | `sub_595DA6` (`MyPage`) | `u8 code`（`0`=刪除成功；`1`=SSNMismatched；`2`=`u32 itemId, u32 slot`；`3`=NexonPassMismatched） | 刪除背包道具回覆（對應 `C→S 274`） |
+| `202` | `0x00CA` | `sub_60F3F8` | `u8 status, u32 a, u32 b` | **點數儲值網頁啟動**（對應 `C→S 281`；會**最小化 `CA.exe` 並呼叫 `ShellExecuteA("open", url)`**，切勿於 `C→S 37` 登入商場時自動下發！） |
+| `203` | `0x00CB` | `sub_595DA6` (`MyPage`) | `u8 code`（**`2`=刪除成功**，後接 `u32 itemUid, u32 itemId`；**`0`=`ErrorWhileDeletingItems`**；`1`=SSNMismatched；`3`=NexonPassMismatched） | 刪除背包道具回覆（對應 `C→S 274`） |
 | `205` | `0x00CD` | `sub_58A45C` + `588A62` | `u8 code`（**TW `IsNation(8)`** 走 `588A62` 錯誤碼表；**非零成功極性：`code==1` 為成功**、`3`=已使用）：<br>· 成功（`code==1`）：`u32 cnt, raw(8) serverNowOleDate, cnt × (u32 itemId, u32 qty, u32 days, u32 uid)`（`days==0` 視為永久 `100000` 日）<br>· 失敗 `code==19`（非TW為 `9`）：`u16 maxCount`（`CantPresentExceed`）；其餘 `0, 2..20, 99` 無尾欄 | **序號／酷碰券兌換回覆**（對應 `C→S 284`） |
 | `212` | `0x00D4` | `sub_59967C` (`MyPage`) | `u8 code`：`0`=`str name, u32 itemId, u32 gainedLucci, u32 totalLucci`（成功）；`1`=失敗；`2`=功能關閉 | **道具回售換 Lucci 回覆**（對應 `C→S 286`） |
 | `214` | `0x00D6` | `sub_58991E` | `u32 subType`：依值讀 `2×u32` 或 `3×u32` | 禮物盒／兌換券回覆（對應 `C→S 288/289`） |
@@ -96,7 +96,7 @@
 - `117` (`5C3072`): `u8 slot, u8 cat, u8 act, u8 f, u16 itemId`
 - `128` (`5C80D9`): `u8 flag` + 同 `129`
 - `129` (`5C6916`): **交易狀態機事件** `u8 code`：
-  - `1`=ExUnlocked (`str`), `2`=PlzInvite, `3`=UnlockWait, `4`=ExConfirm (`str`), `5`=WaitToConfirm, `6`=ExCanceled (`str`), `7`=ExReset (`str`), `8`=ExPressed (`str`), `9`=WaitExchange, `10`=交易完成, `11`=Leaved, `12`=Joined, `13`=ResetOnError, `14`=ExLucciTax (`str name, u32 amount, u32 tax`), `15/16`=AlreadyHave, `17`=IllegalLucci, `18`=BagFull
+  - `1`=ExUnlocked (`str`), `2`=PlzInvite, `3`=UnlockWait, `4`=ExConfirm (`str`), `5`=WaitToConfirm, `6`=ExCanceled (`str`), `7`=ExReset (`str`), `8`=ExPressed (`str`), `9`=WaitExchange, **`10`=交易完成（後接 `2 × StockContainer`：slot 0 與 slot 1 收到之清單，觸發 `CExchangeSuccessDlg`）**, `11`=Leaved, `12`=Joined, `13`=ResetOnError, `14`=ExLucciTax (`str name, u32 amount, u32 tax`), `15/16`=AlreadyHave, `17`=IllegalLucci, `18`=BagFull
 - `130` (`5C2D9C`): `u8 side` (`0`/`1`), `StockContainer`（對方／自己上架之 Lucci 與道具清單）
 - `131` (`5C3E04`): `CSlotAccessoryPacket`（角色外觀刷新）
 - `132` (`5C4352`): `u8 ok`（`0`=`SSNMismatched`）

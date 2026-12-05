@@ -22,11 +22,28 @@ import { sendSystemNotice } from "./common.ts";
 const ROOMS_PER_PAGE = 8;
 const USERS_PER_PAGE = 11;
 
-/** C->S 64: Request lobby room list page -> S->C 70 (clear) + N x S->C 87 (RoomListEntry_Battle). */
-export function handleRoomListPage(world: WorldState, session: ClientSession, r: PacketReader): void {
+/**
+ * C->S 64 (0x004C4798): Request all channel users page -> S->C 72 (sub_4C5051: u16 pageIdx, u8 cnt, cnt * UserSummary).
+ * Note: clears client pending flag *(CUserListMan + 1049) = 0.
+ */
+export function handleAllUsersPage(world: WorldState, session: ClientSession, r: PacketReader): void {
   const pageIdx = r.remaining >= 2 ? r.u16() : 0;
-  sendRoomListPage(world, session, pageIdx);
+  const entries = world
+    .getChannelSessions(session.channelId)
+    .flatMap((s) => s.players.map((p) => p.character));
+  const slice = entries.slice(pageIdx * USERS_PER_PAGE, pageIdx * USERS_PER_PAGE + USERS_PER_PAGE);
+
+  const w = PacketWriter.withOpcode(72, 3);
+  w.u16(pageIdx);
+  w.u8(slice.length);
+  for (const ch of slice) {
+    writeUserSummary(w, ch, world.db.getGuildName(ch.guild_id), session.channelType);
+  }
+  session.send(w);
 }
+
+/** @deprecated Alias kept for backward compatibility; C->S 64 sends S->C 72 via handleAllUsersPage. */
+export const handleRoomListPage = handleAllUsersPage;
 
 export function sendRoomListPage(world: WorldState, session: ClientSession, pageIdx = 0): void {
   const rooms = [...world.getChannelRooms(session.channelId).values()].sort((a, b) => a.roomId - b.roomId);
@@ -72,18 +89,18 @@ export function handleWaitingUserList(world: WorldState, session: ClientSession,
   session.send(w);
 }
 
-/** C->S 67: Query room details -> S->C 85 (sub_4E51B3: u8 0=ok, 8 slots, u32 mapId). */
+/** C->S 67: Query room details -> S->C 85 (sub_4E51B3: u8 1=ok, 8/12 slots, u32 mapId; 0=NotValidRoomInfo!). */
 export function handleRoomDetail(world: WorldState, session: ClientSession, r: PacketReader): void {
   const roomId = r.u16();
   const roomKey = r.u32();
   const room = world.getRoom(session.channelId, roomId);
   const w = PacketWriter.withOpcode(85, 3);
   if (!room || (roomKey !== 0 && room.roomKey !== roomKey)) {
-    w.u8(1); // non-0 = NotValidRoomInfo (sub_4E51B3)
+    w.u8(0); // 0 = NotValidRoomInfo (sub_4E51B3: if (R_u8 != 0) parse slots else error!)
     session.send(w);
     return;
   }
-  w.u8(0); // 0 = ok
+  w.u8(1); // 1 = ok
   const slotCount = session.channelType === 128 ? 12 : 8;
   for (let i = 0; i < slotCount; i++) {
     const sl = room.slots[i];
@@ -103,29 +120,43 @@ export function handleRoomDetail(world: WorldState, session: ClientSession, r: P
   session.send(w);
 }
 
-/** C->S 70: Direct player invite / 1:1 trade prompt -> S->C 76 to target. */
+/**
+ * C->S 70 (0x004D036A / 0x004D185E): 1:1 exchange/direct invite -> S->C 76 (sub_4D185E) to target.
+ * Wire order in CA.exe: u8 kind (0=ask, 1=accept, 2=reject), str targetName!
+ */
 export function handleDirectInvite(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 3) return;
+  const kind = r.u8();
   const targetName = r.str().trim();
-  const kind = r.remaining >= 1 ? r.u8() : 0;
   const target = world.findOnlineByNickname(targetName, "channel");
   if (!target) {
     sendSystemNotice(session, `找不到線上玩家 ${targetName}`);
     return;
   }
-  // S->C 76 (sub_4D185E): u8 subType (0=invite received), str fromName, u8 flag
+  // S->C 76 (sub_4D185E):
+  //   case 0: str fromName, u8 flag (incoming invite dialog)
+  //   case 1: str fromName (accepted notice)
+  //   case 2: str fromName (rejected notice)
   const w = PacketWriter.withOpcode(76, 3);
-  w.u8(0);
-  w.str(p.character.nickname);
-  w.u8(kind);
+  if (kind === 1 || kind === 2) {
+    w.u8(kind);
+    w.str(p.character.nickname);
+  } else {
+    w.u8(0);
+    w.str(p.character.nickname);
+    w.u8(kind);
+  }
   target.send(w);
 }
 
-/** C->S 74: Request lobby refresh / quick option toggle. */
-export function handleLobbyRefresh(world: WorldState, session: ClientSession): void {
+/** C->S 74: Client category-9 preference/option toggle (u8 playerIdx, u8 flag). */
+export function handleLobbyRefresh(_world: WorldState, session: ClientSession, r?: PacketReader): void {
   if (!session.isAuthenticated) return;
-  sendRoomListPage(world, session, 0);
+  if (r && r.remaining >= 2) {
+    r.u8(); // playerIdx
+    r.u8(); // flag
+  }
 }
 
 /** C->S 21: Invite player to room -> S->C 24 to target. */
@@ -176,6 +207,18 @@ export function handleRequestShopRedirect(world: WorldState, session: ClientSess
   // sub_577CA3: if (R_u8(a2) != 0) -> triggers C->S 37 via sub_577B7D (or dedicated shopPort)
   const w = PacketWriter.withOpcode(261, 3);
   w.u8(1); // ok! (0 = CannotConnectToShopServer)
+  session.send(w);
+}
+
+/** C->S 326: Request entering UserMarket -> S->C 280 (sub_4DE88D: u8 1 = enter stage 19 CUserMarketStage). */
+export function handleRequestMarketRedirect(world: WorldState, session: ClientSession): void {
+  if (session.roomId !== null) {
+    const rm = world.getRoom(session.channelId, session.roomId);
+    session.prevRoomId = session.roomId;
+    session.prevRoomKey = rm?.roomKey ?? 0;
+  }
+  const w = PacketWriter.withOpcode(280, 3);
+  w.u8(1); // 1 = ok (transitions to stage 19 CUserMarketStage)
   session.send(w);
 }
 

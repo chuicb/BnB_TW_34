@@ -7,8 +7,13 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type EncodedSmartStream, SmartStreamWriter, decodeSsdFile } from "../codec/smartStream.ts";
-import type { ChannelDef } from "../config.ts";
+import {
+  type EncodedSmartStream,
+  SmartStreamWriter,
+  decodeSsdFile,
+  encodeSsdFile,
+} from "../codec/smartStream.ts";
+import { type ChannelDef, ipv4ToNetBytes } from "../config.ts";
 
 export interface ClientSsdAsset {
   fileName: string;
@@ -18,17 +23,49 @@ export interface ClientSsdAsset {
 }
 
 export interface ClientSsdBundle {
-  csysstr?: ClientSsdAsset;
-  filterstr?: ClientSsdAsset;
   fxdynimginfo?: ClientSsdAsset;
+  csysstr?: ClientSsdAsset;
+  multisvr?: ClientSsdAsset;
+  filterstr?: ClientSsdAsset;
 }
 
 /**
- * Load optional client .ssd tables for C->S 0 dynamic resource sync
- * (S->C 2 csysstr.ssd, S->C 1 filterstr.ssd, S->C 51 fxdynimginfo.ssd).
+ * Build a self-pointing `multisvr.ssd` SmartStream asset for S->C 1 (sub_660D5A).
+ * Prevents C->S 0 sync from overwriting a local client's `multisvr.ssd` with production IPs.
  */
-export function loadClientSsdAssets(dir: string): ClientSsdBundle {
+export function encodeMultisvrAsset(host: string, port: number): ClientSsdAsset {
+  const w = new SmartStreamWriter(64);
+  w.u8(0); // groupCount = 0 (TW convention)
+  w.u16(1); // serverCount = 1
+  w.raw(ipv4ToNetBytes(host));
+  w.u16(port);
+  w.u8(0); // groupIdx = 0
+  w.u8(0); // trailerFlag = 0
+  const fileBytes = encodeSsdFile(w.toRaw(), true);
+  const dec = decodeSsdFile(fileBytes);
+  return {
+    fileName: "multisvr.ssd",
+    encoded: dec.encoded,
+    fileAdler32: dec.fileAdler32,
+    streamHash: dec.streamHash,
+  };
+}
+
+/**
+ * Load optional client .ssd tables for C->S 0 dynamic resource sync (sub_626F1D):
+ *   S->C 192 (sub_4BBE30): fxdynimginfo.ssd
+ *   S->C   2 (sub_65814A): csysstr.ssd
+ *   S->C   1 (sub_660D5A): multisvr.ssd (generated from publicIp:loginPort when supplied)
+ *   S->C  51 (sub_64F1EA): filterstr.ssd
+ */
+export function loadClientSsdAssets(
+  dir: string,
+  selfEndpoint?: { host: string; port: number },
+): ClientSsdBundle {
   const out: ClientSsdBundle = {};
+  if (selfEndpoint) {
+    out.multisvr = encodeMultisvrAsset(selfEndpoint.host, selfEndpoint.port);
+  }
   if (!dir) return out;
   const loadOne = (fileName: string): ClientSsdAsset | undefined => {
     const p = join(dir, fileName);
@@ -40,9 +77,9 @@ export function loadClientSsdAssets(dir: string): ClientSsdBundle {
       return undefined;
     }
   };
+  out.fxdynimginfo = loadOne("fxdynimginfo.ssd");
   out.csysstr = loadOne("csysstr.ssd");
   out.filterstr = loadOne("filterstr.ssd");
-  out.fxdynimginfo = loadOne("fxdynimginfo.ssd");
   return out;
 }
 

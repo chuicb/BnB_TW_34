@@ -17,14 +17,14 @@
  *   C->S 34  Extended register duplicate check -> S->C 35
  *   C->S 35  Extended register -> S->C 36
  *   C->S 36  Change password -> S->C 37
- *   C->S 37  Shop / Market session token auth -> S->C 64, 65, 66, 196, 198, 199, 202
+ *   C->S 37  Shop / Market session token auth -> S->C 64, 65, 66, 196, 198, 199, [281, 282], 16
  *   C->S 45  Secondary login sub-request -> ack
  *   C->S 46  PC-bang / region notice ack
  *   C->S 82  Channel lobby init ready -> S->C 256 (sub_4C51BC), room list (S->C 70 + 87[]), MOTD (S->C 21)
  */
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
-import { writeInventoryItem, writeUserSummary } from "../codec/structs.ts";
+import { toClientGuildGrade, writeInventoryItem, writeUserSummary } from "../codec/structs.ts";
 import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER, ipv4ToHostU32 } from "../config.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
@@ -34,21 +34,26 @@ import { leaveCurrentRoom } from "./room.ts";
 import { sendSquareBootstrap } from "./square.ts";
 
 /**
- * C->S 0: initial client resource version sync -> S->C 192, 2, 1, 51 (all Mode 3).
- * Streams the real .ssd SmartStream (u8 1 + SmartStream) when a client sends a non-zero
- * hash that differs from the loaded asset's streamHash/fileAdler32; otherwise sends u8 0.
+ * C->S 0 (sub_626F1D): initial client resource version sync -> S->C 192, 2, 1, 51 (all Mode 3).
+ * Exact CA.exe TW v34 slot mapping:
+ *   slot 0 -> S->C 192 (sub_4BBE30): fxdynimginfo.ssd
+ *   slot 1 -> S->C   2 (sub_65814A): csysstr.ssd
+ *   slot 2 -> S->C   1 (sub_660D5A): multisvr.ssd (single SmartStream in TW)
+ *   slot 3 -> S->C  51 (sub_64F1EA): filterstr.ssd
+ * Streams (u8 1 + SmartStream) when a client sends a non-zero hash that differs from
+ * the loaded asset's streamHash/fileAdler32; otherwise sends u8 0.
  * Note: S->C 67 is omitted in TW v34 because HasFlag(37) == False!
  */
 export function handleVersionSync(world: WorldState, session: ClientSession, r: PacketReader): void {
-  // TW v34 sends 4 x u32: verTableA, csysstrVer, filterVer, dynImgVer
-  let csysstrVer = 0;
-  let filterVer = 0;
   let dynImgVer = 0;
+  let csysstrVer = 0;
+  let multisvrVer = 0;
+  let filterVer = 0;
   if (r.remaining >= 16) {
-    r.u32(); // verTableA (S->C 192)
+    dynImgVer = r.u32(); // S->C 192 (sub_4BBE30: fxdynimginfo.ssd)
     csysstrVer = r.u32(); // S->C 2 (sub_65814A: csysstr.ssd)
-    filterVer = r.u32(); // S->C 1 (sub_660D5A: filterstr.ssd)
-    dynImgVer = r.u32(); // S->C 51 (sub_64F1EA: fxdynimginfo.ssd)
+    multisvrVer = r.u32(); // S->C 1 (sub_660D5A: multisvr.ssd)
+    filterVer = r.u32(); // S->C 51 (sub_64F1EA: filterstr.ssd)
   }
 
   const syncTable = (
@@ -63,7 +68,7 @@ export function handleVersionSync(world: WorldState, session: ClientSession, r: 
       clientVer !== asset.streamHash &&
       clientVer !== asset.fileAdler32
     ) {
-      p.u8(1); // needUpdate = 1 (sub_65814A / sub_660D5A / sub_64F1EA)
+      p.u8(1); // needUpdate = 1 (sub_4BBE30 / sub_65814A / sub_660D5A / sub_64F1EA)
       p.smartStream(asset.encoded);
     } else {
       p.u8(0); // up-to-date
@@ -71,10 +76,10 @@ export function handleVersionSync(world: WorldState, session: ClientSession, r: 
     session.send(p);
   };
 
-  syncTable(192, 0, undefined);
+  syncTable(192, dynImgVer, world.ssdAssets.fxdynimginfo);
   syncTable(2, csysstrVer, world.ssdAssets.csysstr);
-  syncTable(1, filterVer, world.ssdAssets.filterstr);
-  syncTable(51, dynImgVer, world.ssdAssets.fxdynimginfo);
+  syncTable(1, multisvrVer, world.ssdAssets.multisvr);
+  syncTable(51, filterVer, world.ssdAssets.filterstr);
 }
 
 /** Shared login credential processor for C->S 2 and C->S 31. */
@@ -110,10 +115,21 @@ export async function handleLoginAuth(
         // CA.exe sub_5D5042: code 1 = ErrLoginNotRegistered ("帳號或密碼錯誤")
         sendLoginFail(session, 1);
       } else {
-        // code 4 = ErrLoginConnectionForbidden
+        // code 4 = ErrLoginConnectionForbidden / ErrLoginConnectionForbiddenUntil (sub_5D5042)
+        // Reads u8 playerIdx, u16 month, u16 day (0, 0 = permanent ban; else %d月%d號後解除鎖定)
         const ban = PacketWriter.withOpcode(4, 3);
         ban.u8(4);
-        ban.u8(0); // permanent (non-until)
+        ban.u8(authed.length); // banned player slot index (0 or 1)
+        const until = res.banUntil;
+        // Treat far-future bans (>= 10 years out) as permanent (0, 0)
+        if (until && until - Date.now() < 10 * 365 * 86400 * 1000) {
+          const dt = new Date(until);
+          ban.u16(dt.getMonth() + 1);
+          ban.u16(dt.getDate());
+        } else {
+          ban.u16(0);
+          ban.u16(0);
+        }
         session.send(ban);
       }
       return;
@@ -135,7 +151,7 @@ export async function handleLoginAuth(
       username: res.account.username,
       nickname: res.character.nickname,
       targetChannelId: world.config.channels[0]?.id ?? 1,
-      targetChannelType: world.config.channels[0]?.channelType ?? 43,
+      targetChannelType: world.config.channels[0]?.channelType ?? 1,
     });
     authed.push({
       authKey: token.authKey,
@@ -150,31 +166,31 @@ export async function handleLoginAuth(
   // S->C 4 (sub_5D5042 -> sub_5D346B) — exact TW v34 20-field per-player layout!
   const w = PacketWriter.withOpcode(4, 3);
   w.u8(0); // result = 0 (success -> sub_5D346B)
-  w.u16(0); // serverFlag
+  w.u16(1); // serverFlag (non-zero; 0 triggers ForbiddenAuthenForOne/TwoPlayer lookup!)
   w.u8(authed.length); // playerCount (1 or 2)
   for (const p of authed) {
     const ch = p.character;
-    w.u32(p.authKey); // authKey
-    w.u32(ch.id); // userUid
-    w.u16(ch.char_id); // charInfoA
-    w.u16(ch.level); // level
-    w.u32(ch.exp); // exp
-    w.u32(ch.lucci); // lucci
-    w.str(ch.nickname); // nickname
-    w.u8(ch.gender); // gender
-    w.str(ch.custom_title); // extra / custom title
-    w.u32(ch.guild_id); // guildId
-    w.u8(ch.guild_grade); // guildGrade
-    w.u16(0); // emblemA
-    w.u8(0); // flagA
+    w.u32(0); // f1: permissionId (sub_676AC0 — bit 10 controls S->C 80 megaphone!)
+    w.u32(0); // f2: restrictionId (sub_676ADA — non-zero shows ban/mute popup!)
+    w.u16(0); // f3: restrictionMonth
+    w.u16(0); // f4: restrictionDay
+    w.u32(0); // f5: permOverride (sub_676B6D)
+    w.u32(p.authKey); // f6: authKey (sub_662276 — echoed back in C->S 6 & C->S 37!)
+    w.str(ch.nickname); // f7: nickname (sub_66229B)
+    w.u8(ch.gender); // f8: subFlag / gender (sub_6623CD)
+    w.str(p.account.username); // f9: accountName (sub_6622D2, unconditional!)
+    w.u32(0); // f10: vipHours (sub_676A78)
+    w.u8(0); // f11: vipAllMapPass (sub_5CD8AE)
+    w.u16(ch.level); // f12: level (sub_676A5F)
+    w.u8(0); // f13: flagA (sub_676A06)
     // HasFlag(30) TW=True: 2 x u16
-    w.u16(0);
-    w.u16(0);
-    w.u32(0); // points
-    w.u8(0); // flagB
-    w.u8(0); // flagC
-    w.u32(ch.title_style); // titleStyle / extraDword
-    w.u8(0); // flagD
+    w.u16(ch.guild_id > 0 ? toClientGuildGrade(ch.guild_grade) : 0); // f14a (sub_4DC7EC)
+    w.u16(0); // f14b (sub_4DC7A6)
+    w.u32(ch.guild_id); // f15: guildId (sub_6623E7 -> sub_662547, echoed in C->S 6 & 389!)
+    w.u8(0); // f16: (sub_662440)
+    w.u8(0); // f17: (sub_66245A)
+    w.u32(0); // f18: (sub_662426)
+    w.u8(0); // f19: (sub_5D24D8)
   }
   // sub_5D346B trailer: 4 x u8, u16, u8
   w.u8(0); // +288
@@ -388,7 +404,7 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
 
   const authed: ClientSession["players"] = [];
   let targetChannelId = world.config.channels[0]?.id ?? 1;
-  let targetChannelType = world.config.channels[0]?.channelType ?? 43;
+  let targetChannelType = world.config.channels[0]?.channelType ?? 1;
 
   for (const e of entries) {
     const tok = world.authTokens.get(e.authKey);
@@ -425,49 +441,43 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
 
 /**
  * Emit the exact initial sync burst expected when entering a Channel server:
- *   S->C 16, 19, 48, 208 (BEFORE 206!), 206, 64, 196, 198, 13 (switches stage!), 78
+ *   S->C 263, 19, 48, 208 (BEFORE 206!), 206, 64, 196, 198, 13 (switches stage!), 78
  */
 export function sendChannelBootstrap(world: WorldState, session: ClientSession): void {
   const ch = world.getChannel(session.channelId) ?? world.config.channels[0]!;
-  const primary = session.primary!;
 
-  // 1. S->C 16: player state / server time / active slots (sub_4DD3B1 + sub_617874)
-  const p16 = PacketWriter.withOpcode(16, 3);
-  p16.u8(0);
-  p16.u8(0);
-  p16.u32(primary.character.lucci);
-  p16.u32(primary.account.cash_balance);
-  p16.u32(Math.floor(Date.now() / 1000));
-  p16.u32(ch.id);
-  p16.u32(0);
-  p16.str(world.config.motd);
-  p16.u32(0);
-  session.send(p16);
+  // 1. S->C 263: mark Shop service ready (*(dword_8D1AC0 + 39) = 1) + fxstock hash
+  // (S->C 16 enters stage 14 CShopStageNew and belongs in handleShopMarketAuth, NOT channel bootstrap!)
+  const p263 = PacketWriter.withOpcode(263, 3);
+  p263.u8(1); // shopAvailable = 1
+  p263.u32(world.emptyListStream.streamHash); // fxstockVer
+  session.send(p263);
 
   // 2. S->C 19: CUserInfoMan::Parse (sub_676FA7) — cnt * (17 fields) + SINGLE trailing HasFlag(46) u32!
   const p19 = PacketWriter.withOpcode(19, 3);
   p19.u8(session.players.length);
   for (const p of session.players) {
     const c = p.character;
-    p19.u16(c.level);
-    p19.u8(c.gender);
-    p19.u32(c.exp);
-    p19.u8(c.char_id);
-    p19.u8(0);
-    p19.u32(c.lucci);
-    p19.u32(c.wins);
-    p19.u8(0);
-    p19.u32(c.losses);
-    p19.u8(0);
-    p19.u16(0);
-    p19.u8(0);
-    p19.u8(0);
-    p19.str(c.nickname);
-    p19.u8(0);
-    p19.u8(0);
-    p19.u32(c.guild_id);
+    const couple = world.db.getCouple(c.id);
+    p19.u16(c.level); // f1: level (sub_676A5F)
+    p19.u8(c.gender); // f2: (sub_676879)
+    p19.u32(c.exp); // f3: (sub_676895)
+    p19.u8(0); // f4: (sub_6768B1)
+    p19.u8(0); // f5: (sub_60F067)
+    p19.u32(c.lucci); // f6: lucci (sub_676CD1)
+    p19.u32(0); // f7: vipHours (sub_676A78)
+    p19.u8(0); // f8: vipAllMapPass (sub_5CD8AE)
+    p19.u32(0); // f9: permissionId (sub_676AC0 — bit 10 controls S->C 80 megaphone!)
+    p19.u8(c.char_id); // f10: selectedCharId (sub_676B16; 12=random)
+    p19.u16(0); // f11: (sub_60D76B)
+    p19.u8(0); // f12: (sub_60D785)
+    p19.u8(1); // f13: walletMult (sub_5848BD; 1 -> 3,000,000 Lucci cap)
+    p19.str(c.nickname); // f14: (sub_676F6B)
+    p19.u8(couple ? couple.ring_level : 0); // f15: coupleRingLevel (+560, cf. sub_63FA88)
+    p19.u8(couple ? 1 : 0); // f16: coupleState (+562, cf. sub_63FA88)
+    p19.u32(c.guild_id); // f17: (sub_676BB6)
   }
-  // HasFlag(46) TW=True: ONE trailing u32 outside the player loop!
+  // HasFlag(46) TW=True: ONE trailing u32 outside the player loop (sub_676BD0)!
   p19.u32(0);
   session.send(p19);
 
@@ -639,12 +649,20 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
     session.send(p282);
   }
 
-  // S->C 202 (sub_60F3F8): u8 status, u32 a, u32 b (shop/market session ready)
-  const p202 = PacketWriter.withOpcode(202, 3);
-  p202.u8(0);
-  p202.u32(0);
-  p202.u32(0);
-  session.send(p202);
+  // S->C 16 (sub_4DD3B1): EnterShopStageNew (transitions CA.exe to stage 14 CShopStageNew).
+  // NEVER emit S->C 202 here — sub_60F3F8 minimizes CA.exe and calls ShellExecuteA("open", url)!
+  const primaryChar = authed[0]!.character;
+  const p16 = PacketWriter.withOpcode(16, 3);
+  p16.u8(0); // playerIdx
+  p16.u8(0); // flag (sub_676A06)
+  p16.u32(0); // (sub_676A1C)
+  p16.u32(primaryChar.lucci); // lucci (sub_676CD1 — NOT cash_balance!)
+  p16.u32(world.emptyListStream.streamHash); // fxstock.ini hash (sub_618615 -> S->C 65)
+  p16.u32(world.emptyListStream.streamHash); // stringtable.ini hash (sub_61875C -> S->C 201)
+  p16.u32(world.emptyListStream.streamHash); // packagemap.ini hash (sub_6186BD -> S->C 66)
+  p16.str(""); // charge-cash base URL (dword_91D2C0)
+  p16.u32(0); // sub_617874 promo/banner entry count
+  session.send(p16);
 }
 
 /** C->S 12: leave current channel back to server select. */

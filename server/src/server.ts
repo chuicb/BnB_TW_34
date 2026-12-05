@@ -12,6 +12,7 @@
 
 import type { TCPSocketListener } from "bun";
 import type { ServerConfig } from "./config.ts";
+import { encodeMultisvrAsset } from "./data/catalogs.ts";
 import { GameDatabase } from "./db/database.ts";
 import { leaveCurrentRoom } from "./handlers/room.ts";
 import { dispatchClientPacket } from "./handlers/router.ts";
@@ -108,6 +109,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
   config.shopPort = shopTcp.port;
   config.squarePort = squareTcp.port;
   config.udpRelayPort = udpRelay.port;
+  world.ssdAssets.multisvr = encodeMultisvrAsset(config.publicIp, config.loginPort);
 
   return {
     config,

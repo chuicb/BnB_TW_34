@@ -114,7 +114,7 @@ export async function dispatchClientPacket(
 
     // ---- Lobby & Profile (64..82) ----
     case 64:
-      lobby.handleRoomListPage(world, session, r);
+      lobby.handleAllUsersPage(world, session, r);
       return;
     case 65:
       common.handleSaveProfile(world, session, r);
@@ -141,7 +141,7 @@ export async function dispatchClientPacket(
       common.handleSyncSelectedChar(world, session, r);
       return;
     case 74:
-      lobby.handleLobbyRefresh(world, session);
+      lobby.handleLobbyRefresh(world, session, r);
       return;
     case 75:
       room.handleCreateRoom(world, session, r);
@@ -402,13 +402,13 @@ export async function dispatchClientPacket(
       shop.handleBatchUpdateItemText(world, session, r);
       return;
     case 280:
-      shop.handleRequestInventory(world, session);
+      shop.handleRequestFxStock(world, session);
       return;
     case 281:
-      shop.handleRequestShopCatalog(world, session);
+      shop.handleRequestChargeUrl(world, session);
       return;
     case 282:
-      shop.handleRequestMacros(world, session);
+      shop.handleRequestStringTable(world, session);
       return;
     case 283:
       shop.handleSendGift(world, session, r);
@@ -490,8 +490,10 @@ export async function dispatchClientPacket(
       shop.handleShopExtQuery(world, session, opcode, r);
       return;
     case 319:
-    case 326:
       lobby.handleRequestShopRedirect(world, session, r);
+      return;
+    case 326:
+      lobby.handleRequestMarketRedirect(world, session);
       return;
     case 321:
     case 327:
@@ -627,9 +629,11 @@ export async function dispatchClientPacket(
       square.handleSquareExtraInteract(world, session, r);
       return;
     case 377:
-    case 382:
     case 383:
       shop.handleUseGuildMarkItem(world, session, r);
+      return;
+    case 382:
+      square.handleSquareMiscSync(world, session, r);
       return;
     case 379:
       square.handleSquareChallenge(world, session, r);

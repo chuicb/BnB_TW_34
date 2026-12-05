@@ -182,8 +182,8 @@
 
 > 缺號（客戶端從未發送）：`69`, `84`, `102`, `119`, `125`, `152`, `153`。
 
-### `64` (`0x0040`) — 請求大廳房間清單分頁
-- `sub_4C4798` (`L175090`): `u16 pageIdx`
+### `64` (`0x0040`) — 請求頻道全體玩家清單分頁（對應 `S→C 72` `sub_4C5051`）
+- `sub_4C4798` (`L175090`): `u16 pageIdx`（設定 `*(CUserListMan+1049)=1`，待 `S→C 72` 清除）
 
 ### `65` (`0x0041`) — 儲存個人資料（MyInfo Profile）
 - `sub_598BB3` (`L366732`): `u8 playerIdx`, `str name`, `str field2`, `u8 gender` (`*(this+1124)!=4`), `str region`, `u8 flag`, `str emailOrNote`, `str intro`, `u8 privacyFlag`

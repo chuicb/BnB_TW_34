@@ -187,14 +187,14 @@ export function handleSquarePickItem(world: WorldState, session: ClientSession, 
   broadcastSquare(world, w);
 }
 
-/** C->S 371: Square speech bubble -> S->C 25 (sub_4CB8F4: str text, u8 flag). */
+/** C->S 371: Square speech bubble -> S->C 25 (sub_4CB8F4: str text, u8 strMode=0 literal). */
 export function handleSquareBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (session.squareSlot < 0) return;
-  const slotIdx = r.u8();
+  r.u8(); // sender slotIdx
   const text = r.str().slice(0, 120);
   const w = PacketWriter.withOpcode(25, 3);
   w.str(text);
-  w.u8(slotIdx);
+  w.u8(0); // 0 = literal string (1=csysstr.ssd, 2=csysqstr.ssd)
   broadcastSquare(world, w);
 }
 
@@ -225,18 +225,36 @@ export function handleSquareState(world: WorldState, session: ClientSession, r: 
   broadcastSquare(world, w);
 }
 
-/** C->S 375: Square tile/bomb detonate sync -> S->C 339 (sub_5E8705: u16 cnt, cnt*(u16 objId, u8 flag, [if 0: u32 bombId])). */
+/**
+ * C->S 375 (L433216): Square tile/bomb detonate sync (`u16 objId, u8 flag, u8 param`)
+ * -> S->C 339 (sub_5E8705: u16 cnt, cnt*(u16 objId, u8 flag, [if 0: u32 param])).
+ */
 export function handleSquareTileInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (session.squareSlot < 0) return;
   const objId = r.remaining >= 2 ? r.u16() : 0;
   const flag = r.remaining >= 1 ? r.u8() : 1;
-  const bombId = r.remaining >= 4 ? r.u32() : 0;
+  // CA.exe writes u8 param; also accept u32 for backward compatibility
+  const bombId = r.remaining >= 4 ? r.u32() : r.remaining >= 1 ? r.u8() : 0;
   const w = PacketWriter.withOpcode(339, 3);
   w.u16(1);
   w.u16(objId);
   w.u8(flag);
   if (flag === 0) w.u32(bombId);
   broadcastSquare(world, w);
+}
+
+/** C->S 382 (sub_5EB200): Square object/tile batch sync (u8 a, u8 b, u16 cnt, cnt*(u8, u8)). */
+export function handleSquareMiscSync(_world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.squareSlot < 0) return;
+  if (r.remaining >= 4) {
+    r.u8();
+    r.u8();
+    const cnt = r.u16();
+    for (let i = 0; i < cnt && r.remaining >= 2; i++) {
+      r.u8();
+      r.u8();
+    }
+  }
 }
 
 /** C->S 376: Square item use (u16 slot, u32 itemUid, u8 x, u8 y) -> S->C 347 (sub_5E8B8B: u16 slot, u32 itemUid, u8 flag). */

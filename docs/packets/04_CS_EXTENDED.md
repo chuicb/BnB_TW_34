@@ -15,14 +15,14 @@
 | `264` | `0x0108` | `sub_4EF2D0` | *(empty)* | 特定頻道（`79`）大廳事件（**`HasFlag(14)` TW=停用**） |
 | `272` | `0x0110` | `sub_5844F1/586535/60CF9C` | `u8 type` (`0`=初次, `1`=重整) | 查詢點數／Lucci 餘額 |
 | `273` | `0x0111` | `sub_6128FF` + `60E293` | `u32 shopItemId`, `u32 periodOrOpt`<br>＋條件尾隨欄位（見下註 1） | **購買商場商品**（TW 全品項走此包） |
-| `274` | `0x0112` | `sub_602373` | `u32 itemUid`, *`[if HasFlag(21) TW=停用: str]`*, `u32 slotOrId` | 刪除／丟棄背包道具 |
+| `274` | `0x0112` | `sub_602373` | `u32 itemUid`, `str confirmStr`（密碼/身分證確認字串）, `u32 slotOrId` | 刪除／丟棄背包道具（回 `S→C 203`：`2`=成功） |
 | `275` | `0x0113` | `sub_619D29` | `u8 playerIdx`, `u16 count`, `count × (u32 key, u32 val)` | 批次更新快捷欄／道具設定 |
 | `277` | `0x0115` | 6 處（`474790`, `5840BC/1E3/313`, `58BD9E`, `593DFD`） | `u8 saveMode` (`0`=一般, `1`=離商場, `2`=切換, `3`=離MyPage), `u8 playerIdx`, `u16 dirtyCnt`, `dirtyCnt × (u8 slotType, u32 itemUid)` (`sub_6047F4`)<br>＋**當 `saveMode` 為 `1` 或 `3` 時尾附**：`u8 playerCnt`, `u8 isShop` (`1`/`0`) | **儲存角色穿戴／裝備變更**（僅送出 dirty 欄位） |
 | `278` | `0x0116` | 4 處（`590677`, `6191B0`, `63E8AC/AD7`） | `u8 playerIdx`, `u8 macroSlot` (`7`=情侶), `u32 itemUid`, `str text` | 設定／清除快捷語音或稱號文字 |
 | `279` | `0x0117` | `CShopTextDlg::sub_4A77DC` | `u8 playerIdx`, `u8 count`, `count × (u32 itemUid, str text)` | 批次更新商場文字型道具內容（最多 24 格） |
-| `280` | `0x0118` | `sub_618615` | *(empty)* | 請求背包道具清單 |
-| `281` | `0x0119` | `sub_60CF5B` | *(empty)* | 請求商場商品清單／促銷狀態 |
-| `282` | `0x011A` | `sub_61875C` | *(empty)* | 請求已穿戴／語音巨集清單 |
+| `280` | `0x0118` | `sub_618615` | *(empty)* | 請求 `fxstock.ini` SmartStream（回 `S→C 65`） |
+| `281` | `0x0119` | `sub_60CF5B` | *(empty)* | 請求點數儲值網址（回 `S→C 202` → `ShellExecuteA`） |
+| `282` | `0x011A` | `sub_61875C` | *(empty)* | 請求 `stringtable.ini` SmartStream（回 `S→C 201`） |
 | `283` | `0x011B` | `sub_57A0BB` (`flag=0`), `sub_612C03` (`flag=1`) | `u32 shopItemId`, `str targetName`, `str giftMsg`, *`[if KR(1)/VN(64) TW=停用: str pwd]`*, `u8 isFromBasket` (`0`/`1`) | **贈送禮物（Gift Item）** |
 | `284` | `0x011C` | `sub_4AA48D` / `sub_4AEF28` | `str couponCode`, `str targetName`（自用為空字串 `""`） | 兌換序號／酷碰券（Coupon） |
 | `285` | `0x011D` | `sub_50903B` | *(empty)* | 請求地圖可用／特別活動資訊 |
@@ -62,7 +62,7 @@
 | `321` | `0x0141` | `sub_577B7D` | *(empty)* | 進入市集（`destType == 2`）後緊接送出之初始化請求 |
 | `324` | `0x0144` | `CUserMarketStage::sub_5DEE00` | `u8 playerCnt`, `u8 playerIdx` | 離開玩家市集 |
 | `325` | `0x0145` | `CChatStage::sub_4D27EA` | `str selfName`, `str inputText` | 特殊功能指令／兌換對話框 |
-| `326` | `0x0146` | `CChatStage::sub_4DE6C3` | `u8 playerIdx`, `u8 itemDataVer` | 請求進入玩家市集或商場切換 |
+| `326` | `0x0146` | `CChatStage::sub_4DE6C3` | `u8 playerIdx`, `u8 itemDataVer` | 請求進入玩家市集（回 **`S→C 280`** `sub_4DE88D`，切入 stage 19；**非** `S→C 261`！） |
 
 > **註 1（C→S `273` 條件尾隨欄位，依商品 `category = sub_43699F(item + 20)`）**：
 > - `category == 36`（自訂稱號券，`sub_60F1C5`）：`str customTitle`

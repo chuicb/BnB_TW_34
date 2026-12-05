@@ -123,14 +123,31 @@ function sendBuyFail(session: ClientSession, playerIdx: number, shopItemId: numb
   session.send(w);
 }
 
-/** C->S 274: Delete inventory item -> S->C 203 (sub_595DA6: u8 status; only status==2 has 2*u32). */
+/**
+ * C->S 274 (sub_602373): Delete inventory item (u32 itemUid, [str confirmStr, u32 subId])
+ * -> S->C 203 (sub_595DA6):
+ *   status == 2 + u32 itemUid + u32 itemId = SUCCESS (removes item from UI!)
+ *   status == 0 = ErrorWhileDeletingItems (1 = invalid SSN, 3 = invalid password)
+ */
 export function handleDeleteItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
-  const itemUid = r.u32();
-  const ok = world.db.deleteInventoryItem(p.character.id, itemUid);
+  const firstId = r.u32();
+  if (r.remaining >= 2) r.str(); // optional password / SSN confirmation string (sub_602373)
+  const secondId = r.remaining >= 4 ? r.u32() : 0;
+
+  const existing =
+    world.db.getInventoryItem(p.character.id, firstId) ??
+    (secondId > 0 ? world.db.getInventoryItem(p.character.id, secondId) : null);
+
   const w = PacketWriter.withOpcode(203, 3);
-  w.u8(ok ? 0 : 1);
+  if (existing && world.db.deleteInventoryItem(p.character.id, existing.uid)) {
+    w.u8(2); // 2 = delete OK (sub_595DA6 case 2 reads 2 x u32!)
+    w.u32(existing.uid);
+    w.u32(existing.item_id);
+  } else {
+    w.u8(0); // 0 = ErrorWhileDeletingItems
+  }
   session.send(w);
 }
 
@@ -150,7 +167,7 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
 
-  const dirtyCnt = r.u16();
+  const dirtyCnt = r.remaining >= 2 ? r.u16() : 0;
   for (let i = 0; i < dirtyCnt && r.remaining >= 5; i++) {
     const slotType = r.u8();
     const itemUid = r.u32();
@@ -196,22 +213,36 @@ export function handleBatchUpdateItemText(world: WorldState, session: ClientSess
   sendFullInventory(world, session);
 }
 
-/** C->S 280: Request inventory list -> S->C 196. */
-export function handleRequestInventory(world: WorldState, session: ClientSession): void {
+/** C->S 280 (sub_618615): Request fxstock.ini SmartStream -> S->C 65 (direct SmartStream). */
+export function handleRequestFxStock(world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated) return;
-  sendFullInventory(world, session);
+  const p65 = PacketWriter.withOpcode(65, 3);
+  p65.smartStream(world.emptyListStream.encoded);
+  session.send(p65);
 }
 
-/** C->S 281: Request shop item catalog -> S->C 64 (direct SmartStream). */
-export function handleRequestShopCatalog(world: WorldState, session: ClientSession): void {
-  sendItemCatalog(world, session);
+/** C->S 281 (sub_60CF5B): Request cash charge URL -> S->C 202 (sub_60F3F8: u8 status, u32 a, u32 b). */
+export function handleRequestChargeUrl(_world: WorldState, session: ClientSession): void {
+  if (!session.isAuthenticated) return;
+  const p202 = PacketWriter.withOpcode(202, 3);
+  p202.u8(0);
+  p202.u32(0);
+  p202.u32(0);
+  session.send(p202);
 }
 
-/** C->S 282: Request macro list -> S->C 198. */
-export function handleRequestMacros(world: WorldState, session: ClientSession): void {
+/** C->S 282 (sub_61875C): Request stringtable.ini SmartStream -> S->C 201 (direct SmartStream). */
+export function handleRequestStringTable(world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated) return;
-  sendFullMacros(world, session);
+  const p201 = PacketWriter.withOpcode(201, 3);
+  p201.smartStream(world.emptyListStream.encoded);
+  session.send(p201);
 }
+
+/** @deprecated Backward-compat aliases. */
+export const handleRequestInventory = handleRequestFxStock;
+export const handleRequestShopCatalog = handleRequestChargeUrl;
+export const handleRequestMacros = handleRequestStringTable;
 
 /** C->S 283: Send gift to another player -> S->C 238 (sub_58599C, NOT 203!) + S->C 204 online push. */
 export function handleSendGift(world: WorldState, session: ClientSession, r: PacketReader): void {

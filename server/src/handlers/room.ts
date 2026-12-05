@@ -469,15 +469,11 @@ export function handleUpdateRoomTitle(world: WorldState, session: ClientSession,
   room.password = r.str().slice(0, 16);
   if (r.remaining >= 1) room.roomOption = r.u8();
   if (r.remaining >= 1) room.gameMode = r.u8();
-  const isNormal =
-    (room.channelType >= 43 && room.channelType <= 71) ||
-    room.channelType === 80 ||
-    room.channelType === 81;
   const w = PacketWriter.withOpcode(94, 3);
   w.str(room.title);
   w.str(room.password);
-  if (isNormal) {
-    // sub_4FE0FE: str title, str pwd, u8 opt1, u8 opt2
+  if (!isExchangeChannel(room.channelType)) {
+    // CPrepareGameStage::sub_4FE0FE unconditionally reads str title, str pwd, u8 opt1, u8 opt2!
     w.u8(room.roomOption);
     w.u8(room.gameMode);
   }
@@ -680,12 +676,12 @@ export function handleRoomEmoticon(world: WorldState, session: ClientSession, r:
   for (const s of world.getRoomSessions(room)) s.send(w);
 }
 
-/** C->S 96: Practice mode NPC difficulty / level -> S->C 109 (practice variant: u8 slot, u16 lv). */
+/** C->S 96 (sub_4F7858): Practice mode NPC difficulty / level (u8 slot, u8 level) -> S->C 109. */
 export function handlePracticeLevel(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
   if (!room || room.isPlaying) return;
   const slotIdx = r.remaining >= 1 ? r.u8() : 0;
-  const level = r.remaining >= 2 ? r.u16() : 1;
+  const level = r.remaining === 1 ? r.u8() : r.remaining >= 2 ? r.u16() : 1;
   const sl = room.slots[slotIdx];
   if (sl) sl.aiDifficulty = level;
   const w = PacketWriter.withOpcode(109, 3);
@@ -694,16 +690,14 @@ export function handlePracticeLevel(world: WorldState, session: ClientSession, r
   for (const s of world.getRoomSessions(room)) s.send(w);
 }
 
-/** C->S 98: Room sub-option / game mode toggle -> S->C 118 relay. */
+/**
+ * C->S 98 (sub_4DAB2E): Player shopping/busy indicator in room (u8 inShopOrMarket).
+ * Note: Do NOT emit S->C 118 here — sub_502D04 handles S->C 118 as BanChiefWarning (AFK host kick: u8, u16 sec)!
+ */
 export function handleRoomOptionToggle(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const room = getHostRoom(world, session);
+  const room = session.roomId !== null ? world.getRoom(session.channelId, session.roomId) : null;
   if (!room || room.isPlaying) return;
-  const opt = r.remaining >= 1 ? r.u8() : 0;
-  room.roomOption = opt;
-  const w = PacketWriter.withOpcode(118, 3);
-  w.u8(opt);
-  for (const s of world.getRoomSessions(room)) s.send(w);
-  broadcastRoomUpdate(world, room);
+  if (r.remaining >= 1) r.u8(); // busy/shopping flag (0=back, 1=in shop/market)
 }
 
 /**
@@ -863,7 +857,8 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
     }
     mySlot.exchangeOffer = { lucci, items, locked: true, confirmed: false };
 
-    const upd = PacketWriter.withOpcode(129, 3);
+    // S->C 130 (sub_5C2D9C): u8 slotIdx, StockContainer (NOT S->C 129!)
+    const upd = PacketWriter.withOpcode(130, 3);
     upd.u8(mySlot.slotIdx);
     writeStockContainer(upd, lucci, items);
     for (const s of world.getRoomSessions(room)) s.send(upd);
@@ -872,8 +867,9 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
 
   if (action === 4 && mySlot.exchangeOffer) {
     mySlot.exchangeOffer.confirmed = true;
+    const myChar = world.db.getCharacterById(mySlot.charId);
     if (otherSlot?.exchangeOffer?.confirmed) {
-      const chA = world.db.getCharacterById(mySlot.charId);
+      const chA = myChar;
       const chB = world.db.getCharacterById(otherSlot.charId);
       const offA = mySlot.exchangeOffer;
       const offB = otherSlot.exchangeOffer;
@@ -893,21 +889,33 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
           }
         });
         tx();
-        const done = PacketWriter.withOpcode(130, 3);
-        done.u8(0); // trade complete
+        // S->C 129 case 10 (sub_5C6916): u8 10 + slot-ordered StockContainer[] (slot 0 received, slot 1 received)
+        const s0Offer = mySlot.slotIdx === 0 ? offB : offA;
+        const s1Offer = mySlot.slotIdx === 0 ? offA : offB;
+        const done = PacketWriter.withOpcode(129, 3);
+        done.u8(10); // trade complete -> CExchangeSuccessDlg
+        writeStockContainer(done, s0Offer.lucci, s0Offer.items);
+        writeStockContainer(done, s1Offer.lucci, s1Offer.items);
         for (const s of world.getRoomSessions(room)) s.send(done);
         mySlot.exchangeOffer = undefined;
         otherSlot.exchangeOffer = undefined;
       }
+    } else {
+      // S->C 129 case 4 (sub_5C6916): ExConfirm ("%s玩家確認了要交換的道具")
+      const cfm = PacketWriter.withOpcode(129, 3);
+      cfm.u8(4);
+      cfm.str(myChar?.nickname ?? "");
+      for (const s of world.getRoomSessions(room)) s.send(cfm);
     }
     return;
   }
 
-  // Cancel / unlock
+  // Cancel / unlock -> S->C 129 case 6 (sub_5C6916): ExCanceled ("%s玩家取消了確認道具。")
   mySlot.exchangeOffer = undefined;
-  const cancel = PacketWriter.withOpcode(130, 3);
-  cancel.u8(1); // cancelled
-  cancel.u8(mySlot.slotIdx);
+  const myChar = world.db.getCharacterById(mySlot.charId);
+  const cancel = PacketWriter.withOpcode(129, 3);
+  cancel.u8(6);
+  cancel.str(myChar?.nickname ?? "");
   for (const s of world.getRoomSessions(room)) s.send(cancel);
 }
 
