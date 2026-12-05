@@ -19,6 +19,7 @@ import {
   PROTOCOL_VERSION,
 } from "../src/config.ts";
 import { ClientFrameCodec, MAX_RX_PACKET_LEN, ServerFrameCodec } from "../src/crypto/framing.ts";
+import { readZipMemberSlice, readZipMemberSlices } from "../src/crypto/packArchive.ts";
 import { DEFAULT_SHOP_ITEMS, itemCategoryToMarketTab, mergeServerCatalogs, SHOP_ITEM_MAP } from "../src/data/catalogs.ts";
 import { parseExternalConfigJson, validateChargeUrl } from "../src/data/externalConfig.ts";
 import { createLogger } from "../src/util/logger.ts";
@@ -12036,6 +12037,332 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       } finally {
         v6Srv.stop();
       }
+    }
+  });
+
+  test("64) Phase 48: startup EADDRINUSE cleanup, idempotent stop, 2P market cancel precedence, ZIP overrun guard, cross-service guild invite & CLI strictness", async () => {
+    // (1) startBnbServer cleans up already-bound TCP/UDP sockets & DB if a later listener fails (EADDRINUSE),
+    //     and stop() is safely idempotent when called multiple times.
+    const blocker = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: {
+        data() {},
+      },
+    });
+    const probeFree = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: {
+        data() {},
+      },
+    });
+    const reservedLoginPort = probeFree.port;
+    probeFree.stop(true);
+    try {
+      let failed = false;
+      try {
+        await startBnbServer(
+          loadConfig({
+            bindHost: "127.0.0.1",
+            publicIp: "127.0.0.1",
+            loginPort: reservedLoginPort,
+            loginUdpPort: 0,
+            channelPort: blocker.port, // guaranteed EADDRINUSE after loginTcp binds!
+            shopPort: 0,
+            squarePort: 0,
+            udpRelayPort: 0,
+            metricsPort: -1,
+            dbPath: ":memory:",
+            assetsDir: "..",
+          }),
+        );
+      } catch {
+        failed = true;
+      }
+      expect(failed).toBe(true);
+      // Verify loginTcp was immediately released and can be rebound without EADDRINUSE
+      const rebind = Bun.listen({
+        hostname: "127.0.0.1",
+        port: reservedLoginPort,
+        socket: {
+          data() {},
+        },
+      });
+      expect(rebind.port).toBe(reservedLoginPort);
+      rebind.stop(true);
+    } finally {
+      blocker.stop(true);
+    }
+
+    // Idempotent double stop()
+    const ephemeralSrv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        dbPath: ":memory:",
+        assetsDir: "..",
+      }),
+    );
+    ephemeralSrv.stop();
+    expect(() => ephemeralSrv.stop()).not.toThrow();
+
+    // (2) 2P C->S 330 market cancel checks exact listing.id across ALL local players before falling back to item_id
+    const mktSrv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        dbPath: ":memory:",
+        assetsDir: "..",
+        autoRegister: true,
+        argon2MemoryKb: 1024,
+        argon2TimeCost: 1,
+      }),
+    );
+    try {
+      const p1 = await mktSrv.db.createAccount("p48mkt1", "pass1234", "P48Mkt1");
+      const p2 = await mktSrv.db.createAccount("p48mkt2", "pass1234", "P48Mkt2");
+      // Force p2's listing primary key id to equal p1's item_id to trigger the exact collision
+      const inv2 = mktSrv.db.addInventoryItem(p2.character.id, 3001, 1, 0, "");
+      const l2 = mktSrv.db.createMarketListing(p2.character.id, inv2.uid, 1, 0, 500, 7)!;
+      expect(l2).not.toBeNull();
+      const collisionId = l2.id;
+      const inv1 = mktSrv.db.addInventoryItem(p1.character.id, collisionId, 1, 0, "");
+      const l1 = mktSrv.db.createMarketListing(p1.character.id, inv1.uid, 1, 0, 500, 7)!;
+      expect(l1).not.toBeNull();
+      expect(l1.item_id).toBe(l2.id);
+
+      // Register 1P + 2P auth tokens and open a 2P shop/market session via C->S 6 Variant C
+      const tok1 = mktSrv.world.issueAuthToken({
+        accountId: p1.account.id,
+        charId: p1.character.id,
+        username: p1.account.username,
+        nickname: p1.character.nickname,
+        targetChannelId: 1,
+        targetChannelType: 2,
+      });
+      const tok2 = mktSrv.world.issueAuthToken({
+        accountId: p2.account.id,
+        charId: p2.character.id,
+        username: p2.account.username,
+        nickname: p2.character.nickname,
+        targetChannelId: 1,
+        targetChannelType: 2,
+      });
+      const shopCli = await TestClient.open(mktSrv.ports.shopTcp);
+      try {
+        const auth = PacketWriter.withOpcode(6, 2);
+        auth.u8(2);
+        auth.str(p1.account.username);
+        auth.u32(tok1.authKey);
+        auth.u32(0);
+        auth.str(p2.account.username);
+        auth.u32(tok2.authKey);
+        auth.u32(0);
+        auth.u8(0);
+        auth.u32(0);
+        auth.u32(0);
+        shopCli.send(auth);
+        await shopCli.waitOpcode(78);
+
+        // Cancel `collisionId` (= p2's listing.id AND p1's item_id): MUST cancel p2's listing, NOT p1's!
+        const cancel = PacketWriter.withOpcode(330, 2);
+        cancel.u32(collisionId);
+        shopCli.send(cancel);
+        const sc285 = await shopCli.waitOpcode(285);
+        expect(sc285.reader.u16()).toBe(0); // ok
+        expect(sc285.reader.u32()).toBe(3001); // 2P's item_id
+
+        expect(mktSrv.db.getMarketListingById(l2.id)!.status).toBe(3); // 2P exact listing cancelled (status=3)
+        expect(mktSrv.db.getMarketListingById(l1.id)!.status).toBe(0); // 1P item_id collision untouched!
+
+        // Now repeat cancel with `collisionId`: exact PK is no longer active, so legacy item_id fallback cancels 1P's listing
+        const cancel2 = PacketWriter.withOpcode(330, 2);
+        cancel2.u32(collisionId);
+        shopCli.send(cancel2);
+        const sc285b = await shopCli.waitOpcode(285);
+        expect(sc285b.reader.u16()).toBe(0);
+        expect(sc285b.reader.u32()).toBe(collisionId);
+        expect(mktSrv.db.getMarketListingById(l1.id)!.status).toBe(3);
+      } finally {
+        shopCli.close();
+      }
+
+      // (3) Cross-service pendingGuildInvite reply & disconnect cleanup when inviter is on shop socket
+      const invMaster = await mktSrv.db.createAccount("p48gm", "pass1234", "P48GM");
+      const invTarget = await mktSrv.db.createAccount("p48tgt", "pass1234", "P48Tgt");
+      mktSrv.db.createGuild(invMaster.character.id, "P48Guild", "", "", "");
+      const tgtTok = mktSrv.world.issueAuthToken({
+        accountId: invTarget.account.id,
+        charId: invTarget.character.id,
+        username: invTarget.account.username,
+        nickname: invTarget.character.nickname,
+        targetChannelId: 1,
+        targetChannelType: 0,
+      });
+      const gmTok = mktSrv.world.issueAuthToken({
+        accountId: invMaster.account.id,
+        charId: invMaster.character.id,
+        username: invMaster.account.username,
+        nickname: invMaster.character.nickname,
+        targetChannelId: 1,
+        targetChannelType: 0,
+      });
+      const tgtCli = await TestClient.open(mktSrv.ports.channelTcp);
+      const gmShopCli = await TestClient.open(mktSrv.ports.shopTcp);
+      try {
+        const aT = PacketWriter.withOpcode(6, 2);
+        aT.u8(1);
+        aT.str(invTarget.account.username);
+        aT.u32(tgtTok.authKey);
+        aT.u32(0);
+        aT.u8(0);
+        aT.u32(0);
+        aT.u32(0);
+        tgtCli.send(aT);
+        await tgtCli.waitOpcode(78);
+
+        const aG = PacketWriter.withOpcode(6, 2);
+        aG.u8(1);
+        aG.str(invMaster.account.username);
+        aG.u32(gmTok.authKey);
+        aG.u32(0);
+        aG.u8(0);
+        aG.u32(0);
+        aG.u32(0);
+        gmShopCli.send(aG);
+        await gmShopCli.waitOpcode(78);
+
+        // Send C->S 354 guild invite from shop socket -> target declines via C->S 357 -> shop inviter receives S->C 315!
+        const invPkt1 = PacketWriter.withOpcode(354, 2);
+        invPkt1.str("P48Tgt");
+        gmShopCli.send(invPkt1);
+        await tgtCli.waitOpcode(311);
+        const decPkt = PacketWriter.withOpcode(357, 2);
+        decPkt.u8(1);
+        decPkt.str("P48Tgt");
+        decPkt.str("P48GM");
+        tgtCli.send(decPkt);
+        const sc315 = await gmShopCli.waitOpcode(315);
+        expect(sc315.reader.u8()).toBe(1);
+        expect(sc315.reader.str()).toBe("P48Tgt");
+
+        // Re-invite from shop socket and disconnect inviter -> target's pendingGuildInvite must be cleared
+        const invPkt2 = PacketWriter.withOpcode(354, 2);
+        invPkt2.str("P48Tgt");
+        gmShopCli.send(invPkt2);
+        await tgtCli.waitOpcode(311);
+
+        const tgtSess = mktSrv.world.findOnlineOnService(invTarget.character.id, "channel");
+        expect(tgtSess?.pendingGuildInvite?.fromCharId).toBe(invMaster.character.id);
+
+        gmShopCli.close();
+        for (let i = 0; i < 30 && tgtSess?.pendingGuildInvite !== null; i++) {
+          await Bun.sleep(10);
+        }
+        expect(tgtSess?.pendingGuildInvite).toBeNull();
+      } finally {
+        tgtCli.close();
+        gmShopCli.close();
+      }
+    } finally {
+      mktSrv.stop();
+    }
+
+    // (4) smokeProbe CLI parser: empty env vars fall back to defaults, loginUdpPort defaults to loginPort + 1, strict digits
+    const emptyEnv = parseSmokeCliArgs(["--login-port", "4000"], {
+      BNB_LOGIN_PORT: "",
+      BNB_LOGIN_UDP_PORT: "   ",
+      BNB_CHANNEL_PORT: "",
+      BNB_SHOP_PORT: "",
+      BNB_SQUARE_PORT: "",
+      BNB_METRICS_HOST: "",
+      BNB_METRICS_PORT: "",
+      BNB_METRICS_TOKEN: " ",
+    });
+    expect(emptyEnv.options.loginPort).toBe(4000);
+    expect(emptyEnv.options.loginUdpPort).toBe(4001);
+    expect(emptyEnv.options.channelPort).toBe(3840);
+    expect(emptyEnv.options.metricsHost).toBeUndefined();
+    expect(emptyEnv.options.metricsPort).toBeUndefined();
+    expect(emptyEnv.options.metricsToken).toBeUndefined();
+    const overrideUdp = parseSmokeCliArgs(["--login-port", "4000", "--login-udp-port", "4999"], {});
+    expect(overrideUdp.options.loginUdpPort).toBe(4999);
+    expect(() => parseSmokeCliArgs(["--login-port", "1e3"], {})).toThrow(/Invalid port/);
+    expect(() => parseSmokeCliArgs(["--login-port", "0x100"], {})).toThrow(/Invalid port/);
+    expect(() => parseSmokeCliArgs(["--timeout-ms", "1e3"], {})).toThrow(/Invalid --timeout-ms/);
+
+    // (5) makeMultisvr CLI rejects mixing --entry with --host/--port/--group and >256 entries
+    expect(() =>
+      parseMakeMultisvrArgs(["--entry", "10.0.0.1:3838:0", "--host", "10.0.0.2", "--out", "x.ssd"]),
+    ).toThrow(/Cannot combine --entry/);
+    expect(() =>
+      parseMakeMultisvrArgs(["--entry", "10.0.0.1:3838:0", "--port", "3840", "--out", "x.ssd"]),
+    ).toThrow(/Cannot combine --entry/);
+    const tooMany: string[] = [];
+    for (let i = 0; i < 257; i++) tooMany.push("--entry", "127.0.0.1:3838:0");
+    expect(() => parseMakeMultisvrArgs(tooMany)).toThrow(/Too many --entry/);
+
+    // (6) packArchive ZIP slice readers reject deflate streams exceeding declared uncompressedSize (zip-bomb guard)
+    const { deflateRawSync } = await import("node:zlib");
+    const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const rawPayload = Buffer.alloc(64, 0x41);
+    const deflated = deflateRawSync(rawPayload);
+    const nameBuf = Buffer.from("bomb.bin", "utf8");
+    const declaredUncompressed = 16; // forged smaller than actual 64 B deflate stream!
+    const lfh = Buffer.alloc(30 + nameBuf.length);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(8, 8); // deflate
+    lfh.writeUInt32LE(deflated.length, 18);
+    lfh.writeUInt32LE(declaredUncompressed, 22);
+    lfh.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(lfh, 30);
+    const cdOffset = lfh.length + deflated.length;
+    const cdh = Buffer.alloc(46 + nameBuf.length);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE(20, 4);
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt16LE(8, 10); // deflate
+    cdh.writeUInt32LE(deflated.length, 20);
+    cdh.writeUInt32LE(declaredUncompressed, 24);
+    cdh.writeUInt16LE(nameBuf.length, 28);
+    cdh.writeUInt32LE(0, 42);
+    nameBuf.copy(cdh, 46);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8);
+    eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(cdh.length, 12);
+    eocd.writeUInt32LE(cdOffset, 16);
+    const tmpDir = mkdtempSync(join(tmpdir(), "bnb-p48-zip-"));
+    try {
+      const zipFile = join(tmpDir, "forged.zip");
+      writeFileSync(zipFile, Buffer.concat([lfh, deflated, cdh, eocd]));
+      await expect(readZipMemberSlice(zipFile, "bomb.bin", 0, 8)).rejects.toThrow(
+        /exceeds declared uncompressedSize/,
+      );
+      await expect(
+        readZipMemberSlices(zipFile, "bomb.bin", [{ offset: 0, length: 8 }]),
+      ).rejects.toThrow(/exceeds declared uncompressedSize/);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

@@ -112,14 +112,18 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
 export function handleMarketCancel(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.isAuthenticated || r.remaining < 4) return;
   const listingOrItemId = r.u32();
-  // Listing IDs are unique per seller; check all local session players (1P/2P) cleanly.
+  // Prefer exact primary-key listing.id across ALL local players (1P/2P) before falling back to item_id,
+  // so 1P holding item_id === 2P's listing.id never cancels the wrong player's listing.
   let cancelled: { ok: boolean; itemId: number } = { ok: false, itemId: 0 };
-  for (const pl of session.players) {
-    const attempt = world.db.cancelMarketListing(pl.character.id, listingOrItemId);
-    if (attempt.ok) {
-      cancelled = attempt;
-      break;
+  for (const allowFallback of [false, true]) {
+    for (const pl of session.players) {
+      const attempt = world.db.cancelMarketListing(pl.character.id, listingOrItemId, allowFallback);
+      if (attempt.ok) {
+        cancelled = attempt;
+        break;
+      }
     }
+    if (cancelled.ok) break;
   }
   const w = PacketWriter.withOpcode(285, 3);
   w.u16(cancelled.ok ? 0 : -21 & 0xffff); // sub_5DFE6D: -21 = UMErrInvalidSellingItem

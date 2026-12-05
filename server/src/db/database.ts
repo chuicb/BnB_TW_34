@@ -1390,20 +1390,25 @@ export class GameDatabase {
       .all(now, escaped, pageSize, offset) as MarketListingRow[];
   }
 
-  public cancelMarketListing(sellerId: number, listingOrItemId: number): { ok: boolean; itemId: number } {
+  public cancelMarketListing(
+    sellerId: number,
+    listingOrItemId: number,
+    allowItemIdFallback = true,
+  ): { ok: boolean; itemId: number } {
     return this.db.transaction(() => {
       let l = this.getMarketListingById(listingOrItemId);
       if (!l || l.seller_id !== sellerId || l.status !== 0) {
-        l =
-          (this.db
-            .query(
-              `SELECT m.*, c.nickname AS seller_name
-               FROM market_listings m
-               JOIN characters c ON c.id = m.seller_id
-               WHERE m.seller_id = ? AND m.item_id = ? AND m.status = 0
-               ORDER BY m.id DESC LIMIT 1`,
-            )
-            .get(sellerId, listingOrItemId) as MarketListingRow | null) ?? null;
+        l = allowItemIdFallback
+          ? ((this.db
+              .query(
+                `SELECT m.*, c.nickname AS seller_name
+                 FROM market_listings m
+                 JOIN characters c ON c.id = m.seller_id
+                 WHERE m.seller_id = ? AND m.item_id = ? AND m.status = 0
+                 ORDER BY m.id DESC LIMIT 1`,
+              )
+              .get(sellerId, listingOrItemId) as MarketListingRow | null) ?? null)
+          : null;
       }
       if (!l) return { ok: false, itemId: 0 };
       const upd = this.db

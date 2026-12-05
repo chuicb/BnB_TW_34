@@ -242,8 +242,18 @@ export function formatSmokeReport(report: SmokeProbeReport): string {
   return lines.join("\n");
 }
 
+function nonEmpty(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 function parsePort(raw: string, label: string): number {
-  const n = Number(raw);
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Invalid port for ${label}: ${raw}`);
+  }
+  const n = Number(trimmed);
   if (!Number.isInteger(n) || n < 1 || n > 65535) {
     throw new Error(`Invalid port for ${label}: ${raw}`);
   }
@@ -284,32 +294,40 @@ export function parseSmokeCliArgs(
   }
 
   const rawTimeout = vals.get("--timeout-ms") ?? "3000";
-  const timeoutMs = Number(rawTimeout);
+  const timeoutTrim = rawTimeout.trim();
+  const timeoutMs = /^\d+$/.test(timeoutTrim) ? Number(timeoutTrim) : Number.NaN;
   if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 60_000) {
     throw new Error(`Invalid --timeout-ms (expected integer 100..60000): ${rawTimeout}`);
   }
 
-  const envMetrics = Number(env.BNB_METRICS_PORT ?? "-1");
+  const rawEnvMetrics = nonEmpty(env.BNB_METRICS_PORT);
+  const envMetrics = rawEnvMetrics !== undefined && /^\d+$/.test(rawEnvMetrics) ? Number(rawEnvMetrics) : -1;
   const rawMetricsPort = vals.get("--metrics-port");
   const metricsPort =
     rawMetricsPort !== undefined
       ? parsePort(rawMetricsPort, "--metrics-port")
-      : Number.isInteger(envMetrics) && envMetrics > 0
+      : Number.isInteger(envMetrics) && envMetrics >= 1 && envMetrics <= 65535
         ? envMetrics
         : undefined;
+
+  const loginPort = parsePort(vals.get("--login-port") ?? nonEmpty(env.BNB_LOGIN_PORT) ?? "3838", "--login-port");
+  const defaultLoginUdpPort = String(loginPort < 65535 ? loginPort + 1 : 65535);
 
   return {
     json,
     options: {
       host: vals.get("--host") ?? "127.0.0.1",
-      loginPort: parsePort(vals.get("--login-port") ?? env.BNB_LOGIN_PORT ?? "3838", "--login-port"),
-      loginUdpPort: parsePort(vals.get("--login-udp-port") ?? env.BNB_LOGIN_UDP_PORT ?? "3839", "--login-udp-port"),
-      channelPort: parsePort(vals.get("--channel-port") ?? env.BNB_CHANNEL_PORT ?? "3840", "--channel-port"),
-      shopPort: parsePort(vals.get("--shop-port") ?? env.BNB_SHOP_PORT ?? "3841", "--shop-port"),
-      squarePort: parsePort(vals.get("--square-port") ?? env.BNB_SQUARE_PORT ?? "3842", "--square-port"),
-      metricsHost: vals.get("--metrics-host") ?? env.BNB_METRICS_HOST,
+      loginPort,
+      loginUdpPort: parsePort(
+        vals.get("--login-udp-port") ?? nonEmpty(env.BNB_LOGIN_UDP_PORT) ?? defaultLoginUdpPort,
+        "--login-udp-port",
+      ),
+      channelPort: parsePort(vals.get("--channel-port") ?? nonEmpty(env.BNB_CHANNEL_PORT) ?? "3840", "--channel-port"),
+      shopPort: parsePort(vals.get("--shop-port") ?? nonEmpty(env.BNB_SHOP_PORT) ?? "3841", "--shop-port"),
+      squarePort: parsePort(vals.get("--square-port") ?? nonEmpty(env.BNB_SQUARE_PORT) ?? "3842", "--square-port"),
+      metricsHost: vals.get("--metrics-host") ?? nonEmpty(env.BNB_METRICS_HOST),
       metricsPort,
-      metricsToken: vals.get("--metrics-token") ?? (env.BNB_METRICS_TOKEN?.trim() || undefined),
+      metricsToken: vals.get("--metrics-token") ?? nonEmpty(env.BNB_METRICS_TOKEN),
       timeoutMs,
     },
   };

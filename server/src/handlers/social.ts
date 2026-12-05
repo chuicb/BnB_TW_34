@@ -1119,7 +1119,10 @@ export function handleGuildInviteReply(world: WorldState, session: ClientSession
   session.pendingGuildInvite = null;
   if (!pending || Date.now() - pending.issuedAt > world.config.rateLimits.guildInviteTtlMs) return;
 
-  const inviter = world.findOnlineOnService(pending.fromCharId, "channel");
+  const inviter =
+    world.findOnlineOnService(pending.fromCharId, "channel") ??
+    world.findOnlineOnService(pending.fromCharId, "shop") ??
+    world.findOnlineOnService(pending.fromCharId, "square");
   if (!inviter) return;
   const ref = PacketWriter.withOpcode(315, 3);
   ref.u8(reason);

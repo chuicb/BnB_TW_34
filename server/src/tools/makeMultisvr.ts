@@ -110,6 +110,13 @@ export function parseMakeMultisvrArgs(args: readonly string[]): MakeMultisvrCliA
     return { mode: "inspect", inspectPath };
   }
 
+  if (entries.length > 0 && (host !== undefined || portStr !== undefined || groupStr !== undefined)) {
+    throw new Error("Cannot combine --entry with --host/--ip/--port/--group");
+  }
+  if (entries.length > 256) {
+    throw new Error(`Too many --entry records (${entries.length} > 256)`);
+  }
+
   if (entries.length === 0) {
     const finalHost = host ?? "127.0.0.1";
     ipv4ToNetBytes(finalHost);

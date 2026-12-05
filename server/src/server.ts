@@ -50,7 +50,17 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     expPerLevel: config.economy.expPerLevel,
     starterItems: config.starterItems,
   });
-  const world = new WorldState(config, db);
+  let world: WorldState;
+  try {
+    world = new WorldState(config, db);
+  } catch (err) {
+    try {
+      db.close();
+    } catch {
+      // ignore close race
+    }
+    throw err;
+  }
   const listeners: Array<TCPSocketListener<SessionSocketData>> = [];
 
   const listenTcp = (service: ServiceKind, port: number): TCPSocketListener<SessionSocketData> => {
@@ -163,167 +173,206 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     return listener;
   };
 
-  const loginTcp = listenTcp("login", config.loginPort);
-  const channelTcp = listenTcp("channel", config.channelPort);
-  const shopTcp = listenTcp("shop", config.shopPort);
-  const squareTcp = listenTcp("square", config.squarePort);
+  let loginUdp: UdpHandle | null = null;
+  let udpRelay: UdpHandle | null = null;
+  let orphanReapTimer: ReturnType<typeof setInterval> | null = null;
+  let idleTimer: ReturnType<typeof setInterval> | null = null;
+  let maintenanceTimer: ReturnType<typeof setInterval> | null = null;
+  let metricsServer: ReturnType<typeof Bun.serve> | null = null;
+  let stopped = false;
 
-  const loginUdp: UdpHandle = await startLoginUdpProbe(config.bindHost, config.loginUdpPort);
-  const udpRelay: UdpHandle = await startUdpRelay(config.bindHost, config.udpRelayPort, world);
-
-  // Always reap orphaned empty rooms, stale reservations, auth tokens & rate-limit maps independent of idleTimeoutMs.
-  const orphanReapTimer = setInterval(() => {
-    const now = Date.now();
-    world.reapOrphanRooms(60_000, now);
-    for (const [key, res] of world.squareReservedRooms) {
-      if (now - res.createdAt > 60_000) world.squareReservedRooms.delete(key);
+  const stopAll = (): void => {
+    if (stopped) return;
+    stopped = true;
+    if (orphanReapTimer) clearInterval(orphanReapTimer);
+    if (idleTimer) clearInterval(idleTimer);
+    if (maintenanceTimer) clearInterval(maintenanceTimer);
+    try {
+      metricsServer?.stop(true);
+    } catch {
+      // ignore close race
     }
-    world.pruneStaleAuthTokens(now);
-    world.pruneRateLimitTrackers(now);
-  }, 15_000);
-  orphanReapTimer.unref();
+    for (const s of [...world.sessions]) {
+      // Close socket BEFORE cleanupSession so room/square leave broadcasts don't enqueue onto dying sockets.
+      s.close();
+      cleanupSession(world, s);
+    }
+    world.clearAllTimers();
+    for (const l of listeners) {
+      try {
+        l.stop(true);
+      } catch {
+        // ignore close race
+      }
+    }
+    try {
+      loginUdp?.close();
+    } catch {
+      // ignore close race
+    }
+    try {
+      udpRelay?.close();
+    } catch {
+      // ignore close race
+    }
+    try {
+      db.close();
+    } catch {
+      // ignore close race
+    }
+  };
 
-  const idleTimer =
-    config.idleTimeoutMs > 0
-      ? setInterval(() => {
-          const now = Date.now();
-          const cutoff = now - config.idleTimeoutMs;
-          for (const s of [...world.sessions]) {
-            if (s.lastActivityAt < cutoff) s.close();
-          }
-        }, Math.max(1000, Math.min(30_000, Math.floor(config.idleTimeoutMs / 2))))
+  try {
+    const loginTcp = listenTcp("login", config.loginPort);
+    const channelTcp = listenTcp("channel", config.channelPort);
+    const shopTcp = listenTcp("shop", config.shopPort);
+    const squareTcp = listenTcp("square", config.squarePort);
+
+    loginUdp = await startLoginUdpProbe(config.bindHost, config.loginUdpPort);
+    udpRelay = await startUdpRelay(config.bindHost, config.udpRelayPort, world);
+
+    // Sync actual bound ports (supports ephemeral port 0 in tests!)
+    config.loginPort = loginTcp.port;
+    config.loginUdpPort = loginUdp.port;
+    config.channelPort = channelTcp.port;
+    config.shopPort = shopTcp.port;
+    config.squarePort = squareTcp.port;
+    config.udpRelayPort = udpRelay.port;
+    world.ssdAssets.multisvr = encodeMultisvrAsset(config.publicIp, config.loginPort);
+
+    const metricsTokenDigest = config.metricsToken
+      ? createHash("sha256").update(config.metricsToken, "utf8").digest()
       : null;
-  idleTimer?.unref();
+    const securityHeaders = {
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    };
+    const isMetricsAuthorized = (req: Request): boolean => {
+      if (!metricsTokenDigest) return true;
+      const auth = req.headers.get("authorization") ?? "";
+      if (!auth.startsWith("Bearer ")) return false;
+      const provided = auth.slice(7);
+      if (!provided) return false;
+      const providedDigest = createHash("sha256").update(provided, "utf8").digest();
+      return timingSafeEqual(metricsTokenDigest, providedDigest);
+    };
 
-  // Optional periodic DB maintenance sweep (0 = disabled; avoids surprise background writes in tests).
-  const maintenanceTimer =
-    config.maintenanceIntervalMs > 0
-      ? setInterval(() => {
-          try {
-            const summary = db.runMaintenance();
-            world.metrics.maintenanceRuns++;
-            if (
-              summary.marketReclaimed > 0 ||
-              summary.expiredItemsPruned > 0 ||
-              summary.expiredGiftsPruned > 0 ||
-              summary.staleQmarkPruned > 0
-            ) {
-              world.logger.info("maintenance.completed", { ...summary });
+    metricsServer =
+      config.metricsPort >= 0
+        ? Bun.serve({
+            hostname: config.metricsHost,
+            port: config.metricsPort,
+            fetch(req) {
+              if (req.method !== "GET" && req.method !== "HEAD") {
+                return new Response("Method Not Allowed", {
+                  status: 405,
+                  headers: { ...securityHeaders, allow: "GET, HEAD" },
+                });
+              }
+              const url = new URL(req.url);
+              if (url.pathname === "/health" || url.pathname === "/healthz") {
+                const snap = world.getMetricsSnapshot();
+                return Response.json(
+                  {
+                    status: snap.status,
+                    protocolVersion: PROTOCOL_VERSION,
+                    uptimeSec: snap.uptimeSec,
+                    sessions: snap.sessions,
+                    rooms: snap.rooms,
+                    activeMatches: snap.activeMatches,
+                  },
+                  { headers: securityHeaders },
+                );
+              }
+              if (url.pathname === "/metrics") {
+                if (!isMetricsAuthorized(req)) {
+                  return new Response("Unauthorized", {
+                    status: 401,
+                    headers: { ...securityHeaders, "www-authenticate": 'Bearer realm="bnb-metrics"' },
+                  });
+                }
+                if (url.searchParams.get("format") === "prom") {
+                  return new Response(world.formatPrometheusMetrics(), {
+                    headers: {
+                      ...securityHeaders,
+                      "content-type": "text/plain; version=0.0.4; charset=utf-8",
+                    },
+                  });
+                }
+                return Response.json(world.getMetricsSnapshot(), { headers: securityHeaders });
+              }
+              return new Response("Not Found", { status: 404, headers: securityHeaders });
+            },
+          })
+        : null;
+
+    // Always reap orphaned empty rooms, stale reservations, auth tokens & rate-limit maps independent of idleTimeoutMs.
+    orphanReapTimer = setInterval(() => {
+      const now = Date.now();
+      world.reapOrphanRooms(60_000, now);
+      for (const [key, res] of world.squareReservedRooms) {
+        if (now - res.createdAt > 60_000) world.squareReservedRooms.delete(key);
+      }
+      world.pruneStaleAuthTokens(now);
+      world.pruneRateLimitTrackers(now);
+    }, 15_000);
+    orphanReapTimer.unref();
+
+    idleTimer =
+      config.idleTimeoutMs > 0
+        ? setInterval(() => {
+            const now = Date.now();
+            const cutoff = now - config.idleTimeoutMs;
+            for (const s of [...world.sessions]) {
+              if (s.lastActivityAt < cutoff) s.close();
             }
-          } catch (err) {
-            world.logger.warn("maintenance.failed", {
-              error: err instanceof Error ? err.message : String(err),
-            });
-          }
-        }, Math.max(50, config.maintenanceIntervalMs))
-      : null;
-  maintenanceTimer?.unref();
+          }, Math.max(1000, Math.min(30_000, Math.floor(config.idleTimeoutMs / 2))))
+        : null;
+    idleTimer?.unref();
 
-  // Sync actual bound ports (supports ephemeral port 0 in tests!)
-  config.loginPort = loginTcp.port;
-  config.loginUdpPort = loginUdp.port;
-  config.channelPort = channelTcp.port;
-  config.shopPort = shopTcp.port;
-  config.squarePort = squareTcp.port;
-  config.udpRelayPort = udpRelay.port;
-  world.ssdAssets.multisvr = encodeMultisvrAsset(config.publicIp, config.loginPort);
-
-  const metricsTokenDigest = config.metricsToken
-    ? createHash("sha256").update(config.metricsToken, "utf8").digest()
-    : null;
-  const securityHeaders = {
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
-  };
-  const isMetricsAuthorized = (req: Request): boolean => {
-    if (!metricsTokenDigest) return true;
-    const auth = req.headers.get("authorization") ?? "";
-    if (!auth.startsWith("Bearer ")) return false;
-    const provided = auth.slice(7);
-    if (!provided) return false;
-    const providedDigest = createHash("sha256").update(provided, "utf8").digest();
-    return timingSafeEqual(metricsTokenDigest, providedDigest);
-  };
-
-  const metricsServer =
-    config.metricsPort >= 0
-      ? Bun.serve({
-          hostname: config.metricsHost,
-          port: config.metricsPort,
-          fetch(req) {
-            if (req.method !== "GET" && req.method !== "HEAD") {
-              return new Response("Method Not Allowed", {
-                status: 405,
-                headers: { ...securityHeaders, allow: "GET, HEAD" },
+    // Optional periodic DB maintenance sweep (0 = disabled; avoids surprise background writes in tests).
+    maintenanceTimer =
+      config.maintenanceIntervalMs > 0
+        ? setInterval(() => {
+            try {
+              const summary = db.runMaintenance();
+              world.metrics.maintenanceRuns++;
+              if (
+                summary.marketReclaimed > 0 ||
+                summary.expiredItemsPruned > 0 ||
+                summary.expiredGiftsPruned > 0 ||
+                summary.staleQmarkPruned > 0
+              ) {
+                world.logger.info("maintenance.completed", { ...summary });
+              }
+            } catch (err) {
+              world.logger.warn("maintenance.failed", {
+                error: err instanceof Error ? err.message : String(err),
               });
             }
-            const url = new URL(req.url);
-            if (url.pathname === "/health" || url.pathname === "/healthz") {
-              const snap = world.getMetricsSnapshot();
-              return Response.json(
-                {
-                  status: snap.status,
-                  protocolVersion: PROTOCOL_VERSION,
-                  uptimeSec: snap.uptimeSec,
-                  sessions: snap.sessions,
-                  rooms: snap.rooms,
-                  activeMatches: snap.activeMatches,
-                },
-                { headers: securityHeaders },
-              );
-            }
-            if (url.pathname === "/metrics") {
-              if (!isMetricsAuthorized(req)) {
-                return new Response("Unauthorized", {
-                  status: 401,
-                  headers: { ...securityHeaders, "www-authenticate": 'Bearer realm="bnb-metrics"' },
-                });
-              }
-              if (url.searchParams.get("format") === "prom") {
-                return new Response(world.formatPrometheusMetrics(), {
-                  headers: {
-                    ...securityHeaders,
-                    "content-type": "text/plain; version=0.0.4; charset=utf-8",
-                  },
-                });
-              }
-              return Response.json(world.getMetricsSnapshot(), { headers: securityHeaders });
-            }
-            return new Response("Not Found", { status: 404, headers: securityHeaders });
-          },
-        })
-      : null;
+          }, Math.max(50, config.maintenanceIntervalMs))
+        : null;
+    maintenanceTimer?.unref();
 
-  return {
-    config,
-    db,
-    world,
-    ports: {
-      loginTcp: loginTcp.port,
-      loginUdp: loginUdp.port,
-      channelTcp: channelTcp.port,
-      shopTcp: shopTcp.port,
-      squareTcp: squareTcp.port,
-      udpRelay: udpRelay.port,
-      ...(metricsServer?.port !== undefined ? { metricsHttp: metricsServer.port } : {}),
-    },
-    stop() {
-      clearInterval(orphanReapTimer);
-      if (idleTimer) clearInterval(idleTimer);
-      if (maintenanceTimer) clearInterval(maintenanceTimer);
-      metricsServer?.stop(true);
-      for (const s of [...world.sessions]) {
-        // Close socket BEFORE cleanupSession so room/square leave broadcasts don't enqueue onto dying sockets.
-        s.close();
-        cleanupSession(world, s);
-      }
-      world.clearAllTimers();
-      for (const l of listeners) l.stop(true);
-      loginUdp.close();
-      udpRelay.close();
-      db.close();
-    },
-  };
+    return {
+      config,
+      db,
+      world,
+      ports: {
+        loginTcp: loginTcp.port,
+        loginUdp: loginUdp.port,
+        channelTcp: channelTcp.port,
+        shopTcp: shopTcp.port,
+        squareTcp: squareTcp.port,
+        udpRelay: udpRelay.port,
+        ...(metricsServer?.port !== undefined ? { metricsHttp: metricsServer.port } : {}),
+      },
+      stop: stopAll,
+    };
+  } catch (err) {
+    stopAll();
+    throw err;
+  }
 }
 
 function cleanupSession(world: WorldState, session: ClientSession | undefined): void {
@@ -348,16 +397,18 @@ function cleanupSession(world: WorldState, session: ClientSession | undefined): 
     }
     session.pendingProposals.clear();
   }
-  // Clear outbound pending couple proposals & guild invites originated by this departing channel session.
-  if (session.service === "channel" && session.players.length > 0) {
+  // Clear outbound pending couple proposals (channel) & guild invites (any service) originated by this departing session.
+  if (session.players.length > 0) {
     const departingIds = new Set(session.players.map((pl) => pl.character.id));
     for (const other of world.sessions) {
       if (other.pendingGuildInvite && departingIds.has(other.pendingGuildInvite.fromCharId)) {
         other.pendingGuildInvite = null;
       }
-      for (const [targetId, prop] of other.pendingProposals.entries()) {
-        if (departingIds.has(prop.fromCharId)) {
-          other.pendingProposals.delete(targetId);
+      if (session.service === "channel") {
+        for (const [targetId, prop] of other.pendingProposals.entries()) {
+          if (departingIds.has(prop.fromCharId)) {
+            other.pendingProposals.delete(targetId);
+          }
         }
       }
     }

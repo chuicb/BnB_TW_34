@@ -825,6 +825,14 @@ export async function readZipMemberSlice(
       if (settled) return;
       const chunkStart = streamPos;
       const chunkEnd = chunkStart + chunk.length;
+      if (chunkEnd > meta.uncompressedSize) {
+        finishErr(
+          new Error(
+            `ZIP member ${memberName} deflate stream exceeds declared uncompressedSize (${chunkEnd} > ${meta.uncompressedSize})`,
+          ),
+        );
+        return;
+      }
       streamPos = chunkEnd;
 
       if (chunkEnd > offset && chunkStart < end) {
@@ -932,6 +940,14 @@ export async function readZipMemberSlices(
       if (settled) return;
       const chunkStart = streamPos;
       const chunkEnd = chunkStart + chunk.length;
+      if (chunkEnd > meta.uncompressedSize) {
+        finishErr(
+          new Error(
+            `ZIP member ${memberName} deflate stream exceeds declared uncompressedSize (${chunkEnd} > ${meta.uncompressedSize})`,
+          ),
+        );
+        return;
+      }
       streamPos = chunkEnd;
 
       for (let i = firstPending; i < active.length; i++) {
@@ -954,8 +970,10 @@ export async function readZipMemberSlices(
         }
       }
 
-      if (completed >= active.length || streamPos >= maxEnd) {
-        if (completed >= active.length) finishOk();
+      if (completed >= active.length) {
+        finishOk();
+      } else if (streamPos >= maxEnd) {
+        finishErr(new Error(`Incomplete slice copy for ${memberName} (${completed}/${active.length} slices)`));
       }
     });
 
