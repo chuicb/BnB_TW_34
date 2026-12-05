@@ -440,18 +440,24 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
   }
 
   if (cmd === "/lucci" && args) {
-    const amt = Math.max(0, Math.min(9_999_999, Number.parseInt(args, 10) || 0));
+    const raw = args.trim();
+    const amt = /^\d+$/.test(raw) ? Math.min(9_999_999, Number(raw)) : 0;
     if (amt > 0) {
       const bal = world.db.adjustLucci(p.character.id, amt);
       world.syncCharacterCache(p.character.id);
       sendSystemNotice(session, `已增加 ${amt} 魯幣，目前餘額 ${bal}`);
+    } else {
+      sendSystemNotice(session, "用法：/lucci <正整數>");
     }
   } else if (cmd === "/cash" && args) {
-    const amt = Math.max(0, Math.min(9_999_999, Number.parseInt(args, 10) || 0));
+    const raw = args.trim();
+    const amt = /^\d+$/.test(raw) ? Math.min(9_999_999, Number(raw)) : 0;
     if (amt > 0) {
       const bal = world.db.adjustCash(p.account.id, amt);
       world.syncAccountCache(p.account.id);
       sendSystemNotice(session, `已增加 ${amt} 點數，目前餘額 ${bal}`);
+    } else {
+      sendSystemNotice(session, "用法：/cash <正整數>");
     }
   } else if (cmd === "/notice" && args) {
     const cleanNotice = args.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 240);

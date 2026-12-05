@@ -1637,6 +1637,72 @@ export class GameDatabase {
     return Number(res.changes);
   }
 
+  /** List guilds with master nickname and active member count for GM inspection CLI. */
+  public listGuildsSummary(
+    limit = 50,
+  ): Array<{
+    id: number;
+    name: string;
+    master_nick: string;
+    join_mode: number;
+    points: number;
+    member_count: number;
+    member_limit: number;
+  }> {
+    const cap = Math.max(1, Math.min(500, Math.trunc(limit)));
+    return this.db
+      .query(
+        `SELECT g.id, g.name, COALESCE(m.nickname, '(none)') AS master_nick,
+                g.join_mode, g.points, g.member_limit,
+                (SELECT COUNT(*) FROM characters c WHERE c.guild_id = g.id) AS member_count
+           FROM guilds g
+           LEFT JOIN characters m ON m.id = g.master_id
+          ORDER BY g.points DESC, g.id ASC
+          LIMIT ?`,
+      )
+      .all(cap) as Array<{
+      id: number;
+      name: string;
+      master_nick: string;
+      join_mode: number;
+      points: number;
+      member_count: number;
+      member_limit: number;
+    }>;
+  }
+
+  /** List active UserMarket listings (`status = 0`) with seller nickname for GM inspection CLI. */
+  public listActiveMarketSummary(
+    limit = 50,
+  ): Array<{
+    id: number;
+    seller_nick: string;
+    item_id: number;
+    quantity: number;
+    price: number;
+    expires_at: number;
+  }> {
+    const cap = Math.max(1, Math.min(500, Math.trunc(limit)));
+    return this.db
+      .query(
+        `SELECT ml.id, COALESCE(c.nickname, '(unknown)') AS seller_nick,
+                ml.item_id, ml.quantity, ml.price, ml.expires_at
+           FROM market_listings ml
+           LEFT JOIN characters c ON c.id = ml.seller_id
+          WHERE ml.status = 0
+          ORDER BY ml.id DESC
+          LIMIT ?`,
+      )
+      .all(cap) as Array<{
+      id: number;
+      seller_nick: string;
+      item_id: number;
+      quantity: number;
+      price: number;
+      expires_at: number;
+    }>;
+  }
+
   public listBasket(charId: number): Array<{ id: number; item_id: number; param_a: number; param_b: number; label: string }> {
     return this.db
       .query("SELECT id, item_id, param_a, param_b, label FROM basket_items WHERE char_id = ? ORDER BY id ASC")

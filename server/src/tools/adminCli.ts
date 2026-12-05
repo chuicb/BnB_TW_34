@@ -56,6 +56,8 @@ Commands:
   unban <username>                                   Remove account ban
   set-gm <username> <0|1>                            Grant (1) or revoke (0) GM slash command privilege
   reset-password <username> <newPassword>            Hash (Argon2id) and update account password
+  list-guilds [limit]                                List guilds with master, points & member count (max 500)
+  list-market [limit]                                List active UserMarket listings (max 500)
   list-reports [limit] [targetName]                  List recent C->S 105 player reports (max 500)
   delete-report <id>                                 Dismiss/delete a player report by ID
   prune-old-reports <days>                           Delete player reports older than <days> (1..3650)
@@ -510,6 +512,42 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       return `Deleted coupon ${code}`;
     }
 
+    case "list-guilds": {
+      let limit = 50;
+      if (positional[1] !== undefined) {
+        const n = /^\d+$/.test(positional[1]) ? Number(positional[1]) : Number.NaN;
+        if (!Number.isInteger(n) || n < 1 || n > 500) throw new Error("Usage: list-guilds [limit (1..500)]");
+        limit = n;
+      }
+      const rows = db.listGuildsSummary(limit);
+      if (rows.length === 0) return "No guilds";
+      return [
+        "id   name             master           mode points     members",
+        ...rows.map(
+          (g) =>
+            `${String(g.id).padEnd(4)} ${g.name.slice(0, 15).padEnd(16)} ${g.master_nick.slice(0, 15).padEnd(16)} ${String(g.join_mode).padEnd(4)} ${String(g.points).padEnd(10)} ${g.member_count}/${g.member_limit}`,
+        ),
+      ].join("\n");
+    }
+
+    case "list-market": {
+      let limit = 50;
+      if (positional[1] !== undefined) {
+        const n = /^\d+$/.test(positional[1]) ? Number(positional[1]) : Number.NaN;
+        if (!Number.isInteger(n) || n < 1 || n > 500) throw new Error("Usage: list-market [limit (1..500)]");
+        limit = n;
+      }
+      const rows = db.listActiveMarketSummary(limit);
+      if (rows.length === 0) return "No active market listings";
+      return [
+        "id   seller           item_id    qty   price        expires_at",
+        ...rows.map(
+          (m) =>
+            `${String(m.id).padEnd(4)} ${m.seller_nick.slice(0, 15).padEnd(16)} ${String(m.item_id).padEnd(10)} ${String(m.quantity).padEnd(5)} ${String(m.price).padEnd(12)} ${new Date(m.expires_at).toISOString()}`,
+        ),
+      ].join("\n");
+    }
+
     case "list-reports": {
       let limit = 50;
       if (positional[1] !== undefined) {
@@ -559,8 +597,8 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
 
     case "prune-old-memos": {
       const rawDays = positional[1];
-      const days = rawDays ? Number.parseInt(rawDays, 10) : Number.NaN;
-      if (!Number.isFinite(days) || days < 1 || days > 3650) {
+      const days = rawDays && /^\d+$/.test(rawDays) ? Number(rawDays) : Number.NaN;
+      if (!Number.isInteger(days) || days < 1 || days > 3650) {
         throw new Error("Usage: prune-old-memos <days> (1..3650)");
       }
       const removed = db.pruneOldReadMemos(days * 86_400_000);

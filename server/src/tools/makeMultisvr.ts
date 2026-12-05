@@ -54,34 +54,124 @@ export function parseMultiSvrSsd(bytes: Uint8Array): MultiSvrEntry[] {
   return out;
 }
 
+export interface MakeMultisvrCliAction {
+  mode: "inspect" | "build";
+  inspectPath?: string;
+  entries?: MultiSvrEntry[];
+  outPath?: string;
+}
+
+const MULTISVR_FLAGS = new Set(["--inspect", "--host", "--ip", "--port", "--group", "--entry", "--out"]);
+
+export function parseMakeMultisvrArgs(args: readonly string[]): MakeMultisvrCliAction {
+  let inspectPath: string | undefined;
+  let host: string | undefined;
+  let portStr: string | undefined;
+  let groupStr: string | undefined;
+  let outPath = "data/multisvr.local.ssd";
+  const entries: MultiSvrEntry[] = [];
+
+  for (let i = 0; i < args.length; i++) {
+    const tok = args[i]!;
+    if (!MULTISVR_FLAGS.has(tok)) {
+      throw new Error(`Unknown option: ${tok} (use --help for usage)`);
+    }
+    if (i + 1 >= args.length) {
+      throw new Error(`Missing value for ${tok}`);
+    }
+    const val = args[++i]!;
+    if (tok === "--inspect") inspectPath = val;
+    else if (tok === "--host" || tok === "--ip") host = val;
+    else if (tok === "--port") portStr = val;
+    else if (tok === "--group") groupStr = val;
+    else if (tok === "--out") outPath = val;
+    else if (tok === "--entry") {
+      const parts = val.split(":");
+      if (parts.length < 2 || parts.length > 3) {
+        throw new Error(`Invalid --entry "${val}" (expected <ipv4>:<port>[:<group>])`);
+      }
+      const pRaw = parts[1]!;
+      const port = /^\d+$/.test(pRaw) ? Number(pRaw) : Number.NaN;
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error(`Invalid port in --entry "${val}" (must be 1..65535)`);
+      }
+      const gRaw = parts[2] ?? "0";
+      const groupIdx = /^\d+$/.test(gRaw) ? Number(gRaw) : Number.NaN;
+      if (!Number.isInteger(groupIdx) || groupIdx < 0 || groupIdx > 255) {
+        throw new Error(`Invalid group in --entry "${val}" (must be 0..255)`);
+      }
+      ipv4ToNetBytes(parts[0]!); // eager IPv4 validation
+      entries.push({ host: parts[0]!, port, groupIdx });
+    }
+  }
+
+  if (inspectPath !== undefined) {
+    if (!inspectPath.trim()) throw new Error("--inspect path cannot be empty");
+    return { mode: "inspect", inspectPath };
+  }
+
+  if (entries.length === 0) {
+    const finalHost = host ?? "127.0.0.1";
+    ipv4ToNetBytes(finalHost);
+    const pRaw = portStr ?? "3838";
+    const port = /^\d+$/.test(pRaw) ? Number(pRaw) : Number.NaN;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error(`Invalid --port "${pRaw}" (must be 1..65535)`);
+    }
+    const gRaw = groupStr ?? "0";
+    const groupIdx = /^\d+$/.test(gRaw) ? Number(gRaw) : Number.NaN;
+    if (!Number.isInteger(groupIdx) || groupIdx < 0 || groupIdx > 255) {
+      throw new Error(`Invalid --group "${gRaw}" (must be 0..255)`);
+    }
+    entries.push({ host: finalHost, port, groupIdx });
+  }
+
+  if (!outPath.trim()) throw new Error("--out path cannot be empty");
+  return { mode: "build", entries, outPath };
+}
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
-  const getArg = (flag: string, fallback?: string): string | undefined => {
-    const idx = args.indexOf(flag);
-    return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : fallback;
-  };
-
-  const inspectPath = getArg("--inspect");
-  if (inspectPath) {
-    const buf = new Uint8Array(readFileSync(inspectPath));
-    const decoded = decodeSsdFile(buf);
+  if (args.includes("--help") || args.includes("-h")) {
     console.log(
-      `File: ${inspectPath} (${buf.length} B, raw=${decoded.raw.length} B, adler32=0x${decoded.fileAdler32.toString(16)})`,
+      [
+        "BnB TW v34 multisvr.ssd Inspector & Generator",
+        "Usage:",
+        "  bun run make-multisvr -- --inspect ../multisvr.ssd",
+        "  bun run make-multisvr -- --host 127.0.0.1 --port 3838 [--group 0] --out data/multisvr.local.ssd",
+        "  bun run make-multisvr -- --entry 10.0.0.1:3838:0 --entry 10.0.0.2:3838:1 --out data/multisvr.local.ssd",
+      ].join("\n"),
     );
-    if (inspectPath.toLowerCase().includes("multisvr")) {
-      const entries = parseMultiSvrSsd(buf);
-      for (const [i, e] of entries.entries()) {
-        console.log(`  [${i}] ${e.host}:${e.port} (group=${e.groupIdx})`);
-      }
-    }
     process.exit(0);
   }
 
-  const host = getArg("--host", "127.0.0.1")!;
-  const port = Number(getArg("--port", "3838"));
-  const outPath = getArg("--out", "data/multisvr.local.ssd")!;
-  const ssd = buildMultiSvrSsd([{ host, port, groupIdx: 0 }]);
-  mkdirSync(dirname(outPath), { recursive: true });
-  writeFileSync(outPath, ssd);
-  console.log(`Wrote ${outPath} (${ssd.length} B) -> ${host}:${port}`);
+  try {
+    const action = parseMakeMultisvrArgs(args);
+    if (action.mode === "inspect") {
+      const inspectPath = action.inspectPath!;
+      const buf = new Uint8Array(readFileSync(inspectPath));
+      const decoded = decodeSsdFile(buf);
+      console.log(
+        `File: ${inspectPath} (${buf.length} B, raw=${decoded.raw.length} B, adler32=0x${decoded.fileAdler32.toString(16)})`,
+      );
+      if (inspectPath.toLowerCase().includes("multisvr")) {
+        const entries = parseMultiSvrSsd(buf);
+        for (const [i, e] of entries.entries()) {
+          console.log(`  [${i}] ${e.host}:${e.port} (group=${e.groupIdx})`);
+        }
+      }
+      process.exit(0);
+    }
+
+    const entries = action.entries!;
+    const outPath = action.outPath!;
+    const ssd = buildMultiSvrSsd(entries);
+    mkdirSync(dirname(outPath), { recursive: true });
+    writeFileSync(outPath, ssd);
+    const summary = entries.map((e) => `${e.host}:${e.port}(g=${e.groupIdx})`).join(", ");
+    console.log(`Wrote ${outPath} (${ssd.length} B) -> ${summary}`);
+  } catch (err) {
+    console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
 }

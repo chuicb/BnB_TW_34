@@ -24,6 +24,7 @@ import { createLogger } from "../src/util/logger.ts";
 import { GameDatabase, MAX_U32 } from "../src/db/database.ts";
 import { decodeMtUdpFrame, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
 import { formatSmokeReport, parseSmokeCliArgs, runSmokeProbe } from "../src/tools/smokeProbe.ts";
+import { parseMakeMultisvrArgs, parseMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
 import { type RunningServer, startBnbServer } from "../src/server.ts";
 import { AUTH_TOKEN_TTL_MS } from "../src/state/world.ts";
 import { runAdminCommand, runCheckConfig, runInspectAssets } from "../src/tools/adminCli.ts";
@@ -11311,5 +11312,92 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(okArgs.options.timeoutMs).toBe(1500);
     expect(() => parseSmokeCliArgs(["--hos", "10.0.0.5"], {})).toThrow(/Unknown option: --hos/);
     expect(() => parseSmokeCliArgs(["--timeout-ms", "50"], {})).toThrow(/Invalid --timeout-ms/);
+  });
+
+  test("61) Phase 45: strict int parsing, list-guilds/list-market CLI & makeMultisvr multi-entry CLI", async () => {
+    // (1) makeMultisvr strict CLI parsing + multi-entry round-trip
+    const multi = parseMakeMultisvrArgs([
+      "--entry",
+      "10.0.0.1:3838:0",
+      "--entry",
+      "10.0.0.2:3848:2",
+      "--out",
+      "tmp/multi.ssd",
+    ]);
+    expect(multi.mode).toBe("build");
+    expect(multi.entries).toEqual([
+      { host: "10.0.0.1", port: 3838, groupIdx: 0 },
+      { host: "10.0.0.2", port: 3848, groupIdx: 2 },
+    ]);
+    const ssdBytes = buildMultiSvrSsd(multi.entries!);
+    expect(parseMultiSvrSsd(ssdBytes)).toEqual(multi.entries!);
+    expect(() => parseMakeMultisvrArgs(["--bogus", "1"])).toThrow(/Unknown option/);
+    expect(() => parseMakeMultisvrArgs(["--host"])).toThrow(/Missing value/);
+    expect(() => parseMakeMultisvrArgs(["--port", "3838abc"])).toThrow(/Invalid --port/);
+    expect(() => parseMakeMultisvrArgs(["--entry", "not-an-ip:3838"])).toThrow();
+
+    // (2) adminCli list-guilds, list-market & strict prune-old-memos integer guard
+    const gdb = new GameDatabase(":memory:");
+    try {
+      expect(await runAdminCommand(gdb, ["list-guilds"])).toBe("No guilds");
+      expect(await runAdminCommand(gdb, ["list-market"])).toBe("No active market listings");
+      const a1 = await gdb.createAccount("p45_m1", "pw1234", "GuildBoss45");
+      const g = gdb.createGuild(a1.character.id, "AlphaTW", "desc", "notice", "tw")!;
+      expect(g.id).toBeGreaterThan(0);
+      const it = gdb.addInventoryItem(a1.character.id, 1001, 5, 0);
+      gdb.createMarketListing(a1.character.id, it.uid, 777, 2, 0, 1);
+
+      const gOut = await runAdminCommand(gdb, ["list-guilds", "10"]);
+      expect(gOut).toContain("AlphaTW");
+      expect(gOut).toContain("GuildBoss45");
+      const mOut = await runAdminCommand(gdb, ["list-market", "10"]);
+      expect(mOut).toContain("GuildBoss45");
+      expect(mOut).toContain("777");
+
+      await expect(runAdminCommand(gdb, ["prune-old-memos", "30abc"])).rejects.toThrow(/Usage: prune-old-memos/);
+      await expect(runAdminCommand(gdb, ["list-guilds", "0"])).rejects.toThrow(/Usage: list-guilds/);
+    } finally {
+      gdb.close();
+    }
+
+    // (3) GM slash command /lucci rejects trailing junk ("100abc") without crediting balance
+    const gmSrv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        dbPath: ":memory:",
+        assetsDir: "..",
+        enableOpenGmCommands: true,
+      }),
+    );
+    try {
+      const u = await loginAndEnterChannel(gmSrv, "p45_gm", "pw1234");
+      const ch = gmSrv.db.getCharacterByNickname("p45_gm")!;
+      const before = ch.lucci;
+      const badCmd = PacketWriter.withOpcode(364, 2);
+      badCmd.str("/lucci");
+      badCmd.str("100abc");
+      u.chClient.send(badCmd);
+      await Bun.sleep(25);
+      expect(gmSrv.db.getCharacterById(ch.id)!.lucci).toBe(before);
+
+      const okCmd = PacketWriter.withOpcode(364, 2);
+      okCmd.str("/lucci");
+      okCmd.str("250");
+      u.chClient.send(okCmd);
+      await Bun.sleep(25);
+      expect(gmSrv.db.getCharacterById(ch.id)!.lucci).toBe(before + 250);
+      u.chClient.close();
+      await Bun.sleep(20);
+    } finally {
+      gmSrv.stop();
+    }
   });
 });
