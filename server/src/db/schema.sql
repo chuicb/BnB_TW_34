@@ -206,4 +206,6 @@ CREATE INDEX IF NOT EXISTS idx_market_listings_seller_status ON market_listings(
 CREATE INDEX IF NOT EXISTS idx_market_listings_status_expires ON market_listings(status, expires_at);
 CREATE INDEX IF NOT EXISTS idx_guild_posts_guild_notice ON guild_posts(guild_id, is_notice);
 CREATE INDEX IF NOT EXISTS idx_basket_items_char_id ON basket_items(char_id);
+CREATE INDEX IF NOT EXISTS idx_reports_target_name ON reports(target_name);
+CREATE INDEX IF NOT EXISTS idx_reports_created_at ON reports(created_at);
 

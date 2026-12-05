@@ -79,22 +79,49 @@ interface ParsedArgs {
 }
 
 const BOOLEAN_FLAGS = new Set(["help", "json", "maps", "all-maps"]);
+const VALUE_FLAGS = new Set(["config", "limit", "qty", "days", "exp", "max-uses", "from", "hours"]);
+const EMPTY_FLAG_SET: ReadonlySet<string> = new Set();
+const COMMAND_FLAGS: Record<string, ReadonlySet<string>> = {
+  "inspect-assets": new Set(["json", "config", "maps", "all-maps"]),
+  "list-users": new Set(["limit"]),
+  "give-item": new Set(["qty", "days"]),
+  "set-level": new Set(["exp"]),
+  "create-coupon": new Set(["qty", "days", "max-uses"]),
+  "send-memo": new Set(["from"]),
+  ban: new Set(["hours"]),
+};
 
 function parseFlags(argv: string[]): ParsedArgs {
   const positional: string[] = [];
   const flags = new Map<string, string>();
   for (let i = 0; i < argv.length; i++) {
     const tok = argv[i]!;
+    if (tok === "--") {
+      positional.push(...argv.slice(i + 1));
+      break;
+    }
     if (tok.startsWith("--")) {
       const eq = tok.indexOf("=");
       if (eq >= 0) {
-        flags.set(tok.slice(2, eq), tok.slice(eq + 1));
+        const key = tok.slice(2, eq);
+        if (BOOLEAN_FLAGS.has(key)) {
+          throw new Error(`Flag --${key} does not accept a value`);
+        }
+        if (!VALUE_FLAGS.has(key)) {
+          throw new Error(`Unknown flag: --${key}`);
+        }
+        flags.set(key, tok.slice(eq + 1));
       } else {
         const key = tok.slice(2);
-        if (!BOOLEAN_FLAGS.has(key) && i + 1 < argv.length && !argv[i + 1]!.startsWith("--")) {
+        if (BOOLEAN_FLAGS.has(key)) {
+          flags.set(key, "true");
+        } else if (VALUE_FLAGS.has(key)) {
+          if (i + 1 >= argv.length || argv[i + 1]!.startsWith("--")) {
+            throw new Error(`Missing value for flag: --${key}`);
+          }
           flags.set(key, argv[++i]!);
         } else {
-          flags.set(key, "true");
+          throw new Error(`Unknown flag: --${key}`);
         }
       }
     } else {
@@ -102,6 +129,15 @@ function parseFlags(argv: string[]): ParsedArgs {
     }
   }
   return { positional, flags };
+}
+
+function assertCommandFlags(cmd: string, flags: Map<string, string>): void {
+  const allowed = COMMAND_FLAGS[cmd] ?? EMPTY_FLAG_SET;
+  for (const key of flags.keys()) {
+    if (key !== "help" && !allowed.has(key)) {
+      throw new Error(`Flag --${key} is not supported for command '${cmd}'`);
+    }
+  }
 }
 
 function requireInt(raw: string | undefined, label: string): number {
@@ -266,6 +302,7 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
   if (!cmd || cmd === "help" || flags.has("help")) {
     return HELP_TEXT;
   }
+  assertCommandFlags(cmd, flags);
   if (cmd === "check-config") {
     return runCheckConfig(positional[1]);
   }
@@ -659,7 +696,11 @@ if (import.meta.main) {
   let dbPath = process.env.BNB_DB_PATH ?? "data/bnb_tw34.db";
   const forwarded: string[] = [];
   for (let i = 0; i < raw.length; i++) {
-    if (raw[i] === "--db" && i + 1 < raw.length) {
+    if (raw[i] === "--db") {
+      if (i + 1 >= raw.length || raw[i + 1]!.startsWith("--")) {
+        console.error("Missing value for flag: --db");
+        process.exit(1);
+      }
       dbPath = raw[++i]!;
     } else if (raw[i]!.startsWith("--db=")) {
       dbPath = raw[i]!.slice(5);
@@ -671,7 +712,13 @@ if (import.meta.main) {
   // Run offline validation / asset inspection commands without creating or opening the SQLite database.
   if (forwarded[0] === "check-config") {
     try {
-      console.log(runCheckConfig(forwarded[1]));
+      const { positional, flags } = parseFlags(forwarded);
+      if (flags.has("help")) {
+        console.log(HELP_TEXT);
+      } else {
+        assertCommandFlags("check-config", flags);
+        console.log(runCheckConfig(positional[1]));
+      }
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
       process.exitCode = 1;
@@ -681,14 +728,19 @@ if (import.meta.main) {
   if (forwarded[0] === "inspect-assets") {
     try {
       const { positional, flags } = parseFlags(forwarded);
-      const res = await runInspectAssets(positional[1], {
-        json: flags.has("json"),
-        configPath: flags.get("config"),
-        verifyMaps: flags.has("maps"),
-        verifyAllMaps: flags.has("all-maps"),
-      });
-      console.log(res.output);
-      if (!res.ok) process.exitCode = 1;
+      if (flags.has("help")) {
+        console.log(HELP_TEXT);
+      } else {
+        assertCommandFlags("inspect-assets", flags);
+        const res = await runInspectAssets(positional[1], {
+          json: flags.has("json"),
+          configPath: flags.get("config"),
+          verifyMaps: flags.has("maps"),
+          verifyAllMaps: flags.has("all-maps"),
+        });
+        console.log(res.output);
+        if (!res.ok) process.exitCode = 1;
+      }
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
       process.exitCode = 1;

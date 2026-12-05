@@ -22,6 +22,7 @@ import { leaveSquare } from "./handlers/square.ts";
 import { ClientSession, type ServiceKind, type SessionSocketData } from "./net/session.ts";
 import { startLoginUdpProbe, startUdpRelay, type UdpHandle } from "./net/udp.ts";
 import { WorldState } from "./state/world.ts";
+import { normIp } from "./util/net.ts";
 
 export interface RunningServer {
   config: ServerConfig;
@@ -50,8 +51,6 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     starterItems: config.starterItems,
   });
   const world = new WorldState(config, db);
-
-  const normIp = (ip: string): string => (ip.startsWith("::ffff:") ? ip.slice(7) : ip);
   const listeners: Array<TCPSocketListener<SessionSocketData>> = [];
 
   const listenTcp = (service: ServiceKind, port: number): TCPSocketListener<SessionSocketData> => {

@@ -382,10 +382,10 @@ export function writeGameResultForMode(
       w.u8(s.guildBonus ?? 0);
       // HasFlag(58) TW=False: omitted
       if (effectiveMode === 10) {
-        w.u8((s.survivalA ?? 0) & 0xff);
-        w.u8((s.survivalB ?? 0) & 0xff);
+        w.u8(Math.min(0xff, Math.max(0, Math.trunc(s.survivalA ?? 0))));
+        w.u8(Math.min(0xff, Math.max(0, Math.trunc(s.survivalB ?? 0))));
       } else if (effectiveMode === 12) {
-        w.u8((s.captainFlag ?? 0) & 0xff);
+        w.u8(Math.min(0xff, Math.max(0, Math.trunc(s.captainFlag ?? 0))));
         w.u32((s.captainKillerSlot ?? 0xffffffff) >>> 0);
       }
     }
@@ -400,7 +400,7 @@ export function writeGameResultForMode(
   }
 
   if (effectiveMode === 14) {
-    w.u32((header.stageClearScore ?? 0) >>> 0);
+    w.u32(Math.min(0xffffffff, Math.max(0, Math.trunc(header.stageClearScore ?? 0))));
   }
 }
 

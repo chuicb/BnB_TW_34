@@ -5,6 +5,8 @@
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { TW_TZ_OFFSET_MS } from "../codec/structs.ts";
+import { DEFAULT_STARTER_ITEMS } from "../config.ts";
 
 export const MAX_U32 = 0xffffffff;
 export const ARGON2_HASH_OPTIONS = { algorithm: "argon2id", memoryCost: 4096, timeCost: 1 } as const;
@@ -177,12 +179,6 @@ export interface GameDatabaseOptions {
   starterItems?: ReadonlyArray<{ itemId: number; quantity: number }>;
 }
 
-const DEFAULT_DB_STARTER_ITEMS: ReadonlyArray<{ itemId: number; quantity: number }> = [
-  { itemId: 1001, quantity: 20 },
-  { itemId: 1002, quantity: 10 },
-  { itemId: 1003, quantity: 10 },
-];
-
 export interface DbIntegrityReport {
   ok: boolean;
   integrity: string[];
@@ -217,7 +213,7 @@ export class GameDatabase {
     this.starterLucci = Math.min(MAX_U32, Math.max(0, Math.trunc(opts?.starterLucci ?? 50_000)));
     this.starterCash = Math.min(MAX_U32, Math.max(0, Math.trunc(opts?.starterCash ?? 10_000)));
     this.expPerLevel = Math.min(1_000_000, Math.max(100, Math.trunc(opts?.expPerLevel ?? 1_000)));
-    this.starterItems = (opts?.starterItems ?? DEFAULT_DB_STARTER_ITEMS).map((it) => ({
+    this.starterItems = (opts?.starterItems ?? DEFAULT_STARTER_ITEMS).map((it) => ({
       itemId: Math.min(MAX_U32, Math.max(1, Math.trunc(it.itemId))),
       quantity: Math.min(9999, Math.max(1, Math.trunc(it.quantity))),
     }));
@@ -325,7 +321,7 @@ export class GameDatabase {
   }
 
   /** Run a combined online maintenance sweep (reclaim expired market, prune expired items/gifts/qmark, passive WAL checkpoint). */
-  public runMaintenance(now = Date.now(), twTzOffsetMs = 8 * 3_600_000): MaintenanceSummary {
+  public runMaintenance(now = Date.now(), twTzOffsetMs = TW_TZ_OFFSET_MS): MaintenanceSummary {
     const marketReclaimed = this.reclaimExpiredMarketListings(now);
     const expiredItemsPruned = this.pruneExpiredInventory(now);
     const expiredGiftsPruned = this.pruneExpiredGifts(now);
@@ -450,11 +446,11 @@ export class GameDatabase {
         existing = raced;
       }
     }
+    const valid = await Bun.password.verify(password, existing.password_hash);
+    if (!valid) return { ok: false, code: "wrong_password" };
     if (existing.ban_until !== null && existing.ban_until > Date.now()) {
       return { ok: false, code: "banned", banUntil: existing.ban_until };
     }
-    const valid = await Bun.password.verify(password, existing.password_hash);
-    if (!valid) return { ok: false, code: "wrong_password" };
 
     let character = this.getPrimaryCharacter(existing.id);
     if (!character) {

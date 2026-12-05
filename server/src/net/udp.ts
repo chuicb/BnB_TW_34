@@ -11,6 +11,7 @@
  */
 
 import { crc8 } from "../crypto/crc.ts";
+import { normIp } from "../util/net.ts";
 
 export const LOGIN_PROBE_REQUEST = new Uint8Array([0x03, 0x00, 0x05, 0xa6]);
 export const LOGIN_PROBE_RESPONSE = new Uint8Array([0x03, 0x00, 0x02, 0xb3]);
@@ -138,7 +139,6 @@ export async function startUdpRelay(
         if (srcAuthKey === 0) return;
 
         const now = Date.now();
-        const normIp = (ip: string): string => (ip.startsWith("::ffff:") ? ip.slice(7) : ip);
         const srcIp = normIp(srcAddr);
         if (world) {
           const srcTok = world.getValidAuthToken(srcAuthKey, now);

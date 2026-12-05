@@ -34,7 +34,7 @@
 
 import { randomInt } from "node:crypto";
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
-import { writeSlotAppearanceCompact } from "../codec/structs.ts";
+import { TW_TZ_OFFSET_MS, writeSlotAppearanceCompact } from "../codec/structs.ts";
 import { encodeSingleShopItemStream } from "../data/catalogs.ts";
 import { type GiftRow, type InventoryRow, MAX_U32, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
@@ -806,30 +806,7 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
     sendGiftBatch(world, session, buckets);
     return;
   }
-  // Real CA.exe QMark roulette stop: per-character 5s cooldown & SQLite-persisted daily cap (survives restart).
-  const now = Date.now();
-  const prevQmark = world.lastQmarkByCharId.get(p.character.id) ?? 0;
-  const utcDay = Math.floor((now + 8 * 3_600_000) / 86_400_000); // Taiwan UTC+8 day bucket
-  if (prevQmark > 0 && now - prevQmark < world.config.rateLimits.qmarkCooldownMs) {
-    const throttled = PacketWriter.withOpcode(214, 3);
-    throttled.u32(0); // rewardKind 0 = no-op ack while on cooldown
-    session.send(throttled);
-    return;
-  }
-  const nextDailyCount = world.db.tryConsumeDailyQmark(
-    p.character.id,
-    utcDay,
-    world.config.rateLimits.maxDailyQmarkClaims,
-  );
-  if (nextDailyCount === null) {
-    const throttled = PacketWriter.withOpcode(214, 3);
-    throttled.u32(0); // rewardKind 0 = no-op ack when daily cap reached
-    session.send(throttled);
-    return;
-  }
-  session.lastQmarkAt = now;
-  world.lastQmarkByCharId.set(p.character.id, now);
-  world.dailyQmarkByCharId.set(p.character.id, { day: utcDay, count: nextDailyCount });
+  // Real CA.exe QMark roulette stop: return no-op early when disabled (do not consume daily quota or cooldown).
   const lucciReward = world.config.economy.qmarkLucciReward;
   if (lucciReward <= 0) {
     const empty = PacketWriter.withOpcode(214, 3);
@@ -837,7 +814,36 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
     session.send(empty);
     return;
   }
-  p.character.lucci = world.db.adjustLucci(p.character.id, lucciReward);
+  // Per-character cooldown & SQLite-persisted daily cap (survives restart); quota + Lucci credit are atomic.
+  const now = Date.now();
+  const prevQmark = world.lastQmarkByCharId.get(p.character.id) ?? 0;
+  const utcDay = Math.floor((now + TW_TZ_OFFSET_MS) / 86_400_000); // Taiwan UTC+8 day bucket
+  if (prevQmark > 0 && now - prevQmark < world.config.rateLimits.qmarkCooldownMs) {
+    const throttled = PacketWriter.withOpcode(214, 3);
+    throttled.u32(0); // rewardKind 0 = no-op ack while on cooldown
+    session.send(throttled);
+    return;
+  }
+  const claimed = world.db.db.transaction((): { count: number; lucci: number } | null => {
+    const nextDailyCount = world.db.tryConsumeDailyQmark(
+      p.character.id,
+      utcDay,
+      world.config.rateLimits.maxDailyQmarkClaims,
+    );
+    if (nextDailyCount === null) return null;
+    const newLucci = world.db.adjustLucci(p.character.id, lucciReward);
+    return { count: nextDailyCount, lucci: newLucci };
+  })();
+  if (!claimed) {
+    const throttled = PacketWriter.withOpcode(214, 3);
+    throttled.u32(0); // rewardKind 0 = no-op ack when daily cap reached
+    session.send(throttled);
+    return;
+  }
+  session.lastQmarkAt = now;
+  world.lastQmarkByCharId.set(p.character.id, now);
+  world.dailyQmarkByCharId.set(p.character.id, { day: utcDay, count: claimed.count });
+  p.character.lucci = claimed.lucci;
   world.syncCharacterCache(p.character.id);
   const w = PacketWriter.withOpcode(214, 3);
   w.u32(2); // rewardKind 2 = Lucci (sub_58991E: adds field 1 to client Lucci + "QMarkSysMsgGetLucci")

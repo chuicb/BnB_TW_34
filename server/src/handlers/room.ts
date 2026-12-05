@@ -161,7 +161,7 @@ export function handleCreateRoom(world: WorldState, session: ClientSession, r: P
   }
 
   title = world.filterChat(title.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 40));
-  password = password.slice(0, 16);
+  password = password.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 16);
 
   const kind: GameRoom["kind"] = isExchangeChannel(session.channelType)
     ? exchangeSubFlag !== 0
@@ -657,6 +657,9 @@ export function leaveCurrentRoom(world: WorldState, session: ClientSession, reas
   broadcastRoomUpdate(world, room);
 }
 
+/** Known TW v34 game modes from CA.exe `CComponent` factory `sub_5308FD` (L269891–269974) + `0` (normal). */
+export const VALID_GAME_MODES: ReadonlySet<number> = new Set([0, 1, 2, 3, 4, 10, 11, 12, 13, 14, 15, 16]);
+
 /** C->S 83: Host updates room title & password -> S->C 94 (sub_501DBA -> 4FE0FE / 4FDF83). */
 export function handleUpdateRoomTitle(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
@@ -666,9 +669,19 @@ export function handleUpdateRoomTitle(world: WorldState, session: ClientSession,
   const rawPass = r.str();
   room.title =
     world.filterChat(rawTitle.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 40)) || room.title;
-  room.password = rawPass.slice(0, 16);
-  if (r.remaining >= 1) room.roomOption = r.u8();
-  if (r.remaining >= 1) room.gameMode = r.u8();
+  room.password = rawPass.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 16);
+  if (!isExchangeChannel(room.channelType)) {
+    if (r.remaining >= 1) room.roomOption = r.u8();
+    if (r.remaining >= 1) {
+      const nextMode = r.u8();
+      const canSwitchMode =
+        VALID_GAME_MODES.has(nextMode) &&
+        (room.kind === "practice" ? nextMode === 15 : nextMode !== 15);
+      if (canSwitchMode) {
+        room.gameMode = nextMode;
+      }
+    }
+  }
   const w = PacketWriter.withOpcode(94, 3);
   w.str(room.title);
   w.str(room.password);

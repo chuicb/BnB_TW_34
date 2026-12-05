@@ -13,6 +13,7 @@ import { PacketReader, PacketWriter } from "../codec/packet.ts";
 import { PROTOCOL_VERSION } from "../config.ts";
 import { ClientFrameCodec } from "../crypto/framing.ts";
 import { LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../net/udp.ts";
+import { formatUrlHost } from "../util/net.ts";
 
 export interface SmokeProbeOptions {
   host: string;
@@ -222,7 +223,7 @@ export async function runSmokeProbe(opts: SmokeProbeOptions): Promise<SmokeProbe
   ];
 
   if (opts.metricsPort !== undefined && opts.metricsPort > 0) {
-    const mHost = opts.metricsHost || opts.host;
+    const mHost = formatUrlHost(opts.metricsHost || opts.host);
     checks.push(await probeHttp(`http-health:${opts.metricsPort}`, `http://${mHost}:${opts.metricsPort}/health`, undefined, opts.timeoutMs));
     checks.push(await probeHttp(`http-metrics:${opts.metricsPort}`, `http://${mHost}:${opts.metricsPort}/metrics`, opts.metricsToken, opts.timeoutMs));
   }

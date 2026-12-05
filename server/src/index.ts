@@ -4,6 +4,7 @@
 
 import { loadConfig, PROTOCOL_VERSION } from "./config.ts";
 import { startBnbServer } from "./server.ts";
+import { formatUrlHost } from "./util/net.ts";
 
 const config = loadConfig();
 const running = await startBnbServer(config);
@@ -32,7 +33,7 @@ if (config.logFormat === "json") {
   if (running.ports.metricsHttp !== undefined) {
     const authTag = config.metricsToken ? "bearer-auth" : "unauthenticated";
     console.log(
-      `  Metrics HTTP    : http://${config.metricsHost}:${running.ports.metricsHttp}/metrics (${authTag})`,
+      `  Metrics HTTP    : http://${formatUrlHost(config.metricsHost)}:${running.ports.metricsHttp}/metrics (${authTag})`,
     );
   }
   console.log(`  SQLite DB       : ${config.dbPath}`);
@@ -42,7 +43,8 @@ if (config.logFormat === "json") {
   }
 }
 
-const isLoopbackHost = (h: string): boolean => h === "127.0.0.1" || h === "::1" || h === "localhost";
+const isLoopbackHost = (h: string): boolean =>
+  h === "127.0.0.1" || h === "::1" || h === "[::1]" || h === "localhost";
 if (running.ports.metricsHttp !== undefined && !config.metricsToken && !isLoopbackHost(config.metricsHost)) {
   running.world.logger.warn("metrics.unauthenticated_non_loopback", {
     metricsHost: config.metricsHost,

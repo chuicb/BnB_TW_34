@@ -21,6 +21,7 @@ import { ClientFrameCodec, MAX_RX_PACKET_LEN, ServerFrameCodec } from "../src/cr
 import { DEFAULT_SHOP_ITEMS, itemCategoryToMarketTab, mergeServerCatalogs, SHOP_ITEM_MAP } from "../src/data/catalogs.ts";
 import { parseExternalConfigJson, validateChargeUrl } from "../src/data/externalConfig.ts";
 import { createLogger } from "../src/util/logger.ts";
+import { formatUrlHost, normIp } from "../src/util/net.ts";
 import { GameDatabase, MAX_U32 } from "../src/db/database.ts";
 import { decodeMtUdpFrame, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
 import { formatSmokeReport, parseSmokeCliArgs, runSmokeProbe } from "../src/tools/smokeProbe.ts";
@@ -11154,7 +11155,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(idxNames.has("idx_inventory_expire")).toBe(true);
     expect(idxNames.has("idx_gifts_claimed_expire")).toBe(true);
     expect(idxNames.has("idx_market_listings_status_expires")).toBe(true);
-    expect(idxNames.size).toBe(12);
+    expect(idxNames.size).toBeGreaterThanOrEqual(12);
 
     // (3) Live deployment smoke probe verifies UDP probe, all 4 TCP services (ver=34), C->S 0 ssdSync & Bearer /metrics
     const probeSrv = await startBnbServer(
@@ -11398,6 +11399,343 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       await Bun.sleep(20);
     } finally {
       gmSrv.stop();
+    }
+  });
+
+  test("62) Phase 46 audit fixes: empty env -> BNB_CONFIG_FILE fallback, password-before-ban, normIp/formatUrlHost, atomic QMark + disabled early-return, SC 151 saturation, strict adminCli flags, CS 75/83 password & gameMode guards, reports indexes", async () => {
+    const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+
+    // (1) Empty-string env vars fall back to BNB_CONFIG_FILE; non-empty env & explicit overrides still win; invalid numeric env warns
+    const tmpDir = mkdtempSync(join(tmpdir(), "bnb-p46-"));
+    const cfgPath = join(tmpDir, "ext.json");
+    writeFileSync(
+      cfgPath,
+      JSON.stringify({
+        chargeUrl: "https://pay.example.tw/charge",
+        motd: "JSON 自訂公告",
+        economy: { marketTaxBps: 500, expRate: 2.5, qmarkLucciReward: 999 },
+      }),
+      "utf8",
+    );
+    const envKeys = [
+      "BNB_CHARGE_URL",
+      "BNB_MOTD",
+      "BNB_MARKET_TAX_BPS",
+      "BNB_EXP_RATE",
+      "BNB_QMARK_LUCCI_REWARD",
+      "BNB_METRICS_HOST",
+    ] as const;
+    const savedEnv = new Map<string, string | undefined>(envKeys.map((k) => [k, process.env[k]]));
+    const origWarn = console.warn;
+    const warnings: string[] = [];
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    };
+    try {
+      process.env.BNB_CHARGE_URL = "";
+      process.env.BNB_MOTD = "   ";
+      process.env.BNB_MARKET_TAX_BPS = "";
+      process.env.BNB_EXP_RATE = "";
+      process.env.BNB_QMARK_LUCCI_REWARD = "";
+      process.env.BNB_METRICS_HOST = "";
+      const loaded = loadConfig({ configFile: cfgPath });
+      expect(loaded.chargeUrl).toBe("https://pay.example.tw/charge");
+      expect(loaded.motd).toBe("JSON 自訂公告");
+      expect(loaded.economy.marketTaxBps).toBe(500);
+      expect(loaded.economy.expRate).toBe(2.5);
+      expect(loaded.economy.qmarkLucciReward).toBe(999);
+      expect(loaded.metricsHost).toBe("127.0.0.1");
+
+      // Explicit non-empty env still overrides JSON; explicit empty override clears chargeUrl
+      process.env.BNB_CHARGE_URL = "https://env.example.tw/topup";
+      process.env.BNB_MOTD = "ENV 公告";
+      const envWin = loadConfig({ configFile: cfgPath });
+      expect(envWin.chargeUrl).toBe("https://env.example.tw/topup");
+      expect(envWin.motd).toBe("ENV 公告");
+      expect(loadConfig({ configFile: cfgPath, chargeUrl: "" }).chargeUrl).toBe("");
+
+      // Invalid numeric env warns and falls back without throwing
+      process.env.BNB_EXP_RATE = "not_a_float";
+      const badNum = loadConfig({ configFile: cfgPath });
+      expect(badNum.economy.expRate).toBe(2.5);
+      expect(warnings.some((w) => w.includes("BNB_EXP_RATE"))).toBe(true);
+    } finally {
+      console.warn = origWarn;
+      for (const [k, v] of savedEnv) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // docker-compose.yml keeps all 15 BNB_CONFIG_FILE-overridable vars defaulted to empty (`:-}`)
+    const composeText = readFileSync(join(import.meta.dir, "..", "docker-compose.yml"), "utf8");
+    for (const v of [
+      "BNB_CHARGE_URL",
+      "BNB_MARKET_TAX_BPS",
+      "BNB_MARKET_LISTING_DAYS",
+      "BNB_GIFT_EXPIRE_DAYS",
+      "BNB_EXP_RATE",
+      "BNB_LUCCI_RATE",
+      "BNB_EXP_PER_LEVEL",
+      "BNB_MATCH_TIME_LIMIT_SEC",
+      "BNB_GACHA_CASH_PRICE",
+      "BNB_QMARK_LUCCI_REWARD",
+      "BNB_LUCCI_BRICK_REWARD",
+      "BNB_UNCATALOGED_EXTEND_PRICE",
+      "BNB_UNCATALOGED_EXTEND_DAYS",
+      "BNB_UNCATALOGED_SELL_LUCCI",
+      "BNB_MOTD",
+    ]) {
+      expect(composeText).toContain(`${v}: "\${${v}:-}"`);
+    }
+
+    // (2) normIp & formatUrlHost helpers
+    expect(normIp("::ffff:192.168.1.5")).toBe("192.168.1.5");
+    expect(normIp("::FFFF:10.0.0.1")).toBe("10.0.0.1");
+    expect(normIp(" 127.0.0.1 ")).toBe("127.0.0.1");
+    expect(normIp("::1")).toBe("::1");
+    expect(normIp("")).toBe("");
+    expect(formatUrlHost("::1")).toBe("[::1]");
+    expect(formatUrlHost("[::1]")).toBe("[::1]");
+    expect(formatUrlHost("fe80::1")).toBe("[fe80::1]");
+    expect(formatUrlHost("127.0.0.1")).toBe("127.0.0.1");
+    expect(formatUrlHost("metrics.local")).toBe("metrics.local");
+
+    // (3) verifyLogin checks password before ban status (no unauthenticated ban enumeration) + reports indexes (14 total)
+    const db = new GameDatabase(":memory:");
+    try {
+      const idxRows = db.db
+        .query("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%'")
+        .all() as Array<{ name: string }>;
+      const idxNames = new Set(idxRows.map((r) => r.name));
+      expect(idxNames.has("idx_reports_target_name")).toBe(true);
+      expect(idxNames.has("idx_reports_created_at")).toBe(true);
+      expect(idxNames.size).toBe(14);
+
+      const acc = await db.createAccount("p46_banned", "secret99", "BannedP46");
+      const banUntil = Date.now() + 3_600_000;
+      db.db.query("UPDATE accounts SET ban_until = ? WHERE id = ?").run(banUntil, acc.account.id);
+
+      const wrongPw = await db.verifyLogin("p46_banned", "wrongpw", false);
+      expect(wrongPw).toEqual({ ok: false, code: "wrong_password" });
+
+      const rightPw = await db.verifyLogin("p46_banned", "secret99", false);
+      expect(rightPw).toEqual({ ok: false, code: "banned", banUntil });
+
+      // (4) Strict adminCli flag validation
+      await expect(runAdminCommand(db, ["stats", "--bogus"])).rejects.toThrow(/Unknown flag: --bogus/);
+      await expect(runAdminCommand(db, ["stats", "--bogus=1"])).rejects.toThrow(/Unknown flag: --bogus/);
+      await expect(runAdminCommand(db, ["inspect-assets", "--json=true"])).rejects.toThrow(/does not accept a value/);
+      await expect(runAdminCommand(db, ["list-users", "--limit"])).rejects.toThrow(/Missing value for flag: --limit/);
+      await expect(runAdminCommand(db, ["stats", "--hours", "5"])).rejects.toThrow(/not supported for command 'stats'/);
+      expect(await runAdminCommand(db, ["stats", "--help"])).toContain("Usage:");
+    } finally {
+      db.close();
+    }
+
+    // (5) S->C 151 saturating clamp on survivalA/survivalB/captainFlag/stageClearScore
+    const baseSlot: PlayerResultEntry = {
+      kind: 1,
+      authKey: 1,
+      teamId: 0,
+      isWinner: true,
+      rank: 1,
+      kills: 300,
+      totalExp: 100,
+      leveledUp: false,
+      totalLucci: 500,
+      gainedExp: 50,
+      bonusExp: 0,
+      gainedLucci: 100,
+      bonusFlags: 0,
+      guildBonus: 0,
+      tailByte: 0,
+      survivalA: 300,
+      survivalB: -5,
+      captainFlag: 999,
+      captainKillerSlot: 0,
+    };
+    const skipSlotCommon = (rd: PacketReader) => {
+      rd.u16(); // opcode
+      rd.u8(); rd.u8(); rd.u8(); rd.u8(); rd.u8(); // header
+      expect(rd.u8()).toBe(1); // kind
+      rd.u32(); // authKey
+      rd.u8(); rd.u8(); rd.u8(); // teamId, isWinner, rank
+      expect(rd.u8()).toBe(255); // kills clamped
+      rd.u32(); rd.u8(); rd.u32(); // totalExp, leveledUp, totalLucci
+      rd.u16(); rd.u16(); rd.u16(); // gainedExp, bonusExp, gainedLucci
+      rd.u8(); rd.u8(); rd.u16(); rd.u16(); rd.u32(); rd.u8(); // bonusFlags, emblem(1+2+2+4), guildBonus
+    };
+
+    const sw = PacketWriter.withOpcode(151, 3);
+    writeGameResultForMode(sw, 10, { winTeam: 0, isDraw: false }, [baseSlot]);
+    const sr = new PacketReader(sw.toBytes(), 3);
+    skipSlotCommon(sr);
+    expect(sr.u8()).toBe(255); // survivalA saturated (not 300 & 0xff = 44)
+    expect(sr.u8()).toBe(0); // survivalB saturated (not -5 & 0xff = 251)
+
+    const cw = PacketWriter.withOpcode(151, 3);
+    writeGameResultForMode(cw, 12, { winTeam: 0, isDraw: false }, [baseSlot]);
+    const crd = new PacketReader(cw.toBytes(), 3);
+    skipSlotCommon(crd);
+    expect(crd.u8()).toBe(255); // captainFlag saturated
+    expect(crd.u32()).toBe(0);
+
+    const stw = PacketWriter.withOpcode(151, 3);
+    writeGameResultForMode(stw, 14, { winTeam: 0, isDraw: false, stageClearScore: 0x1_0000_0005 }, [baseSlot]);
+    const strd = new PacketReader(stw.toBytes(), 3);
+    skipSlotCommon(strd);
+    for (let i = 1; i < 8; i++) expect(strd.u8()).toBe(0);
+    strd.u8(); // tailByte for slot 0
+    expect(strd.u32()).toBe(0xffffffff); // stageClearScore saturated (not 5)
+
+    // (6) QMark disabled (qmarkLucciReward=0) does NOT consume daily quota or cooldown
+    const qzSrv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        dbPath: ":memory:",
+        assetsDir: "..",
+        economy: { qmarkLucciReward: 0 },
+      }),
+    );
+    try {
+      const u = await loginAndEnterChannel(qzSrv, "p46_qz", "pw1234");
+      const ch = qzSrv.db.getCharacterByNickname("p46_qz")!;
+      u.chClient.send(PacketWriter.withOpcode(288, 2));
+      expect((await u.chClient.waitOpcode(214)).reader.u32()).toBe(0);
+      const qRow = qzSrv.db.db.query("SELECT count FROM qmark_daily WHERE char_id = ?").get(ch.id);
+      expect(qRow).toBeNull();
+      expect(qzSrv.world.lastQmarkByCharId.has(ch.id)).toBe(false);
+      expect(qzSrv.world.dailyQmarkByCharId.has(ch.id)).toBe(false);
+      u.chClient.close();
+      await Bun.sleep(20);
+    } finally {
+      qzSrv.stop();
+    }
+
+    // (7) CS 75/83 password control-char strip, CS 83 gameMode validation, atomic QMark reward & single-tx survival settle
+    const rSrv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        dbPath: ":memory:",
+        assetsDir: "..",
+        economy: { qmarkLucciReward: 333 },
+      }),
+    );
+    try {
+      const p1 = await loginAndEnterChannel(rSrv, "p46_r1", "pw1234");
+      const c1 = rSrv.db.getCharacterByNickname("p46_r1")!;
+      const lucci0 = c1.lucci;
+      p1.chClient.send(PacketWriter.withOpcode(288, 2));
+      const qAck = await p1.chClient.waitOpcode(214);
+      expect(qAck.reader.u32()).toBe(2);
+      expect(qAck.reader.u32()).toBe(333);
+      expect(rSrv.db.getCharacterById(c1.id)!.lucci).toBe(lucci0 + 333);
+      const qRec = rSrv.db.db.query("SELECT count FROM qmark_daily WHERE char_id = ?").get(c1.id) as { count: number };
+      expect(qRec.count).toBe(1);
+
+      const mk = PacketWriter.withOpcode(75, 2);
+      mk.str("P46Room");
+      mk.str("ab\x00\x1fcd\x7f");
+      mk.u8(0); // gameMode = 0
+      mk.u8(1); // pCnt = 1
+      mk.u8(0); // charId
+      mk.u32(1); // mapId
+      p1.chClient.send(mk);
+      const p82 = await p1.chClient.waitOpcode(82);
+      expect(p82.reader.u8()).toBe(0);
+      const rid = p82.reader.u16();
+      const room = rSrv.world.getRoom(1, rid)!;
+      expect(room.password).toBe("abcd");
+
+      // CS 83 with ctrl chars in password + invalid gameMode 99 -> password stripped, mode stays 0
+      const upBad = PacketWriter.withOpcode(83, 2);
+      upBad.str("P46Room");
+      upBad.str("xy\x1b\x07z");
+      upBad.u8(2); // roomOption
+      upBad.u8(99); // invalid gameMode
+      p1.chClient.send(upBad);
+      const r94a = await p1.chClient.waitOpcode(94);
+      expect(r94a.reader.str()).toBe("P46Room");
+      expect(r94a.reader.str()).toBe("xyz");
+      expect(r94a.reader.u8()).toBe(2);
+      expect(r94a.reader.u8()).toBe(0);
+      expect(room.password).toBe("xyz");
+      expect(room.gameMode).toBe(0);
+
+      // CS 83 cannot flip a battle room into practice mode 15
+      const upPrac = PacketWriter.withOpcode(83, 2);
+      upPrac.str("P46Room");
+      upPrac.str("xyz");
+      upPrac.u8(2);
+      upPrac.u8(15);
+      p1.chClient.send(upPrac);
+      const r94b = await p1.chClient.waitOpcode(94);
+      r94b.reader.str(); r94b.reader.str(); r94b.reader.u8();
+      expect(r94b.reader.u8()).toBe(0);
+
+      // CS 83 accepts valid TW v34 mode 12 (Captain)
+      const upOk = PacketWriter.withOpcode(83, 2);
+      upOk.str("P46Room");
+      upOk.str("");
+      upOk.u8(0);
+      upOk.u8(12);
+      p1.chClient.send(upOk);
+      const r94c = await p1.chClient.waitOpcode(94);
+      r94c.reader.str();
+      expect(r94c.reader.str()).toBe("");
+      expect(r94c.reader.u8()).toBe(0);
+      expect(r94c.reader.u8()).toBe(12);
+      expect(room.gameMode).toBe(12);
+
+      // Wrong password on banned account via live C->S 2 must return wrong_password (not SC 4 status 4 ban expiry)
+      const bAcc = await rSrv.db.createAccount("p46_liveban", "realpw", "LiveBan46");
+      rSrv.db.db.query("UPDATE accounts SET ban_until = ? WHERE id = ?").run(Date.now() + 86_400_000, bAcc.account.id);
+      const sendCs2 = async (pw: string): Promise<number> => {
+        const lc = await TestClient.open(rSrv.ports.loginTcp);
+        try {
+          const w = PacketWriter.withOpcode(2, 2);
+          w.u8(1);
+          w.encStr("p46_liveban", ENC_STR_KEY_USER);
+          w.encStr(pw, ENC_STR_KEY_PASS);
+          w.raw(new Uint8Array(16));
+          w.u32(0);
+          w.u32(ipv4ToHostU32("127.0.0.1"));
+          lc.send(w);
+          const sc4 = await lc.waitOpcode(4);
+          return sc4.reader.u8();
+        } finally {
+          lc.close();
+        }
+      };
+      const badStatus = await sendCs2("wrongpw");
+      expect(badStatus).not.toBe(0);
+      expect(badStatus).not.toBe(4);
+      expect(await sendCs2("realpw")).toBe(4);
+
+      p1.chClient.close();
+      await Bun.sleep(20);
+    } finally {
+      rSrv.stop();
     }
   });
 });

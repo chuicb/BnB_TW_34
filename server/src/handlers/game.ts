@@ -1207,76 +1207,82 @@ export function checkAndSettleMatch(
   const isSoloSuicide = activeSlots.length <= 1 && isDraw;
 
   const entries: PlayerResultEntry[] = [];
+  const settledCharIds: number[] = [];
   const totalSlots = Math.max(8, room.slots.length);
-  for (let i = 0; i < totalSlots; i++) {
-    const sl = room.slots[i];
-    if (!sl) {
-      if (i < 8) entries.push({ kind: 0 });
-      continue;
-    }
-    if (sl.state === "ai") {
-      if (i < 8) {
-        entries.push({
-          kind: 2,
-          teamId: sl.teamId,
-          isWinner: !isDraw && sl.teamId === winTeam,
-          rank: !isDraw && sl.teamId === winTeam ? 1 : 2,
-          kills: sl.kills,
-        });
-      }
-    } else if (sl.state === "player") {
-      const outcome: "win" | "loss" | "draw" = isDraw ? "draw" : sl.teamId === winTeam ? "win" : "loss";
-      const st = world.config.settlement;
-      const baseExp =
-        (outcome === "win" ? st.winExp : outcome === "draw" ? st.drawExp : st.loseExp) +
-        sl.kills * st.killExp;
-      const baseLucci =
-        (outcome === "win" ? st.winLucci : outcome === "draw" ? st.drawLucci : st.loseLucci) +
-        sl.kills * st.killLucci;
-      const gainedExp = isSoloSuicide ? 0 : Math.max(0, Math.round(baseExp * world.config.economy.expRate));
-      const gainedLucci = isSoloSuicide ? 0 : Math.max(0, Math.round(baseLucci * world.config.economy.lucciRate));
-      const reward = world.db.applyMatchReward(
-        sl.charId,
-        outcome,
-        gainedExp,
-        gainedLucci,
-        sl.kills,
-      );
-      if (!reward) {
+  world.db.db.transaction(() => {
+    for (let i = 0; i < totalSlots; i++) {
+      const sl = room.slots[i];
+      if (!sl) {
         if (i < 8) entries.push({ kind: 0 });
         continue;
       }
-      const { character, leveledUp } = reward;
-      const guildBonus = !isSoloSuicide && character.guild_id > 0 ? st.guildMatchBonus : 0;
-      if (guildBonus > 0) {
-        world.db.addGuildPoints(character.guild_id, guildBonus);
-      }
-      world.syncCharacterCache(character.id);
-      if (i < 8) {
-        entries.push({
-          kind: 1,
-          authKey: sl.authKey,
-          teamId: sl.teamId,
-          isWinner: outcome === "win",
-          rank: outcome === "win" ? 1 : 2,
-          kills: sl.kills,
-          totalExp: character.exp,
-          leveledUp,
-          totalLucci: character.lucci,
+      if (sl.state === "ai") {
+        if (i < 8) {
+          entries.push({
+            kind: 2,
+            teamId: sl.teamId,
+            isWinner: !isDraw && sl.teamId === winTeam,
+            rank: !isDraw && sl.teamId === winTeam ? 1 : 2,
+            kills: sl.kills,
+          });
+        }
+      } else if (sl.state === "player") {
+        const outcome: "win" | "loss" | "draw" = isDraw ? "draw" : sl.teamId === winTeam ? "win" : "loss";
+        const st = world.config.settlement;
+        const baseExp =
+          (outcome === "win" ? st.winExp : outcome === "draw" ? st.drawExp : st.loseExp) +
+          sl.kills * st.killExp;
+        const baseLucci =
+          (outcome === "win" ? st.winLucci : outcome === "draw" ? st.drawLucci : st.loseLucci) +
+          sl.kills * st.killLucci;
+        const gainedExp = isSoloSuicide ? 0 : Math.max(0, Math.round(baseExp * world.config.economy.expRate));
+        const gainedLucci = isSoloSuicide ? 0 : Math.max(0, Math.round(baseLucci * world.config.economy.lucciRate));
+        const reward = world.db.applyMatchReward(
+          sl.charId,
+          outcome,
           gainedExp,
-          bonusExp: 0,
           gainedLucci,
-          bonusFlags: 0,
-          guildBonus,
-          tailByte: 0,
-          survivalA: sl.kills & 0xff,
-          survivalB: sl.alive ? 0 : 1,
-          captainFlag: sl.alive && outcome === "win" ? 1 : 0,
-        });
+          sl.kills,
+        );
+        if (!reward) {
+          if (i < 8) entries.push({ kind: 0 });
+          continue;
+        }
+        const { character, leveledUp } = reward;
+        const guildBonus = !isSoloSuicide && character.guild_id > 0 ? st.guildMatchBonus : 0;
+        if (guildBonus > 0) {
+          world.db.addGuildPoints(character.guild_id, guildBonus);
+        }
+        settledCharIds.push(character.id);
+        if (i < 8) {
+          entries.push({
+            kind: 1,
+            authKey: sl.authKey,
+            teamId: sl.teamId,
+            isWinner: outcome === "win",
+            rank: outcome === "win" ? 1 : 2,
+            kills: sl.kills,
+            totalExp: character.exp,
+            leveledUp,
+            totalLucci: character.lucci,
+            gainedExp,
+            bonusExp: 0,
+            gainedLucci,
+            bonusFlags: 0,
+            guildBonus,
+            tailByte: 0,
+            survivalA: Math.min(0xff, Math.max(0, Math.trunc(sl.kills))),
+            survivalB: sl.alive ? 0 : 1,
+            captainFlag: sl.alive && outcome === "win" ? 1 : 0,
+          });
+        }
+      } else if (i < 8) {
+        entries.push({ kind: 0 });
       }
-    } else if (i < 8) {
-      entries.push({ kind: 0 });
     }
+  })();
+  for (const charId of settledCharIds) {
+    world.syncCharacterCache(charId);
   }
 
   // CCaptainComponent (gameMode === 12, sub_444D64 L69002): highlight winning slot with most kills (or 0xFFFFFFFF).
@@ -1295,10 +1301,10 @@ export function checkAndSettleMatch(
     }
   }
 
-  // CStageClearComponent (gameMode === 14, sub_444DED L69034): aggregate human kill score.
+  // CStageClearComponent (gameMode === 14, sub_444DED L69034): aggregate human kill score (saturating u32).
   const stageClearScore =
     !isDraw && room.gameMode === 14
-      ? entries.reduce((sum, e) => sum + (e.kind === 1 ? (e.kills ?? 0) * 100 : 0), 0)
+      ? Math.min(0xffffffff, entries.reduce((sum, e) => sum + (e.kind === 1 ? (e.kills ?? 0) * 100 : 0), 0))
       : 0;
 
   const res = PacketWriter.withOpcode(151, 3);

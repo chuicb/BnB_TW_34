@@ -3,6 +3,7 @@
  */
 
 import type { EncodedSmartStream } from "../codec/smartStream.ts";
+import { TW_TZ_OFFSET_MS } from "../codec/structs.ts";
 import type { ChannelDef, ServerConfig } from "../config.ts";
 import {
   type ClientSsdBundle,
@@ -583,7 +584,7 @@ export class WorldState {
     for (const [k, ts] of this.lastQmarkByCharId) {
       if (ts < qmarkCutoff) this.lastQmarkByCharId.delete(k);
     }
-    const twDay = Math.floor((now + 8 * 3_600_000) / 86_400_000);
+    const twDay = Math.floor((now + TW_TZ_OFFSET_MS) / 86_400_000);
     for (const [k, rec] of this.dailyQmarkByCharId) {
       if (rec.day !== twDay) this.dailyQmarkByCharId.delete(k);
     }

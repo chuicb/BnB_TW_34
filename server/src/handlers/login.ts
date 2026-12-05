@@ -30,6 +30,7 @@ import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import { type InventoryRow, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
+import { normIp } from "../util/net.ts";
 import { sendSystemNotice } from "./common.ts";
 import { sendRoomListPage } from "./lobby.ts";
 import { leaveCurrentRoom } from "./room.ts";
@@ -168,7 +169,7 @@ export async function handleLoginAuth(
   }
 
   const now = Date.now();
-  const clientIp = session.remoteAddress || "unknown";
+  const clientIp = normIp(session.remoteAddress) || "unknown";
   if (isLoginRateLimited(world, clientIp, now)) {
     sendLoginFail(session, 1);
     return;
@@ -242,7 +243,7 @@ export async function handleLoginAuth(
       nickname: v.character.nickname,
       targetChannelId: world.config.channels[0]?.id ?? 1,
       targetChannelType: world.config.channels[0]?.channelType ?? 1,
-      issuedIp: session.remoteAddress || undefined,
+      issuedIp: normIp(session.remoteAddress) || undefined,
     });
     authed.push({
       authKey: token.authKey,
@@ -313,7 +314,7 @@ function sendLoginFail(session: ClientSession, code: number): void {
 export function handleCheckDuplicate(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 2) return;
   const name = r.str().trim();
-  const clientIp = session.remoteAddress || "unknown";
+  const clientIp = normIp(session.remoteAddress) || "unknown";
   const taken =
     !allowDupCheckForIp(world, clientIp, Date.now()) ||
     name.length === 0 ||
@@ -418,7 +419,7 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
             world.syncCharacterCache(primary.character.id);
             if (secondary) world.syncCharacterCache(secondary.character.id);
           } else {
-            const clientIp = session.remoteAddress || "unknown";
+            const clientIp = normIp(session.remoteAddress) || "unknown";
             if (!allowRegisterForIp(world, clientIp, Date.now())) {
               w.u8(1);
               session.send(w);
@@ -457,7 +458,7 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
   if (r.remaining >= 2) r.str();
   const gender = r.remaining >= 1 ? r.u8() : 0;
 
-  const clientIp = session.remoteAddress || "unknown";
+  const clientIp = normIp(session.remoteAddress) || "unknown";
   if (
     !id ||
     pwd.length < world.config.minPasswordLength ||
@@ -507,7 +508,7 @@ export async function handleSecondaryAuth(
     session.send(w);
   };
   const now = Date.now();
-  const clientIp = session.remoteAddress || "unknown";
+  const clientIp = normIp(session.remoteAddress) || "unknown";
   if (isLoginRateLimited(world, clientIp, now)) {
     sendCode(3); // NCBlackByFail
     return;
@@ -548,7 +549,7 @@ export function handleExtCheckDuplicate(world: WorldState, session: ClientSessio
   if (r.remaining < 3) return;
   const checkType = r.u8();
   const value = r.str().trim();
-  const clientIp = session.remoteAddress || "unknown";
+  const clientIp = normIp(session.remoteAddress) || "unknown";
   const taken =
     !allowDupCheckForIp(world, clientIp, Date.now()) ||
     value.length === 0 ||
@@ -570,7 +571,7 @@ export async function handleExtRegister(world: WorldState, session: ClientSessio
   for (let i = 0; i < 3 && r.remaining >= 2; i++) r.str();
   const gender = r.remaining >= 1 ? r.u8() : 0;
   for (let i = 0; i < 2 && r.remaining >= 2; i++) r.str(); // trailing optional strings at L163788
-  const clientIp = session.remoteAddress || "unknown";
+  const clientIp = normIp(session.remoteAddress) || "unknown";
   if (
     !id ||
     pwd.length < world.config.minPasswordLength ||
@@ -615,7 +616,7 @@ export async function handleChangePassword(
   if (r.remaining < 2) return;
   const newPwd = r.str();
   if (r.remaining >= 1) r.u8(); // L164202: *(this + 1812) == 4
-  const clientIp = session.remoteAddress || "unknown";
+  const clientIp = normIp(session.remoteAddress) || "unknown";
   const now = Date.now();
   if (isLoginRateLimited(world, clientIp, now)) {
     const w = PacketWriter.withOpcode(37, 3);
@@ -765,7 +766,7 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
   let targetChannelId = world.config.channels[0]?.id ?? 1;
   let targetChannelType = world.config.channels[0]?.channelType ?? 1;
   const now = Date.now();
-  const clientIp = session.remoteAddress || "unknown";
+  const clientIp = normIp(session.remoteAddress) || "unknown";
   if (isLoginRateLimited(world, clientIp, now)) {
     const deny = PacketWriter.withOpcode(14, 3);
     deny.u8(2);
@@ -1066,7 +1067,7 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
   const authed: ClientSession["players"] = [];
   const seenAccountIds = new Set<number>();
   const now = Date.now();
-  const clientIp = session.remoteAddress || "unknown";
+  const clientIp = normIp(session.remoteAddress) || "unknown";
   if (isLoginRateLimited(world, clientIp, now)) {
     const deny = PacketWriter.withOpcode(14, 3);
     deny.u8(2);

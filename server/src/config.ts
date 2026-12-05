@@ -268,11 +268,22 @@ export function ipv4ToNetBytes(ip: string): Uint8Array {
   return new Uint8Array(parseIpv4Octets(ip));
 }
 
+function nonEmptyEnv(name: string): string | undefined {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return undefined;
+  return raw;
+}
+
 function parseIntEnv(name: string, fallback: number, min = 0, max = 0x7fffffff): number {
   const raw = process.env[name];
   if (raw === undefined || raw.trim() === "") return fallback;
   const n = Number(raw);
-  if (!Number.isInteger(n) || n < min || n > max) return fallback;
+  if (!Number.isInteger(n) || n < min || n > max) {
+    console.warn(
+      `[config] Ignoring invalid ${name}=${JSON.stringify(raw)} (expected integer in ${min}..${max}); using fallback ${fallback}`,
+    );
+    return fallback;
+  }
   return n;
 }
 
@@ -280,7 +291,12 @@ function parseFloatEnv(name: string, fallback: number, min: number, max: number)
   const raw = process.env[name];
   if (raw === undefined || raw.trim() === "") return fallback;
   const n = Number(raw);
-  if (!Number.isFinite(n) || n < min || n > max) return fallback;
+  if (!Number.isFinite(n) || n < min || n > max) {
+    console.warn(
+      `[config] Ignoring invalid ${name}=${JSON.stringify(raw)} (expected number in ${min}..${max}); using fallback ${fallback}`,
+    );
+    return fallback;
+  }
   return n;
 }
 
@@ -302,8 +318,8 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
 
   const publicIp = (
     overrides.publicIp ??
-    process.env.BNB_PUBLIC_IP ??
-    process.env.BNB_PUBLIC_HOST ??
+    nonEmptyEnv("BNB_PUBLIC_IP") ??
+    nonEmptyEnv("BNB_PUBLIC_HOST") ??
     "127.0.0.1"
   ).trim();
   // Validate eagerly at startup so hostnames fail fast with a clear message (CA.exe wire fields require IPv4).
@@ -524,7 +540,7 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     configFile,
     logFormat,
     metricsPort: overrides.metricsPort ?? parseIntEnv("BNB_METRICS_PORT", -1, -1, 65535),
-    metricsHost: overrides.metricsHost ?? process.env.BNB_METRICS_HOST ?? "127.0.0.1",
+    metricsHost: overrides.metricsHost ?? nonEmptyEnv("BNB_METRICS_HOST") ?? "127.0.0.1",
     metricsToken: (overrides.metricsToken ?? process.env.BNB_METRICS_TOKEN ?? "").trim(),
     economy,
     settlement,
@@ -535,10 +551,10 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     extraPackages: overrides.extraPackages ?? ext?.extraPackages ?? [],
     extraQuests: overrides.extraQuests ?? ext?.extraQuests ?? [],
     chargeUrl: validateChargeUrl(
-      overrides.chargeUrl ?? process.env.BNB_CHARGE_URL ?? ext?.chargeUrl ?? "",
+      overrides.chargeUrl ?? nonEmptyEnv("BNB_CHARGE_URL") ?? ext?.chargeUrl ?? "",
       "chargeUrl",
     ),
-    motd: overrides.motd ?? process.env.BNB_MOTD ?? ext?.motd ?? "歡迎來到爆爆王 TW v34 伺服器！",
+    motd: overrides.motd ?? nonEmptyEnv("BNB_MOTD") ?? ext?.motd ?? "歡迎來到爆爆王 TW v34 伺服器！",
     verbose: overrides.verbose ?? process.env.BNB_VERBOSE === "true",
     channels: overrides.channels ?? ext?.channels ?? [
       {

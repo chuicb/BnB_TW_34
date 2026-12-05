@@ -110,7 +110,7 @@ docker compose up -d --build    # Exposes 3838, 3840-3842 TCP + 3839, 3850 UDP
 docker compose ps               # Built-in UDP probe healthcheck (030005a6 -> 030002b3)
 ```
 
-`docker-compose.yml` mirrors `Dockerfile`'s production-safe defaults (`BNB_AUTO_REGISTER=false`, `BNB_SEED_WELCOME_COUPON=false`, `BNB_MIN_PASSWORD_LEN=6`, Argon2id `19456 KiB / 2`), mounts `./data` for the SQLite WAL database, and read-only binds `../{csysstr,filterstr,fxdynimginfo}.ssd` + `../Fx.idx` into `/assets` for `C→S 0` dynamic hot-sync and offline `check-config` cross-checking.
+`docker-compose.yml` mirrors `Dockerfile`'s production-safe defaults (`BNB_AUTO_REGISTER=false`, `BNB_SEED_WELCOME_COUPON=false`, `BNB_MIN_PASSWORD_LEN=6`, Argon2id `19456 KiB / 2`), leaves the 15 `BNB_CONFIG_FILE`-overridable fields (`BNB_CHARGE_URL`, `BNB_MOTD`, and the 13 numeric economy/round vars) empty unless explicitly set so JSON config values are never clobbered, mounts `./data` for the SQLite WAL database, and read-only binds `../{csysstr,filterstr,fxdynimginfo}.ssd` + `../Fx.idx` into `/assets` for `C→S 0` dynamic hot-sync and offline `check-config` cross-checking.
 
 ## GM / Admin CLI (`src/tools/adminCli.ts`)
 
