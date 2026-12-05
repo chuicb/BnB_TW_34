@@ -2,8 +2,8 @@
  * Central configuration for the BnB TW v34 server.
  */
 
-import type { MapDef, ShopItemDef } from "./data/catalogs.ts";
-import { loadExternalConfigFile } from "./data/externalConfig.ts";
+import type { MapDef, QuestDef, ShopItemDef, ShopPackageEntry } from "./data/catalogs.ts";
+import { loadExternalConfigFile, validateChargeUrl } from "./data/externalConfig.ts";
 import type { LogFormat } from "./util/logger.ts";
 
 export const PROTOCOL_VERSION = 34; // TW v34 (verified in CA.exe sub_62EE5B)
@@ -117,6 +117,12 @@ export interface ServerConfig {
   extraShopItems: ShopItemDef[];
   /** Optional extra/override maps merged onto DEFAULT_MAPS per server instance. */
   extraMaps: MapDef[];
+  /** Optional extra/override shop package mappings merged onto DEFAULT_SHOP_PACKAGES per server instance. */
+  extraPackages: ShopPackageEntry[];
+  /** Optional extra/override quest reward entries merged onto DEFAULT_QUESTS per server instance. */
+  extraQuests: QuestDef[];
+  /** Optional safe http(s) cash-charge URL passed in S->C 16 / S->C 224 (`BNB_CHARGE_URL`, default ""). */
+  chargeUrl: string;
   motd: string;
   verbose: boolean;
   channels: ChannelDef[];
@@ -254,6 +260,12 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     economy,
     extraShopItems: overrides.extraShopItems ?? ext?.extraShopItems ?? [],
     extraMaps: overrides.extraMaps ?? ext?.extraMaps ?? [],
+    extraPackages: overrides.extraPackages ?? ext?.extraPackages ?? [],
+    extraQuests: overrides.extraQuests ?? ext?.extraQuests ?? [],
+    chargeUrl: validateChargeUrl(
+      overrides.chargeUrl ?? process.env.BNB_CHARGE_URL ?? ext?.chargeUrl ?? "",
+      "chargeUrl",
+    ),
     motd: overrides.motd ?? process.env.BNB_MOTD ?? ext?.motd ?? "歡迎來到爆爆王 TW v34 伺服器！",
     verbose: overrides.verbose ?? process.env.BNB_VERBOSE === "true",
     channels: overrides.channels ?? ext?.channels ?? [

@@ -6,12 +6,11 @@ import type { EncodedSmartStream } from "../codec/smartStream.ts";
 import type { ChannelDef, ServerConfig } from "../config.ts";
 import {
   type ClientSsdBundle,
-  DEFAULT_MAPS,
-  DEFAULT_SHOP_ITEMS,
-  DEFAULT_SHOP_PACKAGES,
   type MapDef,
+  type QuestDef,
   type ShopItemDef,
   type ShopItemRole,
+  type ShopPackageEntry,
   applyChatFilter,
   decodeFilterStrings,
   encodeChannelListStream,
@@ -22,6 +21,7 @@ import {
   encodeShopStockStream,
   encodeShopStringTableStream,
   loadClientSsdAssets,
+  mergeServerCatalogs,
 } from "../data/catalogs.ts";
 import type { GameDatabase } from "../db/database.ts";
 import type { ClientSession, ExchangeOffer } from "../net/session.ts";
@@ -230,6 +230,14 @@ export class WorldState {
   public readonly maps: readonly MapDef[];
   /** Per-instance map lookup map (includes external JSON overrides). */
   public readonly mapDefMap: ReadonlyMap<number, MapDef>;
+  /** Per-instance merged shop package mappings (`DEFAULT_SHOP_PACKAGES` + `config.extraPackages`). */
+  public readonly packages: readonly ShopPackageEntry[];
+  /** Per-instance package lookup map keyed by `packageItemId`. */
+  public readonly packageMap: ReadonlyMap<number, readonly ShopPackageEntry[]>;
+  /** Per-instance merged quest reward entries (`DEFAULT_QUESTS` + `config.extraQuests`). */
+  public readonly quests: readonly QuestDef[];
+  /** Per-instance quest reward lookup map keyed by `questId`. */
+  public readonly questMap: ReadonlyMap<number, QuestDef>;
   /** Structured logger (`text` or `json` NDJSON via `BNB_LOG_FORMAT`). */
   public readonly logger: Logger;
   /** Runtime operational counters served on `/metrics`. */
@@ -265,21 +273,21 @@ export class WorldState {
     this.db = db;
     this.logger = createLogger({ format: config.logFormat, verbose: config.verbose });
 
-    const shopMap = new Map<number, ShopItemDef>(DEFAULT_SHOP_ITEMS.map((i) => [i.itemId, i]));
-    for (const extra of config.extraShopItems) shopMap.set(extra.itemId, extra);
-    this.shopItems = [...shopMap.values()];
-    this.shopItemMap = shopMap;
-
-    const mapMap = new Map<number, MapDef>(DEFAULT_MAPS.map((m) => [m.id, m]));
-    for (const extra of config.extraMaps) mapMap.set(extra.id, extra);
-    this.maps = [...mapMap.values()];
-    this.mapDefMap = mapMap;
+    const merged = mergeServerCatalogs(config);
+    this.shopItems = merged.shopItems;
+    this.shopItemMap = merged.shopItemMap;
+    this.maps = merged.maps;
+    this.mapDefMap = merged.mapDefMap;
+    this.packages = merged.packages;
+    this.packageMap = merged.packageMap;
+    this.quests = merged.quests;
+    this.questMap = merged.questMap;
 
     this.channelListStream = encodeChannelListStream(config.channels);
     this.mapListStream = encodeMapListStream([...this.maps]);
     this.itemCatalogStream = encodeItemCatalogStream([...this.shopItems]);
     this.shopStockStream = encodeShopStockStream([...this.shopItems]);
-    this.packageMapStream = encodePackageMapStream(DEFAULT_SHOP_PACKAGES);
+    this.packageMapStream = encodePackageMapStream([...this.packages]);
     this.shopStringTableStream = encodeShopStringTableStream([...this.shopItems]);
     this.emptyListStream = encodeEmptyListStream();
     this.ssdAssets = loadClientSsdAssets(config.assetsDir, {

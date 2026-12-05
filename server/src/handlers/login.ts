@@ -483,11 +483,56 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
 }
 
 /** C->S 29: Secondary auth / SSN verify -> S->C 33 (u8 0 = verified). */
-export function handleSecondaryAuth(session: ClientSession, r: PacketReader): void {
-  if (r.remaining > 0) r.raw(r.remaining);
-  const w = PacketWriter.withOpcode(33, 3);
-  w.u8(0);
-  session.send(w);
+/**
+ * C->S 29 (sub_4778C7 L113398): Secondary account/password confirmation -> S->C 33 (sub_4779BB L113473).
+ * Wire layout: `str username, str password` (plain Mode-2 strings; TW is not VN so no client MD5).
+ * Result codes: 0=OK, 1=NCNotExistUser, 2=NCPWNotMatch, 3=NCBlackByFail, 4=NCBlockByWarning (banned), 7=NCFailed.
+ */
+export async function handleSecondaryAuth(
+  world: WorldState,
+  session: ClientSession,
+  r: PacketReader,
+): Promise<void> {
+  const sendCode = (code: number): void => {
+    const w = PacketWriter.withOpcode(33, 3);
+    w.u8(code);
+    session.send(w);
+  };
+  const now = Date.now();
+  const clientIp = session.remoteAddress || "unknown";
+  if (isLoginRateLimited(world, clientIp, now)) {
+    sendCode(3); // NCBlackByFail
+    return;
+  }
+  if (r.remaining < 4) {
+    sendCode(7); // NCFailed
+    return;
+  }
+  let username = "";
+  let password = "";
+  try {
+    username = r.str().trim();
+    password = r.str();
+  } catch {
+    sendCode(7); // NCFailed
+    return;
+  }
+  if (!username || !password) {
+    sendCode(7); // NCFailed
+    return;
+  }
+  const auth = await world.db.verifyLogin(username, password, false);
+  if (!auth.ok) {
+    if (auth.code === "banned") {
+      sendCode(4); // NCBlockByWarning
+      return;
+    }
+    recordLoginFailure(world, clientIp, Date.now());
+    sendCode(auth.code === "not_found" ? 1 : 2); // 1=NCNotExistUser, 2=NCPWNotMatch
+    return;
+  }
+  world.loginFailuresByIp.delete(clientIp);
+  sendCode(0); // OK
 }
 
 /** C->S 34: extended register duplicate check -> S->C 35. */
@@ -974,8 +1019,9 @@ export function handleChannelInitReady(world: WorldState, session: ClientSession
   }
 }
 
-/** S->C 256 (sub_4C51BC): lobby self UserSummary card(s) (NOT S->C 71!). */
+/** S->C 256 (sub_4C51BC L175599): lobby self UserSummary card(s) — clears CUserMap[2572]=0 on C->S 314! */
 export function sendLobbySelfInfo(world: WorldState, session: ClientSession): void {
+  if (session.players.length === 0) return;
   const w = PacketWriter.withOpcode(256, 3);
   for (const p of session.players) {
     const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
@@ -984,6 +1030,20 @@ export function sendLobbySelfInfo(world: WorldState, session: ClientSession): vo
     writeUserSummary(w, fresh, world.db.getGuildName(fresh.guild_id), session.channelType);
     w.u32(fresh.lucci);
     w.u8(fresh.char_id);
+  }
+  session.send(w);
+}
+
+/**
+ * S->C 240 (sub_4C5168 L175570): top-3 lobby hall-of-fame / ladder podium (replied to C->S 299 sub_4C487E).
+ * Strictly clamped to <= 3 entries because CA.exe writes sequentially into fixed 3 * 380 B slots at CUserMap+8388!
+ */
+export function sendLobbyTopUsers(world: WorldState, session: ClientSession): void {
+  const top = world.db.getTopCharacters(3).slice(0, 3);
+  const w = PacketWriter.withOpcode(240, 3);
+  w.u8(top.length);
+  for (const ch of top) {
+    writeUserSummary(w, ch, world.db.getGuildName(ch.guild_id), session.channelType);
   }
   session.send(w);
 }
@@ -1124,7 +1184,7 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
   p16.u32(world.shopStockStream.streamHash); // fxstock.ini hash (sub_618615 -> S->C 65)
   p16.u32(world.shopStringTableStream.streamHash); // stringtable.ini hash (sub_61875C -> S->C 201)
   p16.u32(world.packageMapStream.streamHash); // packagemap.ini hash (sub_6186BD -> S->C 66)
-  p16.str(""); // charge-cash base URL (dword_91D2C0)
+  p16.str(world.config.chargeUrl); // charge-cash base URL (dword_91D2C0, validated http(s) or "")
   p16.u32(0); // sub_617874 promo/banner entry count
   session.send(p16);
 }

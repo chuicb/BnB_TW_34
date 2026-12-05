@@ -6,9 +6,10 @@
 
 import { readFileSync } from "node:fs";
 import type { ChannelDef, EconomyConfig } from "../config.ts";
-import type { MapDef, ShopItemDef, ShopItemRole } from "./catalogs.ts";
+import type { MapDef, QuestDef, ShopItemDef, ShopItemRole, ShopPackageEntry } from "./catalogs.ts";
 
 const MAX_U32_VAL = 0xffff_ffff;
+const UNSAFE_URL_CHAR_RE = /[\x00-\x20\x7f"'`<>|\\^]/;
 const VALID_ROLES = new Set<string>([
   "gacha_ticket",
   "egg_hammer",
@@ -20,10 +21,35 @@ const VALID_ROLES = new Set<string>([
 
 export interface ExternalConfigData {
   motd?: string;
+  chargeUrl?: string;
   channels?: ChannelDef[];
   economy?: Partial<EconomyConfig>;
   extraShopItems?: ShopItemDef[];
   extraMaps?: MapDef[];
+  extraPackages?: ShopPackageEntry[];
+  extraQuests?: QuestDef[];
+}
+
+/**
+ * Validate optional cash charge base URL emitted in S->C 16 / S->C 224 (`dword_91D2C0`).
+ * Because CA.exe passes this string to `ShellExecuteA("open", lpFile)`, restrict strictly
+ * to empty string or clean `http://` / `https://` URLs with no control/quote/shell chars.
+ */
+export function validateChargeUrl(raw: string, label = "chargeUrl"): string {
+  if (raw === "") return "";
+  if (raw.length > 256 || UNSAFE_URL_CHAR_RE.test(raw)) {
+    throw new Error(`${label} must be empty or a safe http(s) URL (max 256 chars, no whitespace/quotes/shell chars)`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`${label} is not a valid URL: ${raw}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`${label} must use http:// or https:// protocol`);
+  }
+  return raw;
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -155,6 +181,29 @@ function parseMapDef(raw: unknown, idx: number): MapDef {
   };
 }
 
+function parsePackageEntry(raw: unknown, idx: number): ShopPackageEntry {
+  const p = `extraPackages[${idx}]`;
+  if (!isRecord(raw)) throw new Error(`${p} must be an object`);
+  const packageItemId = readInt(raw, "packageItemId", 1, MAX_U32_VAL, p);
+  const childItemId = readInt(raw, "childItemId", 1, MAX_U32_VAL, p);
+  if (packageItemId === childItemId) {
+    throw new Error(`${p}: packageItemId and childItemId cannot be identical (${packageItemId})`);
+  }
+  const repeatCount = readOptInt(raw, "repeatCount", 1, 99, p) ?? 1;
+  const flags = readOptInt(raw, "flags", 0, MAX_U32_VAL, p) ?? 0;
+  return { packageItemId, childItemId, repeatCount, flags };
+}
+
+function parseQuestDef(raw: unknown, idx: number): QuestDef {
+  const p = `extraQuests[${idx}]`;
+  if (!isRecord(raw)) throw new Error(`${p} must be an object`);
+  return {
+    questId: readInt(raw, "questId", 1, MAX_U32_VAL, p),
+    rewardLucci: readInt(raw, "rewardLucci", 0, MAX_U32_VAL, p),
+    rewardExp: readOptInt(raw, "rewardExp", 0, MAX_U32_VAL, p) ?? 0,
+  };
+}
+
 export function parseExternalConfigJson(
   jsonText: string,
   defaultChannelPort: number,
@@ -173,6 +222,12 @@ export function parseExternalConfigJson(
   const out: ExternalConfigData = {};
   if (root.motd !== undefined) {
     out.motd = readStr(root, "motd", 240, true, "root");
+  }
+  if (root.chargeUrl !== undefined) {
+    if (typeof root.chargeUrl !== "string") {
+      throw new Error("root.chargeUrl must be a string");
+    }
+    out.chargeUrl = validateChargeUrl(root.chargeUrl, "root.chargeUrl");
   }
   if (root.channels !== undefined) {
     if (!Array.isArray(root.channels) || root.channels.length === 0) {
@@ -213,11 +268,43 @@ export function parseExternalConfigJson(
   }
   if (root.extraShopItems !== undefined) {
     if (!Array.isArray(root.extraShopItems)) throw new Error("root.extraShopItems must be an array");
-    out.extraShopItems = root.extraShopItems.map((it, i) => parseShopItem(it, i));
+    const seenItemIds = new Set<number>();
+    out.extraShopItems = root.extraShopItems.map((it, i) => {
+      const parsed = parseShopItem(it, i);
+      if (seenItemIds.has(parsed.itemId)) {
+        throw new Error(`Duplicate itemId ${parsed.itemId} in root.extraShopItems`);
+      }
+      seenItemIds.add(parsed.itemId);
+      return parsed;
+    });
   }
   if (root.extraMaps !== undefined) {
     if (!Array.isArray(root.extraMaps)) throw new Error("root.extraMaps must be an array");
-    out.extraMaps = root.extraMaps.map((m, i) => parseMapDef(m, i));
+    const seenMapIds = new Set<number>();
+    out.extraMaps = root.extraMaps.map((m, i) => {
+      const parsed = parseMapDef(m, i);
+      if (seenMapIds.has(parsed.id)) {
+        throw new Error(`Duplicate map id ${parsed.id} in root.extraMaps`);
+      }
+      seenMapIds.add(parsed.id);
+      return parsed;
+    });
+  }
+  if (root.extraPackages !== undefined) {
+    if (!Array.isArray(root.extraPackages)) throw new Error("root.extraPackages must be an array");
+    out.extraPackages = root.extraPackages.map((pkg, i) => parsePackageEntry(pkg, i));
+  }
+  if (root.extraQuests !== undefined) {
+    if (!Array.isArray(root.extraQuests)) throw new Error("root.extraQuests must be an array");
+    const seenQuestIds = new Set<number>();
+    out.extraQuests = root.extraQuests.map((q, i) => {
+      const parsed = parseQuestDef(q, i);
+      if (seenQuestIds.has(parsed.questId)) {
+        throw new Error(`Duplicate questId ${parsed.questId} in root.extraQuests`);
+      }
+      seenQuestIds.add(parsed.questId);
+      return parsed;
+    });
   }
   return out;
 }

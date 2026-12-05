@@ -620,6 +620,76 @@ for (const entry of DEFAULT_SHOP_PACKAGES) {
 }
 export const MAP_DEF_MAP = new Map<number, MapDef>(DEFAULT_MAPS.map((m) => [m.id, m]));
 
+export interface MergedCatalogs {
+  shopItems: readonly ShopItemDef[];
+  shopItemMap: ReadonlyMap<number, ShopItemDef>;
+  maps: readonly MapDef[];
+  mapDefMap: ReadonlyMap<number, MapDef>;
+  packages: readonly ShopPackageEntry[];
+  packageMap: ReadonlyMap<number, readonly ShopPackageEntry[]>;
+  quests: readonly QuestDef[];
+  questMap: ReadonlyMap<number, QuestDef>;
+}
+
+/**
+ * Merge built-in catalogs with optional per-instance overrides (`BNB_CONFIG_FILE` / `ServerConfig`)
+ * without mutating module-level globals. Validates package parent/child references loudly.
+ */
+export function mergeServerCatalogs(overrides: {
+  extraShopItems?: readonly ShopItemDef[];
+  extraMaps?: readonly MapDef[];
+  extraPackages?: readonly ShopPackageEntry[];
+  extraQuests?: readonly QuestDef[];
+}): MergedCatalogs {
+  const shopItemMap = new Map<number, ShopItemDef>(DEFAULT_SHOP_ITEMS.map((i) => [i.itemId, i]));
+  for (const extra of overrides.extraShopItems ?? []) {
+    shopItemMap.set(extra.itemId, extra);
+  }
+  const shopItems = [...shopItemMap.values()];
+
+  const mapDefMap = new Map<number, MapDef>(DEFAULT_MAPS.map((m) => [m.id, m]));
+  for (const extra of overrides.extraMaps ?? []) {
+    mapDefMap.set(extra.id, extra);
+  }
+  const maps = [...mapDefMap.values()];
+
+  const packageMap = new Map<number, ShopPackageEntry[]>();
+  for (const entry of DEFAULT_SHOP_PACKAGES) {
+    const list = packageMap.get(entry.packageItemId) ?? [];
+    list.push(entry);
+    packageMap.set(entry.packageItemId, list);
+  }
+  const overriddenPkgIds = new Set<number>();
+  for (const extra of overrides.extraPackages ?? []) {
+    if (extra.packageItemId === extra.childItemId) {
+      throw new Error(`extraPackages: package ${extra.packageItemId} cannot reference itself`);
+    }
+    if (!shopItemMap.has(extra.packageItemId)) {
+      throw new Error(`extraPackages: unknown packageItemId ${extra.packageItemId}`);
+    }
+    if (!shopItemMap.has(extra.childItemId)) {
+      throw new Error(`extraPackages: unknown childItemId ${extra.childItemId}`);
+    }
+    if (!overriddenPkgIds.has(extra.packageItemId)) {
+      packageMap.set(extra.packageItemId, []);
+      overriddenPkgIds.add(extra.packageItemId);
+    }
+    packageMap.get(extra.packageItemId)!.push(extra);
+  }
+  const packages: ShopPackageEntry[] = [];
+  for (const list of packageMap.values()) {
+    packages.push(...list);
+  }
+
+  const questMap = new Map<number, QuestDef>(DEFAULT_QUESTS.map((q) => [q.questId, q]));
+  for (const extra of overrides.extraQuests ?? []) {
+    questMap.set(extra.questId, extra);
+  }
+  const quests = [...questMap.values()];
+
+  return { shopItems, shopItemMap, maps, mapDefMap, packages, packageMap, quests, questMap };
+}
+
 /** Build S->C 10 channel list SmartStream matching CA.exe sub_65CCC7. */
 export function encodeChannelListStream(channels: ChannelDef[]): EncodedSmartStream {
   const s = new SmartStreamWriter(512);

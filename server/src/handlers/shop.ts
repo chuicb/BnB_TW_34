@@ -17,10 +17,12 @@
  *   S->C 213  (sub_4DE4F2): u8 ok (1=ok, 0=fail), u8 playerIdx, [if ok!=0: str newName] (C->S 287)
  *   S->C 214  (sub_58991E): u32 rewardKind (0=none, 1=item(3*u32), 2=lucci(u32 won, u32 0)) (C->S 288)
  *   S->C 221  (sub_58D3EB): SlotAppearanceCompact, u32 a, u32 b (C->S 293 target wardrobe preview)
- *   S->C 222  (sub_58DBB5): str introText (C->S 292 target MyInfo intro)
+ *   S->C 222  (sub_58DBB5): str introText (C->S 292 / C->S 296 target MyInfo intro)
+ *   S->C 224  (sub_598B49 -> sub_595CD2): u8 1, u32 fxstockHash, u32 strtblHash, u32 pkgHash, str chargeUrl, u32 0 (C->S 298 / 305)
  *   S->C 238  (sub_58599C -> sub_612C03): str targetName, u32 itemId, raw(8) oleDate, BuyResult (u8 0 + raw(8) oleDate)
- *   S->C 240  (sub_4C5168): u8 cnt, cnt * UserSummary (C->S 314 friend/extra list)
+ *   S->C 240  (sub_4C5168): u8 cnt (<=3), cnt * UserSummary (C->S 299 top-3 lobby podium)
  *   S->C 255  (sub_58739C): u8 ok (0=ErrorBuying; 1=ok: u32 ticketItemId, str msg, ShopItem SmartStream, 4*(u32 id, u32 qty))
+ *   S->C 256  (sub_4C51BC): self UserSummary cards + clears CUserMap[2572]=0 (C->S 314)
  *   S->C 257  (loc_6469F7, undecompiled PE): u8 ok (0=ErrorBuying; 1=ok: u32 consumedItemId, str msg, ShopItem SmartStream,
  *             u32 totalCnt, max(0, totalCnt-1)*(u32 itemId, u32 qty)) (C->S 315 CBasketDlg break egg)
  *   S->C 258  (sub_646C3A): u32 cnt, cnt * (u32 itemId, u32 a, u32 b, str label) (C->S 317/318 basket)
@@ -32,14 +34,11 @@
 import { randomInt } from "node:crypto";
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { writeSlotAppearanceCompact } from "../codec/structs.ts";
-import {
-  SHOP_PACKAGE_MAP,
-  encodeSingleShopItemStream,
-} from "../data/catalogs.ts";
+import { encodeSingleShopItemStream } from "../data/catalogs.ts";
 import { type InventoryRow, MAX_U32, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
-import { sendFullInventory, sendFullMacros, sendItemCatalog } from "./login.ts";
+import { sendFullInventory, sendFullMacros, sendItemCatalog, sendLobbySelfInfo } from "./login.ts";
 
 /**
  * Collision-safe lookup for CA.exe (itemId, slotIdxOrUid) packets (C->S 274 delete & C->S 286 resell).
@@ -132,7 +131,7 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
   const days = def.days;
   const now = Date.now();
   const expireMs = days > 0 ? now + days * 86400000 : 0;
-  const pkgEntries = SHOP_PACKAGE_MAP.get(def.itemId);
+  const pkgEntries = world.packageMap.get(def.itemId);
   let replyExpireMs = expireMs;
 
   const purchaseOk = world.db.db.transaction((): boolean => {
@@ -232,19 +231,61 @@ export function handleDeleteItem(world: WorldState, session: ClientSession, r: P
   session.send(w);
 }
 
+/** Claim one pending, unexpired gift into inventory (expanding per-instance package bundles). */
+function claimPendingGift(world: WorldState, charId: number, giftId: number): boolean {
+  const pending = world.db.getUnclaimedGifts(charId).find((g) => g.id === giftId);
+  if (!pending) return false;
+  const def = world.shopItemMap.get(pending.item_id);
+  const pkg = world.packageMap.get(pending.item_id);
+  const bundleItems = pkg?.flatMap((entry) => {
+    const child = world.shopItemMap.get(entry.childItemId);
+    const out: Array<{ itemId: number; quantity: number; days: number }> = [];
+    for (let i = 0; i < Math.max(1, entry.repeatCount); i++) {
+      out.push({
+        itemId: entry.childItemId,
+        quantity: Math.max(1, child?.quantity ?? 1),
+        days: child?.days ?? 0,
+      });
+    }
+    return out;
+  });
+  return (
+    world.db.claimGift(charId, giftId, {
+      isTimed: Boolean(def && def.days > 0),
+      bundleItems,
+    }) !== null
+  );
+}
+
 /**
- * C->S 275 (sub_619D29 L477382): Automatic gift/item notification receipt ack sent after S->C 204:
- *   u8 playerIdx, u16 count, count * (u32 key, u32 val)
+ * C->S 275 (sub_619D29 L477382): Real CA.exe gift-receive popup (`PresentReceiveWarning` / `CRetNoticeDlg`)
+ * decision batch: `u8 playerIdx, u16 count, count * (u32 giftId, u32 accepted [1=OK, 0=Cancel])`.
+ * Claims accepted gifts (expanding package bundles) and rejects declined ones; pushes S->C 196 inventory
+ * only if at least one gift was claimed.
  * NOTE: Never reply with S->C 267(u8 1, u32 val) — sub_4DBF1D -> sub_6062CD treats u8 as playerCnt
  * and u32 as a loop count reading n * 12 bytes (instant OOM / EOF crash)!
  */
-export function handleShopItemCheck(_session: ClientSession, r: PacketReader): void {
-  if (r.remaining < 3) return;
-  r.u8(); // playerIdx
-  const count = r.u16();
+export function handleShopItemCheck(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p || r.remaining < 3) return;
+  const playerIdx = r.u8();
+  const target = session.players[playerIdx] ?? p;
+  const count = Math.min(255, r.u16());
+  let claimedAny = false;
   for (let i = 0; i < count && r.remaining >= 8; i++) {
-    r.u32(); // key / itemId
-    r.u32(); // val / param
+    const giftId = r.u32();
+    const accepted = r.u32();
+    if (giftId === 0) continue;
+    if (accepted !== 0) {
+      if (claimPendingGift(world, target.character.id, giftId)) {
+        claimedAny = true;
+      }
+    } else {
+      world.db.rejectGift(target.character.id, giftId);
+    }
+  }
+  if (claimedAny) {
+    sendFullInventory(world, session);
   }
 }
 
@@ -775,29 +816,9 @@ export function handleClaimGift(world: WorldState, session: ClientSession, r: Pa
   const p = session.primary;
   if (!p || r.remaining < 4) return;
   const targetId = r.u32();
-  const pending = world.db.getUnclaimedGifts(p.character.id).find((g) => g.id === targetId);
-  let claimed = null;
-  if (pending) {
-    const def = world.shopItemMap.get(pending.item_id);
-    const pkg = SHOP_PACKAGE_MAP.get(pending.item_id);
-    const bundleItems = pkg?.flatMap((entry) => {
-      const child = world.shopItemMap.get(entry.childItemId);
-      const out: Array<{ itemId: number; quantity: number; days: number }> = [];
-      for (let i = 0; i < Math.max(1, entry.repeatCount); i++) {
-        out.push({
-          itemId: entry.childItemId,
-          quantity: Math.max(1, child?.quantity ?? 1),
-          days: child?.days ?? 0,
-        });
-      }
-      return out;
-    });
-    claimed = world.db.claimGift(p.character.id, targetId, {
-      isTimed: Boolean(def && def.days > 0),
-      bundleItems,
-    });
+  if (claimPendingGift(world, p.character.id, targetId)) {
+    sendFullInventory(world, session);
   }
-  if (claimed) sendFullInventory(world, session);
   const w = PacketWriter.withOpcode(214, 3);
   w.u32(0); // rewardKind 0 = no-op ack (avoids granting targetId as free Lucci!)
   session.send(w);
@@ -869,10 +890,20 @@ export function handleUpdateIntro(world: WorldState, session: ClientSession, r: 
   p.character.intro = intro;
 }
 
-/** C->S 296..299, 304, 305: MyPage / sub-inventory / record tabs -> S->C ack. */
-export function handleMyPageAck(session: ClientSession, scOpcode: number): void {
-  const w = PacketWriter.withOpcode(scOpcode, 3);
-  w.u8(0);
+/**
+ * C->S 298 (sub_58454F) / C->S 305 (CStage::sub_4DE3F0): MyPage / Shop catalog-hash sync
+ * -> S->C 224 (CMyPageStage sub_598B49 L366658 -> sub_595CD2 L364460):
+ *   u8 1, u32 fxstockHash, u32 strtblHash, u32 packageMapHash, str chargeUrl, u32 0 (HasFlag(18)=False in TW).
+ * Note: CStage base case 224 (sub_4DB992) reads 0 bytes safely if received before MyPage mounts.
+ */
+export function handleMyPageShopSync(world: WorldState, session: ClientSession): void {
+  const w = PacketWriter.withOpcode(224, 3);
+  w.u8(1);
+  w.u32(world.shopStockStream.streamHash);
+  w.u32(world.shopStringTableStream.streamHash);
+  w.u32(world.packageMapStream.streamHash);
+  w.str(world.config.chargeUrl);
+  w.u32(0); // sub_617874 trailing empty list count
   session.send(w);
 }
 
@@ -954,10 +985,8 @@ export function handleShopExtQuery(
   r: PacketReader,
 ): void {
   if (opcode === 314) {
-    // S->C 240 (sub_4C5168): u8 cnt, cnt * UserSummary
-    const w = PacketWriter.withOpcode(240, 3);
-    w.u8(0);
-    session.send(w);
+    // C->S 314 (sub_4C48B5 L175140) sets CUserMap[2572]=1; S->C 256 (sub_4C51BC L175642) clears it!
+    sendLobbySelfInfo(world, session);
   } else if (opcode === 315) {
     // CBasketDlg::sub_646201 (L516785, "BasketDlgBreakingEgg"):
     //   C->S 315: u8 playerIdx, u32 basketId, u32 hammerItemId, u32 groupId, u32 eggSlot (5 - remain)

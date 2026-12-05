@@ -13,14 +13,14 @@ import {
   PROTOCOL_VERSION,
 } from "../src/config.ts";
 import { ClientFrameCodec, MAX_RX_PACKET_LEN, ServerFrameCodec } from "../src/crypto/framing.ts";
-import { DEFAULT_SHOP_ITEMS, itemCategoryToMarketTab, SHOP_ITEM_MAP } from "../src/data/catalogs.ts";
-import { parseExternalConfigJson } from "../src/data/externalConfig.ts";
+import { DEFAULT_SHOP_ITEMS, itemCategoryToMarketTab, mergeServerCatalogs, SHOP_ITEM_MAP } from "../src/data/catalogs.ts";
+import { parseExternalConfigJson, validateChargeUrl } from "../src/data/externalConfig.ts";
 import { createLogger } from "../src/util/logger.ts";
 import { GameDatabase, MAX_U32 } from "../src/db/database.ts";
 import { decodeMtUdpFrame, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
 import { type RunningServer, startBnbServer } from "../src/server.ts";
 import { AUTH_TOKEN_TTL_MS } from "../src/state/world.ts";
-import { runAdminCommand } from "../src/tools/adminCli.ts";
+import { runAdminCommand, runCheckConfig } from "../src/tools/adminCli.ts";
 import { buildMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
 
 interface ReceivedPacket {
@@ -1906,8 +1906,11 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     const h = await loginAndEnterChannel(srv, "modH", "pwH");
     const m = await loginAndEnterChannel(srv, "modM", "pwM");
 
-    // Secondary auth (C->S 29 -> S->C 33)
-    h.chClient.send(PacketWriter.withOpcode(29, 2));
+    // Secondary auth (C->S 29 sub_4778C7: str userId, str password -> S->C 33 sub_4779BB)
+    const sec29 = PacketWriter.withOpcode(29, 2);
+    sec29.str("modH");
+    sec29.str("pwH");
+    h.chClient.send(sec29);
     expect((await h.chClient.waitOpcode(33)).reader.u8()).toBe(0);
 
     // Create + start battle room
@@ -2559,11 +2562,17 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(delRes.reader.u32()).toBe(returnedItem.uid);
     expect(delRes.reader.remaining).toBe(0);
 
-    // Friend/extra list (C->S 314 -> S->C 240: u8 cnt=0)
+    // Self lobby summary refresh (C->S 314 sub_4C48B5 -> S->C 256 sub_4C51BC clears CUserMap[2572]=0)
     h.chClient.send(PacketWriter.withOpcode(314, 2));
+    const p256 = await h.chClient.waitOpcode(256);
+    expect(p256.reader.u8()).toBe(1); // 1P present
+
+    // Lobby top-3 podium (C->S 299 sub_4C487E -> S->C 240 sub_4C5168, strictly clamped <= 3 slots)
+    h.chClient.send(PacketWriter.withOpcode(299, 2));
     const p240 = await h.chClient.waitOpcode(240);
-    expect(p240.reader.u8()).toBe(0);
-    expect(p240.reader.remaining).toBe(0);
+    const topCnt = p240.reader.u8();
+    expect(topCnt).toBeGreaterThanOrEqual(1);
+    expect(topCnt).toBeLessThanOrEqual(3);
 
     h.chClient.close();
     m.chClient.close();
@@ -8368,7 +8377,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         catalogMaps: number;
         counters: { matchesStarted: number; matchesSettled: number; marketTaxCollectedLucci: number };
       };
-      expect(mJson.catalogItems).toBe(20); // 19 default + 9001 from config.example.json
+      expect(mJson.catalogItems).toBe(DEFAULT_SHOP_ITEMS.length + cfgFromExample.extraShopItems.length); // 19 default + config.example.json (9001, 9002)
       expect(mJson.catalogMaps).toBe(13); // 12 default + 999
       expect(mJson.counters.matchesStarted).toBe(1);
       expect(mJson.counters.matchesSettled).toBe(1);
@@ -8404,6 +8413,291 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       await Bun.sleep(25);
     } finally {
       p33Srv.stop();
+    }
+  });
+
+  test("50. Phase 34 CA.exe protocol fixes & full catalog externalization: extraPackages/extraQuests/chargeUrl, adminCli check-config, CS 275 gift popup accept/reject, CS 29 Argon2id secondary auth, CS 296->SC 222, CS 297/304 silent, CS 298/305->SC 224, CS 299->SC 240 (<=3), CS 314->SC 256", async () => {
+    // (1) Strict chargeUrl validation (guards CA.exe ShellExecuteA("open", lpFile))
+    expect(validateChargeUrl("")).toBe("");
+    expect(validateChargeUrl("https://pay.example.com/charge")).toBe("https://pay.example.com/charge");
+    expect(validateChargeUrl("http://127.0.0.1:8080/topup")).toBe("http://127.0.0.1:8080/topup");
+    for (const bad of [
+      "file:///C:/Windows/System32/calc.exe",
+      "javascript:alert(1)",
+      "ftp://example.com/x",
+      'https://example.com/?a=1"calc',
+      "https://example.com/with space",
+      "https://example.com/\r\nbad",
+      `https://example.com/${"a".repeat(250)}`,
+    ]) {
+      expect(() => validateChargeUrl(bad)).toThrow();
+    }
+
+    // (2) Duplicate detection in extraShopItems/extraMaps/extraQuests & package reference integrity
+    expect(() =>
+      parseExternalConfigJson(
+        JSON.stringify({
+          extraShopItems: [
+            { itemId: 9100, category: 10, name: "A", price: 10, currency: "lucci" },
+            { itemId: 9100, category: 10, name: "B", price: 20, currency: "lucci" },
+          ],
+        }),
+        3840,
+        3842,
+      ),
+    ).toThrow(/Duplicate itemId 9100/);
+    expect(() =>
+      parseExternalConfigJson(
+        JSON.stringify({
+          extraQuests: [
+            { questId: 9100, rewardLucci: 100 },
+            { questId: 9100, rewardLucci: 200 },
+          ],
+        }),
+        3840,
+        3842,
+      ),
+    ).toThrow(/Duplicate questId 9100/);
+    expect(() =>
+      parseExternalConfigJson(
+        JSON.stringify({
+          extraPackages: [{ packageItemId: 8001, childItemId: 8001, repeatCount: 1 }],
+        }),
+        3840,
+        3842,
+      ),
+    ).toThrow(/cannot be identical/);
+    expect(() =>
+      mergeServerCatalogs({
+        extraPackages: [{ packageItemId: 99999, childItemId: 1001, repeatCount: 1 }],
+      }),
+    ).toThrow(/unknown packageItemId 99999/);
+    expect(() =>
+      mergeServerCatalogs({
+        extraPackages: [{ packageItemId: 8001, childItemId: 99998, repeatCount: 1 }],
+      }),
+    ).toThrow(/unknown childItemId 99998/);
+
+    // (3) adminCli check-config validates config.example.json offline without creating any DB file
+    const checkSummary = runCheckConfig("config.example.json");
+    expect(checkSummary).toContain("Config OK (config.example.json)");
+    expect(checkSummary).toContain("shopItems     : 21 (+2 override/extra)");
+    expect(checkSummary).toContain("packages      : 2 bundles / 4 entries (+2 override/extra)");
+    expect(checkSummary).toContain("quests        : 13 (+1 override/extra)");
+    expect(await runAdminCommand(srv.db, ["check-config", "config.example.json"])).toContain("Config OK");
+
+    const ghostDbPath = `/tmp/bnb_p34_should_not_exist_${Date.now()}.db`;
+    const cliProc = Bun.spawnSync(
+      [process.execPath, "run", "src/tools/adminCli.ts", "--db", ghostDbPath, "check-config", "config.example.json"],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    expect(cliProc.exitCode).toBe(0);
+    expect(cliProc.stdout.toString()).toContain("Config OK (config.example.json)");
+    expect(await Bun.file(ghostDbPath).exists()).toBe(false);
+
+    // (4) Boot isolated server from config.example.json + custom safe chargeUrl
+    const chargeUrl = "https://pay.example.com/bnb/charge";
+    const p34Srv = await startBnbServer(
+      loadConfig({
+        configFile: "config.example.json",
+        chargeUrl,
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        dbPath: ":memory:",
+        assetsDir: "",
+      }),
+    );
+    try {
+      // Isolated per-instance packages & quests do not leak into shared `srv`
+      expect(p34Srv.world.packageMap.has(9002)).toBe(true);
+      expect(srv.world.packageMap.has(9002)).toBe(false);
+      expect(p34Srv.world.questMap.get(9001)).toEqual({ questId: 9001, rewardLucci: 800, rewardExp: 120 });
+      expect(srv.world.questMap.has(9001)).toBe(false);
+
+      const u1 = await loginAndEnterChannel(p34Srv, "p34_u1", "secret34");
+      const u2 = await loginAndEnterChannel(p34Srv, "p34_u2", "secret34_b");
+      const ch1 = p34Srv.db.getCharacterByNickname("p34_u1")!;
+      const ch2 = p34Srv.db.getCharacterByNickname("p34_u2")!;
+
+      // (5) Shop auth S->C 16 carries configured chargeUrl; C->S 258 streams merged packagemap.ini incl. 9002
+      const shopC = await TestClient.open(p34Srv.ports.shopTcp);
+      const auth37 = PacketWriter.withOpcode(37, 2);
+      auth37.u8(1); // shop
+      auth37.u8(1); // count
+      auth37.str("p34_u1");
+      auth37.u32(u1.authKey);
+      shopC.send(auth37);
+      const p16 = await shopC.waitOpcode(16);
+      p16.reader.u8(); // playerIdx
+      p16.reader.u8(); // flag
+      p16.reader.u32(); // unused
+      p16.reader.u32(); // lucci
+      const fxHash = p16.reader.u32();
+      const strHash = p16.reader.u32();
+      const pkgHash = p16.reader.u32();
+      expect(p16.reader.str()).toBe(chargeUrl);
+
+      shopC.send(PacketWriter.withOpcode(258, 2));
+      const p66 = await shopC.waitOpcode(66);
+      const pkgRaw = decodeSmartStream(p66.reader.smartStream()).raw;
+      const pkgReader = new SmartStreamReader(pkgRaw);
+      const pkgCnt = pkgReader.u16();
+      expect(pkgCnt).toBe(4);
+      const pkgPairs: Array<[number, number]> = [];
+      for (let i = 0; i < pkgCnt; i++) {
+        const pid = pkgReader.u32();
+        const cid = pkgReader.u32();
+        pkgReader.u32(); // repeatCount
+        pkgReader.u32(); // flags
+        pkgPairs.push([pid, cid]);
+      }
+      expect(pkgPairs).toContainEqual([9002, 9001]);
+      expect(pkgPairs).toContainEqual([9002, 1001]);
+
+      // Buy external bundle 9002 -> expands atomically into child 9001 + 1001
+      const needleBefore = p34Srv.db
+        .getInventory(ch1.id)
+        .filter((r) => r.item_id === 1001)
+        .reduce((sum, r) => sum + r.quantity, 0);
+      const buy9002 = PacketWriter.withOpcode(273, 2);
+      buy9002.u32(9002);
+      buy9002.u32(0);
+      shopC.send(buy9002);
+      const r200 = await shopC.waitOpcode(200);
+      expect(r200.reader.u8()).toBe(0); // BuyResult OK
+      expect(p34Srv.db.getInventory(ch1.id).some((r) => r.item_id === 9001)).toBe(true);
+      const needleAfter = p34Srv.db
+        .getInventory(ch1.id)
+        .filter((r) => r.item_id === 1001)
+        .reduce((sum, r) => sum + r.quantity, 0);
+      expect(needleAfter).toBe(needleBefore + 10);
+
+      // (6) External quest 9001 grants both rewardLucci (800) AND rewardExp (120) once
+      const lucciPreQ = p34Srv.db.getCharacterById(ch1.id)!.lucci;
+      const expPreQ = p34Srv.db.getCharacterById(ch1.id)!.exp;
+      const sendQ9001 = () => {
+        const q = PacketWriter.withOpcode(44, 2);
+        q.u8(0);
+        q.u32(9001);
+        q.u32(0);
+        u1.chClient.send(q);
+      };
+      sendQ9001();
+      await u1.chClient.waitOpcode(248);
+      sendQ9001(); // replay must not double-grant
+      await u1.chClient.waitOpcode(248);
+      const ch1AfterQ = p34Srv.db.getCharacterById(ch1.id)!;
+      expect(ch1AfterQ.lucci).toBe(lucciPreQ + 800);
+      expect(ch1AfterQ.exp).toBe(expPreQ + 120);
+
+      // (7) Real CA.exe C->S 275 gift popup decision batch (sub_619D29 L477382)
+      const gAcceptBundle = p34Srv.db.addGift(ch2.id, "p34_u1", 9002, 1, "bundle gift");
+      const gRejectItem = p34Srv.db.addGift(ch2.id, "p34_u1", 3001, 2, "declined gift");
+      const gExpired = p34Srv.db.addGift(ch2.id, "p34_u1", 4001, 1, "expired gift", 200, Date.now() - 10_000);
+      const cs275 = PacketWriter.withOpcode(275, 2);
+      cs275.u8(0); // playerIdx
+      cs275.u16(3); // count
+      cs275.u32(gAcceptBundle.id);
+      cs275.u32(1); // OK -> claim & expand 9002
+      cs275.u32(gRejectItem.id);
+      cs275.u32(0); // Cancel -> reject
+      cs275.u32(gExpired.id);
+      cs275.u32(1); // Expired -> must NOT claim
+      u2.chClient.send(cs275);
+      // Must receive S->C 196 inventory push and NEVER S->C 267
+      const invOrBad = await u2.chClient.waitFor((p) => p.opcode === 196 || p.opcode === 267);
+      expect(invOrBad.opcode).toBe(196);
+      const inv2 = p34Srv.db.getInventory(ch2.id);
+      expect(inv2.some((r) => r.item_id === 9001)).toBe(true); // expanded from 9002!
+      expect(inv2.some((r) => r.item_id === 3001)).toBe(false); // rejected!
+      expect(inv2.some((r) => r.item_id === 4001)).toBe(false); // expired!
+      expect(p34Srv.db.getUnclaimedGifts(ch2.id).length).toBe(0);
+
+      // (8) C->S 29 real Argon2id secondary auth -> S->C 33 (sub_4779BB)
+      const sendSec29 = async (user?: string, pass?: string): Promise<number> => {
+        const w = PacketWriter.withOpcode(29, 2);
+        if (user !== undefined) w.str(user);
+        if (pass !== undefined) w.str(pass);
+        u1.chClient.send(w);
+        const r33 = await u1.chClient.waitOpcode(33);
+        const code = r33.reader.u8();
+        expect(r33.reader.remaining).toBe(0);
+        return code;
+      };
+      expect(await sendSec29()).toBe(7); // empty -> NCFailed
+      expect(await sendSec29("no_such_user_p34", "pw")).toBe(1); // NCNotExistUser
+      expect(await sendSec29("p34_u1", "wrong_pw")).toBe(2); // NCPWNotMatch
+      const bannedAcc = await p34Srv.db.createAccount("p34_banned", "banpw", "p34_banned");
+      p34Srv.db.db.query("UPDATE accounts SET ban_until = ? WHERE id = ?").run(Date.now() + 3_600_000, bannedAcc.account.id);
+      expect(await sendSec29("p34_banned", "banpw")).toBe(4); // NCBlockByWarning
+      expect(await sendSec29("p34_u1", "secret34")).toBe(0); // OK (clears IP fail window)
+
+      // Rate-limit check -> SC 33(3) NCBlackByFail
+      const ipKey = [...p34Srv.world.sessions].find((s) => s.primary?.character.id === ch1.id)?.remoteAddress || "unknown";
+      p34Srv.world.loginFailuresByIp.set(ipKey, Array.from({ length: 30 }, () => Date.now()));
+      expect(await sendSec29("p34_u1", "secret34")).toBe(3);
+      p34Srv.world.loginFailuresByIp.delete(ipKey);
+
+      // (9) C->S 296 -> S->C 222 (target intro), C->S 298/305 -> S->C 224(1, hashes, chargeUrl, 0), C->S 297/304 silent
+      p34Srv.db.updateCharacterProfile(ch2.id, { intro: "哈囉爆爆王P34" });
+      const q296 = PacketWriter.withOpcode(296, 2);
+      q296.str("p34_u2");
+      u1.chClient.send(q296);
+      const r222 = await u1.chClient.waitOpcode(222);
+      expect(r222.reader.str()).toBe("哈囉爆爆王P34");
+      expect(r222.reader.remaining).toBe(0);
+
+      for (const syncOp of [298, 305] as const) {
+        const sw = PacketWriter.withOpcode(syncOp, 2);
+        if (syncOp === 298) sw.u8(0);
+        u1.chClient.send(sw);
+        const r224 = await u1.chClient.waitOpcode(224);
+        expect(r224.reader.u8()).toBe(1);
+        expect(r224.reader.u32()).toBe(fxHash);
+        expect(r224.reader.u32()).toBe(strHash);
+        expect(r224.reader.u32()).toBe(pkgHash);
+        expect(r224.reader.str()).toBe(chargeUrl);
+        expect(r224.reader.u32()).toBe(0);
+        expect(r224.reader.remaining).toBe(0);
+      }
+
+      // CS 297 & CS 304 must NOT emit spurious SC 224
+      u1.chClient.send(PacketWriter.withOpcode(297, 2));
+      u1.chClient.send(PacketWriter.withOpcode(304, 2));
+      const pingProbe = PacketWriter.withOpcode(13, 2);
+      pingProbe.u32(0x3434);
+      u1.chClient.send(pingProbe);
+      const nextAfterSilent = await u1.chClient.waitFor((p) => p.opcode === 18 || p.opcode === 224);
+      expect(nextAfterSilent.opcode).toBe(18);
+
+      // (10) C->S 314 -> S->C 256 (self summary refresh) & C->S 299 -> S->C 240 (top-3 podium strictly <= 3)
+      await p34Srv.db.createAccount("p34_top1", "pw", "冠軍玩家");
+      await p34Srv.db.createAccount("p34_top2", "pw", "亞軍玩家");
+      await p34Srv.db.createAccount("p34_top3", "pw", "季軍玩家");
+      p34Srv.db.addCharacterExp(p34Srv.db.getCharacterByNickname("冠軍玩家")!.id, 90_000);
+      p34Srv.db.addCharacterExp(p34Srv.db.getCharacterByNickname("亞軍玩家")!.id, 50_000);
+      p34Srv.db.addCharacterExp(p34Srv.db.getCharacterByNickname("季軍玩家")!.id, 25_000);
+
+      u1.chClient.send(PacketWriter.withOpcode(299, 2));
+      const r240 = await u1.chClient.waitOpcode(240);
+      expect(r240.reader.u8()).toBe(3); // strictly clamped to 3 despite 6 accounts in DB!
+      expect(r240.reader.str()).toBe("冠軍玩家"); // rank #1 first
+
+      u1.chClient.send(PacketWriter.withOpcode(314, 2));
+      const r256 = await u1.chClient.waitOpcode(256);
+      expect(r256.reader.u8()).toBe(1);
+      expect(r256.reader.str()).toBe("p34_u1");
+
+      shopC.close();
+      u1.chClient.close();
+      u2.chClient.close();
+      await Bun.sleep(25);
+    } finally {
+      p34Srv.stop();
     }
   });
 });

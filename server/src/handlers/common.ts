@@ -8,7 +8,6 @@
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { writeUserInfoResult } from "../codec/structs.ts";
-import { QUEST_MAP } from "../data/catalogs.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 
@@ -344,20 +343,30 @@ export function handleQuestComplete(world: WorldState, session: ClientSession, r
   if (r.remaining >= 4) r.u32(); // param
   const target = session.players[playerIdx] ?? p;
 
-  const questDef = QUEST_MAP.get(questId);
+  const questDef = world.questMap.get(questId);
   // Only reward server-whitelisted quests once per character (atomic DB transaction).
   if (questDef) {
-    const rewardedLucci = world.db.db.transaction((): number | null => {
+    const rewarded = world.db.db.transaction((): { lucci?: number; exp?: number; level?: number } | null => {
       const existing = world.db.getQuest(target.character.id, questId);
       if (existing && existing.completed !== 0) return null;
       world.db.advanceQuest(target.character.id, questId, 99, true);
+      const out: { lucci?: number; exp?: number; level?: number } = {};
       if (questDef.rewardLucci > 0) {
-        return world.db.adjustLucci(target.character.id, questDef.rewardLucci);
+        out.lucci = world.db.adjustLucci(target.character.id, questDef.rewardLucci);
       }
-      return null;
+      if (questDef.rewardExp > 0) {
+        const progressed = world.db.addCharacterExp(target.character.id, questDef.rewardExp);
+        if (progressed) {
+          out.exp = progressed.exp;
+          out.level = progressed.level;
+        }
+      }
+      return out;
     })();
-    if (rewardedLucci !== null) {
-      target.character.lucci = rewardedLucci;
+    if (rewarded !== null) {
+      if (rewarded.lucci !== undefined) target.character.lucci = rewarded.lucci;
+      if (rewarded.exp !== undefined) target.character.exp = rewarded.exp;
+      if (rewarded.level !== undefined) target.character.level = rewarded.level;
       world.syncCharacterCache(target.character.id);
     }
   }

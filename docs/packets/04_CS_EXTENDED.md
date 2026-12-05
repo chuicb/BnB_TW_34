@@ -16,7 +16,7 @@
 | `272` | `0x0110` | `sub_5844F1/586535/60CF9C` | `u8 type` (`0`=初次, `1`=重整) | 查詢點數／Lucci 餘額 |
 | `273` | `0x0111` | `sub_6128FF` + `60E293` | `u32 shopItemId`, `u32 periodOrOpt`<br>＋條件尾隨欄位（見下註 1） | **購買商場商品**（TW 全品項走此包） |
 | `274` | `0x0112` | `sub_602373` (`L453891`) | `u32 itemId` (`sub_6000F5` 讀 `*(entry+0)`), *`[if HasFlag(21): str confirmStr]`*（**TW=False，不送字串！**）, `u32 slotIdx`（`0`-based 背包索引；**TW 固定 8 B**） | 刪除／丟棄背包道具（回 `S→C 203`：`2`=成功） |
-| `275` | `0x0113` | `sub_619D29` | `u8 playerIdx`, `u16 count`, `count × (u32 key, u32 val)` | 批次更新快捷欄／道具設定 |
+| `275` | `0x0113` | `sub_619D29` (`L477382`) | `u8 playerIdx`, `u16 count`, `count × (u32 giftId, u32 accepted)` | **禮物彈窗收拒回執**（`S→C 204` 彈出 `PresentReceiveWarning` / `CRetNoticeDlg`：`1`=接受、`0`=拒絕；切勿回 `S→C 267`） |
 | `277` | `0x0115` | 6 處（`474790`, `5840BC/1E3/313`, `58BD9E`, `593DFD`） | `u8 saveMode` (`0`=一般, `1`=離商場, `2`=切換, `3`=離MyPage), `u8 playerIdx`, `u16 dirtyCnt`, `dirtyCnt × (u8 equipSlot [0xFF=卸除], u32 itemId)` (`sub_6047F4` 讀 `*(entry+84)` 與 `*(entry+0)`)<br>＋**當 `saveMode` 為 `1` 或 `3` 時尾附**：`u8 playerCnt`, `u8 isShop` (`1`/`0`) | **儲存角色穿戴／裝備變更**（僅送出 dirty 欄位） |
 | `278` | `0x0116` | 4 處（`590677`, `6191B0`, `63E8AC/AD7`） | `u8 playerIdx`, `u8 macroSlot` (`7`=情侶), `u32 itemUid`, `str text` | 設定／清除快捷語音或稱號文字 |
 | `279` | `0x0117` | `CShopTextDlg::sub_4A77DC` | `u8 playerIdx`, `u8 count`, `count × (u32 itemUid, str text)` | 批次更新商場文字型道具內容（最多 24 格） |
@@ -34,16 +34,16 @@
 | `292` | `0x0124` | `sub_598DF5` | `str targetName` | 查詢對方 MyInfo 留言／戰績 |
 | `293` | `0x0125` | `sub_58D1EB` | `str targetName` | 查詢對方商場／衣櫃預覽 |
 | `295` | `0x0127` | `sub_598BB3` | `u8 playerIdx`, `str text` | 更新個人簽名／心情小語 |
-| `296` | `0x0128` | `sub_58D1EB` | `str targetName` | 查詢對方公會／附加資訊 |
-| `297` | `0x0129` | `sub_4E2C22` | *(empty)* | 大廳初始化／請求活動狀態 |
-| `298` | `0x012A` | `sub_58454F` | `u8 playerIdx` | 商場切換 1P / 2P 角色 |
-| `299` | `0x012B` | `sub_4C487E` | *(empty)* | 請求大廳公告／頻道補充資訊 |
+| `296` | `0x0128` | `sub_58D1EB` (`L357921`) | `str targetName` | 查詢對方自我介紹（回 `S→C 222` `sub_58DBB5`） |
+| `297` | `0x0129` | `sub_4E2C22` | *(empty)* | 大廳初始化／請求活動狀態（勿回 `S→C 224`） |
+| `298` | `0x012A` | `sub_58454F` | `u8 playerIdx` | 商場切換 1P / 2P 角色（同步 `S→C 224`） |
+| `299` | `0x012B` | `sub_4C487E` (`L175127`) | *(empty)* | **請求大廳前 3 名排行/頒獎台**（回 `S→C 240` `sub_4C5168`，最多 3 筆） |
 | `300` | `0x012C` | `sub_499935` | `str senderName`, `str receiverName`, `str memoText` | **發送紙條（Memo）** |
 | `301` | `0x012D` | `sub_497D38` (`0`), `sub_66D3F8` (`1`) | `str userName`, `u8 isAutoCheck` (`0`=開窗查清單, `1`=背景查未讀) | 請求紙條清單／未讀數 |
 | `302` | `0x012E` | `sub_498569` | `str userName`, `u32 memoId` | 刪除單筆紙條 |
 | `303` | `0x012F` | `sub_497DA0` | `str userName` | 刪除全部紙條／關閉紙條箱 |
 | `304` | `0x0130` | `sub_4EF2D0` | *(empty)* | 進入大廳請求個人/活動狀態 |
-| `305` | `0x0131` | `sub_4DE3F0` | *(empty)* | 離開非商場介面時同步狀態 |
+| `305` | `0x0131` | `sub_4DE3F0` (`L197557`) | *(empty)* | 由非商場介面開啟 MyPage 時同步商場目錄雜湊（回 `S→C 224` `sub_598B49 -> sub_595CD2`） |
 | `306` | `0x0132` | `4DCD28/587D68/5A3A11` | `u8 0` | 請求情侶／MyInfo 道具同步（`HasFlag(1)` TW=啟用） |
 | `307` | `0x0133` | `sub_63DCD3` | `u8 playerIdx`, `str targetName`, `str message` | **情侶求婚（Couple Propose）** |
 | `308` | `0x0134` | `sub_63DA1C` | `u8 playerIdx`, `u8 accept` | 回覆情侶求婚 |
@@ -52,7 +52,7 @@
 | `311` | `0x0137` | `643199` / `6471C1` | *(empty)* | 查詢／刷新購物車或轉蛋狀態 |
 | `312` | `0x0138` | `sub_6128FF` + `60E9D4` | `str nexonPass`, `u32 shopItemId`, `u32 periodOrOpt` ＋同 `273` 尾隨 | KR 專用密碼確認購（**`IsNation(1)` TW=停用**） |
 | `313` | `0x0139` | `sub_612C03` | `u8 playerIdx` | 購買特殊功能道具後刷新角色旗標 |
-| `314` | `0x013A` | `4C48B5/596A60/596D8D` | *(empty)* | 請求好友／個人清單刷新 |
+| `314` | `0x013A` | `4C48B5` (`L175140`, 設 `CUserMap[2572]=1`) | *(empty)* | **請求自身 1P/2P 大廳名片刷新**（回 **`S→C 256`** `sub_4C51BC` 清除 `CUserMap[2572]=0`） |
 | `315` | `0x013B` | `sub_646201` (`L516785`) | `u8 playerIdx`, `u32 basketId (f8)`, `u32 hammerItemId (f4)`, `u32 groupId (f0)`, `u32 eggSlot` (`5 - remain`) | **驚喜蛋敲蛋（`CBasketDlg`, `"BasketDlgBreakingEgg"`）**（回 **`S→C 257`** `loc_6469F7`！） |
 | `316` | `0x013C` | `CBasketDlg::sub_6451E1` (`L516127`) | *(empty)* | **開啟驚喜蛋視窗：請求獎池清單**（緊接送 `317`；回 **`S→C 259`** `sub_64436D`，設 `this[52]=1` 已載入旗標） |
 | `317` | `0x013D` | `CBasketDlg::sub_6451E1` (`L516130`) | `u8 playerIdx` | **開啟驚喜蛋視窗：請求彩蛋籃子清單**（回 **`S→C 258`** `sub_646C3A`） |

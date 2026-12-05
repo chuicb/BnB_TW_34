@@ -161,12 +161,12 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | `232` | `0x00E8` | `sub_4DB40D` (`+244`) | `u32 a, u32 b` | 伺服器計時同步 |
 | `235` | `0x00EB` | `sub_4DBDE4` | `u32 a, u32 b` | 時間／活動參數同步 |
 | `237` | `0x00ED` | `sub_4DC567` | `u16 cnt, cnt × (u16, u16, u16, u16)` | 活動／排行數值表 |
-| `240` | `0x00F0` | `sub_4C5168` | `u8 cnt, cnt × UserSummary` | 好友／額外玩家清單 |
+| `240` | `0x00F0` | `sub_4C5168` (`L175570`) | `u8 cnt`（**上限 3**，寫入 `CUserMap+8388` 固定 3 格）, `cnt × UserSummary` | 大廳前 3 名排行／頒獎台（對應 `C→S 299`） |
 | `242..245` | `0xF2..0xF5` | `sub_49CFD2` | `242`: `49C1ED` (`u8 code`: `10`=成功, `11`=無此ID, `12`=不可寄給自己, `13`=長度錯誤, `14`=信箱已滿, `17`=Lucci不足)<br>`243`: `49CDCF` (`u8 code==15, u8 cnt, cnt×(u32 id, str from, str msg, 4×u16 time, u8 isRead)`)<br>`244`: `497DFC` (`u8 ok`, 刪單筆，無尾隨 `u32`)<br>`245`: `497E13` (`u8 ok`, 刪全部) | **紙條系統回覆（Memo）**（對應 `C→S 300..303`） |
 | `246` | `0x00F6` | `sub_66C92C` | `u8 unreadCount` | 新紙條未讀通知 |
 | `248` | `0x00F8` | `sub_4DBE62` / `5A45D7` | `u8 playerIdx, u32 questId`, *(若 `CStage` 須 `playerIdx < localCnt`)* `u32 recCnt, recCnt × raw(36)`（`sub_64AEF9`，`HasFlag(34)` TW=False）, `u8 hasActive`, `[if !=0: sub_64AC4E: u32 cnt, cnt × (u32 questId, u8 flag, 6 × u32 progress)]`（**`flag==0` 與 `flag!=0` 兩分支皆讀 `6 × u32`！**） | 任務進度同步 |
 | `250..254` | `0xFA..0xFE` | `63FA88, 63DD3F, 63FD1D, 63FC3C, 63FCE9` | `250`: 情侶總表 `u8 cnt, cnt×(u8 has, [u8 lv, str partner], u16 annivDays, [if !=0: str])`<br>`251`: 收到求婚 `u8 targetPlayerIdx, str fromName, str msg, u8 ringType`<br>`252`: 求婚結果 `u8 playerIdx, u8 resultCode, str partnerNick, str partnerAltId[, if code==13: u8 ringLevel(1..6)]`（**`playerIdx` 在前、`resultCode` 在後！** `13`=成功 `CoupleSuccess`、才讀尾端 `u8 ringLevel`；`15`=拒絕 `ProposeRejected`、`partnerAltId` 於 TW `HasFlag(1)` 供 `sub_63DE06` 查詢好友帳號，傳 `""` 會回退以 `partnerNick` 查詢；非 `13` 走 `sub_63ECE0` 且**無**尾端 `u8`）<br>`253`: 求婚送出回執／錯誤 `u8 playerIdx, u8 code, str targetName`（`2`=已送出待回覆並設 `this[pIdx+2]=1`；其餘進 `sub_63ECE0`：`1`=SystemChecking、`3`=CanNotPropose、`4`=InvalidID、`5`=CanNotProposeSelf、`6/8`=NotSameChennel、`7`=AlreadyCouple、`9`=CoupleRingNeeded、`10`=CanNotCoupleCouple、`11`=CanNotProposeCouple、`12`=CannotProposeToSquareUser、`14`=SystemError、`15`=ProposeRejected、`16`=SystemError2、`17`=ChangeCoupleGrade）<br>`254`: 分手通知 `u8 playerIdx`（**是本地玩家索引，非狀態碼！** 失敗／無情侶時勿送 `1`，以免誤清 2P 情侶） | **情侶系統（Couple）**（對應 `C→S 306..309`） |
-| `256` | `0x0100` | `sub_4DB778` → `4C51BC` | `playerCnt × (u8 has, [if !=0: UserSummary, u32, u8])` | 自身大廳資料刷新 |
+| `256` | `0x0100` | `sub_4DB778` → `4C51BC` (`L175599`) | `playerCnt × (u8 has, [if !=0: UserSummary, u32, u8])` | 自身大廳資料刷新並清除 `CUserMap[2572]=0`（對應 `C→S 314`） |
 | `260` | `0x0104` | inline | `u8 val` | Stage 旗標 |
 | `263` | `0x0107` | inline | `u8 flag39, u32 param` | 觸發重抓背包（自動送 `C→S 280`） |
 | `267` | `0x010B` | `sub_4DBF1D` → `6062CD` | `u8 cnt, cnt × (u32 n, n × (u32, u32, u32))` | 批次道具設定同步 |

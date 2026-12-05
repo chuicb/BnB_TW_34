@@ -1,5 +1,6 @@
 {
   "motd": "歡迎來到爆爆王 TW v34 自訂伺服器！",
+  "chargeUrl": "",
   "economy": {
     "starterLucci": 50000,
     "starterCash": 10000,
@@ -24,6 +25,26 @@
       "days": 30,
       "marketable": true,
       "sellBackLucci": 300
+    },
+    {
+      "itemId": 9002,
+      "category": 11,
+      "name": "活動限量禮包",
+      "resourceName": "Icon/Set_defaulticon",
+      "desc": "內含活動限量氣球與針的範例禮包",
+      "price": 2000,
+      "currency": "lucci",
+      "quantity": 1,
+      "days": 0,
+      "marketable": false,
+      "sellBackLucci": 0
     }
+  ],
+  "extraPackages": [
+    { "packageItemId": 9002, "childItemId": 9001, "repeatCount": 1, "flags": 0 },
+    { "packageItemId": 9002, "childItemId": 1001, "repeatCount": 1, "flags": 0 }
+  ],
+  "extraQuests": [
+    { "questId": 9001, "rewardLucci": 800, "rewardExp": 120 }
   ]
 }

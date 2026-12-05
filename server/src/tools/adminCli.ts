@@ -23,6 +23,7 @@
 
 import { TW_TZ_OFFSET_MS } from "../codec/structs.ts";
 import { loadConfig } from "../config.ts";
+import { mergeServerCatalogs } from "../data/catalogs.ts";
 import { GameDatabase, MAX_U32 } from "../db/database.ts";
 
 const MAX_BAN_HOURS = 876_000; // ~100 years (prevents Date overflow / Invalid time value)
@@ -50,7 +51,8 @@ Commands:
   prune-expired-items                                Delete expired inventory rows (expire_ms <= now)
   prune-old-memos <days>                             Delete read memos older than <days> (1..3650)
   prune-qmark                                        Delete previous-day rows from qmark_daily
-  prune-expired-gifts                                Delete unclaimed expired gifts (expire_at <= now)`;
+  prune-expired-gifts                                Delete unclaimed expired gifts (expire_at <= now)
+  check-config [path]                                Validate external JSON config & merged catalogs (no DB writes)`;
 
 interface ParsedArgs {
   positional: string[];
@@ -95,11 +97,36 @@ function optionalInt(flags: Map<string, string>, key: string, fallback: number):
   return requireInt(raw, `--${key}`);
 }
 
+/** Validate ServerConfig + optional external JSON file + merged catalog references without touching SQLite. */
+export function runCheckConfig(configPath?: string): string {
+  const effectivePath = (configPath ?? process.env.BNB_CONFIG_FILE ?? "").trim();
+  const cfg = loadConfig(effectivePath ? { configFile: effectivePath } : {});
+  const merged = mergeServerCatalogs(cfg);
+  const lines = [
+    `Config OK${effectivePath ? ` (${effectivePath})` : " (built-in defaults + env)"}`,
+    `publicIp      : ${cfg.publicIp}`,
+    `logFormat     : ${cfg.logFormat}`,
+    `metrics       : ${cfg.metricsPort >= 0 ? `${cfg.metricsHost}:${cfg.metricsPort}` : "disabled"}`,
+    `chargeUrl     : ${cfg.chargeUrl || "(empty)"}`,
+    `motd          : ${cfg.motd}`,
+    `channels      : ${cfg.channels.length} (${cfg.channels.map((c) => `#${c.id}:${c.name}`).join(", ")})`,
+    `shopItems     : ${merged.shopItems.length} (+${cfg.extraShopItems.length} override/extra)`,
+    `maps          : ${merged.maps.length} (+${cfg.extraMaps.length} override/extra)`,
+    `packages      : ${merged.packageMap.size} bundles / ${merged.packages.length} entries (+${cfg.extraPackages.length} override/extra)`,
+    `quests        : ${merged.quests.length} (+${cfg.extraQuests.length} override/extra)`,
+    `economy       : starter=${cfg.economy.starterLucci}L/${cfg.economy.starterCash}C tax=${cfg.economy.marketTaxBps}bps giftExp=${cfg.economy.giftExpireDays}d exp=${cfg.economy.expRate}x lucci=${cfg.economy.lucciRate}x`,
+  ];
+  return lines.join("\n");
+}
+
 export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise<string> {
   const { positional, flags } = parseFlags(argv);
   const cmd = positional[0];
   if (!cmd || cmd === "help" || flags.has("help")) {
     return HELP_TEXT;
+  }
+  if (cmd === "check-config") {
+    return runCheckConfig(positional[1]);
   }
 
   switch (cmd) {
@@ -375,6 +402,17 @@ if (import.meta.main) {
     } else {
       forwarded.push(raw[i]!);
     }
+  }
+
+  // Run offline config validation without creating or opening the SQLite database.
+  if (forwarded[0] === "check-config") {
+    try {
+      console.log(runCheckConfig(forwarded[1]));
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    }
+    process.exit(process.exitCode ?? 0);
   }
 
   const cfg = loadConfig({ dbPath });

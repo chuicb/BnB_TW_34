@@ -136,7 +136,7 @@ export async function dispatchClientPacket(
       common.handleSpeechBubble(world, session, r);
       return;
     case 29:
-      login.handleSecondaryAuth(session, r);
+      await login.handleSecondaryAuth(world, session, r);
       return;
     case 31:
       await login.handleLoginAuth(world, session, r, false);
@@ -447,7 +447,7 @@ export async function dispatchClientPacket(
       shop.handleDeleteItem(world, session, r);
       return;
     case 275:
-      shop.handleShopItemCheck(session, r);
+      shop.handleShopItemCheck(world, session, r);
       return;
     case 277:
       shop.handleSaveEquipment(world, session, r);
@@ -501,12 +501,21 @@ export async function dispatchClientPacket(
       shop.handleUpdateIntro(world, session, r);
       return;
     case 296:
+      // sub_58D1EB (L357921): target player intro query in profile dialog (expects S->C 222 sub_58DBB5)
+      shop.handleQueryTargetIntro(world, session, r);
+      return;
     case 297:
-    case 298:
-    case 299:
     case 304:
+      // sub_4E2C22 (lobby enter) & sub_4EF2D0 (L212387, KR-only IsNation(1)): silent no-op (avoid spurious S->C 224!)
+      return;
+    case 298:
     case 305:
-      shop.handleMyPageAck(session, 224);
+      // sub_58454F (shop 1P/2P) & CStage::sub_4DE3F0 (open MyPage from non-shop) -> S->C 224 (sub_598B49 -> sub_595CD2)
+      shop.handleMyPageShopSync(world, session);
+      return;
+    case 299:
+      // sub_4C487E (L175127, lobby podium top-3) -> S->C 240 (sub_4C5168, max 3 UserSummary slots at CUserMap+8388)
+      login.sendLobbyTopUsers(world, session);
       return;
     case 300:
       social.handleSendMemo(world, session, r);

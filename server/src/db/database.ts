@@ -388,6 +388,14 @@ export class GameDatabase {
     );
   }
 
+  /** Return top-ranked characters ordered by EXP/wins (used by C->S 299 -> S->C 240 3-slot podium). */
+  public getTopCharacters(limit = 3): CharacterRow[] {
+    const safeLimit = Math.min(100, Math.max(1, Math.trunc(limit)));
+    return this.db
+      .query("SELECT * FROM characters ORDER BY exp DESC, wins DESC, id ASC LIMIT ?")
+      .all(safeLimit) as CharacterRow[];
+  }
+
   public getGuildName(guildId: number): string {
     if (guildId <= 0) return "";
     const row = this.db.query("SELECT name FROM guilds WHERE id = ?").get(guildId) as { name: string } | null;
@@ -431,6 +439,17 @@ export class GameDatabase {
       lucci: number;
     } | null;
     return row?.lucci ?? 0;
+  }
+
+  /** Add non-negative EXP and raise level monotonically (never demoting admin-adjusted levels). */
+  public addCharacterExp(charId: number, gainedExp: number): { exp: number; level: number } | null {
+    const cur = this.getCharacterById(charId);
+    if (!cur) return null;
+    const newExp = Math.min(MAX_U32, Math.max(0, cur.exp + Math.max(0, Math.trunc(gainedExp))));
+    const computedLevel = Math.min(999, Math.floor(newExp / 1000) + 1);
+    const newLevel = Math.max(cur.level, computedLevel);
+    this.db.query("UPDATE characters SET exp = ?, level = ? WHERE id = ?").run(newExp, newLevel, charId);
+    return { exp: newExp, level: newLevel };
   }
 
   public applyMatchReward(
