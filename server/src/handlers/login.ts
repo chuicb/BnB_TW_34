@@ -27,8 +27,8 @@ import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { toClientGuildGrade, TW_TZ_OFFSET_MS, writeInventoryItem, writeUserSummary } from "../codec/structs.ts";
 import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER, ipv4ToHostU32 } from "../config.ts";
 import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
-import { SHOP_ITEM_MAP } from "../data/catalogs.ts";
-import { isInventoryExpired } from "../db/database.ts";
+import { SHOP_ITEM_MAP, getShopItemIdsByRole } from "../data/catalogs.ts";
+import { type InventoryRow, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { sendSystemNotice } from "./common.ts";
@@ -345,24 +345,24 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
           if (primary) {
             // Authenticated rename via C->S 4 requires and consumes an unexpired Rename Card per player atomically.
             const now = Date.now();
+            const findValidRenameCard = (charId: number): InventoryRow | null => {
+              for (const rid of getShopItemIdsByRole("rename_card")) {
+                const cand = world.db.getInventoryByItemId(charId, rid, now);
+                if (
+                  cand &&
+                  SHOP_ITEM_MAP.get(cand.item_id)?.role === "rename_card" &&
+                  !isInventoryExpired(cand, now)
+                ) {
+                  return cand;
+                }
+              }
+              return null;
+            };
             const renamed = world.db.db.transaction(() => {
-              const card1 = world.db.getInventoryByItemId(primary.character.id, 3003);
-              if (
-                !card1 ||
-                SHOP_ITEM_MAP.get(card1.item_id)?.role !== "rename_card" ||
-                isInventoryExpired(card1, now)
-              ) {
-                return false;
-              }
-              const card2 = secondary ? world.db.getInventoryByItemId(secondary.character.id, 3003) : null;
-              if (
-                secondary &&
-                (!card2 ||
-                  SHOP_ITEM_MAP.get(card2.item_id)?.role !== "rename_card" ||
-                  isInventoryExpired(card2, now))
-              ) {
-                return false;
-              }
+              const card1 = findValidRenameCard(primary.character.id);
+              if (!card1) return false;
+              const card2 = secondary ? findValidRenameCard(secondary.character.id) : null;
+              if (secondary && !card2) return false;
               if (!world.db.renameCharacter(primary.character.id, n1)) return false;
               if (!world.db.consumeOneInventoryItem(primary.character.id, card1.uid)) {
                 throw new Error("1P rename card vanished");
@@ -535,11 +535,19 @@ export async function handleChangePassword(
   if (r.remaining < 2) return;
   const newPwd = r.str();
   if (r.remaining >= 1) r.u8(); // L164202: *(this + 1812) == 4
-  const ok =
-    newPwd.length >= 1 &&
-    newPwd.length <= 128 &&
-    oldPwd.length <= 128 &&
-    (await world.db.verifyAccountPassword(p.account.id, oldPwd));
+  const clientIp = session.remoteAddress || "unknown";
+  const now = Date.now();
+  if (isLoginRateLimited(world, clientIp, now)) {
+    const w = PacketWriter.withOpcode(37, 3);
+    w.u8(1);
+    session.send(w);
+    return;
+  }
+  const formatOk = newPwd.length >= 1 && newPwd.length <= 128 && oldPwd.length <= 128;
+  const ok = formatOk && (await world.db.verifyAccountPassword(p.account.id, oldPwd));
+  if (formatOk && !ok) {
+    recordLoginFailure(world, clientIp, Date.now());
+  }
   if (session.closed) return;
   if (ok) {
     await world.db.updatePassword(p.account.id, newPwd);
@@ -676,10 +684,18 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
   let targetChannelId = world.config.channels[0]?.id ?? 1;
   let targetChannelType = world.config.channels[0]?.channelType ?? 1;
   const now = Date.now();
+  const clientIp = session.remoteAddress || "unknown";
+  if (isLoginRateLimited(world, clientIp, now)) {
+    const deny = PacketWriter.withOpcode(14, 3);
+    deny.u8(2);
+    session.send(deny);
+    return;
+  }
 
   for (const e of entries) {
     const tok = world.getValidAuthToken(e.authKey, now);
     if (!tok) {
+      recordLoginFailure(world, clientIp, now);
       const deny = PacketWriter.withOpcode(14, 3);
       deny.u8(2);
       session.send(deny);
@@ -691,6 +707,7 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
       cleanUid !== tok.username.toLowerCase() &&
       cleanUid !== tok.nickname.toLowerCase()
     ) {
+      recordLoginFailure(world, clientIp, now);
       const deny = PacketWriter.withOpcode(14, 3);
       deny.u8(2);
       session.send(deny);
@@ -924,6 +941,13 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
   const authed: ClientSession["players"] = [];
   const seenAccountIds = new Set<number>();
   const now = Date.now();
+  const clientIp = session.remoteAddress || "unknown";
+  if (isLoginRateLimited(world, clientIp, now)) {
+    const deny = PacketWriter.withOpcode(14, 3);
+    deny.u8(2);
+    session.send(deny);
+    return;
+  }
 
   for (let i = 0; i < count; i++) {
     if (r.remaining < 6) {
@@ -942,6 +966,7 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
     const authKey = r.u32();
     const tok = world.getValidAuthToken(authKey, now);
     if (!tok) {
+      recordLoginFailure(world, clientIp, now);
       const deny = PacketWriter.withOpcode(14, 3);
       deny.u8(2);
       session.send(deny);
@@ -953,6 +978,7 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
       cleanUid !== tok.username.toLowerCase() &&
       cleanUid !== tok.nickname.toLowerCase()
     ) {
+      recordLoginFailure(world, clientIp, now);
       const deny = PacketWriter.withOpcode(14, 3);
       deny.u8(2);
       session.send(deny);

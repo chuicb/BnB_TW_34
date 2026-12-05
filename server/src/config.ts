@@ -46,8 +46,16 @@ export interface ServerConfig {
   enableOpenGmCommands: boolean;
   /** Maximum concurrent TCP connections across all services (0 = unlimited). */
   maxConnections: number;
+  /** Maximum concurrent TCP connections allowed from a single client IP (0 = unlimited). */
+  maxConnectionsPerIp: number;
   /** Idle TCP session disconnect timeout in ms (0 = disabled). */
   idleTimeoutMs: number;
+  /** Seed the default WELCOME2026 coupon on database startup (set false in production if removed). */
+  seedWelcomeCoupon: boolean;
+  /** Wait timeout (ms) before starting a round if a player stalls without sending C->S 130. */
+  matchLoadTimeoutMs: number;
+  /** Wait timeout (ms) after S->C 185 probe before forcing return to prepare room. */
+  matchForceReturnMs: number;
   motd: string;
   verbose: boolean;
   channels: ChannelDef[];
@@ -117,9 +125,17 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     enableOpenGmCommands:
       overrides.enableOpenGmCommands ?? process.env.BNB_OPEN_GM_COMMANDS === "true",
     maxConnections:
-      overrides.maxConnections ?? parseIntEnv("BNB_MAX_CONNECTIONS", 2048, 1, 65535),
+      overrides.maxConnections ?? parseIntEnv("BNB_MAX_CONNECTIONS", 2048, 0, 65535),
+    maxConnectionsPerIp:
+      overrides.maxConnectionsPerIp ?? parseIntEnv("BNB_MAX_CONNECTIONS_PER_IP", 64, 0, 65535),
     idleTimeoutMs:
       overrides.idleTimeoutMs ?? parseIntEnv("BNB_IDLE_TIMEOUT_MS", 0, 0, 86_400_000),
+    seedWelcomeCoupon:
+      overrides.seedWelcomeCoupon ?? (process.env.BNB_SEED_WELCOME_COUPON ?? "true") !== "false",
+    matchLoadTimeoutMs:
+      overrides.matchLoadTimeoutMs ?? parseIntEnv("BNB_MATCH_LOAD_TIMEOUT_MS", 30_000, 100, 300_000),
+    matchForceReturnMs:
+      overrides.matchForceReturnMs ?? parseIntEnv("BNB_MATCH_FORCE_RETURN_MS", 15_000, 100, 300_000),
     motd: overrides.motd ?? process.env.BNB_MOTD ?? "歡迎來到爆爆王 TW v34 伺服器！",
     verbose: overrides.verbose ?? process.env.BNB_VERBOSE === "true",
     channels: overrides.channels ?? [

@@ -983,24 +983,16 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
   room.mapId = resolvedMapId || selectedMapId || room.mapId;
 
   room.isPlaying = true;
+  room.matchStarted = false;
   room.matchSettled = false;
   room.bombs.clear();
   room.syncObjects.clear();
   room.brokenBricks.clear();
-  if (room.matchTimeoutTimer) {
-    clearTimeout(room.matchTimeoutTimer);
-    room.matchTimeoutTimer = undefined;
-  }
-  if (room.matchReturnTimer) {
-    clearTimeout(room.matchReturnTimer);
-    room.matchReturnTimer = undefined;
-  }
+  world.clearRoomTimers(room);
   room.roundId = world.nextRoundNumber();
   room.randSeed = randomBytes(4).readUInt32LE(0);
   room.mapSeq = (room.mapSeq + 1) & 0xffff;
   room.matchStartedAt = Date.now();
-  room.bombs.clear();
-  room.syncObjects.clear();
   room.nextBombId = 1;
 
   for (const sl of room.slots) {
@@ -1011,6 +1003,18 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
     sl.endAcked = sl.state !== "player";
     sl.lives = 1;
   }
+
+  // Schedule a map-load guard timer so a stalled/malicious client withholding C->S 130 cannot freeze the room forever.
+  const startedRoundId = room.roundId;
+  room.matchLoadTimer = setTimeout(() => {
+    room.matchLoadTimer = undefined;
+    if (!room.isPlaying || room.matchStarted || room.matchSettled || room.roundId !== startedRoundId) return;
+    for (const sl of room.slots) {
+      if (sl.state === "player") sl.loaded = true;
+    }
+    maybeEmitMatchStart(world, room);
+  }, world.config.matchLoadTimeoutMs);
+  room.matchLoadTimer.unref?.();
 
   // S->C 115 (sub_5015A8) exact TW v34 layout!
   const w = PacketWriter.withOpcode(115, 3);

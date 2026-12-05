@@ -37,6 +37,7 @@ import {
   SHOP_ITEM_MAP,
   SHOP_PACKAGE_MAP,
   encodeSingleShopItemStream,
+  getShopItemIdsByRole,
 } from "../data/catalogs.ts";
 import { type InventoryRow, MAX_U32, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
@@ -362,9 +363,9 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
   const p = session.primary;
   if (!p || r.remaining < 8) return;
   const shopItemId = r.u32();
-  const targetName = r.str().trim();
+  const targetName = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim();
   if (r.remaining < 2) return;
-  const giftMsg = r.str().slice(0, 120);
+  const giftMsg = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120);
 
   const def = SHOP_ITEM_MAP.get(shopItemId);
   const target = world.db.getCharacterByNickname(targetName);
@@ -377,31 +378,43 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
     session.send(w);
     return;
   }
-  if (!def || world.db.getUnclaimedGifts(target.id).length >= 255) {
-    w.u8(1); // sub_612C03 case 1: ErrorBuying (invalid item or receiver gift box full)
+  if (
+    !def ||
+    target.id === p.character.id ||
+    def.role === "guild_mark" ||
+    def.role === "guild_limit"
+  ) {
+    w.u8(1); // sub_612C03 case 1: ErrorBuying (invalid item, self-gift, or non-giftable guild ticket)
     session.send(w);
     return;
   }
 
   const qtyOrDays = def.days > 0 ? def.days : def.quantity;
-  const gift = world.db.db.transaction(() => {
-    const acc = world.db.getAccountById(p.account.id);
-    const ch = world.db.getCharacterById(p.character.id);
-    if (!acc || !ch) return null;
-    if (def.currency === "cash") {
-      if (acc.cash_balance < def.price) return null;
-      world.db.adjustCash(acc.id, -def.price);
-    } else {
-      if (ch.lucci < def.price) return null;
-      world.db.adjustLucci(ch.id, -def.price);
-    }
-    return world.db.addGift(target.id, ch.nickname, def.itemId, qtyOrDays, giftMsg);
-  })();
-  if (!gift) {
-    w.u8(5);
+  const txRes = world.db.db.transaction(
+    (): { ok: true; gift: { id: number; sender_name: string } } | { ok: false; err: 1 | 5 } => {
+      if (world.db.getUnclaimedGifts(target.id).length >= 255) {
+        return { ok: false, err: 1 };
+      }
+      const acc = world.db.getAccountById(p.account.id);
+      const ch = world.db.getCharacterById(p.character.id);
+      if (!acc || !ch) return { ok: false, err: 5 };
+      if (def.currency === "cash") {
+        if (acc.cash_balance < def.price) return { ok: false, err: 5 };
+        world.db.adjustCash(acc.id, -def.price);
+      } else {
+        if (ch.lucci < def.price) return { ok: false, err: 5 };
+        world.db.adjustLucci(ch.id, -def.price);
+      }
+      const created = world.db.addGift(target.id, ch.nickname, def.itemId, qtyOrDays, giftMsg);
+      return { ok: true, gift: created };
+    },
+  )();
+  if (!txRes.ok) {
+    w.u8(txRes.err);
     session.send(w);
     return;
   }
+  const { gift } = txRes;
   world.syncAccountCache(p.account.id);
   world.syncCharacterCache(p.character.id);
   // sub_58599C -> sub_612C03: status == 0 reads raw(8) expireTime64!
@@ -542,6 +555,7 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
   w.oleDate(newExp);
   session.send(w);
   sendFullInventory(world, session);
+  handleQueryBalance(world, session);
 }
 
 /**
@@ -637,15 +651,25 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
   const target = session.players[playerIdx] ?? p;
   const w = PacketWriter.withOpcode(213, 3);
 
-  // Always require and consume an unexpired Rename Card (item_id = 3003, role = rename_card).
-  const card =
-    itemUid > 0
-      ? world.db.getInventoryItem(target.character.id, itemUid)
-      : world.db.getInventoryByItemId(target.character.id, 3003);
+  // Always require and consume an unexpired Rename Card (matched by catalog role = "rename_card").
+  const now = Date.now();
+  let card: InventoryRow | null = null;
+  if (itemUid > 0) {
+    card = world.db.getInventoryItem(target.character.id, itemUid);
+  } else {
+    for (const rid of getShopItemIdsByRole("rename_card")) {
+      const cand = world.db.getInventoryByItemId(target.character.id, rid, now);
+      if (cand && !isInventoryExpired(cand, now)) {
+        card = cand;
+        break;
+      }
+      if (!card && cand) card = cand;
+    }
+  }
   if (
     !card ||
     SHOP_ITEM_MAP.get(card.item_id)?.role !== "rename_card" ||
-    isInventoryExpired(card) ||
+    isInventoryExpired(card, now) ||
     !newName ||
     newName.length > 24 ||
     /[\x00-\x1f\x7f]/.test(newName)
@@ -718,24 +742,26 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
     session.send(w);
     return;
   }
-  // Real CA.exe QMark roulette stop: per-character 5s cooldown & daily cap (survives socket reconnect).
+  // Real CA.exe QMark roulette stop: per-character 5s cooldown & SQLite-persisted daily cap (survives restart).
   const now = Date.now();
   const prevQmark = world.lastQmarkByCharId.get(p.character.id) ?? 0;
   const utcDay = Math.floor((now + 8 * 3_600_000) / 86_400_000); // Taiwan UTC+8 day bucket
-  const daily = world.dailyQmarkByCharId.get(p.character.id);
-  const usedToday = daily && daily.day === utcDay ? daily.count : 0;
-  if (
-    (prevQmark > 0 && now - prevQmark < QMARK_COOLDOWN_MS) ||
-    usedToday >= MAX_DAILY_QMARK_CLAIMS
-  ) {
+  if (prevQmark > 0 && now - prevQmark < QMARK_COOLDOWN_MS) {
     const throttled = PacketWriter.withOpcode(214, 3);
-    throttled.u32(0); // rewardKind 0 = no-op ack while on cooldown / daily cap reached
+    throttled.u32(0); // rewardKind 0 = no-op ack while on cooldown
+    session.send(throttled);
+    return;
+  }
+  const nextDailyCount = world.db.tryConsumeDailyQmark(p.character.id, utcDay, MAX_DAILY_QMARK_CLAIMS);
+  if (nextDailyCount === null) {
+    const throttled = PacketWriter.withOpcode(214, 3);
+    throttled.u32(0); // rewardKind 0 = no-op ack when daily cap reached
     session.send(throttled);
     return;
   }
   session.lastQmarkAt = now;
   world.lastQmarkByCharId.set(p.character.id, now);
-  world.dailyQmarkByCharId.set(p.character.id, { day: utcDay, count: usedToday + 1 });
+  world.dailyQmarkByCharId.set(p.character.id, { day: utcDay, count: nextDailyCount });
   const lucciReward = 500;
   p.character.lucci = world.db.adjustLucci(p.character.id, lucciReward);
   world.syncCharacterCache(p.character.id);
@@ -1005,7 +1031,9 @@ export function handleShopExtQuery(
         world.db.clearBasket(session.primary.character.id);
       } else {
         const def = SHOP_ITEM_MAP.get(itemId);
-        world.db.addBasketItem(session.primary.character.id, itemId, def?.name ?? "");
+        if (def) {
+          world.db.addBasketItem(session.primary.character.id, itemId, def.name);
+        }
       }
     }
     sendBasketList(world, session);

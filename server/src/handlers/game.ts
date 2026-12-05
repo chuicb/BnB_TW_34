@@ -41,11 +41,17 @@ import { broadcastRoomUpdate } from "./room.ts";
 
 /** Broadcast S->C 137 when all remaining human players in `room` have finished loading. */
 export function maybeEmitMatchStart(world: WorldState, room: GameRoom): boolean {
-  if (!room.isPlaying) return false;
+  if (!room.isPlaying || room.matchStarted) return false;
   const hasHuman = room.slots.some((sl) => sl.state === "player");
   if (!hasHuman) return false;
   const allLoaded = room.slots.every((sl) => sl.state !== "player" || sl.loaded);
   if (!allLoaded) return false;
+
+  room.matchStarted = true;
+  if (room.matchLoadTimer) {
+    clearTimeout(room.matchLoadTimer);
+    room.matchLoadTimer = undefined;
+  }
 
   const relayIpHost = ipv4ToHostU32(world.config.publicIp);
   const relayPort = world.config.udpRelayPort;
@@ -503,7 +509,7 @@ export function handleGameBubble(world: WorldState, session: ClientSession, r: P
   const room = getPlayingRoom(world, session);
   if (!room || r.remaining < 3) return;
   r.u8(); // slotIdx (sender)
-  const text = r.str().slice(0, 120);
+  const text = r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120);
   const w = PacketWriter.withOpcode(25, 3);
   w.str(text);
   w.u8(0); // 0 = literal string (non-zero triggers csysstr/csysqstr key lookup in sub_4CB8F4)
@@ -1265,15 +1271,34 @@ export function checkAndSettleMatch(
   broadcastRoom(world, room, res);
 
   // Schedule a single post-match S->C 185 probe (sub_5167AB -> client replies ONCE with C->S 146(u8 1))
-  // so real CA.exe clients automatically transition past the result screen into S->C 156 waiting room.
+  // so real CA.exe clients automatically transition past the result screen into S->C 156 waiting room,
+  // followed by a hard fallback timer in case a stalled/malicious client withholds C->S 146.
+  if (room.matchLoadTimer) {
+    clearTimeout(room.matchLoadTimer);
+    room.matchLoadTimer = undefined;
+  }
   if (room.matchReturnTimer) {
     clearTimeout(room.matchReturnTimer);
   }
+  if (room.matchForceReturnTimer) {
+    clearTimeout(room.matchForceReturnTimer);
+    room.matchForceReturnTimer = undefined;
+  }
+  const settledRoundId = room.roundId;
   room.matchReturnTimer = setTimeout(() => {
     room.matchReturnTimer = undefined;
-    if (!room.isPlaying) return;
+    if (!room.isPlaying || room.roundId !== settledRoundId) return;
     const probe = PacketWriter.withOpcode(185, 3);
     broadcastRoom(world, room, probe);
+    room.matchForceReturnTimer = setTimeout(() => {
+      room.matchForceReturnTimer = undefined;
+      if (!room.isPlaying || !room.matchSettled || room.roundId !== settledRoundId) return;
+      for (const sl of room.slots) {
+        if (sl.state === "player") sl.endAcked = true;
+      }
+      maybeFinishMatchReturn(world, room);
+    }, world.config.matchForceReturnMs);
+    room.matchForceReturnTimer.unref?.();
   }, 6000);
   room.matchReturnTimer.unref?.();
   return true;
@@ -1287,15 +1312,9 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
   const allAcked = room.slots.every((sl) => sl.state !== "player" || sl.endAcked);
   if (!allAcked) return false;
 
-  if (room.matchReturnTimer) {
-    clearTimeout(room.matchReturnTimer);
-    room.matchReturnTimer = undefined;
-  }
-  if (room.matchTimeoutTimer) {
-    clearTimeout(room.matchTimeoutTimer);
-    room.matchTimeoutTimer = undefined;
-  }
+  world.clearRoomTimers(room);
   room.isPlaying = false;
+  room.matchStarted = false;
   room.matchSettled = false;
   for (const sl of room.slots) {
     if (sl.state === "player") {

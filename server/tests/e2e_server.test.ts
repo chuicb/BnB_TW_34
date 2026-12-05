@@ -13,7 +13,7 @@ import {
 } from "../src/config.ts";
 import { ClientFrameCodec, MAX_RX_PACKET_LEN, ServerFrameCodec } from "../src/crypto/framing.ts";
 import { DEFAULT_SHOP_ITEMS, itemCategoryToMarketTab, SHOP_ITEM_MAP } from "../src/data/catalogs.ts";
-import { MAX_U32 } from "../src/db/database.ts";
+import { GameDatabase, MAX_U32 } from "../src/db/database.ts";
 import { decodeMtUdpFrame, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
 import { type RunningServer, startBnbServer } from "../src/server.ts";
 import { AUTH_TOKEN_TTL_MS } from "../src/state/world.ts";
@@ -7665,6 +7665,251 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     a.chClient.close();
     b.chClient.close();
     c.chClient.close();
+    await Bun.sleep(25);
+  });
+
+  test("47. Phase 31 P1/P2 remediation: duplicate CS 130 lock, map-load timeout, BNB_MAX_CONNECTIONS=0, per-IP conn cap, seedWelcomeCoupon=false, persisted daily QMark, CS 283 self-gift/guild-ticket block, CS 318 catalog check, CS 285 balance push, CS 36/6 rate limit, remaining control-char strip", async () => {
+    // (1) BNB_MAX_CONNECTIONS=0 now honors 0 (unlimited) instead of falling back to 2048
+    const prevMaxConn = process.env.BNB_MAX_CONNECTIONS;
+    const prevPerIp = process.env.BNB_MAX_CONNECTIONS_PER_IP;
+    try {
+      process.env.BNB_MAX_CONNECTIONS = "0";
+      process.env.BNB_MAX_CONNECTIONS_PER_IP = "0";
+      const cfg0 = loadConfig();
+      expect(cfg0.maxConnections).toBe(0);
+      expect(cfg0.maxConnectionsPerIp).toBe(0);
+    } finally {
+      if (prevMaxConn === undefined) delete process.env.BNB_MAX_CONNECTIONS;
+      else process.env.BNB_MAX_CONNECTIONS = prevMaxConn;
+      if (prevPerIp === undefined) delete process.env.BNB_MAX_CONNECTIONS_PER_IP;
+      else process.env.BNB_MAX_CONNECTIONS_PER_IP = prevPerIp;
+    }
+
+    // (2) seedWelcomeCoupon=false skips auto-seeding WELCOME2026
+    const cleanDb = new GameDatabase(":memory:", { seedWelcomeCoupon: false });
+    expect(cleanDb.db.query("SELECT 1 FROM coupons WHERE code = 'WELCOME2026'").get()).toBeNull();
+    cleanDb.close();
+
+    // (3) Per-IP TCP connection limit rejects excess connections cleanly
+    const capSrv = await startBnbServer(
+      loadConfig({
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        dbPath: ":memory:",
+        assetsDir: "",
+        maxConnections: 100,
+        maxConnectionsPerIp: 2,
+        matchLoadTimeoutMs: 120,
+      }),
+    );
+    try {
+      const s1 = await TestClient.open(capSrv.ports.loginTcp);
+      const s2 = await TestClient.open(capSrv.ports.loginTcp);
+      await Bun.sleep(25);
+      expect(capSrv.world.sessions.size).toBe(2);
+      let s3Closed = false;
+      let s3Bytes = 0;
+      const s3 = await Bun.connect({
+        hostname: "127.0.0.1",
+        port: capSrv.ports.loginTcp,
+        socket: {
+          data(_sock, data) { s3Bytes += data.byteLength; },
+          close() { s3Closed = true; },
+          error() { s3Closed = true; },
+        },
+      });
+      await Bun.sleep(50);
+      expect(capSrv.world.sessions.size).toBe(2);
+      expect(s3Closed).toBe(true);
+      expect(s3Bytes).toBe(0);
+      s1.close();
+      s2.close();
+      s3.end();
+      await Bun.sleep(25);
+      // Raise per-IP limit so loginAndEnterChannel can hold login+channel handoff sockets for u1 & u2
+      capSrv.config.maxConnectionsPerIp = 16;
+
+      // (4) Map-load timeout auto-emits S->C 137 when a player stalls without sending C->S 130
+      const u1 = await loginAndEnterChannel(capSrv, "p31_t1", "p31pass");
+      const u2 = await loginAndEnterChannel(capSrv, "p31_t2", "p31pass");
+      const mkT = PacketWriter.withOpcode(75, 2);
+      mkT.str("LoadTimeout"); mkT.str(""); mkT.u8(0); mkT.u8(1); mkT.u8(0); mkT.u32(1);
+      u1.chClient.send(mkT);
+      const r82 = await u1.chClient.waitOpcode(82);
+      expect(r82.reader.u8()).toBe(0);
+      const trid = r82.reader.u16();
+      const trkey = r82.reader.u32();
+      const jT = PacketWriter.withOpcode(76, 2);
+      jT.u16(trid); jT.u32(trkey); jT.str("");
+      u2.chClient.send(jT);
+      expect((await u2.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+      const sgT = PacketWriter.withOpcode(93, 2);
+      sgT.u32(1); sgT.u32(0); sgT.u8(0); sgT.u32(1);
+      u1.chClient.send(sgT);
+      await u1.chClient.waitOpcode(115);
+      await u2.chClient.waitOpcode(115);
+      // Only u1 loads; u2 intentionally withholds C->S 130 -> matchLoadTimeoutMs (120ms) auto-starts!
+      u1.chClient.send(PacketWriter.withOpcode(130, 2));
+      await u1.chClient.waitOpcode(137, 1500);
+      await u2.chClient.waitOpcode(137, 1500);
+      const tRoom = capSrv.world.getRoom(1, trid)!;
+      expect(tRoom.matchStarted).toBe(true);
+
+      // Duplicate C->S 130 must NOT re-emit S->C 137 or reset matchTimeoutTimer
+      const origTimer = tRoom.matchTimeoutTimer;
+      u1.chClient.send(PacketWriter.withOpcode(130, 2));
+      expect(await u1.chClient.waitOpcode(137, 80).then(() => true, () => false)).toBe(false);
+      expect(tRoom.matchTimeoutTimer).toBe(origTimer);
+
+      // (5) CS 123 in-game bubble strips ASCII control chars
+      const gb = PacketWriter.withOpcode(123, 2);
+      gb.u8(0);
+      gb.str("boom\r\n[GM]\x00!");
+      u1.chClient.send(gb);
+      const sc25 = await u2.chClient.waitOpcode(25);
+      expect(sc25.reader.str()).toBe("boom[GM]!");
+
+      u1.chClient.close();
+      u2.chClient.close();
+      await Bun.sleep(25);
+    } finally {
+      capSrv.stop();
+    }
+
+    // (6) CS 283 blocks self-gift & guild ticket gifts, strips control chars in giftMsg
+    const a = await loginAndEnterChannel(srv, "p31_a", "p31pass");
+    const b = await loginAndEnterChannel(srv, "p31_b", "p31pass");
+    const chA = srv.db.getCharacterByNickname("p31_a")!;
+    const chB = srv.db.getCharacterByNickname("p31_b")!;
+
+    const selfGift = PacketWriter.withOpcode(283, 2);
+    selfGift.u32(1001); selfGift.str("p31_a"); selfGift.str("self");
+    a.chClient.send(selfGift);
+    const sg238 = (await a.chClient.waitOpcode(238)).reader;
+    sg238.str(); sg238.u32(); sg238.raw(8);
+    expect(sg238.u8()).toBe(1);
+
+    const guildGift = PacketWriter.withOpcode(283, 2);
+    guildGift.u32(3002); guildGift.str("p31_b"); guildGift.str("mark");
+    a.chClient.send(guildGift);
+    const gg238 = (await a.chClient.waitOpcode(238)).reader;
+    gg238.str(); gg238.u32(); gg238.raw(8);
+    expect(gg238.u8()).toBe(1);
+
+    const okGift = PacketWriter.withOpcode(283, 2);
+    okGift.u32(1001); okGift.str("p31_b"); okGift.str("hi\r\nfake\x00msg");
+    a.chClient.send(okGift);
+    const og238 = (await a.chClient.waitOpcode(238)).reader;
+    og238.str(); og238.u32(); og238.raw(8);
+    expect(og238.u8()).toBe(0);
+    expect(srv.db.getUnclaimedGifts(chB.id)[0]!.message).toBe("hifakemsg");
+
+    // (7) CS 318 ignores uncataloged itemId
+    const badBsk = PacketWriter.withOpcode(318, 2);
+    badBsk.u32(9999999); badBsk.u8(0);
+    a.chClient.send(badBsk);
+    expect((await a.chClient.waitOpcode(258)).reader.u32()).toBe(0);
+
+    // (8) CS 285 extend pushes balance update (SC 199) after SC 200
+    const timed = srv.db.addInventoryItem(chA.id, 2001, 1, Date.now() + 86_400_000);
+    const ext = PacketWriter.withOpcode(285, 2);
+    ext.u32(timed.uid);
+    a.chClient.send(ext);
+    expect((await a.chClient.waitOpcode(200)).reader.u8()).toBe(2);
+    const bal199 = (await a.chClient.waitOpcode(199)).reader;
+    expect(bal199.u32()).toBe(srv.db.getAccountById(chA.account_id)!.cash_balance);
+    expect(bal199.u8()).toBe(1);
+
+    // (9) SQLite-persisted daily QMark cap survives clearing in-memory dailyQmarkByCharId
+    const twDay = Math.floor((Date.now() + 8 * 3_600_000) / 86_400_000);
+    for (let i = 0; i < 20; i++) {
+      expect(srv.db.tryConsumeDailyQmark(chA.id, twDay, 20)).toBe(i + 1);
+    }
+    expect(srv.db.tryConsumeDailyQmark(chA.id, twDay, 20)).toBeNull();
+    srv.world.dailyQmarkByCharId.delete(chA.id);
+    srv.world.lastQmarkByCharId.delete(chA.id);
+    a.chClient.send(PacketWriter.withOpcode(288, 2));
+    expect((await a.chClient.waitOpcode(214)).reader.u32()).toBe(0);
+
+    // (10) CS 300 memo body strips control chars
+    const memo = PacketWriter.withOpcode(300, 2);
+    memo.str("p31_a"); memo.str("p31_b"); memo.str("line1\r\nline2\x00");
+    a.chClient.send(memo);
+    expect((await a.chClient.waitOpcode(242)).reader.u8()).toBe(10);
+    expect(srv.db.getMemos(chB.id)[0]!.body).toBe("line1line2");
+
+    // (11) CS 36 wrong old password, CS 6 invalid authKey, and CS 37 invalid authKey record into loginFailuresByIp
+    srv.world.loginFailuresByIp.clear();
+    const badPw = PacketWriter.withOpcode(36, 2);
+    badPw.str("wrong_old_pw"); badPw.str("new_pw_123");
+    a.chClient.send(badPw);
+    expect((await a.chClient.waitOpcode(37)).reader.u8()).toBe(1);
+    const countFails = () => [...srv.world.loginFailuresByIp.values()].reduce((s, arr) => s + arr.length, 0);
+    expect(countFails()).toBe(1);
+
+    const probeCh = await TestClient.open(srv.ports.channelTcp);
+    const badCs6 = PacketWriter.withOpcode(6, 2);
+    badCs6.u8(1); badCs6.str("p31_a"); badCs6.u32(0xdeadbeef);
+    probeCh.send(badCs6);
+    expect((await probeCh.waitOpcode(14)).reader.u8()).toBe(2);
+    expect(countFails()).toBe(2);
+    probeCh.close();
+
+    const probeShop = await TestClient.open(srv.ports.shopTcp);
+    const badCs37 = PacketWriter.withOpcode(37, 2);
+    badCs37.u8(1); badCs37.u8(1); badCs37.str("p31_a"); badCs37.u32(0xdeadbeef);
+    probeShop.send(badCs37);
+    expect((await probeShop.waitOpcode(14)).reader.u8()).toBe(2);
+    expect(countFails()).toBe(3);
+    probeShop.close();
+
+    srv.world.loginFailuresByIp.clear();
+
+    // (12) CS 352 guild intro/notice & CS 338 guild board strip ASCII control chars
+    const gP31 = srv.db.createGuild(chA.id, "P31Gld", "init", "init", "P31")!;
+    const updG = PacketWriter.withOpcode(352, 2);
+    updG.u32(gP31.id); updG.u8(0); updG.str("in\r\ntro\x00"); updG.u32(1); updG.str("no\tice\x1f");
+    a.chClient.send(updG);
+    expect((await a.chClient.waitOpcode(312)).reader.u8()).toBe(1);
+    const gRow = srv.db.getGuildById(gP31.id)!;
+    expect(gRow.intro).toBe("intro");
+    expect(gRow.notice).toBe("noice");
+
+    const addPost = PacketWriter.withOpcode(338, 2);
+    addPost.u8(2); addPost.u32(gP31.id); addPost.str("sub\r\nj"); addPost.str("bod\x00y\n!");
+    a.chClient.send(addPost);
+    const p309 = (await a.chClient.waitOpcode(309)).reader;
+    expect(p309.u8()).toBe(2);
+    expect(p309.u8()).toBe(1);
+    const posts = srv.db.getGuildNotices(gP31.id);
+    expect(posts[0]!.title).toBe("subj");
+    expect(posts[0]!.body).toBe("body!");
+
+    // (13) CS 371 square bubble strips ASCII control chars
+    const sq1 = await TestClient.open(srv.ports.squareTcp);
+    const sq2 = await TestClient.open(srv.ports.squareTcp);
+    const sqAuth1 = PacketWriter.withOpcode(6, 2);
+    sqAuth1.u8(1); sqAuth1.str("p31_a"); sqAuth1.u32(a.authKey);
+    sq1.send(sqAuth1);
+    await sq1.waitOpcode(327);
+    const sqAuth2 = PacketWriter.withOpcode(6, 2);
+    sqAuth2.u8(1); sqAuth2.str("p31_b"); sqAuth2.u32(b.authKey);
+    sq2.send(sqAuth2);
+    await sq2.waitOpcode(327);
+    const sqBub = PacketWriter.withOpcode(371, 2);
+    sqBub.u8(0); sqBub.str("sq\r\n[SYS]\x00hi");
+    sq1.send(sqBub);
+    const sq25 = (await sq2.waitOpcode(25)).reader;
+    expect(sq25.str()).toBe("sq[SYS]hi");
+    sq1.close();
+    sq2.close();
+
+    a.chClient.close();
+    b.chClient.close();
     await Bun.sleep(25);
   });
 });

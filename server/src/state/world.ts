@@ -106,14 +106,20 @@ export interface GameRoom {
   slots: RoomSlot[];
   /** Pending kick vote */
   kickVote?: { targetAuthKey: number; yes: number; no: number; voters: Set<number> };
+  /** Guards maybeEmitMatchStart so duplicate C->S 130 cannot re-emit S->C 137 or reset round timeout. */
+  matchStarted: boolean;
   /** Guards finishMatch against double-settlement within the same round. */
   matchSettled: boolean;
   /** Deduplicates broken destructible bricks ("x,y") per round so CS 134 cannot farm unlimited items. */
   brokenBricks: Set<number>;
+  /** One-shot map-load timeout timer (auto-starts round if a player stalls without C->S 130). */
+  matchLoadTimer?: ReturnType<typeof setTimeout>;
   /** One-shot round timeout timer (auto-draws when timeLimitSec elapses). */
   matchTimeoutTimer?: ReturnType<typeof setTimeout>;
   /** One-shot post-match S->C 185 probe timer (cleared on C->S 146 completion or room close). */
   matchReturnTimer?: ReturnType<typeof setTimeout>;
+  /** One-shot post-probe fallback timer forcing return to prepare room if a player withholds C->S 146. */
+  matchForceReturnTimer?: ReturnType<typeof setTimeout>;
 }
 
 export interface SquarePlayerState {
@@ -268,18 +274,30 @@ export class WorldState {
     }
   }
 
+  public clearRoomTimers(room: GameRoom): void {
+    if (room.matchLoadTimer) {
+      clearTimeout(room.matchLoadTimer);
+      room.matchLoadTimer = undefined;
+    }
+    if (room.matchTimeoutTimer) {
+      clearTimeout(room.matchTimeoutTimer);
+      room.matchTimeoutTimer = undefined;
+    }
+    if (room.matchReturnTimer) {
+      clearTimeout(room.matchReturnTimer);
+      room.matchReturnTimer = undefined;
+    }
+    if (room.matchForceReturnTimer) {
+      clearTimeout(room.matchForceReturnTimer);
+      room.matchForceReturnTimer = undefined;
+    }
+  }
+
   /** Clear all active room & Square timers on server shutdown. */
   public clearAllTimers(): void {
     for (const rooms of this.roomsByChannel.values()) {
       for (const room of rooms.values()) {
-        if (room.matchReturnTimer) {
-          clearTimeout(room.matchReturnTimer);
-          room.matchReturnTimer = undefined;
-        }
-        if (room.matchTimeoutTimer) {
-          clearTimeout(room.matchTimeoutTimer);
-          room.matchTimeoutTimer = undefined;
-        }
+        this.clearRoomTimers(room);
       }
     }
     this.clearSquareBombTimers();
@@ -602,6 +620,7 @@ export class WorldState {
       bombs: new Map(),
       syncObjects: new Map(),
       slots,
+      matchStarted: false,
       matchSettled: false,
       brokenBricks: new Set(),
     };
@@ -633,14 +652,7 @@ export class WorldState {
 
   public deleteRoomIfEmpty(room: GameRoom): boolean {
     if (this.countRoomPlayers(room) > 0) return false;
-    if (room.matchReturnTimer) {
-      clearTimeout(room.matchReturnTimer);
-      room.matchReturnTimer = undefined;
-    }
-    if (room.matchTimeoutTimer) {
-      clearTimeout(room.matchTimeoutTimer);
-      room.matchTimeoutTimer = undefined;
-    }
+    this.clearRoomTimers(room);
     this.getChannelRooms(room.channelId).delete(room.roomId);
     return true;
   }

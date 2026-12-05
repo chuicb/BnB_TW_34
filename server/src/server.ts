@@ -38,9 +38,10 @@ export interface RunningServer {
 }
 
 export async function startBnbServer(config: ServerConfig): Promise<RunningServer> {
-  const db = new GameDatabase(config.dbPath);
+  const db = new GameDatabase(config.dbPath, { seedWelcomeCoupon: config.seedWelcomeCoupon });
   const world = new WorldState(config, db);
 
+  const normIp = (ip: string): string => (ip.startsWith("::ffff:") ? ip.slice(7) : ip);
   const listeners: Array<TCPSocketListener<SessionSocketData>> = [];
 
   const listenTcp = (service: ServiceKind, port: number): TCPSocketListener<SessionSocketData> => {
@@ -56,6 +57,25 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
               // ignore close race
             }
             return;
+          }
+          if (config.maxConnectionsPerIp > 0) {
+            const clientIp = normIp(socket.remoteAddress ?? "");
+            if (clientIp) {
+              let sameIp = 0;
+              for (const s of world.sessions) {
+                if (normIp(s.remoteAddress) === clientIp) {
+                  sameIp++;
+                  if (sameIp >= config.maxConnectionsPerIp) {
+                    try {
+                      socket.end();
+                    } catch {
+                      // ignore close race
+                    }
+                    return;
+                  }
+                }
+              }
+            }
           }
           // initKey MUST be in 0..15 (CA.exe verifies `key < 16` in CPacketSocket!)
           const rnd = new Uint32Array(2);
@@ -181,7 +201,6 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
         cleanupSession(world, s);
       }
       world.clearAllTimers();
-      world.clearSquareBombTimers();
       for (const l of listeners) l.stop(true);
       loginUdp.close();
       udpRelay.close();

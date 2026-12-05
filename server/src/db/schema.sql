@@ -183,6 +183,12 @@ CREATE TABLE IF NOT EXISTS basket_items (
   created_at    INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS qmark_daily (
+  char_id       INTEGER PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
+  tw_day        INTEGER NOT NULL,
+  count         INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS schema_meta (
   key           TEXT PRIMARY KEY,
   value         TEXT NOT NULL

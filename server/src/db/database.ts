@@ -160,7 +160,7 @@ export interface MarketListingRow {
 export class GameDatabase {
   public readonly db: Database;
 
-  constructor(dbPath: string) {
+  constructor(dbPath: string, opts?: { seedWelcomeCoupon?: boolean }) {
     if (dbPath !== ":memory:") {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
@@ -169,7 +169,9 @@ export class GameDatabase {
     const schemaPath = join(import.meta.dir, "schema.sql");
     this.db.exec(readFileSync(schemaPath, "utf8"));
     this.runMigrations();
-    this.seedDefaults();
+    if (opts?.seedWelcomeCoupon !== false) {
+      this.seedDefaults();
+    }
   }
 
   private hasColumn(table: string, column: string): boolean {
@@ -311,7 +313,10 @@ export class GameDatabase {
       this.db
         .query("INSERT INTO characters (account_id, slot_index, nickname, gender) VALUES (?, 0, ?, 0)")
         .run(existing.id, nick);
-      character = this.getPrimaryCharacter(existing.id)!;
+      character = this.getPrimaryCharacter(existing.id);
+      if (!character) {
+        throw new Error(`Failed to initialize primary character for account #${existing.id}`);
+      }
     }
     return { ok: true, account: existing, character };
   }
@@ -425,7 +430,8 @@ export class GameDatabase {
            WHERE id = ?`,
         )
         .run(newExp, newLevel, newLucci, winInc, lossInc, drawInc, Math.max(0, Math.trunc(kills)), charId);
-      return { character: this.getCharacterById(charId)!, leveledUp };
+      const updated = this.getCharacterById(charId);
+      return updated ? { character: updated, leveledUp } : null;
     })();
   }
 
@@ -1393,5 +1399,27 @@ export class GameDatabase {
 
   public clearBasket(charId: number): void {
     this.db.query("DELETE FROM basket_items WHERE char_id = ?").run(charId);
+  }
+
+  /**
+   * Atomically claim one QMark daily roulette slot in SQLite (survives server restarts).
+   * Returns the updated daily count on success, or null when `maxClaims` is already reached.
+   */
+  public tryConsumeDailyQmark(charId: number, twDay: number, maxClaims: number): number | null {
+    return this.db.transaction(() => {
+      const row = this.db
+        .query("SELECT tw_day, count FROM qmark_daily WHERE char_id = ?")
+        .get(charId) as { tw_day: number; count: number } | null;
+      const used = row && row.tw_day === twDay ? row.count : 0;
+      if (used >= maxClaims) return null;
+      const next = used + 1;
+      this.db
+        .query(
+          `INSERT INTO qmark_daily (char_id, tw_day, count) VALUES (?, ?, ?)
+           ON CONFLICT(char_id) DO UPDATE SET tw_day = excluded.tw_day, count = excluded.count`,
+        )
+        .run(charId, twDay, next);
+      return next;
+    })();
   }
 }

@@ -67,7 +67,7 @@ export function handleSendMemo(world: WorldState, session: ClientSession, r: Pac
   if (r.remaining < 4) return;
   const receiverName = r.str().trim();
   if (r.remaining < 2) return;
-  const body = r.str().slice(0, 300);
+  const body = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 300);
 
   const receiver = world.db.getCharacterByNickname(receiverName);
   const w = PacketWriter.withOpcode(242, 3);
@@ -628,7 +628,8 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
 
   if (fresh.guild_id === guildId && guildId > 0) {
     if (action === 0 && r.remaining >= 2) {
-      ok = world.db.addGuildPost(guildId, false, fresh.nickname, "", r.str().slice(0, 300)) !== null;
+      const cleanBody = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 300);
+      ok = world.db.addGuildPost(guildId, false, fresh.nickname, "", cleanBody) !== null;
     } else if (action === 1 && r.remaining >= 4) {
       const postId = r.u32();
       const post = world.db.getGuildPostById(guildId, postId);
@@ -636,18 +637,18 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
         ok = world.db.deleteGuildPost(guildId, postId);
       }
     } else if (action === 2 && isOfficer && r.remaining >= 4) {
-      const title = r.str().slice(0, 60);
+      const title = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60);
       if (r.remaining >= 2) {
-        const body = r.str().slice(0, 400);
+        const body = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 400);
         ok = world.db.addGuildPost(guildId, true, fresh.nickname, title, body) !== null;
       }
     } else if (action === 3 && isOfficer && r.remaining >= 4) {
       ok = world.db.deleteGuildPost(guildId, r.u32());
     } else if (action === 4 && isOfficer && r.remaining >= 8) {
       const postId = r.u32();
-      const title = r.str().slice(0, 60);
+      const title = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60);
       if (r.remaining >= 2) {
-        const body = r.str().slice(0, 400);
+        const body = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 400);
         ok = world.db.editGuildPost(guildId, postId, title, body);
       }
     }
@@ -918,7 +919,7 @@ export function handleGuildUpdateSettings(world: WorldState, session: ClientSess
     return;
   }
   const joinMode = Math.min(2, r.u8());
-  const intro = r.str().slice(0, 200);
+  const intro = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200);
   if (r.remaining < 6) {
     const fail = PacketWriter.withOpcode(312, 3);
     fail.u8(0);
@@ -926,7 +927,7 @@ export function handleGuildUpdateSettings(world: WorldState, session: ClientSess
     return;
   }
   const minLevel = Math.min(999, r.u32());
-  const notice = r.str().slice(0, 200);
+  const notice = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200);
   world.db.updateGuildSettings(guildId, joinMode, intro, minLevel, notice);
   const w = PacketWriter.withOpcode(312, 3);
   w.u8(1); // GuildInfoChangeSuccess (sub_5BD11B)

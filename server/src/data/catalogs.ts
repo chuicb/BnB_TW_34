@@ -607,6 +607,9 @@ export const DEFAULT_SHOP_PACKAGES: ShopPackageEntry[] = [
 ];
 
 export const SHOP_ITEM_MAP = new Map<number, ShopItemDef>(DEFAULT_SHOP_ITEMS.map((i) => [i.itemId, i]));
+export function getShopItemIdsByRole(role: ShopItemRole): number[] {
+  return DEFAULT_SHOP_ITEMS.filter((i) => i.role === role).map((i) => i.itemId);
+}
 export const SHOP_PACKAGE_MAP = new Map<number, ShopPackageEntry[]>();
 for (const entry of DEFAULT_SHOP_PACKAGES) {
   const list = SHOP_PACKAGE_MAP.get(entry.packageItemId) ?? [];
