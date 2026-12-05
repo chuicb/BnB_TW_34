@@ -7499,4 +7499,172 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     app2.chClient.close();
     await Bun.sleep(25);
   });
+
+  test("46. Phase 30 hardening: exchange 2-slot cap & CS 89/96 lock, expired-item non-shadowing, same-channel CS 21 & CS 104 invite auth, CS 336 page u32 clamp, reconnect-proof CS 105 cooldown & cap, whisper/profile/notice sanitization", async () => {
+    // (1) world.createRoom hard-caps exchange rooms to maxPlayers=2 even if caller passes maxPlayers=8
+    const exCapRoom = srv.world.createRoom({
+      channelId: 1,
+      channelType: 128,
+      kind: "exchange",
+      title: "CapEx",
+      password: "",
+      gameMode: 0,
+      roomOption: 0,
+      mapId: 1,
+      maxPlayers: 8,
+    })!;
+    expect(exCapRoom.maxPlayers).toBe(2);
+    expect(exCapRoom.slots[1]!.state).toBe("open");
+    expect(exCapRoom.slots[2]!.state).toBe("closed");
+    srv.world.deleteRoomIfEmpty(exCapRoom);
+
+    const a = await loginAndEnterChannel(srv, "p30_a", "p30pass");
+    const b = await loginAndEnterChannel(srv, "p30_b", "p30pass");
+    const c = await loginAndEnterChannel(srv, "p30_c", "p30pass");
+    const chA = srv.db.getCharacterByNickname("p30_a")!;
+    const chB = srv.db.getCharacterByNickname("p30_b")!;
+
+    // (2) getInventoryByItemId prefers non-expired rows over older expired rows (still falls back if only expired)
+    const pastMs = Date.now() - 60_000;
+    const futureMs = Date.now() + 86_400_000;
+    const expOnly = srv.db.addInventoryItem(chA.id, 2002, 1, pastMs);
+    expect(srv.db.getInventoryByItemId(chA.id, 2002)?.uid).toBe(expOnly.uid);
+
+    const expRow = srv.db.addInventoryItem(chA.id, 4001, 1, pastMs);
+    const validRow = srv.db.addInventoryItem(chA.id, 4001, 1, futureMs);
+    expect(srv.db.getInventoryByItemId(chA.id, 4001)?.uid).toBe(validRow.uid);
+    // Explicit uid lookup still finds expired row
+    expect(srv.db.getInventoryItem(chA.id, expRow.uid)?.uid).toBe(expRow.uid);
+
+    // (3) Exchange room: CS 89 cannot add AI or reopen closed slot 2; CS 100 selects valid copy over expired copy
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("P30Ex"); mk.str(""); mk.u8(0); mk.u8(1); mk.u8(0); mk.u32(1);
+    a.chClient.send(mk);
+    const sc82 = await a.chClient.waitOpcode(82);
+    expect(sc82.reader.u8()).toBe(0);
+    const rid = sc82.reader.u16();
+    const rkey = sc82.reader.u32();
+    const room = srv.world.getRoom(1, rid)!;
+    room.kind = "exchange";
+    room.maxPlayers = 2;
+    for (let i = 2; i < room.slots.length; i++) room.slots[i]!.state = "closed";
+
+    // Attempt to reopen slot 2 via CS 89 (0xff) and add AI bot on slot 1
+    const aiReopen = PacketWriter.withOpcode(89, 2);
+    aiReopen.u8(0); aiReopen.u8(2); aiReopen.u8(0xff); aiReopen.u8(0);
+    a.chClient.send(aiReopen);
+    const aiAdd = PacketWriter.withOpcode(89, 2);
+    aiAdd.u8(0); aiAdd.u8(1); aiAdd.u8(2); aiAdd.u8(0x11);
+    a.chClient.send(aiAdd);
+    await Bun.sleep(25);
+    expect(room.slots[2]!.state).toBe("closed");
+    expect(room.slots[1]!.state).toBe("open");
+
+    // b joins slot 1, then a offers item_id 4001 -> must pick validRow, NOT be shadowed by expRow
+    const jr = PacketWriter.withOpcode(76, 2);
+    jr.u16(rid); jr.u32(rkey); jr.str("");
+    b.chClient.send(jr);
+    expect((await b.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+    const off = PacketWriter.withOpcode(100, 2);
+    off.u8(3); off.u32(0); off.u8(1);
+    off.u32(4001); off.systemTime(new Date(0));
+    a.chClient.send(off);
+    await a.chClient.waitOpcode(130);
+    expect(room.slots[0]!.exchangeOffer?.items.length).toBe(1);
+    expect(room.slots[0]!.exchangeOffer?.items[0]!.itemUid).toBe(validRow.uid);
+
+    // (4) Unsolicited CS 104 invite decline from non-invited c does NOT spam host a with SC 21
+    const fakeDec = PacketWriter.withOpcode(104, 2);
+    fakeDec.u16(rid); fakeDec.u32(rkey); fakeDec.u8(1);
+    c.chClient.send(fakeDec);
+    expect(await a.chClient.waitOpcode(21, 60).then(() => true, () => false)).toBe(false);
+
+    // Real invite CS 21 -> c declines CS 104 -> host receives SC 21 once, and invite is consumed
+    const inv = PacketWriter.withOpcode(21, 2);
+    inv.u16(rid); inv.u32(rkey); inv.str("p30_c"); inv.u8(0);
+    a.chClient.send(inv);
+    await c.chClient.waitOpcode(24);
+    const realDec = PacketWriter.withOpcode(104, 2);
+    realDec.u16(rid); realDec.u32(rkey); realDec.u8(1);
+    c.chClient.send(realDec);
+    const sc21 = await a.chClient.waitOpcode(21);
+    expect(sc21.reader.u8()).toBe(0);
+    expect(sc21.reader.str()).toContain("p30_c");
+    // Replaying CS 104 after consume is ignored
+    const replayDec = PacketWriter.withOpcode(104, 2);
+    replayDec.u16(rid); replayDec.u32(rkey); replayDec.u8(1);
+    c.chClient.send(replayDec);
+    expect(await a.chClient.waitOpcode(21, 60).then(() => true, () => false)).toBe(false);
+
+    // Cross-channel CS 21 is ignored (simulate c in channel 2)
+    const cSess = srv.world.findOnlineByNicknameOnService("p30_c", "channel")!;
+    const origCh = cSess.channelId;
+    cSess.channelId = 2;
+    const xInv = PacketWriter.withOpcode(21, 2);
+    xInv.u16(rid); xInv.u32(rkey); xInv.str("p30_c"); xInv.u8(0);
+    a.chClient.send(xInv);
+    expect(await c.chClient.waitOpcode(24, 60).then(() => true, () => false)).toBe(false);
+    cSess.channelId = origCh;
+
+    // (5) Battle room: CS 89 cannot reopen a closed slot without it being an AI slot
+    room.kind = "battle";
+    room.maxPlayers = 4;
+    room.slots[2]!.state = "closed";
+    const reopenClosed = PacketWriter.withOpcode(89, 2);
+    reopenClosed.u8(0); reopenClosed.u8(2); reopenClosed.u8(0xff); reopenClosed.u8(0);
+    a.chClient.send(reopenClosed);
+    await Bun.sleep(25);
+    expect(room.slots[2]!.state).toBe("closed");
+
+    // (6) CS 336 guild list with page=0xFFFFFFFF clamps safely instead of overflowing u32 rank
+    const gl = PacketWriter.withOpcode(336, 2);
+    gl.str("p30_a");
+    gl.u32(0xffffffff);
+    a.chClient.send(gl);
+    const sc292 = await a.chClient.waitOpcode(292);
+    expect(sc292.reader.u16()).toBe(0);
+
+    // (7) Whisper strips ASCII control characters
+    const wh = PacketWriter.withOpcode(20, 2);
+    wh.str("p30_b");
+    wh.str("hi\r\n[SYS] spoof\x00!");
+    a.chClient.send(wh);
+    const sc22 = await b.chClient.waitOpcode(22);
+    expect(sc22.reader.str()).toBe("[p30_a] hi[SYS] spoof!");
+
+    // (8) Report CS 105 cooldown persists in world.lastReportByCharId across reconnect, prunes cleanly, & addReport caps rows
+    const rep1 = PacketWriter.withOpcode(105, 2);
+    rep1.str("p30_b\r\n"); rep1.u16(1); rep1.u8(0); rep1.str("bad\x00desc"); rep1.u8(0);
+    c.chClient.send(rep1);
+    const repAck = await c.chClient.waitOpcode(21);
+    expect(repAck.reader.u8()).toBe(0);
+    expect(repAck.reader.str()).toBe("已收到檢舉回報 (p30_b)");
+    const chC = srv.db.getCharacterByNickname("p30_c")!;
+    expect(srv.world.lastReportByCharId.has(chC.id)).toBe(true);
+    // Second report after clearing session.lastReportAt (simulating reconnect) is still blocked by world map
+    cSess.lastReportAt = 0;
+    const beforeCnt = (srv.db.db.query("SELECT COUNT(*) AS c FROM reports WHERE reporter_id = ?").get(chC.id) as { c: number }).c;
+    const rep2 = PacketWriter.withOpcode(105, 2);
+    rep2.str("p30_b"); rep2.u16(1); rep2.u8(0); rep2.str("spam"); rep2.u8(0);
+    c.chClient.send(rep2);
+    await Bun.sleep(25);
+    const afterCnt = (srv.db.db.query("SELECT COUNT(*) AS c FROM reports WHERE reporter_id = ?").get(chC.id) as { c: number }).c;
+    expect(afterCnt).toBe(beforeCnt);
+    // DB per-reporter cap enforcement
+    expect(srv.db.addReport(chC.id, "p30_b", 1, 0, "over", beforeCnt, 10_000)).toBeNull();
+    // Tracker pruning clears old report timestamp
+    const nowT = Date.now();
+    srv.world.lastReportByCharId.set(chC.id, nowT - 120_000);
+    srv.world.pruneRateLimitTrackers(nowT);
+    expect(srv.world.lastReportByCharId.has(chC.id)).toBe(false);
+
+    // Unused variable guard check
+    expect(chB.id).toBeGreaterThan(0);
+
+    a.chClient.close();
+    b.chClient.close();
+    c.chClient.close();
+    await Bun.sleep(25);
+  });
 });

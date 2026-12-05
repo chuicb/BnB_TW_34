@@ -117,7 +117,7 @@ export function handleMarketCancel(world: WorldState, session: ClientSession, r:
 /** C->S 331 (L420132: str keyword, u16 page, u8 sortType): Search market -> S->C 286. */
 export function handleMarketSearch(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.isAuthenticated || r.remaining < 2) return;
-  const keyword = r.str().trim().toLowerCase();
+  const keyword = r.str().trim().toLowerCase().slice(0, 64);
   const page = r.remaining >= 2 ? r.u16() : 0;
   const sortType = r.remaining >= 1 ? r.u8() : 0;
   const matchingItemIds = DEFAULT_SHOP_ITEMS.filter((it) => it.name.toLowerCase().includes(keyword)).map(
@@ -174,9 +174,11 @@ export function handleMarketBuy(world: WorldState, session: ClientSession, r: Pa
   const res = world.db.buyMarketListing(p.character.id, listingId);
   const w = PacketWriter.withOpcode(288, 3);
   if (!res.ok) {
+    const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
+    p.character = fresh;
     w.u16(res.code & 0xffff); // signed i16 for sub_5DFE6D (-45=SoldOut, -41=InvalidSeller, -43=NotEnoughLucci)
     w.u32(0);
-    w.u32(p.character.lucci);
+    w.u32(fresh.lucci);
     w.oleDate(0);
     session.send(w);
     return;

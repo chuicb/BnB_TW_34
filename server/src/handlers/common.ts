@@ -55,7 +55,7 @@ export function handleTeamChat(world: WorldState, session: ClientSession, r: Pac
   if (!p || session.roomId === null || r.remaining < 2) return;
   const room = world.getRoom(session.channelId, session.roomId);
   if (!room) return;
-  const msg = r.str().trim().slice(0, 200);
+  const msg = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200);
   if (!msg) return;
 
   const mySlot = room.slots[session.slotIdx];
@@ -76,9 +76,9 @@ export function handleTeamChat(world: WorldState, session: ClientSession, r: Pac
 export function handleWhisper(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || r.remaining < 4) return;
-  const targetName = r.str().trim();
+  const targetName = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32);
   if (r.remaining < 2) return;
-  const message = r.str().slice(0, 200);
+  const message = r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200);
 
   const target =
     world.findOnlineByNicknameOnService(targetName, "channel") ??
@@ -274,13 +274,13 @@ export function handleSaveProfile(world: WorldState, session: ClientSession, r: 
   if (r.remaining < 1) return;
   const gender = r.u8();
   if (r.remaining < 2) return;
-  const region = r.str().slice(0, 32);
+  const region = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32);
   if (r.remaining < 1) return;
   r.u8(); // flag
   if (r.remaining < 2) return;
-  const email = r.str().slice(0, 64);
+  const email = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64);
   if (r.remaining < 2) return;
-  const intro = r.str().slice(0, 200);
+  const intro = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200);
   world.db.updateCharacterProfile(p.character.id, { gender, region, email, intro });
   p.character = world.db.getCharacterById(p.character.id) ?? p.character;
   sendSystemNotice(session, "個人資料已儲存");
@@ -379,17 +379,21 @@ export function handleReportPlayer(world: WorldState, session: ClientSession, r:
   const p = session.primary;
   if (!p) return;
   const now = Date.now();
-  if (session.lastReportAt > 0 && now - session.lastReportAt < REPORT_COOLDOWN_MS) {
+  const lastAt = Math.max(session.lastReportAt, world.lastReportByCharId.get(p.character.id) ?? 0);
+  if (lastAt > 0 && now - lastAt < REPORT_COOLDOWN_MS) {
     return;
   }
-  session.lastReportAt = now;
-  const targetName = r.remaining >= 2 ? r.str().trim().slice(0, 32) : "";
+  const targetName = r.remaining >= 2 ? r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32) : "";
   const reasonCode = r.remaining >= 2 ? r.u16() : r.remaining >= 1 ? r.u8() : 0;
   const subCode = r.remaining >= 1 ? r.u8() : 0;
-  const description = r.remaining >= 2 ? r.str().slice(0, 400) : "";
+  const description = r.remaining >= 2 ? r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 400) : "";
   if (r.remaining >= 1) r.u8(); // hasFlag32
-  world.db.addReport(p.character.id, targetName, reasonCode, subCode, description);
-  sendSystemNotice(session, `已收到檢舉回報 (${targetName || "未知"})`);
+  session.lastReportAt = now;
+  world.lastReportByCharId.set(p.character.id, now);
+  const id = world.db.addReport(p.character.id, targetName, reasonCode, subCode, description);
+  if (id !== null) {
+    sendSystemNotice(session, `已收到檢舉回報 (${targetName || "未知"})`);
+  }
 }
 
 /** C->S 106: Request server timestamp -> S->C 18 (serverTimeMs, clientEchoMs=0). */
@@ -432,12 +436,16 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
       sendSystemNotice(session, `已增加 ${amt} 點數，目前餘額 ${bal}`);
     }
   } else if (cmd === "/notice" && args) {
-    for (const s of world.sessions) {
-      // CStage::sub_4E01B6: ONLY noticeType=0 reads `str`; types 1 & 2 read `u32 mins` countdown!
-      if (s.isAuthenticated) sendSystemNotice(s, `[公告] ${args}`, 0);
+    const cleanNotice = args.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 240);
+    if (cleanNotice) {
+      for (const s of world.sessions) {
+        // CStage::sub_4E01B6: ONLY noticeType=0 reads `str`; types 1 & 2 read `u32 mins` countdown!
+        if (s.isAuthenticated) sendSystemNotice(s, `[公告] ${cleanNotice}`, 0);
+      }
     }
   } else {
-    sendSystemNotice(session, `指令已接收: ${cmd}`);
+    const cleanCmd = cmd.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 64);
+    sendSystemNotice(session, `指令已接收: ${cleanCmd}`);
   }
 }
 

@@ -182,6 +182,8 @@ export class WorldState {
   public readonly dailyQmarkByCharId = new Map<number, { day: number; count: number }>();
   /** Per-character megaphone cooldown tracker (survives socket reconnect). */
   public readonly lastMegaphoneByCharId = new Map<number, number>();
+  /** Per-character player-report cooldown tracker (survives socket reconnect). */
+  public readonly lastReportByCharId = new Map<number, number>();
   /** Per-account coupon redemption attempt timestamps (sliding window, isolated per server instance). */
   public readonly couponAttemptsByAccount = new Map<number, number[]>();
   /** Per-IP failed login attempt timestamps (sliding window against password stuffing). */
@@ -379,6 +381,9 @@ export class WorldState {
     for (const [k, ts] of this.lastMegaphoneByCharId) {
       if (ts < megaCutoff) this.lastMegaphoneByCharId.delete(k);
     }
+    for (const [k, ts] of this.lastReportByCharId) {
+      if (ts < megaCutoff) this.lastReportByCharId.delete(k);
+    }
     const couponCutoff = now - 10_000;
     for (const [k, arr] of this.couponAttemptsByAccount) {
       const kept = arr.filter((ts) => ts >= couponCutoff);
@@ -538,13 +543,15 @@ export class WorldState {
       opts.kind === "exchange" ? 2 : opts.kind === "chatting" ? 12 : 8;
     const requestedMax = opts.maxPlayers ?? defaultMax;
     const slotCap =
-      opts.kind === "chatting" || opts.channelType === 128
-        ? 12
-        : (opts.channelType >= 43 && opts.channelType <= 71) ||
-            opts.channelType === 80 ||
-            opts.channelType === 81
-          ? 10
-          : 8;
+      opts.kind === "exchange"
+        ? 2
+        : opts.kind === "chatting" || opts.channelType === 128
+          ? 12
+          : (opts.channelType >= 43 && opts.channelType <= 71) ||
+              opts.channelType === 80 ||
+              opts.channelType === 81
+            ? 10
+            : 8;
     const maxPlayers = Math.max(1, Math.min(slotCap, requestedMax));
     const slots: RoomSlot[] = [];
     for (let i = 0; i < Math.max(10, slotCap); i++) {

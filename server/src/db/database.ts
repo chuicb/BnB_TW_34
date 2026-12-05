@@ -443,11 +443,16 @@ export class GameDatabase {
     );
   }
 
-  public getInventoryByItemId(charId: number, itemId: number): InventoryRow | null {
+  public getInventoryByItemId(charId: number, itemId: number, now = Date.now()): InventoryRow | null {
     return (
       (this.db
-        .query("SELECT * FROM inventory WHERE char_id = ? AND item_id = ? ORDER BY uid ASC LIMIT 1")
-        .get(charId, itemId) as InventoryRow | null) ?? null
+        .query(
+          `SELECT * FROM inventory
+           WHERE char_id = ? AND item_id = ?
+           ORDER BY CASE WHEN expire_ms = 0 OR expire_ms > ? THEN 0 ELSE 1 END ASC, uid ASC
+           LIMIT 1`,
+        )
+        .get(charId, itemId, now) as InventoryRow | null) ?? null
     );
   }
 
@@ -1344,13 +1349,29 @@ export class GameDatabase {
     return row?.progress ?? 1;
   }
 
-  public addReport(reporterId: number, targetName: string, reasonCode: number, subCode: number, description: string): number {
-    const res = this.db
-      .query(
-        "INSERT INTO reports (reporter_id, target_name, reason_code, sub_code, description, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-      )
-      .run(reporterId, targetName, reasonCode, subCode, description, Date.now());
-    return Number(res.lastInsertRowid);
+  public addReport(
+    reporterId: number,
+    targetName: string,
+    reasonCode: number,
+    subCode: number,
+    description: string,
+    maxPerReporter = 200,
+    maxTotal = 10_000,
+  ): number | null {
+    return this.db.transaction(() => {
+      const ownCnt = (
+        this.db.query("SELECT COUNT(*) AS c FROM reports WHERE reporter_id = ?").get(reporterId) as { c: number }
+      ).c;
+      if (ownCnt >= maxPerReporter) return null;
+      const totalCnt = (this.db.query("SELECT COUNT(*) AS c FROM reports").get() as { c: number }).c;
+      if (totalCnt >= maxTotal) return null;
+      const res = this.db
+        .query(
+          "INSERT INTO reports (reporter_id, target_name, reason_code, sub_code, description, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .run(reporterId, targetName, reasonCode, subCode, description, Date.now());
+      return Number(res.lastInsertRowid);
+    })();
   }
 
   public listBasket(charId: number): Array<{ id: number; item_id: number; param_a: number; param_b: number; label: string }> {

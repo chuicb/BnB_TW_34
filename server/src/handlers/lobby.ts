@@ -195,7 +195,7 @@ export function handleRoomInvite(world: WorldState, session: ClientSession, r: P
   const room = world.getRoom(session.channelId, roomId);
   if (!room || (roomKey !== 0 && roomKey !== room.roomKey)) return;
   const target = world.findOnlineByNicknameOnService(targetName, "channel");
-  if (!target || target === session) return;
+  if (!target || target === session || target.channelId !== session.channelId) return;
 
   // Record invite so invited player can bypass room password on C->S 76.
   target.pendingInviteFrom = p.character.nickname;
@@ -224,11 +224,15 @@ export function handleRoomInvite(world: WorldState, session: ClientSession, r: P
 export function handleRoomInviteReply(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.isAuthenticated || r.remaining < 7) return;
   const roomId = r.u16();
-  r.u32(); // roomKey
+  const roomKey = r.u32();
   const response = r.u8();
+  const room = world.getRoom(session.channelId, roomId);
+  if (!room || (roomKey !== 0 && room.roomKey !== roomKey)) return;
+  const inviteKey = `${room.channelId}:${room.roomId}:${room.roomKey}`;
+  if (!session.invitedRooms.has(inviteKey)) return;
   if (response !== 0) {
-    const room = world.getRoom(session.channelId, roomId);
-    const host = room?.slots[room.hostSlot]?.session;
+    session.invitedRooms.delete(inviteKey);
+    const host = room.slots[room.hostSlot]?.session;
     if (host && session.primary) {
       sendSystemNotice(host, `${session.primary.character.nickname} 拒絕了房間邀請`);
     }

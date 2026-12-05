@@ -387,7 +387,7 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
         const needleLike = b0 === 1 ? 5001 : b0 === 2 ? 5002 : 0;
         if (needleLike > 0) {
           const invRow = world.db.getInventoryByItemId(victim.charId, needleLike);
-          if (invRow && invRow.quantity > 0) {
+          if (invRow && invRow.quantity > 0 && !isInventoryExpired(invRow)) {
             world.db.consumeOneInventoryItem(victim.charId, invRow.uid);
           }
         }

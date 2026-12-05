@@ -740,14 +740,17 @@ export function handleChangeCharacter(world: WorldState, session: ClientSession,
 export function handleSetAiSlot(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
   if (!room || room.isPlaying || r.remaining < 4) return;
+  if (room.kind === "exchange" || room.kind === "chatting") return;
   const hostSlot = r.u8();
   const targetSlot = r.u8();
   const levelOrAction = r.u8();
   const teamOrPrev = r.u8();
+  if (targetSlot >= room.maxPlayers || targetSlot > 7) return;
   const sl = room.slots[targetSlot];
-  if (!sl || sl.state === "player" || targetSlot > 7) return;
+  if (!sl || sl.state === "player") return;
 
   if (levelOrAction === 0xff) {
+    if (sl.state !== "ai") return;
     sl.state = "open";
     sl.ready = false;
   } else {
@@ -885,7 +888,9 @@ export function handleRoomEmoticon(world: WorldState, session: ClientSession, r:
 export function handlePracticeLevel(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
   if (!room || room.isPlaying) return;
+  if (room.kind === "exchange" || room.kind === "chatting") return;
   const slotIdx = r.remaining >= 1 ? r.u8() : 0;
+  if (slotIdx >= room.maxPlayers) return;
   const sl = room.slots[slotIdx];
   const cur = sl ? Math.max(1, Math.min(31, sl.aiDifficulty || 1)) : 1;
   let level = cur;
@@ -1087,12 +1092,14 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
       if (r.remaining < 20) break;
       const rawId = r.u32();
       r.raw(16); // SYSTEMTIME
-      const byItemId = owned.find((row) => row.item_id === rawId && !pickedUids.has(row.uid));
+      const byItemId = owned.find(
+        (row) => row.item_id === rawId && !pickedUids.has(row.uid) && !isInventoryExpired(row, now),
+      );
       const inv = byItemId ?? owned.find((row) => row.uid === rawId && !pickedUids.has(row.uid));
       if (!inv) continue;
       const def = SHOP_ITEM_MAP.get(inv.item_id);
       if (!def || !def.marketable) continue;
-      if (inv.expire_ms > 0 && inv.expire_ms <= now) continue;
+      if (isInventoryExpired(inv, now)) continue;
       pickedUids.add(inv.uid);
       items.push({
         itemUid: inv.uid,
@@ -1118,7 +1125,7 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
   if (action === 4 && mySlot.exchangeOffer) {
     mySlot.exchangeOffer.confirmed = true;
     const myChar = world.db.getCharacterById(mySlot.charId);
-    if (otherSlot?.exchangeOffer?.confirmed) {
+    if (otherSlot?.exchangeOffer?.confirmed && otherSlot.charId !== mySlot.charId) {
       const offA = mySlot.exchangeOffer;
       const offB = otherSlot.exchangeOffer;
       const tx = world.db.db.transaction((): boolean => {

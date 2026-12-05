@@ -523,7 +523,7 @@ export function handleGuildList(world: WorldState, session: ClientSession, r: Pa
   if (r.remaining < 6) return;
   r.str(); // userName
   if (r.remaining < 4) return;
-  const page = r.u32();
+  const page = Math.min(r.u32(), 100_000);
   const { items, total } = world.db.listGuilds(page, 10);
   const w = PacketWriter.withOpcode(292, 3);
   w.u16(items.length);
@@ -538,7 +538,7 @@ export function handleGuildList(world: WorldState, session: ClientSession, r: Pa
 export function handleGuildSearch(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 2) return;
   const first = r.str();
-  const keyword = r.remaining >= 2 ? r.str().trim() : first.trim();
+  const keyword = (r.remaining >= 2 ? r.str() : first).trim().slice(0, 64);
   const items = world.db.searchGuilds(keyword);
   const w = PacketWriter.withOpcode(293, 3);
   w.u16(items.length);
