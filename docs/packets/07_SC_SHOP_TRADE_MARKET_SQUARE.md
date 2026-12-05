@@ -18,7 +18,7 @@
 | `104` | `0x0068` | `sub_5845A7` | `u8 slot, u32 authKey` | 原房間成員離房同步 |
 | `118` | `0x0076` | `sub_58662A` | `u8 code` | 商場狀態提示 |
 | `199` | `0x00C7` | `sub_586535` / `595C4A` | `u32 cashBalance`, `u8 okFlag`（TW 須送 **`1`**；送 **`0`** 會觸發 `Sleep(5)` + 重送 `C→S 272(1)` 迴圈！） *(CN `IsNation(4)` 另接 `str`)* | **點數餘額查詢回覆**（對應 `C→S 272`） |
-| `200` | `0x00C8` | `sub_587D68` / `59998F` / `642AAA` + **`sub_612C03`** | `Shop`: `u8 flag, u16 sub` + `BuyResult`<br>`MyPage/Gacha`: `u16 sub` + `BuyResult`<br>**`BuyResult` (`sub_612C03`)**：`u8 status`：<br>· `0, 2, 21` = 成功：`raw(8) expireTime64`<br>· `4` = 對方已持有：`u32 itemId, str target, str msg` *(KR 另有 `str`)*<br>· `6, 9, 15, 18` = 額度／數量／期限／前置限制：`u32 limitOrReqItemId`<br>· 其他失敗碼：`1/5/22`=ErrorBuying, `3`=NotRegisteredUser, `7`=GiftUnderAge, `8`=NotReadyFunction, `10/11`=SSNMismatched, `12`=NexonPassMismatched, `13`=YouGotFreeItemAlready, `16`=CannotPresentForLevel, `19`=QuestItemFail, `20`=CoupleBuyFail | **購買商品／贈禮回覆**（對應 `C→S 273 / 283`） |
+| `200` | `0x00C8` | `sub_587D68` / `59998F` / `642AAA` + **`sub_612C03`** | **直接為 `BuyResult`（無前導 `playerIdx`／`shopItemId`！**三處函式皆先 `a2[7]=0; R_u16(a2);` 倒回重讀封包 `opcode=200`，`587D68` 開頭 `R_u8` 僅預讀 `status`！）<br>**`BuyResult` (`sub_612C03`)**：`u8 status`：<br>· `0, 2, 21` = 成功：`raw(8) expireTime64`<br>· `4` = 對方已持有：`u32 itemId, str target, str msg` *(KR 另有 `str`)*<br>· `6, 9, 15, 18` = 額度／數量／期限／前置限制：`u32 limitOrReqItemId`<br>· 其他失敗碼：`1/5/22`=ErrorBuying, `3`=NotRegisteredUser, `7`=GiftUnderAge, `8`=NotReadyFunction, `10/11`=SSNMismatched, `12`=NexonPassMismatched, `13`=YouGotFreeItemAlready, `16`=CannotPresentForLevel, `19`=QuestItemFail, `20`=CoupleBuyFail | **購買商品／續期回覆**（對應 `C→S 273 / 285`） |
 | `202` | `0x00CA` | `sub_60F3F8` | `u8 status, u32 a, u32 b` | **點數儲值網頁啟動**（對應 `C→S 281`；會**最小化 `CA.exe` 並呼叫 `ShellExecuteA("open", url)`**，切勿於 `C→S 37` 登入商場時自動下發！） |
 | `203` | `0x00CB` | `sub_595DA6` (`MyPage`) | `u8 code`（**`2`=刪除成功**，後接 `u32 itemUid, u32 itemId`；**`0`=`ErrorWhileDeletingItems`**；`1`=SSNMismatched；`3`=NexonPassMismatched） | 刪除背包道具回覆（對應 `C→S 274`） |
 | `205` | `0x00CD` | `sub_58A45C` + `588A62` | `u8 code`（**TW `IsNation(8)`** 走 `588A62` 錯誤碼表；**非零成功極性：`code==1` 為成功**、`3`=已使用）：<br>· 成功（`code==1`）：`u32 cnt, raw(8) serverNowOleDate, cnt × (u32 itemId, u32 qty, u32 days, u32 uid)`（`days==0` 視為永久 `100000` 日）<br>· 失敗 `code==19`（非TW為 `9`）：`u16 maxCount`（`CantPresentExceed`）；其餘 `0, 2..20, 99` 無尾欄 | **序號／酷碰券兌換回覆**（對應 `C→S 284`） |
@@ -26,7 +26,7 @@
 | `214` | `0x00D6` | `sub_58991E` | `u32 rewardKind`：`0`=無/略過；`1`=`u32 uid, u32 itemId, u32 param`（道具）；`2`=`u32 lucciWon, u32 unused`（加 Lucci 並顯示 `QMarkSysMsgGetLucci`） | **問號優惠券輪盤獎勵回覆**（對應 `C→S 288`） |
 | `215` | `0x00D7` | inline | `u32 itemId` | 刷新單一商品顯示 |
 | `238` | `0x00EE` | `sub_58599C` | `str targetName, u32 shopItemId, raw(8) time64` + `BuyResult` | 贈送禮物確認結果 |
-| `255` | `0x00FF` | `sub_58739C` | `u8 ok, u32 resultId, str msg, SmartStream itemStream, 4 × (u32 a, u32 b)` | **轉蛋／抽獎開獎結果**（對應 `C→S 310`） |
+| `255` | `0x00FF` | `sub_58739C` | `u8 ok`（**非零成功極性：`0`=`ErrorBuying` 無尾欄；`!=0`（送 `1`）為成功**）：`u32 consumedItemId`（`sub_6189CD→604ECE` 扣本地背包）, `str msg`, `SmartStream shopItem`（`sub_610661→60C3AB→60C05D` **單筆 21 欄 `ShopItem`**，非空清單！）, `4 × (u32 itemId, u32 qty)` | **轉蛋／抽獎開獎結果**（對應 `C→S 310`） |
 | `257` | `0x0101` | `sub_646DB8` | *(empty)* | 購物車／轉蛋視窗刷新 |
 | `258` | `0x0102` | `sub_646C3A` | `u32 cnt, cnt × (u32, u32, u32, str)` | 購物車／轉蛋清單（對應 `C→S 317`） |
 | `259` | `0x0103` | `sub_64436D` | `u32 cnt, cnt × (u32 a, u32 b)` | 購物車組合／集字結果（對應 `C→S 315`） |

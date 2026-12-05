@@ -6,29 +6,30 @@
  *   S->C 196  (sub_619550): u8 playerCnt, playerCnt * (u32 itemCnt, InventoryItem[])
  *   S->C 197  Save equipment ack
  *   S->C 198  (sub_61B9DB): u8 playerCnt, playerCnt * 8 * (u32 itemId, str text)
- *   S->C 199  (sub_586535, TW IsNation(4)=False): u32 cashBalance, u8 flag
- *   S->C 200  (sub_587D68 -> sub_612C03): u8 playerIdx, u16 sub, BuyResult (u8 0/2/21 + raw(8) oleDate)
- *   S->C 203  (sub_595DA6): u8 status (0=ok, 1=fail; only 2 reads u32 itemId, u32 slot)
+ *   S->C 199  (sub_586535, TW IsNation(4)=False): u32 cashBalance, u8 okFlag (1=done; 0 retries!)
+ *   S->C 200  (sub_587D68 / 59998F / 642AAA -> sub_612C03): direct BuyResult (u8 status, [0/2/21: raw(8) oleDate])
+ *             NOTE: all 3 handlers rewind cursor a2[7]=0 to re-read opcode u16(200) — NO leading playerIdx/itemId!
+ *   S->C 203  (sub_595DA6): u8 status (2=ok + u32 itemUid + u32 itemId; 0=ErrorWhileDeletingItems; 1=SSN; 3=pass)
  *   S->C 204  (sub_4DB643 -> sub_619D29): u8 cnt, cnt * (u8 flag=1, u32 uid, u8 type=200, u32 itemId, u32 days, u8, u8, u16 qty, str sender, str msg)
  *   S->C 205  (sub_58A45C): u8 status (1=ok!), [1: u32 cnt, raw(8) nowOleDate, cnt*(u32 itemId, u32 qty, u32 days, u32 uid)]
- *   S->C 212  (sub_59967C): u8 status (0=ok: str nick, u32 uid, u32 refund, u32 newLucci)
+ *   S->C 212  (sub_59967C): u8 status (0=ok: str nick, u32 uid, u32 itemId, u32 deltaPayout; 1=fail; 2=closed)
  *   S->C 213  (sub_4DE4F2): u8 ok (1=ok, 0=fail), u8 playerIdx, [if ok!=0: str newName] (C->S 287)
- *   S->C 214  (sub_58991E): u32 subType (2 -> u32 giftId, u32 status) (C->S 289 / 291)
+ *   S->C 214  (sub_58991E): u32 rewardKind (0=none, 1=item(3*u32), 2=lucci(u32 won, u32 0)) (C->S 288)
  *   S->C 221  (sub_58D3EB): SlotAppearanceCompact, u32 a, u32 b (C->S 293 target wardrobe preview)
  *   S->C 222  (sub_58DBB5): str introText (C->S 292 target MyInfo intro)
  *   S->C 238  (sub_58599C -> sub_612C03): str targetName, u32 itemId, raw(8) oleDate, BuyResult (u8 0 + raw(8) oleDate)
  *   S->C 240  (sub_4C5168): u8 cnt, cnt * UserSummary (C->S 314 friend/extra list)
- *   S->C 255  (sub_58739C): u8 status (0=ok), u32 rewardItemId, str msg, SmartStream, 4 * (u32 itemId, u32 qty)
+ *   S->C 255  (sub_58739C): u8 ok (0=ErrorBuying; 1=ok: u32 ticketItemId, str msg, ShopItem SmartStream, 4*(u32 id, u32 qty))
  *   S->C 257  (sub_646DB8): empty (C->S 316 basket clear / refresh)
  *   S->C 258  (sub_646C3A): u32 cnt, cnt * (u32 itemId, u32 a, u32 b, str label) (C->S 317/318 basket)
  *   S->C 259  (sub_64436D): u32 cnt, cnt * (u32 a, u32 b) (C->S 315 basket combo)
- *   S->C 267  Shop preview / category ack (C->S 275)
- *   S->C 353  (sub_596A60): u8 err (0=ok: u32 guildMark, u8 flag) (C->S 377 guild mark item)
+ *   S->C 267  (sub_4DBF1D -> sub_6062CD): u8 playerCnt, playerCnt * (u32 n, n * (u32, u32, u32)) (NOT emitted on C->S 275 ack)
+ *   S->C 353  (sub_596A60): u8 err (0=ok: u32 itemUid, u8 playerIdx) (C->S 377 guild mark item)
  */
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { writeSlotAppearanceCompact } from "../codec/structs.ts";
-import { DEFAULT_SHOP_ITEMS, SHOP_ITEM_MAP } from "../data/catalogs.ts";
+import { DEFAULT_SHOP_ITEMS, SHOP_ITEM_MAP, encodeSingleShopItemStream } from "../data/catalogs.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { sendFullInventory, sendFullMacros, sendItemCatalog } from "./login.ts";
@@ -58,7 +59,7 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
 
   const def = SHOP_ITEM_MAP.get(shopItemId);
   if (!def) {
-    sendBuyFail(session, 0, shopItemId, 1);
+    sendBuyFail(session, 1);
     return;
   }
 
@@ -77,13 +78,13 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
 
   if (def.currency === "cash") {
     if (acc.cash_balance < def.price) {
-      sendBuyFail(session, 0, shopItemId, 5); // insufficient balance
+      sendBuyFail(session, 5); // ErrorBuying (insufficient cash)
       return;
     }
     acc.cash_balance = world.db.adjustCash(acc.id, -def.price);
   } else {
     if (ch.lucci < def.price) {
-      sendBuyFail(session, 0, shopItemId, 5); // insufficient lucci
+      sendBuyFail(session, 5); // ErrorBuying (insufficient lucci)
       return;
     }
     ch.lucci = world.db.adjustLucci(ch.id, -def.price);
@@ -104,10 +105,9 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
   p.account = acc;
   p.character = ch;
 
-  // S->C 200 (sub_587D68 -> sub_612C03): u8 playerIdx, u16 sub, u8 status(0=ok), raw(8) oleDate
+  // S->C 200 (sub_587D68 / 59998F / 642AAA -> sub_612C03): direct BuyResult!
+  // All three client handlers rewind cursor (a2[7]=0; R_u16) to re-read opcode 200 — NO leading playerIdx/itemId.
   const w = PacketWriter.withOpcode(200, 3);
-  w.u8(0); // playerIdx
-  w.u16(shopItemId & 0xffff);
   w.u8(0); // sub_612C03 status == 0 -> success (new item)
   w.oleDate(created.expire_ms);
   session.send(w);
@@ -116,10 +116,8 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
   handleQueryBalance(world, session);
 }
 
-function sendBuyFail(session: ClientSession, playerIdx: number, shopItemId: number, errCode: number): void {
+function sendBuyFail(session: ClientSession, errCode: number): void {
   const w = PacketWriter.withOpcode(200, 3);
-  w.u8(playerIdx);
-  w.u16(shopItemId & 0xffff);
   w.u8(errCode);
   session.send(w);
 }
@@ -152,13 +150,20 @@ export function handleDeleteItem(world: WorldState, session: ClientSession, r: P
   session.send(w);
 }
 
-/** C->S 275: Shop category/item check or quick extend -> S->C 267. */
-export function handleShopItemCheck(session: ClientSession, r: PacketReader): void {
-  const itemId = r.remaining >= 4 ? r.u32() : 0;
-  const w = PacketWriter.withOpcode(267, 3);
-  w.u8(SHOP_ITEM_MAP.has(itemId) ? 0 : 1);
-  w.u32(itemId);
-  session.send(w);
+/**
+ * C->S 275 (sub_619D29 L477382): Automatic gift/item notification receipt ack sent after S->C 204:
+ *   u8 playerIdx, u16 count, count * (u32 key, u32 val)
+ * NOTE: Never reply with S->C 267(u8 1, u32 val) — sub_4DBF1D -> sub_6062CD treats u8 as playerCnt
+ * and u32 as a loop count reading n * 12 bytes (instant OOM / EOF crash)!
+ */
+export function handleShopItemCheck(_session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 3) return;
+  r.u8(); // playerIdx
+  const count = r.u16();
+  for (let i = 0; i < count && r.remaining >= 8; i++) {
+    r.u32(); // key / itemId
+    r.u32(); // val / param
+  }
 }
 
 /** C->S 277: Save dirty equipment changes -> S->C 197. */
@@ -259,8 +264,13 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
   w.str(targetName);
   w.u32(shopItemId);
   w.oleDate(0);
-  if (!def || !target) {
-    w.u8(1); // target or item not found
+  if (!target) {
+    w.u8(3); // sub_612C03 case 3: NotRegisteredUser
+    session.send(w);
+    return;
+  }
+  if (!def) {
+    w.u8(1); // sub_612C03 case 1: ErrorBuying
     session.send(w);
     return;
   }
@@ -315,7 +325,7 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
   const p = session.primary;
   if (!p) return;
   const code = r.str().trim();
-  const targetName = r.str().trim();
+  const targetName = r.remaining >= 2 ? r.str().trim() : "";
   const target = targetName ? world.db.getCharacterByNickname(targetName) : p.character;
   const w = PacketWriter.withOpcode(205, 3);
   if (!target) {
@@ -351,15 +361,14 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
   const itemUid = r.remaining >= 4 ? r.u32() : 0;
   const inv = world.db.getInventoryItem(p.character.id, itemUid);
   if (!inv) {
-    sendBuyFail(session, 0, 0, 1);
+    sendBuyFail(session, 1);
     return;
   }
   const newExp = Math.max(Date.now(), inv.expire_ms) + 30 * 86400000;
   world.db.db.query("UPDATE inventory SET expire_ms = ? WHERE uid = ?").run(newExp, inv.uid);
 
+  // S->C 200 (sub_59998F -> a2[7]=0; R_u16; sub_612C03): direct BuyResult (status=2 + raw(8) oleDate)
   const w = PacketWriter.withOpcode(200, 3);
-  w.u8(0);
-  w.u16(inv.item_id & 0xffff);
   w.u8(2); // extended (sub_612C03 success code 2 -> raw(8) expireTime64)
   w.oleDate(newExp);
   session.send(w);
@@ -575,7 +584,8 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
   } else {
     const acc = world.db.getAccountById(p.account.id)!;
     if (acc.cash_balance < 50) {
-      w.u8(1); // no ticket / insufficient cash
+      // sub_58739C L353369: R_u8 == 0 (when gacha dlg open) -> "ErrorBuying" (no trailing bytes!)
+      w.u8(0);
       session.send(w);
       return;
     }
@@ -583,11 +593,12 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
   }
 
   const reward = world.db.addInventoryItem(p.character.id, picked.itemId, picked.quantity);
-  // sub_58739C: u8 0, u32 rewardItemId, str rewardName, SmartStream, 4 * (u32 itemId, u32 qty)
-  w.u8(0);
-  w.u32(picked.itemId);
+  // sub_58739C L353369: u8 1 = ok (!=0), u32 consumedTicketItemId (sub_6189CD->604ECE), str msg,
+  // SmartStream (sub_610661->60C3AB->60C05D single 21-field ShopItem), 4 * (u32 itemId, u32 qty)
+  w.u8(1);
+  w.u32(gachaItemId > 0 ? gachaItemId : picked.itemId);
   w.str(picked.name);
-  w.smartStream(world.emptyListStream.encoded);
+  w.smartStream(encodeSingleShopItemStream(picked).encoded);
   w.u32(reward.item_id);
   w.u32(reward.quantity);
   for (let i = 1; i < 4; i++) {

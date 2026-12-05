@@ -164,7 +164,7 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | `240` | `0x00F0` | `sub_4C5168` | `u8 cnt, cnt × UserSummary` | 好友／額外玩家清單 |
 | `242..245` | `0xF2..0xF5` | `sub_49CFD2` | `242`: `49C1ED` (`u8 code`: `10`=成功, `11`=無此ID, `12`=不可寄給自己, `13`=長度錯誤, `14`=信箱已滿, `17`=Lucci不足)<br>`243`: `49CDCF` (`u8 code==15, u8 cnt, cnt×(u32 id, str from, str msg, 4×u16 time, u8 isRead)`)<br>`244`: `497DFC` (`u8 ok`, 刪單筆，無尾隨 `u32`)<br>`245`: `497E13` (`u8 ok`, 刪全部) | **紙條系統回覆（Memo）**（對應 `C→S 300..303`） |
 | `246` | `0x00F6` | `sub_66C92C` | `u8 unreadCount` | 新紙條未讀通知 |
-| `248` | `0x00F8` | `sub_4DBE62` / `5A45D7` | `u8 playerIdx, u32 val, u8 hasData, [if !=0: sub_64AC4E]` | 任務進度同步 |
+| `248` | `0x00F8` | `sub_4DBE62` / `5A45D7` | `u8 playerIdx, u32 questId`, *(若 `CStage` 須 `playerIdx < localCnt`)* `u32 recCnt, recCnt × raw(36)`（`sub_64AEF9`，`HasFlag(34)` TW=False）, `u8 hasActive`, `[if !=0: sub_64AC4E: u32 cnt, cnt × (u32 questId, u8 flag, 6 × u32 progress)]`（**`flag==0` 與 `flag!=0` 兩分支皆讀 `6 × u32`！**） | 任務進度同步 |
 | `250..254` | `0xFA..0xFE` | `63FA88, 63DD3F, 63FD1D, 63FC3C, 63FCE9` | `250`: 情侶總表 `u8 cnt, cnt×(u8 has, [u8 lv, str partner], u16, [str])`<br>`251`: 收到求婚 `u8 idx, str from, str msg, u8 ring`<br>`252`: 求婚結果 `u8 idx, u8 code, str s1, str s2, [if code==13: u8]`<br>`253`: 情侶更新 `u8 idx, u8 state, str partner`<br>`254`: 分手通知 `u8 idx` | **情侶系統（Couple）**（對應 `C→S 307..309`） |
 | `256` | `0x0100` | `sub_4DB778` → `4C51BC` | `playerCnt × (u8 has, [if !=0: UserSummary, u32, u8])` | 自身大廳資料刷新 |
 | `260` | `0x0104` | inline | `u8 val` | Stage 旗標 |

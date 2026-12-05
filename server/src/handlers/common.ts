@@ -261,7 +261,12 @@ export function handleSyncSelectedChar(world: WorldState, session: ClientSession
   }
 }
 
-/** C->S 43 (sub_5A3B6A): Quest accept / advance (u8 playerIdx, u32 questId, u32 param) -> S->C 248 (sub_5A45D7). */
+/**
+ * C->S 43 (sub_5A3B6A): Quest accept / advance (u8 playerIdx, u32 questId, u32 param)
+ * -> S->C 248 (CStage::sub_4DBE62 / CQuestDlg::sub_5A45D7 -> sub_64AEF9 + optional sub_64AC4E).
+ * TW wire (HasFlag(34)=False): u8 playerIdx, u32 questId, u32 recordCnt, recordCnt*raw(36), u8 hasActive,
+ * [if hasActive!=0: u32 activeCnt, activeCnt*(u32 questId, u8 flag, 6*u32 progress)].
+ */
 export function handleQuestAdvance(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
@@ -274,11 +279,15 @@ export function handleQuestAdvance(world: WorldState, session: ClientSession, r:
   const w = PacketWriter.withOpcode(248, 3);
   w.u8(playerIdx);
   w.u32(questId);
-  w.u8(0); // in progress
+  w.u32(0); // sub_64AEF9: recordCnt = 0 (unconditional; HasFlag(34) is TW=False)
+  w.u8(0); // hasActive = 0 (skip sub_64AC4E)
   session.send(w);
 }
 
-/** C->S 44 (sub_59F41B): Quest complete / claim reward (u8 playerIdx, u32 questId, u32 param) -> S->C 248 + Lucci bonus. */
+/**
+ * C->S 44 (sub_59F41B): Quest complete / claim reward (u8 playerIdx, u32 questId, u32 param)
+ * -> S->C 248 + Lucci bonus.
+ */
 export function handleQuestComplete(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
@@ -296,10 +305,12 @@ export function handleQuestComplete(world: WorldState, session: ClientSession, r
   const w = PacketWriter.withOpcode(248, 3);
   w.u8(playerIdx);
   w.u32(questId);
-  w.u8(1); // hasData = 1 -> sub_64AC4E: u32 cnt, cnt * (u32 questId, u8 isActive)
+  w.u32(0); // sub_64AEF9: recordCnt = 0 (unconditional; each record is 0x24 = 36 bytes)
+  w.u8(1); // hasActive = 1 -> sub_64AC4E: u32 cnt, cnt * (u32 questId, u8 flag, 6 * u32)
   w.u32(1);
   w.u32(questId);
-  w.u8(0); // completed (inactive; no 6*u32 progress array)
+  w.u8(0); // completed (inactive) — sub_64AC4E reads 6 * u32 in BOTH flag!=0 and flag==0 branches!
+  for (let i = 0; i < 6; i++) w.u32(0);
   session.send(w);
 }
 

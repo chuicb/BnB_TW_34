@@ -545,3 +545,34 @@ export function encodeEmptyListStream(): EncodedSmartStream {
   s.u16(0);
   return s.finish(false);
 }
+
+/**
+ * Build single-ShopItem SmartStream matching CA.exe sub_60C05D (ShopItem::Deserialize),
+ * consumed by S->C 255 (sub_58739C -> sub_610661 -> sub_60C3AB -> sub_60C05D).
+ * Exact 21 unconditional fields (50 fixed bytes + 2 strings, TW v34).
+ */
+export function encodeSingleShopItemStream(it: ShopItemDef): EncodedSmartStream {
+  const s = new SmartStreamWriter(160);
+  s.u32(it.itemId); // +8: shopItemId
+  s.u8(it.category); // +20: category
+  s.str(it.name); // +32: name
+  s.u16(0); // +80
+  s.u16(0); // +92
+  s.u32(it.itemId); // +104: base itemId (looked up in CUserItemMan dword_8D1930)
+  s.u32(it.days > 0 ? it.days : it.quantity); // +116
+  s.str(it.desc); // +128: description
+  s.u32(0); // +152
+  s.u32(0); // +164
+  s.u16(Math.min(0xffff, it.days)); // +176: days
+  s.u8(it.currency === "cash" ? 1 : 0); // +188: currency
+  s.u16(Math.min(0xffff, Math.max(1, it.quantity))); // +200: quantity
+  s.u16(0); // +212: minLevel
+  s.u16(0); // +224: maxLevel
+  s.u32(it.price); // +236 (copied to +356): price
+  s.u8(0); // +248
+  s.u8(0); // +260
+  s.u32(0); // +272
+  s.u16(0); // +284
+  s.u32(0); // +296
+  return s.finish(false);
+}

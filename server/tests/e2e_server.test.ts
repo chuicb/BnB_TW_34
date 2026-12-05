@@ -1058,7 +1058,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     const q248a = await p1.chClient.waitOpcode(248);
     expect(q248a.reader.u8()).toBe(0);
     expect(q248a.reader.u32()).toBe(101);
-    expect(q248a.reader.u8()).toBe(0);
+    expect(q248a.reader.u32()).toBe(0); // sub_64AEF9: recordCnt = 0 (unconditional; HasFlag(34) TW=False)
+    expect(q248a.reader.u8()).toBe(0); // hasActive = 0
+    expect(q248a.reader.remaining).toBe(0);
 
     const lucciBeforeQ = srv.db.getCharacterById(bazziRow.id)!.lucci;
     const qDone = PacketWriter.withOpcode(44, 2);
@@ -1069,10 +1071,12 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     const q248b = await p1.chClient.waitOpcode(248);
     expect(q248b.reader.u8()).toBe(0);
     expect(q248b.reader.u32()).toBe(101);
-    expect(q248b.reader.u8()).toBe(1); // hasData = 1 -> sub_64AC4E
+    expect(q248b.reader.u32()).toBe(0); // sub_64AEF9: recordCnt = 0
+    expect(q248b.reader.u8()).toBe(1); // hasActive = 1 -> sub_64AC4E
     expect(q248b.reader.u32()).toBe(1);
     expect(q248b.reader.u32()).toBe(101);
     expect(q248b.reader.u8()).toBe(0);
+    for (let i = 0; i < 6; i++) expect(q248b.reader.u32()).toBe(0); // sub_64AC4E reads 6*u32 in BOTH branches!
     expect(q248b.reader.remaining).toBe(0);
     expect(srv.db.getCharacterById(bazziRow.id)!.lucci).toBe(lucciBeforeQ + 300);
 
@@ -1116,15 +1120,13 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p16Shop.reader.u32()).toBe(0);
     expect(p16Shop.reader.remaining).toBe(0);
 
-    // Buy Lucci item 1001 -> S->C 200 (sub_587D68 -> sub_612C03: u8 pIdx, u16 sub, u8 0, raw(8) oleDate) + S->C 196
+    // Buy Lucci item 1001 -> S->C 200 (sub_587D68 rewinds a2[7]=0; R_u16 -> sub_612C03: direct u8 0, raw(8) oleDate) + S->C 196
     const buy = PacketWriter.withOpcode(273, 2);
     buy.u32(1001);
     buy.u32(0);
     shopP1.send(buy);
     const p200 = await shopP1.waitOpcode(200);
-    expect(p200.reader.u8()).toBe(0); // playerIdx
-    expect(p200.reader.u16()).toBe(1001); // shopItemId
-    expect(p200.reader.u8()).toBe(0); // status = 0 (ok)
+    expect(p200.reader.u8()).toBe(0); // BuyResult status = 0 (ok, NO leading playerIdx/itemId!)
     p200.reader.raw(8); // expireTime64
     expect(p200.reader.remaining).toBe(0);
     await shopP1.waitOpcode(196);
@@ -1236,15 +1238,39 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect((await shopP1.waitOpcode(197)).reader.u8()).toBe(0);
     expect(srv.db.getInventoryItem(bazziRow.id, eqItem.uid)?.equip_slot).toBe(3);
 
-    // Gachapon spin (C->S 310 -> S->C 255: u8 0, u32 id, str name, SmartStream, 4 * (u32, u32)!)
+    // Gachapon spin (C->S 310 -> S->C 255: sub_58739C u8 1=ok, u32 ticketId, str name, ShopItem SmartStream, 4*(u32,u32))
     const gacha = PacketWriter.withOpcode(310, 2);
     gacha.u32(4001);
     shopP1.send(gacha);
     const p255 = await shopP1.waitOpcode(255);
-    expect(p255.reader.u8()).toBe(0);
-    expect(p255.reader.u32()).toBeGreaterThan(0);
-    p255.reader.str();
-    p255.reader.smartStream();
+    expect(p255.reader.u8()).toBe(1); // 1 = ok (0 = ErrorBuying!)
+    expect(p255.reader.u32()).toBe(4001); // consumed ticket itemId
+    const gachaName = p255.reader.str();
+    const gachaStream = new SmartStreamReader(decodeSmartStream(p255.reader.smartStream()).raw);
+    // Verify sub_60C05D (ShopItem::Deserialize) exact 21 fields
+    const sShopId = gachaStream.u32();
+    expect(sShopId).toBeGreaterThan(0);
+    gachaStream.u8(); // category
+    expect(gachaStream.str()).toBe(gachaName);
+    gachaStream.u16();
+    gachaStream.u16();
+    expect(gachaStream.u32()).toBe(sShopId); // +104 base itemId
+    gachaStream.u32();
+    gachaStream.str(); // desc
+    gachaStream.u32();
+    gachaStream.u32();
+    gachaStream.u16(); // days
+    gachaStream.u8(); // currency
+    gachaStream.u16(); // quantity
+    gachaStream.u16(); // minLevel
+    gachaStream.u16(); // maxLevel
+    gachaStream.u32(); // price
+    gachaStream.u8();
+    gachaStream.u8();
+    gachaStream.u32();
+    gachaStream.u16();
+    gachaStream.u32();
+    expect(gachaStream.remaining).toBe(0);
     for (let i = 0; i < 4; i++) {
       p255.reader.u32();
       p255.reader.u32();
@@ -2306,9 +2332,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     ext.u32(invItem.uid);
     h.chClient.send(ext);
     const extRes = await h.chClient.waitOpcode(200);
-    extRes.reader.u8();
-    extRes.reader.u16();
-    expect(extRes.reader.u8()).toBe(2);
+    expect(extRes.reader.u8()).toBe(2); // sub_59998F -> sub_612C03 direct BuyResult (NO leading playerIdx/itemId!)
     extRes.reader.raw(8); // expireTime64
     expect(extRes.reader.remaining).toBe(0);
 
@@ -3071,5 +3095,117 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
 
     // Both leave -> verify empty Exchange room cleanup & SC 86 miss + SC 89 delete
     for (const c of [h, g, lh, lg, eh, eg]) c.chClient.close();
+  });
+
+  test("Phase 13 audit: SC 200 direct BuyResult, SC 255 polarity + ShopItem SmartStream, SC 248 sub_64AEF9/64AC4E, CS 275 safe ack, SC 238 NotRegisteredUser", async () => {
+    const u = await loginAndEnterChannel(srv, "p13user", "pass1234", 1);
+    const chRow = srv.db.getCharacterByNickname(u.nickname)!;
+    const accRow = srv.db.getAccountById(chRow.account_id)!;
+
+    // 1. SC 248 (CStage::sub_4DBE62 / CQuestDlg::sub_5A45D7 -> sub_64AEF9 + sub_64AC4E) exact byte lengths
+    const qa = PacketWriter.withOpcode(43, 2);
+    qa.u8(0);
+    qa.u32(777);
+    qa.u32(2);
+    u.chClient.send(qa);
+    const r248a = await u.chClient.waitOpcode(248);
+    expect(r248a.reader.remaining).toBe(10); // u8 + u32 + u32(recCnt=0) + u8(hasActive=0)
+    expect(r248a.reader.u8()).toBe(0);
+    expect(r248a.reader.u32()).toBe(777);
+    expect(r248a.reader.u32()).toBe(0);
+    expect(r248a.reader.u8()).toBe(0);
+    expect(r248a.reader.remaining).toBe(0);
+
+    const qc = PacketWriter.withOpcode(44, 2);
+    qc.u8(0);
+    qc.u32(777);
+    qc.u32(0);
+    u.chClient.send(qc);
+    const r248c = await u.chClient.waitOpcode(248);
+    expect(r248c.reader.remaining).toBe(43); // 10 + u32(1) + u32(777) + u8(0) + 6*u32(0)
+    expect(r248c.reader.u8()).toBe(0);
+    expect(r248c.reader.u32()).toBe(777);
+    expect(r248c.reader.u32()).toBe(0);
+    expect(r248c.reader.u8()).toBe(1);
+    expect(r248c.reader.u32()).toBe(1);
+    expect(r248c.reader.u32()).toBe(777);
+    expect(r248c.reader.u8()).toBe(0);
+    for (let i = 0; i < 6; i++) expect(r248c.reader.u32()).toBe(0);
+    expect(r248c.reader.remaining).toBe(0);
+
+    // 2. SC 200 direct BuyResult failure codes (1B payload, NOT [0, lo, hi, code]!)
+    const buyBad = PacketWriter.withOpcode(273, 2);
+    buyBad.u32(999999);
+    buyBad.u32(0);
+    u.chClient.send(buyBad);
+    const r200Bad = await u.chClient.waitOpcode(200);
+    expect(r200Bad.reader.remaining).toBe(1);
+    expect(r200Bad.reader.u8()).toBe(1); // ErrorBuying
+
+    // Drain cash & lucci to 0 -> buy fails with 1B status=5, extend missing fails with 1B status=1
+    srv.db.adjustCash(accRow.id, -accRow.cash_balance);
+    const curLucci = srv.db.getCharacterById(chRow.id)!.lucci;
+    srv.db.adjustLucci(chRow.id, -curLucci);
+
+    const buyPoor = PacketWriter.withOpcode(273, 2);
+    buyPoor.u32(1001);
+    buyPoor.u32(0);
+    u.chClient.send(buyPoor);
+    const r200Poor = await u.chClient.waitOpcode(200);
+    expect(r200Poor.reader.remaining).toBe(1);
+    expect(r200Poor.reader.u8()).toBe(5); // ErrorBuying (insufficient lucci)
+
+    const extMiss = PacketWriter.withOpcode(285, 2);
+    extMiss.u32(88888888);
+    u.chClient.send(extMiss);
+    const r200ExtMiss = await u.chClient.waitOpcode(200);
+    expect(r200ExtMiss.reader.remaining).toBe(1);
+    expect(r200ExtMiss.reader.u8()).toBe(1);
+
+    // 3. SC 255 gachapon fail polarity: u8 0 = ErrorBuying (1B, NO trailing bytes!)
+    const gachaFail = PacketWriter.withOpcode(310, 2);
+    gachaFail.u32(4001);
+    u.chClient.send(gachaFail);
+    const r255Fail = await u.chClient.waitOpcode(255);
+    expect(r255Fail.reader.remaining).toBe(1);
+    expect(r255Fail.reader.u8()).toBe(0);
+
+    // 4. SC 238 gift to nonexistent user -> BuyResult status 3 (NotRegisteredUser)
+    const giftMiss = PacketWriter.withOpcode(283, 2);
+    giftMiss.u32(1001);
+    giftMiss.str("nobody_p13_xyz");
+    giftMiss.str("hi");
+    u.chClient.send(giftMiss);
+    const r238Miss = await u.chClient.waitOpcode(238);
+    expect(r238Miss.reader.str()).toBe("nobody_p13_xyz");
+    expect(r238Miss.reader.u32()).toBe(1001);
+    r238Miss.reader.raw(8);
+    expect(r238Miss.reader.u8()).toBe(3); // NotRegisteredUser
+    expect(r238Miss.reader.remaining).toBe(0);
+
+    // 5. CS 275 gift-notification receipt ack (sub_619D29 L477382) must NOT emit bogus SC 267 OOM packet
+    const ack275 = PacketWriter.withOpcode(275, 2);
+    ack275.u8(0); // playerIdx
+    ack275.u16(1); // count = 1
+    ack275.u32(123456); // key
+    ack275.u32(200); // val
+    u.chClient.send(ack275);
+    // Send CS 272 balance probe; first matching reply must be SC 199, NOT SC 267
+    u.chClient.send(PacketWriter.withOpcode(272, 2));
+    const rNext = await u.chClient.waitFor((p) => p.opcode === 199 || p.opcode === 267);
+    expect(rNext.opcode).toBe(199);
+    expect(rNext.reader.u32()).toBe(0);
+    expect(rNext.reader.u8()).toBe(1);
+    expect(rNext.reader.remaining).toBe(0);
+
+    // Also verify CS 284 single-string form does not throw
+    const cpn = PacketWriter.withOpcode(284, 2);
+    cpn.str("NO-SUCH-CODE-P13");
+    u.chClient.send(cpn);
+    const r205 = await u.chClient.waitOpcode(205);
+    expect(r205.reader.u8()).not.toBe(1);
+    expect(r205.reader.remaining).toBe(0);
+
+    u.chClient.close();
   });
 });
