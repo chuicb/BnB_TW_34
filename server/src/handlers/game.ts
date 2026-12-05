@@ -37,7 +37,7 @@ import { ipv4ToHostU32 } from "../config.ts";
 import { isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { GameRoom, WorldState } from "../state/world.ts";
-import { broadcastRoomUpdate } from "./room.ts";
+import { broadcastRoomUpdate, syncBattleRoomMaxPlayers } from "./room.ts";
 
 /** Broadcast S->C 137 when all remaining human players in `room` have finished loading. */
 export function maybeEmitMatchStart(world: WorldState, room: GameRoom): boolean {
@@ -1395,6 +1395,8 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
     s.stage = "prepare";
     s.send(w);
   }
+  // If a player vacated a clamped tail slot mid-match, tighten maxPlayers now that the room returned to waiting.
+  syncBattleRoomMaxPlayers(world, room, false);
   broadcastRoomUpdate(world, room);
   return true;
 }

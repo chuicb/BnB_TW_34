@@ -150,6 +150,8 @@ export interface ServerConfig {
   maxConnectionsPerIp: number;
   /** Idle TCP session disconnect timeout in ms (0 = disabled). */
   idleTimeoutMs: number;
+  /** Optional periodic background DB maintenance sweep interval in ms (0 = disabled; `BNB_MAINTENANCE_INTERVAL_MS`). */
+  maintenanceIntervalMs: number;
   /** Seed the default WELCOME2026 coupon on database startup (set false in production if removed). */
   seedWelcomeCoupon: boolean;
   /** Wait timeout (ms) before starting a round if a player stalls without sending C->S 130. */
@@ -410,6 +412,9 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       overrides.maxConnectionsPerIp ?? parseIntEnv("BNB_MAX_CONNECTIONS_PER_IP", 64, 0, 65535),
     idleTimeoutMs:
       overrides.idleTimeoutMs ?? parseIntEnv("BNB_IDLE_TIMEOUT_MS", 0, 0, 86_400_000),
+    maintenanceIntervalMs:
+      overrides.maintenanceIntervalMs ??
+      parseIntEnv("BNB_MAINTENANCE_INTERVAL_MS", 0, 0, 86_400_000),
     seedWelcomeCoupon:
       overrides.seedWelcomeCoupon ?? (process.env.BNB_SEED_WELCOME_COUPON ?? "true") !== "false",
     matchLoadTimeoutMs:

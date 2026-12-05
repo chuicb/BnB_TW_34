@@ -2,10 +2,10 @@
 
 本文件原為 **TypeScript 7.1 + Bun 1.4.5 + `bun:sqlite`** 重寫 `BnB TW v34` 伺服器的實作藍圖與防雷手冊。
 
-> **實作狀態同步（Phase 40）**：`server/` 已完整實作並通過 `tsc --noEmit` 與全套自動化測試；實際檔案與 Schema 以程式碼為準：
+> **實作狀態同步（Phase 41）**：`server/` 已完整實作並通過 `tsc --noEmit` 與全套自動化測試；實際檔案與 Schema 以程式碼為準：
 > - **SQLite 共 18 張表**（`server/src/db/schema.sql`）：除下方 §4 藍圖所列 11 張核心表外，另包含 `coupons`、`coupon_redemptions`、`quests`、`reports`、`basket_items`、`qmark_daily`、`schema_meta`（且 `gifts` 已新增 `expire_at`、`guilds` 新增 `member_limit`、`inventory.equip_slot` 預設 `255` = `0xFF`）。
-> - **核心目錄**（`server/src/`）：`config.ts`、`index.ts`、`server.ts`、`util/logger.ts`、`crypto/{sbox,crc,xorCbc,framing,packArchive}.ts`、`codec/{cp950,packet,smartStream,structs}.ts`、`data/{catalogs,externalConfig}.ts`、`db/{schema.sql,database.ts}`、`net/{session,udp}.ts`、`state/world.ts`、`handlers/{router,login,lobby,common,room,game,shop,social,market,square}.ts`（`228` C→S `case` / `179` 靜態 S→C opcode）、`tools/{adminCli,makeMultisvr}.ts`（23 項 WAL 離線／線上管理指令，含 `db-check` 與線上 `VACUUM INTO` `backup`）。
-> - **設定與維運**：完整環境變數清單（`46` 項 `BNB_*`、含 `/metrics` 可選 Bearer Token `BNB_METRICS_TOKEN` 與 `BNB_STRICT_MAP_VALIDATION`）、外部 JSON 覆寫（`economy` / `settlement` / `starterItems` / catalogs）、Docker 安全預設與實機啟動前置條件見 [`server/README.md`](../../server/README.md)。
+> - **核心目錄**（`server/src/`）：`config.ts`、`index.ts`、`server.ts`、`util/logger.ts`、`crypto/{sbox,crc,xorCbc,framing,packArchive}.ts`、`codec/{cp950,packet,smartStream,structs}.ts`、`data/{catalogs,externalConfig}.ts`、`db/{schema.sql,database.ts}`、`net/{session,udp}.ts`、`state/world.ts`、`handlers/{router,login,lobby,common,room,game,shop,social,market,square}.ts`（`228` C→S `case` / `179` 靜態 S→C opcode）、`tools/{adminCli,makeMultisvr}.ts`（25 項 WAL 離線／線上管理指令，含 `reclaim-expired-market`、`run-maintenance`、`db-check` 與線上 `VACUUM INTO` `backup`）。
+> - **設定與維運**：完整環境變數清單（`47` 項 `BNB_*`、含 `/metrics` 可選 Bearer Token `BNB_METRICS_TOKEN`、`BNB_STRICT_MAP_VALIDATION` 與週期維護排程 `BNB_MAINTENANCE_INTERVAL_MS`）、外部 JSON 覆寫（`economy` / `settlement` / `starterItems` / catalogs）、Docker 安全預設與實機啟動前置條件見 [`server/README.md`](../../server/README.md)。
 
 ---
 

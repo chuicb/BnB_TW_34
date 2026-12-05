@@ -10827,4 +10827,150 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("57) Phase 41: CS 80 strictMapValidation, post-match maxPlayers re-tightening & periodic/CLI DB maintenance", async () => {
+    const p41Srv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        metricsHost: "127.0.0.1",
+        dbPath: ":memory:",
+        assetsDir: "..",
+        strictMapValidation: true,
+        matchReturnProbeMs: 60,
+        matchForceReturnMs: 120,
+        maintenanceIntervalMs: 60,
+        extraMaps: [
+          {
+            id: 9,
+            code: 9,
+            themeType: 8,
+            name: "沙漠 01",
+            desc: "4-spawn map",
+            fileName: "Desert01",
+            themeFile: "Desert",
+            rgbColor: 0xddaa55,
+            modeFlags: 0,
+            minPlayers: 1,
+            maxPlayers: 4,
+          },
+        ],
+      }),
+    );
+    try {
+      const u1 = await loginAndEnterChannel(p41Srv, "p41_u1", "pw1234");
+      const u2 = await loginAndEnterChannel(p41Srv, "p41_u2", "pw1234");
+      const ch1 = p41Srv.db.getCharacterByNickname("p41_u1")!;
+
+      // (1) C->S 80 practice room with unknown mapId returns S->C 90(1) when strictMapValidation=true
+      const badPrac = PacketWriter.withOpcode(80, 2);
+      badPrac.u8(1); // pCnt
+      badPrac.u8(0); // charId
+      badPrac.u32(77777); // unknown mapId
+      u1.chClient.send(badPrac);
+      expect((await u1.chClient.waitOpcode(90)).reader.u8()).toBe(1);
+
+      // (2) Mid-match disconnect from a clamped tail slot re-tightens maxPlayers upon return to waiting room (S->C 156)
+      const cr = PacketWriter.withOpcode(75, 2);
+      cr.str("PostMatchClamp");
+      cr.str("");
+      cr.u8(0);
+      cr.u8(1);
+      cr.u8(0);
+      cr.u32(1); // Village10 (maxPlayers 8)
+      u1.chClient.send(cr);
+      const r82 = (await u1.chClient.waitOpcode(82)).reader;
+      expect(r82.u8()).toBe(0);
+      const rid = r82.u16();
+      await u1.chClient.waitOpcode(111);
+      const rm = p41Srv.world.getRoom(1, rid)!;
+
+      // Seat u2 into slot 5 (index 5 => 6 slots needed)
+      for (const idx of [1, 2, 3, 4]) rm.slots[idx]!.state = "closed";
+      const jr = PacketWriter.withOpcode(76, 2);
+      jr.u16(rid);
+      jr.u32(rm.roomKey);
+      jr.str("");
+      jr.u8(1);
+      jr.u8(0);
+      u2.chClient.send(jr);
+      await u2.chClient.waitOpcode(83);
+      expect(rm.slots[5]!.state).toBe("player");
+      for (const idx of [1, 2, 3, 4]) rm.slots[idx]!.state = "open";
+
+      // Switch to Desert01 (4 spawns) -> clamped to 6 while u2 occupies slot 5
+      const sm4 = PacketWriter.withOpcode(86, 2);
+      sm4.u16(9);
+      sm4.u32(9);
+      u1.chClient.send(sm4);
+      await u1.chClient.waitOpcode(111);
+      expect(rm.maxPlayers).toBe(6);
+
+      // Start match, both finish map load
+      const rdy = PacketWriter.withOpcode(85, 2);
+      rdy.u8(1);
+      rdy.u32(0);
+      u2.chClient.send(rdy);
+      await u1.chClient.waitOpcode(105);
+      const stW = PacketWriter.withOpcode(93, 2);
+      stW.u8(0);
+      u1.chClient.send(stW);
+      await u1.chClient.waitOpcode(115);
+      await u2.chClient.waitOpcode(115);
+      u1.chClient.send(PacketWriter.withOpcode(130, 2));
+      u2.chClient.send(PacketWriter.withOpcode(130, 2));
+      await u1.chClient.waitOpcode(137);
+
+      // u2 leaves MID-MATCH -> settles match -> returns u1 to waiting room -> maxPlayers tightens 6 -> 4!
+      u2.chClient.close();
+      await u1.chClient.waitOpcode(151);
+      await u1.chClient.waitOpcode(156);
+      expect(rm.isPlaying).toBe(false);
+      expect(rm.maxPlayers).toBe(4);
+      expect(rm.slots[4]!.state).toBe("closed");
+      expect(rm.slots[5]!.state).toBe("closed");
+
+      // (3) Periodic maintenance timer executes, increments metric & cleans expired rows
+      const past = Date.now() - 10_000;
+      const expItem = p41Srv.db.addInventoryItem(ch1.id, 1001, 1, past);
+      const giftExp = p41Srv.db.addGift(ch1.id, "GM", 1002, 1, "expired", 200, past);
+      expect(giftExp.id).toBeGreaterThan(0);
+      const listItem = p41Srv.db.addInventoryItem(ch1.id, 1003, 2, 0);
+      const listing = p41Srv.db.createMarketListing(ch1.id, listItem.uid, 100, 1, 0, 1)!;
+      p41Srv.db.db.query("UPDATE market_listings SET expires_at = ? WHERE id = ?").run(past, listing.id);
+      p41Srv.db.tryConsumeDailyQmark(ch1.id, 1, 10);
+
+      await Bun.sleep(150);
+      expect(p41Srv.world.metrics.maintenanceRuns).toBeGreaterThanOrEqual(1);
+      expect(p41Srv.db.getInventoryItem(ch1.id, expItem.uid)).toBeNull();
+      expect(p41Srv.db.getUnclaimedGifts(ch1.id).length).toBe(0);
+      const listingRow = p41Srv.db.db
+        .query("SELECT status FROM market_listings WHERE id = ?")
+        .get(listing.id) as { status: number };
+      expect(listingRow.status).toBe(2); // reclaimed back to seller
+
+      // Prometheus exposes bnb_maintenance_runs_total
+      const prom = await (await fetch(`http://127.0.0.1:${p41Srv.ports.metricsHttp!}/metrics?format=prom`)).text();
+      expect(prom).toContain("bnb_maintenance_runs_total ");
+
+      // (4) adminCli `reclaim-expired-market`, `run-maintenance`, & `check-config` guards line
+      expect(await runAdminCommand(p41Srv.db, ["reclaim-expired-market"])).toContain("Reclaimed 0 expired");
+      expect(await runAdminCommand(p41Srv.db, ["run-maintenance"])).toContain("Maintenance OK:");
+      expect(runCheckConfig("config.example.json")).toContain(
+        "guards        : chatFilter=OFF strictMap=OFF maintenance=OFF",
+      );
+
+      u1.chClient.close();
+      await Bun.sleep(25);
+    } finally {
+      p41Srv.stop();
+    }
+  });
 });

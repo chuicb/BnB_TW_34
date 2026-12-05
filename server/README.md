@@ -77,6 +77,7 @@ bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.
 | `BNB_MAX_CONNECTIONS` | `2048` | Max concurrent TCP connections across all listeners (`0` = reject all) |
 | `BNB_MAX_CONNECTIONS_PER_IP` | `64` | Per-IP concurrent TCP connection cap |
 | `BNB_IDLE_TIMEOUT_MS` | `0` | Idle socket disconnect timeout in ms (`0` = disabled) |
+| `BNB_MAINTENANCE_INTERVAL_MS` | `0` | Periodic online DB maintenance sweep interval in ms (`0` = disabled; e.g. `3600000` = 1h) |
 | `BNB_MATCH_LOAD_TIMEOUT_MS` | `30000` | Max wait (ms) for all room players to finish `C→S 130` map load |
 | `BNB_MATCH_RETURN_PROBE_MS` | `6000` | Delay (ms) after `S→C 151` before sending `S→C 185` return probe |
 | `BNB_MATCH_FORCE_RETURN_MS` | `15000` | Fallback wait (ms) after `S→C 185` before forcing return to waiting room |
@@ -130,6 +131,8 @@ bun run admin -- unban spammer
 bun run admin -- set-gm bazzi 1
 bun run admin -- reset-password bazzi newPass123
 bun run admin -- prune-expired-gifts
+bun run admin -- reclaim-expired-market
+bun run admin -- run-maintenance
 bun run admin -- db-check
 bun run admin -- backup data/backup.db
 bun run admin -- check-config config.example.json

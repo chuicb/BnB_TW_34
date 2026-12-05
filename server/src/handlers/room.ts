@@ -216,6 +216,12 @@ export function handleCreatePracticeRoom(world: WorldState, session: ClientSessi
   const charIds: number[] = [];
   for (let i = 0; i < pCnt; i++) charIds.push(r.u8());
   const mapId = r.remaining >= 4 ? r.u32() : 1;
+  if (world.config.strictMapValidation && !world.mapDefMap.has(mapId || 1)) {
+    const err = PacketWriter.withOpcode(90, 3);
+    err.u8(1); // unknown/unregistered mapId
+    session.send(err);
+    return;
+  }
   leaveCurrentRoom(world, session);
 
   const room = world.createRoom({
@@ -698,7 +704,7 @@ export function handleToggleReady(world: WorldState, session: ClientSession, r: 
  * Reconcile a battle room's `maxPlayers` and open/closed tail slots against the active map's `maxPlayers`.
  * Never shrinks below the highest currently occupied player/AI slot index + 1.
  */
-function syncBattleRoomMaxPlayers(world: WorldState, room: GameRoom, allowExpand: boolean): void {
+export function syncBattleRoomMaxPlayers(world: WorldState, room: GameRoom, allowExpand: boolean): void {
   if (room.kind !== "battle") return;
   const mapDef = world.mapDefMap.get(room.mapId);
   if (!mapDef) return;

@@ -192,6 +192,14 @@ export interface DbIntegrityReport {
   pageSizeBytes: number;
 }
 
+export interface MaintenanceSummary {
+  marketReclaimed: number;
+  expiredItemsPruned: number;
+  expiredGiftsPruned: number;
+  staleQmarkPruned: number;
+  walCheckpointed: number | null;
+}
+
 export class GameDatabase {
   public readonly db: Database;
   public readonly hashOptions: { algorithm: "argon2id"; memoryCost: number; timeCost: number };
@@ -312,6 +320,29 @@ export class GameDatabase {
     mkdirSync(dirname(absPath), { recursive: true });
     this.db.query("VACUUM INTO ?").run(absPath);
     return { path: absPath, sizeBytes: statSync(absPath).size };
+  }
+
+  /** Run a combined online maintenance sweep (reclaim expired market, prune expired items/gifts/qmark, passive WAL checkpoint). */
+  public runMaintenance(now = Date.now(), twTzOffsetMs = 8 * 3_600_000): MaintenanceSummary {
+    const marketReclaimed = this.reclaimExpiredMarketListings(now);
+    const expiredItemsPruned = this.pruneExpiredInventory(now);
+    const expiredGiftsPruned = this.pruneExpiredGifts(now);
+    const twDay = Math.floor((now + twTzOffsetMs) / 86_400_000);
+    const staleQmarkPruned = this.pruneStaleQmarkDaily(twDay);
+    let walCheckpointed: number | null = null;
+    try {
+      const cp = this.checkpointWal("PASSIVE");
+      walCheckpointed = cp ? cp.checkpointed : null;
+    } catch {
+      walCheckpointed = null;
+    }
+    return {
+      marketReclaimed,
+      expiredItemsPruned,
+      expiredGiftsPruned,
+      staleQmarkPruned,
+      walCheckpointed,
+    };
   }
 
   public close(): void {

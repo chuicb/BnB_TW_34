@@ -60,6 +60,8 @@ Commands:
   prune-old-memos <days>                             Delete read memos older than <days> (1..3650)
   prune-qmark                                        Delete previous-day rows from qmark_daily
   prune-expired-gifts                                Delete unclaimed expired gifts (expire_at <= now)
+  reclaim-expired-market                             Return expired active market listings to sellers
+  run-maintenance                                    Run full online sweep (market + items + gifts + qmark + WAL)
   db-check                                           Run SQLite integrity_check & foreign_key_check
   backup <destPath>                                  Create atomic online snapshot via SQLite VACUUM INTO
   check-config [path]                                Validate external JSON config & merged catalogs (no DB writes)
@@ -124,6 +126,7 @@ export function runCheckConfig(configPath?: string): string {
     `publicIp      : ${cfg.publicIp}`,
     `logFormat     : ${cfg.logFormat}`,
     `metrics       : ${cfg.metricsPort >= 0 ? `${cfg.metricsHost}:${cfg.metricsPort} (${cfg.metricsToken ? "bearer-auth" : "unauthenticated"})` : "disabled"}`,
+    `guards        : chatFilter=${cfg.enableChatFilter ? "ON" : "OFF"} strictMap=${cfg.strictMapValidation ? "ON" : "OFF"} maintenance=${cfg.maintenanceIntervalMs > 0 ? `${cfg.maintenanceIntervalMs}ms` : "OFF"}`,
     `chargeUrl     : ${cfg.chargeUrl || "(empty)"}`,
     `motd          : ${cfg.motd}`,
     `channels      : ${cfg.channels.length} (${cfg.channels.map((c) => `#${c.id}:${c.name}`).join(", ")})`,
@@ -527,6 +530,17 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
     case "prune-expired-gifts": {
       const removed = db.pruneExpiredGifts();
       return `Pruned ${removed} expired unclaimed gift(s)`;
+    }
+
+    case "reclaim-expired-market": {
+      const count = db.reclaimExpiredMarketListings();
+      return `Reclaimed ${count} expired market listing(s)`;
+    }
+
+    case "run-maintenance": {
+      const s = db.runMaintenance(Date.now(), TW_TZ_OFFSET_MS);
+      const wal = s.walCheckpointed !== null ? ` walCheckpointed=${s.walCheckpointed}` : "";
+      return `Maintenance OK: marketReclaimed=${s.marketReclaimed} expiredItems=${s.expiredItemsPruned} expiredGifts=${s.expiredGiftsPruned} staleQmark=${s.staleQmarkPruned}${wal}`;
     }
 
     case "db-check": {

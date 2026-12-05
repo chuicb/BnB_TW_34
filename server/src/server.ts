@@ -196,6 +196,30 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
       : null;
   idleTimer?.unref();
 
+  // Optional periodic DB maintenance sweep (0 = disabled; avoids surprise background writes in tests).
+  const maintenanceTimer =
+    config.maintenanceIntervalMs > 0
+      ? setInterval(() => {
+          try {
+            const summary = db.runMaintenance();
+            world.metrics.maintenanceRuns++;
+            if (
+              summary.marketReclaimed > 0 ||
+              summary.expiredItemsPruned > 0 ||
+              summary.expiredGiftsPruned > 0 ||
+              summary.staleQmarkPruned > 0
+            ) {
+              world.logger.info("maintenance.completed", { ...summary });
+            }
+          } catch (err) {
+            world.logger.warn("maintenance.failed", {
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }, Math.max(50, config.maintenanceIntervalMs))
+      : null;
+  maintenanceTimer?.unref();
+
   // Sync actual bound ports (supports ephemeral port 0 in tests!)
   config.loginPort = loginTcp.port;
   config.loginUdpPort = loginUdp.port;
@@ -287,6 +311,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     stop() {
       clearInterval(orphanReapTimer);
       if (idleTimer) clearInterval(idleTimer);
+      if (maintenanceTimer) clearInterval(maintenanceTimer);
       metricsServer?.stop(true);
       for (const s of [...world.sessions]) {
         // Close socket BEFORE cleanupSession so room/square leave broadcasts don't enqueue onto dying sockets.

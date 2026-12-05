@@ -45,6 +45,7 @@ export interface WorldMetrics {
   matchesSettled: number;
   marketTrades: number;
   marketTaxCollectedLucci: number;
+  maintenanceRuns: number;
 }
 
 export interface AuthTokenEntry {
@@ -258,6 +259,7 @@ export class WorldState {
     matchesSettled: 0,
     marketTrades: 0,
     marketTaxCollectedLucci: 0,
+    maintenanceRuns: 0,
   };
   /** Square PK / shortcut room reservations: "roomId:roomKey" -> { channelId, allowedCharIds (empty = open) }. */
   public readonly squareReservedRooms = new Map<
@@ -398,6 +400,8 @@ export class WorldState {
       `bnb_market_trades_total ${snap.counters.marketTrades}`,
       `# TYPE bnb_market_tax_collected_lucci_total counter`,
       `bnb_market_tax_collected_lucci_total ${snap.counters.marketTaxCollectedLucci}`,
+      `# TYPE bnb_maintenance_runs_total counter`,
+      `bnb_maintenance_runs_total ${snap.counters.maintenanceRuns}`,
     ];
     return `${lines.join("\n")}\n`;
   }
