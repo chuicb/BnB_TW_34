@@ -19,3 +19,12 @@ export function formatUrlHost(host: string): string {
   }
   return trimmed;
 }
+
+/** Strip matching surrounding `[...]` brackets from an IPv6 literal for raw socket APIs. */
+export function stripIpv6Brackets(host: string): string {
+  const trimmed = host.trim();
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}

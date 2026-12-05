@@ -9,11 +9,12 @@
  */
 
 import dgram from "node:dgram";
+import { isIPv6 } from "node:net";
 import { PacketReader, PacketWriter } from "../codec/packet.ts";
 import { PROTOCOL_VERSION } from "../config.ts";
 import { ClientFrameCodec } from "../crypto/framing.ts";
 import { LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../net/udp.ts";
-import { formatUrlHost } from "../util/net.ts";
+import { formatUrlHost, stripIpv6Brackets } from "../util/net.ts";
 
 export interface SmokeProbeOptions {
   host: string;
@@ -51,8 +52,9 @@ function roundMs(start: number): number {
 async function probeLoginUdp(host: string, port: number, timeoutMs: number): Promise<SmokeCheckResult> {
   const start = nowMs();
   const name = `udp-probe:${port}`;
+  const rawHost = stripIpv6Brackets(host);
   return new Promise((resolve) => {
-    const sock = dgram.createSocket("udp4");
+    const sock = dgram.createSocket(isIPv6(rawHost) ? "udp6" : "udp4");
     let settled = false;
     const done = (ok: boolean, detail: string) => {
       if (settled) return;
@@ -73,7 +75,7 @@ async function probeLoginUdp(host: string, port: number, timeoutMs: number): Pro
         LOGIN_PROBE_RESPONSE.every((b, i) => msg[i] === b);
       done(match, match ? "030002b3 OK" : `unexpected reply (${Buffer.from(msg).toString("hex")})`);
     });
-    sock.send(LOGIN_PROBE_REQUEST, port, host, (err) => {
+    sock.send(LOGIN_PROBE_REQUEST, port, rawHost, (err) => {
       if (err) done(false, err.message);
     });
   });
@@ -112,7 +114,7 @@ async function probeTcpService(
     const timer = setTimeout(() => done(false, `timed out after ${timeoutMs}ms`), timeoutMs);
 
     Bun.connect({
-      hostname: host,
+      hostname: stripIpv6Brackets(host),
       port,
       socket: {
         open(sock) {

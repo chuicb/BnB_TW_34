@@ -105,7 +105,7 @@ export function handleRoomDetail(world: WorldState, session: ClientSession, r: P
     return;
   }
   w.u8(1); // 1 = ok
-  const slotCount = session.channelType === 128 ? 12 : 8;
+  const slotCount = isExchangeChannel(session.channelType) ? 12 : 8;
   for (let i = 0; i < slotCount; i++) {
     const sl = room.slots[i];
     if (sl && sl.state === "player") {

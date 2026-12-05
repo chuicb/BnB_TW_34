@@ -224,6 +224,7 @@ export function handleCreatePracticeRoom(world: WorldState, session: ClientSessi
   }
   leaveCurrentRoom(world, session);
 
+  const practiceMax = world.mapDefMap.get(mapId || 1)?.maxPlayers ?? 8;
   const room = world.createRoom({
     channelId: session.channelId,
     channelType: session.channelType,
@@ -233,7 +234,7 @@ export function handleCreatePracticeRoom(world: WorldState, session: ClientSessi
     gameMode: 15,
     roomOption: 0,
     mapId,
-    maxPlayers: 8,
+    maxPlayers: practiceMax,
   });
   if (!room) {
     const err = PacketWriter.withOpcode(90, 3);
@@ -718,9 +719,10 @@ export function handleToggleReady(world: WorldState, session: ClientSession, r: 
  * Never shrinks below the highest currently occupied player/AI slot index + 1.
  */
 export function syncBattleRoomMaxPlayers(world: WorldState, room: GameRoom, allowExpand: boolean): void {
-  if (room.kind !== "battle") return;
+  if (room.kind !== "battle" && room.kind !== "practice") return;
   const mapDef = world.mapDefMap.get(room.mapId);
   if (!mapDef) return;
+  const channelSlotCap = Math.min(room.slots.length, isTenSlotChannel(room.channelType) ? 10 : 8);
   let highestOccupied = 0;
   for (let i = 0; i < room.slots.length; i++) {
     const st = room.slots[i]!.state;
@@ -728,7 +730,7 @@ export function syncBattleRoomMaxPlayers(world: WorldState, room: GameRoom, allo
   }
   const desired = Math.max(
     Math.max(1, highestOccupied),
-    Math.min(room.slots.length, Math.max(1, Math.trunc(mapDef.maxPlayers))),
+    Math.min(channelSlotCap, Math.max(1, Math.trunc(mapDef.maxPlayers))),
   );
   const targetMax = allowExpand ? desired : Math.min(room.maxPlayers, desired);
   if (targetMax === room.maxPlayers) return;
@@ -872,13 +874,18 @@ export function handleSetSlotState(world: WorldState, session: ClientSession, r:
   const sl = room.slots[slotIdx];
   if (!sl || sl.state === "player") return;
 
+  const wasAi = sl.state === "ai";
   sl.state = closedBit === 0 ? (room.kind === "practice" ? "ai" : "open") : "closed";
+  if (closedBit !== 0) sl.ready = false;
   const w = PacketWriter.withOpcode(109, 3);
   w.u8(((slotIdx & 0x0f) << 4) | closedBit);
   if (room.kind === "practice" && closedBit === 0) {
     w.u16(Math.max(1, sl.aiDifficulty));
   }
   for (const s of world.getRoomSessions(room)) s.send(w);
+  if (wasAi && closedBit === 1) {
+    syncBattleRoomMaxPlayers(world, room, false);
+  }
   broadcastRoomUpdate(world, room);
 }
 

@@ -14,3 +14,21 @@ export function decodeCp950(bytes: Uint8Array): string {
   if (bytes.length === 0) return "";
   return iconv.decode(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), "cp950");
 }
+
+/**
+ * Truncate a UTF-16 string so its CP950 (Big5) byte length never exceeds `maxBytes`,
+ * without splitting multi-byte Big5 sequences or UTF-16 surrogate pairs.
+ */
+export function truncateCp950(text: string, maxBytes: number): string {
+  if (maxBytes <= 0 || text.length === 0) return "";
+  if (encodeCp950(text).length <= maxBytes) return text;
+  let out = "";
+  let used = 0;
+  for (const ch of text) {
+    const len = encodeCp950(ch).length;
+    if (used + len > maxBytes) break;
+    out += ch;
+    used += len;
+  }
+  return out;
+}

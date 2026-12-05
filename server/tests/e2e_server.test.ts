@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import dgram from "node:dgram";
 import type { Socket } from "bun";
+import { encodeCp950, truncateCp950 } from "../src/codec/cp950.ts";
 import { PacketReader, PacketWriter } from "../src/codec/packet.ts";
 import { decodeSmartStream, SmartStreamReader } from "../src/codec/smartStream.ts";
 import {
@@ -21,7 +22,8 @@ import { ClientFrameCodec, MAX_RX_PACKET_LEN, ServerFrameCodec } from "../src/cr
 import { DEFAULT_SHOP_ITEMS, itemCategoryToMarketTab, mergeServerCatalogs, SHOP_ITEM_MAP } from "../src/data/catalogs.ts";
 import { parseExternalConfigJson, validateChargeUrl } from "../src/data/externalConfig.ts";
 import { createLogger } from "../src/util/logger.ts";
-import { formatUrlHost, normIp } from "../src/util/net.ts";
+import { formatUrlHost, normIp, stripIpv6Brackets } from "../src/util/net.ts";
+import { syncBattleRoomMaxPlayers } from "../src/handlers/room.ts";
 import { GameDatabase, MAX_U32 } from "../src/db/database.ts";
 import { decodeMtUdpFrame, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
 import { formatSmokeReport, parseSmokeCliArgs, runSmokeProbe } from "../src/tools/smokeProbe.ts";
@@ -11736,6 +11738,304 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       await Bun.sleep(20);
     } finally {
       rSrv.stop();
+    }
+  });
+
+  test("63) Phase 47: channel slot-cap guard in syncBattleRoomMaxPlayers, CS 90 AI-close re-tighten, CS 80 practice map maxPlayers, Prometheus TYPE line, truncateCp950, duplicate starterItems, dummy Argon2id missing-user guard, disconnect-safe auth failure/revoke, IPv6 bracket strip & disband-guild/cancel-market CLI", async () => {
+    // (1) truncateCp950 never splits multi-byte Big5 characters or UTF-16 surrogate pairs
+    expect(truncateCp950("abcdef", 4)).toBe("abcd");
+    expect(truncateCp950("爆爆王測試", 4)).toBe("爆爆");
+    expect(truncateCp950("爆爆王測試", 5)).toBe("爆爆"); // 3rd char needs 2 bytes (6 > 5)
+    expect(encodeCp950(truncateCp950("爆爆王測試", 5)).length).toBeLessThanOrEqual(5);
+    expect(truncateCp950("A爆B王", 4)).toBe("A爆B");
+    expect(truncateCp950("爆", 1)).toBe("");
+    expect(truncateCp950("abc", 0)).toBe("");
+    expect(truncateCp950("abc", -3)).toBe("");
+    const withSurrogate = truncateCp950("😀爆王", 3);
+    expect(encodeCp950(withSurrogate).length).toBeLessThanOrEqual(3);
+    expect(withSurrogate.isWellFormed()).toBe(true);
+    expect(truncateCp950("爆😀", 2)).toBe("爆");
+
+    // (2) stripIpv6Brackets & duplicate starterItems rejection
+    expect(stripIpv6Brackets("[::1]")).toBe("::1");
+    expect(stripIpv6Brackets("::1")).toBe("::1");
+    expect(stripIpv6Brackets(" 127.0.0.1 ")).toBe("127.0.0.1");
+    expect(() =>
+      parseExternalConfigJson(
+        JSON.stringify({
+          starterItems: [
+            { itemId: 1001, quantity: 5 },
+            { itemId: 1001, quantity: 3 },
+          ],
+        }),
+        3840,
+        3842,
+      ),
+    ).toThrow(/Duplicate itemId 1001 in root\.starterItems/);
+
+    // (3) verifyLogin missing-user timing guard & adminCli disband-guild / cancel-market / --config help
+    const db = new GameDatabase(":memory:");
+    try {
+      expect(await db.verifyLogin("nobody_p47_a", "pw1", false)).toEqual({ ok: false, code: "not_found" });
+      expect(await db.verifyLogin("nobody_p47_b", "pw2", false)).toEqual({ ok: false, code: "not_found" });
+
+      const helpOut = await runAdminCommand(db, ["help"]);
+      expect(helpOut).toContain("[--config path]");
+      expect(helpOut).toContain("disband-guild <guildId>");
+      expect(helpOut).toContain("cancel-market <listingId>");
+
+      const a1 = await db.createAccount("p47_gm1", "pw1234", "OwnerP47");
+      const a2 = await db.createAccount("p47_gm2", "pw1234", "MemberP47");
+      const g = db.createGuild(a1.character.id, "GuildP47", "intro", "notice", "p47")!;
+      db.addGuildMemberDirect(g.id, a2.character.id);
+      const disOut = await runAdminCommand(db, ["disband-guild", String(g.id)]);
+      expect(disOut).toContain(`Disbanded guild #${g.id} (GuildP47)`);
+      expect(disOut).toContain("cleared 2 member(s)");
+      expect(db.getGuildById(g.id)).toBeNull();
+      expect(db.getCharacterById(a1.character.id)!.guild_id).toBe(0);
+      expect(db.getCharacterById(a2.character.id)!.guild_id).toBe(0);
+      await expect(runAdminCommand(db, ["disband-guild", String(g.id)])).rejects.toThrow(/Guild not found/);
+      await expect(runAdminCommand(db, ["disband-guild", "12abc"])).rejects.toThrow(/Usage: disband-guild/);
+
+      const customExp = Date.now() + 86_400_000;
+      const item = db.addInventoryItem(a1.character.id, 2001, 4, customExp, "RareTitle");
+      const listing = db.createMarketListing(a1.character.id, item.uid, 1234, 1, 9, 3)!;
+      expect(listing.id).toBeGreaterThan(0);
+      const canOut = await runAdminCommand(db, ["cancel-market", String(listing.id)]);
+      expect(canOut).toContain(`Cancelled market listing #${listing.id}`);
+      expect(canOut).toContain("item #2001 x4");
+      expect(db.getMarketListingById(listing.id)!.status).toBe(3);
+      const returned = db.getInventory(a1.character.id).find((r) => r.item_id === 2001 && r.custom_text === "RareTitle");
+      expect(returned).toBeDefined();
+      expect(returned!.quantity).toBe(4);
+      expect(returned!.expire_ms).toBe(customExp);
+      await expect(runAdminCommand(db, ["cancel-market", String(listing.id)])).rejects.toThrow(
+        /Active market listing not found/,
+      );
+      await expect(runAdminCommand(db, ["cancel-market", "0"])).rejects.toThrow(/Usage: cancel-market/);
+    } finally {
+      db.close();
+    }
+
+    // (4) Channel slot-cap guard (10P map on 8-slot vs 10-slot channel), CS 90 AI-close re-tighten, CS 80 practice map maxPlayers & Prometheus TYPE
+    const srv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        dbPath: ":memory:",
+        assetsDir: "..",
+        extraMaps: [
+          {
+            id: 901,
+            code: 901,
+            themeType: 0,
+            name: "TenSlotArena",
+            desc: "",
+            fileName: "Map/Village10",
+            themeFile: "Theme/Village",
+            rgbColor: 0xffffff,
+            modeFlags: 1,
+            minPlayers: 2,
+            maxPlayers: 10,
+          },
+          {
+            id: 902,
+            code: 902,
+            themeType: 0,
+            name: "FourSlotArena",
+            desc: "",
+            fileName: "Map/Desert01",
+            themeFile: "Theme/Desert",
+            rgbColor: 0xffffff,
+            modeFlags: 1,
+            minPlayers: 1,
+            maxPlayers: 4,
+          },
+        ],
+      }),
+    );
+    try {
+      // Prometheus exposition includes explicit # TYPE for bnb_sessions_by_service
+      const prom = srv.world.formatPrometheusMetrics();
+      expect(prom).toContain('# TYPE bnb_sessions_by_service gauge\nbnb_sessions_by_service{service="login"}');
+
+      // Defensive createRoom control-char stripping
+      const rawRm = srv.world.createRoom({
+        channelId: 1,
+        channelType: 1,
+        kind: "battle",
+        title: "Bad\x1bTitle\x00",
+        password: "pw\x07\x7f1",
+        gameMode: 0,
+        roomOption: 0,
+        mapId: 1,
+      })!;
+      expect(rawRm.title).toBe("BadTitle");
+      expect(rawRm.password).toBe("pw1");
+      srv.world.deleteRoomIfEmpty(rawRm);
+
+      // 10-slot channel DOES expand to 10 for map 901
+      const tenRm = srv.world.createRoom({
+        channelId: 99,
+        channelType: 43,
+        kind: "battle",
+        title: "TenSlot",
+        password: "",
+        gameMode: 0,
+        roomOption: 0,
+        mapId: 1,
+      })!;
+      expect(tenRm.maxPlayers).toBe(8);
+      tenRm.mapId = 901;
+      syncBattleRoomMaxPlayers(srv.world, tenRm, true);
+      expect(tenRm.maxPlayers).toBe(10);
+      expect(tenRm.slots[8]!.state).toBe("open");
+      expect(tenRm.slots[9]!.state).toBe("open");
+      srv.world.deleteRoomIfEmpty(tenRm);
+
+      const u = await loginAndEnterChannel(srv, "p47_host", "pw1234");
+      const cr = PacketWriter.withOpcode(75, 2);
+      cr.str("CapTest");
+      cr.str("");
+      cr.u8(0);
+      cr.u8(1);
+      cr.u8(0);
+      cr.u32(1);
+      u.chClient.send(cr);
+      const p82 = await u.chClient.waitOpcode(82);
+      expect(p82.reader.u8()).toBe(0);
+      const rid = p82.reader.u16();
+      await u.chClient.waitOpcode(111); // drain initial map ack
+      const room = srv.world.getRoom(1, rid)!;
+      expect(room.maxPlayers).toBe(8);
+
+      // Normal 8-slot channel switching to 10-player map 901 stays capped at 8 (slots 8..9 stay closed)
+      const sm10 = PacketWriter.withOpcode(86, 2);
+      sm10.u16(901);
+      sm10.u32(901);
+      u.chClient.send(sm10);
+      await u.chClient.waitOpcode(111);
+      expect(room.maxPlayers).toBe(8);
+      expect(room.slots[8]!.state).toBe("closed");
+      expect(room.slots[9]!.state).toBe("closed");
+
+      // Add AI at slot 5, switch to 4P map 902 -> clamped to 6, then close slot 5 via C->S 90 -> auto-tightens to 4!
+      const aiAdd = PacketWriter.withOpcode(89, 2);
+      aiAdd.u8(0);
+      aiAdd.u8(5);
+      aiAdd.u8(2);
+      aiAdd.u8(0x21);
+      u.chClient.send(aiAdd);
+      await u.chClient.waitOpcode(106);
+      expect(room.slots[5]!.state).toBe("ai");
+
+      const sm4 = PacketWriter.withOpcode(86, 2);
+      sm4.u16(902);
+      sm4.u32(902);
+      u.chClient.send(sm4);
+      await u.chClient.waitOpcode(111);
+      expect(room.maxPlayers).toBe(6);
+
+      const closeSlot5 = PacketWriter.withOpcode(90, 2);
+      closeSlot5.u8((5 << 4) | 1);
+      u.chClient.send(closeSlot5);
+      await u.chClient.waitOpcode(109);
+      expect(room.slots[5]!.state).toBe("closed");
+      expect(room.slots[5]!.ready).toBe(false);
+      expect(room.maxPlayers).toBe(4);
+      expect(room.slots[4]!.state).toBe("closed");
+
+      // C->S 80 practice room adopts map 902 maxPlayers = 4, and CS 86 to 901 clamps to 8 on 8-slot channel
+      const pr = PacketWriter.withOpcode(80, 2);
+      pr.u8(1);
+      pr.u8(0);
+      pr.u32(902);
+      u.chClient.send(pr);
+      const p90 = await u.chClient.waitOpcode(90);
+      expect(p90.reader.u8()).toBe(0);
+      const prid = p90.reader.u16();
+      await u.chClient.waitOpcode(111); // drain initial map ack
+      const pRoom = srv.world.getRoom(1, prid)!;
+      expect(pRoom.kind).toBe("practice");
+      expect(pRoom.maxPlayers).toBe(4);
+
+      const pSm10 = PacketWriter.withOpcode(86, 2);
+      pSm10.u16(901);
+      pSm10.u32(901);
+      u.chClient.send(pSm10);
+      await u.chClient.waitOpcode(111);
+      expect(pRoom.maxPlayers).toBe(8);
+
+      // (5) Disconnect-mid-Argon2id still records login failure against client IP
+      await srv.db.createAccount("p47_race", "correctpw", "RaceP47");
+      srv.world.loginFailuresByIp.clear();
+      const lc = await TestClient.open(srv.ports.loginTcp);
+      const badLogin = PacketWriter.withOpcode(2, 2);
+      badLogin.u8(1);
+      badLogin.encStr("p47_race", ENC_STR_KEY_USER);
+      badLogin.encStr("wrongpw", ENC_STR_KEY_PASS);
+      badLogin.raw(new Uint8Array(16));
+      badLogin.u32(0);
+      badLogin.u32(ipv4ToHostU32("127.0.0.1"));
+      lc.send(badLogin);
+      await Bun.sleep(1);
+      lc.close();
+      await Bun.sleep(80);
+      expect((srv.world.loginFailuresByIp.get("127.0.0.1") ?? []).length).toBeGreaterThanOrEqual(1);
+
+      u.chClient.close();
+      await Bun.sleep(20);
+    } finally {
+      srv.stop();
+    }
+
+    // (6) Optional live IPv6 ::1 dual-stack smokeProbe check (only when OS loopback supports ::1)
+    let v6Srv: RunningServer | null = null;
+    try {
+      v6Srv = await startBnbServer(
+        loadConfig({
+          bindHost: "::1",
+          publicIp: "127.0.0.1",
+          loginPort: 0,
+          loginUdpPort: 0,
+          channelPort: 0,
+          shopPort: 0,
+          squarePort: 0,
+          udpRelayPort: 0,
+          metricsHost: "::1",
+          metricsPort: 0,
+          dbPath: ":memory:",
+          assetsDir: "..",
+        }),
+      );
+    } catch {
+      v6Srv = null;
+    }
+    if (v6Srv) {
+      try {
+        const rep = await runSmokeProbe({
+          host: "::1",
+          loginPort: v6Srv.ports.loginTcp,
+          loginUdpPort: v6Srv.ports.loginUdp,
+          channelPort: v6Srv.ports.channelTcp,
+          shopPort: v6Srv.ports.shopTcp,
+          squarePort: v6Srv.ports.squareTcp,
+          metricsHost: "::1",
+          metricsPort: v6Srv.ports.metricsHttp,
+          timeoutMs: 3000,
+        });
+        expect(rep.ok).toBe(true);
+        expect(rep.checks.length).toBe(7);
+      } finally {
+        v6Srv.stop();
+      }
     }
   });
 });

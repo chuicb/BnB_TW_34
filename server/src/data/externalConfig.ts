@@ -471,12 +471,18 @@ export function parseExternalConfigJson(
     if (!Array.isArray(root.starterItems) || root.starterItems.length > 64) {
       throw new Error("root.starterItems must be an array of at most 64 items");
     }
+    const seenStarterIds = new Set<number>();
     out.starterItems = root.starterItems.map((raw, i) => {
       const p = `starterItems[${i}]`;
       if (!isRecord(raw)) throw new Error(`${p} must be an object`);
       assertAllowedKeys(raw, ALLOWED_STARTER_ITEM_KEYS, p);
+      const itemId = readInt(raw, "itemId", 1, MAX_U32_VAL, p);
+      if (seenStarterIds.has(itemId)) {
+        throw new Error(`Duplicate itemId ${itemId} in root.starterItems`);
+      }
+      seenStarterIds.add(itemId);
       return {
-        itemId: readInt(raw, "itemId", 1, MAX_U32_VAL, p),
+        itemId,
         quantity: readInt(raw, "quantity", 1, 9999, p),
       };
     });

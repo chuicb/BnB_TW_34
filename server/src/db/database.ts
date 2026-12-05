@@ -204,6 +204,7 @@ export class GameDatabase {
   private readonly starterCash: number;
   private readonly expPerLevel: number;
   private readonly starterItems: ReadonlyArray<{ itemId: number; quantity: number }>;
+  private dummyHashPromise: Promise<string> | null = null;
 
   constructor(dbPath: string, opts?: GameDatabaseOptions) {
     this.isMemory = dbPath === ":memory:";
@@ -425,6 +426,13 @@ export class GameDatabase {
     })();
   }
 
+  private getDummyPasswordHash(): Promise<string> {
+    if (!this.dummyHashPromise) {
+      this.dummyHashPromise = Bun.password.hash("bnb-tw34-dummy-timing-guard", this.hashOptions);
+    }
+    return this.dummyHashPromise;
+  }
+
   public async verifyLogin(
     username: string,
     password: string,
@@ -435,7 +443,11 @@ export class GameDatabase {
   > {
     let existing = this.findAccountByUsername(username);
     if (!existing) {
-      if (!autoRegister) return { ok: false, code: "not_found" };
+      if (!autoRegister) {
+        // Equalize Argon2id verify latency on missing usernames to avoid timing enumeration.
+        await Bun.password.verify(password, await this.getDummyPasswordHash());
+        return { ok: false, code: "not_found" };
+      }
       try {
         const created = await this.createAccount(username, password, username, 0);
         return { ok: true, ...created };
@@ -1401,6 +1413,24 @@ export class GameDatabase {
       this.addInventoryItem(sellerId, l.item_id, l.quantity, l.item_expire_ms, l.custom_text ?? "");
       return { ok: true, itemId: l.item_id };
     })();
+  }
+
+  /** Atomically cancel an active market listing strictly by primary-key ID and return the item to its seller. */
+  public adminCancelMarketListing(
+    listingId: number,
+  ): { ok: true; sellerId: number; itemId: number; quantity: number } | { ok: false } {
+    return this.db.transaction(
+      (): { ok: true; sellerId: number; itemId: number; quantity: number } | { ok: false } => {
+        const l = this.getMarketListingById(listingId);
+        if (!l || l.status !== 0) return { ok: false };
+        const upd = this.db
+          .query("UPDATE market_listings SET status = 3 WHERE id = ? AND status = 0")
+          .run(l.id);
+        if (upd.changes === 0) return { ok: false };
+        this.addInventoryItem(l.seller_id, l.item_id, l.quantity, l.item_expire_ms, l.custom_text ?? "");
+        return { ok: true, sellerId: l.seller_id, itemId: l.item_id, quantity: l.quantity };
+      },
+    )();
   }
 
   public buyMarketListing(

@@ -3,7 +3,7 @@
  */
 
 import type { EncodedSmartStream } from "../codec/smartStream.ts";
-import { TW_TZ_OFFSET_MS } from "../codec/structs.ts";
+import { isExchangeChannel, isTenSlotChannel, TW_TZ_OFFSET_MS } from "../codec/structs.ts";
 import type { ChannelDef, ServerConfig } from "../config.ts";
 import {
   type ClientSsdBundle,
@@ -369,6 +369,7 @@ export class WorldState {
       `bnb_uptime_seconds ${snap.uptimeSec}`,
       `# TYPE bnb_sessions_active gauge`,
       `bnb_sessions_active ${snap.sessions}`,
+      `# TYPE bnb_sessions_by_service gauge`,
       `bnb_sessions_by_service{service="login"} ${snap.sessionsByService.login}`,
       `bnb_sessions_by_service{service="channel"} ${snap.sessionsByService.channel}`,
       `bnb_sessions_by_service{service="shop"} ${snap.sessionsByService.shop}`,
@@ -762,11 +763,9 @@ export class WorldState {
     const slotCap =
       opts.kind === "exchange"
         ? 2
-        : opts.kind === "chatting" || opts.channelType === 128
+        : opts.kind === "chatting" || isExchangeChannel(opts.channelType)
           ? 12
-          : (opts.channelType >= 43 && opts.channelType <= 71) ||
-              opts.channelType === 80 ||
-              opts.channelType === 81
+          : isTenSlotChannel(opts.channelType)
             ? 10
             : 8;
     const maxPlayers = Math.max(1, Math.min(slotCap, requestedMax));
@@ -792,8 +791,8 @@ export class WorldState {
       });
     }
 
-    const cleanTitle = opts.title.trim().slice(0, 60);
-    const cleanPassword = opts.password.slice(0, 24);
+    const cleanTitle = opts.title.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60);
+    const cleanPassword = opts.password.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 24);
     const room: GameRoom = {
       roomId,
       roomKey: this.nextRoomKey++,

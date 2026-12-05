@@ -11,6 +11,7 @@
  */
 
 import { crc8 } from "../crypto/crc.ts";
+import type { WorldState } from "../state/world.ts";
 import { normIp } from "../util/net.ts";
 
 export const LOGIN_PROBE_REQUEST = new Uint8Array([0x03, 0x00, 0x05, 0xa6]);
@@ -70,8 +71,6 @@ export async function startLoginUdpProbe(hostname: string, port: number): Promis
     },
   };
 }
-
-import type { WorldState } from "../state/world.ts";
 
 interface RelayPeer {
   authKey: number;

@@ -195,13 +195,14 @@ export async function handleLoginAuth(
       c.password.length >= world.config.minPasswordLength &&
       !world.containsFilteredWord(c.username);
     const res = await world.db.verifyLogin(c.username, c.password, allowAutoReg);
-    if (session.closed) return;
     if (!res.ok) {
       if (res.code === "not_found" || res.code === "wrong_password") {
         recordLoginFailure(world, clientIp, Date.now());
+        if (session.closed) return;
         // CA.exe sub_5D5042: code 1 = ErrLoginNotRegistered ("帳號或密碼錯誤")
         sendLoginFail(session, 1);
       } else {
+        if (session.closed) return;
         // code 4 = ErrLoginConnectionForbidden / ErrLoginConnectionForbiddenUntil (sub_5D5042)
         // Reads u8 playerIdx, u16 month, u16 day (0, 0 = permanent ban; else %d月%d號後解除鎖定)
         const ban = PacketWriter.withOpcode(4, 3);
@@ -221,6 +222,7 @@ export async function handleLoginAuth(
       }
       return;
     }
+    if (session.closed) return;
 
     // Prevent the same account from being bound to both 1P and 2P on one session.
     if (verified.some((a) => a.account.id === res.account.id)) {
@@ -533,14 +535,15 @@ export async function handleSecondaryAuth(
   const auth = await world.db.verifyLogin(username, password, false);
   if (!auth.ok) {
     if (auth.code === "banned") {
-      sendCode(4); // NCBlockByWarning
+      if (!session.closed) sendCode(4); // NCBlockByWarning
       return;
     }
     recordLoginFailure(world, clientIp, Date.now());
-    sendCode(auth.code === "not_found" ? 1 : 2); // 1=NCNotExistUser, 2=NCPWNotMatch
+    if (!session.closed) sendCode(auth.code === "not_found" ? 1 : 2); // 1=NCNotExistUser, 2=NCPWNotMatch
     return;
   }
   world.loginFailuresByIp.delete(clientIp);
+  if (session.closed) return;
   sendCode(0); // OK
 }
 
@@ -633,8 +636,11 @@ export async function handleChangePassword(
   if (session.closed) return;
   if (ok) {
     await world.db.updatePassword(p.account.id, newPwd);
-    if (session.closed) return;
-    // Invalidate all other authTokens for this account (keep active session's own token alive).
+    // Always invalidate other authTokens once DB password changes, even if this socket disconnected mid-await.
+    if (session.closed) {
+      world.revokeAuthTokensForAccount(p.account.id);
+      return;
+    }
     const activeKeys = new Set(session.players.map((pl) => pl.authKey));
     for (const [key, tok] of world.authTokens) {
       if (tok.accountId === p.account.id && !activeKeys.has(key)) {

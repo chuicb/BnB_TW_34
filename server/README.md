@@ -131,7 +131,9 @@ bun run admin -- unban spammer
 bun run admin -- set-gm bazzi 1
 bun run admin -- reset-password bazzi newPass123
 bun run admin -- list-guilds 50
+bun run admin -- disband-guild 1
 bun run admin -- list-market 50
+bun run admin -- cancel-market 1
 bun run admin -- list-reports 50
 bun run admin -- delete-report 1
 bun run admin -- prune-old-reports 90

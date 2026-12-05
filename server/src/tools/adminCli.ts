@@ -57,7 +57,9 @@ Commands:
   set-gm <username> <0|1>                            Grant (1) or revoke (0) GM slash command privilege
   reset-password <username> <newPassword>            Hash (Argon2id) and update account password
   list-guilds [limit]                                List guilds with master, points & member count (max 500)
+  disband-guild <guildId>                            Atomically disband a guild and clear member guild refs
   list-market [limit]                                List active UserMarket listings (max 500)
+  cancel-market <listingId>                          Cancel an active listing and return the item to seller
   list-reports [limit] [targetName]                  List recent C->S 105 player reports (max 500)
   delete-report <id>                                 Dismiss/delete a player report by ID
   prune-old-reports <days>                           Delete player reports older than <days> (1..3650)
@@ -70,7 +72,7 @@ Commands:
   db-check                                           Run SQLite integrity_check & foreign_key_check
   backup <destPath>                                  Create atomic online snapshot via SQLite VACUUM INTO
   check-config [path]                                Validate external JSON config & merged catalogs (no DB writes)
-  inspect-assets [assetsDir] [--json] [--maps] [--all-maps]
+  inspect-assets [assetsDir] [--config path] [--json] [--maps] [--all-maps]
                                                      Audit TW v34 .idx/.idd(.zip) packs, CRCs, ObjectTables & Map/* headers`;
 
 interface ParsedArgs {
@@ -567,6 +569,18 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       ].join("\n");
     }
 
+    case "disband-guild": {
+      const rawId = positional[1];
+      const id = rawId !== undefined && /^\d+$/.test(rawId) ? Number(rawId) : Number.NaN;
+      if (!Number.isInteger(id) || id < 1 || id > MAX_U32) {
+        throw new Error("Usage: disband-guild <guildId>");
+      }
+      const guild = db.getGuildById(id);
+      if (!guild) throw new Error(`Guild not found: #${id}`);
+      const removedMembers = db.disbandGuild(id);
+      return `Disbanded guild #${id} (${guild.name}); cleared ${removedMembers.length} member(s)`;
+    }
+
     case "list-market": {
       let limit = 50;
       if (positional[1] !== undefined) {
@@ -583,6 +597,17 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
             `${String(m.id).padEnd(4)} ${m.seller_nick.slice(0, 15).padEnd(16)} ${String(m.item_id).padEnd(10)} ${String(m.quantity).padEnd(5)} ${String(m.price).padEnd(12)} ${new Date(m.expires_at).toISOString()}`,
         ),
       ].join("\n");
+    }
+
+    case "cancel-market": {
+      const rawId = positional[1];
+      const id = rawId !== undefined && /^\d+$/.test(rawId) ? Number(rawId) : Number.NaN;
+      if (!Number.isInteger(id) || id < 1 || id > MAX_U32) {
+        throw new Error("Usage: cancel-market <listingId>");
+      }
+      const res = db.adminCancelMarketListing(id);
+      if (!res.ok) throw new Error(`Active market listing not found: #${id}`);
+      return `Cancelled market listing #${id}; returned item #${res.itemId} x${res.quantity} to char #${res.sellerId}`;
     }
 
     case "list-reports": {
