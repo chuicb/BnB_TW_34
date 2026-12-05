@@ -121,10 +121,12 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
   const idleTimer =
     config.idleTimeoutMs > 0
       ? setInterval(() => {
-          const cutoff = Date.now() - config.idleTimeoutMs;
+          const now = Date.now();
+          const cutoff = now - config.idleTimeoutMs;
           for (const s of [...world.sessions]) {
             if (s.lastActivityAt < cutoff) s.close();
           }
+          world.reapOrphanRooms(60_000, now);
         }, Math.max(1000, Math.min(30_000, Math.floor(config.idleTimeoutMs / 2))))
       : null;
   idleTimer?.unref();
@@ -188,6 +190,21 @@ function cleanupSession(world: WorldState, session: ClientSession | undefined): 
     }
     session.pendingProposals.clear();
   }
+  // Clear outbound pending couple proposals & guild invites originated by this departing channel session.
+  if (session.service === "channel" && session.players.length > 0) {
+    const departingIds = new Set(session.players.map((pl) => pl.character.id));
+    for (const other of world.sessions) {
+      if (other.pendingGuildInvite && departingIds.has(other.pendingGuildInvite.fromCharId)) {
+        other.pendingGuildInvite = null;
+      }
+      for (const [targetId, prop] of other.pendingProposals.entries()) {
+        if (departingIds.has(prop.fromCharId)) {
+          other.pendingProposals.delete(targetId);
+        }
+      }
+    }
+  }
+  session.pendingGuildInvite = null;
   if (session.service === "channel") {
     leaveCurrentRoom(world, session);
   } else if (session.service === "square") {

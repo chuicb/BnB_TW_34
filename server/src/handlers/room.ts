@@ -214,7 +214,7 @@ export function handleCreatePracticeRoom(world: WorldState, session: ClientSessi
 
 /** C->S 76: Join room -> S->C 83 (sub_4E5BAD -> vtable[+24] + sub_4E3FD9; fail: 1=WrongPwd, 2=CantJoin). */
 export function handleJoinRoom(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || r.remaining < 6) return;
   const roomId = r.u16();
   const roomKey = r.u32();
   let password = "";
@@ -1012,7 +1012,7 @@ export function handleResyncRoom(world: WorldState, session: ClientSession): voi
 
 /** C->S 100: CExchangeStage offer / lock / confirm / cancel -> S->C 129 / 130 (NOT 249..251!). */
 export function handleExchangeAction(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.roomId === null) return;
+  if (session.roomId === null || r.remaining < 1) return;
   const room = world.getRoom(session.channelId, session.roomId);
   if (!room || room.kind !== "exchange") return;
   const mySlot = room.slots[session.slotIdx];
@@ -1022,6 +1022,7 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
   const otherSlot = room.slots.find((s) => s.state === "player" && s.slotIdx !== mySlot.slotIdx);
 
   if (action === 3) {
+    if (r.remaining < 5) return;
     const myChar = world.db.getCharacterById(mySlot.charId);
     if (!myChar) return;
     const rawLucci = r.u32();
@@ -1076,9 +1077,21 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
         const chB = world.db.getCharacterById(otherSlot.charId);
         if (!chA || !chB || chA.lucci < offA.lucci || chB.lucci < offB.lucci) return false;
 
-        // Re-verify every offered item still belongs to its seller before mutating anything.
-        const verifiedA = offA.items.map((it) => world.db.getInventoryItem(chA.id, it.itemUid));
-        const verifiedB = offB.items.map((it) => world.db.getInventoryItem(chB.id, it.itemUid));
+        // Re-verify every offered item still belongs to its seller with unchanged item_id,
+        // stack quantity, and non-expired lifetime (blocks cross-socket stack consumption scams).
+        const now = Date.now();
+        const verifiedA = offA.items.map((it) => {
+          const row = world.db.getInventoryItem(chA.id, it.itemUid);
+          if (!row || row.item_id !== it.itemId || Math.max(1, row.quantity) !== it.quantity) return null;
+          if (row.expire_ms > 0 && row.expire_ms <= now) return null;
+          return row;
+        });
+        const verifiedB = offB.items.map((it) => {
+          const row = world.db.getInventoryItem(chB.id, it.itemUid);
+          if (!row || row.item_id !== it.itemId || Math.max(1, row.quantity) !== it.quantity) return null;
+          if (row.expire_ms > 0 && row.expire_ms <= now) return null;
+          return row;
+        });
         if (verifiedA.some((v) => !v) || verifiedB.some((v) => !v)) return false;
 
         world.db.adjustLucci(chA.id, offB.lucci - offA.lucci);

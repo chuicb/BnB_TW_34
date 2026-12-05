@@ -475,6 +475,20 @@ export class GameDatabase {
     this.db.query("UPDATE inventory SET equip_slot = ? WHERE char_id = ? AND uid = ?").run(equipSlot, charId, uid);
   }
 
+  public clearInventoryEquipSlot(charId: number, equipSlot: number): void {
+    this.db
+      .query("UPDATE inventory SET equip_slot = 255 WHERE char_id = ? AND equip_slot = ?")
+      .run(charId, equipSlot);
+  }
+
+  public updateInventoryExpire(charId: number, uid: number, expireMs: number): boolean {
+    return (
+      this.db
+        .query("UPDATE inventory SET expire_ms = ? WHERE uid = ? AND char_id = ?")
+        .run(expireMs, uid, charId).changes > 0
+    );
+  }
+
   public updateInventoryText(charId: number, uid: number, text: string): void {
     this.db.query("UPDATE inventory SET custom_text = ? WHERE char_id = ? AND uid = ?").run(text, charId, uid);
   }
@@ -1149,7 +1163,7 @@ export class GameDatabase {
     const row = this.db
       .query("SELECT COALESCE(SUM(price), 0) AS s FROM market_listings WHERE seller_id = ? AND status = 1")
       .get(sellerId) as { s: number };
-    return row.s;
+    return Math.min(MAX_U32, Math.max(0, row.s));
   }
 
   public claimMarketProceeds(sellerId: number, withdrawAmount: number): { claimed: number; remaining: number } {
@@ -1213,7 +1227,9 @@ export class GameDatabase {
 
   public renameCharacter(charId: number, newNickname: string): boolean {
     const clean = newNickname.trim();
-    if (clean.length < 2 || clean.length > 24 || this.isNicknameTaken(clean)) return false;
+    if (clean.length < 2 || clean.length > 24 || /[\x00-\x1f\x7f]/.test(clean) || this.isNicknameTaken(clean)) {
+      return false;
+    }
     this.db.query("UPDATE characters SET nickname = ? WHERE id = ?").run(clean, charId);
     return true;
   }

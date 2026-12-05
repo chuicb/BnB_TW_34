@@ -348,13 +348,13 @@ u32 param;                  // (+32)
 u32 guildId;
 str guildName;
 str masterName;
-u8  joinMode;
-u16 memberCount;
-u32 guildMark;
-str intro;
-u32 points;
-u32 rank;
-u16 minLevel;
+u8  joinMode;     // +0x34: 0=PrivateGuild, 1=PublicGuild
+u16 minLevel;     // +0x54: "%d Above" (CA.exe L382074 / L382954)
+u32 memberCount;  // +0x38: "%d" 人數欄 (CA.exe L382047 / L382955)
+str intro;        // +0x3C
+u32 points;       // +0x58
+u32 rank;         // +0x5C: "%d" (CA.exe L382147)
+u16 guildTier;    // +0x60: 1-based GuildGrade(tier - 1)
 ```
 
 ### `GuildDetail`（S→C `306`：`sub_5B78E7` / `sub_5C0586`）

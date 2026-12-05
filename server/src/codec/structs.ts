@@ -471,18 +471,26 @@ export function writeSlotAppearanceCompact(w: PacketWriter, charId: number, item
   w.u16(0);
 }
 
-/** GuildBrief (S->C 292/293). */
+/**
+ * GuildBrief (S->C 292 `sub_5AC6F9` L382942..382963 / S->C 293 `sub_5AC8D6`).
+ * Verified 100-byte entry display offsets (CA.exe.c L381935..382147):
+ *   +0x54 (u16, L382954) = min_level (`"%d Above"` at L382074)
+ *   +0x38 (u32, L382955) = member_count (`"%d"` column at L382047)
+ *   +0x58 (u32, L382961) = points
+ *   +0x5C (u32, L382962) = rank (`"%d"` at L382147)
+ *   +0x60 (u16, L382963) = 1-based guildTier (`GuildGrade(tier - 1)`)
+ */
 export function writeGuildBrief(w: PacketWriter, g: GuildRow, rank = 1): void {
   w.u32(g.id);
   w.str(g.name);
   w.str(g.master_name);
   w.u8(g.join_mode);
-  w.u16(g.member_count);
-  w.u32(g.mark);
+  w.u16(Math.min(0xffff, Math.max(0, g.min_level)));
+  w.u32(g.member_count);
   w.str(g.intro);
   w.u32(g.points);
   w.u32(rank);
-  w.u16(g.min_level);
+  w.u16(computeGuildTier(g.points));
 }
 
 /**

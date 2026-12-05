@@ -25,6 +25,7 @@ import { sendFullInventory } from "./login.ts";
 export function handleMarketEnter(world: WorldState, session: ClientSession): void {
   const p = session.primary;
   if (!p) return;
+  const reclaimed = world.db.reclaimExpiredMarketListings();
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
 
@@ -43,11 +44,13 @@ export function handleMarketEnter(world: WorldState, session: ClientSession): vo
   const p291 = PacketWriter.withOpcode(291, 3);
   p291.u32(0);
   session.send(p291);
+
+  if (reclaimed > 0) sendFullInventory(world, session);
 }
 
 /** C->S 328 (L421575: u8 mainCat, u8 subCat, u16 page, u8 sortType): Browse market -> S->C 283. */
 export function handleMarketBrowse(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || r.remaining < 4) return;
   const mainCat = r.u8();
   const subCat = r.u8();
   const page = r.u16();
@@ -64,7 +67,7 @@ export function handleMarketBrowse(world: WorldState, session: ClientSession, r:
 /** C->S 329 (sub_5E2669: u32 itemId, u32 price): Create auction listing -> S->C 284 (sub_5E08D6: u16 res, u32 itemId) + S->C 196. */
 export function handleMarketList(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 8) return;
   const idOrItemId = r.u32();
   const price = r.u32();
   const w = PacketWriter.withOpcode(284, 3);
@@ -99,7 +102,7 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
 /** C->S 330 (sub_5DB948: u32 listingId): Cancel own listing -> S->C 285 (sub_5E0AFE: u16 res, u32 itemId). */
 export function handleMarketCancel(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 4) return;
   const listingOrItemId = r.u32();
   const cancelled = world.db.cancelMarketListing(p.character.id, listingOrItemId);
   const w = PacketWriter.withOpcode(285, 3);
@@ -131,6 +134,7 @@ export function handleMarketSearch(world: WorldState, session: ClientSession, r:
  * + S->C 281 + S->C 282.
  */
 export function handleMarketClaim(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 5) return;
   const playerIdx = r.u8();
   const amountOrListingId = r.u32();
   const p = session.players[playerIdx] ?? session.primary;
@@ -163,7 +167,7 @@ export function handleMarketClaim(world: WorldState, session: ClientSession, r: 
  */
 export function handleMarketBuy(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 4) return;
   const listingId = r.u32();
   const res = world.db.buyMarketListing(p.character.id, listingId);
   const w = PacketWriter.withOpcode(288, 3);

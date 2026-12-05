@@ -258,7 +258,8 @@ export function handleUpdateStatusFlag(world: WorldState, session: ClientSession
 
 /** C->S 73: Sync selected character ID(s). */
 export function handleSyncSelectedChar(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const count = r.u8();
+  if (r.remaining < 1) return;
+  const count = Math.min(r.u8(), r.remaining);
   for (let i = 0; i < count; i++) {
     const cid = r.u8();
     const p = session.players[i];

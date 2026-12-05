@@ -603,14 +603,15 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
   let ok = false;
 
   if (action === 0) {
-    const cnt = r.u16();
-    for (let i = 0; i < cnt; i++) {
+    const cnt = r.remaining >= 2 ? Math.min(r.u16(), 50) : 0;
+    for (let i = 0; i < cnt && r.remaining >= 2; i++) {
       const approved = world.db.approveGuildRequest(guildId, r.str().trim());
       if (approved) {
         ok = true;
         world.syncCharacterCache(approved.id);
         const chSess = world.findOnlineOnService(approved.id, "channel");
         if (chSess && g) {
+          chSess.pendingGuildInvite = null;
           // S->C 298 (sub_4DFC86): code 1 = GuildJoinSuccess + u32 guildId, u32 mark
           const n = PacketWriter.withOpcode(298, 3);
           n.u8(1);
@@ -623,8 +624,8 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
       }
     }
   } else if (action === 1) {
-    const cnt = r.u16();
-    for (let i = 0; i < cnt; i++) {
+    const cnt = r.remaining >= 2 ? Math.min(r.u16(), 50) : 0;
+    for (let i = 0; i < cnt && r.remaining >= 2; i++) {
       if (world.db.rejectGuildRequest(guildId, r.str().trim())) ok = true;
     }
   } else if (action === 2) {
@@ -731,6 +732,7 @@ export function handleGuildApply(world: WorldState, session: ClientSession, r: P
       session.send(w);
       return;
     }
+    session.pendingGuildInvite = null;
     world.syncCharacterCache(fresh.id);
     w.u8(1); // GuildJoinSuccess
     w.u8(0);

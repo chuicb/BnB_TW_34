@@ -5988,4 +5988,282 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     pC.chClient.close();
     await Bun.sleep(25);
   });
+
+  test("41. Phase 25 deep hardening: SC 292/293 GuildBrief fields, master rename JOIN consistency, input/pwd caps, exchange stack bait-and-switch, orphan room reaper, reverse disconnect cleanup, battle bomb/respawn/paint spoof & cap, market enter reclaim", async () => {
+    const a = await loginAndEnterChannel(srv, "p25_a", "pw", 1);
+    const b = await loginAndEnterChannel(srv, "p25_b", "pw", 1);
+    const chA = srv.world.db.getCharacterByNickname("p25_a")!;
+    const chB = srv.world.db.getCharacterByNickname("p25_b")!;
+
+    const expectNoOp = async (client: TestClient, op: number, ms = 55): Promise<void> => {
+      let got = false;
+      try {
+        await client.waitOpcode(op, ms);
+        got = true;
+      } catch {
+        got = false;
+      }
+      expect(got).toBe(false);
+    };
+
+    // 1) SC 292 / SC 293 GuildBrief CA.exe field order: u16 min_level (+0x54), u32 member_count (+0x38), u16 guildTier (+0x60)
+    const mkG = PacketWriter.withOpcode(342, 2);
+    mkG.str("p25_a");
+    mkG.str("P25精準會");
+    mkG.str("簡介25");
+    mkG.str("公告25");
+    mkG.str("P25");
+    mkG.u32(0x5678); // non-zero mark that MUST NOT appear in member_count!
+    a.chClient.send(mkG);
+    const s296 = await a.chClient.waitOpcode(296);
+    expect(s296.reader.u8()).toBe(1);
+    s296.reader.str();
+    const gid = s296.reader.u32();
+
+    const updG = PacketWriter.withOpcode(352, 2);
+    updG.u32(gid); updG.u8(1); updG.str("簡介25"); updG.u32(12); updG.str("公告25"); // min_level=12
+    a.chClient.send(updG);
+    expect((await a.chClient.waitOpcode(312)).reader.u8()).toBe(1);
+
+    const srch = PacketWriter.withOpcode(343, 2);
+    srch.str("p25_a");
+    srch.str("P25精準會");
+    a.chClient.send(srch);
+    const s293 = await a.chClient.waitOpcode(293);
+    expect(s293.reader.u16()).toBe(1);
+    expect(s293.reader.u32()).toBe(gid);
+    expect(s293.reader.str()).toBe("P25精準會");
+    expect(s293.reader.str()).toBe("p25_a");
+    expect(s293.reader.u8()).toBe(1); // join_mode
+    expect(s293.reader.u16()).toBe(12); // min_level (+0x54, NOT member_count!)
+    expect(s293.reader.u32()).toBe(1); // member_count (+0x38, NOT mark 0x5678!)
+    expect(s293.reader.str()).toBe("簡介25");
+    expect(s293.reader.u32()).toBe(0); // points
+    expect(s293.reader.u32()).toBe(1); // rank
+    expect(s293.reader.u16()).toBe(1); // 1-based guildTier (GuildGrade0)
+    expect(s293.reader.remaining).toBe(0);
+
+    // 2) Guild master rename cascades to guilds.master_name + rejects control chars
+    expect(srv.world.db.renameCharacter(chA.id, "bad\nname")).toBe(false);
+    const renCard = srv.world.db.addInventoryItem(chA.id, 3003, 2);
+    const ren = PacketWriter.withOpcode(287, 2);
+    ren.u8(0);
+    ren.str("p25_master");
+    a.chClient.send(ren);
+    expect((await a.chClient.waitOpcode(213)).reader.u8()).toBe(1);
+    expect(srv.world.db.getInventoryItem(chA.id, renCard.uid)!.quantity).toBe(1);
+    expect(srv.world.db.getGuildById(gid)!.master_name).toBe("p25_master");
+
+    // 3) CS 4 & CS 35 & CS 2 & CS 36 enforce username length/control chars & 128-char password cap
+    const rawLogin = await TestClient.open(srv.ports.loginTcp);
+    const longId = PacketWriter.withOpcode(4, 2);
+    longId.str("a".repeat(30)); longId.str("pw"); longId.str(""); longId.str(""); longId.str(""); longId.u8(0);
+    rawLogin.send(longId);
+    expect((await rawLogin.waitOpcode(6)).reader.u8()).toBe(1);
+
+    const ctrlId = PacketWriter.withOpcode(4, 2);
+    ctrlId.str("bad\x07id"); ctrlId.str("pw"); ctrlId.str(""); ctrlId.str(""); ctrlId.str(""); ctrlId.u8(0);
+    rawLogin.send(ctrlId);
+    expect((await rawLogin.waitOpcode(6)).reader.u8()).toBe(1);
+
+    const longPwd35 = PacketWriter.withOpcode(35, 2);
+    longPwd35.str("p25_longpw"); longPwd35.str("x".repeat(200)); longPwd35.str(""); longPwd35.str(""); longPwd35.str(""); longPwd35.u8(0);
+    rawLogin.send(longPwd35);
+    const s36 = await rawLogin.waitOpcode(36);
+    expect(s36.reader.u8()).toBe(1);
+
+    const longPwdLogin = PacketWriter.withOpcode(2, 2);
+    longPwdLogin.u8(1);
+    longPwdLogin.encStr("p25_a", ENC_STR_KEY_USER);
+    longPwdLogin.encStr("x".repeat(200), ENC_STR_KEY_PASS);
+    rawLogin.send(longPwdLogin);
+    expect((await rawLogin.waitOpcode(4)).reader.u8()).toBe(1);
+    rawLogin.close();
+
+    // CS 36 password change rejects >128 chars
+    const chgBad = PacketWriter.withOpcode(36, 2);
+    chgBad.str("pw");
+    chgBad.str("z".repeat(130));
+    a.chClient.send(chgBad);
+    expect((await a.chClient.waitOpcode(37)).reader.u8()).toBe(1);
+
+    // 4) CS 339 truncated batch request (cnt=50000 with 0 strings) returns SC 300(0) cleanly without throwing
+    const bad339 = PacketWriter.withOpcode(339, 2);
+    bad339.u8(0);
+    bad339.u32(gid);
+    bad339.u16(50000);
+    a.chClient.send(bad339);
+    const s300 = await a.chClient.waitOpcode(300);
+    expect(s300.reader.u8()).toBe(0);
+
+    // 5) Reverse disconnect cleanup: departing proposer & guild inviter clear pending state on target
+    const c = await loginAndEnterChannel(srv, "p25_c", "pw", 1);
+    const prop = PacketWriter.withOpcode(307, 2);
+    prop.u8(0); prop.str("p25_b"); prop.str("hi"); prop.u8(1);
+    c.chClient.send(prop);
+    await b.chClient.waitOpcode(251);
+    const inv = PacketWriter.withOpcode(354, 2);
+    inv.str("p25_master"); inv.str("p25_b");
+    a.chClient.send(inv);
+    await b.chClient.waitOpcode(311);
+    const sessB = [...srv.world.sessions].find((s) => s.primary?.character.id === chB.id && s.service === "channel")!;
+    expect(sessB.pendingProposals.has(chB.id)).toBe(true);
+    expect(sessB.pendingGuildInvite).not.toBeNull();
+    c.chClient.close();
+    await Bun.sleep(40);
+    expect(sessB.pendingProposals.has(chB.id)).toBe(false);
+
+    // 6) Cross-socket CExchangeStage (CS 100) stack bait-and-switch blocked on commit
+    const exA = await loginAndEnterChannel(srv, "p25_exa", "pw", 4);
+    const exB = await loginAndEnterChannel(srv, "p25_exb", "pw", 4);
+    const chExA = srv.world.db.getCharacterByNickname("p25_exa")!;
+    const chExB = srv.world.db.getCharacterByNickname("p25_exb")!;
+    const stackRow = srv.world.db.addInventoryItem(chExA.id, 1002, 5);
+    srv.world.db.adjustLucci(chExB.id, 1000);
+    const exBLucciStart = srv.world.db.getCharacterById(chExB.id)!.lucci;
+
+    const mkEx = PacketWriter.withOpcode(75, 2);
+    mkEx.u8(0); mkEx.str("P25交易"); mkEx.u8(1); mkEx.u8(0);
+    exA.chClient.send(mkEx);
+    const s82Ex = await exA.chClient.waitOpcode(82);
+    expect(s82Ex.reader.u8()).toBe(0);
+    s82Ex.reader.u8(); // isChatting
+    const exRid = s82Ex.reader.u16();
+    const exRkey = s82Ex.reader.u32();
+
+    const jnEx = PacketWriter.withOpcode(76, 2);
+    jnEx.u16(exRid); jnEx.u32(exRkey); jnEx.u8(0); jnEx.u8(1); jnEx.u8(0);
+    exB.chClient.send(jnEx);
+    await exB.chClient.waitOpcode(83);
+
+    const offA = PacketWriter.withOpcode(100, 2);
+    offA.u8(3); offA.u32(0); offA.u8(1); offA.u32(stackRow.uid); offA.raw(new Uint8Array(16));
+    exA.chClient.send(offA);
+    const s130A = await exB.chClient.waitOpcode(130);
+    expect(s130A.reader.u8()).toBe(0); // slot 0
+    expect(s130A.reader.u32()).toBe(0); // lucci
+    expect(s130A.reader.u8()).toBe(1); // 1 offered stack item
+
+    const offB = PacketWriter.withOpcode(100, 2);
+    offB.u8(3); offB.u32(500); offB.u8(0);
+    exB.chClient.send(offB);
+    await exA.chClient.waitOpcode(130);
+
+    // exB confirms first, then exA consumes 1 unit from stack via another socket before confirming!
+    const cfm = PacketWriter.withOpcode(100, 2);
+    cfm.u8(4);
+    exB.chClient.send(cfm);
+    await exA.chClient.waitOpcode(129);
+    await exB.chClient.waitOpcode(129); // exB's own ExConfirm (4) echo
+    expect(srv.world.db.consumeOneInventoryItem(chExA.id, stackRow.uid)).toBe(true);
+    exA.chClient.send(cfm);
+    const aborted = await exB.chClient.waitOpcode(129);
+    expect(aborted.reader.u8()).toBe(6); // ExCanceled — bait-and-switch blocked!
+    expect(srv.world.db.getCharacterById(chExB.id)!.lucci).toBe(exBLucciStart);
+    expect(srv.world.db.getInventoryItem(chExA.id, stackRow.uid)!.quantity).toBe(4);
+    exA.chClient.close();
+    exB.chClient.close();
+
+    // 7) Orphan 0-player room reaper reclaims stale empty rooms without harming active rooms
+    const orphan = srv.world.createRoom({
+      channelId: 2,
+      channelType: 10,
+      kind: "battle",
+      title: "orphan_pk",
+      password: "",
+      gameMode: 0,
+      roomOption: 0,
+      mapId: 1,
+    })!;
+    orphan.createdAt = Date.now() - 120_000;
+    expect(srv.world.reapOrphanRooms(60_000)).toBeGreaterThanOrEqual(1);
+    expect(srv.world.getRoom(2, orphan.roomId)).toBeUndefined();
+
+    // 8) handleMarketEnter auto-reclaims expired listings + claimable Lucci clamped to u32 max
+    const expInv = srv.world.db.addInventoryItem(chB.id, 1002, 1);
+    const expListing = srv.world.db.createMarketListing(chB.id, expInv.uid, 300, 1, 0)!;
+    srv.world.db.db.query("UPDATE market_listings SET expires_at = ? WHERE id = ?").run(Date.now() - 1000, expListing.id);
+    const shopB = await TestClient.open(srv.ports.shopTcp);
+    const sa = PacketWriter.withOpcode(6, 2);
+    sa.u8(1); sa.str("p25_b"); sa.u32(b.authKey);
+    shopB.send(sa);
+    await shopB.waitOpcode(64);
+    shopB.send(PacketWriter.withOpcode(321, 2));
+    await shopB.waitOpcode(291);
+    const afterReclaim = srv.world.db.getInventory(chB.id).filter((it) => it.item_id === 1002);
+    expect(afterReclaim.length).toBeGreaterThanOrEqual(1);
+    shopB.close();
+
+    // 9) Battle anti-spoof: CS 107 empty/closed slot bomb, room.bombs cap (<=512), CS 145 respawn, CS 139/140 paint/capture
+    const cr = PacketWriter.withOpcode(75, 2);
+    cr.str("p25_battle"); cr.str(""); cr.u8(0); cr.u8(0); cr.u8(0); cr.u8(0);
+    a.chClient.send(cr);
+    const s82 = await a.chClient.waitOpcode(82);
+    expect(s82.reader.u8()).toBe(0);
+    const rid = s82.reader.u16();
+    const rkey = s82.reader.u32();
+
+    const jn = PacketWriter.withOpcode(76, 2);
+    jn.u16(rid); jn.u32(rkey); jn.str(""); jn.u8(1); jn.u8(0);
+    b.chClient.send(jn);
+    await b.chClient.waitOpcode(83);
+
+    const rdy = PacketWriter.withOpcode(85, 2); rdy.u8(1);
+    b.chClient.send(rdy);
+    await Bun.sleep(20);
+
+    const stG = PacketWriter.withOpcode(93, 2);
+    stG.u32(1); stG.u32(0); stG.u8(0); stG.u32(1);
+    a.chClient.send(stG);
+    await a.chClient.waitOpcode(115);
+    await b.chClient.waitOpcode(115);
+
+    const ack = PacketWriter.withOpcode(130, 2); ack.u8(0);
+    a.chClient.send(ack); b.chClient.send(ack);
+    await a.chClient.waitOpcode(137);
+    await b.chClient.waitOpcode(137);
+
+    // Spoof empty slot 5 on CS 107 -> dropped!
+    const badBomb = PacketWriter.withOpcode(107, 2);
+    badBomb.u16(1); badBomb.u8(5); badBomb.u32(1); badBomb.u8(3); badBomb.u8(3); badBomb.u8(0); badBomb.u8(1);
+    b.chClient.send(badBomb);
+    await expectNoOp(a.chClient, 140, 50);
+
+    // Spoof opponent slot 0 on CS 145 (respawn), CS 139 (paint), CS 140 (territory) -> all dropped!
+    const badResp = PacketWriter.withOpcode(145, 2); badResp.u8(0);
+    b.chClient.send(badResp);
+    await expectNoOp(a.chClient, 155, 45);
+
+    const badPaint = PacketWriter.withOpcode(139, 2); badPaint.u8(0); badPaint.u8(1); badPaint.u8(2); badPaint.u8(2);
+    b.chClient.send(badPaint);
+    await expectNoOp(a.chClient, 181, 45);
+
+    const badCap = PacketWriter.withOpcode(140, 2); badCap.u8(0); badCap.u8(1); badCap.u8(2); badCap.u8(2); badCap.u8(0);
+    b.chClient.send(badCap);
+    await expectNoOp(a.chClient, 182, 45);
+
+    // Legitimate CS 139 paint on own slot 1 succeeds
+    const okPaint = PacketWriter.withOpcode(139, 2); okPaint.u8(1); okPaint.u8(1); okPaint.u8(4); okPaint.u8(5);
+    b.chClient.send(okPaint);
+    const s181 = await a.chClient.waitOpcode(181);
+    expect(s181.reader.u8()).toBe(1);
+    expect([s181.reader.u8(), s181.reader.u8(), s181.reader.u8()]).toEqual([4, 5, 1]);
+
+    // Bomb tracking cap: verify room.bombs never exceeds 512
+    const rm = srv.world.getRoom(1, rid)!;
+    for (let i = 1; i <= 512; i++) {
+      rm.bombs.set(i + 1000, { bombId: i + 1000, ownerSlot: 0, x: 1, y: 1, style: 0, flags: 1, placedAt: Date.now() });
+    }
+    const okBomb = PacketWriter.withOpcode(107, 2);
+    okBomb.u16(1); okBomb.u8(0); okBomb.u32(99); okBomb.u8(2); okBomb.u8(2); okBomb.u8(0); okBomb.u8(1);
+    a.chClient.send(okBomb);
+    await b.chClient.waitOpcode(140);
+    expect(rm.bombs.size).toBe(512);
+
+    a.chClient.close();
+    await Bun.sleep(40);
+    expect(sessB.pendingGuildInvite).toBeNull();
+    b.chClient.close();
+    await Bun.sleep(25);
+  });
 });

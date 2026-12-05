@@ -238,9 +238,7 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
         world.db.updateInventoryEquip(p.character.id, item.uid, 0xff);
       }
     } else {
-      world.db.db
-        .query("UPDATE inventory SET equip_slot = 255 WHERE char_id = ? AND equip_slot = ?")
-        .run(p.character.id, rawSlot);
+      world.db.clearInventoryEquipSlot(p.character.id, rawSlot);
       if (item) {
         world.db.updateInventoryEquip(p.character.id, item.uid, rawSlot);
       }
@@ -469,10 +467,7 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
       if (freshCh.lucci < renewPrice) return false;
       world.db.adjustLucci(freshCh.id, -renewPrice);
     }
-    world.db.db
-      .query("UPDATE inventory SET expire_ms = ? WHERE uid = ? AND char_id = ?")
-      .run(newExp, inv.uid, freshCh.id);
-    return true;
+    return world.db.updateInventoryExpire(freshCh.id, inv.uid, newExp);
   })();
 
   if (!ok) {

@@ -86,6 +86,8 @@ export interface GameRoom {
   maxPlayers: number;
   hostSlot: number;
   isPlaying: boolean;
+  /** Creation timestamp (ms) used to reap unjoined orphan empty rooms (e.g. Square PK shortcuts). */
+  createdAt: number;
   /** Match state */
   roundId: number;
   randSeed: number;
@@ -409,6 +411,16 @@ export class WorldState {
         break;
       }
     }
+    if (roomId < 0) {
+      // Reclaim stale 0-player rooms (e.g. unjoined Square PK rooms) before failing with full channel.
+      this.reapOrphanRooms(60_000);
+      for (let id = 1; id <= 255; id++) {
+        if (!rooms.has(id)) {
+          roomId = id;
+          break;
+        }
+      }
+    }
     if (roomId < 0) return null;
 
     const defaultMax =
@@ -462,6 +474,7 @@ export class WorldState {
       maxPlayers,
       hostSlot: 0,
       isPlaying: false,
+      createdAt: Date.now(),
       roundId: 0,
       randSeed: 0,
       mapSeq: 0,
@@ -512,6 +525,19 @@ export class WorldState {
     }
     this.getChannelRooms(room.channelId).delete(room.roomId);
     return true;
+  }
+
+  /** Reclaim 0-player non-playing rooms older than `maxEmptyAgeMs` (e.g. abandoned Square PK rooms). */
+  public reapOrphanRooms(maxEmptyAgeMs = 60_000, now = Date.now()): number {
+    let reaped = 0;
+    for (const rooms of this.roomsByChannel.values()) {
+      for (const room of [...rooms.values()]) {
+        if (!room.isPlaying && this.countRoomPlayers(room) === 0 && now - room.createdAt >= maxEmptyAgeMs) {
+          if (this.deleteRoomIfEmpty(room)) reaped++;
+        }
+      }
+    }
+    return reaped;
   }
 
   public allocateSquareSlot(): number {

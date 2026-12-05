@@ -117,8 +117,9 @@ export async function handleLoginAuth(
 
   const authed: ClientSession["players"] = [];
 
+  const MAX_PASSWORD_LEN = 128;
   for (const c of creds) {
-    if (!c.username || c.username.length > 32) {
+    if (!c.username || c.username.length > 32 || /[\x00-\x1f\x7f]/.test(c.username) || c.password.length > MAX_PASSWORD_LEN) {
       sendLoginFail(session, 1); // ErrLoginNotRegistered
       return;
     }
@@ -256,12 +257,12 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
         const g1 = r.remaining >= 1 ? r.u8() : 0xff;
         let n2 = "";
         let g2 = 0;
-        let validTw = n1.length > 0 && n1.length <= 24 && g1 <= 1;
+        let validTw = n1.length > 0 && n1.length <= 24 && !/[\x00-\x1f\x7f]/.test(n1) && g1 <= 1;
         if (validTw && mode === 2) {
           if (r.remaining >= 3) {
             n2 = r.str().trim();
             g2 = r.remaining >= 1 ? r.u8() : 0xff;
-            validTw = n2.length > 0 && n2.length <= 24 && g2 <= 1 && n2 !== n1;
+            validTw = n2.length > 0 && n2.length <= 24 && !/[\x00-\x1f\x7f]/.test(n2) && g2 <= 1 && n2 !== n1;
           } else {
             validTw = false;
           }
@@ -292,23 +293,15 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
             }
             const renamed = world.db.db.transaction(() => {
               if (!world.db.renameCharacter(session.primary!.character.id, n1)) return false;
-              if (card1.quantity > 1) {
-                world.db.db
-                  .query("UPDATE inventory SET quantity = quantity - 1 WHERE uid = ?")
-                  .run(card1.uid);
-              } else {
-                world.db.deleteInventoryItem(session.primary!.character.id, card1.uid);
+              if (!world.db.consumeOneInventoryItem(session.primary!.character.id, card1.uid)) {
+                throw new Error("1P rename card vanished");
               }
               if (mode === 2 && session.players[1] && card2) {
                 if (!world.db.renameCharacter(session.players[1].character.id, n2)) {
                   throw new Error("2P rename conflict");
                 }
-                if (card2.quantity > 1) {
-                  world.db.db
-                    .query("UPDATE inventory SET quantity = quantity - 1 WHERE uid = ?")
-                    .run(card2.uid);
-                } else {
-                  world.db.deleteInventoryItem(session.players[1].character.id, card2.uid);
+                if (!world.db.consumeOneInventoryItem(session.players[1].character.id, card2.uid)) {
+                  throw new Error("2P rename card vanished");
                 }
               }
               return true;
@@ -350,7 +343,15 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
   if (r.remaining >= 2) r.str();
   const gender = r.remaining >= 1 ? r.u8() : 0;
 
-  if (!id || !pwd || world.db.findAccountByUsername(id) !== null || world.db.isNicknameTaken(id)) {
+  if (
+    !id ||
+    !pwd ||
+    id.length > 24 ||
+    pwd.length > 128 ||
+    /[\x00-\x1f\x7f]/.test(id) ||
+    world.db.findAccountByUsername(id) !== null ||
+    world.db.isNicknameTaken(id)
+  ) {
     const w = PacketWriter.withOpcode(6, 3);
     w.u8(1);
     session.send(w);
@@ -393,6 +394,8 @@ export async function handleExtRegister(world: WorldState, session: ClientSessio
     !id ||
     !pwd ||
     id.length > 24 ||
+    pwd.length > 128 ||
+    /[\x00-\x1f\x7f]/.test(id) ||
     world.db.findAccountByUsername(id) !== null ||
     world.db.isNicknameTaken(id)
   ) {
@@ -419,9 +422,15 @@ export async function handleChangePassword(
   const oldPwd = r.str();
   const newPwd = r.str();
   if (r.remaining >= 1) r.u8(); // L164202: *(this + 1812) == 4
-  const ok = newPwd.length >= 1 && (await world.db.verifyAccountPassword(p.account.id, oldPwd));
+  const ok =
+    newPwd.length >= 1 &&
+    newPwd.length <= 128 &&
+    oldPwd.length <= 128 &&
+    (await world.db.verifyAccountPassword(p.account.id, oldPwd));
+  if (session.closed) return;
   if (ok) {
     await world.db.updatePassword(p.account.id, newPwd);
+    if (session.closed) return;
   }
   const w = PacketWriter.withOpcode(37, 3);
   w.u8(ok ? 0 : 1);

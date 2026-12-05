@@ -108,21 +108,16 @@ export function handleMapLoaded(world: WorldState, session: ClientSession): void
   maybeEmitMatchStart(world, room);
 }
 
+const MAX_ACTIVE_ROOM_BOMBS = 512;
+
 /** C->S 107: Place water bomb -> S->C 140 (sub_5186CA). */
 export function handlePlaceBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room) return;
+  if (!room || r.remaining < 11) return;
 
   const mapSeq = r.u16();
   const ownerSlot = r.u8();
-  const sl = room.slots[ownerSlot];
-  if (
-    !sl ||
-    (sl.state === "player" && sl.session !== session) ||
-    (sl.state === "ai" && room.hostSlot !== session.slotIdx)
-  ) {
-    return;
-  }
+  if (!canControlSlot(room, session, ownerSlot)) return;
   const clientBombId = r.u32();
   const tileX = r.u8();
   const tileY = r.u8();
@@ -143,6 +138,12 @@ export function handlePlaceBomb(world: WorldState, session: ClientSession, r: Pa
   // Wrap within 1..0xFFFE: sub_50DFBD uses -1 (0xFFFF) as "unassigned serverBombId".
   const serverBombId = room.nextBombId >= 1 && room.nextBombId <= 0xfffe ? room.nextBombId : 1;
   room.nextBombId = serverBombId >= 0xfffe ? 1 : serverBombId + 1;
+  // Cap active tracked bombs per room to prevent unbounded memory growth in long matches.
+  while (room.bombs.size >= MAX_ACTIVE_ROOM_BOMBS) {
+    const oldest = room.bombs.keys().next().value;
+    if (oldest === undefined) break;
+    room.bombs.delete(oldest);
+  }
   room.bombs.set(serverBombId, {
     bombId: serverBombId,
     ownerSlot,
@@ -178,7 +179,7 @@ export function handlePlaceBomb(world: WorldState, session: ClientSession, r: Pa
 /** C->S 108: Kick / throw bomb -> S->C 142 (sub_519BF3). */
 export function handleKickBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room) return;
+  if (!room || r.remaining < 7) return;
 
   const packed = r.u8();
   const bombId = r.u16();
@@ -536,7 +537,8 @@ export function handleRespawn(world: WorldState, session: ClientSession, r: Pack
   if (!room || r.remaining < 1) return;
   const slotIdx = r.u8();
   const sl = room.slots[slotIdx];
-  if (!sl) return;
+  if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
+  if (!canControlSlot(room, session, slotIdx) && room.hostSlot !== session.slotIdx) return;
   sl.alive = true;
   sl.trapped = false;
   const w = PacketWriter.withOpcode(155, 3);
@@ -922,6 +924,7 @@ export function handlePaintTiles(world: WorldState, session: ClientSession, r: P
   const room = getPlayingRoom(world, session);
   if (!room || r.remaining < 2) return;
   const slotIdx = r.u8();
+  if (!canControlSlot(room, session, slotIdx) && room.hostSlot !== session.slotIdx) return;
   const cnt = Math.min(r.u8(), Math.floor(r.remaining / 2));
   const w = PacketWriter.withOpcode(181, 3);
   w.u8(cnt);
@@ -944,6 +947,7 @@ export function handleTerritoryCapture(world: WorldState, session: ClientSession
   const room = getPlayingRoom(world, session);
   if (!room || r.remaining < 2) return;
   const slot = r.u8();
+  if (!canControlSlot(room, session, slot) && room.hostSlot !== session.slotIdx) return;
   const tileCnt = Math.min(r.u8(), Math.floor(r.remaining / 2));
   const tiles: Array<[number, number]> = [];
   for (let i = 0; i < tileCnt; i++) {
