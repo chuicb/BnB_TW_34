@@ -112,13 +112,14 @@
 | `281` | `0x0119` | `sub_5DF121` | `u32 myLucci` | 更新持有 Lucci |
 | `282` | `0x011A` | `sub_5DF105` | `u32 claimableLucci` | 更新可領取拍賣收益 |
 | `283` | `0x011B` | `sub_5DD7C6` | `u8 mainCat, u8 subCat, u16 cnt, cnt × MarketItem` | **分類瀏覽清單**（對應 `C→S 328`） |
-| `284` | `0x011C` | `sub_5E08D6` | `u16 result, u32 itemId`（`sub_604DAE` + `sub_61C8CF` 目錄查詢，非 `listingId`！） | 上架道具結果（對應 `C→S 329`） |
-| `285` | `0x011D` | `sub_5E0AFE` | `u16 result, u32 itemId`（`sub_604DAE` + `sub_61C8CF` 目錄查詢，非 `listingId`！） | 下架道具結果（對應 `C→S 330`） |
+| `284` | `0x011C` | `sub_5E08D6` | `i16 result`（`0`=成功；負值走 `sub_5DFE6D`：`-10`=InvalidPrice, `-14`=InvalidItem, `-15`=NeedTicket）, `u32 itemId`（`sub_604DAE` + `sub_61C8CF`） | 上架道具結果（對應 `C→S 329`） |
+| `285` | `0x011D` | `sub_5E0AFE` | `i16 result`（`0`=成功；`-21`=InvalidSellingItem）, `u32 itemId`（`sub_604DAE` + `sub_61C8CF`） | 下架道具結果（對應 `C→S 330`） |
 | `286` | `0x011E` | `sub_5DE1D7` → `5DD92F` | `u16 cnt, cnt × MarketItem`（`0`=`UMItemNotFound`） | **關鍵字搜尋結果**（對應 `C→S 331`） |
-| `287` | `0x011F` | `sub_5E0CBA` | `u16 result, u32 newPlayerLucci, u32 remainMarketLucci`（`sub_58441F` 設錢包、`this+23657` 設剩餘收益！） | 提領收益結果（對應 `C→S 332`） |
-| `288` | `0x0120` | `sub_5E0DBC` | `u16 result, u32 itemId, u32 newBuyerLucci, raw(8) expireTime64`（`sub_61C8CF` + `sub_58441F`！） | 購買市集商品結果（對應 `C→S 333`） |
-| `289, 290` | `0x121,0x122` | `589C86` / `589F59` | 同 `CLobbyStage` | 到期／售出推播 |
-| `291` | `0x0123` | `sub_5DEC81` | `u32 cnt, cnt × u32 itemId` | 我的拍賣／限制清單 |
+| `287` | `0x011F` | `sub_5E0CBA` | `i16 result`（`0`=成功；`-32`=InsufficientLucci, `-33`=ExccedLucci）, `u32 newPlayerLucci, u32 remainMarketLucci`（`sub_58441F` 設錢包、`this+23657` 設剩餘收益！） | 提領收益結果（對應 `C→S 332`） |
+| `288` | `0x0120` | `sub_5E0DBC` | `i16 result`（`0`=成功；`-41`=InvalidSeller, `-43`=NotEnoughLucci, `-45`=AlreadySoldOut, `-47`=AlreadyHaveItem, `-48`=FullItemBag）, `u32 itemId, u32 newBuyerLucci, raw(8) expireTime64` | 購買市集商品結果（對應 `C→S 333`） |
+| `289` | `0x0121` | `sub_589C86` | `str nick, u32 cnt, cnt × u32 itemId`（清 `entry[+188]=0`，顯示 `UMItemExpired1`） | 市集上架到期推播（Shop / Market） |
+| `290` | `0x0122` | `sub_589F59` | `str nick, u32 cnt, cnt × (u32 itemId, u32 price)`（移除背包道具並顯示 `UMItemSold1`） | 市集售出即時推播（Shop / Market） |
+| `291` | `0x0123` | `sub_5DEC81` | `u32 cnt, cnt × u32 itemId`（對目錄執行 `sub_61CC71(id, 1)` 啟用 `+168` 可交易旗標並清 `*(cat+8)=0`；**切勿送 DB `listing.id`！**） | 市集可交易目錄動態覆寫清單 |
 | `366` | `0x016E` | `sub_5DEFAD` | *(empty)* | 市集狀態重設 |
 
 > **`MarketItem` 結構**：`u32 listingId, u32 itemId, str sellerName, u32 price, u16 remainHoursOrQty`。

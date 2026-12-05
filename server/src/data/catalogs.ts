@@ -524,16 +524,16 @@ export function encodeItemCatalogStream(items: ShopItemDef[] = DEFAULT_SHOP_ITEM
   const s = new SmartStreamWriter(1024);
   s.u16(items.length);
   for (const it of items) {
-    s.u32(it.itemId);
-    s.u8(it.category);
-    s.str(it.name);
-    s.u32(it.price);
-    s.u32(it.days);
-    s.u32(it.quantity);
-    s.str(it.desc);
-    s.u16(it.days > 0 ? it.days : it.quantity);
-    s.u8(it.currency === "cash" ? 1 : 0);
-    // HasFlag(23) TW=True: marketable flag
+    s.u32(it.itemId); // +8: itemId
+    s.u8(it.category); // +20: itemType/category
+    s.str(it.name); // +32: resource/asset name (sub_61BEE2)
+    s.u32(it.price); // +56: attr1
+    s.u32(it.days); // +68: attr2
+    s.u32(it.quantity); // +80: attr3
+    s.str(it.name); // +92: display name printed as "[%s]" in SC 205/284/289/290 & Market UI!
+    s.u16(0); // +116: minLevel (L478574 compares > playerLevel — do NOT write it.days!)
+    s.u8(it.currency === "cash" ? 1 : 0); // +140: currency / >=10 sets +128 flag
+    // HasFlag(23) TW=True: +168 marketable flag (checked by sub_61CC01 == 1)
     s.u8(it.marketable ? 1 : 0);
   }
   return s.finish(true);

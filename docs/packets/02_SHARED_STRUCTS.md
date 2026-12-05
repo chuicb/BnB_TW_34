@@ -159,13 +159,13 @@ SlotAppearanceCompact {
 
 ```text
 InventoryItem {
-  u32    itemId;          // 商品／道具模板 ID (+0)
-  u8     equipSlot;       // 穿戴／分類旗標
-  u32    quantity;        // 數量或剩餘次數 (+24)
-  str    customText;      // 巨集語音／稱號／附註文字 (+27)
-  raw(8) expireDateOle;   // OLE Automation DATE（IEEE-754 float64_LE，供 VariantTimeToSystemTime 解析；自 1899-12-30 起算之天數）
-  u32    itemUid;         // 唯一序號／剩餘時效 (+44)
-  u8     extraFlag;       // 鎖定／贈品／綁定旗標
+  u32    itemId;          // 商品／道具模板 ID (+0，供 sub_61C8CF / sub_604DAE / sub_606E15 比對)
+  u8     equipSlot;       // 穿戴槽位 (+84：**`0xFF` (`-1`) 表示未穿戴**［`sub_6082BE` `L459868`］；`0..23` 表示裝備欄槽位！)
+  u32    quantity;        // 數量或剩餘次數 (+96)
+  str    customText;      // 巨集語音／稱號／附註文字 (+108)
+  raw(8) expireDateOle;   // OLE Automation DATE (+144，IEEE-754 float64_LE，供 VariantTimeToSystemTime 解析)
+  u32    remainHours;     // **剩餘小時數** (+176，非 DB uid！`v/24` 天 `v%24` 時［`L149253`］；`<=0` 或 `>=240000` 為永久且可市集上架［`sub_61CC01` `L478592`］)
+  u8     extraFlag;       // 狀態旗標 (+188：`0`=正常、`2`=市集上架販售中)
 }
 ```
 

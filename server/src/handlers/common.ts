@@ -339,8 +339,8 @@ export function handleRequestServerTime(session: ClientSession): void {
 export function handleSlashCommand(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
-  const cmd = r.str().trim().toLowerCase();
-  const args = r.str().trim();
+  const cmd = r.remaining >= 2 ? r.str().trim().toLowerCase() : "";
+  const args = r.remaining >= 2 ? r.str().trim() : "";
 
   if (cmd === "/lucci" && args) {
     const amt = Math.max(0, Math.min(9_999_999, Number.parseInt(args, 10) || 0));
@@ -358,15 +358,21 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
     }
   } else if (cmd === "/notice" && args) {
     for (const s of world.sessions) {
-      if (s.isAuthenticated) sendSystemNotice(s, `[公告] ${args}`, 1);
+      // CStage::sub_4E01B6: ONLY noticeType=0 reads `str`; types 1 & 2 read `u32 mins` countdown!
+      if (s.isAuthenticated) sendSystemNotice(s, `[公告] ${args}`, 0);
     }
   } else {
     sendSystemNotice(session, `指令已接收: ${cmd}`);
   }
 }
 
-/** S->C 21: System notice (u8 noticeType before str, matching CChatStage::21!). */
-export function sendSystemNotice(session: ClientSession, text: string, noticeType = 0): void {
+/**
+ * S->C 21 (CStage::sub_4E01B6): System notice.
+ *   type == 0: `str text` (chat box system announcement)
+ *   type == 1: `u32 mins` ("AlertLosingChannelConnection_Ladder")
+ *   type == 2: `u32 mins` ("TournamentWillSoonBegin")
+ */
+export function sendSystemNotice(session: ClientSession, text: string, noticeType: 0 = 0): void {
   const w = PacketWriter.withOpcode(21, 3);
   w.u8(noticeType);
   w.str(text);

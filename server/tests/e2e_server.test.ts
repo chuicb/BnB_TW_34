@@ -4469,4 +4469,173 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     sq2.close();
     u1.chClient.close();
   });
+
+  test("35. Phase 19 audit: SC 196 InventoryItem (0xFF unequipped + remainHours not uid), SC 64 display name & minLevel=0, Market sub_5DFE6D neg i16 errors + SC 290 live sold push + SC 291 no DB ids, /notice SC 21 type=0, empty memo SC 242(13)", async () => {
+    const s1 = await loginAndEnterChannel(srv, "p19s1", "pw", 1);
+    const s2 = await loginAndEnterChannel(srv, "p19s2", "pw", 1);
+    const c1 = srv.db.getCharacterByNickname("p19s1")!;
+    const c2 = srv.db.getCharacterByNickname("p19s2")!;
+
+    // 1) SC 196 writeInventoryItem (sub_6190FB):
+    //    - unequipped row (DB equip_slot=0) encodes wire 0xFF (-1, sub_6082BE L459868!)
+    //    - equipped row (DB equip_slot=4) encodes wire 4
+    //    - permanent row (expire_ms=0) encodes remainHours=0 (NOT DB uid!)
+    //    - timed row (+48h) encodes remainHours ~ 48 (47..49)
+    const permIt = srv.db.addInventoryItem(c1.id, 4021, 1);
+    const timedIt = srv.db.addInventoryItem(c1.id, 4022, 1, Date.now() + 48 * 3_600_000); // +48h
+    srv.db.updateInventoryEquip(c1.id, timedIt.uid, 4);
+    const trig = PacketWriter.withOpcode(279, 2);
+    trig.u8(0); trig.u8(1); trig.u32(permIt.item_id); trig.str("perm");
+    s1.chClient.send(trig);
+    const p196 = await s1.chClient.waitOpcode(196);
+    expect(p196.reader.u8()).toBe(1);
+    const cnt = p196.reader.u32();
+    const parsed = new Map<number, { slot: number; qty: number; txt: string; hours: number; flags: number }>();
+    for (let i = 0; i < cnt; i++) {
+      const itemId = p196.reader.u32();
+      const slot = p196.reader.u8();
+      const qty = p196.reader.u32();
+      const txt = p196.reader.str();
+      p196.reader.raw(8); // oleDate
+      const hours = p196.reader.u32();
+      const flags = p196.reader.u8();
+      parsed.set(itemId, { slot, qty, txt, hours, flags });
+    }
+    expect(p196.reader.remaining).toBe(0);
+    expect(parsed.get(4021)!.slot).toBe(0xff); // unequipped sentinel -1
+    expect(parsed.get(4021)!.hours).toBe(0); // permanent (NOT permIt.uid!)
+    expect(parsed.get(4022)!.slot).toBe(4); // equipped slot preserved
+    expect(parsed.get(4022)!.hours).toBeGreaterThanOrEqual(47);
+    expect(parsed.get(4022)!.hours).toBeLessThanOrEqual(49);
+
+    // 2) SC 64 encodeItemCatalogStream (sub_61C007): +92 is item display name, +116 minLevel=0
+    const { decodeSmartStream, SmartStreamReader } = await import("../src/codec/smartStream.ts");
+    const sr = new SmartStreamReader(decodeSmartStream(srv.world.itemCatalogStream.encoded).raw);
+    const catCnt = sr.u16();
+    expect(catCnt).toBeGreaterThan(0);
+    const firstId = sr.u32();
+    sr.u8(); // category
+    const resKey = sr.str(); // +32
+    sr.u32(); sr.u32(); sr.u32();
+    const dispName = sr.str(); // +92 display name (NOT multi-sentence description!)
+    const minLevel = sr.u16(); // +116 minLevel (must be 0, NOT it.days!)
+    expect(firstId).toBeGreaterThan(0);
+    expect(dispName).toBe(resKey);
+    expect(minLevel).toBe(0);
+
+    // 3) Connect s1 & s2 to Shop TCP (:3841) and test Market negative i16 sub_5DFE6D error codes,
+    //    SC 291 clean count=0 (no DB listing IDs), and live SC 290 UMItemSold1 seller push!
+    const openShop = async (nick: string, key: number) => {
+      const cli = await TestClient.open(srv.ports.shopTcp);
+      const a = PacketWriter.withOpcode(37, 2);
+      a.u8(2); a.u8(1); a.str(nick); a.u32(key); a.u8(0);
+      a.u32(srv.world.itemCatalogStream.streamHash);
+      cli.send(a);
+      await cli.waitOpcode(16);
+      return cli;
+    };
+    const sh1 = await openShop("p19s1", s1.authKey);
+    const sh2 = await openShop("p19s2", s2.authKey);
+
+    // CS 329 invalid price=0 -> SC 284(-10 = 0xFFF6 UMErrInvalidPrice)
+    const badPrice = PacketWriter.withOpcode(329, 2);
+    badPrice.u32(4021); badPrice.u32(0);
+    sh1.send(badPrice);
+    const e284a = await sh1.waitOpcode(284);
+    expect((e284a.reader.u16() << 16) >> 16).toBe(-10);
+
+    // CS 329 missing item -> SC 284(-14 = 0xFFF2 UMErrInvalidItem)
+    const badItem = PacketWriter.withOpcode(329, 2);
+    badItem.u32(999999); badItem.u32(500);
+    sh1.send(badItem);
+    const e284b = await sh1.waitOpcode(284);
+    expect((e284b.reader.u16() << 16) >> 16).toBe(-14);
+
+    // CS 330 cancel nonexistent -> SC 285(-21 = 0xFFEB UMErrInvalidSellingItem)
+    const badCan = PacketWriter.withOpcode(330, 2);
+    badCan.u32(999999);
+    sh1.send(badCan);
+    const e285 = await sh1.waitOpcode(285);
+    expect((e285.reader.u16() << 16) >> 16).toBe(-21);
+
+    // CS 332 withdraw with 0 claimable -> SC 287(-32 = 0xFFE0 UMErrInsufficientLucci)
+    const badWd = PacketWriter.withOpcode(332, 2);
+    badWd.u8(0); badWd.u32(100);
+    sh1.send(badWd);
+    const e287 = await sh1.waitOpcode(287);
+    expect((e287.reader.u16() << 16) >> 16).toBe(-32);
+
+    // Valid listing for 800000 Lucci (more than s2 wallet)
+    const goodList = PacketWriter.withOpcode(329, 2);
+    goodList.u32(4021); goodList.u32(800000);
+    sh1.send(goodList);
+    const ok284 = await sh1.waitOpcode(284);
+    expect(ok284.reader.u16()).toBe(0);
+    const lid = srv.db.getSellerActiveListingIds(c1.id)[0]!;
+
+    // Re-enter Market (CS 327) while seller HAS an active listing -> SC 291 MUST be 0 (never DB listing ID!)
+    sh1.send(PacketWriter.withOpcode(327, 2));
+    const p291 = await sh1.waitOpcode(291);
+    expect(p291.reader.u32()).toBe(0);
+    expect(p291.reader.remaining).toBe(0);
+
+    // Self-buy -> SC 288(-41 UMErrInvalidSeller)
+    const selfBuy = PacketWriter.withOpcode(333, 2);
+    selfBuy.u32(lid);
+    sh1.send(selfBuy);
+    const e288a = await sh1.waitOpcode(288);
+    expect((e288a.reader.u16() << 16) >> 16).toBe(-41);
+
+    // Insufficient Lucci -> SC 288(-43 UMErrNotEnoughLucci)
+    const poorBuy = PacketWriter.withOpcode(333, 2);
+    poorBuy.u32(lid);
+    sh2.send(poorBuy);
+    const e288b = await sh2.waitOpcode(288);
+    expect((e288b.reader.u16() << 16) >> 16).toBe(-43);
+
+    // Fund buyer & purchase -> live SC 290 (sub_589F59 UMItemSold1) pushed to seller's Shop socket!
+    srv.db.adjustLucci(c2.id, 1_000_000);
+    const realBuy = PacketWriter.withOpcode(333, 2);
+    realBuy.u32(lid);
+    sh2.send(realBuy);
+    const ok288 = await sh2.waitOpcode(288);
+    expect(ok288.reader.u16()).toBe(0);
+    expect(ok288.reader.u32()).toBe(4021);
+
+    const p290 = await sh1.waitOpcode(290);
+    expect(p290.reader.str()).toBe("p19s1");
+    expect(p290.reader.u32()).toBe(1);
+    expect(p290.reader.u32()).toBe(4021);
+    expect(p290.reader.u32()).toBe(800000);
+    expect(p290.reader.remaining).toBe(0);
+
+    // Buying already-sold listing -> SC 288(-45 UMErrAlreadySoldOut)
+    const dupBuy = PacketWriter.withOpcode(333, 2);
+    dupBuy.u32(lid);
+    sh2.send(dupBuy);
+    const e288c = await sh2.waitOpcode(288);
+    expect((e288c.reader.u16() << 16) >> 16).toBe(-45);
+
+    // 4) GM /notice (CS 364: str cmd, str args) emits SC 21 with noticeType=0 (NOT 1 which expects u32 mins!)
+    const notice = PacketWriter.withOpcode(364, 2);
+    notice.str("/notice");
+    notice.str("伺服器維護測試");
+    s1.chClient.send(notice);
+    const p21 = await s2.chClient.waitOpcode(21);
+    expect(p21.reader.u8()).toBe(0);
+    expect(p21.reader.str()).toBe("[公告] 伺服器維護測試");
+    expect(p21.reader.remaining).toBe(0);
+
+    // 5) Empty memo (CS 300) -> SC 242(13 = WrongLengthSMS)
+    const emptyMemo = PacketWriter.withOpcode(300, 2);
+    emptyMemo.str("p19s1"); emptyMemo.str("p19s2"); emptyMemo.str("");
+    s1.chClient.send(emptyMemo);
+    const p242 = await s1.chClient.waitOpcode(242);
+    expect(p242.reader.u8()).toBe(13);
+
+    sh1.close();
+    sh2.close();
+    s1.chClient.close();
+    s2.chClient.close();
+  });
 });

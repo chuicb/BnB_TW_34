@@ -5,12 +5,13 @@
  *   S->C 281 (sub_5DF121): u32 myLucci (`this+23660`)
  *   S->C 282 (sub_5DF105): u32 claimableLucci (`this+23657`)
  *   S->C 283 (sub_5DD7C6): u8 mainCat, u8 subCat, u16 cnt, cnt * MarketItem
- *   S->C 284 (sub_5E08D6): u16 res (0=ok), u32 itemId (sub_604DAE + sub_61C8CF catalog lookup!)
- *   S->C 285 (sub_5E0AFE): u16 res (0=ok), u32 itemId (sub_604DAE + sub_61C8CF catalog lookup!)
+ *   S->C 284 (sub_5E08D6): i16 res (0=ok; sub_5DFE6D neg codes), u32 itemId (sub_604DAE + sub_61C8CF)
+ *   S->C 285 (sub_5E0AFE): i16 res (0=ok; -21=InvalidSellingItem), u32 itemId (sub_604DAE + sub_61C8CF)
  *   S->C 286 (sub_5DD92F): u16 cnt, cnt * MarketItem
- *   S->C 287 (sub_5E0CBA): u16 res (0=ok), u32 newPlayerLucci (sub_58441F), u32 remainMarketLucci (this+23657)
- *   S->C 288 (sub_5E0DBC): u16 res (0=ok), u32 itemId (sub_61C8CF), u32 newBuyerLucci (sub_58441F), raw(8) oleDate
- *   S->C 291 (sub_5DEC81): u32 cnt, cnt * u32 itemId (seller active / restricted list)
+ *   S->C 287 (sub_5E0CBA): i16 res (0=ok; -32=InsufficientLucci), u32 newPlayerLucci, u32 remainMarketLucci
+ *   S->C 288 (sub_5E0DBC): i16 res (0=ok; -41/-43/-45), u32 itemId, u32 newBuyerLucci, raw(8) oleDate
+ *   S->C 290 (sub_589F59): str sellerNick, u32 cnt, cnt * (u32 itemId, u32 price) (`UMItemSold1`)
+ *   S->C 291 (sub_5DEC81): u32 cnt, cnt * u32 itemId (dynamic catalog +168=1 marketable override list)
  */
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
@@ -36,10 +37,11 @@ export function handleMarketEnter(world: WorldState, session: ClientSession): vo
   p282.u32(claimable);
   session.send(p282);
 
-  const myIds = world.db.getSellerActiveListingIds(fresh.id);
+  // S->C 291 (sub_5DEC81): u32 cnt, cnt * u32 itemId -> calls sub_61CC71(catalog, itemId, 1)
+  // to dynamically mark catalog items marketable (+168=1) and clears *(catalog+8)=0.
+  // Never emit DB market_listings.id here! SC 64 already sets +168 per item.
   const p291 = PacketWriter.withOpcode(291, 3);
-  p291.u32(myIds.length);
-  for (const id of myIds) p291.u32(id);
+  p291.u32(0);
   session.send(p291);
 }
 
@@ -71,8 +73,14 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
     : null;
 
   const w = PacketWriter.withOpcode(284, 3);
+  if (price <= 0) {
+    w.u16(-10 & 0xffff); // sub_5DFE6D: UMErrInvalidPrice
+    w.u32(0);
+    session.send(w);
+    return;
+  }
   if (!created) {
-    w.u16(1);
+    w.u16(-14 & 0xffff); // sub_5DFE6D: UMErrInvalidItem
     w.u32(0);
     session.send(w);
     return;
@@ -90,7 +98,7 @@ export function handleMarketCancel(world: WorldState, session: ClientSession, r:
   const listingOrItemId = r.u32();
   const cancelled = world.db.cancelMarketListing(p.character.id, listingOrItemId);
   const w = PacketWriter.withOpcode(285, 3);
-  w.u16(cancelled.ok ? 0 : 1);
+  w.u16(cancelled.ok ? 0 : -21 & 0xffff); // sub_5DFE6D: -21 = UMErrInvalidSellingItem
   w.u32(cancelled.ok ? cancelled.itemId : 0); // sub_5E0AFE: passed to sub_604DAE & sub_61C8CF
   session.send(w);
   if (cancelled.ok) sendFullInventory(world, session);
@@ -126,7 +134,7 @@ export function handleMarketClaim(world: WorldState, session: ClientSession, r: 
   p.character = ch;
 
   const w = PacketWriter.withOpcode(287, 3);
-  w.u16(claimed > 0 ? 0 : 1);
+  w.u16(claimed > 0 ? 0 : -32 & 0xffff); // sub_5DFE6D: -32 = UMErrInsufficientLucci
   w.u32(ch.lucci); // sub_5E0CBA L424100: sub_58441F(this, v9) sets player wallet Lucci!
   w.u32(remaining); // sub_5E0CBA L424101: sets this+23657 remaining claimable market Lucci!
   session.send(w);
@@ -143,6 +151,8 @@ export function handleMarketClaim(world: WorldState, session: ClientSession, r: 
 /**
  * C->S 333 (sub_5E491F: u32 listingId): Buy a market listing
  * -> S->C 288 (sub_5E0DBC: u16 res, u32 itemId, u32 newBuyerLucci, raw(8) oleDate).
+ * Also pushes S->C 290 (sub_589F59 `UMItemSold1`: str sellerNick, u32 1, u32 itemId, u32 price)
+ * + updated S->C 282 to the seller if online on the Shop/Market TCP service.
  */
 export function handleMarketBuy(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
@@ -151,7 +161,7 @@ export function handleMarketBuy(world: WorldState, session: ClientSession, r: Pa
   const res = world.db.buyMarketListing(p.character.id, listingId);
   const w = PacketWriter.withOpcode(288, 3);
   if (!res.ok) {
-    w.u16(res.code);
+    w.u16(res.code & 0xffff); // signed i16 for sub_5DFE6D (-45=SoldOut, -41=InvalidSeller, -43=NotEnoughLucci)
     w.u32(0);
     w.u32(p.character.lucci);
     w.oleDate(0);
@@ -169,4 +179,19 @@ export function handleMarketBuy(world: WorldState, session: ClientSession, r: Pa
   p281.u32(res.buyerLucci);
   session.send(p281);
   sendFullInventory(world, session);
+
+  // Live seller notification on Shop/Market stage (only CShopStageNew & CUserMarketStage handle SC 290)
+  const sellerShop = world.findOnlineOnService(res.listing.seller_id, "shop");
+  if (sellerShop) {
+    const p290 = PacketWriter.withOpcode(290, 3);
+    p290.str(res.listing.seller_name);
+    p290.u32(1);
+    p290.u32(res.listing.item_id);
+    p290.u32(res.listing.price);
+    sellerShop.send(p290);
+
+    const p282 = PacketWriter.withOpcode(282, 3);
+    p282.u32(world.db.getClaimableMarketLucci(res.listing.seller_id));
+    sellerShop.send(p282);
+  }
 }

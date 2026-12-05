@@ -335,8 +335,9 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
   session.send(w);
   handleQueryBalance(world, session);
 
-  // Push S->C 204 (sub_4DB643 -> sub_619D29) if recipient is online: u8 cnt, cnt * (u8 flag=1, ...)
-  const online = world.findOnlineByCharId(target.id, "channel");
+  // Push S->C 204 (sub_4DB643 -> sub_619D29) if recipient is online on Channel or Shop (never Square!)
+  const online =
+    world.findOnlineOnService(target.id, "channel") ?? world.findOnlineOnService(target.id, "shop");
   if (online) {
     const push = PacketWriter.withOpcode(204, 3);
     push.u8(1); // count = 1

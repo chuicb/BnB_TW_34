@@ -866,10 +866,12 @@ export class GameDatabase {
     listingId: number,
   ): { ok: true; listing: MarketListingRow; item: InventoryRow; buyerLucci: number } | { ok: false; code: number } {
     const l = this.getMarketListingById(listingId);
-    if (!l || l.status !== 0) return { ok: false, code: 1 };
-    if (l.seller_id === buyerId) return { ok: false, code: 2 };
+    // Signed i16 error codes matching CA.exe sub_5DFE6D (L423352):
+    //   -45 = UMErrAlreadySoldOut, -41 = UMErrInvalidSeller, -43 = UMErrNotEnoughLucci
+    if (!l || l.status !== 0) return { ok: false, code: -45 };
+    if (l.seller_id === buyerId) return { ok: false, code: -41 };
     const buyer = this.getCharacterById(buyerId);
-    if (!buyer || buyer.lucci < l.price) return { ok: false, code: 3 };
+    if (!buyer || buyer.lucci < l.price) return { ok: false, code: -43 };
     const tx = this.db.transaction(() => {
       const buyerLucci = this.adjustLucci(buyerId, -l.price);
       this.db.query("UPDATE market_listings SET status = 1 WHERE id = ?").run(listingId);

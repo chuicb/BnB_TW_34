@@ -75,12 +75,17 @@ export function handleSendMemo(world: WorldState, session: ClientSession, r: Pac
     session.send(w);
     return;
   }
+  if (body.length === 0) {
+    w.u8(13); // WrongLengthSMS
+    session.send(w);
+    return;
+  }
 
   world.db.addMemo(receiver.id, p.character.nickname, body);
   w.u8(10); // MessageSuccess / MessageSuccessCouple
   session.send(w);
 
-  const online = world.findOnlineByCharId(receiver.id, "channel");
+  const online = world.findOnlineOnService(receiver.id, "channel");
   if (online) {
     const notify = PacketWriter.withOpcode(246, 3);
     notify.u8(Math.min(255, world.db.countUnreadMemos(receiver.id)));
@@ -574,19 +579,21 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
     for (let i = 0; i < cnt; i++) {
       const approved = world.db.approveGuildRequest(guildId, r.str().trim());
       if (approved) {
-        const s = world.findOnlineByCharId(approved.id, "channel");
-        if (s?.primary) {
-          s.primary.character = approved;
-          if (g) {
-            // S->C 298 (sub_4DFC86): code 1 = GuildJoinSuccess + u32 guildId, u32 mark
-            const n = PacketWriter.withOpcode(298, 3);
-            n.u8(1);
-            n.u8(0);
-            n.str(g.name);
-            n.u32(g.id);
-            n.u32(g.mark);
-            s.send(n);
+        for (const s of world.sessions) {
+          for (const pl of s.players) {
+            if (pl.character.id === approved.id) pl.character = approved;
           }
+        }
+        const chSess = world.findOnlineOnService(approved.id, "channel");
+        if (chSess && g) {
+          // S->C 298 (sub_4DFC86): code 1 = GuildJoinSuccess + u32 guildId, u32 mark
+          const n = PacketWriter.withOpcode(298, 3);
+          n.u8(1);
+          n.u8(0);
+          n.str(g.name);
+          n.u32(g.id);
+          n.u32(g.mark);
+          chSess.send(n);
         }
       }
     }
@@ -611,10 +618,15 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
   } else if (action === 3) {
     const removed = world.db.removeGuildMember(guildId, r.str().trim());
     if (removed) {
-      const s = world.findOnlineByCharId(removed.id, "channel");
-      if (s?.primary) {
-        s.primary.character = world.db.getCharacterById(removed.id)!;
-        s.sendEmpty(316); // UserBannedGuild
+      const freshRemoved = world.db.getCharacterById(removed.id)!;
+      for (const s of world.sessions) {
+        for (const pl of s.players) {
+          if (pl.character.id === removed.id) pl.character = freshRemoved;
+        }
+      }
+      const chSess = world.findOnlineOnService(removed.id, "channel");
+      if (chSess) {
+        chSess.sendEmpty(316); // UserBannedGuild (handled on channel/guild stage only)
       }
     }
   }

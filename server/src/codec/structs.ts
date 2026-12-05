@@ -197,14 +197,26 @@ export function writeSetPlayerOnPrepare(
   writeSlotAccessory(w, opts.accessory);
 }
 
-/** InventoryItem (sub_6190FB) — uses OLE Automation DATE float64! */
+/**
+ * InventoryItem (sub_6190FB, 200-byte CInventory entry) — uses OLE Automation DATE float64!
+ *   +0   u32 itemId       (catalog key for sub_61C8CF)
+ *   +84  u8  equipSlot    (0xFF = -1 unequipped [sub_6082BE L459868]; 0..23 = equipped tab slot!)
+ *   +96  u32 quantity     (count / remaining uses)
+ *   +108 str customText   (macro voice / title / note text)
+ *   +144 f64 expireDate   (OLE Automation DATE via VariantTimeToSystemTime)
+ *   +176 u32 remainHours  (NOT DB uid! L149253 v/24 days v%24 hrs; L453238 & sub_61CC01 <=0 or >=240000 = permanent!)
+ *   +188 u8  flags        (0=normal, 2=currently listed on UserMarket)
+ */
 export function writeInventoryItem(w: PacketWriter, item: InventoryRow): void {
+  const wireSlot = item.equip_slot > 0 && item.equip_slot < 0xff ? item.equip_slot : 0xff;
+  const remainHours =
+    item.expire_ms > 0 ? Math.max(1, Math.ceil((item.expire_ms - Date.now()) / 3_600_000)) : 0;
   w.u32(item.item_id);
-  w.u8(item.equip_slot);
+  w.u8(wireSlot);
   w.u32(item.quantity);
   w.str(item.custom_text);
   w.oleDate(item.expire_ms);
-  w.u32(item.uid);
+  w.u32(remainHours);
   w.u8(item.flags);
 }
 
