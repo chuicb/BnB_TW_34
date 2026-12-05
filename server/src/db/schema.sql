@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS gifts (
   qty_or_days   INTEGER NOT NULL DEFAULT 1,
   message       TEXT NOT NULL DEFAULT '',
   claimed       INTEGER NOT NULL DEFAULT 0,
+  expire_at     INTEGER NOT NULL DEFAULT 0,
   created_at    INTEGER NOT NULL
 );
 

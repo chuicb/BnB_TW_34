@@ -2,6 +2,10 @@
  * Central configuration for the BnB TW v34 server.
  */
 
+import type { MapDef, ShopItemDef } from "./data/catalogs.ts";
+import { loadExternalConfigFile } from "./data/externalConfig.ts";
+import type { LogFormat } from "./util/logger.ts";
+
 export const PROTOCOL_VERSION = 34; // TW v34 (verified in CA.exe sub_62EE5B)
 export const NATION_TW = 8;
 
@@ -25,6 +29,39 @@ export interface ChannelDef {
   /** True when entering this channel routes directly to CSquareStage (stage 20). */
   isSquare?: boolean;
 }
+
+export interface EconomyConfig {
+  /** Starting Lucci granted to newly created characters (default 50,000). */
+  starterLucci: number;
+  /** Starting Cash granted to newly created accounts (default 10,000). */
+  starterCash: number;
+  /** Lucci fee for global megaphone C->S 72 (default 100). */
+  megaphoneFee: number;
+  /** Lucci fee for couple ring C->S 308 (default 500). */
+  coupleRingFee: number;
+  /** Lucci fee for creating a guild C->S 342 (default 1,000). */
+  guildCreateFee: number;
+  /** UserMarket seller proceeds tax in basis points (0..5000 = 0%..50%; default 0). */
+  marketTaxBps: number;
+  /** Default gift expiration window in days (0 = never expire, 1..3650; default 0). */
+  giftExpireDays: number;
+  /** Match settlement EXP reward multiplier (0.1..100; default 1.0). */
+  expRate: number;
+  /** Match settlement Lucci reward multiplier (0.1..100; default 1.0). */
+  lucciRate: number;
+}
+
+export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
+  starterLucci: 50_000,
+  starterCash: 10_000,
+  megaphoneFee: 100,
+  coupleRingFee: 500,
+  guildCreateFee: 1_000,
+  marketTaxBps: 0,
+  giftExpireDays: 0,
+  expRate: 1,
+  lucciRate: 1,
+};
 
 export interface ServerConfig {
   bindHost: string;
@@ -66,6 +103,20 @@ export interface ServerConfig {
   argon2TimeCost: number;
   /** Enable server-side chat/bubble masking using unmodified `filterstr.ssd` phrases (opt-in; default false). */
   enableChatFilter: boolean;
+  /** Optional path to an external JSON config override file (`BNB_CONFIG_FILE`). */
+  configFile: string;
+  /** Structured logging format ("text" | "json"; `BNB_LOG_FORMAT`, default "text"). */
+  logFormat: LogFormat;
+  /** Optional HTTP health/metrics listener port (`BNB_METRICS_PORT`, -1 = disabled, 0 = ephemeral). */
+  metricsPort: number;
+  /** Bind address for the optional HTTP metrics listener (`BNB_METRICS_HOST`, default "127.0.0.1"). */
+  metricsHost: string;
+  /** Configurable economy fees, rates, market tax, starter balances, and gift expiry. */
+  economy: EconomyConfig;
+  /** Optional extra/override shop items merged onto DEFAULT_SHOP_ITEMS per server instance. */
+  extraShopItems: ShopItemDef[];
+  /** Optional extra/override maps merged onto DEFAULT_MAPS per server instance. */
+  extraMaps: MapDef[];
   motd: string;
   verbose: boolean;
   channels: ChannelDef[];
@@ -102,12 +153,23 @@ function parseIntEnv(name: string, fallback: number, min = 0, max = 0x7fffffff):
   return n;
 }
 
+function parseFloatEnv(name: string, fallback: number, min: number, max: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < min || n > max) return fallback;
+  return n;
+}
+
 export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
   const loginPort = overrides.loginPort ?? parseIntEnv("BNB_LOGIN_PORT", 3838, 0, 65535);
   const channelPort = overrides.channelPort ?? parseIntEnv("BNB_CHANNEL_PORT", 3840, 0, 65535);
   const shopPort = overrides.shopPort ?? parseIntEnv("BNB_SHOP_PORT", 3841, 0, 65535);
   const squarePort = overrides.squarePort ?? parseIntEnv("BNB_SQUARE_PORT", 3842, 0, 65535);
   const udpRelayPort = overrides.udpRelayPort ?? parseIntEnv("BNB_UDP_RELAY_PORT", 3850, 0, 65535);
+
+  const configFile = (overrides.configFile ?? process.env.BNB_CONFIG_FILE ?? "").trim();
+  const ext = configFile ? loadExternalConfigFile(configFile, channelPort, squarePort) : undefined;
 
   const publicIp = (
     overrides.publicIp ??
@@ -117,6 +179,35 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
   ).trim();
   // Validate eagerly at startup so hostnames fail fast with a clear message (CA.exe wire fields require IPv4).
   ipv4ToHostU32(publicIp);
+
+  const rawLogFormat = overrides.logFormat ?? process.env.BNB_LOG_FORMAT ?? "text";
+  const logFormat: LogFormat = rawLogFormat === "json" ? "json" : "text";
+  const extEcon = ext?.economy ?? {};
+  const economy: EconomyConfig = {
+    starterLucci: overrides.economy?.starterLucci ?? extEcon.starterLucci ?? DEFAULT_ECONOMY_CONFIG.starterLucci,
+    starterCash: overrides.economy?.starterCash ?? extEcon.starterCash ?? DEFAULT_ECONOMY_CONFIG.starterCash,
+    megaphoneFee: overrides.economy?.megaphoneFee ?? extEcon.megaphoneFee ?? DEFAULT_ECONOMY_CONFIG.megaphoneFee,
+    coupleRingFee: overrides.economy?.coupleRingFee ?? extEcon.coupleRingFee ?? DEFAULT_ECONOMY_CONFIG.coupleRingFee,
+    guildCreateFee:
+      overrides.economy?.guildCreateFee ?? extEcon.guildCreateFee ?? DEFAULT_ECONOMY_CONFIG.guildCreateFee,
+    marketTaxBps:
+      overrides.economy?.marketTaxBps ??
+      parseIntEnv("BNB_MARKET_TAX_BPS", extEcon.marketTaxBps ?? DEFAULT_ECONOMY_CONFIG.marketTaxBps, 0, 5000),
+    giftExpireDays:
+      overrides.economy?.giftExpireDays ??
+      parseIntEnv(
+        "BNB_GIFT_EXPIRE_DAYS",
+        extEcon.giftExpireDays ?? DEFAULT_ECONOMY_CONFIG.giftExpireDays,
+        0,
+        3650,
+      ),
+    expRate:
+      overrides.economy?.expRate ??
+      parseFloatEnv("BNB_EXP_RATE", extEcon.expRate ?? DEFAULT_ECONOMY_CONFIG.expRate, 0.1, 100),
+    lucciRate:
+      overrides.economy?.lucciRate ??
+      parseFloatEnv("BNB_LUCCI_RATE", extEcon.lucciRate ?? DEFAULT_ECONOMY_CONFIG.lucciRate, 0.1, 100),
+  };
 
   return {
     bindHost: overrides.bindHost ?? process.env.BNB_BIND_HOST ?? "0.0.0.0",
@@ -156,9 +247,16 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
       overrides.argon2TimeCost ?? parseIntEnv("BNB_ARGON2_TIME_COST", 1, 1, 20),
     enableChatFilter:
       overrides.enableChatFilter ?? process.env.BNB_ENABLE_CHAT_FILTER === "true",
-    motd: overrides.motd ?? process.env.BNB_MOTD ?? "歡迎來到爆爆王 TW v34 伺服器！",
+    configFile,
+    logFormat,
+    metricsPort: overrides.metricsPort ?? parseIntEnv("BNB_METRICS_PORT", -1, -1, 65535),
+    metricsHost: overrides.metricsHost ?? process.env.BNB_METRICS_HOST ?? "127.0.0.1",
+    economy,
+    extraShopItems: overrides.extraShopItems ?? ext?.extraShopItems ?? [],
+    extraMaps: overrides.extraMaps ?? ext?.extraMaps ?? [],
+    motd: overrides.motd ?? process.env.BNB_MOTD ?? ext?.motd ?? "歡迎來到爆爆王 TW v34 伺服器！",
     verbose: overrides.verbose ?? process.env.BNB_VERBOSE === "true",
-    channels: overrides.channels ?? [
+    channels: overrides.channels ?? ext?.channels ?? [
       {
         id: 1,
         name: "自由頻道 1",

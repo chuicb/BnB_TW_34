@@ -33,11 +33,8 @@ import { randomInt } from "node:crypto";
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { writeSlotAppearanceCompact } from "../codec/structs.ts";
 import {
-  DEFAULT_SHOP_ITEMS,
-  SHOP_ITEM_MAP,
   SHOP_PACKAGE_MAP,
   encodeSingleShopItemStream,
-  getShopItemIdsByRole,
 } from "../data/catalogs.ts";
 import { type InventoryRow, MAX_U32, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
@@ -67,7 +64,7 @@ function resolveItemPair(
     if (byItemId) return byItemId;
     // Allow legacy single-uid lookup only when `first` is NOT a known catalog itemId
     // (prevents uid=1001 from matching a request for missing catalog item 1001).
-    if (!SHOP_ITEM_MAP.has(first)) {
+    if (!world.shopItemMap.has(first)) {
       return world.db.getInventoryItem(charId, first);
     }
   }
@@ -101,7 +98,7 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
   const shopItemId = r.u32();
   const periodOrOpt = r.remaining >= 4 ? r.u32() : 0;
 
-  const def = SHOP_ITEM_MAP.get(shopItemId);
+  const def = world.shopItemMap.get(shopItemId);
   if (!def) {
     sendBuyFail(session, 1);
     return;
@@ -152,7 +149,7 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
     if (pkgEntries && pkgEntries.length > 0) {
       // Expand package contents atomically matching S->C 66 packagemap.ini (sub_60FDFE L467932)
       for (const entry of pkgEntries) {
-        const child = SHOP_ITEM_MAP.get(entry.childItemId);
+        const child = world.shopItemMap.get(entry.childItemId);
         const childQty = Math.max(1, child?.quantity ?? 1);
         const childDays = child?.days ?? 0;
         const childExp = childDays > 0 ? now + childDays * 86400000 : 0;
@@ -362,7 +359,7 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
   if (r.remaining < 2) return;
   const giftMsg = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120);
 
-  const def = SHOP_ITEM_MAP.get(shopItemId);
+  const def = world.shopItemMap.get(shopItemId);
   const target = world.db.getCharacterByNickname(targetName);
   const w = PacketWriter.withOpcode(238, 3);
   w.str(targetName);
@@ -400,7 +397,9 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
         if (ch.lucci < def.price) return { ok: false, err: 5 };
         world.db.adjustLucci(ch.id, -def.price);
       }
-      const created = world.db.addGift(target.id, ch.nickname, def.itemId, qtyOrDays, giftMsg);
+      const giftExpireDays = world.config.economy.giftExpireDays;
+      const expireAt = giftExpireDays > 0 ? Date.now() + giftExpireDays * 86_400_000 : 0;
+      const created = world.db.addGift(target.id, ch.nickname, def.itemId, qtyOrDays, giftMsg, 200, expireAt);
       return { ok: true, gift: created };
     },
   )();
@@ -517,7 +516,7 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
     sendBuyFail(session, 1);
     return;
   }
-  const def = SHOP_ITEM_MAP.get(inv.item_id);
+  const def = world.shopItemMap.get(inv.item_id);
   const renewPrice = def ? def.price : 500;
   const renewDays = def && def.days > 0 ? def.days : 30;
   const renewCurrency = def?.currency ?? "lucci";
@@ -571,7 +570,7 @@ export function handleSellItem(world: WorldState, session: ClientSession, r: Pac
     session.send(w);
     return;
   }
-  const def = SHOP_ITEM_MAP.get(inv.item_id);
+  const def = world.shopItemMap.get(inv.item_id);
   if (def && def.sellBackLucci <= 0) {
     // Reject non-resellable items (e.g. cash tickets/bundles) so they aren't destroyed for 0 Lucci.
     w.u8(1);
@@ -652,7 +651,7 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
   if (itemUid > 0) {
     card = world.db.getInventoryItem(target.character.id, itemUid);
   } else {
-    for (const rid of getShopItemIdsByRole("rename_card")) {
+    for (const rid of world.getShopItemIdsByRole("rename_card")) {
       const cand = world.db.getInventoryByItemId(target.character.id, rid, now);
       if (cand && !isInventoryExpired(cand, now)) {
         card = cand;
@@ -663,7 +662,7 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
   }
   if (
     !card ||
-    SHOP_ITEM_MAP.get(card.item_id)?.role !== "rename_card" ||
+    world.shopItemMap.get(card.item_id)?.role !== "rename_card" ||
     isInventoryExpired(card, now) ||
     !newName ||
     newName.length > 24 ||
@@ -722,7 +721,7 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
     const w = PacketWriter.withOpcode(204, 3);
     w.u8(gifts.length);
     for (const g of gifts) {
-      const def = SHOP_ITEM_MAP.get(g.item_id);
+      const def = world.shopItemMap.get(g.item_id);
       w.u8(1); // hasEntry flag != 0
       w.u32(g.id);
       w.u8(g.gift_type >= 200 ? g.gift_type : 200); // 200 = gift
@@ -779,10 +778,10 @@ export function handleClaimGift(world: WorldState, session: ClientSession, r: Pa
   const pending = world.db.getUnclaimedGifts(p.character.id).find((g) => g.id === targetId);
   let claimed = null;
   if (pending) {
-    const def = SHOP_ITEM_MAP.get(pending.item_id);
+    const def = world.shopItemMap.get(pending.item_id);
     const pkg = SHOP_PACKAGE_MAP.get(pending.item_id);
     const bundleItems = pkg?.flatMap((entry) => {
-      const child = SHOP_ITEM_MAP.get(entry.childItemId);
+      const child = world.shopItemMap.get(entry.childItemId);
       const out: Array<{ itemId: number; quantity: number; days: number }> = [];
       for (let i = 0; i < Math.max(1, entry.repeatCount); i++) {
         out.push({
@@ -884,13 +883,13 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
   const gachaItemId = r.u32();
   const w = PacketWriter.withOpcode(255, 3);
   // Reject non-ticket itemIds so players cannot burn cheap Lucci items (e.g. needle 1001) as gachapon tickets.
-  if (gachaItemId > 0 && SHOP_ITEM_MAP.get(gachaItemId)?.role !== "gacha_ticket") {
+  if (gachaItemId > 0 && world.shopItemMap.get(gachaItemId)?.role !== "gacha_ticket") {
     w.u8(0);
     session.send(w);
     return;
   }
-  const pool = DEFAULT_SHOP_ITEMS.filter((it) => it.category <= 10);
-  const picked = (pool.length > 0 ? pool[randomInt(pool.length)] : undefined) ?? DEFAULT_SHOP_ITEMS[0]!;
+  const pool = world.shopItems.filter((it) => it.category <= 10);
+  const picked = (pool.length > 0 ? pool[randomInt(pool.length)] : undefined) ?? world.shopItems[0]!;
   const now = Date.now();
   const expireMs = picked.days > 0 ? now + picked.days * 86_400_000 : 0;
 
@@ -978,13 +977,13 @@ export function handleShopExtQuery(
     r.u32(); // groupId (*v16)
     r.u32(); // eggSlot (5 - v17)
     const target = session.players[playerIdx] ?? p;
-    if (SHOP_ITEM_MAP.get(hammerItemId)?.role !== "egg_hammer") {
+    if (world.shopItemMap.get(hammerItemId)?.role !== "egg_hammer") {
       w.u8(0);
       session.send(w);
       return;
     }
-    const pool = DEFAULT_SHOP_ITEMS.filter((it) => it.category <= 10);
-    const prize = (pool.length > 0 ? pool[randomInt(pool.length)] : undefined) ?? DEFAULT_SHOP_ITEMS[0]!;
+    const pool = world.shopItems.filter((it) => it.category <= 10);
+    const prize = (pool.length > 0 ? pool[randomInt(pool.length)] : undefined) ?? world.shopItems[0]!;
     const now = Date.now();
     const expireMs = prize.days > 0 ? now + prize.days * 86_400_000 : 0;
     const ok = world.db.db.transaction((): boolean => {
@@ -1025,7 +1024,7 @@ export function handleShopExtQuery(
       if (itemId === 0) {
         world.db.clearBasket(session.primary.character.id);
       } else {
-        const def = SHOP_ITEM_MAP.get(itemId);
+        const def = world.shopItemMap.get(itemId);
         if (def) {
           world.db.addBasketItem(session.primary.character.id, itemId, def.name);
         }
@@ -1075,7 +1074,7 @@ export function handleUseGuildMarkItem(world: WorldState, session: ClientSession
     return;
   }
   const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId);
-  if (!inv || SHOP_ITEM_MAP.get(inv.item_id)?.role !== "guild_mark" || isInventoryExpired(inv)) {
+  if (!inv || world.shopItemMap.get(inv.item_id)?.role !== "guild_mark" || isInventoryExpired(inv)) {
     w.u8(27); // UseInvalidItem
     session.send(w);
     return;
@@ -1120,7 +1119,7 @@ export function handleUseGuildLimitItem(world: WorldState, session: ClientSessio
     return;
   }
   const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId);
-  if (!inv || SHOP_ITEM_MAP.get(inv.item_id)?.role !== "guild_limit" || isInventoryExpired(inv)) {
+  if (!inv || world.shopItemMap.get(inv.item_id)?.role !== "guild_limit" || isInventoryExpired(inv)) {
     w.u8(27); // UseInvalidItem
     session.send(w);
     return;

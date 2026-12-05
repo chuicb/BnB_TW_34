@@ -27,7 +27,6 @@ import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { toClientGuildGrade, TW_TZ_OFFSET_MS, writeInventoryItem, writeUserSummary } from "../codec/structs.ts";
 import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER, ipv4ToHostU32 } from "../config.ts";
 import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
-import { SHOP_ITEM_MAP, getShopItemIdsByRole } from "../data/catalogs.ts";
 import { type InventoryRow, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
@@ -367,11 +366,11 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
             // Authenticated rename via C->S 4 requires and consumes an unexpired Rename Card per player atomically.
             const now = Date.now();
             const findValidRenameCard = (charId: number): InventoryRow | null => {
-              for (const rid of getShopItemIdsByRole("rename_card")) {
+              for (const rid of world.getShopItemIdsByRole("rename_card")) {
                 const cand = world.db.getInventoryByItemId(charId, rid, now);
                 if (
                   cand &&
-                  SHOP_ITEM_MAP.get(cand.item_id)?.role === "rename_card" &&
+                  world.shopItemMap.get(cand.item_id)?.role === "rename_card" &&
                   !isInventoryExpired(cand, now)
                 ) {
                   return cand;

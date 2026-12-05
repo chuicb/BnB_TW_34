@@ -54,9 +54,6 @@ import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 
-const GUILD_CREATE_LUCCI_FEE = 1_000;
-const COUPLE_RING_LUCCI_FEE = 500;
-
 // ======================== MEMO SYSTEM ========================
 
 /** C->S 300: Send memo -> S->C 242 (sub_49C1ED) + S->C 246 unread notify. */
@@ -329,11 +326,12 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
 
   if (accept) {
     // Charge couple ring fee atomically unless free/zero, preventing cost-free ring tier spoofing.
+    const coupleFee = world.config.economy.coupleRingFee;
     const married = world.db.db.transaction((): boolean => {
       const proposerChar = world.db.getCharacterById(prop.fromCharId);
-      if (!proposerChar || proposerChar.lucci < COUPLE_RING_LUCCI_FEE) return false;
+      if (!proposerChar || proposerChar.lucci < coupleFee) return false;
       if (!world.db.createCouple(prop.fromCharId, p.character.id, prop.ringType)) return false;
-      world.db.adjustLucci(prop.fromCharId, -COUPLE_RING_LUCCI_FEE);
+      if (coupleFee > 0) world.db.adjustLucci(prop.fromCharId, -coupleFee);
       return true;
     })();
     if (married) {
@@ -414,12 +412,13 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
     return;
   }
 
+  const guildFee = world.config.economy.guildCreateFee;
   const created = world.db.db.transaction(() => {
     const fresh = world.db.getCharacterById(p.character.id);
-    if (!fresh || fresh.guild_id > 0 || fresh.lucci < GUILD_CREATE_LUCCI_FEE) return null;
+    if (!fresh || fresh.guild_id > 0 || fresh.lucci < guildFee) return null;
     const g = world.db.createGuild(fresh.id, guildName, intro, notice, tag);
     if (!g) return null;
-    world.db.adjustLucci(fresh.id, -GUILD_CREATE_LUCCI_FEE);
+    if (guildFee > 0) world.db.adjustLucci(fresh.id, -guildFee);
     if (optMark !== 0) {
       world.db.updateGuildMark(g.id, optMark);
     }

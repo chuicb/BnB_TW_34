@@ -82,6 +82,7 @@ export interface GiftRow {
   qty_or_days: number;
   message: string;
   claimed: number;
+  expire_at: number;
   created_at: number;
 }
 
@@ -170,16 +171,22 @@ export interface GameDatabaseOptions {
   seedWelcomeCoupon?: boolean;
   argon2MemoryKb?: number;
   argon2TimeCost?: number;
+  starterLucci?: number;
+  starterCash?: number;
 }
 
 export class GameDatabase {
   public readonly db: Database;
   public readonly hashOptions: { algorithm: "argon2id"; memoryCost: number; timeCost: number };
+  private readonly starterLucci: number;
+  private readonly starterCash: number;
 
   constructor(dbPath: string, opts?: GameDatabaseOptions) {
     const memoryCost = Math.min(1_048_576, Math.max(4096, Math.trunc(opts?.argon2MemoryKb ?? ARGON2_HASH_OPTIONS.memoryCost)));
     const timeCost = Math.min(20, Math.max(1, Math.trunc(opts?.argon2TimeCost ?? ARGON2_HASH_OPTIONS.timeCost)));
     this.hashOptions = { algorithm: "argon2id", memoryCost, timeCost };
+    this.starterLucci = Math.min(MAX_U32, Math.max(0, Math.trunc(opts?.starterLucci ?? 50_000)));
+    this.starterCash = Math.min(MAX_U32, Math.max(0, Math.trunc(opts?.starterCash ?? 10_000)));
     if (dbPath !== ":memory:") {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
@@ -207,6 +214,9 @@ export class GameDatabase {
     }
     if (!this.hasColumn("market_listings", "item_expire_ms")) {
       this.db.exec("ALTER TABLE market_listings ADD COLUMN item_expire_ms INTEGER NOT NULL DEFAULT 0;");
+    }
+    if (!this.hasColumn("gifts", "expire_at")) {
+      this.db.exec("ALTER TABLE gifts ADD COLUMN expire_at INTEGER NOT NULL DEFAULT 0;");
     }
     if (!this.hasColumn("market_listings", "custom_text")) {
       this.db.exec("ALTER TABLE market_listings ADD COLUMN custom_text TEXT NOT NULL DEFAULT '';");
@@ -272,17 +282,17 @@ export class GameDatabase {
     const hash = await Bun.password.hash(password, this.hashOptions);
     return this.db.transaction(() => {
       const insertAcc = this.db.query(
-        "INSERT INTO accounts (username, password_hash, cash_balance, is_gm, created_at) VALUES (?, ?, 10000, 0, ?)",
+        "INSERT INTO accounts (username, password_hash, cash_balance, is_gm, created_at) VALUES (?, ?, ?, 0, ?)",
       );
-      const accRes = insertAcc.run(username, hash, now);
+      const accRes = insertAcc.run(username, hash, this.starterCash, now);
       const accountId = Number(accRes.lastInsertRowid);
 
       const uniqueNick = this.allocateUniqueNickname(nickname, accountId);
       const insertChar = this.db.query(
         `INSERT INTO characters (account_id, slot_index, nickname, gender, level, exp, lucci)
-         VALUES (?, 0, ?, ?, 1, 0, 50000)`,
+         VALUES (?, 0, ?, ?, 1, 0, ?)`,
       );
-      const charRes = insertChar.run(accountId, uniqueNick, gender & 0xff);
+      const charRes = insertChar.run(accountId, uniqueNick, gender & 0xff, this.starterLucci);
       const charId = Number(charRes.lastInsertRowid);
 
       // Starter items: needle x20, shield x10, dart x10 (equip_slot = 255 = unequipped)
@@ -577,20 +587,31 @@ export class GameDatabase {
 
   // ---- Gifts & Coupons ----
 
-  public addGift(toCharId: number, senderName: string, itemId: number, qtyOrDays: number, message: string, giftType = 200): GiftRow {
+  public addGift(
+    toCharId: number,
+    senderName: string,
+    itemId: number,
+    qtyOrDays: number,
+    message: string,
+    giftType = 200,
+    expireAt = 0,
+  ): GiftRow {
+    const cleanExpire = Math.max(0, Math.trunc(expireAt));
     const res = this.db
       .query(
-        `INSERT INTO gifts (to_char_id, sender_name, gift_type, item_id, qty_or_days, message, claimed, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
+        `INSERT INTO gifts (to_char_id, sender_name, gift_type, item_id, qty_or_days, message, claimed, expire_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       )
-      .run(toCharId, senderName, giftType, itemId, qtyOrDays, message, Date.now());
+      .run(toCharId, senderName, giftType, itemId, qtyOrDays, message, cleanExpire, Date.now());
     return this.db.query("SELECT * FROM gifts WHERE id = ?").get(Number(res.lastInsertRowid)) as GiftRow;
   }
 
-  public getUnclaimedGifts(charId: number): GiftRow[] {
+  public getUnclaimedGifts(charId: number, now = Date.now()): GiftRow[] {
     return this.db
-      .query("SELECT * FROM gifts WHERE to_char_id = ? AND claimed = 0 ORDER BY id DESC")
-      .all(charId) as GiftRow[];
+      .query(
+        "SELECT * FROM gifts WHERE to_char_id = ? AND claimed = 0 AND (expire_at = 0 OR expire_at > ?) ORDER BY id DESC",
+      )
+      .all(charId, now) as GiftRow[];
   }
 
   public rejectGift(charId: number, giftId: number): boolean {
@@ -610,15 +631,17 @@ export class GameDatabase {
     },
   ): GiftRow | null {
     return this.db.transaction(() => {
+      const now = Date.now();
       const gift = this.db
-        .query("SELECT * FROM gifts WHERE id = ? AND to_char_id = ? AND claimed = 0")
-        .get(giftId, charId) as GiftRow | null;
+        .query(
+          "SELECT * FROM gifts WHERE id = ? AND to_char_id = ? AND claimed = 0 AND (expire_at = 0 OR expire_at > ?)",
+        )
+        .get(giftId, charId, now) as GiftRow | null;
       if (!gift) return null;
       const upd = this.db
         .query("UPDATE gifts SET claimed = 1 WHERE id = ? AND to_char_id = ? AND claimed = 0")
         .run(giftId, charId);
       if (upd.changes === 0) return null;
-      const now = Date.now();
       if (opts?.bundleItems && opts.bundleItems.length > 0) {
         for (const sub of opts.bundleItems) {
           const exp = sub.days > 0 ? now + sub.days * 86_400_000 : 0;
@@ -1246,9 +1269,13 @@ export class GameDatabase {
   public buyMarketListing(
     buyerId: number,
     listingId: number,
-  ): { ok: true; listing: MarketListingRow; item: InventoryRow; buyerLucci: number } | { ok: false; code: number } {
+    taxBps = 0,
+  ):
+    | { ok: true; listing: MarketListingRow; item: InventoryRow; buyerLucci: number; tax: number; netProceeds: number }
+    | { ok: false; code: number } {
     // Signed i16 error codes matching CA.exe sub_5DFE6D (L423352):
     //   -45 = UMErrAlreadySoldOut, -41 = UMErrInvalidSeller, -43 = UMErrNotEnoughLucci
+    const clampedBps = Math.min(5000, Math.max(0, Math.trunc(taxBps)));
     return this.db.transaction(() => {
       const now = Date.now();
       const l = this.getMarketListingById(listingId);
@@ -1256,13 +1283,15 @@ export class GameDatabase {
       if (l.seller_id === buyerId) return { ok: false, code: -41 } as const;
       const buyer = this.getCharacterById(buyerId);
       if (!buyer || buyer.lucci < l.price) return { ok: false, code: -43 } as const;
+      const tax = clampedBps > 0 ? Math.floor((l.price * clampedBps) / 10_000) : 0;
+      const netProceeds = Math.max(0, l.price - tax);
       const upd = this.db
-        .query("UPDATE market_listings SET status = 1 WHERE id = ? AND status = 0 AND expires_at > ?")
-        .run(listingId, now);
+        .query("UPDATE market_listings SET status = 1, price = ? WHERE id = ? AND status = 0 AND expires_at > ?")
+        .run(netProceeds, listingId, now);
       if (upd.changes === 0) return { ok: false, code: -45 } as const;
       const buyerLucci = this.adjustLucci(buyerId, -l.price);
       const item = this.addInventoryItem(buyerId, l.item_id, l.quantity, l.item_expire_ms, l.custom_text ?? "");
-      return { ok: true, listing: l, item, buyerLucci } as const;
+      return { ok: true, listing: l, item, buyerLucci, tax, netProceeds } as const;
     })();
   }
 
@@ -1472,6 +1501,13 @@ export class GameDatabase {
     const res = this.db
       .query("DELETE FROM qmark_daily WHERE tw_day < ?")
       .run(currentTwDay);
+    return res.changes;
+  }
+
+  public pruneExpiredGifts(now = Date.now()): number {
+    const res = this.db
+      .query("DELETE FROM gifts WHERE claimed = 0 AND expire_at > 0 AND expire_at <= ?")
+      .run(now);
     return res.changes;
   }
 }

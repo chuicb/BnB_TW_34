@@ -14,6 +14,8 @@ import {
 } from "../src/config.ts";
 import { ClientFrameCodec, MAX_RX_PACKET_LEN, ServerFrameCodec } from "../src/crypto/framing.ts";
 import { DEFAULT_SHOP_ITEMS, itemCategoryToMarketTab, SHOP_ITEM_MAP } from "../src/data/catalogs.ts";
+import { parseExternalConfigJson } from "../src/data/externalConfig.ts";
+import { createLogger } from "../src/util/logger.ts";
 import { GameDatabase, MAX_U32 } from "../src/db/database.ts";
 import { decodeMtUdpFrame, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
 import { type RunningServer, startBnbServer } from "../src/server.ts";
@@ -268,7 +270,7 @@ async function loginAndEnterChannel(
   const chStream = decodeSmartStream(p10.reader.smartStream());
   expect(p10.reader.remaining).toBe(0);
   const sr = new SmartStreamReader(chStream.raw);
-  expect(sr.u16()).toBe(4);
+  expect(sr.u16()).toBe(srv.config.channels.length);
   expect(sr.str()).toBe("自由頻道 1");
 
   // S->C 12 (sub_65D0EF): u16 chCnt + chCnt * u16 userCount
@@ -324,7 +326,7 @@ async function loginAndEnterChannel(
   const mapStream = decodeSmartStream(p206.reader.smartStream());
   expect(mapStream.streamHash).toBe(expectedMapHash);
   const mr = new SmartStreamReader(mapStream.raw);
-  expect(mr.u16()).toBe(12);
+  expect(mr.u16()).toBe(srv.world.maps.length);
 
   // S->C 64 (sub_61D6AF): direct SmartStream (NO u32 ver!)
   const p64 = await chClient.waitOpcode(64);
@@ -8179,6 +8181,229 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(await runAdminCommand(p32Srv.db, ["prune-qmark"])).toContain("Pruned 1");
     } finally {
       p32Srv.stop();
+    }
+  });
+
+  test("49. Phase 33 P3 architecture & economy: external JSON config validation/loading, per-instance extraShopItems/extraMaps, custom starter/fees/rates, marketTaxBps, giftExpireDays + prune-expired-gifts, structured JSON logger, HTTP /health & /metrics (?format=prom)", async () => {
+    // (1) Strict validation rejects malformed JSON, invalid tax bps, duplicate channel IDs
+    expect(() => parseExternalConfigJson("{bad", 3840, 3842)).toThrow(/Invalid JSON/);
+    expect(() => parseExternalConfigJson("[]", 3840, 3842)).toThrow(/JSON object/);
+    expect(() => parseExternalConfigJson(JSON.stringify({ economy: { marketTaxBps: 9999 } }), 3840, 3842)).toThrow(
+      /marketTaxBps/,
+    );
+    expect(() =>
+      parseExternalConfigJson(
+        JSON.stringify({
+          channels: [
+            { id: 1, name: "A", channelType: 1, maxUsers: 10, minLevel: 0, maxLevel: 99 },
+            { id: 1, name: "B", channelType: 1, maxUsers: 10, minLevel: 0, maxLevel: 99 },
+          ],
+        }),
+        3840,
+        3842,
+      ),
+    ).toThrow(/Duplicate channel id/);
+
+    // (2) Valid example file server/config.example.json loads cleanly via configFile
+    const cfgFromExample = loadConfig({
+      configFile: "config.example.json",
+      loginPort: 0,
+      loginUdpPort: 0,
+      channelPort: 0,
+      shopPort: 0,
+      squarePort: 0,
+      udpRelayPort: 0,
+      metricsPort: 0,
+      dbPath: ":memory:",
+      assetsDir: "",
+      logFormat: "json",
+      economy: {
+        starterLucci: 77_000,
+        starterCash: 22_000,
+        megaphoneFee: 250,
+        coupleRingFee: 800,
+        guildCreateFee: 2_500,
+        marketTaxBps: 1000, // 10% seller tax
+        giftExpireDays: 7,
+        expRate: 2.0,
+        lucciRate: 3.0,
+      },
+      extraMaps: [
+        {
+          id: 999,
+          code: 999,
+          themeType: 1,
+          name: "活動地圖",
+          desc: "JSON 掛載",
+          fileName: "Village10",
+          themeFile: "Village",
+          rgbColor: 0x33aa55,
+          modeFlags: 1,
+          minPlayers: 1,
+          maxPlayers: 8,
+        },
+      ],
+    });
+    expect(cfgFromExample.motd).toContain("自訂伺服器");
+    expect(cfgFromExample.extraShopItems.some((i) => i.itemId === 9001)).toBe(true);
+
+    const p33Srv = await startBnbServer(cfgFromExample);
+    try {
+      // Per-instance catalogs merged without polluting the shared `srv` instance
+      expect(p33Srv.world.shopItemMap.has(9001)).toBe(true);
+      expect(srv.world.shopItemMap.has(9001)).toBe(false);
+      expect(p33Srv.world.mapDefMap.has(999)).toBe(true);
+      expect(srv.world.mapDefMap.has(999)).toBe(false);
+
+      // (3) Custom starterLucci & starterCash applied to new accounts
+      const u1 = await loginAndEnterChannel(p33Srv, "p33_u1", "pass33");
+      const u2 = await loginAndEnterChannel(p33Srv, "p33_u2", "pass33");
+      const acc1 = p33Srv.db.findAccountByUsername("p33_u1")!;
+      const ch1 = p33Srv.db.getCharacterByNickname("p33_u1")!;
+      const ch2 = p33Srv.db.getCharacterByNickname("p33_u2")!;
+      expect(acc1.cash_balance).toBe(22_000);
+      expect(ch1.lucci).toBe(77_000);
+
+      // (4) Extra shop item 9001 from config.example.json is actually purchasable via CS 273!
+      const buy9001 = PacketWriter.withOpcode(273, 2);
+      buy9001.u32(9001);
+      u1.chClient.send(buy9001);
+      expect((await u1.chClient.waitOpcode(200)).reader.u8()).toBe(0);
+      expect(p33Srv.db.getCharacterById(ch1.id)!.lucci).toBe(77_000 - 1_500);
+      expect(p33Srv.db.getInventory(ch1.id).some((it) => it.item_id === 9001)).toBe(true);
+
+      // (5) Custom megaphoneFee (250) & guildCreateFee (2500)
+      const mega = PacketWriter.withOpcode(72, 2);
+      mega.u8(0); mega.u8(0); mega.u8(1); mega.str("hello p33");
+      u1.chClient.send(mega);
+      await u1.chClient.waitOpcode(80);
+      expect(p33Srv.db.getCharacterById(ch1.id)!.lucci).toBe(77_000 - 1_500 - 250);
+
+      const mkG = PacketWriter.withOpcode(342, 2);
+      mkG.str("p33_u1"); mkG.str("P33Guild"); mkG.str("intro"); mkG.str("notice"); mkG.str("TAG"); mkG.u32(0);
+      u1.chClient.send(mkG);
+      expect((await u1.chClient.waitOpcode(296)).reader.u8()).toBe(1);
+      expect(p33Srv.db.getCharacterById(ch1.id)!.lucci).toBe(77_000 - 1_500 - 250 - 2_500);
+
+      // (6) Market tax (1000 bps = 10%): buyer pays 1000, seller receives 900 claimable, tax metric += 100
+      const listInv = p33Srv.db.addInventoryItem(ch1.id, 9001, 1);
+      const listing = p33Srv.db.createMarketListing(ch1.id, listInv.uid, 1_000, 1, 0)!;
+      const buyMkt = PacketWriter.withOpcode(333, 2);
+      buyMkt.u32(listing.id);
+      u2.chClient.send(buyMkt);
+      expect((await u2.chClient.waitOpcode(288)).reader.u16()).toBe(0);
+      expect(p33Srv.db.getCharacterById(ch2.id)!.lucci).toBe(77_000 - 1_000);
+      expect(p33Srv.db.getClaimableMarketLucci(ch1.id)).toBe(900);
+      expect(p33Srv.world.metrics.marketTrades).toBe(1);
+      expect(p33Srv.world.metrics.marketTaxCollectedLucci).toBe(100);
+
+      // (7) Gift expiry (giftExpireDays=7): newly sent gift has expire_at > now; expired gift hidden, unclaimable, and pruned by adminCli
+      const gSend = PacketWriter.withOpcode(283, 2);
+      gSend.u32(1001); gSend.str("p33_u2"); gSend.str("expiring gift");
+      u1.chClient.send(gSend);
+      const g238 = (await u1.chClient.waitOpcode(238)).reader;
+      g238.str(); g238.u32(); g238.raw(8);
+      expect(g238.u8()).toBe(0);
+      const gifts = p33Srv.db.getUnclaimedGifts(ch2.id);
+      expect(gifts.length).toBe(1);
+      expect(gifts[0]!.expire_at).toBeGreaterThan(Date.now() + 6 * 86_400_000);
+
+      // Force expire gift -> excluded from getUnclaimedGifts & rejected by claimGift & deleted by prune-expired-gifts
+      p33Srv.db.db.query("UPDATE gifts SET expire_at = ? WHERE id = ?").run(Date.now() - 1000, gifts[0]!.id);
+      expect(p33Srv.db.getUnclaimedGifts(ch2.id).length).toBe(0);
+      expect(p33Srv.db.claimGift(ch2.id, gifts[0]!.id)).toBeNull();
+      expect(await runAdminCommand(p33Srv.db, ["prune-expired-gifts"])).toContain("Pruned 1");
+
+      // (8) Custom expRate (2.0) & lucciRate (3.0) + match metrics
+      const preLucci1 = p33Srv.db.getCharacterById(ch1.id)!.lucci;
+      const preExp1 = p33Srv.db.getCharacterById(ch1.id)!.exp;
+      const mkR = PacketWriter.withOpcode(75, 2);
+      mkR.str("RateRoom"); mkR.str(""); mkR.u8(0); mkR.u8(1); mkR.u8(0); mkR.u32(1);
+      u1.chClient.send(mkR);
+      const p82 = (await u1.chClient.waitOpcode(82)).reader;
+      expect(p82.u8()).toBe(0);
+      const rid = p82.u16();
+      const rkey = p82.u32();
+      const jR = PacketWriter.withOpcode(76, 2);
+      jR.u16(rid); jR.u32(rkey); jR.str("");
+      u2.chClient.send(jR);
+      expect((await u2.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+      const sg = PacketWriter.withOpcode(93, 2);
+      sg.u32(1); sg.u32(0); sg.u8(0); sg.u32(1);
+      u1.chClient.send(sg);
+      await u1.chClient.waitOpcode(115);
+      await u2.chClient.waitOpcode(115);
+      u1.chClient.send(PacketWriter.withOpcode(130, 2));
+      u2.chClient.send(PacketWriter.withOpcode(130, 2));
+      await u1.chClient.waitOpcode(137);
+      await u2.chClient.waitOpcode(137);
+      const trap = PacketWriter.withOpcode(113, 2);
+      trap.u8((0x2 << 4) | 1); trap.u16(120); trap.u16(160);
+      u2.chClient.send(trap);
+      await u1.chClient.waitOpcode(147);
+      const die = PacketWriter.withOpcode(113, 2);
+      die.u8((0x4 << 4) | 1); die.u16(120); die.u16(160); die.u8(0); die.u8(0);
+      u1.chClient.send(die);
+      await u1.chClient.waitOpcode(151);
+      await u2.chClient.waitOpcode(151);
+      // Win + 1 kill: baseExp = 120+25 = 145 (*2 = 290), baseLucci = 250+50 = 300 (*3 = 900)
+      const post1 = p33Srv.db.getCharacterById(ch1.id)!;
+      expect(post1.exp - preExp1).toBe(290);
+      expect(post1.lucci - preLucci1).toBe(900);
+
+      // (9) HTTP /health, /metrics (JSON), and /metrics?format=prom (Prometheus text)
+      expect(p33Srv.ports.metricsHttp).toBeGreaterThan(0);
+      const base = `http://127.0.0.1:${p33Srv.ports.metricsHttp}`;
+      const hRes = await fetch(`${base}/health`);
+      expect(hRes.status).toBe(200);
+      const hJson = (await hRes.json()) as { status: string; protocolVersion: number; sessions: number };
+      expect(hJson.status).toBe("ok");
+      expect(hJson.protocolVersion).toBe(34);
+      expect(hJson.sessions).toBe(2);
+
+      const mRes = await fetch(`${base}/metrics`);
+      expect(mRes.status).toBe(200);
+      const mJson = (await mRes.json()) as {
+        catalogItems: number;
+        catalogMaps: number;
+        counters: { matchesStarted: number; matchesSettled: number; marketTaxCollectedLucci: number };
+      };
+      expect(mJson.catalogItems).toBe(20); // 19 default + 9001 from config.example.json
+      expect(mJson.catalogMaps).toBe(13); // 12 default + 999
+      expect(mJson.counters.matchesStarted).toBe(1);
+      expect(mJson.counters.matchesSettled).toBe(1);
+      expect(mJson.counters.marketTaxCollectedLucci).toBe(100);
+
+      const pRes = await fetch(`${base}/metrics?format=prom`);
+      expect(pRes.status).toBe(200);
+      const pText = await pRes.text();
+      expect(pText).toContain("bnb_matches_settled_total 1");
+      expect(pText).toContain("bnb_market_tax_collected_lucci_total 100");
+      expect((await fetch(`${base}/missing`)).status).toBe(404);
+
+      // (10) Structured JSON logger emits valid NDJSON
+      const logged: string[] = [];
+      const origLog = console.log;
+      console.log = (msg: string) => logged.push(msg);
+      try {
+        const jl = createLogger({ format: "json", verbose: false });
+        jl.debug("ignored.debug");
+        jl.info("test.event", { count: 42 });
+      } finally {
+        console.log = origLog;
+      }
+      expect(logged.length).toBe(1);
+      const parsedLog = JSON.parse(logged[0]!) as { level: string; event: string; count: number; ts: string };
+      expect(parsedLog.level).toBe("info");
+      expect(parsedLog.event).toBe("test.event");
+      expect(parsedLog.count).toBe(42);
+      expect(parsedLog.ts.length).toBeGreaterThan(10);
+
+      u1.chClient.close();
+      u2.chClient.close();
+      await Bun.sleep(25);
+    } finally {
+      p33Srv.stop();
     }
   });
 });

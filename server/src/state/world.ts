@@ -9,6 +9,9 @@ import {
   DEFAULT_MAPS,
   DEFAULT_SHOP_ITEMS,
   DEFAULT_SHOP_PACKAGES,
+  type MapDef,
+  type ShopItemDef,
+  type ShopItemRole,
   applyChatFilter,
   decodeFilterStrings,
   encodeChannelListStream,
@@ -22,8 +25,23 @@ import {
 } from "../data/catalogs.ts";
 import type { GameDatabase } from "../db/database.ts";
 import type { ClientSession, ExchangeOffer } from "../net/session.ts";
+import { type Logger, createLogger } from "../util/logger.ts";
 
 export const AUTH_TOKEN_TTL_MS = 86_400_000; // 24 hours
+
+export interface WorldMetrics {
+  startedAt: number;
+  tcpConnectionsAccepted: number;
+  tcpConnectionsRejected: number;
+  packetsDispatched: number;
+  framingErrors: number;
+  malformedPackets: number;
+  handlerErrors: number;
+  matchesStarted: number;
+  matchesSettled: number;
+  marketTrades: number;
+  marketTaxCollectedLucci: number;
+}
 
 export interface AuthTokenEntry {
   authKey: number;
@@ -204,6 +222,30 @@ export class WorldState {
   public readonly dupCheckAttemptsByIp = new Map<string, number[]>();
   /** Decoded phrases from `filterstr.ssd` when `config.enableChatFilter` is enabled. */
   public readonly chatFilterWords: readonly string[];
+  /** Per-instance merged shop items (`DEFAULT_SHOP_ITEMS` + `config.extraShopItems`). */
+  public readonly shopItems: readonly ShopItemDef[];
+  /** Per-instance shop item lookup map (includes external JSON overrides). */
+  public readonly shopItemMap: ReadonlyMap<number, ShopItemDef>;
+  /** Per-instance merged maps (`DEFAULT_MAPS` + `config.extraMaps`). */
+  public readonly maps: readonly MapDef[];
+  /** Per-instance map lookup map (includes external JSON overrides). */
+  public readonly mapDefMap: ReadonlyMap<number, MapDef>;
+  /** Structured logger (`text` or `json` NDJSON via `BNB_LOG_FORMAT`). */
+  public readonly logger: Logger;
+  /** Runtime operational counters served on `/metrics`. */
+  public readonly metrics: WorldMetrics = {
+    startedAt: Date.now(),
+    tcpConnectionsAccepted: 0,
+    tcpConnectionsRejected: 0,
+    packetsDispatched: 0,
+    framingErrors: 0,
+    malformedPackets: 0,
+    handlerErrors: 0,
+    matchesStarted: 0,
+    matchesSettled: 0,
+    marketTrades: 0,
+    marketTaxCollectedLucci: 0,
+  };
   /** Square PK / shortcut room reservations: "roomId:roomKey" -> { channelId, allowedCharIds (empty = open) }. */
   public readonly squareReservedRooms = new Map<
     string,
@@ -221,12 +263,24 @@ export class WorldState {
   constructor(config: ServerConfig, db: GameDatabase) {
     this.config = config;
     this.db = db;
+    this.logger = createLogger({ format: config.logFormat, verbose: config.verbose });
+
+    const shopMap = new Map<number, ShopItemDef>(DEFAULT_SHOP_ITEMS.map((i) => [i.itemId, i]));
+    for (const extra of config.extraShopItems) shopMap.set(extra.itemId, extra);
+    this.shopItems = [...shopMap.values()];
+    this.shopItemMap = shopMap;
+
+    const mapMap = new Map<number, MapDef>(DEFAULT_MAPS.map((m) => [m.id, m]));
+    for (const extra of config.extraMaps) mapMap.set(extra.id, extra);
+    this.maps = [...mapMap.values()];
+    this.mapDefMap = mapMap;
+
     this.channelListStream = encodeChannelListStream(config.channels);
-    this.mapListStream = encodeMapListStream(DEFAULT_MAPS);
-    this.itemCatalogStream = encodeItemCatalogStream(DEFAULT_SHOP_ITEMS);
-    this.shopStockStream = encodeShopStockStream(DEFAULT_SHOP_ITEMS);
+    this.mapListStream = encodeMapListStream([...this.maps]);
+    this.itemCatalogStream = encodeItemCatalogStream([...this.shopItems]);
+    this.shopStockStream = encodeShopStockStream([...this.shopItems]);
     this.packageMapStream = encodePackageMapStream(DEFAULT_SHOP_PACKAGES);
-    this.shopStringTableStream = encodeShopStringTableStream(DEFAULT_SHOP_ITEMS);
+    this.shopStringTableStream = encodeShopStringTableStream([...this.shopItems]);
     this.emptyListStream = encodeEmptyListStream();
     this.ssdAssets = loadClientSsdAssets(config.assetsDir, {
       host: config.publicIp,
@@ -241,9 +295,92 @@ export class WorldState {
     }
   }
 
+  public getShopItemIdsByRole(role: ShopItemRole): number[] {
+    return this.shopItems.filter((i) => i.role === role).map((i) => i.itemId);
+  }
+
   /** Apply opt-in `filterstr.ssd` masking when `config.enableChatFilter` is enabled. */
   public filterChat(text: string): string {
     return this.chatFilterWords.length > 0 ? applyChatFilter(text, this.chatFilterWords) : text;
+  }
+
+  public getMetricsSnapshot(now = Date.now()) {
+    const sessionsByService = { login: 0, channel: 0, shop: 0, square: 0 };
+    for (const s of this.sessions) {
+      sessionsByService[s.service]++;
+    }
+    let rooms = 0;
+    let activeMatches = 0;
+    for (const chRooms of this.roomsByChannel.values()) {
+      rooms += chRooms.size;
+      for (const rm of chRooms.values()) {
+        if (rm.isPlaying) activeMatches++;
+      }
+    }
+    const channels = this.config.channels.map((ch) => ({
+      id: ch.id,
+      name: ch.name,
+      users: ch.isSquare ? this.squarePlayers.size : this.countChannelUsers(ch.id),
+      maxUsers: ch.maxUsers,
+      isSquare: Boolean(ch.isSquare),
+    }));
+    return {
+      status: "ok" as const,
+      uptimeSec: Math.max(0, Math.floor((now - this.metrics.startedAt) / 1000)),
+      sessions: this.sessions.size,
+      sessionsByService,
+      rooms,
+      activeMatches,
+      squarePlayers: this.squarePlayers.size,
+      authTokens: this.authTokens.size,
+      catalogItems: this.shopItems.length,
+      catalogMaps: this.maps.length,
+      channels,
+      counters: { ...this.metrics },
+    };
+  }
+
+  public formatPrometheusMetrics(now = Date.now()): string {
+    const snap = this.getMetricsSnapshot(now);
+    const lines = [
+      `# TYPE bnb_uptime_seconds gauge`,
+      `bnb_uptime_seconds ${snap.uptimeSec}`,
+      `# TYPE bnb_sessions_active gauge`,
+      `bnb_sessions_active ${snap.sessions}`,
+      `bnb_sessions_by_service{service="login"} ${snap.sessionsByService.login}`,
+      `bnb_sessions_by_service{service="channel"} ${snap.sessionsByService.channel}`,
+      `bnb_sessions_by_service{service="shop"} ${snap.sessionsByService.shop}`,
+      `bnb_sessions_by_service{service="square"} ${snap.sessionsByService.square}`,
+      `# TYPE bnb_rooms_active gauge`,
+      `bnb_rooms_active ${snap.rooms}`,
+      `# TYPE bnb_matches_active gauge`,
+      `bnb_matches_active ${snap.activeMatches}`,
+      `# TYPE bnb_square_players gauge`,
+      `bnb_square_players ${snap.squarePlayers}`,
+      `# TYPE bnb_auth_tokens gauge`,
+      `bnb_auth_tokens ${snap.authTokens}`,
+      `# TYPE bnb_tcp_connections_accepted_total counter`,
+      `bnb_tcp_connections_accepted_total ${snap.counters.tcpConnectionsAccepted}`,
+      `# TYPE bnb_tcp_connections_rejected_total counter`,
+      `bnb_tcp_connections_rejected_total ${snap.counters.tcpConnectionsRejected}`,
+      `# TYPE bnb_packets_dispatched_total counter`,
+      `bnb_packets_dispatched_total ${snap.counters.packetsDispatched}`,
+      `# TYPE bnb_framing_errors_total counter`,
+      `bnb_framing_errors_total ${snap.counters.framingErrors}`,
+      `# TYPE bnb_malformed_packets_total counter`,
+      `bnb_malformed_packets_total ${snap.counters.malformedPackets}`,
+      `# TYPE bnb_handler_errors_total counter`,
+      `bnb_handler_errors_total ${snap.counters.handlerErrors}`,
+      `# TYPE bnb_matches_started_total counter`,
+      `bnb_matches_started_total ${snap.counters.matchesStarted}`,
+      `# TYPE bnb_matches_settled_total counter`,
+      `bnb_matches_settled_total ${snap.counters.matchesSettled}`,
+      `# TYPE bnb_market_trades_total counter`,
+      `bnb_market_trades_total ${snap.counters.marketTrades}`,
+      `# TYPE bnb_market_tax_collected_lucci_total counter`,
+      `bnb_market_tax_collected_lucci_total ${snap.counters.marketTaxCollectedLucci}`,
+    ];
+    return `${lines.join("\n")}\n`;
   }
 
   public getChannel(channelId: number): ChannelDef | undefined {

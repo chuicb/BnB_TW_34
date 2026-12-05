@@ -16,7 +16,7 @@
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { writeMarketItem } from "../codec/structs.ts";
-import { DEFAULT_SHOP_ITEMS, SHOP_ITEM_MAP, itemCategoryToMarketTab } from "../data/catalogs.ts";
+import { itemCategoryToMarketTab } from "../data/catalogs.ts";
 import { isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
@@ -79,7 +79,7 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
     return;
   }
   const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId);
-  const def = inv ? SHOP_ITEM_MAP.get(inv.item_id) : undefined;
+  const def = inv ? world.shopItemMap.get(inv.item_id) : undefined;
   // Default-deny unknown, expired, or non-marketable items on UserMarket.
   if (!inv || !def || !def.marketable || isInventoryExpired(inv)) {
     w.u16(-14 & 0xffff); // sub_5DFE6D: UMErrInvalidItem
@@ -120,7 +120,7 @@ export function handleMarketSearch(world: WorldState, session: ClientSession, r:
   const keyword = r.str().trim().toLowerCase().slice(0, 64);
   const page = r.remaining >= 2 ? r.u16() : 0;
   const sortType = r.remaining >= 1 ? r.u8() : 0;
-  const matchingItemIds = DEFAULT_SHOP_ITEMS.filter((it) => it.name.toLowerCase().includes(keyword)).map(
+  const matchingItemIds = world.shopItems.filter((it) => it.name.toLowerCase().includes(keyword)).map(
     (it) => it.itemId,
   );
   const listings = world.db.searchMarket(keyword, matchingItemIds, page, 20, sortType);
@@ -171,7 +171,7 @@ export function handleMarketBuy(world: WorldState, session: ClientSession, r: Pa
   const p = session.primary;
   if (!p || r.remaining < 4) return;
   const listingId = r.u32();
-  const res = world.db.buyMarketListing(p.character.id, listingId);
+  const res = world.db.buyMarketListing(p.character.id, listingId, world.config.economy.marketTaxBps);
   const w = PacketWriter.withOpcode(288, 3);
   if (!res.ok) {
     const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
@@ -183,6 +183,8 @@ export function handleMarketBuy(world: WorldState, session: ClientSession, r: Pa
     session.send(w);
     return;
   }
+  world.metrics.marketTrades++;
+  world.metrics.marketTaxCollectedLucci += res.tax;
   world.syncCharacterCache(p.character.id);
   p.character.lucci = res.buyerLucci;
   w.u16(0);
@@ -203,7 +205,7 @@ export function handleMarketBuy(world: WorldState, session: ClientSession, r: Pa
     p290.str(res.listing.seller_name);
     p290.u32(1);
     p290.u32(res.listing.item_id);
-    p290.u32(res.listing.price);
+    p290.u32(res.netProceeds);
     sellerShop.send(p290);
 
     const p282 = PacketWriter.withOpcode(282, 3);

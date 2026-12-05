@@ -49,7 +49,8 @@ Commands:
   reset-password <username> <newPassword>            Hash (Argon2id) and update account password
   prune-expired-items                                Delete expired inventory rows (expire_ms <= now)
   prune-old-memos <days>                             Delete read memos older than <days> (1..3650)
-  prune-qmark                                        Delete previous-day rows from qmark_daily`;
+  prune-qmark                                        Delete previous-day rows from qmark_daily
+  prune-expired-gifts                                Delete unclaimed expired gifts (expire_at <= now)`;
 
 interface ParsedArgs {
   positional: string[];
@@ -350,6 +351,11 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       const twDay = Math.floor((Date.now() + TW_TZ_OFFSET_MS) / 86_400_000);
       const removed = db.pruneStaleQmarkDaily(twDay);
       return `Pruned ${removed} stale qmark_daily row(s) before tw_day=${twDay}`;
+    }
+
+    case "prune-expired-gifts": {
+      const removed = db.pruneExpiredGifts();
+      return `Pruned ${removed} expired unclaimed gift(s)`;
     }
 
     default:

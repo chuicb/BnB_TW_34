@@ -48,7 +48,6 @@ import {
   writeStockContainer,
   writeUserSummary,
 } from "../codec/structs.ts";
-import { SHOP_ITEM_MAP } from "../data/catalogs.ts";
 import { isInventoryExpired, MAX_U32 } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { GameRoom, RoomSlot, WorldState } from "../state/world.ts";
@@ -1101,7 +1100,7 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
       );
       const inv = byItemId ?? owned.find((row) => row.uid === rawId && !pickedUids.has(row.uid));
       if (!inv) continue;
-      const def = SHOP_ITEM_MAP.get(inv.item_id);
+      const def = world.shopItemMap.get(inv.item_id);
       if (!def || !def.marketable) continue;
       if (isInventoryExpired(inv, now)) continue;
       pickedUids.add(inv.uid);

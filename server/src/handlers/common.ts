@@ -13,7 +13,6 @@ import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 
 const MEGAPHONE_COOLDOWN_MS = 3_000;
-const MEGAPHONE_LUCCI_FEE = 100;
 const REPORT_COOLDOWN_MS = 5_000;
 
 /** C->S 13: Ping / keep-alive -> S->C 18 (sub_4E1393: u32 serverTimeMs, u32 clientEchoMs). */
@@ -161,14 +160,15 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
     return;
   }
   // Charge the global megaphone Lucci fee atomically inside a transaction.
+  const megaFee = world.config.economy.megaphoneFee;
   const charged = world.db.db.transaction((): boolean => {
     const fresh = world.db.getCharacterById(sender.character.id);
-    if (!fresh || fresh.lucci < MEGAPHONE_LUCCI_FEE) return false;
-    world.db.adjustLucci(sender.character.id, -MEGAPHONE_LUCCI_FEE);
+    if (!fresh || fresh.lucci < megaFee) return false;
+    if (megaFee > 0) world.db.adjustLucci(sender.character.id, -megaFee);
     return true;
   })();
   if (!charged) {
-    sendSystemNotice(session, `廣播需要 ${MEGAPHONE_LUCCI_FEE} 魯幣`);
+    sendSystemNotice(session, `廣播需要 ${megaFee} 魯幣`);
     return;
   }
   world.syncCharacterCache(sender.character.id);

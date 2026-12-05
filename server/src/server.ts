@@ -12,7 +12,7 @@
 
 import type { TCPSocketListener } from "bun";
 import { PacketWriter } from "./codec/packet.ts";
-import type { ServerConfig } from "./config.ts";
+import { PROTOCOL_VERSION, type ServerConfig } from "./config.ts";
 import { encodeMultisvrAsset } from "./data/catalogs.ts";
 import { GameDatabase } from "./db/database.ts";
 import { leaveCurrentRoom } from "./handlers/room.ts";
@@ -33,6 +33,7 @@ export interface RunningServer {
     shopTcp: number;
     squareTcp: number;
     udpRelay: number;
+    metricsHttp?: number;
   };
   stop(): void;
 }
@@ -42,6 +43,8 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     seedWelcomeCoupon: config.seedWelcomeCoupon,
     argon2MemoryKb: config.argon2MemoryKb,
     argon2TimeCost: config.argon2TimeCost,
+    starterLucci: config.economy.starterLucci,
+    starterCash: config.economy.starterCash,
   });
   const world = new WorldState(config, db);
 
@@ -55,6 +58,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
       socket: {
         open(socket) {
           if (config.maxConnections > 0 && world.sessions.size >= config.maxConnections) {
+            world.metrics.tcpConnectionsRejected++;
             try {
               socket.end();
             } catch {
@@ -70,6 +74,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
                 if (normIp(s.remoteAddress) === clientIp) {
                   sameIp++;
                   if (sameIp >= config.maxConnectionsPerIp) {
+                    world.metrics.tcpConnectionsRejected++;
                     try {
                       socket.end();
                     } catch {
@@ -81,6 +86,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
               }
             }
           }
+          world.metrics.tcpConnectionsAccepted++;
           // initKey MUST be in 0..15 (CA.exe verifies `key < 16` in CPacketSocket!)
           const rnd = new Uint32Array(2);
           crypto.getRandomValues(rnd);
@@ -103,24 +109,36 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
           try {
             payloads = session.codec.pushClientBytes(bytes);
           } catch (err) {
-            if (config.verbose) {
-              console.warn(`[${service}#${session.id}] framing error:`, err);
-            }
+            world.metrics.framingErrors++;
+            world.logger.debug("tcp.framing_error", {
+              service,
+              sessionId: session.id,
+              error: err instanceof Error ? err.message : String(err),
+            });
             session.close();
             return;
           }
           for (const payload of payloads) {
+            world.metrics.packetsDispatched++;
             session.enqueueDispatch(
               () => dispatchClientPacket(world, session, payload),
               (err) => {
                 // Malformed length prefixes in client packets raise RangeError; suppress noisy stack floods unless verbose.
                 if (err instanceof RangeError) {
-                  if (config.verbose) {
-                    console.warn(`[${service}#${session.id}] malformed packet:`, err.message);
-                  }
+                  world.metrics.malformedPackets++;
+                  world.logger.debug("packet.malformed", {
+                    service,
+                    sessionId: session.id,
+                    error: err.message,
+                  });
                   return;
                 }
-                console.error(`[${service}#${session.id}] handler error:`, err);
+                world.metrics.handlerErrors++;
+                world.logger.error("packet.handler_error", {
+                  service,
+                  sessionId: session.id,
+                  error: err instanceof Error ? err.message : String(err),
+                });
               },
             );
           }
@@ -184,6 +202,37 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
   config.udpRelayPort = udpRelay.port;
   world.ssdAssets.multisvr = encodeMultisvrAsset(config.publicIp, config.loginPort);
 
+  const metricsServer =
+    config.metricsPort >= 0
+      ? Bun.serve({
+          hostname: config.metricsHost,
+          port: config.metricsPort,
+          fetch(req) {
+            const url = new URL(req.url);
+            if (url.pathname === "/health" || url.pathname === "/healthz") {
+              const snap = world.getMetricsSnapshot();
+              return Response.json({
+                status: snap.status,
+                protocolVersion: PROTOCOL_VERSION,
+                uptimeSec: snap.uptimeSec,
+                sessions: snap.sessions,
+                rooms: snap.rooms,
+                activeMatches: snap.activeMatches,
+              });
+            }
+            if (url.pathname === "/metrics") {
+              if (url.searchParams.get("format") === "prom") {
+                return new Response(world.formatPrometheusMetrics(), {
+                  headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8" },
+                });
+              }
+              return Response.json(world.getMetricsSnapshot());
+            }
+            return new Response("Not Found", { status: 404 });
+          },
+        })
+      : null;
+
   return {
     config,
     db,
@@ -195,10 +244,12 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
       shopTcp: shopTcp.port,
       squareTcp: squareTcp.port,
       udpRelay: udpRelay.port,
+      ...(metricsServer?.port !== undefined ? { metricsHttp: metricsServer.port } : {}),
     },
     stop() {
       clearInterval(orphanReapTimer);
       if (idleTimer) clearInterval(idleTimer);
+      metricsServer?.stop(true);
       for (const s of [...world.sessions]) {
         // Close socket BEFORE cleanupSession so room/square leave broadcasts don't enqueue onto dying sockets.
         s.close();

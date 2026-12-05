@@ -1,0 +1,29 @@
+{
+  "motd": "歡迎來到爆爆王 TW v34 自訂伺服器！",
+  "economy": {
+    "starterLucci": 50000,
+    "starterCash": 10000,
+    "megaphoneFee": 100,
+    "coupleRingFee": 500,
+    "guildCreateFee": 1000,
+    "marketTaxBps": 500,
+    "giftExpireDays": 30,
+    "expRate": 1.0,
+    "lucciRate": 1.0
+  },
+  "extraShopItems": [
+    {
+      "itemId": 9001,
+      "category": 10,
+      "name": "活動限量氣球",
+      "resourceName": "Icon/Set_defaulticon",
+      "desc": "透過 BNB_CONFIG_FILE 外部 JSON 掛載的範例商品",
+      "price": 1500,
+      "currency": "lucci",
+      "quantity": 1,
+      "days": 30,
+      "marketable": true,
+      "sellBackLucci": 300
+    }
+  ]
+}
