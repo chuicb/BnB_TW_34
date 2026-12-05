@@ -53,6 +53,7 @@ import type { ClientSession } from "../net/session.ts";
 import { type GameRoom, type RoomSlot, SQUARE_RESERVATION_TTL_MS, type WorldState } from "../state/world.ts";
 import { checkAndSettleMatch, maybeEmitMatchStart, maybeFinishMatchReturn } from "./game.ts";
 import { sendRoomListPage } from "./lobby.ts";
+import { leaveSquare } from "./square.ts";
 
 type EnterReplyKind = "create" | "join" | "quick" | "practice";
 
@@ -280,7 +281,10 @@ export function handleJoinRoom(world: WorldState, session: ClientSession, r: Pac
 
   const now = Date.now();
   let room = world.getRoom(session.channelId, roomId);
-  if (!room && roomKey !== 0) {
+  let crossChannelJoin = false;
+  // Also fall back to cross-channel Square reservations when a same-channel room happens to share
+  // the per-channel roomId (e.g. room #1 on both Channel 1 and Channel 2) with a different roomKey.
+  if (roomKey !== 0 && (!room || room.roomKey !== roomKey)) {
     const resKey = `${roomId}:${roomKey}`;
     const reserved = world.squareReservedRooms.get(resKey);
     if (reserved && now - reserved.createdAt > SQUARE_RESERVATION_TTL_MS) {
@@ -290,14 +294,21 @@ export function handleJoinRoom(world: WorldState, session: ClientSession, r: Pac
       (reserved.allowedCharIds.size === 0 ||
         session.players.some((pl) => reserved.allowedCharIds.has(pl.character.id)))
     ) {
-      room = world.getRoom(reserved.channelId, roomId);
-      if (room && session.service === "channel") {
-        session.channelId = room.channelId;
-        session.channelType = room.channelType;
+      const resRoom = world.getRoom(reserved.channelId, roomId);
+      if (resRoom && resRoom.roomKey === roomKey) {
+        room = resRoom;
+        if (room.channelId !== session.channelId) {
+          crossChannelJoin = true;
+        }
       }
     }
   }
   if (!room || (roomKey !== 0 && room.roomKey !== roomKey)) {
+    sendJoinFail(session, 2); // CantJoinRoom
+    return;
+  }
+  // Reject same-room re-join so leaveCurrentRoom() cannot delete the room before placeSessionIntoRoom().
+  if (session.roomId === room.roomId && (session.roomChannelId ?? session.channelId) === room.channelId) {
     sendJoinFail(session, 2); // CantJoinRoom
     return;
   }
@@ -316,9 +327,6 @@ export function handleJoinRoom(world: WorldState, session: ClientSession, r: Pac
     sendJoinFail(session, 1); // WrongPassword (sub_4E5BAD)
     return;
   }
-  if (isInvited) {
-    session.invitedRooms.delete(inviteKey);
-  }
 
   const openSlots = room.slots.filter((s) => s.slotIdx < room.maxPlayers && s.state === "open");
   if (openSlots.length < session.players.length) {
@@ -326,7 +334,18 @@ export function handleJoinRoom(world: WorldState, session: ClientSession, r: Pac
     return;
   }
 
+  if (isInvited) {
+    session.invitedRooms.delete(inviteKey);
+  }
+  // Leave prior room (using old channelId/roomChannelId) BEFORE switching session.channelId for cross-channel joins.
   leaveCurrentRoom(world, session);
+  if (session.service === "square" && session.squareSlot >= 0) {
+    leaveSquare(world, session);
+  }
+  if (crossChannelJoin && session.service === "channel") {
+    session.channelId = room.channelId;
+    session.channelType = room.channelType;
+  }
   placeSessionIntoRoom(world, session, room, charIds, false, "join");
 }
 
@@ -352,9 +371,11 @@ export function handleQuickJoin(world: WorldState, session: ClientSession, r: Pa
   const preferredMode = r.remaining >= 1 ? r.u8() : 0xff;
 
   const now = Date.now();
+  const curRoomChannelId = session.roomChannelId ?? session.channelId;
   const rooms = [...world.getChannelRooms(session.channelId).values()];
   const candidate = rooms.find(
     (rm) =>
+      !(session.roomId === rm.roomId && curRoomChannelId === rm.channelId) &&
       !rm.isPlaying &&
       rm.password.length === 0 &&
       !world.isRoomReservedForOther(rm, session, now) &&
@@ -378,11 +399,16 @@ export function handleReturnToRoom(world: WorldState, session: ClientSession, r:
   if (!session.isAuthenticated || r.remaining < 6) return;
   const prevId = r.u16();
   const prevKey = r.u32();
+  const now = Date.now();
   const room = world.getRoom(session.channelId, prevId);
+  if (room && session.roomId === room.roomId && (session.roomChannelId ?? session.channelId) === room.channelId) {
+    return;
+  }
   const wasInRoom = session.prevRoomId === prevId && session.prevRoomKey === prevKey;
   const inviteKey = room ? `${room.channelId}:${room.roomId}:${room.roomKey}` : "";
   const isInvited = inviteKey.length > 0 && session.invitedRooms.has(inviteKey);
-  const allowed = room ? room.password.length === 0 || wasInRoom || isInvited : false;
+  const reservedForOther = room ? !wasInRoom && !isInvited && world.isRoomReservedForOther(room, session, now) : false;
+  const allowed = room ? !reservedForOther && (room.password.length === 0 || wasInRoom || isInvited) : false;
   if (room && room.roomKey === prevKey && !room.isPlaying && allowed) {
     const open = room.slots.filter((s) => s.slotIdx < room.maxPlayers && s.state === "open");
     if (open.length >= session.players.length) {
@@ -439,6 +465,7 @@ function placeSessionIntoRoom(
   }
 
   session.roomId = room.roomId;
+  session.roomChannelId = room.channelId;
   session.slotIdx = assigned[0]!.slotIdx;
   session.stage =
     room.kind === "exchange" ? "exchange" : room.kind === "chatting" ? "chatting" : "prepare";
@@ -566,9 +593,11 @@ export function handleLeaveRoom(world: WorldState, session: ClientSession): void
 
 export function leaveCurrentRoom(world: WorldState, session: ClientSession, reason = 0): void {
   if (session.roomId === null) return;
-  const room = world.getRoom(session.channelId, session.roomId);
+  const roomChannelId = session.roomChannelId ?? session.channelId;
+  const room = world.getRoom(roomChannelId, session.roomId);
   const oldRoomId = session.roomId;
   session.roomId = null;
+  session.roomChannelId = null;
   session.slotIdx = -1;
   if (!room) return;
 
@@ -1073,6 +1102,7 @@ export function handleRoomMiscAction(world: WorldState, session: ClientSession, 
   if (!p) return;
   p.character.status_flag = optionVal;
   world.db.updateCharacterStatusFlag(p.character.id, optionVal);
+  world.syncCharacterCache(p.character.id);
 }
 
 /** C->S 93: Host starts game -> S->C 115 (sub_5015A8 -> stage 13 CGameStage). */
@@ -1085,7 +1115,11 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
   if (r.remaining >= 4) r.u32(); // mapFlags
   if (r.remaining >= 1) r.u8(); // 0
   const selectedMapId = r.remaining >= 4 ? r.u32() : resolvedMapId;
-  room.mapId = resolvedMapId || selectedMapId || room.mapId;
+  const nextMapId = resolvedMapId || selectedMapId || room.mapId;
+  if (world.config.strictMapValidation && !world.mapDefMap.has(nextMapId)) {
+    return;
+  }
+  room.mapId = nextMapId;
 
   room.isPlaying = true;
   room.matchStarted = false;

@@ -78,6 +78,8 @@ export class ClientSession {
 
   /** Active room / slot when inside CPrepareStage, CGameStage, CChattingStage, or CExchangeStage. */
   public roomId: number | null = null;
+  /** Authoritative channelId owning `roomId` (supports Square sockets joining reserved battle rooms safely). */
+  public roomChannelId: number | null = null;
   public slotIdx = -1;
   public prevRoomId = 0;
   public prevRoomKey = 0;

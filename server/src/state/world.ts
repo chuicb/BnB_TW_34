@@ -694,7 +694,11 @@ export class WorldState {
     if (guildId <= 0) return [];
     const out: ClientSession[] = [];
     for (const s of this.sessions) {
-      if (s.isAuthenticated && s.players.some((p) => p.character.guild_id === guildId)) {
+      if (
+        s.isAuthenticated &&
+        s.service !== "login" &&
+        s.players.some((p) => p.character.guild_id === guildId)
+      ) {
         out.push(s);
       }
     }

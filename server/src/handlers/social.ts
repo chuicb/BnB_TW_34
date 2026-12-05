@@ -349,7 +349,8 @@ export function handleCouplePropose(world: WorldState, session: ClientSession, r
   if (prevProp && prevProp.fromCharId !== p.character.id) {
     const prevProposer = world.findOnlineGameplay(prevProp.fromCharId);
     if (prevProposer && !prevProposer.closed) {
-      sendCoupleResult(prevProposer, prevProp.fromPlayerIdx, 15, targetChar.nickname);
+      const prevIdx = prevProposer.players.findIndex((pl) => pl.character.id === prevProp.fromCharId);
+      sendCoupleResult(prevProposer, prevIdx >= 0 ? prevIdx : prevProp.fromPlayerIdx, 15, targetChar.nickname);
     }
   }
 
@@ -388,6 +389,7 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
     ? Math.max(0, proposer.players.findIndex((pl) => pl.character.id === prop.fromCharId))
     : prop.fromPlayerIdx;
 
+  const proposerNick = world.db.getCharacterById(prop.fromCharId)?.nickname ?? prop.fromName;
   if (accept) {
     // Charge couple ring fee atomically unless free/zero, preventing cost-free ring tier spoofing.
     const coupleFee = world.config.economy.coupleRingFee;
@@ -400,12 +402,12 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
     })();
     if (married) {
       world.syncCharacterCache(prop.fromCharId);
-      sendCoupleResult(session, playerIdx, 13, prop.fromName, prop.ringType);
+      sendCoupleResult(session, playerIdx, 13, proposerNick, prop.ringType);
       if (proposer) {
         sendCoupleResult(proposer, proposerIdx, 13, p.character.nickname, prop.ringType);
       }
     } else {
-      sendCoupleResult(session, playerIdx, 10, prop.fromName);
+      sendCoupleResult(session, playerIdx, 10, proposerNick);
       if (proposer) {
         sendCoupleResult(proposer, proposerIdx, 7, p.character.nickname);
       }

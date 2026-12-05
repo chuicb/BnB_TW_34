@@ -610,12 +610,16 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
     if (!freshAcc || !freshCh) return false;
     if (renewCurrency === "cash") {
       if (freshAcc.cash_balance < renewPrice) return false;
-      world.db.adjustCash(freshAcc.id, -renewPrice);
     } else {
       if (freshCh.lucci < renewPrice) return false;
+    }
+    if (!world.db.updateInventoryExpire(freshCh.id, inv.uid, newExp)) return false;
+    if (renewCurrency === "cash") {
+      world.db.adjustCash(freshAcc.id, -renewPrice);
+    } else {
       world.db.adjustLucci(freshCh.id, -renewPrice);
     }
-    return world.db.updateInventoryExpire(freshCh.id, inv.uid, newExp);
+    return true;
   })();
 
   if (!ok) {
@@ -942,6 +946,7 @@ export function handleUpdateIntro(world: WorldState, session: ClientSession, r: 
   if (!p) return;
   world.db.updateCharacterProfile(p.character.id, { intro });
   p.character.intro = intro;
+  world.syncCharacterCache(p.character.id);
 }
 
 /**
@@ -1245,11 +1250,20 @@ export function handleUseGuildLimitItem(world: WorldState, session: ClientSessio
     session.send(w);
     return;
   }
-  const expanded = world.db.db.transaction((): boolean => {
+  const expandTx = world.db.db.transaction((): boolean => {
+    const g = world.db.getGuildById(resolved.guildId);
+    if (!g || g.member_limit >= 100) return false;
+    if (!world.db.consumeOneInventoryItem(resolved.charId, resolved.invUid)) return false;
     const newLimit = world.db.expandGuildMemberLimit(resolved.guildId, 10, 100);
-    if (newLimit === null) return false;
-    return world.db.consumeOneInventoryItem(resolved.charId, resolved.invUid);
-  })();
+    if (newLimit === null) throw new Error("GUILD_LIMIT_MAX");
+    return true;
+  });
+  let expanded = false;
+  try {
+    expanded = expandTx();
+  } catch {
+    expanded = false;
+  }
   if (!expanded) {
     w.u8(27); // UseInvalidItem (already at max member_limit or item missing)
     session.send(w);

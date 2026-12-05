@@ -12843,4 +12843,320 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv50.stop();
     }
   });
+
+  test("67) Phase 51: CS 81 PK ACL, Square CS 76 ghost cleanup, same-room & cross-channel CS 76/77/81, CS 93 strictMap, guild chat login isolation, CS 4 token rename & cache sync", async () => {
+    const srv51 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        dbPath: ":memory:",
+        assetsDir: "..",
+        strictMapValidation: true,
+        argon2MemoryKb: 1024,
+        argon2TimeCost: 1,
+      }),
+    );
+    try {
+      const alice = await srv51.db.createAccount("p51alice", "pass1234", "P51Alice");
+      const bob = await srv51.db.createAccount("p51bob", "pass1234", "P51Bob");
+      const eve = await srv51.db.createAccount("p51eve", "pass1234", "P51Eve");
+
+      const guild = srv51.db.createGuild(bob.character.id, "P51Guild", "intro", "notice", "P51")!;
+      srv51.db.addGuildMemberDirect(guild.id, eve.character.id);
+      const renameCardId = srv51.world.getShopItemIdsByRole("rename_card")[0]!;
+      srv51.db.addInventoryItem(eve.character.id, renameCardId, 1, 0);
+
+      const tokA = srv51.world.issueAuthToken({
+        accountId: alice.account.id,
+        charId: alice.character.id,
+        username: alice.account.username,
+        nickname: alice.character.nickname,
+        targetChannelId: 1,
+        targetChannelType: 43,
+      });
+      const tokB = srv51.world.issueAuthToken({
+        accountId: bob.account.id,
+        charId: bob.character.id,
+        username: bob.account.username,
+        nickname: bob.character.nickname,
+        targetChannelId: 1,
+        targetChannelType: 43,
+      });
+
+      const sendC6 = (cli: TestClient, idOrNick: string, authKey: number) => {
+        const w = PacketWriter.withOpcode(6, 2);
+        w.u8(1);
+        w.str(idOrNick);
+        w.u32(authKey);
+        w.u32(0);
+        w.u8(0);
+        w.u32(0);
+        w.u32(0);
+        cli.send(w);
+      };
+
+      const sendJoin = (cli: TestClient, roomId: number, roomKey: number) => {
+        const w = PacketWriter.withOpcode(76, 2);
+        w.u16(roomId);
+        w.u32(roomKey);
+        w.str("");
+        w.u8(1);
+        w.u8(0);
+        cli.send(w);
+      };
+
+      // Log Eve in via real C->S 2 on loginTcp so we can test guild chat login isolation & C->S 4 rename token sync.
+      const loginE = await TestClient.open(srv51.ports.loginTcp);
+      const sqA = await TestClient.open(srv51.ports.squareTcp);
+      const chB = await TestClient.open(srv51.ports.channelTcp);
+      const chE = await TestClient.open(srv51.ports.channelTcp);
+      let shopE: TestClient | null = null;
+      try {
+        const lAuth = PacketWriter.withOpcode(2, 2);
+        lAuth.u8(1);
+        lAuth.encStr("p51eve", ENC_STR_KEY_USER);
+        lAuth.encStr("pass1234", ENC_STR_KEY_PASS);
+        lAuth.raw(new Uint8Array(16));
+        lAuth.u32(0);
+        lAuth.u32(ipv4ToHostU32("127.0.0.1"));
+        loginE.send(lAuth);
+        const sc4 = await loginE.waitOpcode(4);
+        const eveAuthKey = parseSc4LoginOk(sc4.reader)[0]!.authKey;
+
+        sendC6(sqA, alice.account.username, tokA.authKey);
+        await sqA.waitOpcode(327);
+        sendC6(chB, bob.account.username, tokB.authKey);
+        await chB.waitOpcode(78);
+        sendC6(chE, eve.account.username, eveAuthKey);
+        await chE.waitOpcode(78);
+
+        // (1) C->S 81 (handleReturnToRoom) MUST enforce private Square PK room ACL for uninvited players.
+        const pkRoom = srv51.world.createRoom({
+          channelId: 1,
+          channelType: 43,
+          kind: "battle",
+          title: "P51 Private PK",
+          password: "",
+          gameMode: 0,
+          roomOption: 0,
+          mapId: 1,
+        })!;
+        const pkResKey = `${pkRoom.roomId}:${pkRoom.roomKey}`;
+        srv51.world.squareReservedRooms.set(pkResKey, {
+          channelId: 1,
+          allowedCharIds: new Set([alice.character.id]),
+          createdAt: Date.now(),
+        });
+        const retBypass = PacketWriter.withOpcode(81, 2);
+        retBypass.u16(pkRoom.roomId);
+        retBypass.u32(pkRoom.roomKey);
+        chE.send(retBypass);
+        await chE.waitOpcode(70); // sent lobby room list instead of joining
+        expect(srv51.world.countRoomPlayers(pkRoom)).toBe(0);
+
+        // (2) Square TCP socket joining reserved PK room via C->S 76 (CA.exe sub_5EC6B5):
+        //     leaves squarePlayers, keeps session.channelId=99 (no channel privilege expansion),
+        //     and cleans up room + reservation cleanly on disconnect (no ghost slot!).
+        expect(srv51.world.squarePlayers.size).toBe(1);
+        sendJoin(sqA, pkRoom.roomId, pkRoom.roomKey);
+        const sqJoinReply = await sqA.waitOpcode(83);
+        expect(sqJoinReply.reader.u8()).toBe(0);
+        expect(srv51.world.squarePlayers.size).toBe(0);
+        expect(srv51.world.countRoomPlayers(pkRoom)).toBe(1);
+        const sqSess = [...srv51.world.sessions].find((s) => s.service === "square")!;
+        expect(sqSess.channelId).toBe(99);
+        expect(sqSess.roomChannelId).toBe(1);
+        sqA.close();
+        for (let i = 0; i < 40 && srv51.world.getRoom(1, pkRoom.roomId); i++) await Bun.sleep(10);
+        expect(srv51.world.getRoom(1, pkRoom.roomId)).toBeUndefined();
+        expect(srv51.world.squareReservedRooms.has(pkResKey)).toBe(false);
+
+        // (3) Same-room re-join via C->S 76 / 77 / 81 MUST NOT delete solo room into a detached zombie!
+        const mk = PacketWriter.withOpcode(75, 2);
+        mk.str("P51Solo");
+        mk.str("");
+        mk.u8(0);
+        mk.u8(1);
+        mk.u8(0);
+        mk.u32(1);
+        chB.send(mk);
+        const p82 = await chB.waitOpcode(82);
+        expect(p82.reader.u8()).toBe(0);
+        const soloRid = p82.reader.u16();
+        const soloKey = p82.reader.u32();
+        const soloRoom = srv51.world.getRoom(1, soloRid)!;
+
+        sendJoin(chB, soloRid, soloKey);
+        expect((await chB.waitOpcode(83)).reader.u8()).toBe(2);
+        expect(srv51.world.getRoom(1, soloRid)).toBe(soloRoom);
+        expect(srv51.world.countRoomPlayers(soloRoom)).toBe(1);
+
+        const qj = PacketWriter.withOpcode(77, 2);
+        qj.u8(1);
+        qj.u8(0);
+        qj.u8(0xff);
+        chB.send(qj);
+        expect((await chB.waitOpcode(84)).reader.u8()).toBe(2);
+        expect(srv51.world.getRoom(1, soloRid)).toBe(soloRoom);
+
+        const r81 = PacketWriter.withOpcode(81, 2);
+        r81.u16(soloRid);
+        r81.u32(soloKey);
+        chB.send(r81);
+        await Bun.sleep(25);
+        expect(srv51.world.getRoom(1, soloRid)).toBe(soloRoom);
+        expect(srv51.world.countRoomPlayers(soloRoom)).toBe(1);
+
+        // (4) C->S 93 strictMapValidation: unregistered mapId=999999 MUST be rejected!
+        const badStart = PacketWriter.withOpcode(93, 2);
+        badStart.u32(999999);
+        badStart.u32(0);
+        badStart.u8(0);
+        badStart.u32(999999);
+        chB.send(badStart);
+        await Bun.sleep(30);
+        expect(soloRoom.isPlaying).toBe(false);
+        expect(soloRoom.mapId).toBe(1);
+
+        // (5) Cross-channel C->S 76: failed join MUST NOT mutate session.channelId;
+        //     successful join MUST leave prior Channel 1 room cleanly before moving to Channel 2.
+        const pkCh2 = srv51.world.createRoom({
+          channelId: 2,
+          channelType: 43,
+          kind: "battle",
+          title: "P51 Ch2 PK",
+          password: "",
+          gameMode: 0,
+          roomOption: 0,
+          mapId: 1,
+        })!;
+        pkCh2.isPlaying = true;
+        srv51.world.squareReservedRooms.set(`${pkCh2.roomId}:${pkCh2.roomKey}`, {
+          channelId: 2,
+          allowedCharIds: new Set([bob.character.id]),
+          createdAt: Date.now(),
+        });
+        const bobSess = srv51.world.findOnlineOnService(bob.character.id, "channel")!;
+        sendJoin(chB, pkCh2.roomId, pkCh2.roomKey);
+        expect((await chB.waitOpcode(83)).reader.u8()).toBe(2);
+        expect(bobSess.channelId).toBe(1);
+        expect(srv51.world.getRoom(1, soloRid)).toBe(soloRoom);
+        expect(srv51.world.countRoomPlayers(soloRoom)).toBe(1);
+
+        pkCh2.isPlaying = false;
+        sendJoin(chB, pkCh2.roomId, pkCh2.roomKey);
+        expect((await chB.waitOpcode(83)).reader.u8()).toBe(0);
+        expect(bobSess.channelId).toBe(2);
+        expect(bobSess.roomChannelId).toBe(2);
+        expect(srv51.world.getRoom(1, soloRid)).toBeUndefined();
+        expect(srv51.world.countRoomPlayers(pkCh2)).toBe(1);
+
+        // Valid C->S 93 start with mapId=1 succeeds on pkCh2, then leave room back to channel 1.
+        pkCh2.hostSlot = bobSess.slotIdx;
+        const okStart = PacketWriter.withOpcode(93, 2);
+        okStart.u32(1);
+        okStart.u32(0);
+        okStart.u8(0);
+        okStart.u32(1);
+        chB.send(okStart);
+        await chB.waitOpcode(115);
+        expect(pkCh2.isPlaying).toBe(true);
+        chB.send(PacketWriter.withOpcode(78, 2));
+        await chB.waitOpcode(70);
+        bobSess.channelId = 1;
+
+        // (6) Guild chat S->C 17 MUST reach Eve's channelTcp, NEVER Eve's pre-channel loginTcp!
+        const gChat = PacketWriter.withOpcode(47, 2);
+        gChat.u32(guild.id);
+        gChat.u8(1);
+        gChat.str("hello guild 51");
+        chB.send(gChat);
+        const sc17 = await chE.waitOpcode(17);
+        expect(sc17.reader.str()).toContain("hello guild 51");
+        await Bun.sleep(40);
+        let loginGot17 = false;
+        try {
+          await loginE.waitOpcode(17, 50);
+          loginGot17 = true;
+        } catch {
+          loginGot17 = false;
+        }
+        expect(loginGot17).toBe(false);
+
+        // (7) Authenticated C->S 4 rename MUST update authTokens.nickname so C->S 6 with new nick succeeds.
+        const ren4 = PacketWriter.withOpcode(4, 2);
+        ren4.u8(1); // TW mode 1 (1P rename)
+        ren4.str("P51EveNew");
+        ren4.u8(0);
+        loginE.send(ren4);
+        const sc6 = await loginE.waitOpcode(6);
+        expect(sc6.reader.u8()).toBe(0);
+        expect(srv51.world.authTokens.get(eveAuthKey)?.nickname).toBe("P51EveNew");
+
+        shopE = await TestClient.open(srv51.ports.shopTcp);
+        sendC6(shopE, "P51EveNew", eveAuthKey);
+        await shopE.waitOpcode(78);
+
+        // (8) Cross-service character cache sync for C->S 295 (intro), C->S 73 (char_id), and C->S 103 (status_flag).
+        const eveChSess = srv51.world.findOnlineOnService(eve.character.id, "channel")!;
+        const eveShopSess = srv51.world.findOnlineOnService(eve.character.id, "shop")!;
+
+        const uIntro = PacketWriter.withOpcode(295, 2);
+        uIntro.u8(0);
+        uIntro.str("synced-intro-51");
+        shopE.send(uIntro);
+        const uChar = PacketWriter.withOpcode(73, 2);
+        uChar.u8(1);
+        uChar.u8(5);
+        shopE.send(uChar);
+        const uStatus = PacketWriter.withOpcode(103, 2);
+        uStatus.u8(0);
+        uStatus.u8(7);
+        chE.send(uStatus);
+        for (let i = 0; i < 30 && (eveChSess.primary!.character.char_id !== 5 || eveShopSess.primary!.character.status_flag !== 7); i++) {
+          await Bun.sleep(10);
+        }
+        expect(eveChSess.primary!.character.intro).toBe("synced-intro-51");
+        expect(eveChSess.primary!.character.char_id).toBe(5);
+        expect(eveShopSess.primary!.character.status_flag).toBe(7);
+
+        // (9) Couple accept S->C 252(13) uses fresh proposer nickname after post-proposal rename.
+        const prop = PacketWriter.withOpcode(307, 2);
+        prop.u8(0);
+        prop.str("P51EveNew");
+        prop.str("marry me");
+        prop.u8(2);
+        chB.send(prop);
+        await chB.waitOpcode(253);
+        await chE.waitOpcode(251);
+
+        expect(srv51.db.renameCharacter(bob.character.id, "P51BobNew")).toBe(true);
+        srv51.world.syncCharacterCache(bob.character.id);
+
+        const acc = PacketWriter.withOpcode(308, 2);
+        acc.u8(0);
+        acc.u8(1);
+        chE.send(acc);
+        const sc252E = await chE.waitOpcode(252);
+        expect(sc252E.reader.u8()).toBe(0);
+        expect(sc252E.reader.u8()).toBe(13);
+        expect(sc252E.reader.str()).toBe("P51BobNew");
+      } finally {
+        shopE?.close();
+        loginE.close();
+        sqA.close();
+        chB.close();
+        chE.close();
+      }
+    } finally {
+      srv51.stop();
+    }
+  });
 });

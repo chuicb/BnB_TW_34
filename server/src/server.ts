@@ -385,10 +385,11 @@ function cleanupSession(world: WorldState, session: ClientSession | undefined): 
     for (const [targetCharId, prop] of session.pendingProposals.entries()) {
       const proposer = world.findOnlineGameplay(prop.fromCharId);
       if (proposer && !proposer.closed) {
+        const proposerIdx = proposer.players.findIndex((pl) => pl.character.id === prop.fromCharId);
         const targetNick =
           session.players.find((pl) => pl.character.id === targetCharId)?.character.nickname ?? "";
         const w = PacketWriter.withOpcode(252, 3);
-        w.u8(prop.fromPlayerIdx);
+        w.u8(proposerIdx >= 0 ? proposerIdx : prop.fromPlayerIdx);
         w.u8(15);
         w.str(targetNick);
         w.str("");
@@ -412,9 +413,10 @@ function cleanupSession(world: WorldState, session: ClientSession | undefined): 
     }
   }
   session.pendingGuildInvite = null;
-  if (session.service === "channel") {
+  if (session.roomId !== null) {
     leaveCurrentRoom(world, session);
-  } else if (session.service === "square") {
+  }
+  if (session.service === "square" || session.squareSlot >= 0) {
     leaveSquare(world, session);
   }
   if (world.config.verbose) {

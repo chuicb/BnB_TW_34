@@ -419,7 +419,11 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
               return;
             }
             world.syncCharacterCache(primary.character.id);
-            if (secondary) world.syncCharacterCache(secondary.character.id);
+            world.updateAuthTokenNickname(primary.character.id, primary.character.nickname);
+            if (secondary) {
+              world.syncCharacterCache(secondary.character.id);
+              world.updateAuthTokenNickname(secondary.character.id, secondary.character.nickname);
+            }
           } else {
             const clientIp = normIp(session.remoteAddress) || "unknown";
             if (!allowRegisterForIp(world, clientIp, Date.now())) {
@@ -866,16 +870,17 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
   }
 
   // Clean up prior slot/room state if C->S 6 is sent twice on the same socket.
+  if (session.roomId !== null) {
+    leaveCurrentRoom(world, session);
+  }
   if (session.service === "square" && session.squareSlot >= 0) {
     leaveSquare(world, session);
-  } else if (session.service === "channel" && session.roomId !== null) {
-    leaveCurrentRoom(world, session);
   }
   // Kick any duplicate same-service session carrying the same authKey.
   for (const pl of authed) {
     for (const dupe of world.closeDuplicateServiceSessions(session.service, pl.authKey, session)) {
-      if (dupe.service === "channel") leaveCurrentRoom(world, dupe);
-      if (dupe.service === "square") leaveSquare(world, dupe);
+      if (dupe.roomId !== null) leaveCurrentRoom(world, dupe);
+      if (dupe.service === "square" || dupe.squareSlot >= 0) leaveSquare(world, dupe);
       world.sessions.delete(dupe);
     }
   }

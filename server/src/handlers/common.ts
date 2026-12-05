@@ -315,6 +315,7 @@ export function handleSyncSelectedChar(world: WorldState, session: ClientSession
     if (p) {
       world.db.updateCharacterCharId(p.character.id, cid);
       p.character.char_id = cid;
+      world.syncCharacterCache(p.character.id);
     }
   }
 }
