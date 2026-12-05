@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import dgram from "node:dgram";
 import type { Socket } from "bun";
 import { PacketReader, PacketWriter } from "../src/codec/packet.ts";
 import { decodeSmartStream, SmartStreamReader } from "../src/codec/smartStream.ts";
@@ -7911,5 +7912,273 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     a.chClient.close();
     b.chClient.close();
     await Bun.sleep(25);
+  });
+
+  test("48. Phase 32 P2 hardening & ops: matchForceReturnTimer, CS 6 maxUsers/level recheck, CS 3/34 dup-check rate-limit, minPasswordLength + legacy login, configurable Argon2id, UDP issuedIp binding, cross-service/in-room 388/389/37 guards, opt-in filterstr.ssd masking, adminCli maintenance", async () => {
+    // (1) Configurable Argon2id memoryCost & timeCost encoded in stored hash
+    const strongDb = new GameDatabase(":memory:", {
+      seedWelcomeCoupon: false,
+      argon2MemoryKb: 8192,
+      argon2TimeCost: 2,
+    });
+    const strongAcc = await strongDb.createAccount("argon_u", "StrongPass!1");
+    expect(strongAcc.account.password_hash).toContain("$argon2id$");
+    expect(strongAcc.account.password_hash).toContain("m=8192,t=2");
+    expect(await strongDb.verifyAccountPassword(strongAcc.account.id, "StrongPass!1")).toBe(true);
+    strongDb.close();
+
+    // (2) Dedicated server with fast post-match return timers, minPasswordLength=8, enableChatFilter=true, channel capacity=2
+    const p32Srv = await startBnbServer(
+      loadConfig({
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        dbPath: ":memory:",
+        assetsDir: "..",
+        autoRegister: true,
+        minPasswordLength: 8,
+        enableChatFilter: true,
+        matchReturnProbeMs: 80,
+        matchForceReturnMs: 100,
+      }),
+    );
+    p32Srv.config.channels[0]!.maxUsers = 2;
+    p32Srv.config.channels[0]!.maxLevel = 10;
+    try {
+      // Loaded all 30 TW v34 filterstr.ssd phrases without modifying repo file
+      expect(p32Srv.world.chatFilterWords.length).toBe(30);
+
+      // (3) minPasswordLength=8 blocks CS 4, CS 35, and CS 2 auto-register with short password,
+      //     while allowing an existing legacy account with a 4-char password to log in!
+      await p32Srv.db.createAccount("legacy4", "abcd");
+      const lgCli = await TestClient.open(p32Srv.ports.loginTcp);
+      const shortReg = PacketWriter.withOpcode(4, 2);
+      shortReg.str("short_u1"); shortReg.str("1234567"); shortReg.str(""); shortReg.str(""); shortReg.str(""); shortReg.u8(0);
+      lgCli.send(shortReg);
+      expect((await lgCli.waitOpcode(6)).reader.u8()).toBe(1);
+      expect(p32Srv.db.findAccountByUsername("short_u1")).toBeNull();
+
+      const shortExt = PacketWriter.withOpcode(35, 2);
+      shortExt.str("short_u2"); shortExt.str("1234567"); shortExt.str(""); shortExt.str(""); shortExt.str(""); shortExt.u8(0);
+      lgCli.send(shortExt);
+      expect((await lgCli.waitOpcode(36)).reader.u8()).toBe(1);
+      expect(p32Srv.db.findAccountByUsername("short_u2")).toBeNull();
+
+      const shortAuto = PacketWriter.withOpcode(2, 2);
+      shortAuto.u8(1);
+      shortAuto.encStr("short_u3", ENC_STR_KEY_USER);
+      shortAuto.encStr("1234567", ENC_STR_KEY_PASS);
+      lgCli.send(shortAuto);
+      expect((await lgCli.waitOpcode(4)).reader.u8()).toBe(1);
+      expect(p32Srv.db.findAccountByUsername("short_u3")).toBeNull();
+
+      // Legacy 4-char password still authenticates
+      const legLogin = PacketWriter.withOpcode(2, 2);
+      legLogin.u8(1);
+      legLogin.encStr("legacy4", ENC_STR_KEY_USER);
+      legLogin.encStr("abcd", ENC_STR_KEY_PASS);
+      lgCli.send(legLogin);
+      expect((await lgCli.waitOpcode(4)).reader.u8()).toBe(0);
+
+      // CS 36 rejects short new password
+      const shortChg = PacketWriter.withOpcode(36, 2);
+      shortChg.str("abcd"); shortChg.str("1234567");
+      lgCli.send(shortChg);
+      expect((await lgCli.waitOpcode(37)).reader.u8()).toBe(1);
+
+      // (4) CS 3 & CS 34 IP rate-limiting (60/60s) fails closed with taken=1 and prunes cleanly
+      p32Srv.world.dupCheckAttemptsByIp.clear();
+      p32Srv.world.dupCheckAttemptsByIp.set(
+        "127.0.0.1",
+        Array.from({ length: 60 }, () => Date.now()),
+      );
+      const d3 = PacketWriter.withOpcode(3, 2);
+      d3.str("brand_new_unused_name_3");
+      lgCli.send(d3);
+      expect((await lgCli.waitOpcode(5)).reader.u8()).toBe(1);
+
+      const d34 = PacketWriter.withOpcode(34, 2);
+      d34.u8(0); d34.str("brand_new_unused_name_34");
+      lgCli.send(d34);
+      const r35 = (await lgCli.waitOpcode(35)).reader;
+      expect(r35.u8()).toBe(0);
+      expect(r35.u8()).toBe(1);
+
+      // Aging timestamps past 60s prunes the map entry
+      p32Srv.world.dupCheckAttemptsByIp.set("127.0.0.1", [Date.now() - 120_000]);
+      p32Srv.world.pruneRateLimitTrackers();
+      expect(p32Srv.world.dupCheckAttemptsByIp.size).toBe(0);
+      lgCli.close();
+
+      // (5) CS 6 channel capacity (maxUsers=2) & level bounds (1..10) re-validation
+      const u1 = await loginAndEnterChannel(p32Srv, "p32_u1", "LongPass123");
+      const u2 = await loginAndEnterChannel(p32Srv, "p32_u2", "LongPass123");
+      // Verify real login token recorded issuedIp
+      expect(p32Srv.world.authTokens.get(u1.authKey)?.issuedIp).toBeTruthy();
+
+      // Reconnecting u1 into full channel (2/2) succeeds because u1 replaces its own slot
+      const u1Recon = await TestClient.open(p32Srv.ports.channelTcp);
+      const rAuth = PacketWriter.withOpcode(6, 2);
+      rAuth.u8(1); rAuth.str("p32_u1"); rAuth.u32(u1.authKey);
+      u1Recon.send(rAuth);
+      await u1Recon.waitOpcode(13);
+      u1.chClient.close();
+      await Bun.sleep(20);
+
+      // Third user u3 bypassing CS 5 with a forged/stale token targeting channel 1 is denied with SC 14(2)
+      const acc3 = await p32Srv.db.createAccount("p32_u3", "LongPass123");
+      const tok3 = p32Srv.world.issueAuthToken({
+        accountId: acc3.account.id,
+        charId: acc3.character.id,
+        username: acc3.account.username,
+        nickname: acc3.character.nickname,
+        targetChannelId: 1,
+        targetChannelType: 1,
+        issuedIp: "198.51.100.7",
+      });
+      const u3Ch = await TestClient.open(p32Srv.ports.channelTcp);
+      const u3Auth = PacketWriter.withOpcode(6, 2);
+      u3Auth.u8(1); u3Auth.str("p32_u3"); u3Auth.u32(tok3.authKey);
+      u3Ch.send(u3Auth);
+      expect((await u3Ch.waitOpcode(14)).reader.u8()).toBe(2);
+
+      // (6) Unattached UDP token with issuedIp="198.51.100.7" cannot be hijacked from 127.0.0.1
+      const udpHijack = dgram.createSocket("udp4");
+      const udpVictim = dgram.createSocket("udp4");
+      await new Promise<void>((res) => udpHijack.bind(0, "127.0.0.1", () => res()));
+      await new Promise<void>((res) => udpVictim.bind(0, "127.0.0.1", () => res()));
+      let hijackedBytes = 0;
+      udpVictim.on("message", (m) => { hijackedBytes += m.length; });
+      const wrapU = (src: number, dst: number, body: Uint8Array) => {
+        const b = new Uint8Array(8 + body.length);
+        const dv = new DataView(b.buffer);
+        dv.setUint32(0, src, false); dv.setUint32(4, dst, false);
+        b.set(body, 8);
+        return encodeMtUdpFrame(b);
+      };
+      udpVictim.send(wrapU(u2.authKey, tok3.authKey, new Uint8Array([4, 0, 1])), p32Srv.ports.udpRelay, "127.0.0.1");
+      await Bun.sleep(20);
+      udpHijack.send(wrapU(tok3.authKey, u2.authKey, new Uint8Array([1, 0xde, 0xad])), p32Srv.ports.udpRelay, "127.0.0.1");
+      await Bun.sleep(40);
+      expect(hijackedBytes).toBe(0);
+      udpHijack.close();
+      udpVictim.close();
+
+      // Out-of-range level (50 > maxLevel 10) denied on CS 6 even when room exists
+      p32Srv.config.channels[0]!.maxUsers = 10;
+      p32Srv.db.db.query("UPDATE characters SET level = 50 WHERE id = ?").run(acc3.character.id);
+      const u3AuthLvl = PacketWriter.withOpcode(6, 2);
+      u3AuthLvl.u8(1); u3AuthLvl.str("p32_u3"); u3AuthLvl.u32(tok3.authKey);
+      u3Ch.send(u3AuthLvl);
+      expect((await u3Ch.waitOpcode(14)).reader.u8()).toBe(2);
+      u3Ch.close();
+
+      // (7) Opt-in filterstr.ssd server-side chat masking (public chat CS 16 -> SC 20 & bubble CS 22 -> SC 25)
+      const sampleBad = p32Srv.world.chatFilterWords[0]!;
+      const chatPkt = PacketWriter.withOpcode(16, 2);
+      chatPkt.u8(1); chatPkt.str(`hello ${sampleBad} world`);
+      u1Recon.send(chatPkt);
+      const sc20 = (await u2.chClient.waitOpcode(20)).reader.str();
+      expect(sc20).toBe(`p32_u1 : hello ${"*".repeat(sampleBad.length)} world`);
+
+      const bubPkt = PacketWriter.withOpcode(22, 2);
+      bubPkt.u8(0); bubPkt.str(`x${sampleBad}y`);
+      u1Recon.send(bubPkt);
+      expect((await u2.chClient.waitOpcode(25)).reader.str()).toBe(`x${"*".repeat(sampleBad.length)}y`);
+
+      // (8) Cross-service isolation: CS 37 ignored on channel; CS 388/389 ignored on shop; CS 388/389 ignored in room
+      const bad37OnCh = PacketWriter.withOpcode(37, 2);
+      bad37OnCh.u8(1); bad37OnCh.u8(1); bad37OnCh.str("p32_u1"); bad37OnCh.u32(0x1111);
+      u1Recon.send(bad37OnCh);
+      expect(await u1Recon.waitOpcode(14, 60).then(() => true, () => false)).toBe(false);
+
+      const mkR = PacketWriter.withOpcode(75, 2);
+      mkR.str("ForceRet"); mkR.str(""); mkR.u8(0); mkR.u8(1); mkR.u8(0); mkR.u32(1);
+      u1Recon.send(mkR);
+      const p82 = (await u1Recon.waitOpcode(82)).reader;
+      expect(p82.u8()).toBe(0);
+      const rid = p82.u16();
+      const rkey = p82.u32();
+
+      // While in room, CS 388 and CS 389 must be silently ignored (no SC 373 / SC 13)
+      u1Recon.send(PacketWriter.withOpcode(388, 2));
+      expect(await u1Recon.waitOpcode(373, 50).then(() => true, () => false)).toBe(false);
+      u1Recon.send(PacketWriter.withOpcode(389, 2));
+      expect(await u1Recon.waitOpcode(13, 50).then(() => true, () => false)).toBe(false);
+
+      // (9) matchForceReturnTimer: when players settle and withhold CS 146, server probes SC 185 and forces SC 156 return
+      const jR = PacketWriter.withOpcode(76, 2);
+      jR.u16(rid); jR.u32(rkey); jR.str("");
+      u2.chClient.send(jR);
+      expect((await u2.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+      const sg = PacketWriter.withOpcode(93, 2);
+      sg.u32(1); sg.u32(0); sg.u8(0); sg.u32(1);
+      u1Recon.send(sg);
+      await u1Recon.waitOpcode(115);
+      await u2.chClient.waitOpcode(115);
+      u1Recon.send(PacketWriter.withOpcode(130, 2));
+      u2.chClient.send(PacketWriter.withOpcode(130, 2));
+      await u1Recon.waitOpcode(137);
+      await u2.chClient.waitOpcode(137);
+      // u2 gets trapped & killed by u1 -> match settles (SC 151)
+      const trap = PacketWriter.withOpcode(113, 2);
+      trap.u8((0x2 << 4) | 1); trap.u16(120); trap.u16(160);
+      u2.chClient.send(trap);
+      await u1Recon.waitOpcode(147);
+      const die = PacketWriter.withOpcode(113, 2);
+      die.u8((0x4 << 4) | 1); die.u16(120); die.u16(160); die.u8(0); die.u8(0);
+      u1Recon.send(die);
+      await u1Recon.waitOpcode(151);
+      await u2.chClient.waitOpcode(151);
+      // Neither sends CS 146 -> SC 185 probe at 80ms, forced SC 156 return at +100ms!
+      await u1Recon.waitOpcode(185, 1000);
+      await u1Recon.waitOpcode(156, 1000);
+      await u2.chClient.waitOpcode(156, 1000);
+      const fRoom = p32Srv.world.getRoom(1, rid)!;
+      expect(fRoom.isPlaying).toBe(false);
+      expect(fRoom.matchStarted).toBe(false);
+      expect(fRoom.matchSettled).toBe(false);
+
+      // Shop socket ignores CS 388 & CS 389
+      const shopCli = await TestClient.open(p32Srv.ports.shopTcp);
+      const sAuth = PacketWriter.withOpcode(37, 2);
+      sAuth.u8(1); sAuth.u8(1); sAuth.str("p32_u1"); sAuth.u32(u1.authKey);
+      shopCli.send(sAuth);
+      await shopCli.waitOpcode(16);
+      shopCli.send(PacketWriter.withOpcode(388, 2));
+      shopCli.send(PacketWriter.withOpcode(389, 2));
+      expect(await shopCli.waitOpcode(373, 50).then(() => true, () => false)).toBe(false);
+      expect(await shopCli.waitOpcode(13, 50).then(() => true, () => false)).toBe(false);
+      shopCli.close();
+
+      u1Recon.close();
+      u2.chClient.close();
+      await Bun.sleep(25);
+
+      // (10) adminCli maintenance commands: list-coupons, delete-coupon, prune-expired-items, prune-old-memos, prune-qmark
+      expect(await runAdminCommand(p32Srv.db, ["list-coupons"])).toContain("WELCOME2026");
+      expect(await runAdminCommand(p32Srv.db, ["delete-coupon", "WELCOME2026"])).toContain("Deleted");
+      expect(await runAdminCommand(p32Srv.db, ["list-coupons"])).toBe("(no coupons)");
+
+      p32Srv.db.addInventoryItem(acc3.character.id, 2001, 1, Date.now() - 5000);
+      p32Srv.db.addInventoryItem(acc3.character.id, 2002, 1, Date.now() + 86_400_000);
+      expect(await runAdminCommand(p32Srv.db, ["prune-expired-items"])).toContain("Pruned 1");
+
+      const oldMemo = p32Srv.db.addMemo(acc3.character.id, "GM", "old-read");
+      p32Srv.db.db
+        .query("UPDATE memos SET is_read = 1, created_at = ? WHERE id = ?")
+        .run(Date.now() - 40 * 86_400_000, oldMemo.id);
+      p32Srv.db.addMemo(acc3.character.id, "GM", "fresh-unread");
+      expect(await runAdminCommand(p32Srv.db, ["prune-old-memos", "30"])).toContain("Pruned 1");
+
+      const prevTwDay = Math.floor((Date.now() + 8 * 3_600_000) / 86_400_000) - 2;
+      p32Srv.db.tryConsumeDailyQmark(acc3.character.id, prevTwDay, 20);
+      expect(await runAdminCommand(p32Srv.db, ["prune-qmark"])).toContain("Pruned 1");
+    } finally {
+      p32Srv.stop();
+    }
   });
 });

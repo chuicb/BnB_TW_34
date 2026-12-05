@@ -46,9 +46,6 @@ export function handleAllUsersPage(world: WorldState, session: ClientSession, r:
   session.send(w);
 }
 
-/** @deprecated Alias kept for backward compatibility; C->S 64 sends S->C 72 via handleAllUsersPage. */
-export const handleRoomListPage = handleAllUsersPage;
-
 export function sendRoomListPage(world: WorldState, session: ClientSession, pageIdx = 0): void {
   const rooms = [...world.getChannelRooms(session.channelId).values()].sort((a, b) => a.roomId - b.roomId);
   const start = pageIdx * ROOMS_PER_PAGE;
@@ -269,7 +266,7 @@ export function handleRequestMarketRedirect(world: WorldState, session: ClientSe
 
 /** C->S 388: Lobby requests redirect to Square server -> S->C 373 (sub_4E789C). */
 export function handleRequestSquareRedirect(world: WorldState, session: ClientSession): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || session.roomId !== null) return;
   const sq = world.config.channels.find((c) => c.isSquare);
   const sqId = sq?.id ?? 99;
   const sqType = sq?.channelType ?? 120;
@@ -299,6 +296,7 @@ export function handleRequestSquareRedirect(world: WorldState, session: ClientSe
 /** C->S 389: Returning from Square back to Lobby -> S->C 13 (stage 11). */
 export function handleReturnFromSquare(world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated) return;
+  if (session.service === "channel" && session.roomId !== null) return;
   if (session.service === "square" || session.squareSlot >= 0) {
     leaveSquare(world, session);
   }

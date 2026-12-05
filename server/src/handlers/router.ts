@@ -37,14 +37,14 @@ const SQUARE_ONLY_OPCODES = new Set([
 function isOpcodeAllowedForService(service: ClientSession["service"], opcode: number): boolean {
   if (service === "login") return LOGIN_SERVICE_OPCODES.has(opcode);
   if (LOGIN_ONLY_OPCODES.has(opcode)) return false;
-  if (service === "channel") return !SQUARE_ONLY_OPCODES.has(opcode);
+  if (service === "channel") return opcode !== 37 && !SQUARE_ONLY_OPCODES.has(opcode);
   if (service === "shop") {
-    if (SQUARE_ONLY_OPCODES.has(opcode)) return false;
+    if (opcode === 388 || opcode === 389 || SQUARE_ONLY_OPCODES.has(opcode)) return false;
     if (opcode >= 74 && opcode <= 199 && opcode !== 105 && opcode !== 106) return false;
     return true;
   }
   if (service === "square") {
-    if (opcode === 37) return false;
+    if (opcode === 37 || opcode === 388) return false;
     // Allow C->S 76 (PK/shortcut room join) and common 105/106; block lobby/match gameplay ops on Square socket.
     if (opcode >= 74 && opcode <= 199 && opcode !== 76 && opcode !== 105 && opcode !== 106) return false;
     return true;

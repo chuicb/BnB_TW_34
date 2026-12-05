@@ -33,7 +33,7 @@ export function handlePublicChat(world: WorldState, session: ClientSession, r: P
   const lineCount = Math.min(4, Math.max(0, r.u8()));
   const lines: string[] = [];
   for (let i = 0; i < lineCount && r.remaining >= 2; i++) {
-    lines.push(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200));
+    lines.push(world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200)));
   }
   if (lines.length === 0) return;
 
@@ -55,7 +55,7 @@ export function handleTeamChat(world: WorldState, session: ClientSession, r: Pac
   if (!p || session.roomId === null || r.remaining < 2) return;
   const room = world.getRoom(session.channelId, session.roomId);
   if (!room) return;
-  const msg = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200);
+  const msg = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
   if (!msg) return;
 
   const mySlot = room.slots[session.slotIdx];
@@ -78,7 +78,7 @@ export function handleWhisper(world: WorldState, session: ClientSession, r: Pack
   if (!p || r.remaining < 4) return;
   const targetName = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32);
   if (r.remaining < 2) return;
-  const message = r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200);
+  const message = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200));
 
   const target =
     world.findOnlineByNicknameOnService(targetName, "channel") ??
@@ -107,7 +107,7 @@ export function handleWhisper(world: WorldState, session: ClientSession, r: Pack
 export function handleSpeechBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.isAuthenticated || r.remaining < 3) return;
   r.u8(); // slotIdx (sender)
-  const text = r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120);
+  const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120));
   const w = PacketWriter.withOpcode(25, 3);
   w.str(text);
   w.u8(0); // 0 = literal string (non-zero performs csysstr/csysqstr key lookup!)
@@ -124,7 +124,7 @@ export function handleGuildChat(world: WorldState, session: ClientSession, r: Pa
   const lineCount = r.remaining >= 1 ? r.u8() : 0;
   const lines: string[] = [];
   for (let i = 0; i < Math.min(4, lineCount) && r.remaining >= 2; i++) {
-    const clean = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200);
+    const clean = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
     if (clean) lines.push(clean);
   }
   const activeGuildId = p.character.guild_id;
@@ -149,7 +149,7 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
   const lineCount = Math.min(3, r.u8());
   const lines: string[] = [];
   for (let i = 0; i < lineCount && r.remaining >= 2; i++) {
-    const clean = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 160);
+    const clean = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 160));
     if (clean) lines.push(clean);
   }
   if (lines.length === 0) return;

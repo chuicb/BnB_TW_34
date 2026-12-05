@@ -141,8 +141,10 @@ export async function startUdpRelay(
         const normIp = (ip: string): string => (ip.startsWith("::ffff:") ? ip.slice(7) : ip);
         const srcIp = normIp(srcAddr);
         if (world) {
-          if (!world.getValidAuthToken(srcAuthKey, now)) return;
-          // Bind srcAuthKey to the remote IP of any active TCP session holding it (prevents UDP peer hijack).
+          const srcTok = world.getValidAuthToken(srcAuthKey, now);
+          if (!srcTok) return;
+          // Bind srcAuthKey to the remote IP of any active TCP session holding it, or to its login issuedIp
+          // when between sockets (prevents unattached-token 60s first-sender UDP peer hijack).
           let matchedSessionIp = false;
           let hasActiveSession = false;
           for (const s of world.sessions) {
@@ -154,7 +156,11 @@ export async function startUdpRelay(
               }
             }
           }
-          if (hasActiveSession && !matchedSessionIp) return;
+          if (hasActiveSession) {
+            if (!matchedSessionIp) return;
+          } else if (srcTok.issuedIp && normIp(srcTok.issuedIp) !== srcIp) {
+            return;
+          }
         }
 
         const existingPeer = peersByAuthKey.get(srcAuthKey);

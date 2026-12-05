@@ -9,6 +9,8 @@ import {
   DEFAULT_MAPS,
   DEFAULT_SHOP_ITEMS,
   DEFAULT_SHOP_PACKAGES,
+  applyChatFilter,
+  decodeFilterStrings,
   encodeChannelListStream,
   encodeEmptyListStream,
   encodeItemCatalogStream,
@@ -34,6 +36,8 @@ export interface AuthTokenEntry {
   /** Last non-Square channel remembered before redirecting into Square (C->S 388 -> 389 / PK). */
   previousChannelId?: number;
   previousChannelType?: number;
+  /** Client IP observed when this token was issued via login TCP (binds unattached UDP relay packets). */
+  issuedIp?: string;
   issuedAt: number;
 }
 
@@ -196,6 +200,10 @@ export class WorldState {
   public readonly loginFailuresByIp = new Map<string, number[]>();
   /** Per-IP unauthenticated account registration timestamps (sliding window against account flood). */
   public readonly registerAttemptsByIp = new Map<string, number[]>();
+  /** Per-IP account/nickname duplicate-check timestamps (C->S 3 / C->S 34 anti-enumeration). */
+  public readonly dupCheckAttemptsByIp = new Map<string, number[]>();
+  /** Decoded phrases from `filterstr.ssd` when `config.enableChatFilter` is enabled. */
+  public readonly chatFilterWords: readonly string[];
   /** Square PK / shortcut room reservations: "roomId:roomKey" -> { channelId, allowedCharIds (empty = open) }. */
   public readonly squareReservedRooms = new Map<
     string,
@@ -224,9 +232,18 @@ export class WorldState {
       host: config.publicIp,
       port: config.loginPort,
     });
+    this.chatFilterWords =
+      config.enableChatFilter && this.ssdAssets.filterstr
+        ? decodeFilterStrings(this.ssdAssets.filterstr.encoded)
+        : [];
     for (const ch of config.channels) {
       this.roomsByChannel.set(ch.id, new Map());
     }
+  }
+
+  /** Apply opt-in `filterstr.ssd` masking when `config.enableChatFilter` is enabled. */
+  public filterChat(text: string): string {
+    return this.chatFilterWords.length > 0 ? applyChatFilter(text, this.chatFilterWords) : text;
   }
 
   public getChannel(channelId: number): ChannelDef | undefined {
@@ -418,6 +435,11 @@ export class WorldState {
       const kept = arr.filter((ts) => ts >= loginCutoff);
       if (kept.length === 0) this.registerAttemptsByIp.delete(ip);
       else if (kept.length !== arr.length) this.registerAttemptsByIp.set(ip, kept);
+    }
+    for (const [ip, arr] of this.dupCheckAttemptsByIp) {
+      const kept = arr.filter((ts) => ts >= loginCutoff);
+      if (kept.length === 0) this.dupCheckAttemptsByIp.delete(ip);
+      else if (kept.length !== arr.length) this.dupCheckAttemptsByIp.set(ip, kept);
     }
   }
 

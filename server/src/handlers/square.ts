@@ -319,7 +319,7 @@ export function handleSquarePickItem(world: WorldState, session: ClientSession, 
 export function handleSquareBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (session.squareSlot < 0 || r.remaining < 3) return;
   r.u8(); // sender slotIdx
-  const text = r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120);
+  const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120));
   const w = PacketWriter.withOpcode(25, 3);
   w.str(text);
   w.u8(0); // 0 = literal string (1=csysstr.ssd, 2=csysqstr.ssd)

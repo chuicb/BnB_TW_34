@@ -54,8 +54,18 @@ export interface ServerConfig {
   seedWelcomeCoupon: boolean;
   /** Wait timeout (ms) before starting a round if a player stalls without sending C->S 130. */
   matchLoadTimeoutMs: number;
+  /** Delay (ms) after match settlement before broadcasting S->C 185 return probe. */
+  matchReturnProbeMs: number;
   /** Wait timeout (ms) after S->C 185 probe before forcing return to prepare room. */
   matchForceReturnMs: number;
+  /** Minimum password length enforced on new registration, auto-register, and password changes (1..128). */
+  minPasswordLength: number;
+  /** Argon2id memory cost in KiB for newly hashed passwords (4096..1048576). */
+  argon2MemoryKb: number;
+  /** Argon2id iteration/time cost for newly hashed passwords (1..20). */
+  argon2TimeCost: number;
+  /** Enable server-side chat/bubble masking using unmodified `filterstr.ssd` phrases (opt-in; default false). */
+  enableChatFilter: boolean;
   motd: string;
   verbose: boolean;
   channels: ChannelDef[];
@@ -134,8 +144,18 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
       overrides.seedWelcomeCoupon ?? (process.env.BNB_SEED_WELCOME_COUPON ?? "true") !== "false",
     matchLoadTimeoutMs:
       overrides.matchLoadTimeoutMs ?? parseIntEnv("BNB_MATCH_LOAD_TIMEOUT_MS", 30_000, 100, 300_000),
+    matchReturnProbeMs:
+      overrides.matchReturnProbeMs ?? parseIntEnv("BNB_MATCH_RETURN_PROBE_MS", 6_000, 50, 60_000),
     matchForceReturnMs:
       overrides.matchForceReturnMs ?? parseIntEnv("BNB_MATCH_FORCE_RETURN_MS", 15_000, 100, 300_000),
+    minPasswordLength:
+      overrides.minPasswordLength ?? parseIntEnv("BNB_MIN_PASSWORD_LEN", 1, 1, 128),
+    argon2MemoryKb:
+      overrides.argon2MemoryKb ?? parseIntEnv("BNB_ARGON2_MEMORY_KB", 4096, 4096, 1_048_576),
+    argon2TimeCost:
+      overrides.argon2TimeCost ?? parseIntEnv("BNB_ARGON2_TIME_COST", 1, 1, 20),
+    enableChatFilter:
+      overrides.enableChatFilter ?? process.env.BNB_ENABLE_CHAT_FILTER === "true",
     motd: overrides.motd ?? process.env.BNB_MOTD ?? "歡迎來到爆爆王 TW v34 伺服器！",
     verbose: overrides.verbose ?? process.env.BNB_VERBOSE === "true",
     channels: overrides.channels ?? [

@@ -509,7 +509,7 @@ export function handleGameBubble(world: WorldState, session: ClientSession, r: P
   const room = getPlayingRoom(world, session);
   if (!room || r.remaining < 3) return;
   r.u8(); // slotIdx (sender)
-  const text = r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120);
+  const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120));
   const w = PacketWriter.withOpcode(25, 3);
   w.str(text);
   w.u8(0); // 0 = literal string (non-zero triggers csysstr/csysqstr key lookup in sub_4CB8F4)
@@ -1299,7 +1299,7 @@ export function checkAndSettleMatch(
       maybeFinishMatchReturn(world, room);
     }, world.config.matchForceReturnMs);
     room.matchForceReturnTimer.unref?.();
-  }, 6000);
+  }, world.config.matchReturnProbeMs);
   room.matchReturnTimer.unref?.();
   return true;
 }

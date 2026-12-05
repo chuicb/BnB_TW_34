@@ -102,6 +102,7 @@ export function handleVersionSync(world: WorldState, session: ClientSession, r: 
 const LOGIN_FAIL_WINDOW_MS = 60_000;
 const MAX_LOGIN_FAILS_PER_IP = 30;
 const MAX_REGISTERS_PER_IP = 20;
+const MAX_DUP_CHECKS_PER_IP = 60;
 
 function allowRegisterForIp(world: WorldState, ip: string, now: number): boolean {
   const prev = world.registerAttemptsByIp.get(ip) ?? [];
@@ -112,6 +113,18 @@ function allowRegisterForIp(world: WorldState, ip: string, now: number): boolean
   }
   recent.push(now);
   world.registerAttemptsByIp.set(ip, recent);
+  return true;
+}
+
+function allowDupCheckForIp(world: WorldState, ip: string, now: number): boolean {
+  const prev = world.dupCheckAttemptsByIp.get(ip) ?? [];
+  const recent = prev.filter((ts) => now - ts < LOGIN_FAIL_WINDOW_MS);
+  if (recent.length >= MAX_DUP_CHECKS_PER_IP) {
+    world.dupCheckAttemptsByIp.set(ip, recent);
+    return false;
+  }
+  recent.push(now);
+  world.dupCheckAttemptsByIp.set(ip, recent);
   return true;
 }
 
@@ -177,7 +190,9 @@ export async function handleLoginAuth(
       sendLoginFail(session, 1); // ErrLoginNotRegistered
       return;
     }
-    const res = await world.db.verifyLogin(c.username, c.password, world.config.autoRegister);
+    const allowAutoReg =
+      world.config.autoRegister && c.password.length >= world.config.minPasswordLength;
+    const res = await world.db.verifyLogin(c.username, c.password, allowAutoReg);
     if (session.closed) return;
     if (!res.ok) {
       if (res.code === "not_found" || res.code === "wrong_password") {
@@ -226,6 +241,7 @@ export async function handleLoginAuth(
       nickname: v.character.nickname,
       targetChannelId: world.config.channels[0]?.id ?? 1,
       targetChannelType: world.config.channels[0]?.channelType ?? 1,
+      issuedIp: session.remoteAddress || undefined,
     });
     authed.push({
       authKey: token.authKey,
@@ -296,7 +312,12 @@ function sendLoginFail(session: ClientSession, code: number): void {
 export function handleCheckDuplicate(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 2) return;
   const name = r.str().trim();
-  const taken = name.length === 0 || world.db.findAccountByUsername(name) !== null || world.db.isNicknameTaken(name);
+  const clientIp = session.remoteAddress || "unknown";
+  const taken =
+    !allowDupCheckForIp(world, clientIp, Date.now()) ||
+    name.length === 0 ||
+    world.db.findAccountByUsername(name) !== null ||
+    world.db.isNicknameTaken(name);
   const w = PacketWriter.withOpcode(5, 3);
   w.u8(taken ? 1 : 0);
   session.send(w);
@@ -433,7 +454,7 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
   const clientIp = session.remoteAddress || "unknown";
   if (
     !id ||
-    !pwd ||
+    pwd.length < world.config.minPasswordLength ||
     id.length > 24 ||
     pwd.length > 128 ||
     /[\x00-\x1f\x7f]/.test(id) ||
@@ -475,7 +496,12 @@ export function handleExtCheckDuplicate(world: WorldState, session: ClientSessio
   if (r.remaining < 3) return;
   const checkType = r.u8();
   const value = r.str().trim();
-  const taken = value.length === 0 || world.db.findAccountByUsername(value) !== null || world.db.isNicknameTaken(value);
+  const clientIp = session.remoteAddress || "unknown";
+  const taken =
+    !allowDupCheckForIp(world, clientIp, Date.now()) ||
+    value.length === 0 ||
+    world.db.findAccountByUsername(value) !== null ||
+    world.db.isNicknameTaken(value);
   const w = PacketWriter.withOpcode(35, 3);
   w.u8(checkType);
   w.u8(taken ? 1 : 0);
@@ -494,7 +520,7 @@ export async function handleExtRegister(world: WorldState, session: ClientSessio
   const clientIp = session.remoteAddress || "unknown";
   if (
     !id ||
-    !pwd ||
+    pwd.length < world.config.minPasswordLength ||
     id.length > 24 ||
     pwd.length > 128 ||
     /[\x00-\x1f\x7f]/.test(id) ||
@@ -543,7 +569,8 @@ export async function handleChangePassword(
     session.send(w);
     return;
   }
-  const formatOk = newPwd.length >= 1 && newPwd.length <= 128 && oldPwd.length <= 128;
+  const formatOk =
+    newPwd.length >= world.config.minPasswordLength && newPwd.length <= 128 && oldPwd.length <= 128;
   const ok = formatOk && (await world.db.verifyAccountPassword(p.account.id, oldPwd));
   if (formatOk && !ok) {
     recordLoginFailure(world, clientIp, Date.now());
@@ -746,6 +773,35 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
       targetChannelType = tok.targetChannelType;
     }
     authed.push({ authKey: tok.authKey, account, character });
+  }
+
+  // Re-validate channel capacity & level bounds on Channel TCP auth/reconnect (prevents bypassing C->S 5).
+  if (session.service === "channel") {
+    const chDef = world.getChannel(targetChannelId);
+    if (!chDef || chDef.isSquare) {
+      const deny = PacketWriter.withOpcode(14, 3);
+      deny.u8(2);
+      session.send(deny);
+      return;
+    }
+    const levelOk = authed.every(
+      (pl) => pl.character.level >= chDef.minLevel && pl.character.level <= chDef.maxLevel,
+    );
+    let otherUsers = 0;
+    for (const s of world.sessions) {
+      if (s === session || s.service !== "channel" || !s.isAuthenticated || s.channelId !== targetChannelId) {
+        continue;
+      }
+      for (const sp of s.players) {
+        if (!seenAccountIds.has(sp.account.id)) otherUsers++;
+      }
+    }
+    if (!levelOk || otherUsers + authed.length > chDef.maxUsers) {
+      const deny = PacketWriter.withOpcode(14, 3);
+      deny.u8(2);
+      session.send(deny);
+      return;
+    }
   }
 
   // Clean up prior slot/room state if C->S 6 is sent twice on the same socket.

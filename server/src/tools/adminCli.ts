@@ -21,6 +21,8 @@
  *   reset-password <username> <newPassword>
  */
 
+import { TW_TZ_OFFSET_MS } from "../codec/structs.ts";
+import { loadConfig } from "../config.ts";
 import { GameDatabase, MAX_U32 } from "../db/database.ts";
 
 const MAX_BAN_HOURS = 876_000; // ~100 years (prevents Date overflow / Invalid time value)
@@ -38,11 +40,16 @@ Commands:
   set-level <nickname> <level> [--exp N]             Set character level (and optional EXP)
   create-coupon <code> <itemId> [--qty N] [--days D] [--max-uses N]
                                                      Create or update a redeemable coupon code
+  list-coupons                                       List all configured coupon codes & usage
+  delete-coupon <code>                               Delete a coupon code (e.g. WELCOME2026)
   send-memo <nickname> <message> [--from GM]         Deliver an offline memo to a character
   ban <username> [--hours H]                         Ban account (omit --hours for permanent)
   unban <username>                                   Remove account ban
   set-gm <username> <0|1>                            Grant (1) or revoke (0) GM slash command privilege
-  reset-password <username> <newPassword>            Hash (Argon2id) and update account password`;
+  reset-password <username> <newPassword>            Hash (Argon2id) and update account password
+  prune-expired-items                                Delete expired inventory rows (expire_ms <= now)
+  prune-old-memos <days>                             Delete read memos older than <days> (1..3650)
+  prune-qmark                                        Delete previous-day rows from qmark_daily`;
 
 interface ParsedArgs {
   positional: string[];
@@ -305,6 +312,46 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       return `Password reset for account ${acc.username}`;
     }
 
+    case "list-coupons": {
+      const rows = db.listCoupons();
+      if (rows.length === 0) return "(no coupons)";
+      return rows
+        .map(
+          (c) =>
+            `${c.code}\titem=${c.item_id}\tqty=${c.quantity}\tdays=${c.days}\tused=${c.used_count}/${c.max_uses}`,
+        )
+        .join("\n");
+    }
+
+    case "delete-coupon": {
+      const code = positional[1]?.trim();
+      if (!code) throw new Error("Usage: delete-coupon <code>");
+      const ok = db.deleteCoupon(code);
+      if (!ok) throw new Error(`Coupon not found: ${code}`);
+      return `Deleted coupon ${code}`;
+    }
+
+    case "prune-expired-items": {
+      const removed = db.pruneExpiredInventory();
+      return `Pruned ${removed} expired inventory item(s)`;
+    }
+
+    case "prune-old-memos": {
+      const rawDays = positional[1];
+      const days = rawDays ? Number.parseInt(rawDays, 10) : Number.NaN;
+      if (!Number.isFinite(days) || days < 1 || days > 3650) {
+        throw new Error("Usage: prune-old-memos <days> (1..3650)");
+      }
+      const removed = db.pruneOldReadMemos(days * 86_400_000);
+      return `Pruned ${removed} read memo(s) older than ${days} day(s)`;
+    }
+
+    case "prune-qmark": {
+      const twDay = Math.floor((Date.now() + TW_TZ_OFFSET_MS) / 86_400_000);
+      const removed = db.pruneStaleQmarkDaily(twDay);
+      return `Pruned ${removed} stale qmark_daily row(s) before tw_day=${twDay}`;
+    }
+
     default:
       throw new Error(`Unknown command: ${cmd}\n\n${HELP_TEXT}`);
   }
@@ -324,7 +371,13 @@ if (import.meta.main) {
     }
   }
 
-  const db = new GameDatabase(dbPath);
+  const cfg = loadConfig({ dbPath });
+  // Never auto-seed WELCOME2026 during offline admin commands (preserves explicit delete-coupon).
+  const db = new GameDatabase(dbPath, {
+    seedWelcomeCoupon: false,
+    argon2MemoryKb: cfg.argon2MemoryKb,
+    argon2TimeCost: cfg.argon2TimeCost,
+  });
   try {
     const output = await runAdminCommand(db, forwarded);
     console.log(output);

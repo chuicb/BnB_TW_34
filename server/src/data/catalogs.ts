@@ -9,7 +9,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type EncodedSmartStream,
+  SmartStreamReader,
   SmartStreamWriter,
+  decodeSmartStream,
   decodeSsdFile,
   encodeSsdFile,
 } from "../codec/smartStream.ts";
@@ -784,4 +786,40 @@ export function encodeSingleShopItemStream(it: ShopItemDef): EncodedSmartStream 
   const s = new SmartStreamWriter(160);
   writeShopItemFields(s, it, 0);
   return s.finish(false);
+}
+
+/**
+ * Decode unmodified TW v34 `filterstr.ssd` SmartStream (`u16 count`, `count * (u8 flag, str phrase, u32 extra)`).
+ * Returns unique non-empty patterns sorted longest-first so multi-char entries mask before 1-char substrings.
+ */
+export function decodeFilterStrings(encoded: Uint8Array): string[] {
+  try {
+    const { raw } = decodeSmartStream(encoded);
+    const r = new SmartStreamReader(raw);
+    if (r.remaining < 2) return [];
+    const count = r.u16();
+    const seen = new Set<string>();
+    for (let i = 0; i < count && r.remaining >= 9; i++) {
+      r.u8(); // flag
+      const phrase = r.str().trim();
+      if (r.remaining < 4) break;
+      r.u32(); // extra
+      if (phrase.length > 0) seen.add(phrase);
+    }
+    return [...seen].sort((a, b) => b.length - a.length);
+  } catch {
+    return [];
+  }
+}
+
+/** Case-insensitive substring masking for chat/bubble text using decoded `filterstr.ssd` entries. */
+export function applyChatFilter(text: string, patterns: readonly string[]): string {
+  if (!text || patterns.length === 0) return text;
+  let out = text;
+  for (const pat of patterns) {
+    if (!pat) continue;
+    const escaped = pat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    out = out.replace(new RegExp(escaped, "gi"), (m) => "*".repeat(m.length));
+  }
+  return out;
 }

@@ -353,11 +353,6 @@ export function handleRequestStringTable(world: WorldState, session: ClientSessi
   session.send(p201);
 }
 
-/** @deprecated Backward-compat aliases. */
-export const handleRequestInventory = handleRequestFxStock;
-export const handleRequestShopCatalog = handleRequestChargeUrl;
-export const handleRequestMacros = handleRequestStringTable;
-
 /** C->S 283: Send gift to another player -> S->C 238 (sub_58599C, NOT 203!) + S->C 204 online push. */
 export function handleSendGift(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;

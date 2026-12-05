@@ -157,10 +157,29 @@ export interface MarketListingRow {
   created_at: number;
 }
 
+export interface CouponRow {
+  code: string;
+  item_id: number;
+  quantity: number;
+  days: number;
+  max_uses: number;
+  used_count: number;
+}
+
+export interface GameDatabaseOptions {
+  seedWelcomeCoupon?: boolean;
+  argon2MemoryKb?: number;
+  argon2TimeCost?: number;
+}
+
 export class GameDatabase {
   public readonly db: Database;
+  public readonly hashOptions: { algorithm: "argon2id"; memoryCost: number; timeCost: number };
 
-  constructor(dbPath: string, opts?: { seedWelcomeCoupon?: boolean }) {
+  constructor(dbPath: string, opts?: GameDatabaseOptions) {
+    const memoryCost = Math.min(1_048_576, Math.max(4096, Math.trunc(opts?.argon2MemoryKb ?? ARGON2_HASH_OPTIONS.memoryCost)));
+    const timeCost = Math.min(20, Math.max(1, Math.trunc(opts?.argon2TimeCost ?? ARGON2_HASH_OPTIONS.timeCost)));
+    this.hashOptions = { algorithm: "argon2id", memoryCost, timeCost };
     if (dbPath !== ":memory:") {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
@@ -250,7 +269,7 @@ export class GameDatabase {
     gender = 0,
   ): Promise<{ account: AccountRow; character: CharacterRow }> {
     const now = Date.now();
-    const hash = await Bun.password.hash(password, ARGON2_HASH_OPTIONS);
+    const hash = await Bun.password.hash(password, this.hashOptions);
     return this.db.transaction(() => {
       const insertAcc = this.db.query(
         "INSERT INTO accounts (username, password_hash, cash_balance, is_gm, created_at) VALUES (?, ?, 10000, 0, ?)",
@@ -1311,7 +1330,7 @@ export class GameDatabase {
   // ---- Password / Nickname / Quests / Reports / Basket ----
 
   public async updatePassword(accountId: number, newPassword: string): Promise<void> {
-    const hash = await Bun.password.hash(newPassword, ARGON2_HASH_OPTIONS);
+    const hash = await Bun.password.hash(newPassword, this.hashOptions);
     this.db.query("UPDATE accounts SET password_hash = ? WHERE id = ?").run(hash, accountId);
   }
 
@@ -1421,5 +1440,38 @@ export class GameDatabase {
         .run(charId, twDay, next);
       return next;
     })();
+  }
+
+  public listCoupons(): CouponRow[] {
+    return this.db
+      .query("SELECT code, item_id, quantity, days, max_uses, used_count FROM coupons ORDER BY code ASC")
+      .all() as CouponRow[];
+  }
+
+  public deleteCoupon(code: string): boolean {
+    const res = this.db.query("DELETE FROM coupons WHERE code = ?").run(code.trim());
+    return res.changes > 0;
+  }
+
+  public pruneExpiredInventory(now = Date.now()): number {
+    const res = this.db
+      .query("DELETE FROM inventory WHERE expire_ms > 0 AND expire_ms <= ?")
+      .run(now);
+    return res.changes;
+  }
+
+  public pruneOldReadMemos(olderThanMs: number, now = Date.now()): number {
+    const cutoff = now - Math.max(0, Math.trunc(olderThanMs));
+    const res = this.db
+      .query("DELETE FROM memos WHERE is_read != 0 AND created_at < ?")
+      .run(cutoff);
+    return res.changes;
+  }
+
+  public pruneStaleQmarkDaily(currentTwDay: number): number {
+    const res = this.db
+      .query("DELETE FROM qmark_daily WHERE tw_day < ?")
+      .run(currentTwDay);
+    return res.changes;
   }
 }

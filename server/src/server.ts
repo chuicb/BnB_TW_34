@@ -38,7 +38,11 @@ export interface RunningServer {
 }
 
 export async function startBnbServer(config: ServerConfig): Promise<RunningServer> {
-  const db = new GameDatabase(config.dbPath, { seedWelcomeCoupon: config.seedWelcomeCoupon });
+  const db = new GameDatabase(config.dbPath, {
+    seedWelcomeCoupon: config.seedWelcomeCoupon,
+    argon2MemoryKb: config.argon2MemoryKb,
+    argon2TimeCost: config.argon2TimeCost,
+  });
   const world = new WorldState(config, db);
 
   const normIp = (ip: string): string => (ip.startsWith("::ffff:") ? ip.slice(7) : ip);
