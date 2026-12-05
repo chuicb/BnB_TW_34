@@ -197,9 +197,12 @@ export function handleFindPlayer(world: WorldState, session: ClientSession, r: P
     session.send(w);
     return;
   }
-  const chSess = world.findOnlineByCharId(ch.id, "channel");
-  const sqSess = chSess ? undefined : world.findOnlineByCharId(ch.id, "square");
-  const shSess = chSess || sqSess ? undefined : world.findOnlineByCharId(ch.id, "shop");
+  const sqFound = world.findOnlineByCharId(ch.id, "square");
+  const shFound = world.findOnlineByCharId(ch.id, "shop");
+  const chFound = world.findOnlineByCharId(ch.id, "channel");
+  const sqSess = sqFound?.service === "square" ? sqFound : undefined;
+  const shSess = shFound?.service === "shop" ? shFound : undefined;
+  const chSess = chFound?.service === "channel" ? chFound : undefined;
   const onlineSess = chSess ?? sqSess ?? shSess;
   if (!onlineSess) {
     w.u8(0);

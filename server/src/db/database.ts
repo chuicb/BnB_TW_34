@@ -517,11 +517,12 @@ export class GameDatabase {
     return row ?? null;
   }
 
-  public createCouple(charAId: number, charBId: number): boolean {
+  public createCouple(charAId: number, charBId: number, ringLevel = 1): boolean {
     if (charAId === charBId || this.getCouple(charAId) || this.getCouple(charBId)) return false;
+    const clampedRing = Math.max(1, Math.min(6, Math.trunc(ringLevel) || 1));
     this.db
-      .query("INSERT INTO couples (char_a_id, char_b_id, ring_level, points, created_at) VALUES (?, ?, 1, 0, ?)")
-      .run(charAId, charBId, Date.now());
+      .query("INSERT INTO couples (char_a_id, char_b_id, ring_level, points, created_at) VALUES (?, ?, ?, 0, ?)")
+      .run(charAId, charBId, clampedRing, Date.now());
     return true;
   }
 

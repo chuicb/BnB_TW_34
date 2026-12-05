@@ -959,12 +959,17 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p244.reader.u8()).toBe(0);
     expect(p244.reader.remaining).toBe(0);
 
-    // Couple propose -> accept (S->C 251, 252) -> query (C->S 306 -> S->C 250 with u16 annivDays!)
+    // Couple propose -> S->C 253(pIdx, 2, target) + S->C 251 -> accept -> S->C 252(pIdx, 13, partner, "", ring)
     const prop = PacketWriter.withOpcode(307, 2);
     prop.u8(0);
     prop.str("dao");
     prop.str("當我情侶吧");
     p1.chClient.send(prop);
+    const propAck = await p1.chClient.waitOpcode(253);
+    expect(propAck.reader.u8()).toBe(0); // playerIdx
+    expect(propAck.reader.u8()).toBe(2); // pending OK (sub_63FC3C)
+    expect(propAck.reader.str()).toBe("dao");
+    expect(propAck.reader.remaining).toBe(0);
     const ask = await p2.chClient.waitOpcode(251);
     expect(ask.reader.u8()).toBe(0);
     expect(ask.reader.str()).toBe("bazzi");
@@ -973,7 +978,20 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     accCp.u8(0);
     accCp.u8(1);
     p2.chClient.send(accCp);
-    expect((await p1.chClient.waitOpcode(252)).reader.u8()).toBe(0);
+    const cpRes1 = await p1.chClient.waitOpcode(252);
+    expect(cpRes1.reader.u8()).toBe(0); // playerIdx FIRST (sub_63FD1D)
+    expect(cpRes1.reader.u8()).toBe(13); // 13 = CoupleSuccess (NOT 0!)
+    expect(cpRes1.reader.str()).toBe("dao"); // partnerNick for bazzi
+    expect(cpRes1.reader.str()).toBe("");
+    expect(cpRes1.reader.u8()).toBe(1); // ringLevel (1..6), read ONLY when code == 13
+    expect(cpRes1.reader.remaining).toBe(0);
+    const cpRes2 = await p2.chClient.waitOpcode(252);
+    expect(cpRes2.reader.u8()).toBe(0);
+    expect(cpRes2.reader.u8()).toBe(13);
+    expect(cpRes2.reader.str()).toBe("bazzi"); // partnerNick for dao
+    expect(cpRes2.reader.str()).toBe("");
+    expect(cpRes2.reader.u8()).toBe(1);
+    expect(cpRes2.reader.remaining).toBe(0);
     expect(srv.db.getCouple(bazziRow.id)?.partner_name).toBe("dao");
 
     p1.chClient.send(PacketWriter.withOpcode(306, 2));
@@ -2362,18 +2380,30 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(srv.world.mapListStream.compressed).toBe(true);
     expect(srv.world.mapListStream.streamHash).not.toBe(0);
 
-    // Couple propose + accept + break (S->C 254)
+    // Couple propose + accept + break (S->C 253, 251, 252, 254)
     const cp = PacketWriter.withOpcode(307, 2);
     cp.u8(0);
     cp.str("modM");
     cp.str("hi");
     h.chClient.send(cp);
+    const cpAck = await h.chClient.waitOpcode(253);
+    expect(cpAck.reader.u8()).toBe(0);
+    expect(cpAck.reader.u8()).toBe(2);
+    expect(cpAck.reader.str()).toBe("modM");
+    expect(cpAck.reader.remaining).toBe(0);
     await m.chClient.waitOpcode(251);
     const cpa = PacketWriter.withOpcode(308, 2);
     cpa.u8(0);
     cpa.u8(1);
     m.chClient.send(cpa);
-    await h.chClient.waitOpcode(252);
+    const cpOk = await h.chClient.waitOpcode(252);
+    expect(cpOk.reader.u8()).toBe(0);
+    expect(cpOk.reader.u8()).toBe(13);
+    expect(cpOk.reader.str()).toBe("modM");
+    expect(cpOk.reader.str()).toBe("");
+    expect(cpOk.reader.u8()).toBe(1);
+    expect(cpOk.reader.remaining).toBe(0);
+    await m.chClient.waitOpcode(252);
     const cpb = PacketWriter.withOpcode(309, 2);
     cpb.u8(0);
     h.chClient.send(cpb);
@@ -3980,5 +4010,267 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(srv.db.getCharacterByNickname("p16gm")!.wins).toBe(winsBefore + 1);
 
     g1.chClient.close();
+  });
+
+  test("33. Phase 17 audit: Couple SC 252/253/254 layouts & sub_63ECE0 error codes, CS 70 -> SC 76(5/8) native errors, SC 73 4-tier guild grade strings", async () => {
+    const a = await loginAndEnterChannel(srv, "p17cpA", "pw", 1);
+    const b = await loginAndEnterChannel(srv, "p17cpB", "pw", 1);
+    const c = await loginAndEnterChannel(srv, "p17cpC", "pw", 2); // different channel
+    const d = await loginAndEnterChannel(srv, "p17cpD", "pw", 1);
+
+    const sendProp = (cli: TestClient, target: string, msg = "hi", ring?: number) => {
+      const w = PacketWriter.withOpcode(307, 2);
+      w.u8(0);
+      w.str(target);
+      w.str(msg);
+      if (ring !== undefined) w.u8(ring);
+      cli.send(w);
+    };
+
+    // 1) SC 253 error codes (sub_63FC3C + sub_63ECE0): u8 playerIdx, u8 code, str targetName
+    // code 4 = InvalidID (unknown nickname)
+    sendProp(a.chClient, "noSuchP17User");
+    const e4 = await a.chClient.waitOpcode(253);
+    expect(e4.reader.u8()).toBe(0);
+    expect(e4.reader.u8()).toBe(4);
+    expect(e4.reader.str()).toBe("noSuchP17User");
+    expect(e4.reader.remaining).toBe(0);
+
+    // code 5 = CanNotProposeSelf
+    sendProp(a.chClient, "p17cpA");
+    const e5 = await a.chClient.waitOpcode(253);
+    expect(e5.reader.u8()).toBe(0);
+    expect(e5.reader.u8()).toBe(5);
+    expect(e5.reader.str()).toBe("p17cpA");
+    expect(e5.reader.remaining).toBe(0);
+
+    // code 6 = NotSameChennel (cross-channel)
+    sendProp(a.chClient, "p17cpC");
+    const e6ch = await a.chClient.waitOpcode(253);
+    expect(e6ch.reader.u8()).toBe(0);
+    expect(e6ch.reader.u8()).toBe(6);
+    expect(e6ch.reader.str()).toBe("p17cpC");
+    expect(e6ch.reader.remaining).toBe(0);
+
+    // code 6 = NotSameChennel (offline existing user)
+    c.chClient.close();
+    await new Promise((r) => setTimeout(r, 40));
+    sendProp(a.chClient, "p17cpC");
+    const e6off = await a.chClient.waitOpcode(253);
+    expect(e6off.reader.u8()).toBe(0);
+    expect(e6off.reader.u8()).toBe(6);
+    expect(e6off.reader.str()).toBe("p17cpC");
+    expect(e6off.reader.remaining).toBe(0);
+
+    // code 12 = CannotProposeToSquareUser (target online in Square)
+    const sqD = await TestClient.open(srv.ports.squareTcp);
+    const sqAuth = PacketWriter.withOpcode(6, 2);
+    sqAuth.u8(1);
+    sqAuth.str("p17cpD");
+    sqAuth.u32(d.authKey);
+    sqD.send(sqAuth);
+    await sqD.waitOpcode(327);
+    sendProp(a.chClient, "p17cpD");
+    const e12 = await a.chClient.waitOpcode(253);
+    expect(e12.reader.u8()).toBe(0);
+    expect(e12.reader.u8()).toBe(12);
+    expect(e12.reader.str()).toBe("p17cpD");
+    expect(e12.reader.remaining).toBe(0);
+
+    // Bonus: CS 68 (/find) -> SC 74 reports state=10 (square) when target has active square session!
+    const fSq = PacketWriter.withOpcode(68, 2);
+    fSq.str("p17cpD");
+    a.chClient.send(fSq);
+    const p74Sq = await a.chClient.waitOpcode(74);
+    expect(p74Sq.reader.u8()).toBe(1); // found
+    expect(p74Sq.reader.str()).toBe("p17cpD");
+    expect(p74Sq.reader.u8()).toBe(10); // 10 = square (was dead code due to findOnlineByCharId fallback!)
+
+    sqD.close();
+    await new Promise((r) => setTimeout(r, 40));
+
+    // 2) Reject path: CS 307 -> SC 253(0, 2, target) + SC 251 -> CS 308(0, 0) -> SC 252(0, 15, target, "") NO trailing u8!
+    sendProp(a.chClient, "p17cpB", "will you?", 4);
+    const pend1 = await a.chClient.waitOpcode(253);
+    expect(pend1.reader.u8()).toBe(0);
+    expect(pend1.reader.u8()).toBe(2);
+    expect(pend1.reader.str()).toBe("p17cpB");
+    expect(pend1.reader.remaining).toBe(0);
+    const ask1 = await b.chClient.waitOpcode(251);
+    expect(ask1.reader.u8()).toBe(0);
+    expect(ask1.reader.str()).toBe("p17cpA");
+    expect(ask1.reader.str()).toBe("will you?");
+    expect(ask1.reader.u8()).toBe(4);
+    expect(ask1.reader.remaining).toBe(0);
+
+    const rej = PacketWriter.withOpcode(308, 2);
+    rej.u8(0);
+    rej.u8(0); // reject
+    b.chClient.send(rej);
+    const resRej = await a.chClient.waitOpcode(252);
+    expect(resRej.reader.u8()).toBe(0); // playerIdx FIRST
+    expect(resRej.reader.u8()).toBe(15); // 15 = ProposeRejected
+    expect(resRej.reader.str()).toBe("p17cpB");
+    expect(resRej.reader.str()).toBe("");
+    expect(resRej.reader.remaining).toBe(0); // NO trailing u8 when code != 13!
+
+    // 3) Accept path with ring clamping (99 -> 6): SC 252(pIdx, 13, OTHER_partnerNick, "", 6)
+    sendProp(a.chClient, "p17cpB", "ring6", 99);
+    await a.chClient.waitOpcode(253);
+    const ask2 = await b.chClient.waitOpcode(251);
+    expect(ask2.reader.u8()).toBe(0);
+    expect(ask2.reader.str()).toBe("p17cpA");
+    expect(ask2.reader.str()).toBe("ring6");
+    expect(ask2.reader.u8()).toBe(6); // clamped to 1..6
+
+    const acc = PacketWriter.withOpcode(308, 2);
+    acc.u8(0);
+    acc.u8(1); // accept
+    b.chClient.send(acc);
+    const okA = await a.chClient.waitOpcode(252);
+    expect(okA.reader.u8()).toBe(0);
+    expect(okA.reader.u8()).toBe(13); // 13 = CoupleSuccess
+    expect(okA.reader.str()).toBe("p17cpB"); // A sees B
+    expect(okA.reader.str()).toBe(""); // partnerAltId empty (TW_FLAG 1 fallback)
+    expect(okA.reader.u8()).toBe(6);
+    expect(okA.reader.remaining).toBe(0);
+
+    const okB = await b.chClient.waitOpcode(252);
+    expect(okB.reader.u8()).toBe(0);
+    expect(okB.reader.u8()).toBe(13);
+    expect(okB.reader.str()).toBe("p17cpA"); // B sees A
+    expect(okB.reader.str()).toBe("");
+    expect(okB.reader.u8()).toBe(6);
+    expect(okB.reader.remaining).toBe(0);
+
+    // code 10 = CanNotCoupleCouple (proposer already coupled)
+    sendProp(a.chClient, "p17cpD");
+    const e10 = await a.chClient.waitOpcode(253);
+    expect(e10.reader.u8()).toBe(0);
+    expect(e10.reader.u8()).toBe(10);
+    expect(e10.reader.str()).toBe("p17cpD");
+    expect(e10.reader.remaining).toBe(0);
+
+    // code 7 = AlreadyCouple (target already coupled)
+    sendProp(d.chClient, "p17cpB");
+    const e7 = await d.chClient.waitOpcode(253);
+    expect(e7.reader.u8()).toBe(0);
+    expect(e7.reader.u8()).toBe(7);
+    expect(e7.reader.str()).toBe("p17cpB");
+    expect(e7.reader.remaining).toBe(0);
+
+    // 4) Break couple -> SC 254(playerIdx) to both; second break when uncoupled emits NO SC 254(1)!
+    const brk1 = PacketWriter.withOpcode(309, 2);
+    brk1.u8(0);
+    a.chClient.send(brk1);
+    const b254A = await a.chClient.waitOpcode(254);
+    expect(b254A.reader.u8()).toBe(0);
+    expect(b254A.reader.remaining).toBe(0);
+    const b254B = await b.chClient.waitOpcode(254);
+    expect(b254B.reader.u8()).toBe(0);
+    expect(b254B.reader.remaining).toBe(0);
+
+    const brk2 = PacketWriter.withOpcode(309, 2);
+    brk2.u8(0);
+    a.chClient.send(brk2);
+    // Barrier via CS 306 -> SC 250; verify no stray SC 254 arrived in between
+    a.chClient.send(PacketWriter.withOpcode(306, 2));
+    const seen: number[] = [];
+    while (true) {
+      const pkt = await a.chClient.nextPacket(2000);
+      seen.push(pkt.opcode);
+      if (pkt.opcode === 250) break;
+    }
+    expect(seen).not.toContain(254);
+
+    // 5) CS 70 direct invite -> native SC 76(5, name) AskExNoUser & SC 76(8, name) AskExBusy
+    const invMiss = PacketWriter.withOpcode(70, 2);
+    invMiss.u8(0);
+    invMiss.str("p17cpC"); // offline
+    a.chClient.send(invMiss);
+    const p76Miss = await a.chClient.waitOpcode(76);
+    expect(p76Miss.reader.u8()).toBe(5); // AskExNoUser
+    expect(p76Miss.reader.str()).toBe("p17cpC");
+    expect(p76Miss.reader.remaining).toBe(0);
+
+    // Put B + D into an active playing room so B is busy -> SC 76(8, "p17cpB")
+    const cr = PacketWriter.withOpcode(75, 2);
+    cr.str("p17busy");
+    cr.str("");
+    cr.u8(0);
+    cr.u8(0);
+    cr.u16(0);
+    cr.u32(1);
+    b.chClient.send(cr);
+    const p82 = await b.chClient.waitOpcode(82);
+    expect(p82.reader.u8()).toBe(0);
+    const rid = p82.reader.u16();
+    const rkey = p82.reader.u32();
+    const jn = PacketWriter.withOpcode(76, 2);
+    jn.u16(rid);
+    jn.u32(rkey);
+    jn.u8(0);
+    jn.u8(1);
+    jn.u8(0);
+    d.chClient.send(jn);
+    await d.chClient.waitOpcode(83);
+    const rdy = PacketWriter.withOpcode(85, 2);
+    rdy.u8(0);
+    d.chClient.send(rdy);
+    await b.chClient.waitOpcode(105);
+    b.chClient.send(PacketWriter.withOpcode(93, 2));
+    await b.chClient.waitOpcode(115);
+
+    const invBusy = PacketWriter.withOpcode(70, 2);
+    invBusy.u8(0);
+    invBusy.str("p17cpB");
+    a.chClient.send(invBusy);
+    const p76Busy = await a.chClient.waitOpcode(76);
+    expect(p76Busy.reader.u8()).toBe(8); // AskExBusy
+    expect(p76Busy.reader.str()).toBe("p17cpB");
+    expect(p76Busy.reader.remaining).toBe(0);
+
+    // 6) SC 73 (writeUserInfoResult) exposes all 4 guild grade strings (會長 / 副會長 / 幹部 / 成員)
+    const chA = srv.db.getCharacterByNickname("p17cpA")!;
+    const gRow = srv.db.createGuild(chA.id, "P17Gld", "intro", "notice", "P17")!;
+    const expectGrade = async (dbGrade: number, title: string) => {
+      srv.db.db.query("UPDATE characters SET guild_id = ?, guild_grade = ? WHERE id = ?").run(gRow.id, dbGrade, chA.id);
+      const q = PacketWriter.withOpcode(66, 2);
+      q.str("p17cpA");
+      q.u8(1);
+      a.chClient.send(q);
+      const rr = (await a.chClient.waitOpcode(73)).reader;
+      expect(rr.u32()).toBe(1); // found
+      expect(rr.u32()).toBe(1); // isSelf
+      expect(rr.u8()).toBe(0); // playerIdx
+      expect(rr.str()).toBe("p17cpA");
+      rr.u8(); // gender
+      rr.str(); rr.str(); rr.u8();
+      for (let i = 0; i < 6; i++) rr.u32(); // exp,wins,losses,level,draws,kills
+      rr.u8(); rr.u32(); rr.str(); rr.u16(); rr.str(); // online/ch/room
+      rr.u32(); rr.u32(); rr.u8();
+      for (let i = 0; i < 7; i++) rr.u32();
+      for (let i = 0; i < 10; i++) { rr.u32(); rr.u8(); rr.u32(); }
+      rr.u32(); rr.u32();
+      rr.str(); rr.u16(); rr.str(); rr.str(); rr.str();
+      for (let i = 0; i < 4; i++) rr.u32();
+      rr.u8();
+      expect(rr.u32()).toBe(0); // uncoupled
+      rr.u32(); rr.u32(); rr.u8();
+      rr.str(); rr.u32();
+      expect(rr.str()).toBe("P17Gld");
+      expect(rr.str()).toBe(title);
+      expect(rr.u32()).toBe(gRow.id);
+      expect(rr.u32()).toBe(gRow.mark);
+      expect(rr.remaining).toBe(0);
+    };
+    await expectGrade(1, "會長");
+    await expectGrade(2, "副會長");
+    await expectGrade(3, "幹部");
+    await expectGrade(5, "成員");
+
+    a.chClient.close();
+    b.chClient.close();
+    d.chClient.close();
   });
 });

@@ -410,7 +410,17 @@ export function writeUserInfoResult(
   w.str(info.couple?.partner_name ?? "");
   w.u32(0);
   w.str(info.guild?.name ?? "");
-  w.str(info.guild ? (c.guild_grade === 1 ? "會長" : "成員") : "");
+  w.str(
+    info.guild
+      ? c.guild_grade === 1
+        ? "會長"
+        : c.guild_grade === 2
+          ? "副會長"
+          : c.guild_grade === 3
+            ? "幹部"
+            : "成員"
+      : "",
+  );
   // HasFlag(30) TW=True: guildId + guildMark
   w.u32(info.guild?.id ?? 0);
   w.u32(info.guild?.mark ?? 0);

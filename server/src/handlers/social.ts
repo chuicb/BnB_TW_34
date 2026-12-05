@@ -171,52 +171,117 @@ export function handleCoupleQuery(world: WorldState, session: ClientSession): vo
   session.send(w);
 }
 
-/** C->S 307: Propose couple -> S->C 251 (sub_63DD3F) to target, or S->C 252 fail to sender. */
+/** S->C 253 (sub_63FC3C): couple proposal send ack/error (`u8 playerIdx, u8 code, str targetName`). */
+function sendCoupleProposeAck(session: ClientSession, playerIdx: number, code: number, targetName: string): void {
+  const w = PacketWriter.withOpcode(253, 3);
+  w.u8(playerIdx);
+  w.u8(code); // 2=pending OK (sets this[pIdx+2]=1), else sub_63ECE0 error dialog
+  w.str(targetName);
+  session.send(w);
+}
+
+/**
+ * S->C 252 (sub_63FD1D): couple proposal final result:
+ *   `u8 playerIdx, u8 resultCode, str partnerNick, str partnerAltId[, if code==13: u8 ringLevel (1..6)]`
+ * IMPORTANT: `playerIdx` is byte 0 and `resultCode` is byte 1; `13` = CoupleSuccess (NOT 0!);
+ * `15` = ProposeRejected. Trailing `u8 ringLevel` is read ONLY when `resultCode === 13`.
+ * `partnerAltId` is used by sub_63DE06 under TW_FLAG 1 for FriendMgr lookup; passing `""` cleanly
+ * falls back to `partnerNick` (`Src`) instead of treating proposal text as a friend account ID.
+ */
+function sendCoupleResult(
+  session: ClientSession,
+  playerIdx: number,
+  resultCode: number,
+  partnerNick: string,
+  ringLevel?: number,
+): void {
+  const w = PacketWriter.withOpcode(252, 3);
+  w.u8(playerIdx);
+  w.u8(resultCode);
+  w.str(partnerNick);
+  w.str("");
+  if (resultCode === 13) {
+    w.u8(Math.max(1, Math.min(6, Math.trunc(ringLevel ?? 1) || 1)));
+  }
+  session.send(w);
+}
+
+/**
+ * C->S 307 (sub_63DCD3): `u8 playerIdx, str targetName, str message[, u8 ringType]`
+ * -> S->C 253 (sub_63FC3C) ack/error to sender (`2`=pending, `4`=InvalidID, `5`=CanNotProposeSelf,
+ *    `6`=NotSameChennel, `7`=AlreadyCouple, `10`=CanNotCoupleCouple, `12`=CannotProposeToSquareUser)
+ * -> S->C 251 (sub_63DD3F) proposal dialog to target on success.
+ */
 export function handleCouplePropose(world: WorldState, session: ClientSession, r: PacketReader): void {
   const playerIdx = r.u8();
   const targetName = r.str().trim();
   const message = r.str().slice(0, 120);
-  const ringType = r.remaining >= 1 ? r.u8() : 1;
+  const rawRing = r.remaining >= 1 ? r.u8() : 1;
+  const ringType = Math.max(1, Math.min(6, rawRing || 1));
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
 
-  const target = world.findOnlineByNickname(targetName, "channel");
-  if (!target?.primary || target === session) {
-    const fail = PacketWriter.withOpcode(252, 3);
-    fail.u8(1); // offline
-    fail.u8(playerIdx);
-    fail.str(p.character.nickname);
-    fail.str(targetName);
-    fail.u8(0);
-    session.send(fail);
+  if (!targetName) {
+    sendCoupleProposeAck(session, playerIdx, 4, targetName); // InvalidID
     return;
   }
-  if (world.db.getCouple(p.character.id) || world.db.getCouple(target.primary.character.id)) {
-    const fail = PacketWriter.withOpcode(252, 3);
-    fail.u8(2); // already coupled
-    fail.u8(playerIdx);
-    fail.str(p.character.nickname);
-    fail.str(targetName);
-    fail.u8(0);
-    session.send(fail);
+  if (targetName.toLowerCase() === p.character.nickname.toLowerCase()) {
+    sendCoupleProposeAck(session, playerIdx, 5, targetName); // CanNotProposeSelf
+    return;
+  }
+  const targetChar = world.db.getCharacterByNickname(targetName);
+  if (!targetChar) {
+    sendCoupleProposeAck(session, playerIdx, 4, targetName); // InvalidID
+    return;
+  }
+  if (targetChar.id === p.character.id) {
+    sendCoupleProposeAck(session, playerIdx, 5, targetChar.nickname); // CanNotProposeSelf
+    return;
+  }
+  const sqSess = world.findOnlineByCharId(targetChar.id, "square");
+  if (sqSess?.service === "square") {
+    sendCoupleProposeAck(session, playerIdx, 12, targetChar.nickname); // CannotProposeToSquareUser
+    return;
+  }
+  const chTarget = world.findOnlineByCharId(targetChar.id, "channel");
+  const target = chTarget?.service === "channel" ? chTarget : undefined;
+  if (!target || target.channelId !== session.channelId) {
+    sendCoupleProposeAck(session, playerIdx, 6, targetChar.nickname); // NotSameChennel
+    return;
+  }
+  if (target === session) {
+    sendCoupleProposeAck(session, playerIdx, 5, targetChar.nickname); // CanNotProposeSelf
+    return;
+  }
+  if (world.db.getCouple(p.character.id)) {
+    sendCoupleProposeAck(session, playerIdx, 10, targetChar.nickname); // CanNotCoupleCouple
+    return;
+  }
+  if (world.db.getCouple(targetChar.id)) {
+    sendCoupleProposeAck(session, playerIdx, 7, targetChar.nickname); // AlreadyCouple
     return;
   }
 
+  const targetIdx = target.players.findIndex((pl) => pl.character.id === targetChar.id);
   target.pendingProposal = {
     fromCharId: p.character.id,
+    fromPlayerIdx: playerIdx,
     fromName: p.character.nickname,
     message,
+    ringType,
   };
+  // Notify proposer with S->C 253(playerIdx, 2, targetName) so CA.exe sets pending flag `this[pIdx+2] = 1`
+  sendCoupleProposeAck(session, playerIdx, 2, targetChar.nickname);
   // sub_63DD3F: u8 targetPlayerIdx, str fromName, str msg, u8 ringType
   const ask = PacketWriter.withOpcode(251, 3);
-  ask.u8(0);
+  ask.u8(targetIdx >= 0 ? targetIdx : 0);
   ask.str(p.character.nickname);
   ask.str(message);
   ask.u8(ringType);
   target.send(ask);
 }
 
-/** C->S 308: Reply to couple proposal -> S->C 252 (sub_63FD1D) to both. */
+/** C->S 308 (sub_63DA1C: u8 playerIdx, u8 accept [0=reject, 1=accept]) -> S->C 252 (sub_63FD1D). */
 export function handleCoupleReply(world: WorldState, session: ClientSession, r: PacketReader): void {
   const playerIdx = r.u8();
   const accept = r.u8() !== 0;
@@ -226,47 +291,45 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
   if (!p || !prop) return;
 
   const proposer = world.findOnlineByCharId(prop.fromCharId, "channel");
-  if (accept && world.db.createCouple(prop.fromCharId, p.character.id)) {
-    const okSelf = PacketWriter.withOpcode(252, 3);
-    okSelf.u8(0); // ok
-    okSelf.u8(playerIdx);
-    okSelf.str(prop.fromName);
-    okSelf.str(p.character.nickname);
-    okSelf.u8(1);
-    session.send(okSelf);
+  const proposerIdx = proposer
+    ? Math.max(0, proposer.players.findIndex((pl) => pl.character.id === prop.fromCharId))
+    : prop.fromPlayerIdx;
 
-    if (proposer) {
-      const okOther = PacketWriter.withOpcode(252, 3);
-      okOther.u8(0);
-      okOther.u8(0);
-      okOther.str(prop.fromName);
-      okOther.str(p.character.nickname);
-      okOther.u8(1);
-      proposer.send(okOther);
+  if (accept) {
+    if (world.db.createCouple(prop.fromCharId, p.character.id, prop.ringType)) {
+      sendCoupleResult(session, playerIdx, 13, prop.fromName, prop.ringType);
+      if (proposer) {
+        sendCoupleResult(proposer, proposerIdx, 13, p.character.nickname, prop.ringType);
+      }
+    } else {
+      sendCoupleResult(session, playerIdx, 10, prop.fromName);
+      if (proposer) {
+        sendCoupleResult(proposer, proposerIdx, 7, p.character.nickname);
+      }
     }
   } else if (proposer) {
-    const rej = PacketWriter.withOpcode(252, 3);
-    rej.u8(3); // rejected
-    rej.u8(0);
-    rej.str(prop.fromName);
-    rej.str(p.character.nickname);
-    rej.u8(0);
-    proposer.send(rej);
+    sendCoupleResult(proposer, proposerIdx, 15, p.character.nickname); // 15 = ProposeRejected (no trailing u8!)
   }
 }
 
-/** C->S 309: Break couple -> S->C 254 (sub_63FCE9: u8 result). */
+/** C->S 309 (sub_63EA50: u8 playerIdx) -> S->C 254 (sub_63FCE9: u8 playerIdx, NOT result code!). */
 export function handleCoupleBreak(world: WorldState, session: ClientSession, r: PacketReader): void {
   const playerIdx = r.u8();
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
   const partnerId = world.db.breakCouple(p.character.id);
-  const w = PacketWriter.withOpcode(254, 3);
-  w.u8(partnerId !== null ? 0 : 1);
-  session.send(w);
-  if (partnerId !== null) {
-    const partner = world.findOnlineByCharId(partnerId, "channel");
-    if (partner) partner.send(w);
+  if (partnerId === null) return; // Never emit u8(1), which would clear 2P slot 1's couple!
+
+  const selfPkt = PacketWriter.withOpcode(254, 3);
+  selfPkt.u8(playerIdx);
+  session.send(selfPkt);
+
+  const partner = world.findOnlineByCharId(partnerId, "channel");
+  if (partner) {
+    const partnerIdx = partner.players.findIndex((pl) => pl.character.id === partnerId);
+    const partnerPkt = PacketWriter.withOpcode(254, 3);
+    partnerPkt.u8(partnerIdx >= 0 ? partnerIdx : 0);
+    partner.send(partnerPkt);
   }
 }
 

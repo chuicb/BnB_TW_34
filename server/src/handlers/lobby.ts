@@ -134,8 +134,23 @@ export function handleDirectInvite(world: WorldState, session: ClientSession, r:
   const targetName = r.str().trim();
   const target = world.findOnlineByNickname(targetName, "channel");
   if (!target) {
-    sendSystemNotice(session, `找不到線上玩家 ${targetName}`);
+    // sub_4D185E case 5: AskExNoUser (str targetName)
+    const miss = PacketWriter.withOpcode(76, 3);
+    miss.u8(5);
+    miss.str(targetName);
+    session.send(miss);
     return;
+  }
+  if (kind === 0 && target.roomId !== null) {
+    const tRoom = world.getRoom(target.channelId, target.roomId);
+    if (tRoom?.isPlaying) {
+      // sub_4D185E case 8: AskExBusy (str targetName)
+      const busy = PacketWriter.withOpcode(76, 3);
+      busy.u8(8);
+      busy.str(targetName);
+      session.send(busy);
+      return;
+    }
   }
   // S->C 76 (sub_4D185E):
   //   case 0: str fromName, u8 flag (incoming invite dialog)

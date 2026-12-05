@@ -130,7 +130,7 @@ u8  hasExtraModeData;
 | `148` | `0x0094` | `sub_5177BC` | `u8 type`（`0`=`u16, u16, u8, u16`） | 互動物件事件（對應 `C→S 121`） |
 | `149` | `0x0095` | `sub_5198E5` | `u8 tileX, u8 tileY, u8 packed` | 廣播投擲飛鏢（對應 `C→S 124`） |
 | `151` | `0x0097` | **`sub_523C29` (`+388`)** | `GameResultData`（詳見 `02` §10） | **單局結算（勝敗／EXP／Lucci）** |
-| `152` | `0x0098` | `sub_518A17` | `u16 compId, ...`（比對 `this+3798` 元件 `vt[+100]==compId` 後呼叫 `vt[+96]`；12 種 `C*Component`） | 遊戲模式元件事件派發 |
+| `152` | `0x0098` | `sub_518A17` | `u16 compId, ...`（比對 `this+3798` 元件 `vt[+100]` (`sub_530830` 回傳 `*(this+2)`；`CTimebomb` 用 `sub_542A5B`) 後呼叫 `vt[+96]`：僅 `CRabbitCatchComponent` `0055E5D3` 讀 `u16`、`CStageClearComponent` `00548734` 讀 `u16, u8`；`CTimebombComponent` `00542630` 及另 9 個元件 `0053082D` 皆為 no-op） | 遊戲模式元件事件派發 |
 | `154` | `0x009A` | `sub_51EED5` | `u16 a, u16 b, u8 cnt, cnt × (u8 x, u16 y, ...)` | 批次生成／更新地圖方塊與 NPC |
 | `156` | `0x009C` | `sub_51F7AE` | `u8 roomOption (sub_62B5CA)`, *`[if ch∈{43..71,80,81}: 3 槽同 115 格式]`* | **結束結算，返回準備室 `CPrepareStage`** |
 | `157` | `0x009D` | `sub_517974` | `u8 slot, u8 actionId, u8 step` | 連段／特殊動作廣播（對應 `C→S 129`） |

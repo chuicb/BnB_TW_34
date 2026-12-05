@@ -54,7 +54,13 @@ export class ClientSession {
   public squareSlot = -1;
 
   /** Pending incoming couple proposal. */
-  public pendingProposal: { fromCharId: number; fromName: string; message: string } | null = null;
+  public pendingProposal: {
+    fromCharId: number;
+    fromPlayerIdx: number;
+    fromName: string;
+    message: string;
+    ringType: number;
+  } | null = null;
 
   /** Pending incoming room/exchange invite. */
   public pendingInviteFrom: string | null = null;
