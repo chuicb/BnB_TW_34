@@ -60,6 +60,8 @@ Commands:
   prune-old-memos <days>                             Delete read memos older than <days> (1..3650)
   prune-qmark                                        Delete previous-day rows from qmark_daily
   prune-expired-gifts                                Delete unclaimed expired gifts (expire_at <= now)
+  db-check                                           Run SQLite integrity_check & foreign_key_check
+  backup <destPath>                                  Create atomic online snapshot via SQLite VACUUM INTO
   check-config [path]                                Validate external JSON config & merged catalogs (no DB writes)
   inspect-assets [assetsDir] [--json] [--maps] [--all-maps]
                                                      Audit TW v34 .idx/.idd(.zip) packs, CRCs, ObjectTables & Map/* headers`;
@@ -525,6 +527,28 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
     case "prune-expired-gifts": {
       const removed = db.pruneExpiredGifts();
       return `Pruned ${removed} expired unclaimed gift(s)`;
+    }
+
+    case "db-check": {
+      const rep = db.checkIntegrity();
+      const sizeBytes = rep.pageCount * rep.pageSizeBytes;
+      const summary = [
+        `DB Integrity : ${rep.ok ? "OK" : "FAILED"} (${rep.integrity.join("; ")})`,
+        `Foreign Keys : ${rep.foreignKeyViolations} violation(s)`,
+        `Journal Mode : ${rep.journalMode}`,
+        `Pages        : ${rep.pageCount} x ${rep.pageSizeBytes} B (${sizeBytes} B)`,
+      ].join("\n");
+      if (!rep.ok) {
+        throw new Error(summary);
+      }
+      return summary;
+    }
+
+    case "backup": {
+      const dest = positional[1];
+      if (!dest) throw new Error("Usage: backup <destPath>");
+      const res = db.backupTo(dest);
+      return `Backup written: ${res.path} (${res.sizeBytes} bytes)`;
     }
 
     default:

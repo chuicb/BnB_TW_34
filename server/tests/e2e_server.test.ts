@@ -10623,4 +10623,208 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       p39Srv.stop();
     }
   });
+
+  test("56) Phase 40: CS 2 auto-register name guard, strictMapValidation, battle room maxPlayers re-tightening & SQLite db-check/backup", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const tmpDir = mkdtempSync(join(tmpdir(), "bnb-p40-"));
+    const dbFile = join(tmpDir, "live.db");
+    const backupFile = join(tmpDir, "snap", "live-backup.db");
+
+    const p40Srv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        dbPath: dbFile,
+        assetsDir: "..",
+        autoRegister: true,
+        enableChatFilter: true,
+        strictMapValidation: true,
+        extraMaps: [
+          {
+            id: 9,
+            code: 9,
+            themeType: 8,
+            name: "沙漠 01",
+            desc: "4-spawn map",
+            fileName: "Desert01",
+            themeFile: "Desert",
+            rgbColor: 0xddaa55,
+            modeFlags: 0,
+            minPlayers: 1,
+            maxPlayers: 4,
+          },
+        ],
+      }),
+    );
+    try {
+      const badWord = p40Srv.world.chatFilterWords[0]!;
+      expect(badWord.length).toBeGreaterThan(0);
+
+      // (1) C->S 2 auto-register blocks filtered word & >24-char username, while pre-existing legacy account still logs in
+      const sendLogin = async (user: string, pass: string): Promise<number> => {
+        const cl = await TestClient.open(p40Srv.ports.loginTcp);
+        const w = PacketWriter.withOpcode(2, 2);
+        w.u8(1);
+        w.encStr(user, ENC_STR_KEY_USER);
+        w.encStr(pass, ENC_STR_KEY_PASS);
+        w.raw(new Uint8Array(16));
+        w.u32(0);
+        w.u32(0x7f000001);
+        cl.send(w);
+        const code = (await cl.waitOpcode(4)).reader.u8();
+        cl.close();
+        return code;
+      };
+      const newBadUser = `a${badWord}z`.slice(0, 20);
+      expect(await sendLogin(newBadUser, "pw1234")).toBe(1);
+      expect(p40Srv.db.findAccountByUsername(newBadUser)).toBeNull();
+      expect(await sendLogin("a".repeat(25), "pw1234")).toBe(1);
+
+      // Seed a legacy account whose name matches badWord — must STILL be allowed to authenticate!
+      const legacyBad = `leg_${badWord}`.slice(0, 20);
+      await p40Srv.db.createAccount(legacyBad, "pw1234", legacyBad, 0);
+      expect(await sendLogin(legacyBad, "pw1234")).toBe(0);
+
+      // (2) strictMapValidation rejects unknown mapId in C->S 75 (without leaving existing room) & ignores unknown C->S 86
+      const u1 = await loginAndEnterChannel(p40Srv, "p40_u1", "pw1234");
+      const u2 = await loginAndEnterChannel(p40Srv, "p40_u2", "pw1234");
+
+      const badCr = PacketWriter.withOpcode(75, 2);
+      badCr.str("BadMapRoom");
+      badCr.str("");
+      badCr.u8(0);
+      badCr.u8(1);
+      badCr.u8(0);
+      badCr.u32(99999);
+      u1.chClient.send(badCr);
+      expect((await u1.chClient.waitOpcode(82)).reader.u8()).toBe(1);
+
+      const okCr = PacketWriter.withOpcode(75, 2);
+      okCr.str("GoodMapRoom");
+      okCr.str("");
+      okCr.u8(0);
+      okCr.u8(1);
+      okCr.u8(0);
+      okCr.u32(1); // Village10 (maxPlayers 8)
+      u1.chClient.send(okCr);
+      const r82 = (await u1.chClient.waitOpcode(82)).reader;
+      expect(r82.u8()).toBe(0);
+      const rid = r82.u16();
+      await u1.chClient.waitOpcode(111);
+      const rm = p40Srv.world.getRoom(1, rid)!;
+
+      // C->S 86 with unknown mapId=99999 does NOT change room.mapId
+      const badSm = PacketWriter.withOpcode(86, 2);
+      badSm.u16(9999);
+      badSm.u32(99999);
+      u1.chClient.send(badSm);
+      await Bun.sleep(20);
+      expect(rm.mapId).toBe(1);
+
+      // (3) Battle room maxPlayers re-tightening on AI removal (C->S 89) & player leave (C->S 78) + C->S 90 guard
+      const addAi = PacketWriter.withOpcode(89, 2);
+      addAi.u8(0); // hostSlot
+      addAi.u8(5); // targetSlot 5 (requires 6 slots)
+      addAi.u8(1); // char/level
+      addAi.u8(1); // team
+      u1.chClient.send(addAi);
+      await u1.chClient.waitOpcode(106);
+      expect(rm.slots[5]!.state).toBe("ai");
+
+      const sm4 = PacketWriter.withOpcode(86, 2);
+      sm4.u16(9);
+      sm4.u32(9); // Desert01 (4 spawns) -> clamped to 6 because AI is at slot 5
+      u1.chClient.send(sm4);
+      await u1.chClient.waitOpcode(111);
+      expect(rm.maxPlayers).toBe(6);
+
+      // Removing AI at slot 5 auto-tightens maxPlayers from 6 -> 4 & closes slots 4..5!
+      const remAi = PacketWriter.withOpcode(89, 2);
+      remAi.u8(0);
+      remAi.u8(5);
+      remAi.u8(0xff); // remove AI
+      remAi.u8(0);
+      u1.chClient.send(remAi);
+      await u1.chClient.waitOpcode(106);
+      expect(rm.maxPlayers).toBe(4);
+      expect(rm.slots[4]!.state).toBe("closed");
+      expect(rm.slots[5]!.state).toBe("closed");
+
+      // C->S 90 cannot re-open slot 5 when maxPlayers is 4
+      const open5 = PacketWriter.withOpcode(90, 2);
+      open5.u8((5 << 4) | 0);
+      u1.chClient.send(open5);
+      await Bun.sleep(15);
+      expect(rm.slots[5]!.state).toBe("closed");
+
+      // Expand to 8, seat u2 at slot 5, switch to Desert01 (clamps to 6), then u2 leaves -> tightens back to 4!
+      const sm8 = PacketWriter.withOpcode(86, 2);
+      sm8.u16(1);
+      sm8.u32(1);
+      u1.chClient.send(sm8);
+      await u1.chClient.waitOpcode(111);
+      expect(rm.maxPlayers).toBe(8);
+      for (const idx of [1, 2, 3, 4]) rm.slots[idx]!.state = "closed";
+      const jr = PacketWriter.withOpcode(76, 2);
+      jr.u16(rid);
+      jr.u32(rm.roomKey);
+      jr.str("");
+      jr.u8(1);
+      jr.u8(0);
+      u2.chClient.send(jr);
+      await u2.chClient.waitOpcode(83);
+      expect(rm.slots[5]!.state).toBe("player");
+      for (const idx of [1, 2, 3, 4]) rm.slots[idx]!.state = "open";
+
+      const sm4b = PacketWriter.withOpcode(86, 2);
+      sm4b.u16(9);
+      sm4b.u32(9);
+      u1.chClient.send(sm4b);
+      await u1.chClient.waitOpcode(111);
+      expect(rm.maxPlayers).toBe(6);
+
+      u2.chClient.send(PacketWriter.withOpcode(78, 2));
+      await u2.chClient.waitOpcode(70);
+      await u1.chClient.waitOpcode(104);
+      expect(rm.maxPlayers).toBe(4);
+      expect(rm.slots[4]!.state).toBe("closed");
+      expect(rm.slots[5]!.state).toBe("closed");
+
+      // (4) Online WAL adminCli `db-check` & `backup` (VACUUM INTO) + refuse overwrite
+      const chkOut = await runAdminCommand(p40Srv.db, ["db-check"]);
+      expect(chkOut).toContain("DB Integrity : OK (ok)");
+      expect(chkOut).toContain("Foreign Keys : 0 violation(s)");
+      expect(chkOut).toContain("Journal Mode : wal");
+
+      const bakOut = await runAdminCommand(p40Srv.db, ["backup", backupFile]);
+      expect(bakOut).toContain("Backup written:");
+      // Refuses to overwrite an existing snapshot
+      await expect(runAdminCommand(p40Srv.db, ["backup", backupFile])).rejects.toThrow("already exists");
+
+      // Independently open snapshot and confirm data & integrity
+      const snapDb = new GameDatabase(backupFile, { seedWelcomeCoupon: false });
+      try {
+        expect(snapDb.checkIntegrity().ok).toBe(true);
+        expect(snapDb.findAccountByUsername("p40_u1")).not.toBeNull();
+        expect(snapDb.findAccountByUsername(legacyBad)).not.toBeNull();
+      } finally {
+        snapDb.close();
+      }
+
+      u1.chClient.close();
+      u2.chClient.close();
+      await Bun.sleep(25);
+    } finally {
+      p40Srv.stop(); // also exercises clean WAL checkpoint in db.close()
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

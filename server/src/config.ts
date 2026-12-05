@@ -166,6 +166,8 @@ export interface ServerConfig {
   argon2TimeCost: number;
   /** Enable server-side chat/bubble masking using unmodified `filterstr.ssd` phrases (opt-in; default false). */
   enableChatFilter: boolean;
+  /** Reject unknown mapIds in C->S 75 create room & C->S 86 select map when not in merged map catalog (opt-in; default false). */
+  strictMapValidation: boolean;
   /** Optional path to an external JSON config override file (`BNB_CONFIG_FILE`). */
   configFile: string;
   /** Structured logging format ("text" | "json"; `BNB_LOG_FORMAT`, default "text"). */
@@ -424,6 +426,8 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       overrides.argon2TimeCost ?? parseIntEnv("BNB_ARGON2_TIME_COST", 1, 1, 20),
     enableChatFilter:
       overrides.enableChatFilter ?? process.env.BNB_ENABLE_CHAT_FILTER === "true",
+    strictMapValidation:
+      overrides.strictMapValidation ?? process.env.BNB_STRICT_MAP_VALIDATION === "true",
     configFile,
     logFormat,
     metricsPort: overrides.metricsPort ?? parseIntEnv("BNB_METRICS_PORT", -1, -1, 65535),

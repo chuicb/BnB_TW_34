@@ -190,7 +190,10 @@ export async function handleLoginAuth(
       return;
     }
     const allowAutoReg =
-      world.config.autoRegister && c.password.length >= world.config.minPasswordLength;
+      world.config.autoRegister &&
+      c.username.length <= 24 &&
+      c.password.length >= world.config.minPasswordLength &&
+      !world.containsFilteredWord(c.username);
     const res = await world.db.verifyLogin(c.username, c.password, allowAutoReg);
     if (session.closed) return;
     if (!res.ok) {

@@ -3,8 +3,8 @@
  */
 
 import { Database } from "bun:sqlite";
-import { mkdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 export const MAX_U32 = 0xffffffff;
 export const ARGON2_HASH_OPTIONS = { algorithm: "argon2id", memoryCost: 4096, timeCost: 1 } as const;
@@ -183,15 +183,26 @@ const DEFAULT_DB_STARTER_ITEMS: ReadonlyArray<{ itemId: number; quantity: number
   { itemId: 1003, quantity: 10 },
 ];
 
+export interface DbIntegrityReport {
+  ok: boolean;
+  integrity: string[];
+  foreignKeyViolations: number;
+  journalMode: string;
+  pageCount: number;
+  pageSizeBytes: number;
+}
+
 export class GameDatabase {
   public readonly db: Database;
   public readonly hashOptions: { algorithm: "argon2id"; memoryCost: number; timeCost: number };
+  private readonly isMemory: boolean;
   private readonly starterLucci: number;
   private readonly starterCash: number;
   private readonly expPerLevel: number;
   private readonly starterItems: ReadonlyArray<{ itemId: number; quantity: number }>;
 
   constructor(dbPath: string, opts?: GameDatabaseOptions) {
+    this.isMemory = dbPath === ":memory:";
     const memoryCost = Math.min(1_048_576, Math.max(4096, Math.trunc(opts?.argon2MemoryKb ?? ARGON2_HASH_OPTIONS.memoryCost)));
     const timeCost = Math.min(20, Math.max(1, Math.trunc(opts?.argon2TimeCost ?? ARGON2_HASH_OPTIONS.timeCost)));
     this.hashOptions = { algorithm: "argon2id", memoryCost, timeCost };
@@ -249,7 +260,66 @@ export class GameDatabase {
     }
   }
 
+  /** Best-effort WAL checkpoint (no-op for `:memory:`). Returns busy/log/checkpointed frames when available. */
+  public checkpointWal(mode: "PASSIVE" | "TRUNCATE" = "PASSIVE"): {
+    busy: number;
+    log: number;
+    checkpointed: number;
+  } | null {
+    if (this.isMemory) return null;
+    const sql = mode === "TRUNCATE" ? "PRAGMA wal_checkpoint(TRUNCATE)" : "PRAGMA wal_checkpoint(PASSIVE)";
+    const row = this.db.query(sql).get() as { busy?: number; log?: number; checkpointed?: number } | null;
+    if (!row) return null;
+    return {
+      busy: row.busy ?? 0,
+      log: row.log ?? 0,
+      checkpointed: row.checkpointed ?? 0,
+    };
+  }
+
+  /** Run SQLite integrity_check + foreign_key_check + storage stats (safe online in WAL mode). */
+  public checkIntegrity(): DbIntegrityReport {
+    const intRows = this.db.query("PRAGMA integrity_check").all() as Array<{ integrity_check: string }>;
+    const integrity = intRows.map((r) => r.integrity_check);
+    const fkRows = this.db.query("PRAGMA foreign_key_check").all();
+    const jmRow = this.db.query("PRAGMA journal_mode").get() as { journal_mode?: string } | null;
+    const pcRow = this.db.query("PRAGMA page_count").get() as { page_count?: number } | null;
+    const psRow = this.db.query("PRAGMA page_size").get() as { page_size?: number } | null;
+    const ok = integrity.length === 1 && integrity[0] === "ok" && fkRows.length === 0;
+    return {
+      ok,
+      integrity,
+      foreignKeyViolations: fkRows.length,
+      journalMode: String(jmRow?.journal_mode ?? "unknown"),
+      pageCount: Number(pcRow?.page_count ?? 0),
+      pageSizeBytes: Number(psRow?.page_size ?? 0),
+    };
+  }
+
+  /**
+   * Create a consistent, compacted standalone SQLite snapshot using `VACUUM INTO ?`
+   * (safe while the server is actively writing in WAL mode). Refuses to overwrite existing files.
+   */
+  public backupTo(destPath: string): { path: string; sizeBytes: number } {
+    const trimmed = destPath.trim();
+    if (!trimmed || trimmed === ":memory:" || /[\x00-\x1f\x7f]/.test(trimmed)) {
+      throw new Error(`Invalid backup destination path: ${destPath}`);
+    }
+    const absPath = resolve(trimmed);
+    if (existsSync(absPath)) {
+      throw new Error(`Backup destination already exists (refusing to overwrite): ${absPath}`);
+    }
+    mkdirSync(dirname(absPath), { recursive: true });
+    this.db.query("VACUUM INTO ?").run(absPath);
+    return { path: absPath, sizeBytes: statSync(absPath).size };
+  }
+
   public close(): void {
+    try {
+      this.checkpointWal("PASSIVE");
+    } catch {
+      // ignore if read-only or locked during shutdown
+    }
     this.db.close(false);
   }
 

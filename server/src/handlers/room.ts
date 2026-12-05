@@ -162,7 +162,6 @@ export function handleCreateRoom(world: WorldState, session: ClientSession, r: P
 
   title = world.filterChat(title.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 40));
   password = password.slice(0, 16);
-  leaveCurrentRoom(world, session);
 
   const kind: GameRoom["kind"] = isExchangeChannel(session.channelType)
     ? exchangeSubFlag !== 0
@@ -172,7 +171,20 @@ export function handleCreateRoom(world: WorldState, session: ClientSession, r: P
       ? "practice"
       : "battle";
 
-  const mapMaxPlayers = kind === "battle" ? world.mapDefMap.get(mapId)?.maxPlayers : undefined;
+  if (
+    world.config.strictMapValidation &&
+    (kind === "battle" || kind === "practice") &&
+    !world.mapDefMap.has(mapId || 1)
+  ) {
+    const err = PacketWriter.withOpcode(82, 3);
+    err.u8(1); // unknown/unregistered mapId
+    session.send(err);
+    return;
+  }
+
+  leaveCurrentRoom(world, session);
+
+  const mapMaxPlayers = kind === "battle" ? world.mapDefMap.get(mapId || 1)?.maxPlayers : undefined;
   const room = world.createRoom({
     channelId: session.channelId,
     channelType: session.channelType,
@@ -631,6 +643,11 @@ export function leaveCurrentRoom(world: WorldState, session: ClientSession, reas
     }
   }
 
+  // Re-tighten battle room maxPlayers toward mapDef.maxPlayers if a player departed a previously clamped tail slot.
+  if (freedSlots.length > 0 && !room.isPlaying) {
+    syncBattleRoomMaxPlayers(world, room, false);
+  }
+
   broadcastRoomUpdate(world, room);
 }
 
@@ -677,55 +694,64 @@ export function handleToggleReady(world: WorldState, session: ClientSession, r: 
   }
 }
 
+/**
+ * Reconcile a battle room's `maxPlayers` and open/closed tail slots against the active map's `maxPlayers`.
+ * Never shrinks below the highest currently occupied player/AI slot index + 1.
+ */
+function syncBattleRoomMaxPlayers(world: WorldState, room: GameRoom, allowExpand: boolean): void {
+  if (room.kind !== "battle") return;
+  const mapDef = world.mapDefMap.get(room.mapId);
+  if (!mapDef) return;
+  let highestOccupied = 0;
+  for (let i = 0; i < room.slots.length; i++) {
+    const st = room.slots[i]!.state;
+    if (st === "player" || st === "ai") highestOccupied = i + 1;
+  }
+  const desired = Math.max(
+    Math.max(1, highestOccupied),
+    Math.min(room.slots.length, Math.max(1, Math.trunc(mapDef.maxPlayers))),
+  );
+  const targetMax = allowExpand ? desired : Math.min(room.maxPlayers, desired);
+  if (targetMax === room.maxPlayers) return;
+
+  const prevMax = room.maxPlayers;
+  room.maxPlayers = targetMax;
+  const roomSessions = world.getRoomSessions(room);
+  for (let i = 0; i < room.slots.length; i++) {
+    const sl = room.slots[i]!;
+    let changed = false;
+    if (i >= targetMax && sl.state === "open") {
+      sl.state = "closed";
+      changed = true;
+    } else if (allowExpand && i >= prevMax && i < targetMax && sl.state === "closed") {
+      sl.state = "open";
+      changed = true;
+    }
+    if (changed) {
+      const sw = buildSlotStatePacket(room, sl);
+      for (const s of roomSessions) s.send(sw);
+    }
+  }
+}
+
 /** C->S 86: Host changes selected map -> S->C 111 (sub_4FA2E6: u16 mapCode, u32 mapId). */
 export function handleSelectMap(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
   if (!room || room.isPlaying || r.remaining < 2) return;
   const mapCode = r.u16();
   const mapId = r.remaining >= 4 ? r.u32() : mapCode;
+  if (world.config.strictMapValidation && !world.mapDefMap.has(mapId)) {
+    return;
+  }
   room.mapCode = mapCode;
   room.mapId = mapId;
 
-  const roomSessions = world.getRoomSessions(room);
   const w = PacketWriter.withOpcode(111, 3);
   w.u16(room.mapCode);
   w.u32(room.mapId);
-  for (const s of roomSessions) s.send(w);
+  for (const s of world.getRoomSessions(room)) s.send(w);
 
-  // Sync battle room maxPlayers when switching to a map with a different configured cap,
-  // never shrinking below the highest currently occupied player/AI slot index + 1.
-  const mapDef = room.kind === "battle" ? world.mapDefMap.get(mapId) : undefined;
-  if (mapDef) {
-    let highestOccupied = 0;
-    for (let i = 0; i < room.slots.length; i++) {
-      const st = room.slots[i]!.state;
-      if (st === "player" || st === "ai") highestOccupied = i + 1;
-    }
-    const targetMax = Math.max(
-      Math.max(1, highestOccupied),
-      Math.min(room.slots.length, Math.max(1, Math.trunc(mapDef.maxPlayers))),
-    );
-    if (targetMax !== room.maxPlayers) {
-      const prevMax = room.maxPlayers;
-      room.maxPlayers = targetMax;
-      for (let i = 0; i < room.slots.length; i++) {
-        const sl = room.slots[i]!;
-        let changed = false;
-        if (i >= targetMax && sl.state === "open") {
-          sl.state = "closed";
-          changed = true;
-        } else if (i >= prevMax && i < targetMax && sl.state === "closed") {
-          sl.state = "open";
-          changed = true;
-        }
-        if (changed) {
-          const sw = buildSlotStatePacket(room, sl);
-          for (const s of roomSessions) s.send(sw);
-        }
-      }
-    }
-  }
-
+  syncBattleRoomMaxPlayers(world, room, true);
   broadcastRoomUpdate(world, room);
 }
 
@@ -805,6 +831,11 @@ export function handleSetAiSlot(world: WorldState, session: ClientSession, r: Pa
   w.u16(hostSlot <= 7 ? hostSlot : room.hostSlot);
   w.u16(sl.aiDifficulty);
   for (const s of world.getRoomSessions(room)) s.send(w);
+
+  if (levelOrAction === 0xff) {
+    syncBattleRoomMaxPlayers(world, room, false);
+    broadcastRoomUpdate(world, room);
+  }
 }
 
 /**

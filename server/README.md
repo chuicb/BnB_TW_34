@@ -73,6 +73,7 @@ bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.
 | `BNB_ARGON2_MEMORY_KB` | `4096` (`19456` in Docker) | Argon2id memory cost in KiB (`4096..1048576`) |
 | `BNB_ARGON2_TIME_COST` | `1` (`2` in Docker) | Argon2id iteration/time cost (`1..20`) |
 | `BNB_ENABLE_CHAT_FILTER` | `false` | Mask player texts (chat, room titles, memos, gifts, profiles, macros, item text, couple/guild) & reject filtered names via `filterstr.ssd` |
+| `BNB_STRICT_MAP_VALIDATION` | `false` | Reject unknown `mapId`s in `C→S 75` create room & `C→S 86` select map when not in merged catalog |
 | `BNB_MAX_CONNECTIONS` | `2048` | Max concurrent TCP connections across all listeners (`0` = reject all) |
 | `BNB_MAX_CONNECTIONS_PER_IP` | `64` | Per-IP concurrent TCP connection cap |
 | `BNB_IDLE_TIMEOUT_MS` | `0` | Idle socket disconnect timeout in ms (`0` = disabled) |
@@ -129,6 +130,8 @@ bun run admin -- unban spammer
 bun run admin -- set-gm bazzi 1
 bun run admin -- reset-password bazzi newPass123
 bun run admin -- prune-expired-gifts
+bun run admin -- db-check
+bun run admin -- backup data/backup.db
 bun run admin -- check-config config.example.json
 bun run admin -- inspect-assets ..
 bun run admin -- inspect-assets .. --maps
