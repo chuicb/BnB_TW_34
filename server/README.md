@@ -130,6 +130,9 @@ bun run admin -- ban spammer --hours 24
 bun run admin -- unban spammer
 bun run admin -- set-gm bazzi 1
 bun run admin -- reset-password bazzi newPass123
+bun run admin -- list-reports 50
+bun run admin -- delete-report 1
+bun run admin -- prune-old-reports 90
 bun run admin -- prune-expired-gifts
 bun run admin -- reclaim-expired-market
 bun run admin -- run-maintenance

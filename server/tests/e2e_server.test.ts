@@ -23,7 +23,7 @@ import { parseExternalConfigJson, validateChargeUrl } from "../src/data/external
 import { createLogger } from "../src/util/logger.ts";
 import { GameDatabase, MAX_U32 } from "../src/db/database.ts";
 import { decodeMtUdpFrame, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
-import { formatSmokeReport, runSmokeProbe } from "../src/tools/smokeProbe.ts";
+import { formatSmokeReport, parseSmokeCliArgs, runSmokeProbe } from "../src/tools/smokeProbe.ts";
 import { type RunningServer, startBnbServer } from "../src/server.ts";
 import { AUTH_TOKEN_TTL_MS } from "../src/state/world.ts";
 import { runAdminCommand, runCheckConfig, runInspectAssets } from "../src/tools/adminCli.ts";
@@ -11210,5 +11210,106 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     } finally {
       probeSrv.stop();
     }
+  });
+
+  test("60) Phase 44: array-element JSON key whitelists, GM report CLI & smokeProbe strict CLI flags", async () => {
+    // (1) Unknown-key rejection across all 6 nested array element schemas
+    expect(() =>
+      parseExternalConfigJson(
+        JSON.stringify({
+          channels: [{ id: 1, name: "C1", channelType: 1, maxUsers: 100, minLevel: 0, maxLevel: 99, typo: 1 }],
+        }),
+        3840,
+        3842,
+      ),
+    ).toThrow(/Unknown key channels\[0\]\.typo/);
+    expect(() =>
+      parseExternalConfigJson(
+        JSON.stringify({ starterItems: [{ itemId: 1001, quantity: 5, extra: true }] }),
+        3840,
+        3842,
+      ),
+    ).toThrow(/Unknown key starterItems\[0\]\.extra/);
+    expect(() =>
+      parseExternalConfigJson(
+        JSON.stringify({
+          extraShopItems: [
+            { itemId: 9100, category: 10, name: "X", price: 1, currency: "lucci", badField: 0 },
+          ],
+        }),
+        3840,
+        3842,
+      ),
+    ).toThrow(/Unknown key extraShopItems\[0\]\.badField/);
+    expect(() =>
+      parseExternalConfigJson(
+        JSON.stringify({
+          extraMaps: [
+            {
+              id: 50,
+              code: 50,
+              themeType: 1,
+              name: "M",
+              fileName: "F",
+              themeFile: "T",
+              minPlayers: 1,
+              maxPlayers: 4,
+              oops: 1,
+            },
+          ],
+        }),
+        3840,
+        3842,
+      ),
+    ).toThrow(/Unknown key extraMaps\[0\]\.oops/);
+    expect(() =>
+      parseExternalConfigJson(
+        JSON.stringify({ extraPackages: [{ packageItemId: 8001, childItemId: 1001, nope: 1 }] }),
+        3840,
+        3842,
+      ),
+    ).toThrow(/Unknown key extraPackages\[0\]\.nope/);
+    expect(() =>
+      parseExternalConfigJson(
+        JSON.stringify({ extraQuests: [{ questId: 99, rewardLucci: 100, wrong: 1 }] }),
+        3840,
+        3842,
+      ),
+    ).toThrow(/Unknown key extraQuests\[0\]\.wrong/);
+
+    // (2) GM player-report moderation CLI (list-reports, delete-report, prune-old-reports)
+    const rdb = new GameDatabase(":memory:");
+    try {
+      const acc = await rdb.createAccount("p44_rep", "pw1234", "Reporter44");
+      const r1 = rdb.addReport(acc.character.id, "GrieferA", 1, 2, "spam chat")!;
+      const r2 = rdb.addReport(acc.character.id, "GrieferB", 3, 0, "afk match")!;
+      const oldTs = Date.now() - 45 * 86_400_000;
+      rdb.db.query("UPDATE reports SET created_at = ? WHERE id = ?").run(oldTs, r1);
+
+      const allOut = await runAdminCommand(rdb, ["list-reports", "10"]);
+      expect(allOut).toContain("Reporter44");
+      expect(allOut).toContain("GrieferA");
+      expect(allOut).toContain("GrieferB");
+
+      const filtOut = await runAdminCommand(rdb, ["list-reports", "10", "GrieferB"]);
+      expect(filtOut).toContain("GrieferB");
+      expect(filtOut).not.toContain("GrieferA");
+
+      expect(await runAdminCommand(rdb, ["prune-old-reports", "30"])).toContain("Pruned 1 player report(s)");
+      expect(await runAdminCommand(rdb, ["delete-report", String(r2)])).toBe(`Deleted report #${r2}`);
+      await expect(runAdminCommand(rdb, ["delete-report", String(r2)])).rejects.toThrow(/Report not found/);
+      expect(await runAdminCommand(rdb, ["list-reports"])).toBe("No player reports");
+    } finally {
+      rdb.close();
+    }
+
+    // (3) smokeProbe CLI parser: supports --json & rejects unknown options / invalid timeouts
+    const okArgs = parseSmokeCliArgs(["--host", "10.0.0.5", "--metrics-port", "9090", "--timeout-ms", "1500", "--json"], {});
+    expect(okArgs.json).toBe(true);
+    expect(okArgs.options.host).toBe("10.0.0.5");
+    expect(okArgs.options.metricsPort).toBe(9090);
+    expect(okArgs.options.timeoutMs).toBe(1500);
+    expect(() => parseSmokeCliArgs(["--hos", "10.0.0.5"], {})).toThrow(/Unknown option: --hos/);
+    expect(() => parseSmokeCliArgs(["--timeout-ms", "50"], {})).toThrow(/Invalid --timeout-ms/);
   });
 });

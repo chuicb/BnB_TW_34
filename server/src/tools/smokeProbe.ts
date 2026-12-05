@@ -247,6 +247,71 @@ function parsePort(raw: string, label: string): number {
   return n;
 }
 
+const VALUE_FLAGS = new Set([
+  "--host",
+  "--login-port",
+  "--login-udp-port",
+  "--channel-port",
+  "--shop-port",
+  "--square-port",
+  "--metrics-host",
+  "--metrics-port",
+  "--metrics-token",
+  "--timeout-ms",
+]);
+
+export function parseSmokeCliArgs(
+  args: readonly string[],
+  env: Record<string, string | undefined> = process.env,
+): { options: SmokeProbeOptions; json: boolean } {
+  const vals = new Map<string, string>();
+  let json = false;
+  for (let i = 0; i < args.length; i++) {
+    const tok = args[i]!;
+    if (tok === "--json") {
+      json = true;
+      continue;
+    }
+    if (VALUE_FLAGS.has(tok)) {
+      if (i + 1 >= args.length) throw new Error(`Missing value for ${tok}`);
+      vals.set(tok, args[++i]!);
+      continue;
+    }
+    throw new Error(`Unknown option: ${tok} (use --help for usage)`);
+  }
+
+  const rawTimeout = vals.get("--timeout-ms") ?? "3000";
+  const timeoutMs = Number(rawTimeout);
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 60_000) {
+    throw new Error(`Invalid --timeout-ms (expected integer 100..60000): ${rawTimeout}`);
+  }
+
+  const envMetrics = Number(env.BNB_METRICS_PORT ?? "-1");
+  const rawMetricsPort = vals.get("--metrics-port");
+  const metricsPort =
+    rawMetricsPort !== undefined
+      ? parsePort(rawMetricsPort, "--metrics-port")
+      : Number.isInteger(envMetrics) && envMetrics > 0
+        ? envMetrics
+        : undefined;
+
+  return {
+    json,
+    options: {
+      host: vals.get("--host") ?? "127.0.0.1",
+      loginPort: parsePort(vals.get("--login-port") ?? env.BNB_LOGIN_PORT ?? "3838", "--login-port"),
+      loginUdpPort: parsePort(vals.get("--login-udp-port") ?? env.BNB_LOGIN_UDP_PORT ?? "3839", "--login-udp-port"),
+      channelPort: parsePort(vals.get("--channel-port") ?? env.BNB_CHANNEL_PORT ?? "3840", "--channel-port"),
+      shopPort: parsePort(vals.get("--shop-port") ?? env.BNB_SHOP_PORT ?? "3841", "--shop-port"),
+      squarePort: parsePort(vals.get("--square-port") ?? env.BNB_SQUARE_PORT ?? "3842", "--square-port"),
+      metricsHost: vals.get("--metrics-host") ?? env.BNB_METRICS_HOST,
+      metricsPort,
+      metricsToken: vals.get("--metrics-token") ?? (env.BNB_METRICS_TOKEN?.trim() || undefined),
+      timeoutMs,
+    },
+  };
+}
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
   if (args.includes("--help") || args.includes("-h")) {
@@ -263,42 +328,17 @@ if (import.meta.main) {
         "  --metrics-host <host>  Optional HTTP metrics host (default: same as --host)",
         "  --metrics-port <p>     Optional HTTP /health & /metrics port (default: BNB_METRICS_PORT if > 0)",
         "  --metrics-token <tok>  Optional Bearer token for /metrics (default: BNB_METRICS_TOKEN)",
-        "  --timeout-ms <ms>      Per-check timeout in ms (default: 3000)",
+        "  --timeout-ms <ms>      Per-check timeout in ms, 100..60000 (default: 3000)",
+        "  --json                 Emit machine-readable JSON output",
       ].join("\n"),
     );
     process.exit(0);
   }
 
-  const readFlag = (name: string): string | undefined => {
-    const i = args.indexOf(name);
-    if (i < 0) return undefined;
-    if (i + 1 >= args.length) throw new Error(`Missing value for ${name}`);
-    return args[i + 1];
-  };
-
   try {
-    const envMetrics = Number(process.env.BNB_METRICS_PORT ?? "-1");
-    const rawMetricsPort = readFlag("--metrics-port");
-    const metricsPort =
-      rawMetricsPort !== undefined
-        ? parsePort(rawMetricsPort, "--metrics-port")
-        : Number.isInteger(envMetrics) && envMetrics > 0
-          ? envMetrics
-          : undefined;
-
-    const report = await runSmokeProbe({
-      host: readFlag("--host") ?? "127.0.0.1",
-      loginPort: parsePort(readFlag("--login-port") ?? process.env.BNB_LOGIN_PORT ?? "3838", "--login-port"),
-      loginUdpPort: parsePort(readFlag("--login-udp-port") ?? process.env.BNB_LOGIN_UDP_PORT ?? "3839", "--login-udp-port"),
-      channelPort: parsePort(readFlag("--channel-port") ?? process.env.BNB_CHANNEL_PORT ?? "3840", "--channel-port"),
-      shopPort: parsePort(readFlag("--shop-port") ?? process.env.BNB_SHOP_PORT ?? "3841", "--shop-port"),
-      squarePort: parsePort(readFlag("--square-port") ?? process.env.BNB_SQUARE_PORT ?? "3842", "--square-port"),
-      metricsHost: readFlag("--metrics-host") ?? process.env.BNB_METRICS_HOST,
-      metricsPort,
-      metricsToken: readFlag("--metrics-token") ?? (process.env.BNB_METRICS_TOKEN?.trim() || undefined),
-      timeoutMs: Math.max(100, Number(readFlag("--timeout-ms") ?? "3000") || 3000),
-    });
-    console.log(formatSmokeReport(report));
+    const { options, json } = parseSmokeCliArgs(args);
+    const report = await runSmokeProbe(options);
+    console.log(json ? JSON.stringify(report, null, 2) : formatSmokeReport(report));
     process.exit(report.ok ? 0 : 1);
   } catch (err) {
     console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);

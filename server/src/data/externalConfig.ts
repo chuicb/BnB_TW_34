@@ -82,6 +82,53 @@ const ALLOWED_RATE_LIMIT_KEYS = new Set([
   "squareRoomCooldownMs",
 ]);
 
+const ALLOWED_CHANNEL_KEYS = new Set([
+  "id",
+  "name",
+  "serverGroup",
+  "channelType",
+  "maxUsers",
+  "minLevel",
+  "maxLevel",
+  "port",
+  "isSquare",
+]);
+
+const ALLOWED_SHOP_ITEM_KEYS = new Set([
+  "itemId",
+  "category",
+  "name",
+  "desc",
+  "price",
+  "currency",
+  "quantity",
+  "days",
+  "marketable",
+  "sellBackLucci",
+  "resourceName",
+  "attr1",
+  "attr2",
+  "role",
+]);
+
+const ALLOWED_MAP_DEF_KEYS = new Set([
+  "id",
+  "code",
+  "themeType",
+  "name",
+  "desc",
+  "fileName",
+  "themeFile",
+  "rgbColor",
+  "modeFlags",
+  "minPlayers",
+  "maxPlayers",
+]);
+
+const ALLOWED_PACKAGE_ENTRY_KEYS = new Set(["packageItemId", "childItemId", "repeatCount", "flags"]);
+const ALLOWED_QUEST_DEF_KEYS = new Set(["questId", "rewardLucci", "rewardExp"]);
+const ALLOWED_STARTER_ITEM_KEYS = new Set(["itemId", "quantity"]);
+
 const VALID_ROLES = new Set<string>([
   "gacha_ticket",
   "egg_hammer",
@@ -176,6 +223,7 @@ function readStr(obj: Record<string, unknown>, key: string, maxLen: number, allo
 function parseChannel(raw: unknown, idx: number, defaultChannelPort: number, defaultSquarePort: number): ChannelDef {
   const p = `channels[${idx}]`;
   if (!isRecord(raw)) throw new Error(`${p} must be an object`);
+  assertAllowedKeys(raw, ALLOWED_CHANNEL_KEYS, p);
   const isSquare = raw.isSquare === undefined ? undefined : Boolean(raw.isSquare);
   const minLevel = readInt(raw, "minLevel", 0, 999, p);
   const maxLevel = readInt(raw, "maxLevel", minLevel, 999, p);
@@ -201,6 +249,7 @@ function parseChannel(raw: unknown, idx: number, defaultChannelPort: number, def
 function parseShopItem(raw: unknown, idx: number): ShopItemDef {
   const p = `extraShopItems[${idx}]`;
   if (!isRecord(raw)) throw new Error(`${p} must be an object`);
+  assertAllowedKeys(raw, ALLOWED_SHOP_ITEM_KEYS, p);
   const currency = raw.currency;
   if (currency !== "lucci" && currency !== "cash") {
     throw new Error(`${p}.currency must be "lucci" or "cash"`);
@@ -239,6 +288,7 @@ function parseShopItem(raw: unknown, idx: number): ShopItemDef {
 function parseMapDef(raw: unknown, idx: number): MapDef {
   const p = `extraMaps[${idx}]`;
   if (!isRecord(raw)) throw new Error(`${p} must be an object`);
+  assertAllowedKeys(raw, ALLOWED_MAP_DEF_KEYS, p);
   const minPlayers = readInt(raw, "minPlayers", 1, 10, p);
   const maxPlayers = readInt(raw, "maxPlayers", minPlayers, 10, p);
   return {
@@ -259,6 +309,7 @@ function parseMapDef(raw: unknown, idx: number): MapDef {
 function parsePackageEntry(raw: unknown, idx: number): ShopPackageEntry {
   const p = `extraPackages[${idx}]`;
   if (!isRecord(raw)) throw new Error(`${p} must be an object`);
+  assertAllowedKeys(raw, ALLOWED_PACKAGE_ENTRY_KEYS, p);
   const packageItemId = readInt(raw, "packageItemId", 1, MAX_U32_VAL, p);
   const childItemId = readInt(raw, "childItemId", 1, MAX_U32_VAL, p);
   if (packageItemId === childItemId) {
@@ -272,6 +323,7 @@ function parsePackageEntry(raw: unknown, idx: number): ShopPackageEntry {
 function parseQuestDef(raw: unknown, idx: number): QuestDef {
   const p = `extraQuests[${idx}]`;
   if (!isRecord(raw)) throw new Error(`${p} must be an object`);
+  assertAllowedKeys(raw, ALLOWED_QUEST_DEF_KEYS, p);
   return {
     questId: readInt(raw, "questId", 1, MAX_U32_VAL, p),
     rewardLucci: readInt(raw, "rewardLucci", 0, MAX_U32_VAL, p),
@@ -422,6 +474,7 @@ export function parseExternalConfigJson(
     out.starterItems = root.starterItems.map((raw, i) => {
       const p = `starterItems[${i}]`;
       if (!isRecord(raw)) throw new Error(`${p} must be an object`);
+      assertAllowedKeys(raw, ALLOWED_STARTER_ITEM_KEYS, p);
       return {
         itemId: readInt(raw, "itemId", 1, MAX_U32_VAL, p),
         quantity: readInt(raw, "quantity", 1, 9999, p),

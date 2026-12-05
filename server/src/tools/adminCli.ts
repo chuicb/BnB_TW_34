@@ -56,6 +56,9 @@ Commands:
   unban <username>                                   Remove account ban
   set-gm <username> <0|1>                            Grant (1) or revoke (0) GM slash command privilege
   reset-password <username> <newPassword>            Hash (Argon2id) and update account password
+  list-reports [limit] [targetName]                  List recent C->S 105 player reports (max 500)
+  delete-report <id>                                 Dismiss/delete a player report by ID
+  prune-old-reports <days>                           Delete player reports older than <days> (1..3650)
   prune-expired-items                                Delete expired inventory rows (expire_ms <= now)
   prune-old-memos <days>                             Delete read memos older than <days> (1..3650)
   prune-qmark                                        Delete previous-day rows from qmark_daily
@@ -505,6 +508,48 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       const ok = db.deleteCoupon(code);
       if (!ok) throw new Error(`Coupon not found: ${code}`);
       return `Deleted coupon ${code}`;
+    }
+
+    case "list-reports": {
+      let limit = 50;
+      if (positional[1] !== undefined) {
+        const n = /^\d+$/.test(positional[1]) ? Number(positional[1]) : Number.NaN;
+        if (!Number.isInteger(n) || n < 1 || n > 500) {
+          throw new Error("Usage: list-reports [limit (1..500)] [targetName]");
+        }
+        limit = n;
+      }
+      const target = positional[2];
+      const rows = db.listReports(limit, target);
+      if (rows.length === 0) return target ? `No reports targeting ${target}` : "No player reports";
+      const lines = [
+        `id   created_at                reporter         target           reason/sub  description`,
+        ...rows.map((r) => {
+          const ts = new Date(r.created_at).toISOString();
+          return `${String(r.id).padEnd(4)} ${ts}  ${r.reporter_nick.slice(0, 15).padEnd(16)} ${r.target_name.slice(0, 15).padEnd(16)} ${String(r.reason_code)}/${String(r.sub_code).padEnd(9)} ${r.description}`;
+        }),
+      ];
+      return lines.join("\n");
+    }
+
+    case "delete-report": {
+      const rawId = positional[1];
+      const id = rawId && /^\d+$/.test(rawId) ? Number(rawId) : Number.NaN;
+      if (!Number.isInteger(id) || id < 1 || id > 0x7fff_ffff) {
+        throw new Error("Usage: delete-report <id>");
+      }
+      if (!db.deleteReport(id)) throw new Error(`Report not found: #${id}`);
+      return `Deleted report #${id}`;
+    }
+
+    case "prune-old-reports": {
+      const rawDays = positional[1];
+      const days = rawDays && /^\d+$/.test(rawDays) ? Number(rawDays) : Number.NaN;
+      if (!Number.isInteger(days) || days < 1 || days > 3650) {
+        throw new Error("Usage: prune-old-reports <days> (1..3650)");
+      }
+      const removed = db.pruneOldReports(days);
+      return `Pruned ${removed} player report(s) older than ${days} day(s)`;
     }
 
     case "prune-expired-items": {

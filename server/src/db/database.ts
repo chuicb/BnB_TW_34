@@ -1569,6 +1569,74 @@ export class GameDatabase {
     })();
   }
 
+  public listReports(
+    limit = 50,
+    targetName?: string,
+  ): Array<{
+    id: number;
+    reporter_id: number;
+    reporter_nick: string;
+    target_name: string;
+    reason_code: number;
+    sub_code: number;
+    description: string;
+    created_at: number;
+  }> {
+    const cap = Math.max(1, Math.min(500, Math.trunc(limit)));
+    if (targetName && targetName.trim().length > 0) {
+      return this.db
+        .query(
+          `SELECT r.id, r.reporter_id, c.nickname AS reporter_nick, r.target_name,
+                  r.reason_code, r.sub_code, r.description, r.created_at
+             FROM reports r
+             JOIN characters c ON c.id = r.reporter_id
+            WHERE r.target_name = ?
+            ORDER BY r.id DESC
+            LIMIT ?`,
+        )
+        .all(targetName.trim(), cap) as Array<{
+        id: number;
+        reporter_id: number;
+        reporter_nick: string;
+        target_name: string;
+        reason_code: number;
+        sub_code: number;
+        description: string;
+        created_at: number;
+      }>;
+    }
+    return this.db
+      .query(
+        `SELECT r.id, r.reporter_id, c.nickname AS reporter_nick, r.target_name,
+                r.reason_code, r.sub_code, r.description, r.created_at
+           FROM reports r
+           JOIN characters c ON c.id = r.reporter_id
+          ORDER BY r.id DESC
+          LIMIT ?`,
+      )
+      .all(cap) as Array<{
+      id: number;
+      reporter_id: number;
+      reporter_nick: string;
+      target_name: string;
+      reason_code: number;
+      sub_code: number;
+      description: string;
+      created_at: number;
+    }>;
+  }
+
+  public deleteReport(reportId: number): boolean {
+    const res = this.db.query("DELETE FROM reports WHERE id = ?").run(reportId);
+    return res.changes > 0;
+  }
+
+  public pruneOldReports(olderThanDays: number, now = Date.now()): number {
+    const cutoff = now - olderThanDays * 86_400_000;
+    const res = this.db.query("DELETE FROM reports WHERE created_at <= ?").run(cutoff);
+    return Number(res.changes);
+  }
+
   public listBasket(charId: number): Array<{ id: number; item_id: number; param_a: number; param_b: number; label: string }> {
     return this.db
       .query("SELECT id, item_id, param_a, param_b, label FROM basket_items WHERE char_id = ? ORDER BY id ASC")
