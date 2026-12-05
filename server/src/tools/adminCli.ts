@@ -1,0 +1,316 @@
+/**
+ * BnB TW v34 Server — Offline/WAL GM & Database Admin CLI.
+ *
+ * Works safely while the server is running thanks to SQLite WAL mode.
+ *
+ * Usage:
+ *   bun run admin -- [--db path/to/bnb_tw34.db] <command> [args...]
+ *
+ * Commands:
+ *   stats
+ *   list-users [--limit N]
+ *   inspect <nickname>
+ *   give-lucci <nickname> <delta>
+ *   give-cash <nickname> <delta>
+ *   give-item <nickname> <itemId> [--qty N] [--days D]
+ *   set-level <nickname> <level> [--exp N]
+ *   create-coupon <code> <itemId> [--qty N] [--days D] [--max-uses N]
+ *   send-memo <nickname> <message> [--from GM]
+ *   ban <username> [--hours H]          (default: permanent until year 2099)
+ *   unban <username>
+ *   reset-password <username> <newPassword>
+ */
+
+import { GameDatabase } from "../db/database.ts";
+
+const HELP_TEXT = `BnB TW v34 GM / Admin CLI
+Usage: bun run admin -- [--db data/bnb_tw34.db] <command> [args...]
+
+Commands:
+  stats                                              Show database row counts
+  list-users [--limit N]                             List accounts & characters (default limit 50)
+  inspect <nickname>                                 Inspect character stats, inventory, guild & couple
+  give-lucci <nickname> <delta>                      Add/subtract Lucci (clamped >= 0)
+  give-cash <nickname> <delta>                       Add/subtract account Cash (clamped >= 0)
+  give-item <nickname> <itemId> [--qty N] [--days D] Grant item to inventory (days=0 permanent)
+  set-level <nickname> <level> [--exp N]             Set character level (and optional EXP)
+  create-coupon <code> <itemId> [--qty N] [--days D] [--max-uses N]
+                                                     Create or update a redeemable coupon code
+  send-memo <nickname> <message> [--from GM]         Deliver an offline memo to a character
+  ban <username> [--hours H]                         Ban account (omit --hours for permanent)
+  unban <username>                                   Remove account ban
+  reset-password <username> <newPassword>            Hash (Argon2id) and update account password`;
+
+interface ParsedArgs {
+  positional: string[];
+  flags: Map<string, string>;
+}
+
+function parseFlags(argv: string[]): ParsedArgs {
+  const positional: string[] = [];
+  const flags = new Map<string, string>();
+  for (let i = 0; i < argv.length; i++) {
+    const tok = argv[i]!;
+    if (tok.startsWith("--")) {
+      const eq = tok.indexOf("=");
+      if (eq >= 0) {
+        flags.set(tok.slice(2, eq), tok.slice(eq + 1));
+      } else if (i + 1 < argv.length && !argv[i + 1]!.startsWith("--")) {
+        flags.set(tok.slice(2), argv[++i]!);
+      } else {
+        flags.set(tok.slice(2), "true");
+      }
+    } else {
+      positional.push(tok);
+    }
+  }
+  return { positional, flags };
+}
+
+function requireInt(raw: string | undefined, label: string): number {
+  if (raw === undefined || raw.trim() === "") {
+    throw new Error(`Missing required integer argument: ${label}`);
+  }
+  const n = Number(raw);
+  if (!Number.isInteger(n)) {
+    throw new Error(`Invalid integer for ${label}: ${raw}`);
+  }
+  return n;
+}
+
+function optionalInt(flags: Map<string, string>, key: string, fallback: number): number {
+  const raw = flags.get(key);
+  if (raw === undefined) return fallback;
+  return requireInt(raw, `--${key}`);
+}
+
+export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise<string> {
+  const { positional, flags } = parseFlags(argv);
+  const cmd = positional[0];
+  if (!cmd || cmd === "help" || flags.has("help")) {
+    return HELP_TEXT;
+  }
+
+  switch (cmd) {
+    case "stats": {
+      const count = (table: string): number =>
+        (db.db.query(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c;
+      const lines = [
+        `accounts        : ${count("accounts")}`,
+        `characters      : ${count("characters")}`,
+        `inventory       : ${count("inventory")}`,
+        `guilds          : ${count("guilds")}`,
+        `couples         : ${count("couples")}`,
+        `memos           : ${count("memos")}`,
+        `gifts           : ${count("gifts")}`,
+        `market_listings : ${count("market_listings")}`,
+        `coupons         : ${count("coupons")}`,
+        `reports         : ${count("reports")}`,
+      ];
+      return lines.join("\n");
+    }
+
+    case "list-users": {
+      const limit = Math.max(1, Math.min(1000, optionalInt(flags, "limit", 50)));
+      const rows = db.db
+        .query(
+          `SELECT a.username, a.cash_balance, a.ban_until,
+                  c.nickname, c.level, c.lucci, c.wins, c.losses, c.draws, c.guild_id
+           FROM characters c
+           JOIN accounts a ON a.id = c.account_id
+           ORDER BY c.id ASC
+           LIMIT ?`,
+        )
+        .all(limit) as Array<{
+        username: string;
+        cash_balance: number;
+        ban_until: number | null;
+        nickname: string;
+        level: number;
+        lucci: number;
+        wins: number;
+        losses: number;
+        draws: number;
+        guild_id: number;
+      }>;
+      if (rows.length === 0) return "(no characters)";
+      const out = ["USERNAME | NICKNAME | LV | LUCCI | CASH | W/L/D | GUILD | STATUS"];
+      const now = Date.now();
+      for (const r of rows) {
+        const banned = r.ban_until !== null && r.ban_until > now ? "BANNED" : "OK";
+        const gName = r.guild_id > 0 ? db.getGuildName(r.guild_id) || `#${r.guild_id}` : "-";
+        out.push(
+          `${r.username} | ${r.nickname} | ${r.level} | ${r.lucci} | ${r.cash_balance} | ${r.wins}/${r.losses}/${r.draws} | ${gName} | ${banned}`,
+        );
+      }
+      return out.join("\n");
+    }
+
+    case "inspect": {
+      const nick = positional[1];
+      if (!nick) throw new Error("Usage: inspect <nickname>");
+      const ch = db.getCharacterByNickname(nick);
+      if (!ch) throw new Error(`Character not found: ${nick}`);
+      const acc = db.getAccountById(ch.account_id)!;
+      const inv = db.getInventory(ch.id);
+      const couple = db.getCouple(ch.id);
+      const guild = ch.guild_id > 0 ? db.getGuildById(ch.guild_id) : null;
+      const banned = acc.ban_until !== null && acc.ban_until > Date.now();
+      const lines = [
+        `Character : ${ch.nickname} (id=${ch.id}, account=${acc.username}#${acc.id})`,
+        `Status    : ${banned ? `BANNED until ${new Date(acc.ban_until!).toISOString()}` : "ACTIVE"} (flag=${ch.status_flag})`,
+        `Level/EXP : Lv.${ch.level} (EXP ${ch.exp})`,
+        `Currency  : Lucci=${ch.lucci}, Cash=${acc.cash_balance}`,
+        `Record    : ${ch.wins}W / ${ch.losses}L / ${ch.draws}D (kills=${ch.kills})`,
+        `Guild     : ${guild ? `${guild.name} (#${guild.id}, grade=${ch.guild_grade})` : "none"}`,
+        `Couple    : ${couple ? `${couple.partner_name} (ringLv=${couple.ring_level})` : "none"}`,
+        `Inventory : ${inv.length} item(s)`,
+      ];
+      for (const it of inv.slice(0, 20)) {
+        const exp = it.expire_ms > 0 ? new Date(it.expire_ms).toISOString().slice(0, 10) : "perm";
+        lines.push(`  - uid=${it.uid} itemId=${it.item_id} qty=${it.quantity} slot=${it.equip_slot} exp=${exp}`);
+      }
+      if (inv.length > 20) lines.push(`  ... (${inv.length - 20} more)`);
+      return lines.join("\n");
+    }
+
+    case "give-lucci": {
+      const nick = positional[1];
+      if (!nick) throw new Error("Usage: give-lucci <nickname> <delta>");
+      const delta = requireInt(positional[2], "delta");
+      const ch = db.getCharacterByNickname(nick);
+      if (!ch) throw new Error(`Character not found: ${nick}`);
+      const next = db.adjustLucci(ch.id, delta);
+      return `Updated ${ch.nickname} Lucci: ${ch.lucci} -> ${next} (delta=${delta >= 0 ? `+${delta}` : delta})`;
+    }
+
+    case "give-cash": {
+      const nick = positional[1];
+      if (!nick) throw new Error("Usage: give-cash <nickname> <delta>");
+      const delta = requireInt(positional[2], "delta");
+      const ch = db.getCharacterByNickname(nick);
+      if (!ch) throw new Error(`Character not found: ${nick}`);
+      const acc = db.getAccountById(ch.account_id)!;
+      const next = db.adjustCash(acc.id, delta);
+      return `Updated ${ch.nickname} (${acc.username}) Cash: ${acc.cash_balance} -> ${next} (delta=${delta >= 0 ? `+${delta}` : delta})`;
+    }
+
+    case "give-item": {
+      const nick = positional[1];
+      if (!nick) throw new Error("Usage: give-item <nickname> <itemId> [--qty N] [--days D]");
+      const itemId = requireInt(positional[2], "itemId");
+      const qty = Math.max(1, optionalInt(flags, "qty", 1));
+      const days = Math.max(0, optionalInt(flags, "days", 0));
+      const ch = db.getCharacterByNickname(nick);
+      if (!ch) throw new Error(`Character not found: ${nick}`);
+      const expireMs = days > 0 ? Date.now() + days * 86_400_000 : 0;
+      const row = db.addInventoryItem(ch.id, itemId, qty, expireMs);
+      return `Granted itemId=${itemId} qty=${qty} days=${days === 0 ? "perm" : days} to ${ch.nickname} (uid=${row.uid})`;
+    }
+
+    case "set-level": {
+      const nick = positional[1];
+      if (!nick) throw new Error("Usage: set-level <nickname> <level> [--exp N]");
+      const level = Math.max(1, Math.min(999, requireInt(positional[2], "level")));
+      const ch = db.getCharacterByNickname(nick);
+      if (!ch) throw new Error(`Character not found: ${nick}`);
+      const exp = flags.has("exp") ? Math.max(0, optionalInt(flags, "exp", ch.exp)) : ch.exp;
+      db.db.query("UPDATE characters SET level = ?, exp = ? WHERE id = ?").run(level, exp, ch.id);
+      return `Updated ${ch.nickname}: Lv.${ch.level} -> Lv.${level} (EXP=${exp})`;
+    }
+
+    case "create-coupon": {
+      const code = positional[1]?.trim().toUpperCase();
+      if (!code) {
+        throw new Error("Usage: create-coupon <code> <itemId> [--qty N] [--days D] [--max-uses N]");
+      }
+      const itemId = requireInt(positional[2], "itemId");
+      const qty = Math.max(1, optionalInt(flags, "qty", 1));
+      const days = Math.max(0, optionalInt(flags, "days", 0));
+      const maxUses = Math.max(1, optionalInt(flags, "max-uses", 100));
+      db.db
+        .query(
+          `INSERT INTO coupons (code, item_id, quantity, days, max_uses, used_count)
+           VALUES (?, ?, ?, ?, ?, 0)
+           ON CONFLICT(code) DO UPDATE SET
+             item_id = excluded.item_id,
+             quantity = excluded.quantity,
+             days = excluded.days,
+             max_uses = excluded.max_uses`,
+        )
+        .run(code, itemId, qty, days, maxUses);
+      return `Saved coupon ${code}: itemId=${itemId} qty=${qty} days=${days} maxUses=${maxUses}`;
+    }
+
+    case "send-memo": {
+      const nick = positional[1];
+      const body = positional.slice(2).join(" ").trim();
+      if (!nick || !body) throw new Error("Usage: send-memo <nickname> <message> [--from GM]");
+      const ch = db.getCharacterByNickname(nick);
+      if (!ch) throw new Error(`Character not found: ${nick}`);
+      const from = (flags.get("from") ?? "GM").slice(0, 20);
+      const row = db.addMemo(ch.id, from, body.slice(0, 200));
+      return `Delivered memo #${row.id} from ${from} to ${ch.nickname}`;
+    }
+
+    case "ban": {
+      const username = positional[1];
+      if (!username) throw new Error("Usage: ban <username> [--hours H]");
+      const acc = db.findAccountByUsername(username);
+      if (!acc) throw new Error(`Account not found: ${username}`);
+      const hours = flags.has("hours") ? Math.max(1, optionalInt(flags, "hours", 24)) : null;
+      const until = hours !== null ? Date.now() + hours * 3_600_000 : Date.UTC(2099, 0, 1);
+      db.db.query("UPDATE accounts SET ban_until = ? WHERE id = ?").run(until, acc.id);
+      return `Banned account ${acc.username} until ${new Date(until).toISOString()}`;
+    }
+
+    case "unban": {
+      const username = positional[1];
+      if (!username) throw new Error("Usage: unban <username>");
+      const acc = db.findAccountByUsername(username);
+      if (!acc) throw new Error(`Account not found: ${username}`);
+      db.db.query("UPDATE accounts SET ban_until = NULL WHERE id = ?").run(acc.id);
+      return `Unbanned account ${acc.username}`;
+    }
+
+    case "reset-password": {
+      const username = positional[1];
+      const newPw = positional[2];
+      if (!username || !newPw) throw new Error("Usage: reset-password <username> <newPassword>");
+      const acc = db.findAccountByUsername(username);
+      if (!acc) throw new Error(`Account not found: ${username}`);
+      const hash = await Bun.password.hash(newPw, { algorithm: "argon2id" });
+      db.db.query("UPDATE accounts SET password_hash = ? WHERE id = ?").run(hash, acc.id);
+      return `Password reset for account ${acc.username}`;
+    }
+
+    default:
+      throw new Error(`Unknown command: ${cmd}\n\n${HELP_TEXT}`);
+  }
+}
+
+if (import.meta.main) {
+  const raw = process.argv.slice(2);
+  let dbPath = process.env.BNB_DB_PATH ?? "data/bnb_tw34.db";
+  const forwarded: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === "--db" && i + 1 < raw.length) {
+      dbPath = raw[++i]!;
+    } else if (raw[i]!.startsWith("--db=")) {
+      dbPath = raw[i]!.slice(5);
+    } else {
+      forwarded.push(raw[i]!);
+    }
+  }
+
+  const db = new GameDatabase(dbPath);
+  try {
+    const output = await runAdminCommand(db, forwarded);
+    console.log(output);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+  } finally {
+    db.close();
+  }
+}

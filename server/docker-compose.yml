@@ -1,0 +1,33 @@
+services:
+  bnb-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: bnb-tw34-server
+    restart: unless-stopped
+    ports:
+      - "${BNB_LOGIN_PORT:-3838}:3838/tcp"
+      - "3839:3839/udp"
+      - "${BNB_CHANNEL_PORT:-3840}:3840/tcp"
+      - "${BNB_SHOP_PORT:-3841}:3841/tcp"
+      - "${BNB_SQUARE_PORT:-3842}:3842/tcp"
+      - "${BNB_UDP_RELAY_PORT:-3850}:3850/udp"
+    environment:
+      BNB_BIND_HOST: "0.0.0.0"
+      BNB_PUBLIC_IP: "${BNB_PUBLIC_IP:-127.0.0.1}"
+      BNB_LOGIN_PORT: "3838"
+      BNB_CHANNEL_PORT: "3840"
+      BNB_SHOP_PORT: "3841"
+      BNB_SQUARE_PORT: "3842"
+      BNB_UDP_RELAY_PORT: "3850"
+      BNB_DB_PATH: "/app/data/bnb_tw34.db"
+      BNB_ASSETS_DIR: "/assets"
+      BNB_AUTO_REGISTER: "${BNB_AUTO_REGISTER:-true}"
+      BNB_MOTD: "${BNB_MOTD:-歡迎來到爆爆王 TW v34 伺服器！}"
+      BNB_VERBOSE: "${BNB_VERBOSE:-false}"
+    volumes:
+      - ./data:/app/data
+      # Read-only mounts of original client .ssd assets for C->S 0 dynamic hot-sync
+      - ../csysstr.ssd:/assets/csysstr.ssd:ro
+      - ../filterstr.ssd:/assets/filterstr.ssd:ro
+      - ../fxdynimginfo.ssd:/assets/fxdynimginfo.ssd:ro

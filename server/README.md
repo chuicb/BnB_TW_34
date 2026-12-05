@@ -65,3 +65,36 @@ bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.
 | `BNB_AUTO_REGISTER` | `true` | Auto-create account on first login (`false` to require registration) |
 | `BNB_MOTD` | `歡迎來到爆爆王 TW v34 伺服器！` | Welcome banner |
 | `BNB_VERBOSE` | `false` | Log connections and unhandled opcodes |
+
+## Docker Deployment
+
+```bash
+cd server
+cp .env.example .env            # Edit BNB_PUBLIC_IP for LAN/WAN clients
+docker compose up -d --build    # Exposes 3838, 3840-3842 TCP + 3839, 3850 UDP
+docker compose ps               # Built-in UDP probe healthcheck (030005a6 -> 030002b3)
+```
+
+`docker-compose.yml` mounts `./data` for the SQLite WAL database and read-only binds `../{csysstr,filterstr,fxdynimginfo}.ssd` into `/assets` for `C→S 0` dynamic hot-sync.
+
+## GM / Admin CLI (`src/tools/adminCli.ts`)
+
+Safe to execute while the server is online (SQLite WAL mode):
+
+```bash
+bun run admin -- stats
+bun run admin -- list-users --limit 20
+bun run admin -- inspect bazzi
+bun run admin -- give-lucci bazzi 100000
+bun run admin -- give-cash bazzi 5000
+bun run admin -- give-item bazzi 1001 --qty 1 --days 30
+bun run admin -- set-level bazzi 50 --exp 120000
+bun run admin -- create-coupon SUMMER2026 2001 --qty 1 --days 7 --max-uses 500
+bun run admin -- send-memo bazzi "活動獎勵已發放！" --from GM
+bun run admin -- ban spammer --hours 24
+bun run admin -- unban spammer
+bun run admin -- reset-password bazzi newPass123
+```
+
+Pass `--db /path/to/bnb_tw34.db` (or set `BNB_DB_PATH`) to target a specific database file.
+

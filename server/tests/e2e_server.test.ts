@@ -6,6 +6,7 @@ import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER, ipv4ToHostU32, loadConfig, PROTOCOL
 import { ClientFrameCodec } from "../src/crypto/framing.ts";
 import { decodeMtUdpFrame, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
 import { type RunningServer, startBnbServer } from "../src/server.ts";
+import { runAdminCommand } from "../src/tools/adminCli.ts";
 
 interface ReceivedPacket {
   isConnect: boolean;
@@ -748,16 +749,80 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p180.reader.u16()).toBe(42);
     expect(p180.reader.u32()).toBe(0x1234);
 
+    // Structured C->S 113 -> S->C 147 (sub_51F086) branch coverage (subType 0, 2, 3, 5, 13, 14)
+    const ev0 = PacketWriter.withOpcode(113, 2);
+    ev0.u8((0x0 << 4) | 0); ev0.u16(40); ev0.u16(80); ev0.u8(1); ev0.u8(2); ev0.u8(3);
+    p1.chClient.send(ev0);
+    await p1.chClient.waitOpcode(147);
+    const r147_0 = await p2.chClient.waitOpcode(147);
+    expect([r147_0.reader.u8(), r147_0.reader.u16(), r147_0.reader.u16()]).toEqual([0, 40, 80]);
+    expect([r147_0.reader.u8(), r147_0.reader.u8(), r147_0.reader.u8()]).toEqual([1, 2, 3]);
+    expect(r147_0.reader.remaining).toBe(0);
+
+    const ev2 = PacketWriter.withOpcode(113, 2);
+    ev2.u8((0x2 << 4) | 1); ev2.u16(120); ev2.u16(160);
+    p2.chClient.send(ev2);
+    await p2.chClient.waitOpcode(147);
+    const r147_2 = await p1.chClient.waitOpcode(147);
+    expect([r147_2.reader.u8(), r147_2.reader.u16(), r147_2.reader.u16()]).toEqual([0x21, 120, 160]);
+    expect(r147_2.reader.remaining).toBe(0);
+
+    const ev3 = PacketWriter.withOpcode(113, 2);
+    ev3.u8((0x3 << 4) | 1); ev3.u16(120); ev3.u16(160); ev3.u8(0);
+    p1.chClient.send(ev3);
+    await p1.chClient.waitOpcode(147);
+    const r147_3 = await p2.chClient.waitOpcode(147);
+    expect([r147_3.reader.u8(), r147_3.reader.u16(), r147_3.reader.u16(), r147_3.reader.u8()]).toEqual([0x31, 120, 160, 0]);
+    expect(r147_3.reader.remaining).toBe(0);
+
+    const ev5 = PacketWriter.withOpcode(113, 2);
+    ev5.u8((0x5 << 4) | 0); ev5.u16(40); ev5.u16(80); ev5.u8(1); ev5.u8(7); ev5.u16(100); ev5.u16(200);
+    p1.chClient.send(ev5);
+    await p1.chClient.waitOpcode(147);
+    const r147_5 = await p2.chClient.waitOpcode(147);
+    expect([r147_5.reader.u8(), r147_5.reader.u16(), r147_5.reader.u16()]).toEqual([0x50, 40, 80]);
+    expect([r147_5.reader.u8(), r147_5.reader.u8(), r147_5.reader.u16(), r147_5.reader.u16()]).toEqual([1, 7, 100, 200]);
+    expect(r147_5.reader.remaining).toBe(0);
+
+    const ev13 = PacketWriter.withOpcode(113, 2);
+    ev13.u8((0xd << 4) | 0); ev13.u16(40); ev13.u16(80); ev13.u8(9); ev13.u8(10);
+    p1.chClient.send(ev13);
+    await p1.chClient.waitOpcode(147);
+    const r147_13 = await p2.chClient.waitOpcode(147);
+    expect([r147_13.reader.u8(), r147_13.reader.u16(), r147_13.reader.u16(), r147_13.reader.u8(), r147_13.reader.u8()]).toEqual([0xd0, 40, 80, 9, 10]);
+    expect(r147_13.reader.remaining).toBe(0);
+
+    // C->S 103 (sub_593DFD): MyPage close preference save (persists status_flag, no bogus S->C 134)
+    const mpOpt = PacketWriter.withOpcode(103, 2);
+    mpOpt.u8(0);
+    mpOpt.u8(5);
+    p1.chClient.send(mpOpt);
+
+    const ev14 = PacketWriter.withOpcode(113, 2);
+    ev14.u8((0xe << 4) | 0); ev14.u16(40); ev14.u16(80); ev14.u8(1); ev14.u32(0xbeef);
+    p1.chClient.send(ev14);
+    await p1.chClient.waitOpcode(147);
+    const r147_14 = await p2.chClient.waitOpcode(147);
+    expect([r147_14.reader.u8(), r147_14.reader.u16(), r147_14.reader.u16(), r147_14.reader.u8(), r147_14.reader.u32()]).toEqual([0xe0, 40, 80, 1, 0xbeef]);
+    expect(r147_14.reader.remaining).toBe(0);
+    expect(srv.db.getCharacterByNickname("bazzi")!.status_flag).toBe(5);
+
     // P2 dies by P1 (C->S 113 subType=4 -> S->C 147 + S->C 151 GameResultData!)
     const die = PacketWriter.withOpcode(113, 2);
     die.u8((0x4 << 4) | 1);
     die.u16(200);
     die.u16(240);
-    die.u8(0);
-    die.u8(0);
+    die.u8(0); // killerSlot = P1
+    die.u8(1); // dropCnt = 1
+    die.u8(5); die.u8(6); die.u8(2); // dropped item (x=5, y=6, itemId=2)
     p2.chClient.send(die);
 
-    await p1.chClient.waitOpcode(147);
+    const r147_4 = await p1.chClient.waitOpcode(147);
+    expect([r147_4.reader.u8(), r147_4.reader.u16(), r147_4.reader.u16()]).toEqual([0x41, 200, 240]);
+    expect([r147_4.reader.u8(), r147_4.reader.u8()]).toEqual([0, 1]);
+    expect([r147_4.reader.u8(), r147_4.reader.u8(), r147_4.reader.u8()]).toEqual([5, 6, 2]);
+    expect(r147_4.reader.remaining).toBe(0);
+
     const p151 = await p1.chClient.waitOpcode(151);
     expect(p151.reader.u8()).toBe(0);
     p151.reader.u8();
@@ -2237,5 +2302,59 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p51.reader.remaining).toBe(0);
 
     c.close();
+  });
+
+  test("GM / Admin CLI (src/tools/adminCli.ts) executes all 12 management commands safely on WAL DB", async () => {
+    const ch = srv.db.getCharacterByNickname("bazzi")!;
+    const acc0 = srv.db.getAccountById(ch.account_id)!;
+    const inv0 = srv.db.getInventory(ch.id).length;
+
+    expect(await runAdminCommand(srv.db, ["help"])).toContain("give-lucci");
+    expect(await runAdminCommand(srv.db, ["stats"])).toContain("accounts");
+    expect(await runAdminCommand(srv.db, ["list-users", "--limit", "10"])).toContain("bazzi");
+
+    const lucciOut = await runAdminCommand(srv.db, ["give-lucci", "bazzi", "1234"]);
+    expect(lucciOut).toContain("+1234");
+    expect(srv.db.getCharacterById(ch.id)!.lucci).toBe(ch.lucci + 1234);
+
+    const cashOut = await runAdminCommand(srv.db, ["give-cash", "bazzi", "500"]);
+    expect(cashOut).toContain("+500");
+    expect(srv.db.getAccountById(acc0.id)!.cash_balance).toBe(acc0.cash_balance + 500);
+
+    const itemOut = await runAdminCommand(srv.db, ["give-item", "bazzi", "2001", "--qty", "3", "--days", "7"]);
+    expect(itemOut).toContain("itemId=2001");
+    expect(srv.db.getInventory(ch.id).length).toBe(inv0 + 1);
+
+    await runAdminCommand(srv.db, ["set-level", "bazzi", "42", "--exp", "99999"]);
+    const chLv = srv.db.getCharacterById(ch.id)!;
+    expect(chLv.level).toBe(42);
+    expect(chLv.exp).toBe(99999);
+
+    const cpnOut = await runAdminCommand(srv.db, [
+      "create-coupon",
+      "gmtest2026",
+      "3001",
+      "--qty",
+      "2",
+      "--days",
+      "0",
+      "--max-uses",
+      "5",
+    ]);
+    expect(cpnOut).toContain("GMTEST2026");
+
+    const memoOut = await runAdminCommand(srv.db, ["send-memo", "bazzi", "系統獎勵", "--from", "AdminGM"]);
+    expect(memoOut).toContain("AdminGM");
+
+    await runAdminCommand(srv.db, ["ban", acc0.username, "--hours", "12"]);
+    expect(srv.db.getAccountById(acc0.id)!.ban_until).toBeGreaterThan(Date.now());
+    expect(await runAdminCommand(srv.db, ["inspect", "bazzi"])).toContain("BANNED");
+
+    await runAdminCommand(srv.db, ["unban", acc0.username]);
+    expect(srv.db.getAccountById(acc0.id)!.ban_until).toBeNull();
+
+    await runAdminCommand(srv.db, ["reset-password", acc0.username, "newSecret99"]);
+    const verified = await srv.db.verifyLogin(acc0.username, "newSecret99", false);
+    expect(verified.ok).toBe(true);
   });
 });

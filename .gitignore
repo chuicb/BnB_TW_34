@@ -3,5 +3,6 @@ server/data/*.db
 server/data/*.db-wal
 server/data/*.db-shm
 server/dist/
+server/.env
 *.log
 .DS_Store

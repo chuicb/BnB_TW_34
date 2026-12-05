@@ -12,7 +12,8 @@
     "dev": "bun --watch run src/index.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "make-multisvr": "bun run src/tools/makeMultisvr.ts"
+    "make-multisvr": "bun run src/tools/makeMultisvr.ts",
+    "admin": "bun run src/tools/adminCli.ts"
   },
   "dependencies": {
     "iconv-lite": "^0.7.3"

@@ -741,16 +741,18 @@ export function handleExchangeTargetConfirm(world: WorldState, session: ClientSe
   session.send(w);
 }
 
-/** C->S 103: Room observer / extra seat ack -> S->C 134 relay. */
+/**
+ * C->S 103 (sub_593DFD, HasFlag(0) TW=enabled): MyPage close option save (`u8 playerIdx, u8 optionVal`).
+ * Fire-and-forget preference write — CA.exe TW v34 has no S->C 134 handler.
+ */
 export function handleRoomMiscAction(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.roomId === null) return;
-  const room = world.getRoom(session.channelId, session.roomId);
-  if (!room) return;
-  const rest = r.raw(r.remaining);
-  const w = PacketWriter.withOpcode(134, 3);
-  w.u8(Math.max(0, session.slotIdx));
-  w.raw(rest);
-  for (const s of world.getRoomSessions(room)) s.send(w);
+  if (!session.isAuthenticated || r.remaining < 2) return;
+  const playerIdx = r.u8();
+  const optionVal = r.u8();
+  const p = session.players[playerIdx] ?? session.primary;
+  if (!p) return;
+  p.character.status_flag = optionVal;
+  world.db.db.query("UPDATE characters SET status_flag = ? WHERE id = ?").run(optionVal, p.character.id);
 }
 
 /** C->S 93: Host starts game -> S->C 115 (sub_5015A8 -> stage 13 CGameStage). */

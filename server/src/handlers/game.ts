@@ -232,12 +232,26 @@ export function handleDestroyItem(world: WorldState, session: ClientSession, r: 
   broadcastRoom(world, room, w);
 }
 
-/** C->S 113: Player battle state event -> S->C 147 (sub_51F086: trap/rescue/death/item + S->C 151 win check). */
+/**
+ * C->S 113: Player battle state event -> S->C 147 (sub_51F086: exact switch over subType 0..14)
+ * + authoritative trap/rescue/death tracking & S->C 151 settlement check.
+ *
+ * sub_51F086 wire format after (u8 packed=(subType<<4)|slot, u16 x, u16 y):
+ *   0       : 3*u8 (use active item)
+ *   1,2,6,7,9,10,12 : (empty)
+ *   3       : u8 rescuerSlot
+ *   4       : u8 killerSlot, u8 dropCnt, dropCnt*(u8 x, u8 y, u8 itemId)
+ *             [, if AI battle (gameMode===16) or remaining>=1: u8 aiCnt, aiCnt*(u8, u16, u16)]
+ *   5       : u8 cnt, cnt*(u8 id, u16 x, u16 y)
+ *   8       : 3*u8
+ *   11      : u8
+ *   13      : 2*u8
+ *   14      : u8 flag [, if flag!==0: u32 val]
+ */
 export function handlePlayerBattleEvent(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room) return;
+  if (!room || r.remaining < 5) return;
 
-  const startPos = r.offset;
   const packed = r.u8();
   const subType = (packed >> 4) & 0x0f;
   const slotIdx = packed & 0x0f;
@@ -245,23 +259,87 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
   const y = r.u16();
   const victim = room.slots[slotIdx];
 
-  // Relay via S->C 147 (sub_51F086) to all room members
-  const rawRest = r.raw(r.remaining);
   const relay = PacketWriter.withOpcode(147, 3);
   relay.u8(packed);
   relay.u16(x);
   relay.u16(y);
-  relay.raw(rawRest);
+
+  let killerSlot = 0xff;
+  switch (subType) {
+    case 0:
+    case 8:
+      relay.u8(r.remaining >= 1 ? r.u8() : 0);
+      relay.u8(r.remaining >= 1 ? r.u8() : 0);
+      relay.u8(r.remaining >= 1 ? r.u8() : 0);
+      break;
+    case 3:
+      relay.u8(r.remaining >= 1 ? r.u8() : 0xff);
+      break;
+    case 4: {
+      killerSlot = r.remaining >= 1 ? r.u8() : 0xff;
+      const dropCnt = r.remaining >= 1 ? Math.min(r.u8(), Math.floor(r.remaining / 3)) : 0;
+      relay.u8(killerSlot);
+      relay.u8(dropCnt);
+      for (let i = 0; i < dropCnt; i++) {
+        relay.u8(r.u8());
+        relay.u8(r.u8());
+        relay.u8(r.u8());
+      }
+      if (room.gameMode === 16 || r.remaining >= 1) {
+        const aiCnt = r.remaining >= 1 ? Math.min(r.u8(), Math.floor(r.remaining / 5)) : 0;
+        relay.u8(aiCnt);
+        for (let i = 0; i < aiCnt; i++) {
+          relay.u8(r.u8());
+          relay.u16(r.u16());
+          relay.u16(r.u16());
+        }
+      }
+      break;
+    }
+    case 5: {
+      const cnt = r.remaining >= 1 ? Math.min(r.u8(), Math.floor(r.remaining / 5)) : 0;
+      relay.u8(cnt);
+      for (let i = 0; i < cnt; i++) {
+        relay.u8(r.u8());
+        relay.u16(r.u16());
+        relay.u16(r.u16());
+      }
+      break;
+    }
+    case 11:
+      relay.u8(r.remaining >= 1 ? r.u8() : 0);
+      break;
+    case 13:
+      relay.u8(r.remaining >= 1 ? r.u8() : 0);
+      relay.u8(r.remaining >= 1 ? r.u8() : 0);
+      break;
+    case 14: {
+      const flag = r.remaining >= 1 ? r.u8() : 0;
+      relay.u8(flag);
+      if (flag !== 0) {
+        relay.u32(r.remaining >= 4 ? r.u32() : 0);
+      }
+      break;
+    }
+    case 1:
+    case 2:
+    case 6:
+    case 7:
+    case 9:
+    case 10:
+    case 12:
+    default:
+      break;
+  }
+
   broadcastRoom(world, room, relay);
 
   // Authoritative state updates
-  r.seek(startPos + 5);
   if (subType === 0x2 && victim) {
     victim.trapped = true;
   } else if (subType === 0x3 && victim) {
     victim.trapped = false;
   } else if (subType === 0x4 && victim && victim.alive) {
-    const killerSlot = r.remaining >= 1 ? r.u8() : 0xff;
     victim.alive = false;
     victim.trapped = false;
     if (killerSlot !== 0xff && killerSlot !== slotIdx) {
