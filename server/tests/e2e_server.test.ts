@@ -1171,7 +1171,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(boughtUid).toBeGreaterThan(0);
 
     // Sell back bought item -> S->C 212 (sub_59967C!)
-    // C->S 286 (L468604): u32 itemId, u32 itemUid -> S->C 212 (sub_59967C case 0: str nick, u32 uid, u32 itemId, u32 deltaPayout)
+    // C->S 286 (L468604): u32 itemId, u32 slotIdxOrUid -> S->C 212 (sub_59967C case 0: str nick, u32 itemId [sub_606E15], u32 uid, u32 deltaPayout)
     const sell = PacketWriter.withOpcode(286, 2);
     sell.u32(1001);
     sell.u32(boughtUid);
@@ -1179,8 +1179,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     const p212 = await shopP1.waitOpcode(212);
     expect(p212.reader.u8()).toBe(0);
     expect(p212.reader.str()).toBe("bazzi");
+    expect(p212.reader.u32()).toBe(1001); // item_id passed to sub_606E15
     expect(p212.reader.u32()).toBe(boughtUid);
-    expect(p212.reader.u32()).toBe(1001);
     expect(p212.reader.u32()).toBeGreaterThan(0); // delta payout added to local Lucci
     expect(p212.reader.remaining).toBe(0);
 
@@ -1363,7 +1363,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     shopP1.send(ml);
     const p284 = await shopP1.waitOpcode(284);
     expect(p284.reader.u16()).toBe(0);
-    const listingId = p284.reader.u32();
+    expect(p284.reader.u32()).toBe(toSell.item_id); // sub_5E08D6: itemId for sub_604DAE + sub_61C8CF
+    expect(p284.reader.remaining).toBe(0);
 
     const shopP2 = await TestClient.open(srv.ports.shopTcp);
     const s37b = PacketWriter.withOpcode(37, 2);
@@ -1436,25 +1437,32 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p283.reader.u8()).toBe(0);
     expect(p283.reader.u8()).toBe(0);
     expect(p283.reader.u16()).toBeGreaterThanOrEqual(1);
+    const listingId = p283.reader.u32();
+    expect(p283.reader.u32()).toBe(toSell.item_id);
 
-    // Buy -> S->C 288 (u16 res, u32 listingId, u32 itemUid, raw(8) oleDate)
+    // Buy -> S->C 288 (sub_5E0DBC: u16 res, u32 itemId, u32 newBuyerLucci, raw(8) oleDate)
     const mb = PacketWriter.withOpcode(333, 2);
     mb.u32(listingId);
     shopP2.send(mb);
     const p288 = await shopP2.waitOpcode(288);
     expect(p288.reader.u16()).toBe(0);
-    expect(p288.reader.u32()).toBe(listingId);
-    expect(p288.reader.u32()).toBeGreaterThan(0);
+    expect(p288.reader.u32()).toBe(toSell.item_id); // sub_61C8CF catalog lookup
+    const buyerLucciAfter = p288.reader.u32();
+    expect(buyerLucciAfter).toBe(srv.db.getCharacterByNickname("dao")!.lucci);
+    p288.reader.raw(8);
+    expect(p288.reader.remaining).toBe(0);
 
-    // Claim -> S->C 287 (u16 res, u32 listingId, u32 claimedLucci)
+    // Claim -> S->C 287 (sub_5E0CBA: u16 res, u32 newPlayerLucci, u32 remainMarketLucci)
+    const sellerBefore = srv.db.getCharacterById(bazziRow.id)!.lucci;
     const claim = PacketWriter.withOpcode(332, 2);
     claim.u8(0);
-    claim.u32(listingId);
+    claim.u32(1234); // CA.exe CS 332 sends withdrawAmount!
     shopP1.send(claim);
     const p287 = await shopP1.waitOpcode(287);
     expect(p287.reader.u16()).toBe(0);
-    expect(p287.reader.u32()).toBe(listingId);
-    expect(p287.reader.u32()).toBe(1234);
+    expect(p287.reader.u32()).toBe(sellerBefore + 1234); // sub_58441F wallet Lucci
+    expect(p287.reader.u32()).toBe(0); // remainMarketLucci (this+23657)
+    expect(p287.reader.remaining).toBe(0);
 
     shopP1.close();
     shopP2.close();
@@ -2426,16 +2434,18 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     h.chClient.send(ml);
     const mlRes = await h.chClient.waitOpcode(284);
     expect(mlRes.reader.u16()).toBe(0);
-    const lid = mlRes.reader.u32();
+    expect(mlRes.reader.u32()).toBe(invItem.item_id);
+    const lid = srv.db.getSellerActiveListingIds(hRow0.id)[0]!;
 
     const mc = PacketWriter.withOpcode(330, 2);
     mc.u32(lid);
     h.chClient.send(mc);
     const mcRes = await h.chClient.waitOpcode(285);
     expect(mcRes.reader.u16()).toBe(0);
-    expect(mcRes.reader.u32()).toBe(lid);
+    expect(mcRes.reader.u32()).toBe(invItem.item_id);
+    expect(mcRes.reader.remaining).toBe(0);
 
-    // Guild mark item (C->S 377 -> S->C 353: sub_596A60 u8 0, u32 itemUid, u8 playerIdx=0)
+    // Guild mark item (C->S 377 -> S->C 353: sub_596A60 u8 0, u32 itemId [sub_606E15], u8 playerIdx=0)
     const markIt = srv.db.addInventoryItem(hRow0.id, 3002, 1);
     const gmUse = PacketWriter.withOpcode(377, 2);
     gmUse.u32(markIt.uid);
@@ -2443,19 +2453,19 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     h.chClient.send(gmUse);
     const p353 = await h.chClient.waitOpcode(353);
     expect(p353.reader.u8()).toBe(0);
-    expect(p353.reader.u32()).toBe(markIt.uid);
+    expect(p353.reader.u32()).toBe(3002);
     expect(p353.reader.u8()).toBe(0); // playerIdx (1P = 0)
     expect(p353.reader.remaining).toBe(0);
     expect(srv.db.getGuildById(gid)!.mark).toBe(0x4242);
 
-    // Guild member-limit item (C->S 383 -> S->C 356: sub_596D8D u8 0, u32 itemUid, u8 playerIdx=0)
+    // Guild member-limit item (C->S 383 -> S->C 356: sub_596D8D u8 0, u32 itemId [sub_606E15], u8 playerIdx=0)
     const limIt = srv.db.addInventoryItem(hRow0.id, 3003, 1);
     const glUse = PacketWriter.withOpcode(383, 2);
     glUse.u32(limIt.uid);
     h.chClient.send(glUse);
     const p356 = await h.chClient.waitOpcode(356);
     expect(p356.reader.u8()).toBe(0);
-    expect(p356.reader.u32()).toBe(limIt.uid);
+    expect(p356.reader.u32()).toBe(3003);
     expect(p356.reader.u8()).toBe(0);
     expect(p356.reader.remaining).toBe(0);
 
@@ -2484,11 +2494,11 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     delIt.str(""); // confirm string (sub_602373)
     delIt.u32(0);
     h.chClient.send(delIt);
-    // S->C 203 (sub_595DA6): 2 = SUCCESS (+ u32 uid, u32 itemId), 0 = ErrorWhileDeletingItems!
+    // S->C 203 (sub_595DA6): 2 = SUCCESS (+ u32 itemId [sub_606E15], u32 uid), 0 = ErrorWhileDeletingItems!
     const delRes = await h.chClient.waitOpcode(203);
     expect(delRes.reader.u8()).toBe(2);
-    expect(delRes.reader.u32()).toBe(returnedItem.uid);
     expect(delRes.reader.u32()).toBe(returnedItem.item_id);
+    expect(delRes.reader.u32()).toBe(returnedItem.uid);
     expect(delRes.reader.remaining).toBe(0);
 
     // Friend/extra list (C->S 314 -> S->C 240: u8 cnt=0)
@@ -4272,5 +4282,191 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     a.chClient.close();
     b.chClient.close();
     d.chClient.close();
+  });
+
+  test("34. Phase 18 audit: TW 8B CS 274 no-str delete, CS 277 0xFF unequip & itemId lookup, CS 286/279/377/383 itemId, Market SC 284/285/287/288 & partial CS 332, Guild invite SC 315(2) in Square", async () => {
+    const u1 = await loginAndEnterChannel(srv, "p18u1", "pw", 1);
+    const u2 = await loginAndEnterChannel(srv, "p18u2", "pw", 1);
+    const ch1 = srv.db.getCharacterByNickname("p18u1")!;
+    const ch2 = srv.db.getCharacterByNickname("p18u2")!;
+    srv.db.adjustLucci(ch2.id, 50000);
+
+    // 1) TW v34 exact 8-byte CS 274 (HasFlag(21)==false: u32 itemId, u32 slotIdx — NO str!)
+    //    Previously triggered RangeError: Packet underflow via r.str() on slotIdx!
+    const itDel = srv.db.addInventoryItem(ch1.id, 4011, 1);
+    const d8 = PacketWriter.withOpcode(274, 2);
+    d8.u32(4011); // item_id from sub_6000F5 (*(entry+0))
+    d8.u32(0x12340000); // slotIdx bytes whose lower u16 would explode r.str()!
+    u1.chClient.send(d8);
+    const r203 = await u1.chClient.waitOpcode(203);
+    expect(r203.reader.u8()).toBe(2); // delete OK
+    expect(r203.reader.u32()).toBe(4011); // item_id for sub_606E15
+    expect(r203.reader.u32()).toBe(itDel.uid);
+    expect(r203.reader.remaining).toBe(0);
+    expect(srv.db.getInventoryItem(ch1.id, itDel.uid)).toBeNull();
+
+    // 2) CS 277 saveMode=1 (shop exit + trailing u8 localCnt, u8 isShop), itemId lookup & 0xFF unequip
+    const eqA = srv.db.addInventoryItem(ch1.id, 4012, 1);
+    const eqB = srv.db.addInventoryItem(ch1.id, 4013, 1);
+    const eqOn = PacketWriter.withOpcode(277, 2);
+    eqOn.u8(1); // saveMode=1 (shop exit)
+    eqOn.u8(0); // playerIdx
+    eqOn.u16(2); // 2 dirty items
+    eqOn.u8(3); eqOn.u32(4012); // equip by item_id into slot 3
+    eqOn.u8(5); eqOn.u32(4013); // equip by item_id into slot 5
+    eqOn.u8(1); eqOn.u8(1); // trailing localPlayerCnt, isShop
+    u1.chClient.send(eqOn);
+    await u1.chClient.waitOpcode(197);
+    expect(srv.db.getInventoryItem(ch1.id, eqA.uid)!.equip_slot).toBe(3);
+    expect(srv.db.getInventoryItem(ch1.id, eqB.uid)!.equip_slot).toBe(5);
+
+    const eqOff = PacketWriter.withOpcode(277, 2);
+    eqOff.u8(3); // saveMode=3 (MyPage close)
+    eqOff.u8(0);
+    eqOff.u16(1);
+    eqOff.u8(0xff); eqOff.u32(4012); // 0xFF = CA.exe unequip sentinel!
+    eqOff.u8(1); eqOff.u8(0);
+    u1.chClient.send(eqOff);
+    await u1.chClient.waitOpcode(197);
+    expect(srv.db.getInventoryItem(ch1.id, eqA.uid)!.equip_slot).toBe(0); // unequipped cleanly (NOT 255!)
+    expect(srv.db.getInventoryItem(ch1.id, eqB.uid)!.equip_slot).toBe(5); // untouched!
+
+    // 3) CS 279 batch text update by item_id (sub_604DAE compares *(entry+0))
+    const tx = PacketWriter.withOpcode(279, 2);
+    tx.u8(0); tx.u8(1); tx.u32(4013); tx.str("HelloBNB");
+    u1.chClient.send(tx);
+    await u1.chClient.waitOpcode(196);
+    expect(srv.db.getInventoryItem(ch1.id, eqB.uid)!.custom_text).toBe("HelloBNB");
+
+    // 4) CS 286 resell by (item_id, slotIdx=0) -> SC 212(0, nick, itemId, uid, delta)
+    const itSell = srv.db.addInventoryItem(ch1.id, 4014, 1);
+    const rs = PacketWriter.withOpcode(286, 2);
+    rs.u32(4014);
+    rs.u32(0); // 0-based slot index from real CA.exe
+    u1.chClient.send(rs);
+    const r212 = await u1.chClient.waitOpcode(212);
+    expect(r212.reader.u8()).toBe(0);
+    expect(r212.reader.str()).toBe("p18u1");
+    expect(r212.reader.u32()).toBe(4014); // item_id for sub_606E15
+    expect(r212.reader.u32()).toBe(itSell.uid);
+    expect(r212.reader.u32()).toBeGreaterThan(0);
+    expect(r212.reader.remaining).toBe(0);
+
+    // 5) CS 377 & CS 383 by item_id -> SC 353(0, itemId, 0) & SC 356(0, itemId, 0)
+    const gc = PacketWriter.withOpcode(342, 2);
+    gc.str("P18Gld"); gc.str("18"); gc.str("intro"); gc.str("notice"); gc.str(""); gc.u32(0);
+    u1.chClient.send(gc);
+    const p296 = await u1.chClient.waitOpcode(296);
+    expect(p296.reader.u8()).toBe(1);
+    const g18 = srv.db.getGuildById(srv.db.getCharacterById(ch1.id)!.guild_id)!;
+    srv.db.addInventoryItem(ch1.id, 4015, 1);
+    srv.db.addInventoryItem(ch1.id, 4016, 1);
+    const m377 = PacketWriter.withOpcode(377, 2);
+    m377.u32(4015); m377.u32(0x7788);
+    u1.chClient.send(m377);
+    const r353 = await u1.chClient.waitOpcode(353);
+    expect(r353.reader.u8()).toBe(0);
+    expect(r353.reader.u32()).toBe(4015);
+    expect(r353.reader.u8()).toBe(0);
+    expect(r353.reader.remaining).toBe(0);
+    expect(srv.db.getGuildById(g18.id)!.mark).toBe(0x7788);
+
+    const m383 = PacketWriter.withOpcode(383, 2);
+    m383.u32(4016);
+    u1.chClient.send(m383);
+    const r356 = await u1.chClient.waitOpcode(356);
+    expect(r356.reader.u8()).toBe(0);
+    expect(r356.reader.u32()).toBe(4016);
+    expect(r356.reader.u8()).toBe(0);
+    expect(r356.reader.remaining).toBe(0);
+
+    // 6) Market: CS 329 by item_id -> SC 284(0, itemId), CS 333 -> SC 288(0, itemId, newBuyerLucci, ole8),
+    //    CS 332 partial withdraw -> SC 287(0, newPlayerLucci, remainMarketLucci) + SC 282(remain)
+    srv.db.addInventoryItem(ch1.id, 4017, 1);
+    const list1 = PacketWriter.withOpcode(329, 2);
+    list1.u32(4017); list1.u32(1000);
+    u1.chClient.send(list1);
+    const r284 = await u1.chClient.waitOpcode(284);
+    expect(r284.reader.u16()).toBe(0);
+    expect(r284.reader.u32()).toBe(4017); // item_id, NOT listingId!
+    expect(r284.reader.remaining).toBe(0);
+    const lid1 = srv.db.getSellerActiveListingIds(ch1.id)[0]!;
+
+    const buyBefore = srv.db.getCharacterById(ch2.id)!.lucci;
+    const buyP = PacketWriter.withOpcode(333, 2);
+    buyP.u32(lid1);
+    u2.chClient.send(buyP);
+    const r288 = await u2.chClient.waitOpcode(288);
+    expect(r288.reader.u16()).toBe(0);
+    expect(r288.reader.u32()).toBe(4017); // item_id for sub_61C8CF
+    expect(r288.reader.u32()).toBe(buyBefore - 1000); // newBuyerLucci for sub_58441F
+    r288.reader.raw(8);
+    expect(r288.reader.remaining).toBe(0);
+
+    // Withdraw 400 first, then remaining 600 via CS 332
+    const wBefore = srv.db.getCharacterById(ch1.id)!.lucci;
+    const wd1 = PacketWriter.withOpcode(332, 2);
+    wd1.u8(0); wd1.u32(400);
+    u1.chClient.send(wd1);
+    const r287a = await u1.chClient.waitOpcode(287);
+    expect(r287a.reader.u16()).toBe(0);
+    expect(r287a.reader.u32()).toBe(wBefore + 400);
+    expect(r287a.reader.u32()).toBe(600);
+    expect(r287a.reader.remaining).toBe(0);
+    const r282a = await u1.chClient.waitOpcode(282);
+    expect(r282a.reader.u32()).toBe(600);
+
+    const wd2 = PacketWriter.withOpcode(332, 2);
+    wd2.u8(0); wd2.u32(600);
+    u1.chClient.send(wd2);
+    const r287b = await u1.chClient.waitOpcode(287);
+    expect(r287b.reader.u16()).toBe(0);
+    expect(r287b.reader.u32()).toBe(wBefore + 1000);
+    expect(r287b.reader.u32()).toBe(0);
+    expect(r287b.reader.remaining).toBe(0);
+
+    // Cancel by item_id fallback -> SC 285(0, itemId)
+    srv.db.addInventoryItem(ch1.id, 4018, 1);
+    const list2 = PacketWriter.withOpcode(329, 2);
+    list2.u32(4018); list2.u32(555);
+    u1.chClient.send(list2);
+    const r284b = await u1.chClient.waitOpcode(284);
+    expect(r284b.reader.u16()).toBe(0);
+    expect(r284b.reader.u32()).toBe(4018);
+    const can2 = PacketWriter.withOpcode(330, 2);
+    can2.u32(4018);
+    u1.chClient.send(can2);
+    const r285b = await u1.chClient.waitOpcode(285);
+    expect(r285b.reader.u16()).toBe(0);
+    expect(r285b.reader.u32()).toBe(4018);
+    expect(r285b.reader.remaining).toBe(0);
+
+    // 7) Guild invite while target is in Square -> SC 315(2, targetName) RefuseGuildInviteBySquare!
+    //    (Previously unreachable dead code because findOnlineByNickname fell back to square!)
+    const sq2 = await TestClient.open(srv.ports.squareTcp);
+    const sa = PacketWriter.withOpcode(6, 2);
+    sa.u8(1); sa.str("p18u2"); sa.u32(u2.authKey);
+    sq2.send(sa);
+    await sq2.waitOpcode(327);
+    const ginv = PacketWriter.withOpcode(354, 2);
+    ginv.str("p18u1"); ginv.str("p18u2"); ginv.u32(g18.id); ginv.u32(g18.mark);
+    u1.chClient.send(ginv);
+    const r315 = await u1.chClient.waitOpcode(315);
+    expect(r315.reader.u8()).toBe(2); // RefuseGuildInviteBySquare
+    expect(r315.reader.str()).toBe("p18u2");
+    expect(r315.reader.remaining).toBe(0);
+
+    // Also verify CS 70 direct invite does NOT fall back to Square when target left Channel
+    u2.chClient.close();
+    await new Promise((res) => setTimeout(res, 25));
+    const ask70 = PacketWriter.withOpcode(70, 2);
+    ask70.u8(0); ask70.str("p18u2");
+    u1.chClient.send(ask70);
+    const r76 = await u1.chClient.waitOpcode(76);
+    expect(r76.reader.u8()).toBe(5); // AskExNoUser (not leaked to Square socket!)
+    expect(r76.reader.str()).toBe("p18u2");
+
+    sq2.close();
+    u1.chClient.close();
   });
 });

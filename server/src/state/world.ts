@@ -203,6 +203,26 @@ export class WorldState {
     return undefined;
   }
 
+  /** Strict service lookup — never falls back to another TCP service. */
+  public findOnlineOnService(charId: number, service: ClientSession["service"]): ClientSession | undefined {
+    for (const s of this.sessions) {
+      if (s.service === service && s.players.some((p) => p.character.id === charId)) return s;
+    }
+    return undefined;
+  }
+
+  /** Strict service nickname lookup — never falls back to another TCP service. */
+  public findOnlineByNicknameOnService(
+    nickname: string,
+    service: ClientSession["service"],
+  ): ClientSession | undefined {
+    const lower = nickname.toLowerCase();
+    for (const s of this.sessions) {
+      if (s.service === service && s.players.some((p) => p.character.nickname.toLowerCase() === lower)) return s;
+    }
+    return undefined;
+  }
+
   public findOnlineByCharId(charId: number, preferredService?: ClientSession["service"]): ClientSession | undefined {
     let fallback: ClientSession | undefined;
     for (const s of this.sessions) {

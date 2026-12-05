@@ -238,13 +238,11 @@ export function handleCouplePropose(world: WorldState, session: ClientSession, r
     sendCoupleProposeAck(session, playerIdx, 5, targetChar.nickname); // CanNotProposeSelf
     return;
   }
-  const sqSess = world.findOnlineByCharId(targetChar.id, "square");
-  if (sqSess?.service === "square") {
+  if (world.findOnlineOnService(targetChar.id, "square")) {
     sendCoupleProposeAck(session, playerIdx, 12, targetChar.nickname); // CannotProposeToSquareUser
     return;
   }
-  const chTarget = world.findOnlineByCharId(targetChar.id, "channel");
-  const target = chTarget?.service === "channel" ? chTarget : undefined;
+  const target = world.findOnlineOnService(targetChar.id, "channel");
   if (!target || target.channelId !== session.channelId) {
     sendCoupleProposeAck(session, playerIdx, 6, targetChar.nickname); // NotSameChennel
     return;
@@ -290,7 +288,7 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
   session.pendingProposal = null;
   if (!p || !prop) return;
 
-  const proposer = world.findOnlineByCharId(prop.fromCharId, "channel");
+  const proposer = world.findOnlineOnService(prop.fromCharId, "channel");
   const proposerIdx = proposer
     ? Math.max(0, proposer.players.findIndex((pl) => pl.character.id === prop.fromCharId))
     : prop.fromPlayerIdx;
@@ -324,7 +322,7 @@ export function handleCoupleBreak(world: WorldState, session: ClientSession, r: 
   selfPkt.u8(playerIdx);
   session.send(selfPkt);
 
-  const partner = world.findOnlineByCharId(partnerId, "channel");
+  const partner = world.findOnlineOnService(partnerId, "channel");
   if (partner) {
     const partnerIdx = partner.players.findIndex((pl) => pl.character.id === partnerId);
     const partnerPkt = PacketWriter.withOpcode(254, 3);
@@ -761,7 +759,17 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
   const g = world.db.getGuildById(p.character.guild_id);
   if (!g || !targetName) return;
 
-  const target = world.findOnlineByNickname(targetName, "channel");
+  // Strict service check: if target is in Square, return RefuseGuildInviteBySquare (reason=2)
+  // (Previously findOnlineByNickname(..., "channel") fell back to square, making reason=2 dead code!)
+  if (world.findOnlineByNicknameOnService(targetName, "square")) {
+    const ref = PacketWriter.withOpcode(315, 3);
+    ref.u8(2);
+    ref.str(targetName);
+    session.send(ref);
+    return;
+  }
+
+  const target = world.findOnlineByNicknameOnService(targetName, "channel");
   if (target) {
     // sub_4E0571: str inviterName, str guildName, u32 guildId, u32 guildMark, str targetName
     const ask = PacketWriter.withOpcode(311, 3);
@@ -771,16 +779,6 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
     ask.u32(g.mark);
     ask.str(targetName);
     target.send(ask);
-    return;
-  }
-
-  // If target is in Square, return RefuseGuildInviteBySquare (reason=2)
-  const sqTarget = world.findOnlineByNickname(targetName, "square");
-  if (sqTarget) {
-    const ref = PacketWriter.withOpcode(315, 3);
-    ref.u8(2);
-    ref.str(targetName);
-    session.send(ref);
   }
 }
 
@@ -809,6 +807,6 @@ export function handleGuildInviteReply(world: WorldState, session: ClientSession
   const ref = PacketWriter.withOpcode(315, 3);
   ref.u8(reason);
   ref.str(targetName || p.character.nickname);
-  const inviter = inviterName ? world.findOnlineByNickname(inviterName, "channel") : undefined;
+  const inviter = inviterName ? world.findOnlineByNicknameOnService(inviterName, "channel") : undefined;
   (inviter ?? session).send(ref);
 }

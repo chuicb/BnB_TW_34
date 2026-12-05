@@ -2,14 +2,14 @@
  * Phase 4: UserMarket (auction house) handlers (C->S 321, 324, 327..333).
  *
  * Every emitted S->C opcode & field width audited directly against CA.exe.c (TW v34):
- *   S->C 281 (sub_5DF121): u32 myLucci
- *   S->C 282 (sub_5DF105): u32 claimableLucci
+ *   S->C 281 (sub_5DF121): u32 myLucci (`this+23660`)
+ *   S->C 282 (sub_5DF105): u32 claimableLucci (`this+23657`)
  *   S->C 283 (sub_5DD7C6): u8 mainCat, u8 subCat, u16 cnt, cnt * MarketItem
- *   S->C 284 (sub_5E08D6): u16 res (0=ok), u32 listingId
- *   S->C 285 (sub_5E0AFE): u16 res (0=ok), u32 listingId
+ *   S->C 284 (sub_5E08D6): u16 res (0=ok), u32 itemId (sub_604DAE + sub_61C8CF catalog lookup!)
+ *   S->C 285 (sub_5E0AFE): u16 res (0=ok), u32 itemId (sub_604DAE + sub_61C8CF catalog lookup!)
  *   S->C 286 (sub_5DD92F): u16 cnt, cnt * MarketItem
- *   S->C 287 (sub_5E0CBA): u16 res (0=ok), u32 listingId, u32 claimedLucci
- *   S->C 288 (sub_5E0DBC): u16 res (0=ok), u32 listingId, u32 itemUid, raw(8) oleDate
+ *   S->C 287 (sub_5E0CBA): u16 res (0=ok), u32 newPlayerLucci (sub_58441F), u32 remainMarketLucci (this+23657)
+ *   S->C 288 (sub_5E0DBC): u16 res (0=ok), u32 itemId (sub_61C8CF), u32 newBuyerLucci (sub_58441F), raw(8) oleDate
  *   S->C 291 (sub_5DEC81): u32 cnt, cnt * u32 itemId (seller active / restricted list)
  */
 
@@ -58,15 +58,17 @@ export function handleMarketBrowse(world: WorldState, session: ClientSession, r:
   session.send(w);
 }
 
-/** C->S 329: Create auction listing -> S->C 284 (sub_5E08D6: u16 res, u32 listingId) + S->C 196. */
+/** C->S 329 (sub_5E2669: u32 itemId, u32 price): Create auction listing -> S->C 284 (sub_5E08D6: u16 res, u32 itemId) + S->C 196. */
 export function handleMarketList(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
-  const itemUid = r.u32();
+  const idOrItemId = r.u32();
   const price = r.u32();
-  const inv = world.db.getInventoryItem(p.character.id, itemUid);
+  const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId);
   const def = inv ? SHOP_ITEM_MAP.get(inv.item_id) : undefined;
-  const created = world.db.createMarketListing(p.character.id, itemUid, price, def?.category ?? 0, 0);
+  const created = inv
+    ? world.db.createMarketListing(p.character.id, inv.uid, price, def?.category ?? 0, 0)
+    : null;
 
   const w = PacketWriter.withOpcode(284, 3);
   if (!created) {
@@ -76,22 +78,22 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
     return;
   }
   w.u16(0);
-  w.u32(created.id);
+  w.u32(created.item_id); // sub_5E08D6: passed to sub_604DAE(inv, v18) & sub_61C8CF(catalog, v18)
   session.send(w);
   sendFullInventory(world, session);
 }
 
-/** C->S 330: Cancel own listing -> S->C 285 (sub_5E0AFE: u16 res, u32 listingId). */
+/** C->S 330 (sub_5DB948: u32 listingId): Cancel own listing -> S->C 285 (sub_5E0AFE: u16 res, u32 itemId). */
 export function handleMarketCancel(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
-  const listingId = r.u32();
-  const ok = world.db.cancelMarketListing(p.character.id, listingId);
+  const listingOrItemId = r.u32();
+  const cancelled = world.db.cancelMarketListing(p.character.id, listingOrItemId);
   const w = PacketWriter.withOpcode(285, 3);
-  w.u16(ok ? 0 : 1);
-  w.u32(listingId);
+  w.u16(cancelled.ok ? 0 : 1);
+  w.u32(cancelled.ok ? cancelled.itemId : 0); // sub_5E0AFE: passed to sub_604DAE & sub_61C8CF
   session.send(w);
-  if (ok) sendFullInventory(world, session);
+  if (cancelled.ok) sendFullInventory(world, session);
 }
 
 /** C->S 331 (L420132: str keyword, u16 page, u8 sortType): Search market -> S->C 286. */
@@ -109,28 +111,39 @@ export function handleMarketSearch(world: WorldState, session: ClientSession, r:
   session.send(w);
 }
 
-/** C->S 332: Claim market sale proceeds -> S->C 287 (sub_5E0CBA: u16 res, u32 listingId, u32 claimedLucci) + S->C 281. */
+/**
+ * C->S 332 (sub_5DF3EA L422964: u8 playerIdx, u32 withdrawAmount):
+ * Claim/withdraw market sale proceeds -> S->C 287 (sub_5E0CBA: u16 res, u32 newPlayerLucci, u32 remainMarketLucci)
+ * + S->C 281 + S->C 282.
+ */
 export function handleMarketClaim(world: WorldState, session: ClientSession, r: PacketReader): void {
   const playerIdx = r.u8();
-  const listingId = r.u32();
+  const amountOrListingId = r.u32();
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
-  const { claimed } = world.db.claimMarketProceeds(p.character.id, listingId);
+  const { claimed, remaining } = world.db.claimMarketProceeds(p.character.id, amountOrListingId);
   const ch = world.db.getCharacterById(p.character.id)!;
   p.character = ch;
 
   const w = PacketWriter.withOpcode(287, 3);
   w.u16(claimed > 0 ? 0 : 1);
-  w.u32(listingId);
-  w.u32(claimed);
+  w.u32(ch.lucci); // sub_5E0CBA L424100: sub_58441F(this, v9) sets player wallet Lucci!
+  w.u32(remaining); // sub_5E0CBA L424101: sets this+23657 remaining claimable market Lucci!
   session.send(w);
 
   const p281 = PacketWriter.withOpcode(281, 3);
   p281.u32(ch.lucci);
   session.send(p281);
+
+  const p282 = PacketWriter.withOpcode(282, 3);
+  p282.u32(remaining);
+  session.send(p282);
 }
 
-/** C->S 333: Buy a market listing -> S->C 288 (sub_5E0DBC: u16 res, u32 listingId, u32 itemUid, raw(8) oleDate). */
+/**
+ * C->S 333 (sub_5E491F: u32 listingId): Buy a market listing
+ * -> S->C 288 (sub_5E0DBC: u16 res, u32 itemId, u32 newBuyerLucci, raw(8) oleDate).
+ */
 export function handleMarketBuy(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
@@ -139,16 +152,16 @@ export function handleMarketBuy(world: WorldState, session: ClientSession, r: Pa
   const w = PacketWriter.withOpcode(288, 3);
   if (!res.ok) {
     w.u16(res.code);
-    w.u32(listingId);
     w.u32(0);
+    w.u32(p.character.lucci);
     w.oleDate(0);
     session.send(w);
     return;
   }
   p.character.lucci = res.buyerLucci;
   w.u16(0);
-  w.u32(listingId);
-  w.u32(res.item.uid);
+  w.u32(res.listing.item_id); // sub_5E0DBC L424180: sub_61C8CF(catalog, v25) item catalog lookup!
+  w.u32(res.buyerLucci); // sub_5E0DBC L424225: sub_58441F(this, v23) updates buyer wallet Lucci!
   w.oleDate(res.item.expire_ms);
   session.send(w);
 

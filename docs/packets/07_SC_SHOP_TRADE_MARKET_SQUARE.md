@@ -20,9 +20,9 @@
 | `199` | `0x00C7` | `sub_586535` / `595C4A` | `u32 cashBalance`, `u8 okFlag`（TW 須送 **`1`**；送 **`0`** 會觸發 `Sleep(5)` + 重送 `C→S 272(1)` 迴圈！） *(CN `IsNation(4)` 另接 `str`)* | **點數餘額查詢回覆**（對應 `C→S 272`） |
 | `200` | `0x00C8` | `sub_587D68` / `59998F` / `642AAA` + **`sub_612C03`** | **直接為 `BuyResult`（無前導 `playerIdx`／`shopItemId`！**三處函式皆先 `a2[7]=0; R_u16(a2);` 倒回重讀封包 `opcode=200`，`587D68` 開頭 `R_u8` 僅預讀 `status`！）<br>**`BuyResult` (`sub_612C03`)**：`u8 status`：<br>· `0, 2, 21` = 成功：`raw(8) expireTime64`<br>· `4` = 對方已持有：`u32 itemId, str target, str msg` *(KR 另有 `str`)*<br>· `6, 9, 15, 18` = 額度／數量／期限／前置限制：`u32 limitOrReqItemId`<br>· 其他失敗碼：`1/5/22`=ErrorBuying, `3`=NotRegisteredUser, `7`=GiftUnderAge, `8`=NotReadyFunction, `10/11`=SSNMismatched, `12`=NexonPassMismatched, `13`=YouGotFreeItemAlready, `16`=CannotPresentForLevel, `19`=QuestItemFail, `20`=CoupleBuyFail | **購買商品／續期回覆**（對應 `C→S 273 / 285`） |
 | `202` | `0x00CA` | `sub_60F3F8` | `u8 status, u32 a, u32 b` | **點數儲值網頁啟動**（對應 `C→S 281`；會**最小化 `CA.exe` 並呼叫 `ShellExecuteA("open", url)`**，切勿於 `C→S 37` 登入商場時自動下發！） |
-| `203` | `0x00CB` | `sub_595DA6` (`MyPage`) | `u8 code`（**`2`=刪除成功**，後接 `u32 itemUid, u32 itemId`；**`0`=`ErrorWhileDeletingItems`**；`1`=SSNMismatched；`3`=NexonPassMismatched） | 刪除背包道具回覆（對應 `C→S 274`） |
+| `203` | `0x00CB` | `sub_595DA6` (`MyPage`) | `u8 code`（**`2`=刪除成功**，後接 `u32 itemId`［傳入 `sub_606E15` 比對 `*(entry+0)`］, `u32 uid`［unused］；**`0`=`ErrorWhileDeletingItems`**；`1`=SSNMismatched；`3`=NexonPassMismatched） | 刪除背包道具回覆（對應 `C→S 274`） |
 | `205` | `0x00CD` | `sub_58A45C` + `588A62` | `u8 code`（**TW `IsNation(8)`** 走 `588A62` 錯誤碼表；**非零成功極性：`code==1` 為成功**、`3`=已使用）：<br>· 成功（`code==1`）：`u32 cnt, raw(8) serverNowOleDate, cnt × (u32 itemId, u32 qty, u32 days, u32 uid)`（`days==0` 視為永久 `100000` 日）<br>· 失敗 `code==19`（非TW為 `9`）：`u16 maxCount`（`CantPresentExceed`）；其餘 `0, 2..20, 99` 無尾欄 | **序號／酷碰券兌換回覆**（對應 `C→S 284`） |
-| `212` | `0x00D4` | `sub_59967C` (`MyPage`) | `u8 code`：`0`=`str nick, u32 itemUid, u32 itemId (unused), u32 deltaPayout`（**第 4 欄為增量 Lucci，`cur + delta`！**）；`1`=失敗；`2`=功能關閉 | **道具回售換 Lucci 回覆**（對應 `C→S 286`） |
+| `212` | `0x00D4` | `sub_59967C` (`MyPage`) | `u8 code`：`0`=`str nick, u32 itemId`［傳入 `sub_606E15` 比對 `*(entry+0)`］`, u32 uid (unused), u32 deltaPayout`（**第 4 欄為增量 Lucci，`cur + delta`！**）；`1`=失敗；`2`=功能關閉 | **道具回售換 Lucci 回覆**（對應 `C→S 286`） |
 | `214` | `0x00D6` | `sub_58991E` | `u32 rewardKind`：`0`=無/略過；`1`=`u32 uid, u32 itemId, u32 param`（道具）；`2`=`u32 lucciWon, u32 unused`（加 Lucci 並顯示 `QMarkSysMsgGetLucci`） | **問號優惠券輪盤獎勵回覆**（對應 `C→S 288`） |
 | `215` | `0x00D7` | inline | `u32 itemId` | 刷新單一商品顯示 |
 | `238` | `0x00EE` | `sub_58599C` | `str targetName, u32 shopItemId, raw(8) time64` + `BuyResult` | 贈送禮物確認結果 |
@@ -44,8 +44,8 @@
 | `221` | `0x00DD` | `sub_58D3EB` | `SlotAppearanceCompact, u32 a, u32 b` | 他人商場／衣櫃預覽（對應 `C→S 293`） |
 | `222` | `0x00DE` | `sub_58DBB5` | `str introText` | 他人個人簽名／留言（對應 `C→S 292`） |
 | `262` | `0x0106` | `sub_593DF2` → `617874` | `u32 cnt, cnt × (u8, u32, str)` | 快捷／設定更新 |
-| `353` | `0x0161` | `sub_596A60` | `u8 err`（`0`=`u32 itemUid, u8 playerIdx`［`sub_606E15` 從該角色背包移除道具並重送 `C→S 314`］；`24`=非成員, `25`=非會長, `27`=無效道具） | 使用**公會徽章**道具結果（對應 `C→S 377`） |
-| `356` | `0x0164` | `sub_596D8D` | `u8 err`（`0`=`u32 itemUid, u8 playerIdx`［顯示 `GuildMemberLimitChanged` 並重送 `C→S 314`］；`24,25,27`=錯誤） | 使用**公會人數上限擴充**道具結果（對應 `C→S 383`） |
+| `353` | `0x0161` | `sub_596A60` | `u8 err`（`0`=`u32 itemId, u8 playerIdx`［`sub_606E15` 比對 `*(entry+0)` 從該角色背包移除道具並重送 `C→S 314`］；`24`=非成員, `25`=非會長, `27`=無效道具） | 使用**公會徽章**道具結果（對應 `C→S 377`） |
+| `356` | `0x0164` | `sub_596D8D` | `u8 err`（`0`=`u32 itemId, u8 playerIdx`［`sub_606E15` 比對 `*(entry+0)` 移除道具、顯示 `GuildMemberLimitChanged` 並重送 `C→S 314`］；`24,25,27`=錯誤） | 使用**公會人數上限擴充**道具結果（對應 `C→S 383`） |
 
 ---
 
@@ -112,11 +112,11 @@
 | `281` | `0x0119` | `sub_5DF121` | `u32 myLucci` | 更新持有 Lucci |
 | `282` | `0x011A` | `sub_5DF105` | `u32 claimableLucci` | 更新可領取拍賣收益 |
 | `283` | `0x011B` | `sub_5DD7C6` | `u8 mainCat, u8 subCat, u16 cnt, cnt × MarketItem` | **分類瀏覽清單**（對應 `C→S 328`） |
-| `284` | `0x011C` | `sub_5E08D6` | `u16 result, u32 listingId` | 上架道具結果（對應 `C→S 329`） |
-| `285` | `0x011D` | `sub_5E0AFE` | `u16 result, u32 listingId` | 下架道具結果（對應 `C→S 330`） |
+| `284` | `0x011C` | `sub_5E08D6` | `u16 result, u32 itemId`（`sub_604DAE` + `sub_61C8CF` 目錄查詢，非 `listingId`！） | 上架道具結果（對應 `C→S 329`） |
+| `285` | `0x011D` | `sub_5E0AFE` | `u16 result, u32 itemId`（`sub_604DAE` + `sub_61C8CF` 目錄查詢，非 `listingId`！） | 下架道具結果（對應 `C→S 330`） |
 | `286` | `0x011E` | `sub_5DE1D7` → `5DD92F` | `u16 cnt, cnt × MarketItem`（`0`=`UMItemNotFound`） | **關鍵字搜尋結果**（對應 `C→S 331`） |
-| `287` | `0x011F` | `sub_5E0CBA` | `u16 result, u32 listingId, u32 remainLucci` | 領取收益結果（對應 `C→S 332`） |
-| `288` | `0x0120` | `sub_5E0DBC` | `u16 result, u32 listingId, u32 itemId, raw(8) expireTime64` | 購買市集商品結果（對應 `C→S 333`） |
+| `287` | `0x011F` | `sub_5E0CBA` | `u16 result, u32 newPlayerLucci, u32 remainMarketLucci`（`sub_58441F` 設錢包、`this+23657` 設剩餘收益！） | 提領收益結果（對應 `C→S 332`） |
+| `288` | `0x0120` | `sub_5E0DBC` | `u16 result, u32 itemId, u32 newBuyerLucci, raw(8) expireTime64`（`sub_61C8CF` + `sub_58441F`！） | 購買市集商品結果（對應 `C→S 333`） |
 | `289, 290` | `0x121,0x122` | `589C86` / `589F59` | 同 `CLobbyStage` | 到期／售出推播 |
 | `291` | `0x0123` | `sub_5DEC81` | `u32 cnt, cnt × u32 itemId` | 我的拍賣／限制清單 |
 | `366` | `0x016E` | `sub_5DEFAD` | *(empty)* | 市集狀態重設 |

@@ -355,6 +355,24 @@ export class GameDatabase {
     );
   }
 
+  public getInventoryByItemId(charId: number, itemId: number): InventoryRow | null {
+    return (
+      (this.db
+        .query("SELECT * FROM inventory WHERE char_id = ? AND item_id = ? ORDER BY uid ASC LIMIT 1")
+        .get(charId, itemId) as InventoryRow | null) ?? null
+    );
+  }
+
+  /**
+   * Resolve an inventory row by either DB `uid` or catalog `item_id`.
+   * CA.exe's 200-byte CInventory entry stores `item_id` at byte `+0` (used by sub_6000F5,
+   * sub_6047F4, sub_604DAE, sub_606E15), while older clients/tests pass `uid`.
+   */
+  public resolveInventoryItem(charId: number, idOrItemId: number): InventoryRow | null {
+    if (idOrItemId <= 0) return null;
+    return this.getInventoryItem(charId, idOrItemId) ?? this.getInventoryByItemId(charId, idOrItemId);
+  }
+
   public addInventoryItem(
     charId: number,
     itemId: number,
@@ -823,12 +841,24 @@ export class GameDatabase {
     return matched.slice(offset, offset + pageSize);
   }
 
-  public cancelMarketListing(sellerId: number, listingId: number): boolean {
-    const l = this.getMarketListingById(listingId);
-    if (!l || l.seller_id !== sellerId || l.status !== 0) return false;
-    this.db.query("UPDATE market_listings SET status = 3 WHERE id = ?").run(listingId);
+  public cancelMarketListing(sellerId: number, listingOrItemId: number): { ok: boolean; itemId: number } {
+    let l = this.getMarketListingById(listingOrItemId);
+    if (!l || l.seller_id !== sellerId || l.status !== 0) {
+      l =
+        (this.db
+          .query(
+            `SELECT m.*, c.nickname AS seller_name
+             FROM market_listings m
+             JOIN characters c ON c.id = m.seller_id
+             WHERE m.seller_id = ? AND m.item_id = ? AND m.status = 0
+             ORDER BY m.id DESC LIMIT 1`,
+          )
+          .get(sellerId, listingOrItemId) as MarketListingRow | null) ?? null;
+    }
+    if (!l) return { ok: false, itemId: 0 };
+    this.db.query("UPDATE market_listings SET status = 3 WHERE id = ?").run(l.id);
     this.addInventoryItem(sellerId, l.item_id, l.quantity);
-    return true;
+    return { ok: true, itemId: l.item_id };
   }
 
   public buyMarketListing(
@@ -857,8 +887,8 @@ export class GameDatabase {
     return row.s;
   }
 
-  public claimMarketProceeds(sellerId: number, listingId: number): { claimed: number; remaining: number } {
-    if (listingId === 0) {
+  public claimMarketProceeds(sellerId: number, amountOrListingId: number): { claimed: number; remaining: number } {
+    if (amountOrListingId === 0) {
       const total = this.getClaimableMarketLucci(sellerId);
       if (total > 0) {
         this.db.query("UPDATE market_listings SET status = 3 WHERE seller_id = ? AND status = 1").run(sellerId);
@@ -866,13 +896,37 @@ export class GameDatabase {
       }
       return { claimed: total, remaining: 0 };
     }
-    const l = this.getMarketListingById(listingId);
-    if (!l || l.seller_id !== sellerId || l.status !== 1) {
-      return { claimed: 0, remaining: this.getClaimableMarketLucci(sellerId) };
+    // Check if argument matches a specific sold listing ID owned by seller
+    const l = this.getMarketListingById(amountOrListingId);
+    if (l && l.seller_id === sellerId && l.status === 1) {
+      this.db.query("UPDATE market_listings SET status = 3 WHERE id = ?").run(amountOrListingId);
+      this.adjustLucci(sellerId, l.price);
+      return { claimed: l.price, remaining: this.getClaimableMarketLucci(sellerId) };
     }
-    this.db.query("UPDATE market_listings SET status = 3 WHERE id = ?").run(listingId);
-    this.adjustLucci(sellerId, l.price);
-    return { claimed: l.price, remaining: this.getClaimableMarketLucci(sellerId) };
+    // Real CA.exe C->S 332 (sub_5DF3EA L422964): u8 playerIdx, u32 withdrawAmount (j__atol from edit box)
+    const total = this.getClaimableMarketLucci(sellerId);
+    if (amountOrListingId > 0 && amountOrListingId <= total) {
+      const tx = this.db.transaction(() => {
+        const rows = this.db
+          .query("SELECT id, price FROM market_listings WHERE seller_id = ? AND status = 1 ORDER BY id ASC")
+          .all(sellerId) as Array<{ id: number; price: number }>;
+        let need = amountOrListingId;
+        for (const row of rows) {
+          if (need <= 0) break;
+          if (row.price <= need) {
+            this.db.query("UPDATE market_listings SET status = 3 WHERE id = ?").run(row.id);
+            need -= row.price;
+          } else {
+            this.db.query("UPDATE market_listings SET price = ? WHERE id = ?").run(row.price - need, row.id);
+            need = 0;
+          }
+        }
+        this.adjustLucci(sellerId, amountOrListingId);
+      });
+      tx();
+      return { claimed: amountOrListingId, remaining: this.getClaimableMarketLucci(sellerId) };
+    }
+    return { claimed: 0, remaining: total };
   }
 
   public getSellerActiveListingIds(sellerId: number): number[] {

@@ -132,7 +132,7 @@ export function handleDirectInvite(world: WorldState, session: ClientSession, r:
   if (!p || r.remaining < 3) return;
   const kind = r.u8();
   const targetName = r.str().trim();
-  const target = world.findOnlineByNickname(targetName, "channel");
+  const target = world.findOnlineByNicknameOnService(targetName, "channel");
   if (!target) {
     // sub_4D185E case 5: AskExNoUser (str targetName)
     const miss = PacketWriter.withOpcode(76, 3);
@@ -186,7 +186,7 @@ export function handleRoomInvite(world: WorldState, session: ClientSession, r: P
   const targetName = r.str().trim();
   const roomKind = r.remaining >= 1 ? r.u8() : 0;
 
-  const target = world.findOnlineByNickname(targetName, "channel");
+  const target = world.findOnlineByNicknameOnService(targetName, "channel");
   if (!target) return;
   const room = world.getRoom(session.channelId, roomId);
   if (!room) return;

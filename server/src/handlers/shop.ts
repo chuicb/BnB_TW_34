@@ -125,27 +125,38 @@ function sendBuyFail(session: ClientSession, errCode: number): void {
 }
 
 /**
- * C->S 274 (sub_602373): Delete inventory item (u32 itemUid, [str confirmStr, u32 subId])
+ * C->S 274 (sub_602373 L453891): Delete inventory item:
+ *   - TW v34 (`HasFlag(21)==false`, 8B): `u32 itemId, u32 slotIdx` (NO confirmation `str`!)
+ *   - Non-TW (`HasFlag(21)==true`, >=10B): `u32 itemId, str confirmStr, u32 slotIdx`
+ *   - Short (4B): `u32 uidOrItemId`
  * -> S->C 203 (sub_595DA6):
- *   status == 2 + u32 itemUid + u32 itemId = SUCCESS (removes item from UI!)
+ *   status == 2 + u32 itemId (passed to sub_606E15 matching *(entry+0)) + u32 uid (unused) = SUCCESS
  *   status == 0 = ErrorWhileDeletingItems (1 = invalid SSN, 3 = invalid password)
  */
 export function handleDeleteItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 4) return;
   const firstId = r.u32();
-  if (r.remaining >= 2) r.str(); // optional password / SSN confirmation string (sub_602373)
-  const secondId = r.remaining >= 4 ? r.u32() : 0;
+  let secondId = 0;
+  if (r.remaining === 4) {
+    // Real TW v34 CA.exe (HasFlag(21)==false): 8-byte packet (u32 itemId, u32 slotIdx) — never call r.str()!
+    secondId = r.u32();
+  } else if (r.remaining >= 6) {
+    // HasFlag(21) confirmation string form: u32 id, str confirmStr, u32 secondId
+    r.str();
+    if (r.remaining >= 4) secondId = r.u32();
+  }
 
   const existing =
     world.db.getInventoryItem(p.character.id, firstId) ??
-    (secondId > 0 ? world.db.getInventoryItem(p.character.id, secondId) : null);
+    (secondId > 0 ? world.db.getInventoryItem(p.character.id, secondId) : null) ??
+    world.db.getInventoryByItemId(p.character.id, firstId);
 
   const w = PacketWriter.withOpcode(203, 3);
   if (existing && world.db.deleteInventoryItem(p.character.id, existing.uid)) {
-    w.u8(2); // 2 = delete OK (sub_595DA6 case 2 reads 2 x u32!)
+    w.u8(2); // 2 = delete OK (sub_595DA6 case 2 reads 2 x u32; first goes to sub_606E15)
+    w.u32(existing.item_id); // sub_606E15 compares *(entry+0) === item_id!
     w.u32(existing.uid);
-    w.u32(existing.item_id);
   } else {
     w.u8(0); // 0 = ErrorWhileDeletingItems
   }
@@ -168,7 +179,13 @@ export function handleShopItemCheck(_session: ClientSession, r: PacketReader): v
   }
 }
 
-/** C->S 277: Save dirty equipment changes -> S->C 197. */
+/**
+ * C->S 277 (sub_6047F4): Save dirty equipment changes:
+ *   `u8 saveMode (0..3), u8 playerIdx, u16 dirtyCnt, dirtyCnt * (u8 equipSlot, u32 itemId)`
+ *   + if `saveMode === 1 || saveMode === 3`: `u8 localPlayerCnt, u8 isShop`.
+ * NOTE: CA.exe uses `0xFF` (255) for unequipped (`L459386`) and writes `*(entry+0) = item_id`
+ * (`L455796`). Never clear `WHERE equip_slot = 255` to `0` (would promote unequipped rows).
+ */
 export function handleSaveEquipment(world: WorldState, session: ClientSession, r: PacketReader): void {
   const saveMode = r.u8();
   const playerIdx = r.u8();
@@ -177,14 +194,26 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
 
   const dirtyCnt = r.remaining >= 2 ? r.u16() : 0;
   for (let i = 0; i < dirtyCnt && r.remaining >= 5; i++) {
-    const slotType = r.u8();
-    const itemUid = r.u32();
-    world.db.db
-      .query("UPDATE inventory SET equip_slot = 0 WHERE char_id = ? AND equip_slot = ?")
-      .run(p.character.id, slotType);
-    if (itemUid !== 0) {
-      world.db.updateInventoryEquip(p.character.id, itemUid, slotType);
+    const rawSlot = r.u8();
+    const idOrItemId = r.u32();
+    const isUnequip = rawSlot === 0 || rawSlot === 0xff;
+    const item = idOrItemId !== 0 ? world.db.resolveInventoryItem(p.character.id, idOrItemId) : null;
+    if (isUnequip) {
+      if (item) {
+        world.db.updateInventoryEquip(p.character.id, item.uid, 0);
+      }
+    } else {
+      world.db.db
+        .query("UPDATE inventory SET equip_slot = 0 WHERE char_id = ? AND equip_slot = ?")
+        .run(p.character.id, rawSlot);
+      if (item) {
+        world.db.updateInventoryEquip(p.character.id, item.uid, rawSlot);
+      }
     }
+  }
+  if ((saveMode === 1 || saveMode === 3) && r.remaining >= 2) {
+    r.u8(); // localPlayerCnt
+    r.u8(); // isShop (1=shop exit, 0=MyPage close)
   }
 
   const w = PacketWriter.withOpcode(197, 3);
@@ -207,16 +236,19 @@ export function handleSetMacro(world: WorldState, session: ClientSession, r: Pac
   sendFullMacros(world, session);
 }
 
-/** C->S 279: Batch update text items -> S->C 196. */
+/** C->S 279 (L151457: u8 playerIdx, u8 count, count*(u32 itemId, str text)): Batch update text items -> S->C 196. */
 export function handleBatchUpdateItemText(world: WorldState, session: ClientSession, r: PacketReader): void {
   const playerIdx = r.u8();
   const count = Math.min(24, r.u8());
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
-  for (let i = 0; i < count; i++) {
-    const uid = r.u32();
+  for (let i = 0; i < count && r.remaining >= 6; i++) {
+    const idOrItemId = r.u32();
     const text = r.str().slice(0, 64);
-    world.db.updateInventoryText(p.character.id, uid, text);
+    const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId);
+    if (inv) {
+      world.db.updateInventoryText(p.character.id, inv.uid, text);
+    }
   }
   sendFullInventory(world, session);
 }
@@ -390,16 +422,19 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
 }
 
 /**
- * C->S 286 (L468604: u32 itemId, u32 itemUid): Sell back inventory item for Lucci
- * -> S->C 212 (sub_59967C case 0: str nick, u32 itemUid, u32 itemId, u32 deltaPayout).
+ * C->S 286 (L468604: u32 itemId, u32 slotIdxOrUid): Sell back inventory item for Lucci
+ * -> S->C 212 (sub_59967C case 0: str nick, u32 itemId [passed to sub_606E15], u32 uid [unused], u32 deltaPayout).
  * NOTE: sub_59967C ignores field 3 and ADDS field 4 as DELTA Lucci (v24 + curLucci)!
  */
 export function handleSellItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || r.remaining < 4) return;
   const first = r.u32();
-  const itemUid = r.remaining >= 4 ? r.u32() : first; // CA.exe sends (u32 itemId, u32 itemUid)
-  const inv = world.db.getInventoryItem(p.character.id, itemUid);
+  const second = r.remaining >= 4 ? r.u32() : 0;
+  const inv =
+    (second > 0 ? world.db.getInventoryItem(p.character.id, second) : null) ??
+    world.db.getInventoryItem(p.character.id, first) ??
+    world.db.getInventoryByItemId(p.character.id, first);
   const w = PacketWriter.withOpcode(212, 3);
   if (!inv) {
     w.u8(1); // fail ("ResellItemFail")
@@ -408,15 +443,15 @@ export function handleSellItem(world: WorldState, session: ClientSession, r: Pac
   }
   const def = SHOP_ITEM_MAP.get(inv.item_id);
   const payout = def?.sellBackLucci ?? 100;
-  world.db.deleteInventoryItem(p.character.id, itemUid);
+  world.db.deleteInventoryItem(p.character.id, inv.uid);
   const newLucci = world.db.adjustLucci(p.character.id, payout);
   p.character.lucci = newLucci;
 
-  // sub_59967C case 0: str nick, u32 itemUid, u32 itemId (unused), u32 deltaPayout (added to client Lucci!)
+  // sub_59967C case 0: str nick, u32 itemId (sub_606E15 compares *(entry+0)), u32 uid (unused), u32 deltaPayout
   w.u8(0);
   w.str(p.character.nickname);
-  w.u32(itemUid);
   w.u32(inv.item_id);
+  w.u32(inv.uid);
   w.u32(payout);
   session.send(w);
 }
@@ -739,14 +774,15 @@ export function handleShopBanner(world: WorldState, session: ClientSession): voi
 }
 
 /**
- * C->S 377 (L454071: u32 itemUid, [u32 markCode]): Use guild mark item from inventory
+ * C->S 377 (L454071 + sub_60FFF4: u32 itemId, u32 markCode): Use guild mark item from inventory
  * -> S->C 353 (sub_596A60: u8 err [0=ok, 24=NotGuildMember, 25=NotGuildMaster, 27=UseInvalidItem],
- *    [if 0: u32 itemUid, u8 playerIdx (0=1P, 1=2P)]).
+ *    [if 0: u32 itemId (sub_606E15 compares *(entry+0)), u8 playerIdx (0=1P, 1=2P)]).
  */
 export function handleUseGuildMarkItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || r.remaining < 4) return;
-  const itemUid = r.u32();
+  p.character = world.db.getCharacterById(p.character.id) ?? p.character;
+  const idOrItemId = r.u32();
   const markCode = r.remaining >= 4 ? r.u32() : 0;
   const w = PacketWriter.withOpcode(353, 3);
   if (p.character.guild_id <= 0) {
@@ -760,30 +796,31 @@ export function handleUseGuildMarkItem(world: WorldState, session: ClientSession
     session.send(w);
     return;
   }
-  const inv = world.db.getInventoryItem(p.character.id, itemUid);
+  const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId);
   if (!inv) {
     w.u8(27); // UseInvalidItem
     session.send(w);
     return;
   }
-  world.db.deleteInventoryItem(p.character.id, itemUid);
+  world.db.deleteInventoryItem(p.character.id, inv.uid);
   world.db.updateGuildMark(p.character.guild_id, markCode);
 
-  w.u8(0); // ok -> client removes itemUid from playerIdx inventory & pops "GuildMarkChanged"
-  w.u32(itemUid);
+  w.u8(0); // ok -> sub_606E15 removes item_id from playerIdx inventory & pops "GuildMarkChanged"
+  w.u32(inv.item_id);
   w.u8(0); // playerIdx (0 = 1P)
   session.send(w);
 }
 
 /**
- * C->S 383 (L454064: u32 itemUid): Use guild member-limit expansion item from inventory
+ * C->S 383 (L454064: u32 itemId): Use guild member-limit expansion item from inventory
  * -> S->C 356 (sub_596D8D: u8 err [0=ok, 24=NotGuildMember, 25=NotGuildMaster, 27=UseInvalidItem],
- *    [if 0: u32 itemUid, u8 playerIdx (0=1P, 1=2P)]).
+ *    [if 0: u32 itemId (sub_606E15 compares *(entry+0)), u8 playerIdx (0=1P, 1=2P)]).
  */
 export function handleUseGuildLimitItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || r.remaining < 4) return;
-  const itemUid = r.u32();
+  p.character = world.db.getCharacterById(p.character.id) ?? p.character;
+  const idOrItemId = r.u32();
   const w = PacketWriter.withOpcode(356, 3);
   if (p.character.guild_id <= 0) {
     w.u8(24); // NotGuildMember
@@ -796,16 +833,16 @@ export function handleUseGuildLimitItem(world: WorldState, session: ClientSessio
     session.send(w);
     return;
   }
-  const inv = world.db.getInventoryItem(p.character.id, itemUid);
+  const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId);
   if (!inv) {
     w.u8(27); // UseInvalidItem
     session.send(w);
     return;
   }
-  world.db.deleteInventoryItem(p.character.id, itemUid);
+  world.db.deleteInventoryItem(p.character.id, inv.uid);
 
-  w.u8(0); // ok -> client removes itemUid from playerIdx inventory & pops "GuildMemberLimitChanged"
-  w.u32(itemUid);
+  w.u8(0); // ok -> sub_606E15 removes item_id from playerIdx inventory & pops "GuildMemberLimitChanged"
+  w.u32(inv.item_id);
   w.u8(0); // playerIdx (0 = 1P)
   session.send(w);
 }
