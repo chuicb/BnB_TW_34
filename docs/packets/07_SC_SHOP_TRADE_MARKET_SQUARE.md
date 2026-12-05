@@ -59,19 +59,19 @@
 | `295` | `0x0127` | `sub_5BDDF3` | `u32 myGrade, u8 hasGuild`, *`[if !=0: u32 id, str name, str master, u8 joinMode, str intro, u32 mark, u16 memCnt, str notice, u32 pts, u8 f1, u16 minLv, u32 r1, u32 r2, u32 myGrade3, str createdDate, u32 f2]`*（`myGrade3==3` 啟用會長管理介面） | 公會完整資訊（對應 `C→S 335`） |
 | `296` | `0x0128` | `5AEFAE` / `5C28D0` | `u8 ok`（**非零成功：`1`=成功、`0`=失敗**）, *`[if ok!=0: str guildName, u32 guildId]`* | **建立公會結果**（對應 `C→S 342`） |
 | `297` | `0x0129` | `sub_5BB9A0` | `u16 cnt, cnt × GuildMember`（`0`=`NoSearchResult`） | 搜尋公會成員結果（對應 `C→S 344`） |
-| `298` | `0x012A` | `59A573` / `4DFC86` | `u8 code`（`0`=`CannotJoinGuild`, `1`=入會成功, `2`=取消/拒絕, `3`=退會）, `u8 pIdx, str name`, *`[if code==1: u32 guildId, u32 mark]`* | 入會／退會結果通知 |
-| `299` | `0x012B` | `sub_5BC339` | `u32 ok`（**非零成功：`1`=成功、`0`=失敗**） | 解散／申請公會結果通知 |
+| `298` | `0x012A` | `59A573` / `4DFC86` | `u8 code`（`0`=`CannotJoinGuild`, `1`=`GuildJoinSuccess`＋`sub_4DC7EC(2)`, `2`=`GuildWaitRequest`＋`sub_4DC7EC(1)`, `3`=`CannotJoinOverflow`, `4`=`CannotJoinLevellimit`）, `u8 pIdx, str name`, *`[if code==1: u32 guildId, u32 mark]`* | **申請／核准入會結果**（對應 `C→S 340` 及 `C→S 339` 核准推播） |
+| `299` | `0x012B` | `sub_5BC339` | `u32 ok`（**非零成功：`1`=`GuildQuitSuccess` 並清空 `guildId/mark/grade/state=0/name`、`0`=失敗**） | **退出／解散公會結果**（對應 `C→S 341`） |
 | `300` | `0x012C` | `sub_5B1317` | `u8 ok`（**`1`=成功 `JobSuccess`/`GuildMasterChanged`**, `0`=失敗）, `u8 action`, `u8 extra` | 成員管理操作結果（對應 `C→S 339`） |
 | `301` | `0x012D` | `sub_5BB834` | `u16 cnt, cnt × GuildMember` | 公會成員清單分頁（對應 `C→S 345`） |
 | `302` | `0x012E` | `sub_5B591F` | `u16 cnt, cnt × GuildMember` | 公會管理成員分頁（對應 `C→S 346`） |
 | `303` | `0x012F` | `sub_5B57E1` | `u16 cnt, cnt × (str name, u32 lv, str msg, str date)` | 待審核入會申請清單（對應 `C→S 347`） |
 | `304` | `0x0130` | `sub_5AE71D` | `u8 exists`（**`0`=可用、`1`=`IsExistGuild` 已存在**） | 檢查公會名稱重複結果（對應 `C→S 349`） |
-| `305` | `0x0131` | `sub_5BE8B7` | `u16 cnt, cnt × (u32 id, str s1, str s2, str s3)` | 公會公告／紀錄列表 |
-| `306` | `0x0132` | `5B78E7` / `5C0586` | `GuildDetail`（12 欄直接讀取，**無前置 `u8`**；見 `02` §12） | 公會詳細資料（對應 `C→S 348 / 350`） |
-| `309` | `0x0135` | `sub_5BC7C1` | `u8 sub, u8 ok`（**非零成功：`1`=成功**） | 修改公會設定結果（對應 `C→S 352`） |
-| `310` | `0x0136` | `5C28D0` → `5BFE59` | `str guildName, str masterName, u32 guildId` | 查詢自身公會歸屬回覆（對應 `C→S 355`） |
-| `312` | `0x0138` | `sub_5BD11B` | `u8 ok`（**非零成功：`1`=成功**）, *`[if ok!=0: u8 action, u32 memCnt]`* | 公會留言板 CRUD／人數更新（對應 `C→S 338`） |
-| `313` | `0x0139` | `59A573` | `u8 ok` | 退出／踢出公會結果 |
+| `305` | `0x0131` | `sub_5BE8B7` | `u16 cnt, cnt × (u32 id, str title, str body, str date)`（上限 4 筆，寫入 `this+4187` `MP_BarGuildNotice`） | **公會公告列表**（對應 `C→S 348`） |
+| `306` | `0x0132` | `5B78E7` / `5C0586` | `GuildDetail`（12 欄直接讀取，**無前置 `u8`**；見 `02` §12） | **公會詳細資料**（對應 `C→S 350`） |
+| `309` | `0x0135` | `sub_5BC7C1` | `u8 action, u8 ok`（**非零成功：`1`=成功**；`action≤1` 重載 BBS、`2..4` 觸發 `C→S 348`） | **公會留言板／公告 CRUD 結果**（對應 `C→S 338`） |
+| `310` | `0x0136` | `5C28D0` → `5BFE59` | `str guildName, str masterName, u32 guildId` | **待審入會公會摘要回覆**（對應 `C→S 353`） |
+| `312` | `0x0138` | `sub_5BD11B` | `u8 ok`（**非零成功：`1`=`GuildInfoChangeSuccess`**）, *`[if ok!=0: u8 joinMode (+4100), u32 minLevel (+3952)]`* | **修改公會設定結果**（對應 `C→S 352`） |
+| `313` | `0x0139` | `59A573` | `u8 ok`（**非零成功：`1`=`CancelGuildJoinWait` 並呼叫 `sub_4DC7EC(pIdx, 0)`**） | **取消待審入會申請結果**（對應 `C→S 355`） |
 | `314` | `0x013A` | `5BE9D6` | `u32 pendingCount` | 待審核申請人數（對應 `C→S 356`） |
 | `316` | `0x013C` | `5BE9D6` | *(empty)* | 被踢出公會通知（`UserBannedGuild`） |
 
@@ -149,7 +149,7 @@
 | `344, 345` | `0x158,0x159` | `5EB304` / `5EB4DE` | `u8 errCode`（`0`=ok, `1`=`DominoInvalid`, `3`=`DominoAlreadyIgnite`, `4`=`DominoFull`） | 骨牌起點（`344`）／延伸（`345`）錯誤 |
 | `346` | `0x015A` | `sub_5E87C8` → `sub_5F6947` | `u32 dominoId, u8 startX, u8 startY` | **廣場新增骨牌起點**（對應 **`C→S 375`** `sub_5EBB42`） |
 | `347` | `0x015B` | `sub_5E8B8B` → `sub_5F637F` | `u16 slot, u32 dominoId, u8 dir`（`dword_8C81BC`: `0=(-1,0)` 左, `1=(0,-1)` 上, `2=(+1,0)` 右, `3=(0,+1)` 下；禁止 `\|dir-prev\|==2`） | **廣場延伸骨牌**（對應 **`C→S 376`** `sub_5E632C`） |
-| `348` | `0x015C` | `sub_5EF600` | `u16 cnt, cnt × (u32 a, u32 b, u16 slotCnt, slotCnt×u16, u8 completedFlag)` | 骨牌連鎖／任務完成通知 |
+| `348` | `0x015C` | `sub_5EF600` → `5F6317` | `u16 chainCnt, chainCnt × (u32 dominoId, u32 igniteTick, u16 winCnt, winCnt×u16 slot, u8 isEventComplete)` | 骨牌點燃連鎖（`state=2`, `tick=igniteTick`）／任務完成通知 |
 | `349` | `0x015D` | `sub_5EDE68` | *`[IsNation(1) KR 專用]`* `u16 slot, str text` | KR 廣場訊息 |
 | `350` | `0x015E` | `sub_5EF20B` | `u16 challengerSlot` | 收到 PK 對戰申請（`PlayWithYou`） |
 | `351` | `0x015F` | `sub_5EEA6F` | `u16 targetSlot, u8 code` (`0`=同意, `1`=找不到對象, `2`=申請者無效, `3`=拒絕, `4`=設定拒收, `5`=對戰中, `6`=其他場景, `7`=已邀他人, `8`=等待回應) | PK 對戰申請結果 |

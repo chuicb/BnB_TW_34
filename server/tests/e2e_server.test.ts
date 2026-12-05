@@ -123,7 +123,15 @@ class TestClient {
 /** Exact TW v34 CA.exe sub_5D346B S->C 4 login-success parser (verifies remaining === 0 & real field offsets!). */
 function parseSc4LoginOk(
   r: PacketReader,
-): Array<{ authKey: number; level: number; guildId: number; nickname: string; accountName: string }> {
+): Array<{
+  authKey: number;
+  level: number;
+  guildId: number;
+  guildState: number;
+  guildGrade: number;
+  nickname: string;
+  accountName: string;
+}> {
   expect(r.u8()).toBe(0); // result = 0
   expect(r.u16()).toBe(1); // serverFlag != 0 (0 triggers ForbiddenAuthenForOne/TwoPlayer lookup!)
   const playerCount = r.u8();
@@ -131,6 +139,8 @@ function parseSc4LoginOk(
     authKey: number;
     level: number;
     guildId: number;
+    guildState: number;
+    guildGrade: number;
     nickname: string;
     accountName: string;
   }> = [];
@@ -148,15 +158,15 @@ function parseSc4LoginOk(
     expect(r.u8()).toBe(0); // f11: vipAllMapPass (sub_5CD8AE)
     const level = r.u16(); // f12: level (sub_676A5F)
     r.u8(); // f13: flagA (sub_676A06)
-    // HasFlag(30) TW=True: 2 x u16
-    r.u16(); // f14a: guildGrade (sub_4DC7EC)
-    r.u16(); // f14b: (sub_4DC7A6)
+    // HasFlag(30) TW=True: 2 x u16 (f14a=sub_4DC7EC guildState, f14b=sub_4DC7A6 guildGrade)
+    const guildState = r.u16(); // f14a: guildState (0=none, 1=pending request, 2=member)
+    const guildGrade = r.u16(); // f14b: guildGrade (3=master, 2=submaster, 1=officer, 0=member)
     const guildId = r.u32(); // f15: guildId (sub_6623E7 -> sub_662547)
     r.u8(); // f16: (sub_662440)
     r.u8(); // f17: (sub_66245A)
     r.u32(); // f18: (sub_662426)
     r.u8(); // f19: (sub_5D24D8)
-    out.push({ authKey, level, guildId, nickname, accountName });
+    out.push({ authKey, level, guildId, guildState, guildGrade, nickname, accountName });
   }
   // Trailer: 4 x u8, u16, u8
   r.u8();
@@ -996,19 +1006,26 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     const p292 = await p1.chClient.waitOpcode(292);
     expect(p292.reader.u16()).toBe(1);
 
-    // Self guild summary (C->S 355 -> S->C 310: str guildName, str masterName, u32 guildId)
-    p1.chClient.send(PacketWriter.withOpcode(355, 2));
+    // Pending/self guild summary (C->S 353 L399525 -> S->C 310: str guildName, str masterName, u32 guildId)
+    const gs353 = PacketWriter.withOpcode(353, 2);
+    gs353.str("bazzi");
+    gs353.str("bazzi");
+    p1.chClient.send(gs353);
     const p310 = await p1.chClient.waitOpcode(310);
     expect(p310.reader.str()).toBe("爆爆戰隊");
     expect(p310.reader.str()).toBe("bazzi");
     expect(p310.reader.u32()).toBe(guildId);
 
-    // Apply (S->C 299: u32 1=ok!) + pending count (S->C 314!) + request list (S->C 303: msg then date!) + approve (S->C 300 + push 298!)
-    const ga = PacketWriter.withOpcode(341, 2);
+    // Apply (C->S 340 ConfirmGuildJoin -> S->C 298 code=2 GuildWaitRequest!) + pending count (S->C 314!) + request list (S->C 303: msg then date!) + approve (S->C 300 + push 298 code=1!)
+    const ga = PacketWriter.withOpcode(340, 2);
     ga.str("dao");
     ga.u32(guildId);
     p2.chClient.send(ga);
-    expect((await p2.chClient.waitOpcode(299)).reader.u32()).toBe(1);
+    const p298Wait = await p2.chClient.waitOpcode(298);
+    expect(p298Wait.reader.u8()).toBe(2); // GuildWaitRequest -> sub_4DC7EC(pIdx, 1)
+    expect(p298Wait.reader.u8()).toBe(0);
+    expect(p298Wait.reader.str()).toBe("爆爆戰隊");
+    expect(p298Wait.reader.remaining).toBe(0);
 
     const gpc = PacketWriter.withOpcode(356, 2);
     gpc.u32(guildId);
@@ -1945,7 +1962,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect([p157.reader.u8(), p157.reader.u8(), p157.reader.u8()]).toEqual([0, 4, 2]);
     expect(p157.reader.remaining).toBe(0);
 
-    // 11) C->S 131 (StageClear wave start) -> S->C 171 (sub_5209CD: 3*u32 + activeCount*u8)
+    // 11) C->S 131 (StageClear wave start) -> S->C 171 (sub_5209CD L255089..255114: 3*u32 + single u8 = 13 B)
     const sc131 = PacketWriter.withOpcode(131, 2);
     sc131.u32(0x12345678);
     h.chClient.send(sc131);
@@ -1953,7 +1970,6 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p171.reader.u32()).toBe(0x12345678);
     p171.reader.u32();
     p171.reader.u32();
-    expect(p171.reader.u8()).toBe(0);
     expect(p171.reader.u8()).toBe(0);
     expect(p171.reader.remaining).toBe(0);
 
@@ -2186,11 +2202,11 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     p295.reader.u32(); // extra
     expect(p295.reader.remaining).toBe(0);
 
-    // Verify S->C 306 (sub_5B78E7: 12-field GuildDetail directly, NO leading u8!)
-    const g348 = PacketWriter.withOpcode(348, 2);
-    g348.str("modH");
-    g348.u32(gid);
-    h.chClient.send(g348);
+    // Verify C->S 350 -> S->C 306 (sub_5B78E7: 12-field GuildDetail directly, NO leading u8!)
+    const g350 = PacketWriter.withOpcode(350, 2);
+    g350.str("modH");
+    g350.u32(gid);
+    h.chClient.send(g350);
     const p306 = await h.chClient.waitOpcode(306);
     expect(p306.reader.u32()).toBe(gid);
     expect(p306.reader.str()).toBe("測試公會");
@@ -2232,7 +2248,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(rep.reader.remaining).toBe(0);
     }
 
-    // Verify C->S 352 -> S->C 309 (sub_5BC7C1: u8 sub, u8 ok=1!)
+    // Verify C->S 352 -> S->C 312 (sub_5BD11B: u8 ok=1 GuildInfoChangeSuccess, u8 joinMode, u32 minLevel!)
     const g352 = PacketWriter.withOpcode(352, 2);
     g352.u32(gid);
     g352.u8(1);
@@ -2240,23 +2256,36 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     g352.u32(1);
     g352.str("新公告");
     h.chClient.send(g352);
-    const p309 = await h.chClient.waitOpcode(309);
-    expect(p309.reader.u8()).toBe(0);
-    expect(p309.reader.u8()).toBe(1);
-    expect(p309.reader.remaining).toBe(0);
+    const p312 = await h.chClient.waitOpcode(312);
+    expect(p312.reader.u8()).toBe(1);
+    expect(p312.reader.u8()).toBe(1); // joinMode (+4100)
+    expect(p312.reader.u32()).toBe(1); // minLevel (+3952)
+    expect(p312.reader.remaining).toBe(0);
 
-    // Verify C->S 338 -> S->C 312 (sub_5BD11B: u8 ok=1, u8 action, u32 memCnt!)
+    // Verify C->S 338 -> S->C 309 (sub_5BC7C1: u8 action, u8 ok=1; action 2..4 triggers C->S 348 notice refresh!)
     const post = PacketWriter.withOpcode(338, 2);
     post.u8(2); // add notice
     post.u32(gid);
     post.str("標題");
     post.str("內容測試");
     h.chClient.send(post);
-    const p312 = await h.chClient.waitOpcode(312);
-    expect(p312.reader.u8()).toBe(1);
-    expect(p312.reader.u8()).toBe(2);
-    expect(p312.reader.u32()).toBe(1);
-    expect(p312.reader.remaining).toBe(0);
+    const p309 = await h.chClient.waitOpcode(309);
+    expect(p309.reader.u8()).toBe(2);
+    expect(p309.reader.u8()).toBe(1);
+    expect(p309.reader.remaining).toBe(0);
+
+    // Verify C->S 348 -> S->C 305 (sub_5BE8B7: notice board entries for this+4187!)
+    const g348 = PacketWriter.withOpcode(348, 2);
+    g348.str("modH");
+    g348.u32(gid);
+    h.chClient.send(g348);
+    const p305 = await h.chClient.waitOpcode(305);
+    expect(p305.reader.u16()).toBe(1);
+    p305.reader.u32(); // noticeId
+    expect(p305.reader.str()).toBe("標題");
+    expect(p305.reader.str()).toBe("內容測試");
+    expect(p305.reader.str()).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(p305.reader.remaining).toBe(0);
 
     // Verify S->C 294 (sub_5B735C: str titleOrBody BEFORE str date!)
     const blist = PacketWriter.withOpcode(337, 2);
@@ -2272,8 +2301,12 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p294.reader.str()).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(p294.reader.remaining).toBe(0);
 
-    const ginv = PacketWriter.withOpcode(353, 2);
+    // Invite via C->S 354 (sub_5C173B ConfirmInviteToGuild) -> S->C 311 to target
+    const ginv = PacketWriter.withOpcode(354, 2);
+    ginv.str("modH");
     ginv.str("modM");
+    ginv.u32(gid);
+    ginv.u32(0);
     h.chClient.send(ginv);
     const p311 = await m.chClient.waitOpcode(311);
     expect(p311.reader.str()).toBe("modH");
@@ -2294,12 +2327,16 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p315.reader.str()).toBe("modM");
     expect(p315.reader.remaining).toBe(0);
 
-    // Then join via standard C->S 341 apply + C->S 339 approve (as CA.exe CGuildInfoDlg does on accept)
-    const gapp = PacketWriter.withOpcode(341, 2);
+    // Then join via standard C->S 340 apply (S->C 298 code=2 GuildWaitRequest) + C->S 339 approve (S->C 298 code=1)
+    const gapp = PacketWriter.withOpcode(340, 2);
     gapp.str("modM");
     gapp.u32(gid);
     m.chClient.send(gapp);
-    expect((await m.chClient.waitOpcode(299)).reader.u32()).toBe(1);
+    const p298Apply = await m.chClient.waitOpcode(298);
+    expect(p298Apply.reader.u8()).toBe(2); // GuildWaitRequest
+    expect(p298Apply.reader.u8()).toBe(0);
+    expect(p298Apply.reader.str()).toBe("測試公會");
+    expect(p298Apply.reader.remaining).toBe(0);
     const gappr = PacketWriter.withOpcode(339, 2);
     gappr.u8(0);
     gappr.u32(gid);
@@ -2310,16 +2347,14 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     await m.chClient.waitOpcode(298);
     expect(srv.db.getCharacterByNickname("modM")!.guild_id).toBe(gid);
 
-    // Member leave (C->S 340 -> S->C 298: u8 code=3 left, u8 pIdx=0, str guildName)
-    const glv = PacketWriter.withOpcode(340, 2);
+    // Member quit (C->S 341 ConfirmQuit -> S->C 299 sub_5BC339: u32 ok=1 GuildQuitSuccess!)
+    const glv = PacketWriter.withOpcode(341, 2);
     glv.str("modM");
     glv.u32(gid);
     m.chClient.send(glv);
-    const p298Lv = await m.chClient.waitOpcode(298);
-    expect(p298Lv.reader.u8()).toBe(3);
-    expect(p298Lv.reader.u8()).toBe(0);
-    expect(p298Lv.reader.str()).toBe("測試公會");
-    expect(p298Lv.reader.remaining).toBe(0);
+    const p299Lv = await m.chClient.waitOpcode(299);
+    expect(p299Lv.reader.u32()).toBe(1);
+    expect(p299Lv.reader.remaining).toBe(0);
     expect(srv.db.getCharacterByNickname("modM")!.guild_id).toBe(0);
 
     // Verify authentic TW v34 map catalog (12 maps across 11 themes matching csysstr.ssd keys)
@@ -3461,12 +3496,13 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(s186_6.reader.u32()).toBe(6);
     expect(s186_6.reader.remaining).toBe(0);
 
-    // CS 131(u8 1) -> SC 171
+    // CS 131(u8 1) -> SC 171 (sub_5209CD: 3*u32 + single trailing u8 = 13 B exact!)
     const c131 = PacketWriter.withOpcode(131, 2); c131.u8(1);
     u.chClient.send(c131);
     const s171 = await u2.chClient.waitOpcode(171);
     s171.reader.u32(); s171.reader.u32(); s171.reader.u32();
-    expect(s171.reader.remaining).toBe(2);
+    expect(s171.reader.u8()).toBe(0);
+    expect(s171.reader.remaining).toBe(0);
 
     u.chClient.close();
     u2.chClient.close();
@@ -3692,5 +3728,257 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
 
     s1Login.chClient.close();
     s2Login.chClient.close();
+  });
+
+  test("32. Phase 16 audit: S->C 4 guildState/guildGrade, 6 guild opcode fixes, CS 339 grade map, SC 169 mode=2, SC 171 13B & mid-match disconnect settle", async () => {
+    const fetchSc4Guild = async (username: string, password: string) => {
+      const lc = await TestClient.open(srv.ports.loginTcp);
+      const sync = PacketWriter.withOpcode(0, 2);
+      sync.u32(0); sync.u32(0); sync.u32(0); sync.u32(0);
+      lc.send(sync);
+      await lc.nextPacket(); await lc.nextPacket(); await lc.nextPacket(); await lc.nextPacket();
+      const auth = PacketWriter.withOpcode(2, 2);
+      auth.u8(1);
+      auth.encStr(username, ENC_STR_KEY_USER);
+      auth.encStr(password, ENC_STR_KEY_PASS);
+      auth.raw(new Uint8Array(16));
+      auth.u32(0);
+      auth.u32(ipv4ToHostU32("127.0.0.1"));
+      lc.send(auth);
+      const p4 = await lc.waitOpcode(4);
+      const [me] = parseSc4LoginOk(p4.reader);
+      lc.close();
+      return me!;
+    };
+
+    // 1) Create guild (CS 342 -> SC 296), then verify S->C 4 before/after guild via clean relogin
+    const pre1 = await fetchSc4Guild("p16gm", "pass1234");
+    expect(pre1.guildState).toBe(0);
+    expect(pre1.guildGrade).toBe(0);
+
+    let g1 = await loginAndEnterChannel(srv, "p16gm", "pass1234", 1);
+    let g2 = await loginAndEnterChannel(srv, "p16mem", "pass1234", 1);
+
+    const mk = PacketWriter.withOpcode(342, 2);
+    mk.str("p16gm"); mk.str("十六公會"); mk.str("簡介16"); mk.str("公告16"); mk.str("P16"); mk.u32(0);
+    g1.chClient.send(mk);
+    const p296 = await g1.chClient.waitOpcode(296);
+    expect(p296.reader.u8()).toBe(1);
+    expect(p296.reader.str()).toBe("十六公會");
+    const gid = p296.reader.u32();
+
+    // Master relogin S->C 4: f14a guildState MUST be 2 (member), f14b guildGrade MUST be 3 (master)!
+    g1.chClient.close();
+    const masterSc4 = await fetchSc4Guild("p16gm", "pass1234");
+    expect(masterSc4.guildId).toBe(gid);
+    expect(masterSc4.guildState).toBe(2);
+    expect(masterSc4.guildGrade).toBe(3);
+    g1 = await loginAndEnterChannel(srv, "p16gm", "pass1234", 1);
+
+    // 2) Raise min_level via CS 352 -> SC 312(ok=1, joinMode=1, minLevel=99)
+    const setHi = PacketWriter.withOpcode(352, 2);
+    setHi.u32(gid); setHi.u8(1); setHi.str("高門檻"); setHi.u32(99); setHi.str("限99");
+    g1.chClient.send(setHi);
+    const p312Hi = await g1.chClient.waitOpcode(312);
+    expect(p312Hi.reader.u8()).toBe(1);
+    expect(p312Hi.reader.u8()).toBe(1);
+    expect(p312Hi.reader.u32()).toBe(99);
+    expect(p312Hi.reader.remaining).toBe(0);
+
+    // Apply below min_level -> CS 340 -> SC 298 code=4 (CannotJoinLevellimit)
+    const apFail = PacketWriter.withOpcode(340, 2);
+    apFail.str("p16mem"); apFail.u32(gid);
+    g2.chClient.send(apFail);
+    const p298LvLim = await g2.chClient.waitOpcode(298);
+    expect(p298LvLim.reader.u8()).toBe(4);
+    expect(p298LvLim.reader.u8()).toBe(0);
+    expect(p298LvLim.reader.str()).toBe("十六公會");
+    expect(p298LvLim.reader.remaining).toBe(0);
+
+    // Lower min_level back to 1 -> CS 340 apply -> SC 298 code=2 (GuildWaitRequest)
+    const setLo = PacketWriter.withOpcode(352, 2);
+    setLo.u32(gid); setLo.u8(0); setLo.str("歡迎"); setLo.u32(1); setLo.str("公會公告");
+    g1.chClient.send(setLo);
+    await g1.chClient.waitOpcode(312);
+
+    const apOk = PacketWriter.withOpcode(340, 2);
+    apOk.str("p16mem"); apOk.u32(gid);
+    g2.chClient.send(apOk);
+    const p298Wait = await g2.chClient.waitOpcode(298);
+    expect(p298Wait.reader.u8()).toBe(2);
+    expect(p298Wait.reader.u8()).toBe(0);
+    expect(p298Wait.reader.str()).toBe("十六公會");
+    expect(p298Wait.reader.remaining).toBe(0);
+
+    // Pending applicant relogin S->C 4: f14a guildState MUST be 1 (pending wait), f14b=0!
+    g2.chClient.close();
+    const waitSc4 = await fetchSc4Guild("p16mem", "pass1234");
+    expect(waitSc4.guildId).toBe(0);
+    expect(waitSc4.guildState).toBe(1);
+    expect(waitSc4.guildGrade).toBe(0);
+    g2 = await loginAndEnterChannel(srv, "p16mem", "pass1234", 1);
+
+    // CS 353 (MPGuildWaitMessage) -> SC 310 returns the pending guild summary
+    const wq = PacketWriter.withOpcode(353, 2);
+    wq.str("p16mem"); wq.str("");
+    g2.chClient.send(wq);
+    const p310Wait = await g2.chClient.waitOpcode(310);
+    expect(p310Wait.reader.str()).toBe("十六公會");
+    expect(p310Wait.reader.str()).toBe("p16gm");
+    expect(p310Wait.reader.u32()).toBe(gid);
+    expect(p310Wait.reader.remaining).toBe(0);
+
+    // CS 355 (WannaCancelGuildJoinWait) -> SC 313(u8 1), second cancel -> SC 313(u8 0)
+    const cancel1 = PacketWriter.withOpcode(355, 2);
+    cancel1.str("p16mem");
+    g2.chClient.send(cancel1);
+    const p313a = await g2.chClient.waitOpcode(313);
+    expect(p313a.reader.u8()).toBe(1);
+    expect(p313a.reader.remaining).toBe(0);
+
+    const cancel2 = PacketWriter.withOpcode(355, 2);
+    cancel2.str("p16mem");
+    g2.chClient.send(cancel2);
+    expect((await g2.chClient.waitOpcode(313)).reader.u8()).toBe(0);
+
+    g2.chClient.close();
+    expect((await fetchSc4Guild("p16mem", "pass1234")).guildState).toBe(0);
+    g2 = await loginAndEnterChannel(srv, "p16mem", "pass1234", 1);
+
+    // Re-apply + approve -> S->C 4 member has guildState=2, guildGrade=0 (regular member)
+    const ap2 = PacketWriter.withOpcode(340, 2);
+    ap2.str("p16mem"); ap2.u32(gid);
+    g2.chClient.send(ap2);
+    expect((await g2.chClient.waitOpcode(298)).reader.u8()).toBe(2);
+
+    const appr = PacketWriter.withOpcode(339, 2);
+    appr.u8(0); appr.u32(gid); appr.u16(1); appr.str("p16mem");
+    g1.chClient.send(appr);
+    expect((await g1.chClient.waitOpcode(300)).reader.u8()).toBe(1);
+    const p298Joined = await g2.chClient.waitOpcode(298);
+    expect(p298Joined.reader.u8()).toBe(1);
+    expect(p298Joined.reader.u8()).toBe(0);
+    expect(p298Joined.reader.str()).toBe("十六公會");
+    expect(p298Joined.reader.u32()).toBe(gid);
+    p298Joined.reader.u32();
+    expect(p298Joined.reader.remaining).toBe(0);
+
+    g2.chClient.close();
+    const memSc4 = await fetchSc4Guild("p16mem", "pass1234");
+    expect(memSc4.guildState).toBe(2);
+    expect(memSc4.guildGrade).toBe(0);
+
+    // 3) CS 339 action=2 dword_8C59D8 grade mapping: 1=officer(db 3), 2=submaster(db 2), 3=transfer master(db 1)!
+    const setOfficer = PacketWriter.withOpcode(339, 2);
+    setOfficer.u8(2); setOfficer.u32(gid); setOfficer.str("p16mem"); setOfficer.u16(1);
+    g1.chClient.send(setOfficer);
+    await g1.chClient.waitOpcode(300);
+    expect(srv.db.getCharacterByNickname("p16mem")!.guild_grade).toBe(3);
+    expect((await fetchSc4Guild("p16mem", "pass1234")).guildGrade).toBe(1);
+
+    g2 = await loginAndEnterChannel(srv, "p16mem", "pass1234", 1);
+    const xfer = PacketWriter.withOpcode(339, 2);
+    xfer.u8(2); xfer.u32(gid); xfer.str("p16mem"); xfer.u16(3);
+    g1.chClient.send(xfer);
+    await g1.chClient.waitOpcode(300);
+    expect(srv.db.getCharacterByNickname("p16mem")!.guild_grade).toBe(1);
+    expect(srv.db.getCharacterByNickname("p16gm")!.guild_grade).toBe(2);
+    expect(srv.db.getGuildById(gid)!.master_name).toBe("p16mem");
+
+    // 4) CS 338 notice post -> SC 309(action=2, ok=1) -> CS 348 -> SC 305 notice list
+    const nPost = PacketWriter.withOpcode(338, 2);
+    nPost.u8(2); nPost.u32(gid); nPost.str("重要公告"); nPost.str("測試內文16");
+    g2.chClient.send(nPost);
+    const p309n = await g2.chClient.waitOpcode(309);
+    expect(p309n.reader.u8()).toBe(2);
+    expect(p309n.reader.u8()).toBe(1);
+
+    const nList = PacketWriter.withOpcode(348, 2);
+    nList.str("p16mem"); nList.u32(gid);
+    g2.chClient.send(nList);
+    const p305n = await g2.chClient.waitOpcode(305);
+    expect(p305n.reader.u16()).toBe(1);
+    p305n.reader.u32();
+    expect(p305n.reader.str()).toBe("重要公告");
+    expect(p305n.reader.str()).toBe("測試內文16");
+    expect(p305n.reader.str()).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(p305n.reader.remaining).toBe(0);
+
+    // 5) Old master quits via CS 341 -> SC 299(u32 1); new master disbands via CS 341 -> SC 299(u32 1)
+    const q1 = PacketWriter.withOpcode(341, 2); q1.str("p16gm"); q1.u32(gid);
+    g1.chClient.send(q1);
+    expect((await g1.chClient.waitOpcode(299)).reader.u32()).toBe(1);
+
+    const q2 = PacketWriter.withOpcode(341, 2); q2.str("p16mem"); q2.u32(gid);
+    g2.chClient.send(q2);
+    expect((await g2.chClient.waitOpcode(299)).reader.u32()).toBe(1);
+    expect(srv.db.getGuildById(gid)).toBeNull();
+
+    g1.chClient.close();
+    expect((await fetchSc4Guild("p16gm", "pass1234")).guildState).toBe(0);
+    g1 = await loginAndEnterChannel(srv, "p16gm", "pass1234", 1);
+
+    // 6) SC 169 mode=2 (sub_51A83A: +u16, +u8 = 10 B), SC 171 (13 B), & mid-match disconnect auto-settle (SC 151)
+    const cr = PacketWriter.withOpcode(75, 2);
+    cr.str("P16房"); cr.str(""); cr.u8(0); cr.u8(0); cr.u16(0); cr.u32(1);
+    g1.chClient.send(cr);
+    const p82 = await g1.chClient.waitOpcode(82);
+    expect(p82.reader.u8()).toBe(0);
+    const rid = p82.reader.u16();
+    const rkey = p82.reader.u32();
+
+    const jn = PacketWriter.withOpcode(76, 2);
+    jn.u16(rid); jn.u32(rkey); jn.u8(0); jn.u8(1); jn.u8(0);
+    g2.chClient.send(jn);
+    expect((await g2.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+    const rdy = PacketWriter.withOpcode(85, 2); rdy.u8(1);
+    g2.chClient.send(rdy);
+    await g1.chClient.waitOpcode(105);
+
+    g1.chClient.send(PacketWriter.withOpcode(93, 2));
+    await g1.chClient.waitOpcode(115);
+    await g2.chClient.waitOpcode(115);
+
+    g1.chClient.send(PacketWriter.withOpcode(130, 2));
+    g2.chClient.send(PacketWriter.withOpcode(130, 2));
+    await g1.chClient.waitOpcode(137);
+    await g2.chClient.waitOpcode(137);
+
+    // SC 169 mode=0 (7B) and mode=2 (10B: u8 mode, u32 roundId, u16 stageVal, u16, u8)
+    const m0 = PacketWriter.withOpcode(128, 2); m0.u8(0);
+    g1.chClient.send(m0);
+    const s169m0 = await g2.chClient.waitOpcode(169);
+    expect(s169m0.reader.u8()).toBe(0);
+    s169m0.reader.u32();
+    expect(s169m0.reader.u16()).toBe(0);
+    expect(s169m0.reader.remaining).toBe(0);
+
+    const m2 = PacketWriter.withOpcode(128, 2); m2.u8(2);
+    g1.chClient.send(m2);
+    const s169m2 = await g2.chClient.waitOpcode(169);
+    expect(s169m2.reader.u8()).toBe(2);
+    s169m2.reader.u32();
+    expect(s169m2.reader.u16()).toBe(2);
+    expect(s169m2.reader.u16()).toBe(0);
+    expect(s169m2.reader.u8()).toBe(0);
+    expect(s169m2.reader.remaining).toBe(0);
+
+    // SC 171 exact 13B even in 2-player match
+    const wv = PacketWriter.withOpcode(131, 2); wv.u8(1);
+    g1.chClient.send(wv);
+    const s171 = await g2.chClient.waitOpcode(171);
+    s171.reader.u32(); s171.reader.u32(); s171.reader.u32();
+    expect(s171.reader.u8()).toBe(0);
+    expect(s171.reader.remaining).toBe(0);
+
+    // Mid-match disconnect of g2 MUST auto-settle match for surviving g1 (SC 104 + SC 151!)
+    const winsBefore = srv.db.getCharacterByNickname("p16gm")!.wins;
+    g2.chClient.close();
+    await g1.chClient.waitOpcode(104);
+    await g1.chClient.waitOpcode(151);
+    expect(srv.db.getCharacterByNickname("p16gm")!.wins).toBe(winsBefore + 1);
+
+    g1.chClient.close();
   });
 });

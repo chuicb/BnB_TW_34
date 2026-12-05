@@ -19,24 +19,30 @@
  *     S->C 295 (sub_5BDDF3): u32 myGrade, u8 hasGuild, [if!=0: 16-field GuildStageInfo] (C->S 335)
  *     S->C 296 (sub_5AEFAE): u8 1=MakeGuildSuccess (str name, u32 guildId), 0=fail (NOT 300!)
  *     S->C 297 (sub_5BB9A0): u16 cnt, cnt * GuildMember (search guild members, NOT 302!)
- *     S->C 298 (sub_4DFC86): u8 code (0=CannotJoin,1=joined,2=canceled,3=left), u8 pIdx, str name, [if 1: u32, u32]
- *     S->C 299 (sub_5BC339): u32 ok (1=ok, 0=fail) (apply / disband result)
- *     S->C 300 (sub_5B1317): member manage result (u8 status, u8 action, u8 extra) (NOT 296!)
+ *     S->C 298 (sub_4DFC86): u8 code (0=CannotJoinGuild, 1=GuildJoinSuccess [+u32 guildId, u32 mark],
+ *                            2=GuildWaitRequest, 3=CannotJoinOverflow, 4=CannotJoinLevellimit), u8 pIdx, str name (C->S 340)
+ *     S->C 299 (sub_5BC339): u32 ok (1=GuildQuitSuccess + clears client guild state, 0=fail) (C->S 341)
+ *     S->C 300 (sub_5B1317): member manage result (u8 ok, u8 action, u8 extra) (C->S 339, NOT 296!)
  *     S->C 301 (sub_5BB834): u16 cnt, cnt * GuildMember (C->S 345)
  *     S->C 302 (sub_5B591F): u16 cnt, cnt * GuildMember (C->S 346 admin member list)
- *     S->C 303 (sub_5B57E1): u16 cnt, cnt * (str nick, u32 level, str msg, str date)
- *     S->C 304 (sub_5AE71D): u8 1=IsExistGuild (taken), 0=available
- *     S->C 306 (5B78E7/5C0586): 12-field GuildDetail directly (NO leading u8!) (C->S 348 / 350)
- *     S->C 309 (sub_5BC7C1): u8 sub, u8 ok (1=ok) (C->S 352 guild settings updated)
- *     S->C 310 (sub_5BFE59): self guild summary (str name, str masterName, u32 guildId) (C->S 355)
- *     S->C 312 (sub_5BD11B): u8 ok (1=ok), [if!=0: u8 action, u32 memCnt] (C->S 338 board CRUD)
+ *     S->C 303 (sub_5B57E1): u16 cnt, cnt * (str nick, u32 level, str msg, str date) (C->S 347)
+ *     S->C 304 (sub_5AE71D): u8 1=IsExistGuild (taken), 0=available (C->S 349)
+ *     S->C 305 (sub_5BE8B7): u16 cnt, cnt * (u32 id, str title, str body, str date) (C->S 348 notice list!)
+ *     S->C 306 (5B78E7/5C0586): 12-field GuildDetail directly (NO leading u8!) (C->S 350)
+ *     S->C 309 (sub_5BC7C1): u8 action, u8 ok (1=ok; <=1 reloads BBS, 2..4 triggers C->S 348) (C->S 338 board/notice CRUD!)
+ *     S->C 310 (sub_5BFE59): pending/self guild summary (str name, str masterName, u32 guildId) (C->S 353!)
+ *     S->C 311 (sub_4E0571): guild invite dialog to target (C->S 354)
+ *     S->C 312 (sub_5BD11B): u8 ok (1=GuildInfoChangeSuccess), [if!=0: u8 joinMode, u32 minLevel] (C->S 352 settings!)
+ *     S->C 313 (0059A573):   u8 ok (1=CancelGuildJoinWait + sub_4DC7EC(pIdx,0)) (C->S 355 cancel join wait!)
  *     S->C 314 (sub_5BE9D6): pending request count (C->S 356, NOT 311!)
- *     S->C 315:              guild invite / reply result (C->S 353/354/357)
+ *     S->C 315 (sub_4E092D): guild invite refusal to inviter (C->S 354 Square / C->S 357)
+ *     S->C 316 (sub_5BE9D6): (empty) UserBannedGuild push when kicked
  */
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import {
   formatDateStr,
+  fromClientGuildGrade,
   toClientGuildGrade,
   writeGuildBrief,
   writeGuildDetail,
@@ -322,7 +328,23 @@ export function handleGuildBasicInfo(world: WorldState, session: ClientSession, 
   session.send(w);
 }
 
-/** C->S 348 / 350: Query guild detail card -> S->C 306 (sub_5B78E7 / sub_5C0586: 12-field GuildDetail, NO leading u8). */
+/** C->S 348 (sub_5BCA52 L395578 / sub_5BC7C1 L395401): List guild notices -> S->C 305 (sub_5BE8B7 -> this+4187). */
+export function handleGuildNoticeList(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining >= 2) r.str(); // selfNick
+  const guildId = r.remaining >= 4 ? r.u32() : (session.primary?.character.guild_id ?? 0);
+  const notices = guildId > 0 ? world.db.getGuildNotices(guildId, 4) : [];
+  const w = PacketWriter.withOpcode(305, 3);
+  w.u16(notices.length);
+  for (const n of notices) {
+    w.u32(n.id);
+    w.str(n.title);
+    w.str(n.body);
+    w.str(formatDateStr(n.created_at));
+  }
+  session.send(w);
+}
+
+/** C->S 350 (L391555 / L399549): Query guild detail card -> S->C 306 (sub_5B78E7 / sub_5C0586: 12-field GuildDetail, NO leading u8). */
 export function handleGuildInfo(world: WorldState, session: ClientSession, guildId: number): void {
   const g = guildId > 0 ? world.db.getGuildById(guildId) : null;
   if (!g) return;
@@ -331,14 +353,36 @@ export function handleGuildInfo(world: WorldState, session: ClientSession, guild
   session.send(w);
 }
 
-/** C->S 355: Self guild quick summary -> S->C 310 (sub_5BFE59: str guildName, str masterName, u32 guildId). */
-export function handleGuildSelfSummary(world: WorldState, session: ClientSession): void {
-  const gid = session.primary?.character.guild_id ?? 0;
-  const g = gid > 0 ? world.db.getGuildById(gid) : null;
+/**
+ * C->S 353 (L399525 `MPGuildWaitMessage`: str selfNick, str waitTarget):
+ * Query pending join-wait (or current member) guild summary -> S->C 310 (sub_5BFE59: str guildName, str masterName, u32 guildId).
+ */
+export function handleGuildWaitSummary(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining >= 2) r.str(); // selfNick
+  if (r.remaining >= 2) r.str(); // waitTarget/msg
+  const ch = session.primary?.character;
+  const g = ch
+    ? ch.guild_id > 0
+      ? world.db.getGuildById(ch.guild_id)
+      : world.db.getPendingGuildForChar(ch.id)
+    : null;
   const w = PacketWriter.withOpcode(310, 3);
   w.str(g?.name ?? "");
   w.str(g?.master_name ?? "");
   w.u32(g?.id ?? 0);
+  session.send(w);
+}
+
+/**
+ * C->S 355 (L397994 `WannaCancelGuildJoinWait`: str selfNick):
+ * Cancel pending guild join request -> S->C 313 (0059A573 L368198: u8 ok; 1=`CancelGuildJoinWait` + sub_4DC7EC(pIdx,0)).
+ */
+export function handleGuildCancelWait(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining >= 2) r.str(); // selfNick
+  const p = session.primary;
+  const removed = p ? world.db.cancelGuildRequestsForChar(p.character.id) : 0;
+  const w = PacketWriter.withOpcode(313, 3);
+  w.u8(removed > 0 ? 1 : 0);
   session.send(w);
 }
 
@@ -418,13 +462,22 @@ export function handleGuildBoardList(world: WorldState, session: ClientSession, 
   session.send(w);
 }
 
-/** C->S 338: Guild board CRUD -> S->C 312 (sub_5BD11B: u8 ok, [if!=0: u8 action, u32 memberCount]). */
+/**
+ * C->S 338: Guild board (0=post, 1=delete) & notice (2=post, 3=delete, 4=edit) CRUD
+ * -> S->C 309 (sub_5BC7C1: u8 action, u8 ok [1=ok]; action<=1 reloads BBS, action 2..4 sends C->S 348).
+ */
 export function handleGuildBoardAction(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
   const action = r.u8();
   const guildId = r.u32();
-  if (p.character.guild_id !== guildId) return;
+  if (p.character.guild_id !== guildId) {
+    const fail = PacketWriter.withOpcode(309, 3);
+    fail.u8(action);
+    fail.u8(0);
+    session.send(fail);
+    return;
+  }
 
   if (action === 0) {
     world.db.addGuildPost(guildId, false, p.character.nickname, "", r.str().slice(0, 300));
@@ -440,11 +493,9 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
     const body = r.str().slice(0, 400);
     world.db.editGuildPost(guildId, postId, title, body);
   }
-  const g = world.db.getGuildById(guildId);
-  const w = PacketWriter.withOpcode(312, 3);
-  w.u8(1); // ok != 0
+  const w = PacketWriter.withOpcode(309, 3);
   w.u8(action);
-  w.u32(g?.member_count ?? 1);
+  w.u8(1); // sub_5BC7C1: ok != 0
   session.send(w);
 }
 
@@ -466,7 +517,7 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
         if (s?.primary) {
           s.primary.character = approved;
           if (g) {
-            // S->C 298 (sub_4DFC86): code 1 = joined guild + u32 guildId, u32 mark
+            // S->C 298 (sub_4DFC86): code 1 = GuildJoinSuccess + u32 guildId, u32 mark
             const n = PacketWriter.withOpcode(298, 3);
             n.u8(1);
             n.u8(0);
@@ -483,8 +534,19 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
     for (let i = 0; i < cnt; i++) world.db.rejectGuildRequest(guildId, r.str().trim());
   } else if (action === 2) {
     const name = r.str().trim();
-    const grade = r.u16();
-    world.db.setGuildMemberGrade(guildId, name, grade);
+    // CA.exe L389180 writes dword_8C59D8[comboIdx]: 3=master, 2=submaster, 1=officer, 0=member
+    const clientGrade = r.u16();
+    if (clientGrade === 3 && p.character.guild_grade === 1) {
+      if (world.db.transferGuildMaster(guildId, p.character.id, name)) {
+        p.character = world.db.getCharacterById(p.character.id)!;
+        const target = world.findOnlineByNickname(name, "channel");
+        if (target?.primary) target.primary.character = world.db.getCharacterById(target.primary.character.id)!;
+      }
+    } else if (clientGrade < 3) {
+      world.db.setGuildMemberGrade(guildId, name, fromClientGuildGrade(clientGrade));
+      const target = world.findOnlineByNickname(name, "channel");
+      if (target?.primary) target.primary.character = world.db.getCharacterById(target.primary.character.id)!;
+    }
   } else if (action === 3) {
     const removed = world.db.removeGuildMember(guildId, r.str().trim());
     if (removed) {
@@ -504,59 +566,74 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
   session.send(w);
 }
 
-/** C->S 340: Leave guild / cancel join request -> S->C 298 (sub_4DFC86: u8 code, u8 pIdx, str guildName). */
-export function handleGuildLeave(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p) return;
-  r.str();
-  const guildId = r.u32();
-  const g = world.db.getGuildById(guildId);
-  let code = 2; // canceled join request
-  if (p.character.guild_id === guildId) {
-    code = 3; // left / disbanded
-    if (p.character.guild_grade === 1) {
-      world.db.disbandGuild(guildId);
-    } else {
-      world.db.removeGuildMember(guildId, p.character.nickname);
-    }
-    p.character = world.db.getCharacterById(p.character.id)!;
-  } else {
-    world.db.rejectGuildRequest(guildId, p.character.nickname);
-  }
-  const w = PacketWriter.withOpcode(298, 3);
-  w.u8(code);
-  w.u8(0);
-  w.str(g?.name ?? "");
-  session.send(w);
-}
+const GUILD_MAX_MEMBERS = 50;
 
-/** C->S 341: Apply to join guild (or disband if master) -> S->C 299 (sub_5BC339: u32 ok, 1=ok, 0=fail). */
-export function handleGuildApplyOrDisband(world: WorldState, session: ClientSession, r: PacketReader): void {
+/**
+ * C->S 340 (L392452 / L399730 `ConfirmGuildJoin`: str selfNick, u32 guildId):
+ * Apply / request to join a guild -> S->C 298 (sub_4DFC86: u8 code, u8 pIdx, str guildName [, if 1: u32 id, u32 mark]).
+ *   0 = CannotJoinGuild
+ *   1 = GuildJoinSuccess (+ u32 guildId, u32 guildMark; sets sub_4DC7EC(pIdx, 2))
+ *   2 = GuildWaitRequest (sets sub_4DC7EC(pIdx, 1) pending!)
+ *   3 = CannotJoinOverflow
+ *   4 = CannotJoinLevellimit
+ */
+export function handleGuildApply(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
-  r.str();
-  const guildId = r.u32();
-  const g = world.db.getGuildById(guildId);
-  const w = PacketWriter.withOpcode(299, 3);
-  if (!g) {
-    w.u32(0);
+  if (r.remaining >= 2) r.str(); // selfNick
+  const guildId = r.remaining >= 4 ? r.u32() : 0;
+  const g = guildId > 0 ? world.db.getGuildById(guildId) : null;
+  const w = PacketWriter.withOpcode(298, 3);
+  if (!g || p.character.guild_id > 0) {
+    w.u8(0); // CannotJoinGuild
+    w.u8(0);
+    w.str(g?.name ?? "");
     session.send(w);
     return;
   }
-  if (p.character.guild_id === guildId && p.character.guild_grade === 1) {
-    world.db.disbandGuild(guildId);
-    p.character = world.db.getCharacterById(p.character.id)!;
-    w.u32(1);
+  if (g.member_count >= GUILD_MAX_MEMBERS) {
+    w.u8(3); // CannotJoinOverflow
+    w.u8(0);
+    w.str(g.name);
     session.send(w);
     return;
   }
-  if (p.character.guild_id > 0) {
-    w.u32(0);
+  if (p.character.level < g.min_level) {
+    w.u8(4); // CannotJoinLevellimit
+    w.u8(0);
+    w.str(g.name);
     session.send(w);
     return;
   }
   world.db.addGuildRequest(guildId, p.character.id);
-  w.u32(1);
+  w.u8(2); // GuildWaitRequest -> sub_4DC7EC(pIdx, 1)
+  w.u8(0);
+  w.str(g.name);
+  session.send(w);
+}
+
+/**
+ * C->S 341 (L393628 `ConfirmQuit` / `GuildMasterCannotQuit`: str selfNick, u32 guildId):
+ * Quit guild (or disband if master) -> S->C 299 (sub_5BC339: u32 ok; 1=`GuildQuitSuccess` + clears guild state to 0).
+ */
+export function handleGuildQuit(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  if (r.remaining >= 2) r.str(); // selfNick
+  const guildId = r.remaining >= 4 ? r.u32() : p.character.guild_id;
+  const w = PacketWriter.withOpcode(299, 3);
+  if (guildId <= 0 || p.character.guild_id !== guildId) {
+    w.u32(0);
+    session.send(w);
+    return;
+  }
+  if (p.character.guild_grade === 1) {
+    world.db.disbandGuild(guildId);
+  } else {
+    world.db.removeGuildMember(guildId, p.character.nickname);
+  }
+  p.character = world.db.getCharacterById(p.character.id)!;
+  w.u32(1); // GuildQuitSuccess
   session.send(w);
 }
 
@@ -576,27 +653,37 @@ export function handleGuildRequestList(world: WorldState, session: ClientSession
   session.send(w);
 }
 
-/** C->S 352: Update guild settings -> S->C 309 (sub_5BC7C1: u8 sub, u8 ok [1=ok]). */
+/**
+ * C->S 352 (L386348 `ConfirmChangeGuildInfo`: u32 guildId, u8 joinMode, str intro, u32 minLevel, str notice):
+ * Update guild settings -> S->C 312 (sub_5BD11B: u8 ok [1=`GuildInfoChangeSuccess`], [if!=0: u8 joinMode, u32 minLevel]).
+ */
 export function handleGuildUpdateSettings(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
   const guildId = r.u32();
-  if (p.character.guild_id !== guildId || p.character.guild_grade > 2) return;
+  if (p.character.guild_id !== guildId || p.character.guild_grade > 2) {
+    const fail = PacketWriter.withOpcode(312, 3);
+    fail.u8(0);
+    session.send(fail);
+    return;
+  }
   const joinMode = r.u8();
   const intro = r.str().slice(0, 200);
   const minLevel = r.u32();
   const notice = r.str().slice(0, 200);
   world.db.updateGuildSettings(guildId, joinMode, intro, minLevel, notice);
-  const w = PacketWriter.withOpcode(309, 3);
-  w.u8(0);
-  w.u8(1); // sub_5BC7C1 checks if (R_u8(a2) != 0)
+  const w = PacketWriter.withOpcode(312, 3);
+  w.u8(1); // GuildInfoChangeSuccess (sub_5BD11B)
+  w.u8(joinMode); // -> *(this + 4100)
+  w.u32(minLevel); // -> *(this + 3952)
   session.send(w);
 }
 
 /**
- * C->S 353 (sub_5C1AE2) / 354 (sub_5C173B): Guild invite player -> S->C 311 (sub_4E0571) to target,
+ * C->S 354 (sub_5C173B L399116 `ConfirmInviteToGuild`):
+ * Guild invite player -> S->C 311 (sub_4E0571) to target,
  * or S->C 315 (sub_4E092D: u8 2, str targetName) to inviter if target is in Square.
- * CA.exe sends `str selfNick, str targetNick` (+ `u32, u32` on 354); single `str targetNick` also accepted.
+ * CA.exe sends `str selfNick, str targetNick, u32 guildId, u32 guildMark`; single `str targetNick` also accepted.
  */
 export function handleGuildInvite(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
@@ -647,7 +734,7 @@ export function handleGuildPendingCount(world: WorldState, session: ClientSessio
  * C->S 357: Decline / refuse guild invite (sub_4E0571: u8 reason, str targetName, str inviterName)
  *   reason: 1=RefuseGuildInvite, 2=RefuseGuildInviteBySquare, 3=RefuseGuildInviteByOption.
  * -> S->C 315 (sub_4E092D: u8 reason, str targetName) to inviter.
- * Note: accepting in sub_4E0571 opens CGuildInfoDlg and sends standard C->S 341 join request.
+ * Note: accepting in sub_4E0571 opens CGuildInfoDlg and sends standard C->S 340 join request.
  */
 export function handleGuildInviteReply(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;

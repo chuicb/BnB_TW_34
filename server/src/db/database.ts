@@ -624,6 +624,12 @@ export class GameDatabase {
     return { items, total };
   }
 
+  public getGuildNotices(guildId: number, limit = 4): GuildPostRow[] {
+    return this.db
+      .query("SELECT * FROM guild_posts WHERE guild_id = ? AND is_notice = 1 ORDER BY id DESC LIMIT ?")
+      .all(guildId, Math.max(1, limit)) as GuildPostRow[];
+  }
+
   public addGuildPost(guildId: number, isNotice: boolean, author: string, title: string, body: string): number {
     const res = this.db
       .query(
@@ -668,6 +674,27 @@ export class GameDatabase {
     return this.getCharacterById(ch.id);
   }
 
+  public getPendingGuildForChar(charId: number): GuildRow | null {
+    const row = this.db
+      .query("SELECT guild_id FROM guild_requests WHERE char_id = ? ORDER BY created_at DESC LIMIT 1")
+      .get(charId) as { guild_id: number } | null;
+    return row ? this.getGuildById(row.guild_id) : null;
+  }
+
+  public cancelGuildRequestsForChar(charId: number): number {
+    const res = this.db.query("DELETE FROM guild_requests WHERE char_id = ?").run(charId);
+    return Number(res.changes);
+  }
+
+  public transferGuildMaster(guildId: number, oldMasterId: number, newMasterNick: string): boolean {
+    const target = this.getCharacterByNickname(newMasterNick);
+    if (!target || target.guild_id !== guildId || target.id === oldMasterId) return false;
+    this.db.query("UPDATE characters SET guild_grade = 2 WHERE id = ? AND guild_id = ?").run(oldMasterId, guildId);
+    this.db.query("UPDATE characters SET guild_grade = 1 WHERE id = ? AND guild_id = ?").run(target.id, guildId);
+    this.db.query("UPDATE guilds SET master_id = ? WHERE id = ?").run(target.id, guildId);
+    return true;
+  }
+
   public rejectGuildRequest(guildId: number, nickname: string): void {
     const ch = this.getCharacterByNickname(nickname);
     if (!ch) return;
@@ -689,6 +716,8 @@ export class GameDatabase {
 
   public disbandGuild(guildId: number): void {
     this.db.query("UPDATE characters SET guild_id = 0, guild_grade = 0 WHERE guild_id = ?").run(guildId);
+    this.db.query("DELETE FROM guild_requests WHERE guild_id = ?").run(guildId);
+    this.db.query("DELETE FROM guild_posts WHERE guild_id = ?").run(guildId);
     this.db.query("DELETE FROM guilds WHERE id = ?").run(guildId);
   }
 

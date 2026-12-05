@@ -440,12 +440,26 @@ export function writeGuildBrief(w: PacketWriter, g: GuildRow, rank = 1): void {
   w.u16(g.min_level);
 }
 
-/** Map DB guild_grade (1=master, 2=officer, 3=member) to CA.exe sub_5BDDF3 grade (3=master, 2=officer, 1=member). */
+/**
+ * Map DB guild_grade (1=master, 2=submaster, 3=officer, 5=member) to CA.exe client grade
+ * (`dword_8C59D8` = [3, 2, 1, 0]: 3=master, 2=submaster, 1=officer, 0=member).
+ */
 export function toClientGuildGrade(dbGrade: number): number {
   if (dbGrade === 1) return 3;
   if (dbGrade === 2) return 2;
-  if (dbGrade > 0) return 1;
+  if (dbGrade === 3) return 1;
   return 0;
+}
+
+/**
+ * Map CA.exe client guild grade (`C->S 339` action 2, `dword_8C59D8`: 3=master, 2=submaster,
+ * 1=officer, 0=member) back to DB guild_grade (1=master, 2=submaster, 3=officer, 5=member).
+ */
+export function fromClientGuildGrade(clientGrade: number): number {
+  if (clientGrade === 3) return 1;
+  if (clientGrade === 2) return 2;
+  if (clientGrade === 1) return 3;
+  return 5;
 }
 
 /** GuildStageInfo (S->C 295, sub_5BDDF3, 16 fields when hasGuild != 0). */
@@ -493,7 +507,15 @@ export function writeGuildDetail(w: PacketWriter, g: GuildRow, rank = 1): void {
 export function writeGuildMember(w: PacketWriter, m: CharacterRow, online: boolean): void {
   w.str(m.nickname);
   w.u32(m.level);
-  w.str(m.guild_grade === 1 ? "會長" : m.guild_grade === 2 ? "副會長" : "成員");
+  w.str(
+    m.guild_grade === 1
+      ? "會長"
+      : m.guild_grade === 2
+        ? "副會長"
+        : m.guild_grade === 3
+          ? "幹部"
+          : "成員",
+  );
   w.u32(m.points);
   w.bool(online);
   w.str("");

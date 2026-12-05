@@ -65,8 +65,8 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
       u16 level;                   // f12: sub_676A5F
       u8  flagA;                   // f13: sub_676A06
       // [if HasFlag(30) — TW=啟用]
-      u16 guildGrade;              // f14a: sub_4DC7EC
-      u16 guildStatB;              // f14b: sub_4DC7A6
+      u16 guildState;              // f14a: sub_4DC7EC (0=無公會, 1=待審申請中, 2=正式成員)
+      u16 guildGrade;              // f14b: sub_4DC7A6 (3=會長, 2=副會長, 1=幹部, 0=一般成員)
       u32 guildId;                 // f15: sub_6623E7 -> sub_662547（於 C->S 6 與 389 回傳！）
       u8  flagB;                   // f16: sub_662440
       u8  flagC;                   // f17: sub_66245A
@@ -173,7 +173,7 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | `268` | `0x010C` | `sub_4DD5B0` | `str name, u8 ok, [if ok: u32], u8 flag` | 玩家狀態／稱號通知 |
 | `269` | `0x010D` | `sub_4DAAA7` | `u16 val` | 輔助數值通知 |
 | `280` | `0x0118` | `sub_4DE88D` (`Prepare`:`4F8A00`) | `u8 errCode` | 無法進入拍賣中心錯誤通知 |
-| `298` | `0x012A` | `sub_4DFC86` / `59A573` | `u8 a, u8 b, str name, [if a==0: u32, u32]` | 公會成員變動通知 |
+| `298` | `0x012A` | `sub_4DFC86` / `59A573` | `u8 code, u8 pIdx, str guildName, [if code==1: u32 guildId, u32 guildMark]` | 公會申請／入會結果通知（`0`=失敗、`1`=入會成功、`2`=待審、`3`=人數滿、`4`=等級不足） |
 | `306` | `0x0132` | `sub_5B78E7` | `GuildDetail`（見 `02` §12） | 公會詳細資料 |
 | `311` | `0x0137` | `sub_4E0571` | `str inviter, str guildName, u32 guildId, u32 mark, str targetName` | 收到公會邀請（若在廣場自動回 `C→S 357` `u8 2, str target, str inviter`） |
 | `315` | `0x013B` | `sub_4E092D` | `u8 reason, str targetName` (`1`=拒絕, `2`=在廣場, 其他=設定拒收) | 公會邀請拒絕回覆（對應 `C→S 357`） |

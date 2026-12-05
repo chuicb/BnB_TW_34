@@ -48,6 +48,7 @@ import {
 } from "../codec/structs.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { GameRoom, RoomSlot, WorldState } from "../state/world.ts";
+import { checkAndSettleMatch } from "./game.ts";
 import { sendRoomListPage } from "./lobby.ts";
 
 type EnterReplyKind = "create" | "join" | "quick" | "practice";
@@ -479,6 +480,14 @@ export function leaveCurrentRoom(world: WorldState, session: ClientSession, reas
   session.slotIdx = -1;
   if (!room) return;
 
+  const aliveTeamsBefore = room.isPlaying
+    ? new Set(
+        room.slots
+          .filter((s) => (s.state === "player" || s.state === "ai") && s.alive)
+          .map((s) => s.teamId),
+      ).size
+    : 0;
+
   const freedSlots: Array<{ slotIdx: number; authKey: number }> = [];
   for (const sl of room.slots) {
     if (sl.session === session) {
@@ -528,6 +537,12 @@ export function leaveCurrentRoom(world: WorldState, session: ClientSession, reas
       s.send(p136);
       if (p105) s.send(p105);
     }
+  }
+
+  // If a mid-match leave/disconnect reduced alive teams from >1 down to <=1,
+  // settle the match immediately so remaining players are not stuck in an endless round.
+  if (room.isPlaying && aliveTeamsBefore > 1 && freedSlots.length > 0) {
+    checkAndSettleMatch(world, room, true);
   }
 
   broadcastRoomUpdate(world, room);

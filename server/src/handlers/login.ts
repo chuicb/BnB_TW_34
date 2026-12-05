@@ -183,9 +183,13 @@ export async function handleLoginAuth(
     w.u8(0); // f11: vipAllMapPass (sub_5CD8AE)
     w.u16(ch.level); // f12: level (sub_676A5F)
     w.u8(0); // f13: flagA (sub_676A06)
-    // HasFlag(30) TW=True: 2 x u16
-    w.u16(ch.guild_id > 0 ? toClientGuildGrade(ch.guild_grade) : 0); // f14a (sub_4DC7EC)
-    w.u16(0); // f14b (sub_4DC7A6)
+    // HasFlag(30) TW=True: 2 x u16 (CA.exe.c L410988..410992 & L413495..413499)
+    //   f14a -> sub_4DC7EC: guildState (0=none, 1=pending join request, 2=member)
+    //   f14b -> sub_4DC7A6: guildGrade (3=master, 2=submaster, 1=officer, 0=member)
+    const guildState =
+      ch.guild_id > 0 ? 2 : world.db.getPendingGuildForChar(ch.id) ? 1 : 0;
+    w.u16(guildState); // f14a: guildState (sub_4DC7EC)
+    w.u16(ch.guild_id > 0 ? toClientGuildGrade(ch.guild_grade) : 0); // f14b: guildGrade (sub_4DC7A6)
     w.u32(ch.guild_id); // f15: guildId (sub_6623E7 -> sub_662547, echoed in C->S 6 & 389!)
     w.u8(0); // f16: (sub_662440)
     w.u8(0); // f17: (sub_66245A)

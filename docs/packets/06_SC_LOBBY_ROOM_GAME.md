@@ -130,7 +130,7 @@ u8  hasExtraModeData;
 | `148` | `0x0094` | `sub_5177BC` | `u8 type`（`0`=`u16, u16, u8, u16`） | 互動物件事件（對應 `C→S 121`） |
 | `149` | `0x0095` | `sub_5198E5` | `u8 tileX, u8 tileY, u8 packed` | 廣播投擲飛鏢（對應 `C→S 124`） |
 | `151` | `0x0097` | **`sub_523C29` (`+388`)** | `GameResultData`（詳見 `02` §10） | **單局結算（勝敗／EXP／Lucci）** |
-| `152` | `0x0098` | `sub_518A17` | `u16 npcOrEvent` | 怪物／回合狀態 |
+| `152` | `0x0098` | `sub_518A17` | `u16 compId, ...`（比對 `this+3798` 元件 `vt[+100]==compId` 後呼叫 `vt[+96]`；12 種 `C*Component`） | 遊戲模式元件事件派發 |
 | `154` | `0x009A` | `sub_51EED5` | `u16 a, u16 b, u8 cnt, cnt × (u8 x, u16 y, ...)` | 批次生成／更新地圖方塊與 NPC |
 | `156` | `0x009C` | `sub_51F7AE` | `u8 roomOption (sub_62B5CA)`, *`[if ch∈{43..71,80,81}: 3 槽同 115 格式]`* | **結束結算，返回準備室 `CPrepareStage`** |
 | `157` | `0x009D` | `sub_517974` | `u8 slot, u8 actionId, u8 step` | 連段／特殊動作廣播（對應 `C→S 129`） |
@@ -139,7 +139,7 @@ u8  hasExtraModeData;
 | `161` | `0x00A1` | `sub_5238EB` | `u8 slotIdx` | 角色變身幽靈（`RebirthToGhost`） |
 | `167` | `0x00A7` | `sub_51AB23` | `u8 cnt, cnt × (u8 x, u8 invY)` | 方塊狀態／染色批次更新 |
 | `168` | `0x00A8` | `sub_517E86` | `u8 a, u16 b, u16 c` | 遊戲內計數事件 |
-| `169` | `0x00A9` | `sub_520917` | `u8 wave, u32 roundId, u16 cnt, cnt × 8×u8` | 過關模式下一波次資訊 |
+| `169` | `0x00A9` | `sub_520917` | `u8 mode, u32 roundId, u16 stageVal` ＋依 `mode`：`0`=無尾端、`1`=`8×u8`（`sub_51A93E`）、`2`=`u16, u8`（`sub_51A83A`） | 過關模式下一波次資訊 |
 | `170` | `0x00AA` | `sub_51AA63` | `u32 timeMs, u8 cnt, cnt × u8` | 階段計時／陣列同步 |
 | `171` | `0x00AB` | `sub_5209CD` | `u32 seed, u32 timeLimit, u32 tick, u8 flag` | 過關模式波次開始（對應 `C→S 131`） |
 | `172` | `0x00AC` | `sub_52463F` | `u16 mapSeq, u16 mapCode, u8 ownerSlot, u32 serverTickMs, u8 cnt, cnt × (u8 itemId, u8 itemObjId, u8 tileY, u8 tileX)` | **廣播隨機掉落道具生成**（對應 `C→S 132`） |

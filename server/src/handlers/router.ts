@@ -548,10 +548,10 @@ export async function dispatchClientPacket(
       social.handleGuildMemberAction(world, session, r);
       return;
     case 340:
-      social.handleGuildLeave(world, session, r);
+      social.handleGuildApply(world, session, r);
       return;
     case 341:
-      social.handleGuildApplyOrDisband(world, session, r);
+      social.handleGuildQuit(world, session, r);
       return;
     case 342:
       social.handleGuildCreate(world, session, r);
@@ -572,6 +572,8 @@ export async function dispatchClientPacket(
       social.handleGuildRequestList(world, session, r);
       return;
     case 348:
+      social.handleGuildNoticeList(world, session, r);
+      return;
     case 350: {
       r.str();
       social.handleGuildInfo(world, session, r.u32());
@@ -584,11 +586,13 @@ export async function dispatchClientPacket(
       social.handleGuildUpdateSettings(world, session, r);
       return;
     case 353:
+      social.handleGuildWaitSummary(world, session, r);
+      return;
     case 354:
       social.handleGuildInvite(world, session, r);
       return;
     case 355:
-      social.handleGuildSelfSummary(world, session);
+      social.handleGuildCancelWait(world, session, r);
       return;
     case 356:
       social.handleGuildPendingCount(world, session, r);

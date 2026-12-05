@@ -787,19 +787,23 @@ export function handleNpcDeath(world: WorldState, session: ClientSession, r: Pac
 
 /**
  * C->S 128 (sub_516906): Request next stage/wave: u8 stageVal
- * -> S->C 169 (sub_520917: u8 mode (0|1), u32 roundId, u16 stageParam, [if mode===1: 8*u8]).
+ * -> S->C 169 (sub_520917: u8 mode (0|1|2), u32 roundId, u16 stageParam,
+ *              [if mode===1: 8*u8 (sub_51A93E)], [if mode===2: u16, u8 (sub_51A83A)]).
  */
 export function handleNextStageRequest(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || r.remaining < 1) return;
   const stageVal = r.u8();
-  const mode = stageVal === 1 ? 1 : 0;
+  const mode = stageVal === 1 ? 1 : stageVal === 2 ? 2 : 0;
   const w = PacketWriter.withOpcode(169, 3);
   w.u8(mode);
   w.u32(room.roundId);
   w.u16(stageVal);
   if (mode === 1) {
     for (let i = 0; i < 8; i++) w.u8(0);
+  } else if (mode === 2) {
+    w.u16(0);
+    w.u8(0);
   }
   broadcastRoom(world, room, w);
 }
@@ -820,7 +824,7 @@ export function handleComboAction(world: WorldState, session: ClientSession, r: 
 
 /**
  * C->S 131 (with payload): StageClear wave start
- * -> S->C 171 (sub_5209CD: u32 seed, u32 timeLimitSec, u32 tickMs, activePlayerCount * u8(0)).
+ * -> S->C 171 (sub_5209CD L255089..255114: u32 seed, u32 timeLimitSec, u32 tickMs, u8 flag — 13 B exact).
  */
 export function handleStageClearWaveStart(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
@@ -832,12 +836,11 @@ export function handleStageClearWaveStart(world: WorldState, session: ClientSess
   } else if (r.remaining >= 1) {
     r.u8();
   }
-  const activeCount = room.slots.filter((s) => s.state === "player" || s.state === "ai").length;
   const w = PacketWriter.withOpcode(171, 3);
   w.u32(seed);
   w.u32(room.timeLimitSec);
   w.u32((Date.now() - room.matchStartedAt) >>> 0);
-  for (let i = 0; i < activeCount; i++) w.u8(0);
+  w.u8(0); // single trailing u8 read at sub_5209CD L255114
   broadcastRoom(world, room, w);
 }
 
@@ -1062,13 +1065,17 @@ export function handlePickLucciBrick(world: WorldState, session: ClientSession, 
 }
 
 /** Check team survival and emit S->C 151 (GameResultData) + persist EXP/Lucci/W-L-D. */
-export function checkAndSettleMatch(world: WorldState, room: GameRoom): boolean {
+export function checkAndSettleMatch(
+  world: WorldState,
+  room: GameRoom,
+  forceSingleSurvivor = false,
+): boolean {
   const activeSlots = room.slots.filter((s) => s.state === "player" || s.state === "ai");
   const aliveSlots = activeSlots.filter((s) => s.alive);
   const aliveTeams = new Set(aliveSlots.map((s) => s.teamId));
 
   if (activeSlots.length > 1 && aliveTeams.size > 1) return false;
-  if (activeSlots.length === 1 && aliveSlots.length > 0) return false;
+  if (!forceSingleSurvivor && activeSlots.length === 1 && aliveSlots.length > 0) return false;
 
   const isDraw = aliveTeams.size === 0;
   const winTeam = isDraw ? 0xff : ([...aliveTeams][0] ?? 0);

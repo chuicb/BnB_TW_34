@@ -93,23 +93,23 @@
 | `335` | `0x014F` | `5B1317`, `5BCCD0` | `u8 playerIdx`, `u32 guildId` | 請求公會基本資訊 |
 | `336` | `0x0150` | `5AA269`, `5AA8F7`（動態 `v24=336`） | `str userName`, `u32 pageOrId`, `u8 tab`, `u8 flag` | 瀏覽／查詢公會清單（`CFindGuildDlg`） |
 | `337` | `0x0151` | `sub_5B5B42` | `u32 guildId`, `u16 page` | 請求公會留言板／公告清單 |
-| `338` | `0x0152` | `5B62E8`, `5B64EA`, `5B8C89`, `5B8E87` | `u8 action`, `u32 guildId` ＋依 `action`：<br>`0`=`str text`（發文）<br>`1`=`u32 postId`（刪文）<br>`2`=`str title, str body`（新增公告）<br>`3`=`u32 postId`（刪公告）<br>`4`=`u32 postId, str title, str body`（編輯公告） | 公會留言板／公告操作 |
-| `339` | `0x0153` | `5B24D4/5B5`, `5B4334` | `u8 action`, `u32 guildId` ＋依 `action`：<br>`0`=`u16 cnt, cnt × str name`（核准入會）<br>`1`=`u16 cnt, cnt × str name`（拒絕入會）<br>`2`=`str name, u16 grade`（變更職位）<br>`3`=`str name`（踢出成員） | 公會成員管理 |
-| `340` | `0x0154` | `5B882F`, `5C24AA` | `str userName`, `u32 guildId` | 退出公會／取消申請 |
-| `341` | `0x0155` | `sub_5BA0E0` | `str userName`, `u32 guildId` | 解散公會／申請入會 |
+| `338` | `0x0152` | `5B62E8`, `5B64EA`, `5B8C89`, `5B8E87` | `u8 action`, `u32 guildId` ＋依 `action`：<br>`0`=`str text`（發文）<br>`1`=`u32 postId`（刪文）<br>`2`=`str title, str body`（新增公告）<br>`3`=`u32 postId`（刪公告）<br>`4`=`u32 postId, str title, str body`（編輯公告） | 公會留言板／公告操作（回覆 **`S→C 309`**；`action≤1` 重載留言板、`2..4` 觸發 `C→S 348` 重載公告） |
+| `339` | `0x0153` | `5B24D4/5B5`, `5B4334` | `u8 action`, `u32 guildId` ＋依 `action`：<br>`0`=`u16 cnt, cnt × str name`（核准入會）<br>`1`=`u16 cnt, cnt × str name`（拒絕入會）<br>`2`=`str name, u16 grade`（變更職位，`dword_8C59D8`：`3`=會長轉讓、`2`=副會長、`1`=幹部、`0`=成員）<br>`3`=`str name`（踢出成員） | 公會成員管理（回覆 **`S→C 300`**；核准推播 `S→C 298(1)`、踢出推播 `S→C 316`） |
+| `340` | `0x0154` | `5B882F`, `5C24AA` | `str userName`, `u32 guildId` | **申請加入公會**（`ConfirmGuildJoin` / `AlreadyRequestGuild`；回覆 **`S→C 298`**） |
+| `341` | `0x0155` | `sub_5BA0E0` | `str userName`, `u32 guildId` | **退出／解散公會**（`ConfirmQuit` / `GuildMasterCannotQuit`；回覆 **`S→C 299`**） |
 | `342` | `0x0156` | `sub_5ADB8B` | `str userName`, `str guildName`, `str intro`, `str notice`, `str tag`, `u32 opt` | **建立公會** |
 | `343` | `0x0157` | `5AA412` (`str user, str kw`), `5BC5BF` (`str kw`) | 變體 A：`str userName, str keyword`<br>變體 B：`str keyword`（長度 ≥ 4） | 搜尋公會（名稱） |
 | `344` | `0x0158` | `sub_5B9FCE` | `u32 guildId`, `str keyword`（長度 ≥ 4） | 搜尋公會成員 |
 | `345` | `0x0159` | `5B1317`, `5B9DD6`, `5BA3B7` | `u32 guildId`, `u32 page`, `u32 pageSize` (固定 `10`) | 請求公會成員清單 |
 | `346` | `0x015A` | `5AF6C2`, `5B1317`, `5B2699` | `u32 guildId`, `u32 page`, `u32 pageSize` (固定 `12`) | 請求公會管理成員分頁 |
 | `347` | `0x015B` | `5B0E34`, `5B1317`, `5B1FCB` | `str userName`, `u32 guildId`, `u32 page` | 請求待審核入會申請清單 |
-| `348` | `0x015C` | `5BC7C1`, `5BCA52` | `str userName`, `u32 guildId` | 請求公會詳細頁／成員權限 |
+| `348` | `0x015C` | `5BC7C1`, `5BCA52` | `str userName`, `u32 guildId` | **請求公會公告列表**（`MyInfo/MP_BarGuildNotice`；回覆 **`S→C 305`**） |
 | `349` | `0x015D` | `sub_5ACDC9` | `str userName`, `str guildName` | 檢查公會名稱是否重複 |
-| `350` | `0x015E` | `5B7637`, `5C1AE2`, `5C28D0` | `str userName`, `u32 guildId` | 請求公會狀態／徽章資訊 |
-| `352` | `0x0160` | `sub_5B0968` | `u32 guildId`, `u8 joinMode`, `str intro`, `u32 minLevel`, `str notice` | 修改公會設定與簡介 |
-| `353` | `0x0161` | `sub_5C1AE2` | `str inviterName`, `str targetName`（**被邀請者在後**） | 公會邀請／依名稱查詢（回覆 `S→C 311`） |
-| `354` | `0x0162` | `sub_5C173B` | `str inviterName`, `str targetName`, `u32 guildId`, `u32 grade` | 公會邀請確認／轉讓（`targetName` 為第 2 字串） |
-| `355` | `0x0163` | `sub_5BFED0` | `str userName` | 查詢自身公會歸屬狀態 |
+| `350` | `0x015E` | `5B7637`, `5C1AE2`, `5C28D0` | `str userName`, `u32 guildId` | **請求公會詳細資料卡**（回覆 **`S→C 306`**） |
+| `352` | `0x0160` | `sub_5B0968` | `u32 guildId`, `u8 joinMode`, `str intro`, `u32 minLevel`, `str notice` | 修改公會設定與簡介（`ConfirmChangeGuildInfo`；回覆 **`S→C 312`**） |
+| `353` | `0x0161` | `sub_5C1AE2` | `str userName`, `str waitTarget` | **查詢待審入會公會摘要**（`guildState==1` `MPGuildWaitMessage`；回覆 **`S→C 310`**） |
+| `354` | `0x0162` | `sub_5C173B` | `str inviterName`, `str targetName`, `u32 guildId`, `u32 guildMark` | **邀請玩家加入公會**（`ConfirmInviteToGuild`；向對方推播 **`S→C 311`**，廣場拒絕回 **`S→C 315`**） |
+| `355` | `0x0163` | `sub_5BFED0` | `str userName` | **取消待審入會申請**（`WannaCancelGuildJoinWait`；回覆 **`S→C 313`**） |
 | `356` | `0x0164` | `5B1317`, `5B1FCB` | `u32 guildId` | 請求待審人數統計（緊接送 `347`） |
 | `357` | `0x0165` | `sub_4E0571` (`site 1` 走 `PRI`) | `u8 reason` (`1`=拒絕, `2`=在廣場自動拒, `3`=設定拒收), `str targetName`, `str inviterName` | 拒絕公會邀請（接受時改開 `CGuildInfoDlg` 走 `C→S 341`） |
 
