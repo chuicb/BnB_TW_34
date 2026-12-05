@@ -1,0 +1,402 @@
+# 02 — 共用子結構與二進位型別規格
+
+本文件整理 `CA.exe`（TW v34）在多個 TCP/UDP 封包中重複使用的核心序列化結構、頻道類型判斷函式與 `CTypedPacket` 物件。所有欄位皆遵循 `01_TRANSPORT_AND_CRYPTO.md` §6 的序列化規則（Mode 1/2/3 自動 XOR + Big-Endian）。
+
+---
+
+## 1. 頻道類型判斷輔助函式（`sub_62132B()` = `channelType`）
+
+多數大廳與房間封包的條件欄位由當前頻道 `channelType` 決定：
+
+| 函式位址 | 條件 | 語義 |
+|---|---|---|
+| `sub_62136D()` | `43 ≤ channelType ≤ 71` | 一般對戰／自由／分級等 10 槽支援頻道 |
+| `sub_6214C9()` | `channelType == 80` | 特殊對戰／擂台頻道 A |
+| `sub_6214D7()` | `channelType == 81` | 特殊對戰／擂台頻道 B |
+| `sub_621489()` | `channelType == 120` | 天梯／特別競賽頻道 A |
+| `sub_621497()` | `channelType == 121` | 天梯／特別競賽頻道 B |
+| `sub_6214E5()` | `channelType ∈ {120, 121}` | 競賽／天梯頻道（多 1 個 `u16` 積分欄位） |
+| `sub_621479()` | `channelType == 128` | 交易／聊天大廳（`CExchangeLobbyStrategy`） |
+
+---
+
+## 2. `UserSummary`（`sub_4C42FB` / `sub_4C4D20`）
+
+用於大廳等待玩家清單（S→C `69, 240, 256`）、`CSetPlayerPacket`（S→C `103`）、對戰開始／回歸（S→C `115, 156, 368`）、廣場玩家資料（S→C `328, 330`）與 S→C `364`。兩函式線路格式**完全一致**：
+
+```text
+UserSummary {
+  str  userName;           // 角色暱稱（CP950）
+  u8   gender;             // 性別 / 基礎屬性 (+32/+36)
+  u8   flag1;              // 狀態旗標 (+44/+48)
+  u32  exp;                // 經驗值 (+56/+60)
+  u16  level;              // 等級 (+68/+84)
+  u32  wins;               // 勝場 (+80/+96)
+  u32  losses;             // 敗場 (+156)
+  u32  draws;              // 平手 (+108/+232)
+  u32  pointsOrKills;      // 積分／擊殺數
+  u8   pcBangOrVipFlag;    // 通行證／網咖旗標 (+180/+248)
+  // [if HasFlag(30) — TW v34 啟用]
+  u32  guildId;            // 公會 ID（0 = 無公會）
+  str  guildName;          // 公會名稱（無公會為 ""）
+  // [else (TW 不走)] u32 guildId;
+  u16  emblemA;            // 徽章／段位 A (+228/+288)
+  u16  emblemB;            // 徽章／段位 B (+240/+292)
+  u16  emblemC;            // 徽章／段位 C (+252/+296)
+  // [if sub_6214E5() — channelType ∈ {120, 121}]
+  u16  ladderExtra;        // 天梯附加值
+}
+```
+
+---
+
+## 3. `CSetPlayerPacket`（`0x00437ED2`）
+
+房間／會話槽位玩家加入資訊（`CSessionStage::vtable[+364]` = S→C `103`）：
+
+```text
+CSetPlayerPacket {
+  u8          slotIdx;        // 槽位編號（0..7，部分模式 0..9）
+  u32         authKey;        // 玩家會話 ID / UID
+  u8          isAIOrSub;      // 非 0 表示附帶 extraByte（2P / 狀態）
+  u8          teamId;         // 隊伍／顏色編號
+  u8          charId;         // 角色 ID
+  u8          reserved;       // 保留（讀後捨棄）
+  // [if isAIOrSub != 0]
+  u8          extraByte;      // 預設 -1 (0xFF)
+  raw(3)      slotState3;     // 3 bytes 槽位／外觀狀態旗標
+  UserSummary user;           // 見 §2（sub_4C42FB）
+  u32         userFlags;      // 取低位元組傳入 sub_4C408E
+  u8          readyState;     // 準備／房主狀態
+  // [if HasFlag(13) — TW v34 啟用]
+  str         customTitle;    // 自訂稱號文字（CUser+264）
+  u32         titleColorOrId; // 稱號 ID／樣式（CUser+288）
+}
+```
+
+---
+
+## 4. `CSlotAccessoryPacket`（`0x0043801F`）
+
+角色穿戴外觀、裝備道具與輔助飾品清單（內嵌於 `CSetPlayerOnPreparePacket`、S→C `115`、`131`、`156`、`328`、`330`、`335`）：
+
+```text
+CSlotAccessoryPacket {
+  u16  unknownHeader;         // 讀後捨棄（版本／保留）
+
+  u8   shortCount;            // 短項目數（基礎能力／槽位屬性）
+  shortCount × {
+    u8   key;
+    u16  value;
+  }
+
+  u8   equipCount;            // 主穿戴裝備數
+  equipCount × {
+    u32  itemId;              // 道具 ID
+    u32  subParamA;           // 類別／槽位參數 A
+    u32  subParamB;           // 屬性／效果參數 B
+  }
+
+  u8   flagA;                 // (+29)
+  u8   flagB;                 // (+30)
+  u32  extraDword;            // (+32) 寵物／徽章／公會標誌
+
+  u8   accCount;              // 附加飾品／裝飾數
+  accCount × {
+    u32  itemId;
+    u32  subParamA;
+    u32  subParamB;
+  }
+}
+```
+
+---
+
+## 5. `CSetPlayerOnPreparePacket`（`0x00438259`）
+
+`CSlotStage::sub_4DA8AE`（準備室、聊天室、交易室的 S→C `103`）：直接串接 `CSetPlayerPacket` + `CSlotAccessoryPacket`，中間無任何額外分隔位元組。
+
+```text
+CSetPlayerOnPreparePacket {
+  CSetPlayerPacket     player;
+  CSlotAccessoryPacket accessory;
+}
+```
+
+---
+
+## 6. `SlotAppearanceCompact`（`sub_4BA9D3`）
+
+用於商場／MyInfo／對方衣櫃預覽（S→C `220, 221`）：
+
+```text
+SlotAppearanceCompact {
+  // sub_4B9713
+  u8   baseCount;
+  baseCount × {
+    u8   slotType;
+    u16  val;
+  }
+  u16  charOrHeader;
+  u8   flag;
+  u16  itemListACnt;
+  itemListACnt × u32 itemIdA;
+  u16  itemListBCnt;
+  itemListBCnt × u32 itemIdB;
+}
+```
+
+---
+
+## 7. `InventoryItem`（`sub_6190FB`）
+
+背包與倉庫單筆道具結構（用於 S→C `191, 196`）：
+
+```text
+InventoryItem {
+  u32    itemId;          // 商品／道具模板 ID (+0)
+  u8     equipSlot;       // 穿戴／分類旗標
+  u32    quantity;        // 數量或剩餘次數 (+24)
+  str    customText;      // 巨集語音／稱號／附註文字 (+27)
+  raw(8) expireDateOle;   // OLE Automation DATE（IEEE-754 float64_LE，供 VariantTimeToSystemTime 解析；自 1899-12-30 起算之天數）
+  u32    itemUid;         // 唯一序號／剩餘時效 (+44)
+  u8     extraFlag;       // 鎖定／贈品／綁定旗標
+}
+```
+
+---
+
+## 8. `StockContainer`（`sub_5C91A7` + `CStockInfo` `0x0064E44D`）
+
+交易室／獎勵箱道具清單（用於 C→S `100 (action=3)`、S→C `130`、`211`）：
+
+```text
+StockContainer {
+  u32 lucci;
+  u8  count;              // 若大於容器上限則清空
+  count × {
+    u32        itemId;
+    SYSTEMTIME expireTime; // 16 bytes (8×u16 / raw(16))
+  }
+}
+```
+
+---
+
+## 9. `RoomListEntry`（`sub_4E3583` / `sub_4E368A`）與 `RoomDeltaUpdate`（`sub_4E4C7C`）
+
+### 完整房間項目（`sub_4E3583`，標準對戰大廳；`sub_4E368A` 少了 `u16 mapCode` 與 1 個 `u8`）
+```text
+RoomListEntry_Battle {
+  u16 roomId;             // 由外層 sub_4E37F7 讀取
+  u32 roomKey;
+  str title;
+  u8  gameMode;
+  u8  hasPassword;
+  u8  isPlaying;
+  u16 mapCode;            // [僅 sub_4E3583；sub_4E368A 無此欄與下一個 u8]
+  u8  curPlayers;
+  u8  maxPlayers;
+  u8  statusFlag;         // [僅 sub_4E3583 獨立]
+  u8  roomOption;         // (+24)
+  u32 mapId;              // (+45)
+  u8  extraFlag;
+}
+```
+
+### 房間增量更新（`sub_4E5298` → `sub_4E4C7C`）
+```text
+RoomDeltaUpdate {
+  u16 roomId;
+  u32 roomKey;            // 須符合現有 roomKey
+  u16 mask;
+  // bit 0x0001: u8  curPlayers
+  // bit 0x0002: u16 mapCode, u32 mapId
+  // bit 0x0004: u8  maxPlayers
+  // bit 0x0008: u8  isPlaying
+  // bit 0x0010: u8  gameMode
+  // bit 0x0040: u8  hasPassword, str title
+  // bit 0x0080: u8  hasPassword, str title, u8 flagA, u8 roomOption, u8 flagB
+}
+```
+
+---
+
+## 10. `GameResultData`（S→C `151`，`sub_523C29` + `sub_444*`）
+
+對戰結算主封包（支援 `CGOGameResultNew` 及其 6 個子類）：
+
+### 標頭（`sub_442C83`）
+```text
+u8 winTeamOrType;   // (+983)
+u8 resultFlag1;     // (+984)
+u8 isDrawOrSpecial; // (+985)
+u8 resultFlag3;     // (+986)
+u8 resultFlag4;     // (+987)
+```
+
+### 單一玩家結算 `PlayerResult`（`sub_444A19`，共 8 槽 `i = 0..7`）
+```text
+u8 slotKind;  // 0 = 空槽（無後續）, 1 = 真人玩家, 2 = AI 電腦
+
+// slotKind == 2 (AI):
+u8  teamId;
+u8  isWinner;
+u8  rank;
+u16 score;
+
+// slotKind == 1 (真人):
+u32 authKey;
+u8  teamId;
+u8  isWinner;
+u8  rank;
+u8  killCount;
+u32 totalExp;
+u8  levelUpFlag;
+u32 totalLucci;
+u16 gainedExp;
+u16 bonusExp;           // 顯示上限 999
+u16 gainedLucci;
+u8  bonusFlags;         // bitmask（0x08 = ComboExpBonus 等）
+// [if HasFlag(8) — TW v34 啟用]
+u8  emblemFlag;
+u16 statA;
+u16 statB;
+u32 extraDword;
+// [if HasFlag(30) — TW v34 啟用]
+u8  guildExpOrBonus;
+// [if HasFlag(58) — TW v34 停用]
+// u16 extraBonus (cap 999), u32 ex1, u32 ex2
+```
+
+### 模式差異
+| 模式 | 解析函式 | 每槽附加（`slotKind == 1` 時） | 8 槽之後 |
+|---|---|---|---|
+| 一般 / Bula / 捉兔 / AI 對戰 | `sub_444D0B` | 無 | `sub_442C4E`（每 `slotKind==1` 槽 1 個 `u8`） |
+| 隊長模式（Captain） | `sub_444D64` | `u8`, `u32` | `sub_442C4E` |
+| 生存模式（Survival） | `sub_444E0C` | `u8`, `u8` | `sub_442C4E` |
+| 過關模式（StageClear） | `sub_444DED` | 無 | `sub_442C4E` + `u32 stageClearTimeOrScore` |
+
+---
+
+## 11. `CTypedPacket` 物件（經 `CMainWnd::sub_6341F4` → `dword_8D8EC4` 優先分派）
+
+整個客戶端僅註冊 **2 個** S→C `CTypedPacket`（其餘皆走 `CStage::vtable[+184]`）。其數值讀取器 `sub_43732D(this, dst, N)` 呼叫 `R_raw(pkt, dst, N)`，因 `N ∈ {1, 2, 4}`，線路位元組與 `R_u8 / R_u16 / R_u32` 完全相同；字串讀取器 `sub_437311` 呼叫 `R_str`。
+
+### 11.1 `PUserInfoResult`（S→C `73` / `0x0049`，`0x004374A5`）
+```text
+u32 found;                  // (+9) 0 = 查無此玩家（封包結束）
+// [if found != 0]
+u32 queryType;              // (+7) 1 = 查詢自己
+// [if queryType == 1]
+u8  playerIdx;              // (+8)
+str userName;               // (+17)
+u8  gender;                 // (+35)
+str field109;               // (+109)
+str field103;               // (+103)
+u8  flag102;                // (+102)
+// [if IsNation(4) CN — TW v34 停用!] str cnField78;
+u32 f36, f37, f38;          // 經驗／勝／敗等戰績
+u32 f41, f42, f43;          // 等級／平／殺等
+u8  onlineState;            // (+345 B)
+u32 channelId;              // (+87)
+str channelName;            // (+88)
+u16 roomId;                 // (+94)
+str roomTitle;              // (+95)
+u32 f101, f46;
+u8  f47;
+u32 f48, f49, f50, f51, f52, f53, f54; // 7 × u32 延伸統計
+// [if HasFlag(8) — TW v34 啟用] 固定 10 組徽章／模式記錄
+10 × { u32 a; u8 b; u32 c; }
+u32 f39, f40;
+str region;                 // (+115)
+u16 f121;
+str str11, str23, str29;    // 簽名／信箱／自介等
+u32 f44, f45, f84, f85;
+u8  f86;
+u32 hasCouple;              // (+122)
+// [if hasCouple != 0]
+u32 coupleF123, coupleF124, coupleF125, coupleF126;
+u32 f10, f127;
+u8  f128;
+str str129;                 // 情侶暱稱／稱號
+u32 f135;
+str str136, str142;         // 公會名稱／職稱等
+// [if HasFlag(30) — TW v34 啟用]
+u32 guildId;                // (+149)
+u32 guildMark;              // (+150)
+```
+
+### 11.2 `PTimebombServer`（S→C `186` / `0x00BA`，`0x0043852F`）
+```text
+u32 subType;                // (+28)
+// [if subType == 2 || subType == 3]
+u32 param;                  // (+32)
+```
+
+---
+
+## 12. 伺服器內嵌 `GuildBrief` 與 `GuildDetail`
+
+### `GuildBrief`（S→C `292, 293`：`sub_5AC6F9` / `sub_5AC8D6`）
+```text
+u32 guildId;
+str guildName;
+str masterName;
+u8  joinMode;
+u16 memberCount;
+u32 guildMark;
+str intro;
+u32 points;
+u32 rank;
+u16 minLevel;
+```
+
+### `GuildDetail`（S→C `306`：`sub_5B78E7` / `sub_5C0586`）
+```text
+u32 guildId;
+str guildName;
+str masterName;
+str intro;
+u8  joinMode;
+u32 guildMark;
+u16 memberCount;
+str notice;
+u32 points;
+u16 minLevel;
+u32 rank;
+u32 createInfo;
+```
+
+### `GuildMember`（S→C `297, 301, 302`：`sub_5B591F` / `sub_5BB834` / `sub_5BB9A0`）
+```text
+str userName;
+u32 levelOrExp;
+str gradeName;
+u32 contribution;
+u8  isOnline;
+str lastLoginOrNote;
+```
+
+---
+
+## 13. `SmartStream` 資源檔封包格式
+
+以下封包皆以 `R_stream`（`u32 len` + `raw(len)`）傳輸 `ssi1` zlib 壓縮流（格式詳見 `01_TRANSPORT_AND_CRYPTO.md` §7）：
+
+| S→C Opcode | 處理函式 | 是否有前導 `u8 needUpdate` | 用途 |
+|---|---|---|---|
+| `1` | `sub_660D5A` | 是（`0`=無需更新，TW 無 CN/VN 雙流） | `filterstr.ssd` 髒話過濾表 |
+| `2` | `sub_65814A` | 是（`1`=後接 stream） | `csysstr.ssd` UI 系統字串表 |
+| `10` | `sub_65CE39` | 是（`1`=後接 stream） | 伺服器／頻道清單表 |
+| `11` | `sub_5D3AB8` | 否（直接 stream） | 登入頁公告／活動視窗 |
+| `51` | `sub_64F1EA` | 是（`1`=後接 stream） | `fxdynimginfo.ssd` 動態公告圖 |
+| `61, 64` | `sub_61D6AF` | 否（直接 stream） | 商品主目錄（`FxItem` / `u16 count` + entries） |
+| `65` | `sub_4DB594` → `6182B2` | 否 | 商場分類／推薦表 A |
+| `66` | `sub_4DB677` → `61852D` | 否 | 商場分類／推薦表 B |
+| `67` | `sub_657DDC` | 是（**`HasFlag(37)` TW=停用**） | 額外字串表 |
+| `192` | `sub_4BBE30` | 是（`1`=後接 stream） | 初始版本同步表 A（`dword_8D2A28`） |
+| `201` | `sub_4DB5DB` → `6183F4` | 否 | 商場促銷／套裝表 |
+| `206` | `sub_50BED9` | 否 | 地圖清單與設定表（`dword_8D18A8`） |
+| `207` | `sub_5515D9` | 否 | 怪物／NPC／關卡資料表（`u16 cnt`, `cnt × (u32, u32, u32, str)`） |
+| `255` | `sub_58739C` | 內嵌 | 轉蛋／抽獎結果道具流 |

@@ -1,0 +1,534 @@
+# 03 — C→S TCP 封包完整規格（一般系統 `0..47` 與核心遊戲 `64..159`）
+
+本文件涵蓋 `CA.exe`（TW v34）所有 **Mode 2** 的 C→S TCP 封包中，編號 **`0..47`**（`PKT_GEN`，31 個）與 **`64..159`**（`PKT_GAME`，89 個），合計 **120 個 Opcode**。其餘 114 個擴充 Opcode（`258..394`）見 `04_CS_EXTENDED.md`。
+
+> **共通前綴**：每包明文 payload `P` 開頭皆為 2 bytes `u16 opcode`（經 `^ 0xA569` Big-Endian 寫入），以下欄位表僅列出 opcode **之後**的欄位。
+> **發送通道標記**：
+> - `TCP`：`SEND_TCP`（`sub_5FDCA3`，當前活動 Socket `+80` 立即 flush）
+> - `TCP_BUF`：`SEND_TCP_EX`（`sub_5FDCB5`，當前活動 Socket `+64` 排入緩衝）
+> - `TCP_200ms`：`sub_661042`（當前活動 Socket，200 ms 節流 `dword_965C7C`）
+> - `PRI`：`sub_6612F4`（強制走主連線 `*(facade+13)`；`PRI_200ms` = `sub_66107F`）
+> - `SQR`：`sub_6612E0`（強制走副連線／廣場 `*(facade+14)`）
+> - 未加註則為 `TCP`。
+
+---
+
+## 第一部：一般系統封包（`0..47`，共 31 個 Opcode）
+
+### `0` (`0x0000`) — 客戶端資源版本同步請求
+- **呼叫點**：`sub_626F1D` (`L488104`)，收到 S→C `Connect` 後送出
+- **欄位**：
+  - `u32` `verTableA`（`*(dword_8D2A28 + 8)`）
+  - `u32` `csysstrVer`（`*(dword_8D1928 + 88)`）
+  - *`[if HasFlag(37), TW=停用]`* `u32` `verFlag37`（`*(dword_8D89F4 + 88)`）
+  - `u32` `filterVer`（`*(dword_8D5E64 + 108)`）
+  - `u32` `dynImgVer`（`sub_64E8AB(dword_921774)`）
+  - *`[if IsNation(4), TW=停用]`* `u32` `cnFilterVer`（`*(dword_8D5E64 + 112)`）
+- **TW v34 總長**：`2 + 16 = 18` bytes（4 × `u32`）。伺服器依序回傳 S→C `192, 2, [67 if flag37], 1, 51`。
+
+### `2` (`0x0002`) — 帳號密碼登入請求（Login Auth）
+- **呼叫點**：`sub_661B90` (`L541788`，`CSendPacketBase` 直接建構)
+- **支援 1P / 2P 同時登入**（`playerCount` 為 `1` 或 `2`）
+- **欄位**：
+  - `u8` `playerCount`（`1` 或 `2`）
+  - 迴圈 `playerCount` 次：
+    - *`[if IsNation(2) JP, TW=停用]`* `u32 tokenLen`, `raw(tokenLen)`
+    - *`[else, TW=啟用]`*：
+      - `encStr(0x11223344)` `userId`（帳號，key=`287454020`）
+      - `encStr(0x44332211)` `password`（密碼，key=`1144201745`；若 `a4 != 0` 傳 `"Invalid User Id and Password!"`）
+      - *`[if IsNation(4) CN, TW=停用]`* `str secondPwd("%06d")`, `u8 cnFlag`
+  - `raw(16)` `clientHashOrMac`（16 bytes 裝置／驗證雜湊）
+  - `u32` `loginParam`（`a3`）
+  - `u32` `localIpv4`（`gethostbyname(hostname)->h_addr_list[0]`）
+
+### `3` (`0x0003`) — 檢查帳號／暱稱重複
+- **變體 A**（`sub_4B1A3F`, `L158981`，角色／2P 建立）：`str name`, `u8 slotIdx`
+- **變體 B**（`sub_4B334B`, `L160121`，註冊畫面）：`str name`
+
+### `4` (`0x0004`) — 建立角色／註冊帳號
+- **變體 A**（`sub_4B1CAE`, `L159101`，角色建立 / CN 支援 2 筆）：
+  - *`[if IsNation(4) CN, TW=停用]`* 且雙人：`u8 2`, `str nick1`, `str id1`, `u8 gender1`, `str nick2`, `str id2`, `u8 gender2`（單人同理）
+- **變體 B**（`sub_4B35B1`, `L160251`，帳號註冊）：
+  - `str id`, `str pwd`, `str field3`, `str field4`, `str field5`, `u8 gender`（`*(this+159) != 4`）
+
+### `5` (`0x0005`) — 請求選擇頻道／伺服器連線資訊
+- **呼叫點**：`sub_4C1124` (`L172184`)
+- **欄位**：
+  - `u8` `channelType`
+  - `u32` `channelId`
+  - *`[if HasFlag(5), TW=停用]`* `u16` `pcBangOrSubId`
+
+### `6` (`0x0006`) — 會話轉移驗證（切換頻道／商場／廣場／市集 Token Auth）
+4 處呼叫點依目標伺服器類型有 3 種欄位變體：
+- **變體 A — 標準重連／頻道驗證**（`sub_4E75E8` `L205663`, `sub_6617D9` `L541585`）：
+  - `u8 count`, `count × (str userId, u32 authKey)`
+- **變體 B — 帶目標旗標驗證**（`sub_6619F7` `L541691`）：
+  - `u8 count`, `count × (str userId, u32 authKey)`, `u8 subType`
+- **變體 C — 頻道／主服切換驗證（含公會／附加參數）**（`sub_66189D` `L541631`）：
+  - `u8 count`, `count × (str userId, u32 authKey, u32 guildId)`
+  - `u8 flag`（`*(facade+8)`，送出後清 0）
+  - `u32 paramA`, `u32 paramB`
+  - *`[if HasFlag(50), TW=停用]`* `u8 extCount`, `extCount × (str name, u32 val)`
+
+### `7` (`0x0007`) — 上傳客戶端錯誤／Crash 日誌字串
+- **呼叫點**：`sub_62D843` (`L494271`), `sub_6589AD` (`L533856`)
+- **欄位**：`str logText`（最多讀取 `0x10000` B，受 `W_str` 上限 `0x7FFF` 限制）
+
+### `8` (`0x0008`) — 上傳客戶端檔案分塊（Crash Dump / 截圖）
+- **子類型 `0`**（`sub_65941E` `L534346`，開始）：`u8 0`, `u32 totalSize`
+- **子類型 `1`**（`sub_65879D` `L533767`，資料塊）：`u8 1`, `u32 chunkLen`, `raw(chunkLen)`
+
+### `9` (`0x0009`) — 請求伺服器／頻道清單（登入成功後）
+- **呼叫點**：`sub_4DB48D` (`L194810`), `sub_5CFA34` (`L411044`), `sub_5D346B` (`L413563`)
+- **欄位**：`u32 serverListVersion`（`sub_65CC09(dword_8D275C)`）
+
+### `10` (`0x000A`) — 請求玩家狀態／登入後確認
+- **變體 A**（`sub_5CFA34` `L410828`，CN）：`str userId`
+- **變體 B**（`sub_5D5042` `L415069`，TW `CLoginStage`）：無欄位（empty）
+
+### `11` (`0x000B`) — 回報硬體／系統環境資訊（System Spec）
+- **呼叫點**：`sub_4E7E6A` (`L206027`)
+- **欄位**：
+  - `u8 hasInfo`
+  - 若 `hasInfo == 1`：`str os`, `str cpu`, `str mem`, `str gpu`, `str driver`, `u32 crcHash`, `u32 extra`
+
+### `12` (`0x000C`) — 離開當前頻道／登出返回選服
+- **呼叫點**：`sub_4CE82E` (`L183935`), `sub_4E325D` (`L201960`), `sub_5EA1E7` (`L431890`)
+- **欄位**：無（empty）
+
+### `13` (`0x000D`) — 心跳 / 延遲量測（Ping / Keep-Alive）
+- **呼叫點**：`sub_62F4F7` (`L495937`)
+- **欄位**：
+  - `u32 clientTimeMs`（`timeGetTime()`）
+  - `u32 statA`（`*(dword_92176C + 24)`）
+  - `u32 statB`（`*(dword_92176C + 28)`）
+  - *`[if HasFlag(53), TW=停用]`* `u32 extra`
+
+### `16` (`0x0010`) — 一般公開聊天（大廳／房間／廣場／商場）
+- **呼叫點**：`sub_4C2765` (`L173300`, `TCP`), `sub_4CF61D` (`L184831`, `TCP_200ms`)
+- **欄位**：`u8 lineCount`, `lineCount × (str message)`（一般輸入 `lineCount = 1`）
+
+### `20` (`0x0014`) — 悄悄話／密語（Whisper）`PRI_200ms`
+- **呼叫點**：`sub_4CF61D` (`L184627`)
+- **欄位**：`str targetName`, `str message`
+
+### `21` (`0x0015`) — 邀請玩家進入房間 `TCP_200ms`
+- **呼叫點**：`sub_4D6F47` (`CChattingStage`, 尾附 `u8 1`), `sub_5034D7` (`CPrepareStage`, 無尾 byte), `sub_5C779E` (`CExchangeStage`, 尾附 `u8 0`), `sub_6747FF` (無尾 byte)
+- **欄位**：`u16 roomId`, `u32 roomKey`, `str targetName`, *`[optional u8 roomKind]`*（`0`=交易房, `1`=聊天房）
+
+### `22` (`0x0016`) — 角色頭頂泡泡／快捷聊天語句
+- **呼叫點**：共 9 處（`CChattingStage`, `CPrepareStage`, `CGameStage`, `CSquareStage`, 道具語音）
+- **欄位**：`u8 slotIdx`, `str text`
+
+### `29` (`0x001D`) — 二次密碼／帳密驗證對話框
+- **呼叫點**：`sub_4778C7` (`L113398`)
+- **欄位**：`str id`, `str pwd`（VN `IsNation(64)` 做 `sub_653575` 雜湊，TW 明文）
+
+### `31` (`0x001F`) — 副帳號／重新驗證登入（Encrypted Creds）
+- **呼叫點**：`sub_661531` (`L541476`, `CSendPacketBase`)
+- **欄位**：`u8 count` (`1..2`), `count × (encStr(0x11223344) userId, encStr(0x44332211) password)`
+
+### `32` (`0x0020`) — 二級安全碼提交（CN/通用防盜對話框）
+- **呼叫點**：`sub_5CB203` (`L406809`)
+- **欄位**：`u8 count`, `count × (str pinOr000000, u8 flag, u32 token)`
+
+### `33` (`0x0021`) — 含安全碼之登入提交（`PKT_MODE(33, 2)`）
+- **呼叫點**：`sub_5CCB9B` (`L408246`)
+- **欄位**：`u8 count`, `u8 modeFlag`, `count × (encStr(0x11223344) userId, encStr(0x44332211) password, str pinOr000000, u8 slotFlag)`
+
+### `34` (`0x0022`) — 進階註冊欄位重複檢查
+- **呼叫點**：`sub_4B7EB9` (`L163548`, `type=0`), `sub_4B80E3` (`L163663`, `type=1`)
+- **欄位**：`u8 checkType` (`0`/`1`), `str value`
+
+### `35` (`0x0023`) — 進階帳號註冊（含綁定資訊）
+- **呼叫點**：`sub_4B83F6` (`L163788`)
+- **欄位**：`str f1`, `str f2`, `str f3`, `str f4`, `str f5`, `u8 gender` (`*(this+1812)==4`), `str ext1`, `str ext2`
+
+### `36` (`0x0024`) — 修改密碼／子帳號建立
+- **呼叫點**：`sub_4B8FD3` (`L164195`)
+- **欄位**：`str pwd1`, `str pwd2`, `u8 gender` (`*(this+1812)==4`)
+
+### `37` (`0x0025`) — 商場／市集連線驗證（`CShopStageNew` / `CUserMarketStage`）
+- **呼叫點**：`sub_577B7D` (`L340061`)
+- **欄位**：`u8 destType`（`2` 時緊接著送 C→S `321`）, `u8 count`, `count × (str userId, u32 authKey)`, `u8 subParam`, `u32 shopDataVer`（`*(dword_8D2A24 + 8)`）
+
+### `39` (`0x0027`) — 權限管理員（`CPermissionMan`）重置／關閉通知
+- **呼叫點**：`sub_4BF2DE` (`L170082`)
+- **欄位**：`u8 0`
+
+### `43` (`0x002B`) — 任務獎勵領取／操作（`CQuestWnd`）
+- **呼叫點**：`sub_5A3B6A` (`L375246`)
+- **欄位**：`u8 playerIdx`, `u32 questId`, `u32 stepOrIndex`
+
+### `44` (`0x002C`) — 任務進度查詢／清單分頁（`CQuestWnd`）
+- **呼叫點**：`sub_59F41B` (`L371831`)
+- **欄位**：`u8 playerIdx`, `u32 questTabOrId`, `u32 page`
+
+### `45` (`0x002D`) — 變更密碼／身分驗證（含 3 欄位）
+- **呼叫點**：`sub_4B0BCB` (`L158229`)
+- **欄位**：`str id`, `str pwd`（TW 明文）, `str extra`
+
+### `46` (`0x002E`) — 雙欄驗證提交（動態 opcode `v14=46`）
+- **呼叫點**：`sub_4AF885` (`L157333`)
+- **欄位**：`str field1`, `str field2`
+
+### `47` (`0x002F`) — 公會頻道聊天 `TCP_200ms`
+- **呼叫點**：`sub_4CF61D` (`L184825`，當聊天模式 `v14[2540] == 1`)
+- **欄位**：`u32 guildId`, `u8 1`, `str message`
+
+---
+
+## 第二部：大廳、房間、準備室與對戰核心封包（`64..159`，共 89 個 Opcode）
+
+> 缺號（客戶端從未發送）：`69`, `84`, `102`, `119`, `125`, `152`, `153`。
+
+### `64` (`0x0040`) — 請求大廳房間清單分頁
+- `sub_4C4798` (`L175090`): `u16 pageIdx`
+
+### `65` (`0x0041`) — 儲存個人資料（MyInfo Profile）
+- `sub_598BB3` (`L366732`): `u8 playerIdx`, `str name`, `str field2`, `u8 gender` (`*(this+1124)!=4`), `str region`, `u8 flag`, `str emailOrNote`, `str intro`, `u8 privacyFlag`
+
+### `66` (`0x0042`) — 查詢玩家詳細資訊（對應 S→C `73` `PUserInfoResult`）
+- 9 處呼叫點（好友／房間詳情／公會／情侶求婚／自身）
+- 查詢他人：`str targetName`, `u8 0`（或 `a2`）
+- 查詢自身（`sub_4DE34D`, `sub_4DE3F0`）：`str selfName`, `u8 1`, `u8 playerIdx`
+
+### `67` (`0x0043`) — 查詢房間詳細資訊
+- `sub_4E3EEB` (`L202648`), `sub_4E70F2` (`L205509`): `u16 roomId`, `u32 roomKey`
+
+### `68` (`0x0044`) — 查詢玩家角色資料／外觀／相片
+- 5 處呼叫點：`str targetName`
+
+### `70` (`0x0046`) — 交易／好友邀請與回覆（`sub_4D036A` / `sub_4D185E`）
+- 提出邀請（`TCP_200ms`）：`u8 0`, `str targetName`
+- 接受邀請：`u8 1`, `str targetName`
+- 拒絕邀請（含自動拒絕）：`u8 2`, `str targetName`
+
+### `71` (`0x0047`) — 更新玩家狀態（忙碌／邀請開關）
+- `sub_4C6177` (`L176824`): `u8 state`
+
+### `72` (`0x0048`) — 廣播喇叭／巨型聊天 `PRI` + `SQR`（雙線發送！）
+- `sub_4C2765` (`L173288`): `u8 playerIdx`, `u8 megaphoneType`, `u8 lineCount`, `lineCount × (str line)`
+
+### `73` (`0x0049`) — 同步目前選擇角色 ID
+- `sub_4DBD68`, `sub_59601C`: `u8 playerCount`, `playerCount × (u8 charId)`
+
+### `74` (`0x004A`) — 更新角色裝備／選項小欄位
+- `sub_67698A` (`L560413`): `u8 playerIdx`, `u8 value`
+
+### `75` (`0x004B`) — 建立房間（Create Room）
+依大廳策略有 3 種變體（**TW 伺服器須依頻道類型解析**）：
+- **聊天／特殊大廳（`sub_4F0D01` `L212812`）**：
+  - `a4 != 0`：`u8 a4`, `str title`, `str password`, `u8 playerCnt`, `playerCnt × u8 charId`（特定狀態送 `12`）, `u8 subOpt`
+  - `a4 == 0`：`u8 0`, `str title`, `u8 playerCnt`, `playerCnt × u8 charId`
+- **一般對戰大廳 / 練習（`sub_4F165D`, `sub_4F3F60`）**：
+  - `str title`, `str password`, `u8 gameMode`, `u8 playerCnt`, `playerCnt × u8 charId`, `u32 mapId`
+- **擴充對戰大廳 / 廣場轉開房（`sub_4F22C1`, `sub_4F3409`, `sub_5EE727`）**：
+  - `str title`, `str password`, `u8 gameMode`, `u8 playerCnt`, `playerCnt × u8 charId`, `u8 roomOption`, `u32 mapId`
+
+### `76` (`0x004C`) — 加入房間（Join Room）
+- **帶密碼（`sub_4E6C69`, `sub_5EC6B5`）**：`u16 roomId`, `u32 roomKey`, *`[if sub_621479(): u8 1]`*, `str password`, `u8 playerCnt`, `playerCnt × u8 charId`
+- **受邀加入（`sub_4EA384`）**：`u16 roomId`, `u32 roomKey`, `u8 0`, `u8 playerCnt`, `playerCnt × u8 charId`
+
+### `77` (`0x004D`) — 快速加入房間（Quick Join）
+- `sub_4E86E4` (`L206464`): `u8 playerCnt`, `playerCnt × u8 charId`, `u8 preferredMode`（`HasFlag(61)` TW=啟用 讀自 `dword_8D1ACC+340`）
+
+### `78` (`0x004E`) — 離開房間返回大廳
+- `sub_62F476` (`L495902`): 無（empty）
+
+### `79` (`0x004F`) — 請求大廳等待玩家清單分頁
+- `sub_4C4815` (`L175116`): `u16 pageIdx`
+
+### `80` (`0x0050`) — 進入單人練習／教學模式房
+- `sub_4F2D3A` (`L214411`): `u8 playerCnt`, `playerCnt × u8 charId`, `u32 mapId`
+
+### `81` (`0x0051`) — 從商場／市集返回原房間／大廳
+- `sub_584602`, `sub_5DEEF0`: `u16 prevRoomId`, `u32 prevRoomKey`
+
+### `82` (`0x0052`) — 進入頻道後初始化資料請求
+- `sub_4DB48D` (`L194818`): 無（empty）
+
+### `83` (`0x0053`) — 變更房間標題與密碼（房主）
+- **變體 A**（`sub_4FDDDB`）：`str title`, `str password`, `u8 opt1`, `u8 opt2`
+- **變體 B**（`sub_4FDEBA`）：`str title`, `str password`
+
+### `85` (`0x0055`) — 準備 / 取消準備（Ready Toggle）`TCP_200ms`
+- **聊天房（`sub_4D3A76`）**：`u8 isReady`
+- **對戰準備室（`sub_4FCF18`）**：`u8 isReady`, `u32 mapCrcOrOption`（`*(dword_9192AC + 136)`）
+
+### `86` (`0x0056`) — 開啟／關閉房間空槽位或地圖選擇 `TCP_200ms`
+- **聊天房（`sub_4D3BA3`）**：`u16 mapOrSlot`
+- **對戰準備室（`sub_4F9562`）**：`u16 value`, `u32 mapId`
+
+### `87` (`0x0057`) — 切換隊伍／顏色 `TCP_200ms`
+- `sub_4D9FBE`, `sub_4F95F2`: `u8 packed`（高 4 bits = `playerIdx` (`0`/`1`), 低 4 bits = `teamId`）
+
+### `88` (`0x0058`) — 在準備室切換角色 `TCP_200ms`
+- `sub_4DA048`, `sub_4F7327`, `sub_4F9697`: `u8 playerIdx`, `u8 charId`
+
+### `89` (`0x0059`) — 設定 AI / 電腦玩家槽位（難度／角色／隊伍）
+- `sub_505BD7`, `sub_506254`, `sub_507D72` (`TCP_200ms`), `sub_50803B` (`TCP`):
+  - `u8 hostSlot`, `u8 targetSlot`, `u8 charOrAction`, `u8 teamOrDifficulty`
+
+### `90` (`0x005A`) — 房主變更槽位狀態（開／關／鎖定）`TCP_200ms`
+- `sub_4DA0C5`, `sub_4F975D`: `u8 packed`（高 4 bits = `slotIdx`, 低 4 bits = `slotState`）
+
+### `91` (`0x005B`) — 房主強制踢人（Kick）`TCP_200ms`
+- `sub_4D69C8`, `sub_5031B5`: `u32 targetAuthKey`, `u8 reason`
+
+### `92` (`0x005C`) — 回覆房主轉移／投票確認
+- `sub_4D6180`, `sub_502AE6`: `u32 targetKey`, `u8 accept`
+
+### `93` (`0x005D`) — 房主請求開始遊戲（Start Game）`TCP_200ms`
+- **呼叫點**：`sub_4FD1C5` (`L223027`) + `sub_50B1C6`
+- **欄位**：
+  - `u32 resolvedMapId`（若為隨機地圖則為已抽出的 `mapId`）
+  - `u32 mapFlags`（`sub_50953B(mapId)`）
+  - `u8 0`
+  - `u32 selectedMapId`（原始選擇的 `mapId`）
+  - `u8 isSpecialFlag`（`sub_50AC53(mapId) == 0 ? 1 : 0`）
+  - *`[if sub_62A749(dword_8D1814) != 0]`*：
+    - `u8 skipCrc`（`1` = 無需 CRC；`0` = 後接 `u32 mapFileCrc32`，`CRC32(0, mapFileBytes)`）
+  - `u32 extraOption`（`*(dword_9192AC + 136)`）
+
+### `94` (`0x005E`) — 房間內玩家指令（如委任房主／鎖定）`TCP_200ms`
+- `sub_4D6F47`, `sub_5034D7`, `sub_5C779E`: `str targetName`
+
+### `95` (`0x005F`) — 播放表情動作（Emoticon / Motion）
+- 6 處呼叫點：`u8 slotIdx`, `u8 category`, `u8 actionId`, `u16 itemId`
+
+### `96` (`0x0060`) — 練習模式調整 NPC 等級 `TCP_200ms`
+- `sub_4F7858` (`L218213`): `u8 slotIdx`, `u8 direction` (`0`=降, 非0=升；範圍 1..31)
+
+### `97` (`0x0061`) — 隊伍聊天（Team Chat）`TCP_200ms`
+- `sub_4CF61D` (`L184649`): `str message`
+
+### `98` (`0x0062`) — 切換外觀／狀態小旗標
+- `sub_4DAB2E` (`L193982`): `u8 value`
+
+### `99` (`0x0063`) — 聊天室更新展示道具／裝飾
+- `sub_4D4213` (`L188504`): `u8 slotIdx`, `u16 count`, `count × (u32 a, u32 b, u32 c)`
+
+### `100` (`0x0064`) — 交易室操作（`CExchangeStage`）
+- `sub_5C37AD` (`L400601`): `u8 action`
+  - 若 `action == 3`（提交交易清單，見 `sub_5C8912` + `sub_64E4AD`）：
+    - `u32 lucciAmount`
+    - `u8 itemCount`
+    - `itemCount × (u32 itemUniqueId, SYSTEMTIME expireTime [16 B])`
+
+### `101` (`0x0065`) — 交易室搜尋／確認對象
+- `sub_5C42F1` (`L401140`): `str targetName`
+
+### `103` (`0x0067`) — MyPage 關閉時儲存設定（`HasFlag(0)` TW=啟用）
+- `sub_593DFD` (`L363262`): `u8 playerIdx`, `u8 optionVal`
+
+### `104` (`0x0068`) — 回覆房間邀請（接受／拒絕）
+- `sub_4E1D7C` (`L200517`): `u16 roomId`, `u32 roomKey`, `u8 response`
+
+### `105` (`0x0069`) — 檢舉玩家（Report / GM 懲處）
+- `sub_488713` (`L127223`): `str targetName`, `u16 reasonCode`, `u8 subCode`, `str description`, *`[if HasFlag(32), TW=停用: u8 flag]`*
+
+### `106` (`0x006A`) — 請求伺服器時間／排行小資訊
+- `sub_4BB968` (`L166569`): 無（empty）
+
+### `107` (`0x006B`) — **遊戲內放置水球（Place Bomb）** `TCP_BUF`
+- **呼叫點**：`CGameMsgCache::sub_5121C7` (`L242189`)
+- **欄位**：
+  - `u16 bombSeqOrPower`（`*(u16*)(entry + 4)`）
+  - `u8 ownerSlot`
+  - `u32 bombClientId`（`*(u32*)(entry + 8)`）
+  - `u8 tileX`（`*(u8*)(entry + 12)`）
+  - `u8 tileY`（`*(u8*)(entry + 16)`）
+  - `u8 bombStyle`（`*(u8*)(entry + 36)`）
+  - `u8 flagsAndPower`：`power | (flag24 ? 0x80 : 0) | (flag28 ? 0x40 : 0) | (hasExtra ? 0x20 : 0)`
+  - *`[if (flagsAndPower & 0x20) != 0]`*：`u8 ex1`, `u8 ex2`, `u8 ex3`, `u16 ex4`
+
+### `108` (`0x006C`) — **踢水球／拋水球（Kick / Throw Bomb）** `TCP_BUF`
+- `sub_512568` (`L242384`): `u8 packed` (`slot & 0xF | (type << 4)`), `u16 bombId`, `u8 srcX`, `u8 srcY`, `u8 dstX`, `u8 dstY`, `u16 durationMs`
+
+### `109` (`0x006D`) — **水球引爆／連鎖爆破通知** (`TCP` / `TCP_BUF`)
+- 5 處呼叫點（`44BDB6`, `452B96`, `459D15`, `45A4E9`, `51A58A`）
+- **欄位**：`u16 bombId`, `u8 tileX`, `u8 tileY`, `u16 delayMs`（即時引爆為 `0`；部分情況 `300`）
+
+### `110` (`0x006E`) — 推動地圖方塊（Push Block）`TCP_BUF`
+- `sub_5124DA` (`L242356`): `u8 srcX`, `u8 srcY`, `u8 dstX`, `u8 dstY`, `u8 dir`, `u8 slotIdx`
+
+### `111` (`0x006F`) — **撿取地圖掉落道具（Pick Item）** `TCP_BUF`
+- `CGameMsgCache::sub_5122EB` (`L242258`): `u8 slotIdx`, `u8 tileX`, `u8 tileY`, `u8 itemId`, `u8 subFlag`, `u32 p1`, `u32 p2`, `u32 p3`, `str itemName`
+
+### `112` (`0x0070`) — 摧毀地圖掉落道具（水柱燒毀）`TCP_BUF`
+- `sub_5123CA` (`L242299`): `u8 slotIdx`, `u8 tileX`, `u8 tileY`
+
+### `113` (`0x0071`) — **玩家對戰狀態事件（包泡／救援／死亡／針／道具使用）**
+- 首 byte `packed = (subType << 4) | (slot & 0x0F)`，後接 `u16 x`, `u16 y`，依高 4 bits `subType`（共 16 處呼叫點）決定尾隨欄位：
+
+| `subType` | 高 nibble | 尾隨欄位（在 `u8 packed, u16 x, u16 y` 之後） | 語義 |
+|---|---|---|---|
+| `0x0` | `0x00` | `u8 param1`, `u8 param2`, `u8 count`, *`[if count > 0: u32 itemUid]`* | 使用主動道具（針／飛鏢／護盾等） |
+| `0x1` | `0x10` | `u32 killerOrBombId`, `u32 gameTimeMs` | 騎乘載具被打下（脫離載具） |
+| `0x2` | `0x20` | `u32 killerOrBombId`, `u32 gameTimeMs` | 被水柱擊中進入包泡（Trapped） |
+| `0x3` | `0x30` | `u8 rescuerSlot` (`0xFF`=自救/無), `u8 subFlag` (`0`/`1`) | 脫離包泡（隊友救援／超時／用針） |
+| `0x4` | `0x40` | `u8 killerSlot` (`0xFF`=自爆), `u8 dropCnt`, `dropCnt × (u8 y, u8 x, u8 itemId)` (`sub_50FC65`), *`[if HasFlag(64) TW=啟用 && gameMode==16 (site14): u8 extraCnt, extraCnt × (u16 x, u16 y)]`* (`sub_50E5E3`) | 角色死亡（爆泡淘汰）＋掉落道具清單 |
+| `0x6` | `0x60` | （無） | 特殊移動／傳送完成 |
+| `0x7` | `0x70` | （無） | 方向鎖定／反轉觸發 |
+| `0x8` | `0x80` | `u8 tileX`, `u8 tileY`, `u8 dir` | 特殊技能／香蕉皮／地雷等 |
+| `0xA` | `0xA0` | （無） | 護盾／無敵抵擋水柱 |
+| `0xB` | `0xB0` | `u8 slotOrIdx`, `u32 itemUid` | 消耗特殊道具（帶語音） |
+| `0xD` | `0xD0` | `u8 itemSubId`, `u8 1` | 觸發特殊裝備效果 |
+| `0xE` | `0xE0` | `u8 p1`, `u8 p2`, `u8 count`, *`[if count > 0: u32 itemUid]`*, `u8 voiceSlot` (`0xFF`=無語音；否則接 `str voiceText`) | 使用帶巨集語音之道具 |
+
+### `114` (`0x0072`) — 過關模式（StageClear）地圖物品生成
+- `sub_548D82` (`L292151`): `u16 p1`, `u16 p2`, `u16 count`, `count × (u8 x, u8 y)`
+
+### `115` (`0x0073`) — NPC / 怪物狀態切換
+- 5 處呼叫點（`CGONpcAttackMon`, `CGONpcBasicMon` 等）：`u16 npcId`, `u16 newState`
+
+### `116` (`0x0074`) — 攻擊型 NPC 攻擊事件
+- `sub_55217B` (`L300890`): `u16 npcId`, `u16 targetSlot`
+
+### `117` (`0x0075`) — **地圖腳本／NPC 動作同步（`CMapAction*` / `CGONpc*`）**
+共 21 處呼叫點，統一前綴 `u16 objId, u16 actionType`：
+- `0`: `str sayText`（NPC 說話）
+- `1`: `u8 state`
+- `2`: `u32 seed`, `u16 subType`, *`[if subType == 6: u16 p1, u16 p2]`*
+- `4, 5, 6, 7`: 無（冰怪／特殊怪狀態觸發）
+- `8, 9, 10`: `u16 x, u16 y`
+- `11`: `u8 subIdx` (`0`/`1`/`2`), `u8 value`
+- `12`: `u16 value`
+- `13, 15, 17, 18`: 無
+- `14, 16`: `u8 value`
+
+### `118` (`0x0076`) — 怪物／Boss 放水球與特殊攻擊
+統一前綴 `u16 npcId, u8 subType`：
+- `subType=1` (`sub_5169B1`): `u8 a3, u8 a6, u8 a5, u8 a4`
+- `subType=2` (`sub_516ABB`): `u8 a5, u8 a4, u8 a3`
+- `subType=3` (`sub_516B45`): `u8 flags|0x20, u8 a6, u8 a7, u8 a8, u16 a9, u8 a4, u8 a3`
+- `subType=4` (`sub_516A31`): `u8 a5, u8 a4, u8 a3`
+- `subType=6` (`sub_554DB5` 飛彈): `u8 1, u8 x, u8 y`
+
+### `120` (`0x0078`) — 怪物／Boss AI 行為事件（5 處）
+統一前綴 `u16 subType`：
+- `0` (`sub_55CC9E`): `u16 1`, `u32 npcId`, `u32 param`, `u16 tileX`, `u16 tileY`
+- `1` (`sub_55CB9E`): `u32 npcId`, `u16 a2`, `u16 a3`
+- `2` (`sub_55CBF7`): `u16 npcId`
+- `3` (`sub_55C9ED`): `u16 v2`, `u32 npcId`, `u16 tileX`, `u16 tileY`
+- `4` (`sub_55CB3B`): `u32 npcId`, `u16 tileX`, `u16 tileY`
+
+### `121` (`0x0079`) — 遊戲內互動物件觸發 `TCP_BUF`
+- `sub_512458` (`L242327`): `u8 0`, `u16 p1`, `u16 p2`, `u8 p3`, `u16 p4`
+
+### `122` (`0x007A`) — 地圖方塊破壞／狀態同步
+- `sub_518CAA` (`L248880`): `u8 a2`, `u8 a3`, `u8 a4`, `u8 a5`
+
+### `123` (`0x007B`) — 遊戲內頭頂泡泡／巨集語音（`CGOBomber`）
+- `sub_452B11` (`L80308`): `u8 slotIdx`, `str text`
+
+### `124` (`0x007C`) — 投擲飛鏢／遠程道具（`CGOBomber`）
+- `sub_452FC9` (`L80533`): `u8 tileX`, `u8 tileY`, `u8 packed` (`(slot << 4) | (dir & 0xF)`)
+
+### `126` (`0x007E`) — 傳送門／機關格子觸發
+- `sub_51A70F` (`L250235`): `u8 a2`, `u8 a3`, `u8 slot`, `u8 a4`
+
+### `127` (`0x007F`) — 怪物死亡／擊殺通知
+- `sub_52011D`, `sub_548BF5`: `u8 npcSlot`
+
+### `128` (`0x0080`) — 請求下一階段／關卡觸發
+- `sub_516906` (`L246483`): `u8 stageVal`
+
+### `129` (`0x0081`) — 角色連段／特殊動作計數
+- `sub_450204`, `sub_453DDB`: `u8 slotIdx`, `u8 actionId`, `u8 nextStep`
+
+### `130` (`0x0082`) — **地圖載入完成（Loading Complete / Ready to Start）**
+- `sub_51A93E` (`L250351`): `u8 1`
+
+### `131` (`0x0083`) — 過關模式波次／關卡載入完成
+- `sub_51A83A` (`L250309`): `u8 1`
+
+### `132` (`0x0084`) — 遊戲中隨機掉落道具生成請求（Host）
+- `sub_520B4F`, `sub_520CD3`: `u16 gameTick`, `u16 mapCode`, `u8 count`, `count × (u8 itemId, u8 y, u8 x)`
+
+### `133` (`0x0085`) — 獎勵道具／金幣灑落通知（Host）
+- `sub_51D530` (`L252501`): `u8 count`, `u16 a5`, `u16 a4`, `u8 a2`, `u16 a9`, `count × (u8 y, u8 x)`
+
+### `134` (`0x0086`) — 靜態 Lucci 磚塊生成（`CGOTileStaticLucci`）
+- `sub_546DFF` (`L290121`): `u8 count`, `u32 lucciA`, `u32 lucciB`, `count × (u8 y, u8 x)`
+
+### `135` (`0x0087`) — 特殊移動水球（如滑行／彈跳）`TCP_BUF`
+- `sub_51260C` (`L242415`): `u8 packed` (`slot & 0xF | (type << 4)`), `u8 p1`, `u8 p2`, `u8 p3`, `u8 p4`, `u8 p5`, `u16 durationMs`
+
+### `136` (`0x0088`) — 回報遊戲結束統計／幀率效能數據
+- `sub_5176EA` (`L247534`): `5 × u32`（皆為 `floor(double * 10000.0)`）
+
+### `137` (`0x0089`) — 回報本機 UDP 端點／NAT 資訊
+- `sub_5FB44C` (`L446669`): `u16 param`, `raw(24)`
+
+### `138` (`0x008A`) — 同步物件事件（`CNetSyncMan`）
+- `sub_5FC494` (`L448168`): `u16 objId`, `u32 eventVal`
+
+### `139` (`0x008B`) — 染色／塗鴉格子回報（Paint / Territory 模式）
+- `sub_514BC6` (`L244629`): `u8 slotIdx`, `u8 count`, `count × (u8 x, u8 y)`
+
+### `140` (`0x008C`) — 區域佔領與道具更新（Host）
+- `sub_533807` (`L272997`): `u8 param`, `u8 tileCnt`, `tileCnt × (u8 y, u8 x)`, `u8 objCnt`, `objCnt × (u8 type, u8 x, u8 y)`
+
+### `141` (`0x008D`) — 遊戲模式計時／階段完成
+- `sub_53401D` (`L273339`): `u8 0`
+
+### `142` (`0x008E`) — 道具欄／裝備狀態同步
+- `sub_608911` (`L460235`): `u8 slotIdx`, `u8 itemId`, `u8 countOrFlag`
+
+### `143` (`0x008F`) — 玩家特殊互動快取 `TCP_BUF`
+- `sub_511E5D` (`L242038`): `u8 slotIdx`, `u8 p1`, `u8 p2`, `u8 p3`
+
+### `144` (`0x0090`) — 使用／觸發名稱型道具（如寵物／特殊效果）
+- `sub_60A86F` (`L461831`): `str itemName`, `u8 slotIdx`, `u8 itemId`
+
+### `145` (`0x0091`) — 玩家復活請求（Respawn）
+- `sub_53B635`, `sub_5406F8`, `sub_548A16`: `u8 slotIdx`
+
+### `146` (`0x0092`) — 單局結束確認（回到準備室）
+- `sub_5167AB` (`L246388`): `u8 1`
+
+### `147` (`0x0093`) — 定時炸彈模式事件（`CTimebomb*`，對應 `PTimebombClient`）
+- `sub_544AA7`: `u8 1`（等待 20 秒逾時未決定）
+- `sub_5448E6`: `u8 2`（倒數 3 秒決定完成）
+- `sub_542671`: `u8 3`, `u8 targetSlot`（傳遞炸彈）
+- `sub_5438E1`, `sub_5445A2`: `u8 4`（引爆／狀態推進）
+- `sub_544688`: `u8 5`, `u32 value`（狀態回報）
+- `sub_542714`: `u8 6`, `str msg`
+
+### `148` (`0x0094`) — UDP Peer 逾時／切換 Relay 回報
+- `CUDPPeerMan::sub_5FE581` (`L450250`): `u8 peerId`, `u32 elapsedMs`, `u8 flag`
+
+### `149` (`0x0095`) — 水球異常／同步錯誤回報
+- `CBombOwner::sub_439531`, `sub_517D8C`: `u8 slotIdx` (`0xFF`=自己), `u32 authKey`, `u8 errType`, `u32 detail` (`0xFFFFFFFF`=-1)
+
+### `150` (`0x0096`) — UDP Peer 斷線通知
+- `CUDPPeerMan::sub_5FE581` (`L450260`): `u8 peerId`
+
+### `151` (`0x0097`) — 準備室請求重新同步
+- `sub_4F8958` (`L219071`): 無（empty）
+
+### `154` (`0x009A`) — **對戰核心事件同步（AI Battle / 通用爆破）**
+統一前綴 `u16 slotIdx, u16 subType`：
+- `0` (`CGOBomber::sub_44E2AD`, `TCP`): `u16 prevItemA`, `u16 prevItemB`（道具欄變更）
+- `1` (`CGOGameBomb::sub_459D15` `TCP`, `CGamePlayMap::sub_516139` `TCP_BUF`): `u32 bombClientId`（水球爆破確認）
+- `2` (`CGOGameBomber::sub_45A05E`, `TCP`): 無（角色狀態事件 A）
+- `3` (`CGOGameBomber::sub_45A0D0`, `TCP`): 無（角色狀態事件 B）
+- `4` (`CGamePlayMap::sub_516139`, `TCP_BUF`): `u16 count`, `count × (u16 f0, u16 f1, u16 f2)`（批次方塊摧毀／掉落）
+
+### `155` (`0x009B`) — 地圖腳本生成水球／物件（`case 9`）
+- `sub_55868C` (`L307348`): `u16 objId`, `u8 tileX`, `u8 tileY`, `u8 9`, `u8 p1`, `u8 p2`, `u8 p3`, `u8 p4`, `u8 p5`, `u32 p6`
+
+### `156` (`0x009C`) — AI 對戰語音／表情事件（`CAIBattle*`）
+- 5 處呼叫點：`u16 slotIdx`, `u16 eventType` (`0,1,3,4,8,...`), `u16 msgId`
+
+### `157` (`0x009D`) — 對戰防卡死／定期位置對帳（每 10 秒 `0x2710` ms）
+- `sub_50D681`: `u16 0`, `u16 mySlot`, `u16 param`
+- `sub_50F769`: `u16 1`, `u16 mySlot`, `u16 param`, `u16 count`, `count × (u16 k, u16 v)`
+
+### `158` (`0x009E`) — 請求中途加入全場快照（**`HasFlag(56)`, TW=停用**）
+- `sub_4F89AF` (`L219097`): 無（empty）
+
+### `159` (`0x009F`) — AI 對戰使用特殊道具（`itemType == 95`）
+- `sub_561B10` (`L316272`): `u8 slotIdx`, `u16 paramA`, `u16 paramB`

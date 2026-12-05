@@ -1,0 +1,183 @@
+# 07 — S→C TCP 封包完整規格（商場、MyPage、公會、交易、市集與廣場）
+
+本文件涵蓋所有非對戰專用 Stage 與視窗子分派器的 S→C TCP 封包：
+1. **`CShopStageNew`**（`0x0058BD9E`）與 **轉蛋／購物車**（`sub_646DB8`）
+2. **`MyPage` / `MyInfo` 視窗**（`sub_59A573`, `sub_59407A`, `sub_58FABA`, `sub_59E66A`）
+3. **公會系統（Guild，`HasFlag(30)` TW=啟用）**（`sub_5BE9D6`, `sub_5C28D0`, `sub_5ACB65`, `sub_5AF294`）
+4. **`CChattingStage`**（`0x004D846F`）與 **`CExchangeStage`**（`0x005C80FF`）
+5. **`CUserMarketStage`**（`0x005E140A`，`HasFlag(23)` TW=啟用）
+6. **`CSquareStage`**（`0x005F0B15`，`HasFlag(36)` TW=啟用）
+
+---
+
+## 1. 購物商場（`CShopStageNew` `0x0058BD9E`）與轉蛋（`sub_646DB8`）
+
+| Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
+|---|---|---|---|---|
+| `100` | `0x0064` | `sub_584602` | `u16 result` | 離開商場確認（自動送 `C→S 81` 返回原房） |
+| `104` | `0x0068` | `sub_5845A7` | `u8 slot, u32 authKey` | 原房間成員離房同步 |
+| `118` | `0x0076` | `sub_58662A` | `u8 code` | 商場狀態提示 |
+| `199` | `0x00C7` | `sub_586535` / `595C4A` | `u32 cashBalance`, `u8 flag` *(CN 另接 `str`)* | **點數餘額查詢回覆**（對應 `C→S 272`） |
+| `200` | `0x00C8` | `sub_587D68` / `59998F` / `642AAA` + **`sub_612C03`** | `Shop`: `u8 flag, u16 sub` + `BuyResult`<br>`MyPage/Gacha`: `u16 sub` + `BuyResult`<br>**`BuyResult` (`sub_612C03`)**：`u8 status`：<br>· `0, 2, 21` = 成功：`raw(8) expireTime64`<br>· `4` = 對方已持有：`u32 itemId, str target, str msg` *(KR 另有 `str`)*<br>· `6, 9, 15, 18` = 額度／數量／期限／前置限制：`u32 limitOrReqItemId`<br>· 其他失敗碼：`1/5/22`=ErrorBuying, `3`=NotRegisteredUser, `7`=GiftUnderAge, `8`=NotReadyFunction, `10/11`=SSNMismatched, `12`=NexonPassMismatched, `13`=YouGotFreeItemAlready, `16`=CannotPresentForLevel, `19`=QuestItemFail, `20`=CoupleBuyFail | **購買商品／贈禮回覆**（對應 `C→S 273 / 283`） |
+| `202` | `0x00CA` | `sub_60F3F8` | `u8 status, u32 a, u32 b` | 點數儲值／網頁驗證回覆 |
+| `203` | `0x00CB` | `sub_595DA6` (`MyPage`) | `u8 code`（`0`=刪除成功；`1`=SSNMismatched；`2`=`u32 itemId, u32 slot`；`3`=NexonPassMismatched） | 刪除背包道具回覆（對應 `C→S 274`） |
+| `205` | `0x00CD` | `sub_58A45C` + `588A62` | `u8 code`（**TW `IsNation(8)`** 走 `588A62` 錯誤碼表；**非零成功極性：`code==1` 為成功**、`3`=已使用）：<br>· 成功（`code==1`）：`u32 cnt, raw(8) serverNowOleDate, cnt × (u32 itemId, u32 qty, u32 days, u32 uid)`（`days==0` 視為永久 `100000` 日）<br>· 失敗 `code==19`（非TW為 `9`）：`u16 maxCount`（`CantPresentExceed`）；其餘 `0, 2..20, 99` 無尾欄 | **序號／酷碰券兌換回覆**（對應 `C→S 284`） |
+| `212` | `0x00D4` | `sub_59967C` (`MyPage`) | `u8 code`：`0`=`str name, u32 itemId, u32 gainedLucci, u32 totalLucci`（成功）；`1`=失敗；`2`=功能關閉 | **道具回售換 Lucci 回覆**（對應 `C→S 286`） |
+| `214` | `0x00D6` | `sub_58991E` | `u32 subType`：依值讀 `2×u32` 或 `3×u32` | 禮物盒／兌換券回覆（對應 `C→S 288/289`） |
+| `215` | `0x00D7` | inline | `u32 itemId` | 刷新單一商品顯示 |
+| `238` | `0x00EE` | `sub_58599C` | `str targetName, u32 shopItemId, raw(8) time64` + `BuyResult` | 贈送禮物確認結果 |
+| `255` | `0x00FF` | `sub_58739C` | `u8 ok, u32 resultId, str msg, SmartStream itemStream, 4 × (u32 a, u32 b)` | **轉蛋／抽獎開獎結果**（對應 `C→S 310`） |
+| `257` | `0x0101` | `sub_646DB8` | *(empty)* | 購物車／轉蛋視窗刷新 |
+| `258` | `0x0102` | `sub_646C3A` | `u32 cnt, cnt × (u32, u32, u32, str)` | 購物車／轉蛋清單（對應 `C→S 317`） |
+| `259` | `0x0103` | `sub_64436D` | `u32 cnt, cnt × (u32 a, u32 b)` | 購物車組合／集字結果（對應 `C→S 315`） |
+| `289, 290` | `0x121,0x122` | `589C86` / `589F59` | 同 `CLobbyStage`（拍賣到期／售出通知） | — |
+| `366` | `0x016E` | `sub_584719` | *(empty)* | 商場狀態重設 |
+| `372` | `0x0174` | `sub_618B11` | `u8 flag` | 裝備／背包狀態旗標 |
+
+---
+
+## 2. MyPage / 他人資訊（`59A573`, `59407A`, `58FABA`）
+
+| Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
+|---|---|---|---|---|
+| `220` | `0x00DC` | `sub_5935F6` → `4BA9D3` | `SlotAppearanceCompact`（見 `02` §6） | 自身衣櫃預覽 |
+| `221` | `0x00DD` | `sub_58D3EB` | `SlotAppearanceCompact, u32 a, u32 b` | 他人商場／衣櫃預覽（對應 `C→S 293`） |
+| `222` | `0x00DE` | `sub_58DBB5` | `str introText` | 他人個人簽名／留言（對應 `C→S 292`） |
+| `262` | `0x0106` | `sub_593DF2` → `617874` | `u32 cnt, cnt × (u8, u32, str)` | 快捷／設定更新 |
+| `353` | `0x0161` | `sub_596A60` | `u8 err`（`0`=`u32 guildMark, u8 flag`；`24,25,27`=錯誤） | 使用公會徽章道具結果（對應 `C→S 377`） |
+| `356` | `0x0164` | `sub_596D8D` | `u8 err`（`0`=`u32 guildMark, u8 flag`；`24,25,27`=錯誤） | 變更公會徽章道具結果（對應 `C→S 383`） |
+
+---
+
+## 3. 公會系統（`HasFlag(30)` TW=啟用；`5BE9D6`, `5C28D0`, `5ACB65`, `5AF294`, `59A573`）
+
+| Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
+|---|---|---|---|---|
+| `292` | `0x0124` | `sub_5AC6F9` | `u16 cnt, cnt × GuildBrief, u32 totalCount` | 瀏覽公會清單分頁（對應 `C→S 336`） |
+| `293` | `0x0125` | `sub_5AC8D6` | `u16 cnt, cnt × GuildBrief`（`0`=`NoSearchResult`） | 搜尋公會結果（對應 `C→S 343`） |
+| `294` | `0x0126` | `sub_5B735C` | `u32 total, u16 cnt, cnt × (u32 postId, str author, str titleOrBody, str date)` | 公會留言板／公告清單（對應 `C→S 337`） |
+| `295` | `0x0127` | `sub_5BDDF3` | `u32 myGrade, u8 hasGuild`, *`[if !=0: u32 id, str name, str master, u8 joinMode, str intro, u32 mark, u16 memCnt, str notice, u32 pts, u8 f1, u16 minLv, u32 r1, u32 r2, u32 myGrade3, str createdDate, u32 f2]`*（`myGrade3==3` 啟用會長管理介面） | 公會完整資訊（對應 `C→S 335`） |
+| `296` | `0x0128` | `5AEFAE` / `5C28D0` | `u8 ok`（**非零成功：`1`=成功、`0`=失敗**）, *`[if ok!=0: str guildName, u32 guildId]`* | **建立公會結果**（對應 `C→S 342`） |
+| `297` | `0x0129` | `sub_5BB9A0` | `u16 cnt, cnt × GuildMember`（`0`=`NoSearchResult`） | 搜尋公會成員結果（對應 `C→S 344`） |
+| `298` | `0x012A` | `59A573` / `4DFC86` | `u8 code`（`0`=`CannotJoinGuild`, `1`=入會成功, `2`=取消/拒絕, `3`=退會）, `u8 pIdx, str name`, *`[if code==1: u32 guildId, u32 mark]`* | 入會／退會結果通知 |
+| `299` | `0x012B` | `sub_5BC339` | `u32 ok`（**非零成功：`1`=成功、`0`=失敗**） | 解散／申請公會結果通知 |
+| `300` | `0x012C` | `sub_5B1317` | `u8 a, u8 b, u8 grade` | 成員管理操作結果（對應 `C→S 339`） |
+| `301` | `0x012D` | `sub_5BB834` | `u16 cnt, cnt × GuildMember` | 公會成員清單分頁（對應 `C→S 345`） |
+| `302` | `0x012E` | `sub_5B591F` | `u16 cnt, cnt × GuildMember` | 公會管理成員分頁（對應 `C→S 346`） |
+| `303` | `0x012F` | `sub_5B57E1` | `u16 cnt, cnt × (str name, u32 lv, str msg, str date)` | 待審核入會申請清單（對應 `C→S 347`） |
+| `304` | `0x0130` | `sub_5AE71D` | `u8 exists`（**`0`=可用、`1`=`IsExistGuild` 已存在**） | 檢查公會名稱重複結果（對應 `C→S 349`） |
+| `305` | `0x0131` | `sub_5BE8B7` | `u16 cnt, cnt × (u32 id, str s1, str s2, str s3)` | 公會公告／紀錄列表 |
+| `306` | `0x0132` | `5B78E7` / `5C0586` | `GuildDetail`（12 欄直接讀取，**無前置 `u8`**；見 `02` §12） | 公會詳細資料（對應 `C→S 348 / 350`） |
+| `309` | `0x0135` | `sub_5BC7C1` | `u8 sub, u8 ok`（**非零成功：`1`=成功**） | 修改公會設定結果（對應 `C→S 352`） |
+| `310` | `0x0136` | `5C28D0` → `5BFE59` | `str guildName, str masterName, u32 guildId` | 查詢自身公會歸屬回覆（對應 `C→S 355`） |
+| `312` | `0x0138` | `sub_5BD11B` | `u8 ok`（**非零成功：`1`=成功**）, *`[if ok!=0: u8 action, u32 memCnt]`* | 公會留言板 CRUD／人數更新（對應 `C→S 338`） |
+| `313` | `0x0139` | `59A573` | `u8 ok` | 退出／踢出公會結果 |
+| `314` | `0x013A` | `5BE9D6` | `u32 pendingCount` | 待審核申請人數（對應 `C→S 356`） |
+| `316` | `0x013C` | `5BE9D6` | *(empty)* | 被踢出公會通知（`UserBannedGuild`） |
+
+---
+
+## 4. 聊天室（`CChattingStage` `0x004D846F`）與交易室（`CExchangeStage` `0x005C80FF`）
+
+### 4.1 `CChattingStage`（共用 `103/104/112/113/116/118/119/188/261` 同準備室）
+- `105` (`4D6015`): `u8 slot, raw(3) state`
+- `107` (`4D37FF`): `u8 readyPacked`
+- `108` (`4D38AD`): `u8 slot, u8 team`
+- `109` (`4D3975`): `u8 charPacked`
+- `111` (`4D37C3`): `u16 bgOrMap`
+- `117` (`4D39F9`): `u8 slot, u8 cat, u8 act, u8 f, u16 itemId`
+- `123` (`4D533A`): `u8 slot, u16 cnt, cnt × (u32 itemId, u32 a, u32 b)`（展示道具更新，對應 `C→S 99`）
+- `187` (`4D4679`): `u8 flag`
+
+### 4.2 `CExchangeStage`（共用 `7, 20, 33, 103, 104, 116, 118`）
+- `105` (`5C33FC`): `u8 slot, raw(3) state`
+- `107` (`4DA5AB`): `u8 ready`
+- `108` (`5C2E50`): `u8 slot, u8 team`
+- `117` (`5C3072`): `u8 slot, u8 cat, u8 act, u8 f, u16 itemId`
+- `128` (`5C80D9`): `u8 flag` + 同 `129`
+- `129` (`5C6916`): **交易狀態機事件** `u8 code`：
+  - `1`=ExUnlocked (`str`), `2`=PlzInvite, `3`=UnlockWait, `4`=ExConfirm (`str`), `5`=WaitToConfirm, `6`=ExCanceled (`str`), `7`=ExReset (`str`), `8`=ExPressed (`str`), `9`=WaitExchange, `10`=交易完成, `11`=Leaved, `12`=Joined, `13`=ResetOnError, `14`=ExLucciTax (`str name, u32 amount, u32 tax`), `15/16`=AlreadyHave, `17`=IllegalLucci, `18`=BagFull
+- `130` (`5C2D9C`): `u8 side` (`0`/`1`), `StockContainer`（對方／自己上架之 Lucci 與道具清單）
+- `131` (`5C3E04`): `CSlotAccessoryPacket`（角色外觀刷新）
+- `132` (`5C4352`): `u8 ok`（`0`=`SSNMismatched`）
+
+---
+
+## 5. 玩家市集（`CUserMarketStage` `0x005E140A`，`HasFlag(23)` TW=啟用）
+
+| Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
+|---|---|---|---|---|
+| `100` | `0x0064` | `sub_5DEEF0` | `u16 result` | 離開市集確認 |
+| `261` | `0x0105` | `sub_5DEC5A` → `577CA3` | `u8 err` | 連線結果 |
+| `281` | `0x0119` | `sub_5DF121` | `u32 myLucci` | 更新持有 Lucci |
+| `282` | `0x011A` | `sub_5DF105` | `u32 claimableLucci` | 更新可領取拍賣收益 |
+| `283` | `0x011B` | `sub_5DD7C6` | `u8 mainCat, u8 subCat, u16 cnt, cnt × MarketItem` | **分類瀏覽清單**（對應 `C→S 328`） |
+| `284` | `0x011C` | `sub_5E08D6` | `u16 result, u32 listingId` | 上架道具結果（對應 `C→S 329`） |
+| `285` | `0x011D` | `sub_5E0AFE` | `u16 result, u32 listingId` | 下架道具結果（對應 `C→S 330`） |
+| `286` | `0x011E` | `sub_5DE1D7` → `5DD92F` | `u16 cnt, cnt × MarketItem`（`0`=`UMItemNotFound`） | **關鍵字搜尋結果**（對應 `C→S 331`） |
+| `287` | `0x011F` | `sub_5E0CBA` | `u16 result, u32 listingId, u32 remainLucci` | 領取收益結果（對應 `C→S 332`） |
+| `288` | `0x0120` | `sub_5E0DBC` | `u16 result, u32 listingId, u32 itemId, raw(8) expireTime64` | 購買市集商品結果（對應 `C→S 333`） |
+| `289, 290` | `0x121,0x122` | `589C86` / `589F59` | 同 `CLobbyStage` | 到期／售出推播 |
+| `291` | `0x0123` | `sub_5DEC81` | `u32 cnt, cnt × u32 itemId` | 我的拍賣／限制清單 |
+| `366` | `0x016E` | `sub_5DEFAD` | *(empty)* | 市集狀態重設 |
+
+> **`MarketItem` 結構**：`u32 listingId, u32 itemId, str sellerName, u32 price, u16 remainHoursOrQty`。
+
+---
+
+## 6. 祕密花園廣場（`CSquareStage` `0x005F0B15`，`HasFlag(36)` TW=啟用）
+
+| Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
+|---|---|---|---|---|
+| `12, 20, 82, 83, 208, 261, 374` | — | 專屬覆寫 | `82`: 廣場 PK 開房回覆；`83`: PK 加入回覆（`0`=`u8, u16, u8, u8`）；其餘同共通／大廳 | 廣場共用封包 |
+| `327` | `0x0147` | `sub_5EACED` | `str squareName, str mapFile, u32 mapId` | **廣場地圖資訊**（對應 `C→S 366`） |
+| `328` | `0x0148` | `sub_5F08BF` → `5F08A0` | `u16 playerCnt, playerCnt × SquarePlayer` | **廣場初始全體玩家清單**（見下） |
+| `330` | `0x014A` | `sub_5F0878` | `SquarePlayer` | **新玩家進入廣場** |
+| `331` | `0x014B` | `sub_5EAE0D` | `u16 slotIdx` | **玩家離開廣場** |
+| `332` | `0x014C` | `sub_5E9763` | `u16 cnt, cnt × raw(8)`（2×`u32_LE`: `slot\|(x<<16)`, `y\|(dir<<16)`） | **批次移動同步**（對應 `C→S 372`） |
+| `333` | `0x014D` | `sub_5E9803` | `u16 slot, u8 act, u16 itemId, u8 hasExtra, [if !=0: u8]` | 廣場表情動作（對應 `C→S 373`） |
+| `334` | `0x014E` | `sub_5EB1A0` | `u16 slot, u8 state` | 廣場角色狀態變更（對應 `C→S 374`） |
+| `335` | `0x014F` | `sub_5EAE9D` | `u16 slot, u8 charId, CSlotAccessoryPacket` | 廣場角色外觀刷新 |
+| `336` | `0x0150` | `sub_5EDD00` | `u16 slot, str customTitle, u32 titleStyle` | 廣場角色稱號刷新 |
+| `337` | `0x0151` | `sub_5EDDA1` | `u16 slot, u8 flag` | 廣場角色旗標刷新 |
+| `338` | `0x0152` | `sub_5EDDCB` | `u16 slot, u32 guildId, str guildName` | 廣場角色公會刷新 |
+| `339` | `0x0153` | `sub_5E8705` | `u16 cnt, cnt × (u16 objId, u8 flag, [if flag==0: u32 bombId])` | 廣場水球引爆同步 |
+| `340` | `0x0154` | `sub_5E8DB5` | 同 S→C `140`（但開頭為 `u16 slot`，無 `u16 mapSeq`） | **廣場放置水球**（對應 `C→S 369`） |
+| `341` | `0x0155` | `sub_5E98A9` | `u16 slot, u8 x, u8 y, u8 flag, u8 itemId, [if type∈{97,99}: u8,u8,u32]` | **廣場撿取道具**（對應 `C→S 370`） |
+| `342` | `0x0156` | `sub_5F09D7` | `u8 flag, u32 key, u8 cnt, cnt × (u8 x, u8 y, u8 itemId, u8 sub)` | 廣場掉落道具生成 |
+| `343` | `0x0157` | `sub_5E9DC0` | `u16 cnt, cnt × (u32 id, u8 a, u8 b, u16 subCnt, subCnt×u8, u8 mode, [if mode==2: u32])` | **骨牌（Domino）狀態清單** |
+| `344, 345` | `0x158,0x159` | `5EB304` / `5EB4DE` | `u8 errCode`（`DominoInvalid` / `DominoAlreadyIgnite`） | 骨牌放置／點燃錯誤 |
+| `346` | `0x015A` | `sub_5E87C8` | `u32 dominoId, u8 a, u8 b` | 骨牌事件更新 |
+| `347` | `0x015B` | `sub_5E8B8B` | `u16 slot, u32 itemId, u8 flag` | 廣場使用道具廣播 |
+| `348` | `0x015C` | `sub_5EF600` | `u16 cnt, cnt × (u32 a, u32 b, u16 slotCnt, slotCnt×u16, u8 completedFlag)` | 骨牌連鎖／任務完成通知 |
+| `349` | `0x015D` | `sub_5EDE68` | *`[IsNation(1) KR 專用]`* `u16 slot, str text` | KR 廣場訊息 |
+| `350` | `0x015E` | `sub_5EF20B` | `u16 challengerSlot` | 收到 PK 對戰申請（`PlayWithYou`） |
+| `351` | `0x015F` | `sub_5EEA6F` | `u16 targetSlot, u8 code` (`0`=同意, `1`=找不到對象, `2`=申請者無效, `3`=拒絕, `4`=設定拒收, `5`=對戰中, `6`=其他場景, `7`=已邀他人, `8`=等待回應) | PK 對戰申請結果 |
+| `352` | `0x0160` | `sub_5EC6B5` | `u16 roomId, u32 roomKey` | PK 雙方自動轉入對戰房（觸發 `C→S 76`） |
+| `354` | `0x0162` | `sub_5EB200` | *(empty)* | 要求回報廣場格子（觸發 `C→S 382`） |
+| `355` | `0x0163` | `sub_5E8772` | `u8 state` | 廣場全域狀態 |
+| `375, 376` | `0x177,0x178` | `5ECE69` / `5ECF54` | `u8 err`（非 0：`NoEmptySlot` / `CantFindEmptyRoom`） | 廣場開房／快速加入失敗 |
+| `377` | `0x0179` | `sub_5E8838` | *(empty)* | 廣場小物件狀態重設 |
+| `378` | `0x017A` | `sub_5E8855` | `u8 val` | 廣場副狀態更新 |
+| `379` | `0x017B` | `sub_5E8D56` | `u8 a, u8 b` | 廣場互動狀態 |
+| `380` | `0x017C` | `sub_5E88AB` | `u16 cnt, cnt × (u16 slot, u16 state)` | 廣場角色狀態批次同步 |
+
+### `SquarePlayer` 結構（`sub_5F08A0` → `sub_5EF80B`）
+```text
+u16                  slotIdx;
+u32                  authKey;
+UserSummary          user;            // sub_4C42FB
+// [if HasFlag(13) — TW=啟用]
+str                  customTitle;
+u32                  titleStyle;
+u8                   charId;
+u8                   teamOrColor;
+u16                  posX;
+u16                  posY;
+u8                   dir;
+u16                  hasPetOrRide;
+// [if hasPetOrRide != 0]
+u32                  petOrRideId;
+CSlotAccessoryPacket accessory;       // sub_43801F
+// [if IsNation(1) KR — TW=停用]: u8 hasKrStr, [if !=0: str]
+```

@@ -1,0 +1,274 @@
+# 09 — 伺服器重寫架構筆記（TypeScript 7.1 + Bun 1.4.5 + SQLite）
+
+本文件為後續以 **TypeScript 7.1 + Bun 1.4.5 + `bun:sqlite`** 重寫 `BnB TW v34` 完整伺服器的實作藍圖與防雷手冊。
+
+---
+
+## 1. 服務拓樸與埠口配置
+
+客戶端透過 `multisvr.ssd`（16 個端點）連線登入伺服器，後續透過 `S→C 7` / `S→C 373` 取得目標 IPv4 (`u32`) 與 Port (`u16`) 並建立第二條 TCP 連線（雙 Socket 熱切換，見 `01` §2）。
+
+在單一 Bun 程序內即可同時啟動多個監聽器：
+
+| 服務模組 | 協定 | 建議預設埠 | 職責 |
+|---|---|---|---|
+| **Login TCP** | TCP | `3838` | `Connect` 握手、`.ssd` 初始同步、帳密驗證（`C→S 2/3`）、伺服器清單（`C→S 9`）、UDP 端點回報、頻道轉移（`C→S 8` → `S→C 7`） |
+| **Login UDP Probe** | UDP | `3839` (`tcpPort + 1`) | 回應 `[0x03, 0x00, 0x05, 0xa6]` → `[0x03, 0x00, 0x02, 0xb3]` |
+| **Channel / Game TCP** | TCP | `3840` | 大廳、準備室、對戰核心（水球／方塊／道具／死亡／結算）、聊天、紙條、情侶、公會、交易室 |
+| **Shop / Market TCP** | TCP | `3841`（可與 Channel 共用） | 商場目錄／購買／酷碰／轉蛋、玩家拍賣市集（經 `C→S 6` 驗證 `authKey`） |
+| **Square TCP** | TCP | `3842` | 祕密花園廣場（批次移動、水球、骨牌、廣場 PK） |
+| **Game UDP Relay** | UDP | `3850` | 8-byte `[headerA][headerB]` 封裝之 P2P Relay 轉發與 `type=4` keep-alive |
+
+> **本機測試提示**：`multisvr.ssd` 為 `ssi1` zlib 格式，開發階段可另建指向 `127.0.0.1:3838` 的測試版 `multisvr.ssd`（保留原檔備份），並於 `S→C 7` 回傳可達 IP（注意確認 `u32` 位元組序與客戶端 `inet_ntoa` 慣例一致）。
+
+---
+
+## 2. 編碼與加密實作要點（必讀防雷）
+
+1. **Mode 0 `Connect` 不加密、無 `u16 opcode`**：
+   - 連線建立後伺服器主動送出 Mode 0 幀（Lead Byte 低位元組指示 Mode 0），首 byte 為 `0x00`，`serverVersion` 必須為 **`34`**。
+   - `sessionKey` 以原值寫入，**不可**預先遮罩；設定後 `sendSeq` 與 `recvSeq` 維持既有遞增邏輯。
+2. **收發 Mode 不對稱**：
+   - 客戶端 **C→S 全部走 Mode 2**（2-byte length `L ^ 0xA569` + XOR-CBC + 尾 1-byte `CRC8(seq, P)`）。
+   - 伺服器 **S→C 連線後走 Mode 3**（4-byte length `L ^ 0x96CA5395` + XOR-CBC + 尾 1-byte `CRC8(seq, P)`）；收到 `Connect` 時 `sub_66163D` 即呼叫 `CPacketSocket::sub_724E70(sock, 3)` 切換至 Mode 3（`sub_626F1D` 於 `S→C 2` 與 `S→C 1` 間再次重申）。
+3. **CRC-8 計算對象**：
+   - 一律對**解密後的明文 payload `P`**（仍含欄位 XOR-BE 編碼）計算 `CRC8(seq, P)`，多項式 `0x07`（MSB-first）。
+   - 上線前務必以 `01_TRANSPORT_AND_CRYPTO.md` §10 的 **TV1～TV7** 撰寫 `bun test` 單元測試驗證 100% 位元組一致！
+4. **字元編碼 CP950（Big5）**：
+   - `CA.exe` TW v34 使用 Windows Code Page 950（`sub_653B88`）。字串長度前綴為 `u16` 位元組數（含/不含 NUL 請嚴格依 `01` §6 `R_str`/`W_str` 規格）。
+   - 建議在 Bun 中使用 `iconv-lite` 或預編譯 Big5/CP950 查表，避免 UTF-8 導致繁體中文亂碼或截斷。
+5. **64-bit `u64` 與 `raw` 規則**：
+   - `u64` 採 `XOR 0x71B18589`（詳見 `01` §6，切勿只看 Hex-Rays 忽略 `edx`）。
+   - `SmartStream` 封包（`S→C 1, 2, 10, 51, 61, 64, 65, 66, 192, 201, 206, 207`）需原樣回傳 `u32 len + raw(len)`；若不需更新 `.ssd`，`192 / 2 / 1 / 51` 直接送 `u8 0` 即可。
+6. **TW v34 條件旗標（`CNewConfig`）**：
+   - **啟用 (`true`)**：`HasFlag(8)` 徽章/戰績、`HasFlag(13)` 自訂稱號、`HasFlag(17)` 轉蛋/購物車、`HasFlag(23)` 玩家市集、`HasFlag(30)` 公會系統、`HasFlag(36)` 廣場、`HasFlag(46)` 延伸數值、`HasFlag(64)` 模式16掉寶、`IsNation(8)` 台灣。
+   - **停用 (`false`)**：`HasFlag(5)`、`HasFlag(11)`、`HasFlag(18)`、`HasFlag(25)`、`HasFlag(32)`、`HasFlag(34)`、`HasFlag(37)`（**勿送 S→C `67`！**）、`HasFlag(56)`（中途觀戰）、`HasFlag(58)`、`IsNation(1/2/4)`（KR/JP/CN 欄位一律省略）。
+7. **反作弊與 NMCO**：
+   - `S→C 322` / `C→S 363`（GameGuard）由伺服器主動發起；私有／開發測試伺服器若不主動發送 `S→C 322`，客戶端不會阻塞於挑戰流程。
+   - `nmco3.dll`（Nexon Messenger）為獨立外部行程通訊，非核心遊戲 TCP 協定必要條件。
+
+---
+
+## 3. 分階段實作路線圖（MVP → 完整版）
+
+### Phase 1：可進入選服與大廳（Vertical Slice 1）
+```text
+[TCP Connect → Login :3838]
+  S→C  Mode0 Connect(ver=34, sessionKey, isLogin=1)
+  C→S  0  (version/ssd checksums)
+  S→C  192(0), 2(0), 1(0), 51(0)        # 4 包各 1 byte u8(0)
+  C→S  2 / 31  (Login credentials)
+  S→C  4  (result=0, serverFlag, playerCount, PlayerLoginInfo..., badgeDefs)
+  C→S  9  (Request server list)
+  S→C  10 (needUpdate=1, SmartStream server/channel list)
+  S→C  12 (channel user counts)
+  C→S  5  (Select channel: u8 chType, u32 chId)
+  S→C  7  (ok=1, chType, chId, ipv4_host_u32, port=3840)
+
+[TCP Connect → Channel :3840]
+  S→C  Mode0 Connect(ver=34, sessionKey2, isLogin=0)
+  C→S  6  (Session auth token / authKey)
+  S→C  16 (Player state), 19 (CUserInfoMan), 48 (Permissions)
+  S→C  208 (Enter lobby params + mapStreamAdler32), 206 (Map table)
+  S→C  64 (Item catalog), 196 (Inventory), 198 (8 macros)
+  S→C  13 (Channel feature flags -> switches to CLobbyStage), 78 (Ready)
+  C→S  13 ↔ S→C 18 (Heartbeat ping every ~15-30s)
+```
+
+### Phase 2：大廳聊天、開房與準備室（Vertical Slice 2）
+- 聊天：`C→S 16` → `S→C 20`；密語 → `S→C 22/23`；等待清單 `C→S 79` → `S→C 69`。
+- 開房／進房：`C→S 75/76/77` → `S→C 82/83/84` + 大廳廣播 `S→C 87`（移除 `S→C 88`）。
+- 槽位同步：`S→C 103`（`CSetPlayerOnPreparePacket`）、`S→C 104`（離房）、`S→C 136`（Host）。
+- 準備／換隊／換角／選圖：`C→S 85/87/88/86` → `S→C 107/108/109/111`。
+
+### Phase 3：核心對戰循環與 UDP Relay（Vertical Slice 3）
+- 開局：`C→S 93` → `S→C 115`（切入 `CGameStage`）→ 等待全員 `C→S 130 (u8 1)` → `S→C 137`（含 `randSeed`、秒數時限與 UDP Relay `ip:port` + 10 槽 Peer 清單）。
+- 移動：`MTUDPBase` 8-byte relay 轉發 P2P `CSendPacketUDP` ops `0..4`。
+- 戰鬥：`C→S 107` 放泡 → `S→C 140`；`C→S 109` 引爆 → `S→C 139/141`；`C→S 108` 踢泡 → `S→C 142`；`C→S 110` 推箱 → `S→C 143`；`C→S 111/112` 撿/燒道具 → `S→C 144/145`；`C→S 113` 包泡/救援/死亡 → `S→C 147`。
+- 結算與回歸：判定單隊存活／時間到 → `S→C 151`（`GameResultData`，更新 SQLite EXP/Lucci/戰績）→ `S→C 156`（回 `CPrepareStage`）。
+
+### Phase 4：經濟、社交與進階模式
+- **商場與背包**：`C→S 272..286` ↔ `S→C 191, 196, 199, 200, 203, 204, 205, 212, 255`。
+- **MyInfo / 紙條 / 情侶**：`PUserInfoResult` (`S→C 73`)、`Memo` (`300..303` ↔ `242..246`)、`Couple` (`307..309` ↔ `250..254`)。
+- **公會系統**：`C→S 335..356` ↔ `S→C 292..316`。
+- **交易室 / 玩家市集**：`CExchangeStage` (`128..132`)、`CUserMarketStage` (`328..333` ↔ `281..291`)。
+- **祕密花園廣場**：`CSquareStage` (`366..394` ↔ `327..355, 375..380`)。
+- **特殊模式元件**：Captain、Survival、StageClear、Bula、RabbitCatch、AIBattle、Timebomb (`S→C 186`)、`CNetSyncMan` (`178..180`)。
+
+---
+
+## 4. 建議 `bun:sqlite` 資料表設計（WAL 模式）
+
+```sql
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE accounts (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  username     TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT NOT NULL,         -- Bun.password.hash() (argon2id)
+  cash_balance INTEGER NOT NULL DEFAULT 0,
+  ban_until    INTEGER,                -- NULL = 正常；unix timestamp
+  created_at   INTEGER NOT NULL
+);
+
+CREATE TABLE characters (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id   INTEGER NOT NULL REFERENCES accounts(id),
+  slot_index   INTEGER NOT NULL DEFAULT 0,
+  nickname     TEXT NOT NULL UNIQUE,
+  gender       INTEGER NOT NULL DEFAULT 0,
+  level        INTEGER NOT NULL DEFAULT 1,
+  exp          INTEGER NOT NULL DEFAULT 0,
+  lucci        INTEGER NOT NULL DEFAULT 10000,
+  wins         INTEGER NOT NULL DEFAULT 0,
+  losses       INTEGER NOT NULL DEFAULT 0,
+  draws        INTEGER NOT NULL DEFAULT 0,
+  kills        INTEGER NOT NULL DEFAULT 0,
+  points       INTEGER NOT NULL DEFAULT 0,
+  custom_title TEXT NOT NULL DEFAULT '',
+  title_style  INTEGER NOT NULL DEFAULT 0,
+  intro        TEXT NOT NULL DEFAULT '',
+  guild_id     INTEGER DEFAULT 0,
+  guild_grade  INTEGER NOT NULL DEFAULT 0,
+  emblem_a     INTEGER NOT NULL DEFAULT 0,
+  emblem_b     INTEGER NOT NULL DEFAULT 0,
+  emblem_c     INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(account_id, slot_index)
+);
+
+CREATE TABLE inventory (
+  uid          INTEGER PRIMARY KEY AUTOINCREMENT,
+  char_id      INTEGER NOT NULL REFERENCES characters(id),
+  item_id      INTEGER NOT NULL,
+  equip_slot   INTEGER NOT NULL DEFAULT 0,
+  quantity     INTEGER NOT NULL DEFAULT 1,
+  custom_text  TEXT NOT NULL DEFAULT '',
+  expire_at    INTEGER NOT NULL DEFAULT 0, -- __time64_t (0 = 永久)
+  flags        INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE macros (
+  char_id      INTEGER NOT NULL REFERENCES characters(id),
+  slot_idx     INTEGER NOT NULL CHECK(slot_idx BETWEEN 0 AND 7),
+  item_id      INTEGER NOT NULL DEFAULT 0,
+  text         TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(char_id, slot_idx)
+);
+
+CREATE TABLE gifts (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  to_char_id   INTEGER NOT NULL REFERENCES characters(id),
+  sender_name  TEXT NOT NULL,
+  gift_type    INTEGER NOT NULL DEFAULT 200,
+  item_id      INTEGER NOT NULL,
+  qty_or_days  INTEGER NOT NULL DEFAULT 1,
+  message      TEXT NOT NULL DEFAULT '',
+  claimed      INTEGER NOT NULL DEFAULT 0,
+  created_at   INTEGER NOT NULL
+);
+
+CREATE TABLE memos (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  to_char_id   INTEGER NOT NULL REFERENCES characters(id),
+  from_name    TEXT NOT NULL,
+  body         TEXT NOT NULL,
+  is_read      INTEGER NOT NULL DEFAULT 0,
+  created_at   INTEGER NOT NULL
+);
+
+CREATE TABLE couples (
+  char_a_id    INTEGER NOT NULL UNIQUE REFERENCES characters(id),
+  char_b_id    INTEGER NOT NULL UNIQUE REFERENCES characters(id),
+  ring_level   INTEGER NOT NULL DEFAULT 1,
+  points       INTEGER NOT NULL DEFAULT 0,
+  created_at   INTEGER NOT NULL
+);
+
+CREATE TABLE guilds (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  name         TEXT NOT NULL UNIQUE,
+  master_id    INTEGER NOT NULL REFERENCES characters(id),
+  join_mode    INTEGER NOT NULL DEFAULT 0,
+  min_level    INTEGER NOT NULL DEFAULT 1,
+  mark         INTEGER NOT NULL DEFAULT 0,
+  intro        TEXT NOT NULL DEFAULT '',
+  notice       TEXT NOT NULL DEFAULT '',
+  points       INTEGER NOT NULL DEFAULT 0,
+  created_at   INTEGER NOT NULL
+);
+
+CREATE TABLE guild_posts (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  guild_id     INTEGER NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  is_notice    INTEGER NOT NULL DEFAULT 0,
+  author_name  TEXT NOT NULL,
+  title        TEXT NOT NULL DEFAULT '',
+  body         TEXT NOT NULL,
+  created_at   INTEGER NOT NULL
+);
+
+CREATE TABLE guild_requests (
+  guild_id     INTEGER NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  char_id      INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  message      TEXT NOT NULL DEFAULT '',
+  created_at   INTEGER NOT NULL,
+  PRIMARY KEY(guild_id, char_id)
+);
+
+CREATE TABLE market_listings (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  seller_id    INTEGER NOT NULL REFERENCES characters(id),
+  item_id      INTEGER NOT NULL,
+  main_cat     INTEGER NOT NULL,
+  sub_cat      INTEGER NOT NULL,
+  price        INTEGER NOT NULL,
+  quantity     INTEGER NOT NULL DEFAULT 1,
+  status       INTEGER NOT NULL DEFAULT 0, -- 0=販售中, 1=已售未領, 2=已到期, 3=已結案
+  expires_at   INTEGER NOT NULL,
+  created_at   INTEGER NOT NULL
+);
+```
+
+---
+
+## 5. 建議專案目錄結構（TypeScript 7.1 + Bun 1.4.5）
+
+```text
+server/
+  package.json
+  tsconfig.json
+  src/
+    index.ts                  # 啟動 Login / Channel / Shop / Square / UDP
+    config.ts                 # 埠口、版本(34)、頻道表、旗標
+    crypto/
+      sbox.ts                 # 0x8CE480 / 0x8CF480 靜態表
+      crc.ts                  # CRC-32 + CRC-8 (poly 0x07)
+      xorCbc.ts               # XOR-CBC + Lead Byte 編解碼
+      framing.ts              # Mode 0/1/2/3 TCP 拆包與封包狀態機
+    codec/
+      cp950.ts                # Big5/CP950 編解碼
+      reader.ts               # PacketReader (XOR-BE primitives)
+      writer.ts               # PacketWriter (含 backpatch)
+      smartStream.ts          # ssi1 zlib 壓縮/解壓
+      structs.ts              # UserSummary / CSetPlayer / Accessory / GameResult
+    db/
+      schema.sql
+      database.ts             # bun:sqlite 封裝
+    net/
+      session.ts              # TCP 連線上下文、sendSeq/recvSeq、Stage 狀態
+      udpProbe.ts             # 登入 UDP 探測 (port+1)
+      udpRelay.ts             # 8B header P2P Relay
+    handlers/
+      login/                  # 0, 2, 3, 8, 9, 10, 31...
+      common/                 # 6, 13, 16, 29, 70, 72...
+      lobby/                  # 67, 75..82...
+      prepare/                # 83..98...
+      game/                   # 107..159 + Room/Match 狀態機
+      shop/                   # 272..293, 310..319
+      social/                 # Memo 300..303, Couple 307..309, Guild 335..356
+      market/                 # 328..333
+      square/                 # 366..394
+    tests/
+      crypto.test.ts          # TV1..TV7 + CRC8 探測向量
+```
