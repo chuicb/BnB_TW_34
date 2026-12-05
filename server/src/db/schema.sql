@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
   password_hash TEXT NOT NULL,
   cash_balance  INTEGER NOT NULL DEFAULT 10000,
+  is_gm         INTEGER NOT NULL DEFAULT 0,
   ban_until     INTEGER,
   created_at    INTEGER NOT NULL
 );
@@ -43,7 +44,7 @@ CREATE TABLE IF NOT EXISTS inventory (
   uid           INTEGER PRIMARY KEY AUTOINCREMENT,
   char_id       INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
   item_id       INTEGER NOT NULL,
-  equip_slot    INTEGER NOT NULL DEFAULT 0,
+  equip_slot    INTEGER NOT NULL DEFAULT 255,
   quantity      INTEGER NOT NULL DEFAULT 1,
   custom_text   TEXT NOT NULL DEFAULT '',
   expire_ms     INTEGER NOT NULL DEFAULT 0,
@@ -94,6 +95,7 @@ CREATE TABLE IF NOT EXISTS guilds (
   master_id     INTEGER NOT NULL REFERENCES characters(id),
   join_mode     INTEGER NOT NULL DEFAULT 0,
   min_level     INTEGER NOT NULL DEFAULT 1,
+  member_limit  INTEGER NOT NULL DEFAULT 50,
   mark          INTEGER NOT NULL DEFAULT 0,
   tag           TEXT NOT NULL DEFAULT '',
   intro         TEXT NOT NULL DEFAULT '',
@@ -121,16 +123,17 @@ CREATE TABLE IF NOT EXISTS guild_requests (
 );
 
 CREATE TABLE IF NOT EXISTS market_listings (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  seller_id     INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
-  item_id       INTEGER NOT NULL,
-  main_cat      INTEGER NOT NULL DEFAULT 0,
-  sub_cat       INTEGER NOT NULL DEFAULT 0,
-  price         INTEGER NOT NULL,
-  quantity      INTEGER NOT NULL DEFAULT 1,
-  status        INTEGER NOT NULL DEFAULT 0,
-  expires_at    INTEGER NOT NULL,
-  created_at    INTEGER NOT NULL
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  seller_id      INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  item_id        INTEGER NOT NULL,
+  main_cat       INTEGER NOT NULL DEFAULT 0,
+  sub_cat        INTEGER NOT NULL DEFAULT 0,
+  price          INTEGER NOT NULL,
+  quantity       INTEGER NOT NULL DEFAULT 1,
+  item_expire_ms INTEGER NOT NULL DEFAULT 0,
+  status         INTEGER NOT NULL DEFAULT 0,
+  expires_at     INTEGER NOT NULL,
+  created_at     INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS coupons (
@@ -178,4 +181,19 @@ CREATE TABLE IF NOT EXISTS basket_items (
   label         TEXT NOT NULL DEFAULT '',
   created_at    INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS schema_meta (
+  key           TEXT PRIMARY KEY,
+  value         TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_characters_guild_id ON characters(guild_id);
+CREATE INDEX IF NOT EXISTS idx_inventory_char_id ON inventory(char_id);
+CREATE INDEX IF NOT EXISTS idx_inventory_char_item ON inventory(char_id, item_id);
+CREATE INDEX IF NOT EXISTS idx_gifts_to_char_claimed ON gifts(to_char_id, claimed);
+CREATE INDEX IF NOT EXISTS idx_memos_to_char_read ON memos(to_char_id, is_read);
+CREATE INDEX IF NOT EXISTS idx_market_listings_status_cat ON market_listings(status, main_cat, sub_cat);
+CREATE INDEX IF NOT EXISTS idx_market_listings_seller_status ON market_listings(seller_id, status);
+CREATE INDEX IF NOT EXISTS idx_guild_posts_guild_notice ON guild_posts(guild_id, is_notice);
+CREATE INDEX IF NOT EXISTS idx_basket_items_char_id ON basket_items(char_id);
 

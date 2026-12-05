@@ -131,6 +131,29 @@ export function writeSlotAccessory(w: PacketWriter, acc: SlotAccessoryData = {})
 }
 
 /**
+ * Build CSlotAccessoryPacket data from a character's currently equipped inventory items
+ * (equip_slot 0..23; 0xFF = unequipped). Non-expired equipped items populate `equips`
+ * with `paramA = equip_slot` and `paramB = flags`.
+ */
+export function buildSlotAccessoryFromInventory(
+  items: InventoryRow[],
+  now = Date.now(),
+): SlotAccessoryData {
+  const equips: Array<{ itemId: number; paramA: number; paramB: number }> = [];
+  for (const it of items) {
+    if (it.equip_slot < 0 || it.equip_slot > 23) continue;
+    if (it.expire_ms > 0 && it.expire_ms <= now) continue;
+    equips.push({
+      itemId: it.item_id,
+      paramA: it.equip_slot,
+      paramB: it.flags,
+    });
+    if (equips.length >= 24) break;
+  }
+  return { equips };
+}
+
+/**
  * Pack 3-byte room slot state array matching CA.exe slot bitfields:
  *   byte 0: bit 0 (0x01) = isClosed (1=locked/closed, 0=open/active; L218149/L220319/L221613)
  *           bit 1 (0x02) = isHost   (sub_62C6C5 IsLocalPlayerHost -> enables PRE_Bt_Start)
@@ -208,7 +231,7 @@ export function writeSetPlayerOnPrepare(
  *   +188 u8  flags        (0=normal, 2=currently listed on UserMarket)
  */
 export function writeInventoryItem(w: PacketWriter, item: InventoryRow): void {
-  const wireSlot = item.equip_slot > 0 && item.equip_slot < 0xff ? item.equip_slot : 0xff;
+  const wireSlot = item.equip_slot >= 0 && item.equip_slot < 0xff ? item.equip_slot : 0xff;
   const remainHours =
     item.expire_ms > 0 ? Math.max(1, Math.ceil((item.expire_ms - Date.now()) / 3_600_000)) : 0;
   w.u32(item.item_id);
@@ -597,11 +620,25 @@ export function writeTimebombServer(w: PacketWriter, subType: number, param?: nu
   }
 }
 
-/** Format timestamp as simple TW date string for Guild board/requests. */
+/** Taiwan timezone offset (Asia/Taipei = UTC+8, no DST). */
+export const TW_TZ_OFFSET_MS = 8 * 3_600_000;
+
+/** Format timestamp as Taiwan (UTC+8) YYYY-MM-DD date string for Guild board/requests/bans. */
 export function formatDateStr(ms: number): string {
-  const d = new Date(ms);
+  const d = new Date(ms + TW_TZ_OFFSET_MS);
   const yyyy = d.getUTCFullYear();
   const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
   const dd = String(d.getUTCDate()).padStart(2, "0");
   return `${yyyy}-${mm}-${dd}`;
+}
+
+/** Format timestamp as Taiwan (UTC+8) YYYY-MM-DD HH:mm datetime string (e.g. memos). */
+export function formatDateTimeTw(ms: number): string {
+  const d = new Date(ms + TW_TZ_OFFSET_MS);
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mi = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd} ${hh}:${mi}`;
 }

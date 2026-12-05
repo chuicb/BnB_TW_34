@@ -469,7 +469,7 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 8001,
     category: 11, // sub_4A5658 package category -> sub_60B8BE mainTab 2, sub_60B9BE subTab 1 (< 5)
     name: "新手實用禮包",
-    desc: "內含針與飛鏢各一組的超值 Lucci 禮包",
+    desc: "內含針與盾牌各一組的超值 Lucci 禮包",
     price: 1200,
     currency: "lucci",
     quantity: 1,

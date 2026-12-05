@@ -16,6 +16,11 @@ import * as shop from "./shop.ts";
 import * as social from "./social.ts";
 import * as square from "./square.ts";
 
+/** Opcodes permitted before session authentication completes (handshake, login, register, token auth, ping, telemetry). */
+const PRE_AUTH_OPCODES = new Set([
+  0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 29, 31, 32, 33, 34, 35, 37, 39, 45, 46, 106, 358, 359, 363, 384, 394,
+]);
+
 export async function dispatchClientPacket(
   world: WorldState,
   session: ClientSession,
@@ -24,6 +29,10 @@ export async function dispatchClientPacket(
   if (payload.length < 2) return;
   const r = new PacketReader(payload, 2);
   const opcode = r.u16();
+
+  if (!session.isAuthenticated && !PRE_AUTH_OPCODES.has(opcode)) {
+    return;
+  }
 
   switch (opcode) {
     // ---- General / Login / Handoff (0..47) ----

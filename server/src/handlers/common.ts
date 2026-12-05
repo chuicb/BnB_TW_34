@@ -132,6 +132,12 @@ export function handleGuildChat(world: WorldState, session: ClientSession, r: Pa
 export function handleMegaphone(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
+  const now = Date.now();
+  const MEGAPHONE_COOLDOWN_MS = 3000;
+  if (session.lastEmoteAt > 0 && now - session.lastEmoteAt < MEGAPHONE_COOLDOWN_MS) {
+    return;
+  }
+  session.lastEmoteAt = now;
   const playerIdx = r.u8();
   const megaType = r.u8();
   const lineCount = Math.min(3, r.u8());
@@ -153,6 +159,7 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
 
 /** C->S 66: Lookup detailed player profile -> S->C 73 (PUserInfoResult, TW v34 exact). */
 export function handleUserInfoQuery(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated) return;
   const targetName = r.str().trim();
   const isSelf = r.remaining >= 1 ? r.u8() !== 0 : false;
   const playerIdx = r.remaining >= 1 ? r.u8() : 0;
@@ -188,6 +195,7 @@ export function handleUserInfoQuery(world: WorldState, session: ClientSession, r
 
 /** C->S 68: Lookup player location (/find) -> S->C 74 (sub_4CDD43). */
 export function handleFindPlayer(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated) return;
   const targetName = r.str().trim();
   const ch = world.db.getCharacterByNickname(targetName);
   const w = PacketWriter.withOpcode(74, 3);
@@ -297,9 +305,11 @@ export function handleQuestComplete(world: WorldState, session: ClientSession, r
   const target = session.players[playerIdx] ?? p;
 
   const existing = world.db.getQuest(target.character.id, questId);
-  if (!existing || existing.completed === 0) {
+  // Only reward valid quest IDs (1..9999) and at most once per character.
+  if (questId >= 1 && questId <= 9999 && (!existing || existing.completed === 0)) {
     world.db.advanceQuest(target.character.id, questId, 99, true);
     target.character.lucci = world.db.adjustLucci(target.character.id, 300);
+    world.syncCharacterCache(target.character.id);
   }
 
   const w = PacketWriter.withOpcode(248, 3);
@@ -335,25 +345,35 @@ export function handleRequestServerTime(session: ClientSession): void {
   session.send(w);
 }
 
-/** C->S 364: Slash / GM command. */
+/** C->S 364: Slash / GM command (privileged commands require accounts.is_gm = 1 unless BNB_OPEN_GM_COMMANDS=true). */
 export function handleSlashCommand(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
   const cmd = r.remaining >= 2 ? r.str().trim().toLowerCase() : "";
   const args = r.remaining >= 2 ? r.str().trim() : "";
 
+  const isPrivileged = cmd === "/lucci" || cmd === "/cash" || cmd === "/notice";
+  if (isPrivileged) {
+    const freshAcc = world.db.getAccountById(p.account.id);
+    if (freshAcc) p.account = freshAcc;
+    if (!world.config.enableOpenGmCommands && freshAcc?.is_gm !== 1) {
+      sendSystemNotice(session, "權限不足：此指令僅限 GM 使用");
+      return;
+    }
+  }
+
   if (cmd === "/lucci" && args) {
     const amt = Math.max(0, Math.min(9_999_999, Number.parseInt(args, 10) || 0));
     if (amt > 0) {
       const bal = world.db.adjustLucci(p.character.id, amt);
-      p.character.lucci = bal;
+      world.syncCharacterCache(p.character.id);
       sendSystemNotice(session, `已增加 ${amt} 魯幣，目前餘額 ${bal}`);
     }
   } else if (cmd === "/cash" && args) {
     const amt = Math.max(0, Math.min(9_999_999, Number.parseInt(args, 10) || 0));
     if (amt > 0) {
       const bal = world.db.adjustCash(p.account.id, amt);
-      p.account.cash_balance = bal;
+      world.syncAccountCache(p.account.id);
       sendSystemNotice(session, `已增加 ${amt} 點數，目前餘額 ${bal}`);
     }
   } else if (cmd === "/notice" && args) {
@@ -382,6 +402,9 @@ export function sendSystemNotice(session: ClientSession, text: string, noticeTyp
 function getChatScopeRecipients(world: WorldState, session: ClientSession): ClientSession[] {
   if (session.service === "square") {
     return [...world.squarePlayers.values()].map((p) => p.session);
+  }
+  if (session.service === "shop") {
+    return [session];
   }
   if (session.roomId !== null) {
     const room = world.getRoom(session.channelId, session.roomId);

@@ -6,26 +6,30 @@ services:
     container_name: bnb-tw34-server
     restart: unless-stopped
     ports:
-      - "${BNB_LOGIN_PORT:-3838}:3838/tcp"
-      - "3839:3839/udp"
-      - "${BNB_CHANNEL_PORT:-3840}:3840/tcp"
-      - "${BNB_SHOP_PORT:-3841}:3841/tcp"
-      - "${BNB_SQUARE_PORT:-3842}:3842/tcp"
-      - "${BNB_UDP_RELAY_PORT:-3850}:3850/udp"
+      - "${BNB_LOGIN_PORT:-3838}:${BNB_LOGIN_PORT:-3838}/tcp"
+      - "${BNB_LOGIN_UDP_PORT:-3839}:${BNB_LOGIN_UDP_PORT:-3839}/udp"
+      - "${BNB_CHANNEL_PORT:-3840}:${BNB_CHANNEL_PORT:-3840}/tcp"
+      - "${BNB_SHOP_PORT:-3841}:${BNB_SHOP_PORT:-3841}/tcp"
+      - "${BNB_SQUARE_PORT:-3842}:${BNB_SQUARE_PORT:-3842}/tcp"
+      - "${BNB_UDP_RELAY_PORT:-3850}:${BNB_UDP_RELAY_PORT:-3850}/udp"
     environment:
       BNB_BIND_HOST: "0.0.0.0"
       BNB_PUBLIC_IP: "${BNB_PUBLIC_IP:-127.0.0.1}"
-      BNB_LOGIN_PORT: "3838"
-      BNB_CHANNEL_PORT: "3840"
-      BNB_SHOP_PORT: "3841"
-      BNB_SQUARE_PORT: "3842"
-      BNB_UDP_RELAY_PORT: "3850"
+      BNB_LOGIN_PORT: "${BNB_LOGIN_PORT:-3838}"
+      BNB_CHANNEL_PORT: "${BNB_CHANNEL_PORT:-3840}"
+      BNB_SHOP_PORT: "${BNB_SHOP_PORT:-3841}"
+      BNB_SQUARE_PORT: "${BNB_SQUARE_PORT:-3842}"
+      BNB_UDP_RELAY_PORT: "${BNB_UDP_RELAY_PORT:-3850}"
       BNB_DB_PATH: "/app/data/bnb_tw34.db"
       BNB_ASSETS_DIR: "/assets"
       BNB_AUTO_REGISTER: "${BNB_AUTO_REGISTER:-true}"
+      BNB_OPEN_GM_COMMANDS: "${BNB_OPEN_GM_COMMANDS:-false}"
+      BNB_MAX_CONNECTIONS: "${BNB_MAX_CONNECTIONS:-2048}"
+      BNB_IDLE_TIMEOUT_MS: "${BNB_IDLE_TIMEOUT_MS:-0}"
       BNB_MOTD: "${BNB_MOTD:-歡迎來到爆爆王 TW v34 伺服器！}"
       BNB_VERBOSE: "${BNB_VERBOSE:-false}"
     volumes:
+      # Note: container runs as non-root user `bun` (UID 1000); ensure host `./data` is writable (e.g. `chown 1000:1000 ./data`).
       - ./data:/app/data
       # Read-only mounts of original client .ssd assets for C->S 0 dynamic hot-sync
       - ../csysstr.ssd:/assets/csysstr.ssd:ro

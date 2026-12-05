@@ -39,6 +39,7 @@ Commands:
   send-memo <nickname> <message> [--from GM]         Deliver an offline memo to a character
   ban <username> [--hours H]                         Ban account (omit --hours for permanent)
   unban <username>                                   Remove account ban
+  set-gm <username> <0|1>                            Grant (1) or revoke (0) GM slash command privilege
   reset-password <username> <newPassword>            Hash (Argon2id) and update account password`;
 
 interface ParsedArgs {
@@ -199,6 +200,7 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       const nick = positional[1];
       if (!nick) throw new Error("Usage: give-item <nickname> <itemId> [--qty N] [--days D]");
       const itemId = requireInt(positional[2], "itemId");
+      if (itemId <= 0) throw new Error(`Invalid itemId (must be > 0): ${itemId}`);
       const qty = Math.max(1, optionalInt(flags, "qty", 1));
       const days = Math.max(0, optionalInt(flags, "days", 0));
       const ch = db.getCharacterByNickname(nick);
@@ -225,6 +227,7 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
         throw new Error("Usage: create-coupon <code> <itemId> [--qty N] [--days D] [--max-uses N]");
       }
       const itemId = requireInt(positional[2], "itemId");
+      if (itemId <= 0) throw new Error(`Invalid itemId (must be > 0): ${itemId}`);
       const qty = Math.max(1, optionalInt(flags, "qty", 1));
       const days = Math.max(0, optionalInt(flags, "days", 0));
       const maxUses = Math.max(1, optionalInt(flags, "max-uses", 100));
@@ -271,6 +274,19 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       if (!acc) throw new Error(`Account not found: ${username}`);
       db.db.query("UPDATE accounts SET ban_until = NULL WHERE id = ?").run(acc.id);
       return `Unbanned account ${acc.username}`;
+    }
+
+    case "set-gm": {
+      const username = positional[1];
+      const rawFlag = positional[2];
+      if (!username || (rawFlag !== "0" && rawFlag !== "1")) {
+        throw new Error("Usage: set-gm <username> <0|1>");
+      }
+      const acc = db.findAccountByUsername(username);
+      if (!acc) throw new Error(`Account not found: ${username}`);
+      const isGm = rawFlag === "1";
+      db.setAccountGm(acc.id, isGm);
+      return `Updated account ${acc.username} GM status: ${acc.is_gm ? 1 : 0} -> ${isGm ? 1 : 0}`;
     }
 
     case "reset-password": {

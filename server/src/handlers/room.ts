@@ -37,6 +37,7 @@
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import {
+  buildSlotAccessoryFromInventory,
   isExchangeChannel,
   isTenSlotChannel,
   makeSlotState3,
@@ -46,9 +47,10 @@ import {
   writeStockContainer,
   writeUserSummary,
 } from "../codec/structs.ts";
+import { SHOP_ITEM_MAP } from "../data/catalogs.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { GameRoom, RoomSlot, WorldState } from "../state/world.ts";
-import { checkAndSettleMatch } from "./game.ts";
+import { checkAndSettleMatch, maybeEmitMatchStart, maybeFinishMatchReturn } from "./game.ts";
 import { sendRoomListPage } from "./lobby.ts";
 
 type EnterReplyKind = "create" | "join" | "quick" | "practice";
@@ -248,9 +250,14 @@ export function handleJoinRoom(world: WorldState, session: ClientSession, r: Pac
     sendJoinFail(session, 2); // CantJoinRoom
     return;
   }
-  if (room.password.length > 0 && room.password !== password) {
+  const inviteKey = `${room.channelId}:${room.roomId}:${room.roomKey}`;
+  const isInvited = session.invitedRooms.has(inviteKey);
+  if (room.password.length > 0 && room.password !== password && !isInvited) {
     sendJoinFail(session, 1); // WrongPassword (sub_4E5BAD)
     return;
+  }
+  if (isInvited) {
+    session.invitedRooms.delete(inviteKey);
   }
 
   const openSlots = room.slots.filter((s) => s.slotIdx < room.maxPlayers && s.state === "open");
@@ -306,12 +313,14 @@ export function handleQuickJoin(world: WorldState, session: ClientSession, r: Pa
 
 /** C->S 81: Return from shop/market to previous room if still open. */
 export function handleReturnToRoom(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated) return;
   const prevId = r.u16();
   const prevKey = r.u32();
   const room = world.getRoom(session.channelId, prevId);
   if (room && room.roomKey === prevKey && !room.isPlaying) {
     const open = room.slots.filter((s) => s.slotIdx < room.maxPlayers && s.state === "open");
     if (open.length >= session.players.length) {
+      leaveCurrentRoom(world, session);
       placeSessionIntoRoom(world, session, room, [], false, "join");
       return;
     }
@@ -430,10 +439,21 @@ function placeSessionIntoRoom(
   p111.u32(room.mapId);
   session.send(p111);
 
-  // 3. Send existing occupied slots to the joiner
+  // 3. Send existing occupied, closed, and AI slots to the joiner so slot views match server state
   for (const sl of room.slots) {
     if (sl.state === "player" && !assigned.includes(sl)) {
       session.send(buildSetPlayerOnPreparePacket(world, room, sl));
+    } else if (sl.slotIdx < room.maxPlayers && sl.state === "closed") {
+      const p109 = PacketWriter.withOpcode(109, 3);
+      p109.u8(((sl.slotIdx & 0x0f) << 4) | 1);
+      session.send(p109);
+    } else if (sl.slotIdx < room.maxPlayers && sl.state === "ai") {
+      const p106 = PacketWriter.withOpcode(106, 3);
+      p106.u16(sl.slotIdx);
+      p106.u8(1);
+      p106.u16(room.hostSlot);
+      p106.u16(Math.max(1, sl.aiDifficulty));
+      session.send(p106);
     }
   }
 
@@ -450,6 +470,7 @@ function placeSessionIntoRoom(
 
 export function buildSetPlayerOnPreparePacket(world: WorldState, room: GameRoom, sl: RoomSlot): PacketWriter {
   const ch = world.db.getCharacterById(sl.charId)!;
+  const inv = world.db.getInventory(sl.charId);
   const w = PacketWriter.withOpcode(103, 3);
   writeSetPlayerOnPrepare(w, {
     slotIdx: sl.slotIdx,
@@ -461,6 +482,7 @@ export function buildSetPlayerOnPreparePacket(world: WorldState, room: GameRoom,
     character: ch,
     guildName: world.db.getGuildName(ch.guild_id),
     channelType: room.channelType,
+    accessory: buildSlotAccessoryFromInventory(inv),
   });
   return w;
 }
@@ -480,6 +502,8 @@ export function leaveCurrentRoom(world: WorldState, session: ClientSession, reas
   session.slotIdx = -1;
   if (!room) return;
 
+  const wasWaitingForLoad =
+    room.isPlaying && room.slots.some((s) => s.state === "player" && !s.loaded);
   const aliveTeamsBefore = room.isPlaying
     ? new Set(
         room.slots
@@ -539,10 +563,27 @@ export function leaveCurrentRoom(world: WorldState, session: ClientSession, reas
     }
   }
 
+  // If a player left during map loading (before SC 137), unblock remaining loaded players.
+  if (room.isPlaying && wasWaitingForLoad && freedSlots.length > 0) {
+    maybeEmitMatchStart(world, room);
+  }
+
   // If a mid-match leave/disconnect reduced alive teams from >1 down to <=1,
   // settle the match immediately so remaining players are not stuck in an endless round.
-  if (room.isPlaying && aliveTeamsBefore > 1 && freedSlots.length > 0) {
+  if (room.isPlaying && !room.matchSettled && aliveTeamsBefore > 1 && freedSlots.length > 0) {
     checkAndSettleMatch(world, room, true);
+  }
+
+  // If the round already settled and a non-acking player disconnected, return remaining players to waiting room.
+  if (room.isPlaying && room.matchSettled && freedSlots.length > 0) {
+    maybeFinishMatchReturn(world, room);
+  }
+
+  // Also clear any stale partner exchange offer confirmation if a trader leaves.
+  if (room.kind === "exchange" && freedSlots.length > 0) {
+    for (const sl of room.slots) {
+      if (sl.exchangeOffer) sl.exchangeOffer.confirmed = false;
+    }
   }
 
   broadcastRoomUpdate(world, room);
@@ -635,6 +676,7 @@ export function handleChangeCharacter(world: WorldState, session: ClientSession,
   if (!slot) return;
   slot.selectedChar = charId;
   world.db.updateCharacterCharId(slot.charId, charId);
+  world.syncCharacterCache(slot.charId);
 
   const w = PacketWriter.withOpcode(108, 3);
   w.u8(slot.slotIdx);
@@ -688,6 +730,7 @@ export function handleSetSlotState(world: WorldState, session: ClientSession, r:
   const packed = r.u8();
   const slotIdx = (packed >> 4) & 0x0f;
   const closedBit = (packed & 0x0f) !== 0 ? 1 : 0;
+  if (slotIdx >= room.maxPlayers) return;
   const sl = room.slots[slotIdx];
   if (!sl || sl.state === "player") return;
 
@@ -770,6 +813,8 @@ export function handleRoomEmoticon(world: WorldState, session: ClientSession, r:
   const room = world.getRoom(session.channelId, session.roomId);
   if (!room) return;
   const slotIdx = r.u8();
+  const sl = room.slots[slotIdx];
+  if (!sl || sl.session !== session) return;
   const category = r.u8();
   const actionId = r.u8();
   const itemId = r.remaining >= 2 ? r.u16() : 0;
@@ -831,6 +876,8 @@ export function handleChattingRoomDisplay(world: WorldState, session: ClientSess
   const room = world.getRoom(session.channelId, session.roomId);
   if (!room) return;
   const slotIdx = r.u8();
+  const sl = room.slots[slotIdx];
+  if (!sl || sl.session !== session) return;
   const cnt = Math.min(r.u16(), Math.floor(r.remaining / 12));
   const w = PacketWriter.withOpcode(123, 3);
   w.u8(slotIdx);
@@ -883,6 +930,16 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
   room.mapId = resolvedMapId || selectedMapId || room.mapId;
 
   room.isPlaying = true;
+  room.matchSettled = false;
+  room.brokenBricks.clear();
+  if (room.matchTimeoutTimer) {
+    clearTimeout(room.matchTimeoutTimer);
+    room.matchTimeoutTimer = undefined;
+  }
+  if (room.matchReturnTimer) {
+    clearTimeout(room.matchReturnTimer);
+    room.matchReturnTimer = undefined;
+  }
   room.roundId = world.nextRoundNumber();
   room.randSeed = (Math.random() * 0xffffffff) >>> 0;
   room.mapSeq = (room.mapSeq + 1) & 0xffff;
@@ -918,7 +975,7 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
         // HasFlag(13) TW=True
         w.str(ch.custom_title);
         w.u32(ch.title_style);
-        writeSlotAccessory(w);
+        writeSlotAccessory(w, buildSlotAccessoryFromInventory(world.db.getInventory(sl.charId)));
       }
     }
   }
@@ -954,37 +1011,48 @@ export function handleResyncRoom(world: WorldState, session: ClientSession): voi
 export function handleExchangeAction(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (session.roomId === null) return;
   const room = world.getRoom(session.channelId, session.roomId);
-  if (!room) return;
+  if (!room || room.kind !== "exchange") return;
   const mySlot = room.slots[session.slotIdx];
-  if (!mySlot) return;
+  if (!mySlot || mySlot.session !== session) return;
 
   const action = r.u8();
   const otherSlot = room.slots.find((s) => s.state === "player" && s.slotIdx !== mySlot.slotIdx);
 
   if (action === 3) {
-    const lucci = r.u32();
+    const myChar = world.db.getCharacterById(mySlot.charId);
+    if (!myChar) return;
+    const rawLucci = r.u32();
+    const lucci = Math.min(rawLucci, myChar.lucci);
     const count = r.u8();
-    // CA.exe sub_5C8912 + sub_64E4AD sends item_id (NOT SQLite uid); support uid first for legacy tests,
-    // then fall back to an unpicked owned inventory row matching item_id so duplicate stacks never collide.
+    // CA.exe sub_5C8912 + sub_64E4AD sends item_id (NOT SQLite uid); match item_id first, then uid
+    // so long-running DB uids (>= 1001) never collide with item_ids; skip already-picked rows.
+    const now = Date.now();
     const owned = world.db.getInventory(mySlot.charId);
     const pickedUids = new Set<number>();
-    const items: Array<{ itemUid: number; itemId: number; expireDate: Date | null }> = [];
+    const items: Array<{ itemUid: number; itemId: number; quantity: number; expireDate: Date | null }> = [];
     for (let i = 0; i < count; i++) {
       if (r.remaining < 20) break;
       const rawId = r.u32();
       r.raw(16); // SYSTEMTIME
-      const byUid = owned.find((row) => row.uid === rawId && !pickedUids.has(row.uid));
-      const inv = byUid ?? owned.find((row) => row.item_id === rawId && !pickedUids.has(row.uid));
-      if (inv) {
-        pickedUids.add(inv.uid);
-        items.push({
-          itemUid: inv.uid,
-          itemId: inv.item_id,
-          expireDate: inv.expire_ms > 0 ? new Date(inv.expire_ms) : null,
-        });
-      }
+      const byItemId = owned.find((row) => row.item_id === rawId && !pickedUids.has(row.uid));
+      const inv = byItemId ?? owned.find((row) => row.uid === rawId && !pickedUids.has(row.uid));
+      if (!inv) continue;
+      const def = SHOP_ITEM_MAP.get(inv.item_id);
+      if (def && !def.marketable) continue;
+      if (inv.expire_ms > 0 && inv.expire_ms <= now) continue;
+      pickedUids.add(inv.uid);
+      items.push({
+        itemUid: inv.uid,
+        itemId: inv.item_id,
+        quantity: Math.max(1, inv.quantity),
+        expireDate: inv.expire_ms > 0 ? new Date(inv.expire_ms) : null,
+      });
     }
     mySlot.exchangeOffer = { lucci, items, locked: true, confirmed: false };
+    // Reset partner's confirmation whenever an offer changes to prevent bait-and-switch scams.
+    if (otherSlot?.exchangeOffer) {
+      otherSlot.exchangeOffer.confirmed = false;
+    }
 
     // S->C 130 (sub_5C2D9C): u8 slotIdx, StockContainer (NOT S->C 129!)
     const upd = PacketWriter.withOpcode(130, 3);
@@ -998,34 +1066,41 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
     mySlot.exchangeOffer.confirmed = true;
     const myChar = world.db.getCharacterById(mySlot.charId);
     if (otherSlot?.exchangeOffer?.confirmed) {
-      const chA = myChar;
-      const chB = world.db.getCharacterById(otherSlot.charId);
       const offA = mySlot.exchangeOffer;
       const offB = otherSlot.exchangeOffer;
-      if (chA && chB && chA.lucci >= offA.lucci && chB.lucci >= offB.lucci) {
-        const tx = world.db.db.transaction(() => {
-          world.db.adjustLucci(chA.id, offB.lucci - offA.lucci);
-          world.db.adjustLucci(chB.id, offA.lucci - offB.lucci);
-          for (const it of offA.items) {
-            if (world.db.deleteInventoryItem(chA.id, it.itemUid)) {
-              world.db.addInventoryItem(chB.id, it.itemId, 1, it.expireDate ? it.expireDate.getTime() : 0);
-            }
-          }
-          for (const it of offB.items) {
-            if (world.db.deleteInventoryItem(chB.id, it.itemUid)) {
-              world.db.addInventoryItem(chA.id, it.itemId, 1, it.expireDate ? it.expireDate.getTime() : 0);
-            }
-          }
-        });
-        tx();
-        const freshA = world.db.getCharacterById(chA.id)!;
-        const freshB = world.db.getCharacterById(chB.id)!;
-        for (const s of world.sessions) {
-          for (const pl of s.players) {
-            if (pl.character.id === chA.id) pl.character = freshA;
-            else if (pl.character.id === chB.id) pl.character = freshB;
-          }
+      const tx = world.db.db.transaction((): boolean => {
+        const chA = world.db.getCharacterById(mySlot.charId);
+        const chB = world.db.getCharacterById(otherSlot.charId);
+        if (!chA || !chB || chA.lucci < offA.lucci || chB.lucci < offB.lucci) return false;
+
+        // Re-verify every offered item still belongs to its seller before mutating anything.
+        const verifiedA = offA.items.map((it) => world.db.getInventoryItem(chA.id, it.itemUid));
+        const verifiedB = offB.items.map((it) => world.db.getInventoryItem(chB.id, it.itemUid));
+        if (verifiedA.some((v) => !v) || verifiedB.some((v) => !v)) return false;
+
+        world.db.adjustLucci(chA.id, offB.lucci - offA.lucci);
+        world.db.adjustLucci(chB.id, offA.lucci - offB.lucci);
+        for (const row of verifiedA) {
+          if (!row) continue;
+          if (!world.db.deleteInventoryItem(chA.id, row.uid)) throw new Error("exchange item vanished");
+          world.db.addInventoryItem(chB.id, row.item_id, Math.max(1, row.quantity), row.expire_ms);
         }
+        for (const row of verifiedB) {
+          if (!row) continue;
+          if (!world.db.deleteInventoryItem(chB.id, row.uid)) throw new Error("exchange item vanished");
+          world.db.addInventoryItem(chA.id, row.item_id, Math.max(1, row.quantity), row.expire_ms);
+        }
+        return true;
+      });
+      let ok = false;
+      try {
+        ok = tx();
+      } catch {
+        ok = false;
+      }
+      if (ok) {
+        world.syncCharacterCache(mySlot.charId);
+        world.syncCharacterCache(otherSlot.charId);
         // S->C 129 case 10 (sub_5C6916): u8 10 + slot-ordered StockContainer[] (slot 0 received, slot 1 received)
         const s0Offer = mySlot.slotIdx === 0 ? offB : offA;
         const s1Offer = mySlot.slotIdx === 0 ? offA : offB;
@@ -1036,6 +1111,13 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
         for (const s of world.getRoomSessions(room)) s.send(done);
         mySlot.exchangeOffer = undefined;
         otherSlot.exchangeOffer = undefined;
+      } else {
+        mySlot.exchangeOffer = undefined;
+        otherSlot.exchangeOffer = undefined;
+        const cancel = PacketWriter.withOpcode(129, 3);
+        cancel.u8(6);
+        cancel.str(myChar?.nickname ?? "");
+        for (const s of world.getRoomSessions(room)) s.send(cancel);
       }
     } else {
       // S->C 129 case 4 (sub_5C6916): ExConfirm ("%s玩家確認了要交換的道具")
@@ -1049,6 +1131,7 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
 
   // Cancel / unlock -> S->C 129 case 6 (sub_5C6916): ExCanceled ("%s玩家取消了確認道具。")
   mySlot.exchangeOffer = undefined;
+  if (otherSlot?.exchangeOffer) otherSlot.exchangeOffer.confirmed = false;
   const myChar = world.db.getCharacterById(mySlot.charId);
   const cancel = PacketWriter.withOpcode(129, 3);
   cancel.u8(6);

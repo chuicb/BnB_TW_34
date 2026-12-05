@@ -70,12 +70,16 @@ export async function startLoginUdpProbe(hostname: string, port: number): Promis
   };
 }
 
+import type { WorldState } from "../state/world.ts";
+
 interface RelayPeer {
   authKey: number;
   address: string;
   port: number;
   lastSeen: number;
 }
+
+const MAX_UDP_RELAY_PEERS = 8192;
 
 /**
  * Byte-exact P2P UDP Relay matching CA.exe TW v34 (`CUDPPeer::sub_675A06` / `sub_71E510` /
@@ -84,14 +88,30 @@ interface RelayPeer {
  *     `[u32_be srcAuthKey][u32_be dstAuthKey][payload...]`
  *     where `srcAuthKey` = sender's authKey (`*(peer+80)` written via big-endian `sub_6F2630`)
  *     and `dstAuthKey` = target peer's authKey (`*(peer+84)`).
+ *   - When `world` is provided, requires both `srcAuthKey` and `dstAuthKey` to be valid issued
+ *     authTokens, bounds `peersByAuthKey` size, and blocks cross-room relay between channel rooms.
  *   - Records/refreshes `srcAuthKey -> (srcAddr, srcPort)`.
  *   - Drops `payload[0] === 4` (relay NAT keep-alive) after updating the peer endpoint.
  *   - Otherwise strips the 8-byte routing prefix and forwards `encodeMtUdpFrame(payload)`
  *     to the registered endpoint for `dstAuthKey`.
  */
-export async function startUdpRelay(hostname: string, port: number): Promise<UdpHandle> {
+export async function startUdpRelay(
+  hostname: string,
+  port: number,
+  world?: WorldState,
+): Promise<UdpHandle> {
   const peersByAuthKey = new Map<number, RelayPeer>();
   const PEER_TTL_MS = 60_000;
+
+  const findRoomForAuthKey = (authKey: number): { channelId: number; roomId: number } | null => {
+    if (!world) return null;
+    for (const s of world.sessions) {
+      if (s.service === "channel" && s.roomId !== null && s.players.some((p) => p.authKey === authKey)) {
+        return { channelId: s.channelId, roomId: s.roomId };
+      }
+    }
+    return null;
+  };
 
   const cleanupTimer = setInterval(() => {
     const now = Date.now();
@@ -115,25 +135,56 @@ export async function startUdpRelay(hostname: string, port: number): Promise<Udp
         const srcAuthKey = dv.getUint32(0, false); // big-endian (sub_6F2630)
         const dstAuthKey = dv.getUint32(4, false); // big-endian (sub_6F2630)
         const payload = frameInner.subarray(8);
+        if (srcAuthKey === 0) return;
 
-        if (srcAuthKey !== 0) {
-          peersByAuthKey.set(srcAuthKey, {
-            authKey: srcAuthKey,
-            address: srcAddr,
-            port: srcPort,
-            lastSeen: Date.now(),
-          });
+        if (world && !world.authTokens.has(srcAuthKey)) return;
+
+        const now = Date.now();
+        if (!peersByAuthKey.has(srcAuthKey) && peersByAuthKey.size >= MAX_UDP_RELAY_PEERS) {
+          for (const [k, p] of peersByAuthKey) {
+            if (now - p.lastSeen > PEER_TTL_MS) peersByAuthKey.delete(k);
+          }
+          if (peersByAuthKey.size >= MAX_UDP_RELAY_PEERS) return;
         }
+        peersByAuthKey.set(srcAuthKey, {
+          authKey: srcAuthKey,
+          address: srcAddr,
+          port: srcPort,
+          lastSeen: now,
+        });
 
         // CUDPPeerManBase type=4 keep-alive: acknowledge silently after registering endpoint
         if (payload[0] === 4) {
           return;
         }
 
+        if (dstAuthKey === 0 || dstAuthKey === srcAuthKey) return;
+        if (world && !world.authTokens.has(dstAuthKey)) return;
+
         const dst = peersByAuthKey.get(dstAuthKey);
         if (!dst || (dst.address === srcAddr && dst.port === srcPort)) return;
+
+        if (world) {
+          const srcRoom = findRoomForAuthKey(srcAuthKey);
+          const dstRoom = findRoomForAuthKey(dstAuthKey);
+          if (srcRoom || dstRoom) {
+            if (
+              !srcRoom ||
+              !dstRoom ||
+              srcRoom.channelId !== dstRoom.channelId ||
+              srcRoom.roomId !== dstRoom.roomId
+            ) {
+              return;
+            }
+          }
+        }
+
         // Strip 8-byte routing header and wrap payload in outer MTUDPBase frame (sub_675FE5)
-        sock.send(encodeMtUdpFrame(payload), dst.port, dst.address);
+        try {
+          sock.send(encodeMtUdpFrame(payload), dst.port, dst.address);
+        } catch {
+          // ignore transient send errors
+        }
       },
     },
   });

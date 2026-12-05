@@ -24,6 +24,7 @@
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import {
+  buildSlotAccessoryFromInventory,
   isTenSlotChannel,
   makeSlotState3,
   type PlayerResultEntry,
@@ -37,17 +38,13 @@ import type { ClientSession } from "../net/session.ts";
 import type { GameRoom, WorldState } from "../state/world.ts";
 import { broadcastRoomUpdate } from "./room.ts";
 
-/** C->S 130: Client finished loading map. When all players load, broadcast S->C 137! */
-export function handleMapLoaded(world: WorldState, session: ClientSession): void {
-  const room = getPlayingRoom(world, session);
-  if (!room) return;
-
-  for (const sl of room.slots) {
-    if (sl.session === session) sl.loaded = true;
-  }
-
+/** Broadcast S->C 137 when all remaining human players in `room` have finished loading. */
+export function maybeEmitMatchStart(world: WorldState, room: GameRoom): boolean {
+  if (!room.isPlaying) return false;
+  const hasHuman = room.slots.some((sl) => sl.state === "player");
+  if (!hasHuman) return false;
   const allLoaded = room.slots.every((sl) => sl.state !== "player" || sl.loaded);
-  if (!allLoaded) return;
+  if (!allLoaded) return false;
 
   const relayIpHost = ipv4ToHostU32(world.config.publicIp);
   const relayPort = world.config.udpRelayPort;
@@ -83,6 +80,32 @@ export function handleMapLoaded(world: WorldState, session: ClientSession): void
     }
     member.send(w);
   }
+
+  // Schedule authoritative round timeout auto-draw so stalled matches always settle.
+  if (room.matchTimeoutTimer) clearTimeout(room.matchTimeoutTimer);
+  const roundId = room.roundId;
+  room.matchTimeoutTimer = setTimeout(() => {
+    room.matchTimeoutTimer = undefined;
+    if (!room.isPlaying || room.matchSettled || room.roundId !== roundId) return;
+    for (const sl of room.slots) {
+      if (sl.state === "player" || sl.state === "ai") sl.alive = false;
+    }
+    checkAndSettleMatch(world, room, true);
+  }, Math.max(5, room.timeLimitSec) * 1000 + 2000);
+  room.matchTimeoutTimer.unref?.();
+  return true;
+}
+
+/** C->S 130: Client finished loading map. When all players load, broadcast S->C 137! */
+export function handleMapLoaded(world: WorldState, session: ClientSession): void {
+  const room = getPlayingRoom(world, session);
+  if (!room) return;
+
+  for (const sl of room.slots) {
+    if (sl.session === session) sl.loaded = true;
+  }
+
+  maybeEmitMatchStart(world, room);
 }
 
 /** C->S 107: Place water bomb -> S->C 140 (sub_5186CA). */
@@ -92,6 +115,14 @@ export function handlePlaceBomb(world: WorldState, session: ClientSession, r: Pa
 
   const mapSeq = r.u16();
   const ownerSlot = r.u8();
+  const sl = room.slots[ownerSlot];
+  if (
+    !sl ||
+    (sl.state === "player" && sl.session !== session) ||
+    (sl.state === "ai" && room.hostSlot !== session.slotIdx)
+  ) {
+    return;
+  }
   const clientBombId = r.u32();
   const tileX = r.u8();
   const tileY = r.u8();
@@ -332,6 +363,10 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
       break;
     case 4: {
       killerSlot = r.remaining >= 1 ? r.u8() : 0xff;
+      const isHost = room.slots[room.hostSlot]?.session === session;
+      const isVictim = victim?.session === session;
+      const isKiller = killerSlot < room.slots.length && room.slots[killerSlot]?.session === session;
+      if (!isHost && !isVictim && !isKiller) return;
       const dropCnt = r.remaining >= 1 ? Math.min(r.u8(), Math.floor(r.remaining / 3)) : 0;
       relay.u8(killerSlot);
       relay.u8(dropCnt);
@@ -1049,8 +1084,11 @@ export function handlePickLucciBrick(world: WorldState, session: ClientSession, 
   const lucciB = r.remaining >= 4 ? r.u32() : 0;
   const tileY = r.remaining >= 1 ? r.u8() : 0;
   const tileX = r.remaining >= 1 ? r.u8() : 0;
+  const brickKey = ((tileY & 0xff) << 8) | (tileX & 0xff);
+  const MAX_BRICK_REWARDS_PER_ROUND = 40;
   const p = session.primary;
-  if (p) {
+  if (p && !room.brokenBricks.has(brickKey) && room.brokenBricks.size < MAX_BRICK_REWARDS_PER_ROUND) {
+    room.brokenBricks.add(brickKey);
     p.character.lucci = world.db.adjustLucci(p.character.id, 10);
   }
   const brickId = (room.nextBombId++ & 0xff) || 1;
@@ -1070,12 +1108,19 @@ export function checkAndSettleMatch(
   room: GameRoom,
   forceSingleSurvivor = false,
 ): boolean {
+  if (room.matchSettled) return false;
   const activeSlots = room.slots.filter((s) => s.state === "player" || s.state === "ai");
   const aliveSlots = activeSlots.filter((s) => s.alive);
   const aliveTeams = new Set(aliveSlots.map((s) => s.teamId));
 
   if (activeSlots.length > 1 && aliveTeams.size > 1) return false;
   if (!forceSingleSurvivor && activeSlots.length === 1 && aliveSlots.length > 0) return false;
+
+  room.matchSettled = true;
+  if (room.matchTimeoutTimer) {
+    clearTimeout(room.matchTimeoutTimer);
+    room.matchTimeoutTimer = undefined;
+  }
 
   const isDraw = aliveTeams.size === 0;
   const winTeam = isDraw ? 0xff : ([...aliveTeams][0] ?? 0);
@@ -1102,10 +1147,11 @@ export function checkAndSettleMatch(
         gainedLucci,
         sl.kills,
       );
-      if (sl.session) {
-        const p = sl.session.players[sl.playerIdx];
-        if (p) p.character = character;
+      const guildBonus = character.guild_id > 0 ? 10 : 0;
+      if (guildBonus > 0) {
+        world.db.addGuildPoints(character.guild_id, guildBonus);
       }
+      world.syncCharacterCache(character.id);
       entries.push({
         kind: 1,
         authKey: sl.authKey,
@@ -1120,7 +1166,7 @@ export function checkAndSettleMatch(
         bonusExp: 0,
         gainedLucci,
         bonusFlags: 0,
-        guildBonus: character.guild_id > 0 ? 10 : 0,
+        guildBonus,
         tailByte: 0,
       });
     } else {
@@ -1147,30 +1193,24 @@ export function checkAndSettleMatch(
   return true;
 }
 
-/**
- * C->S 146 (sent solely by CGameStage::sub_5167AB on receipt of S->C 185, carrying `u8 1`):
- * Player acknowledges match end -> when all players ack, emit S->C 156 (sub_51F7AE -> stage 12/18).
- * CRITICAL: NEVER broadcast S->C 185 from here — sub_5167AB unconditionally sends C->S 146(u8 1),
- * so echoing S->C 185 causes an exponential 2^N infinite TCP packet storm!
- */
-export function handleMatchEndAck(world: WorldState, session: ClientSession, r?: PacketReader): void {
-  if (r && r.remaining >= 1) r.u8(); // CA.exe sub_5167AB writes u8(1)
-  if (session.roomId === null) return;
-  const room = world.getRoom(session.channelId, session.roomId);
-  if (!room || !room.isPlaying) return;
-
-  for (const sl of room.slots) {
-    if (sl.session === session) sl.endAcked = true;
-  }
-
+/** Return room to CPrepareStage (S->C 156) once every remaining human player has acked C->S 146. */
+export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boolean {
+  if (!room.isPlaying) return false;
+  const hasHuman = room.slots.some((sl) => sl.state === "player");
+  if (!hasHuman) return false;
   const allAcked = room.slots.every((sl) => sl.state !== "player" || sl.endAcked);
-  if (!allAcked) return;
+  if (!allAcked) return false;
 
   if (room.matchReturnTimer) {
     clearTimeout(room.matchReturnTimer);
     room.matchReturnTimer = undefined;
   }
+  if (room.matchTimeoutTimer) {
+    clearTimeout(room.matchTimeoutTimer);
+    room.matchTimeoutTimer = undefined;
+  }
   room.isPlaying = false;
+  room.matchSettled = false;
   for (const sl of room.slots) {
     if (sl.state === "player") {
       sl.ready = false;
@@ -1198,7 +1238,7 @@ export function handleMatchEndAck(world: WorldState, session: ClientSession, r?:
         // HasFlag(13) TW=True
         w.str(ch.custom_title);
         w.u32(ch.title_style);
-        writeSlotAccessory(w);
+        writeSlotAccessory(w, buildSlotAccessoryFromInventory(world.db.getInventory(sl.charId)));
       }
     }
   }
@@ -1208,6 +1248,26 @@ export function handleMatchEndAck(world: WorldState, session: ClientSession, r?:
     s.send(w);
   }
   broadcastRoomUpdate(world, room);
+  return true;
+}
+
+/**
+ * C->S 146 (sent solely by CGameStage::sub_5167AB on receipt of S->C 185, carrying `u8 1`):
+ * Player acknowledges match end -> when all players ack, emit S->C 156 (sub_51F7AE -> stage 12/18).
+ * CRITICAL: NEVER broadcast S->C 185 from here — sub_5167AB unconditionally sends C->S 146(u8 1),
+ * so echoing S->C 185 causes an exponential 2^N infinite TCP packet storm!
+ */
+export function handleMatchEndAck(world: WorldState, session: ClientSession, r?: PacketReader): void {
+  if (r && r.remaining >= 1) r.u8(); // CA.exe sub_5167AB writes u8(1)
+  if (session.roomId === null) return;
+  const room = world.getRoom(session.channelId, session.roomId);
+  if (!room || !room.isPlaying) return;
+
+  for (const sl of room.slots) {
+    if (sl.session === session) sl.endAcked = true;
+  }
+
+  maybeFinishMatchReturn(world, room);
 }
 
 function getPlayingRoom(world: WorldState, session: ClientSession): GameRoom | null {

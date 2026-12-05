@@ -91,9 +91,13 @@ export function decodeSmartStream(encoded: Uint8Array): { raw: Uint8Array; strea
   const isCompressed = encoded[5]!;
   if (isCompressed === 1) {
     if (bodyLen < 5) throw new RangeError("Compressed SmartStream missing rawLen");
+    const MAX_INFLATE_BYTES = 16 * 1024 * 1024;
     const expectedRawLen = dv.getUint32(6, true);
+    if (expectedRawLen > MAX_INFLATE_BYTES) {
+      throw new RangeError(`SmartStream rawLen exceeds cap: ${expectedRawLen} > ${MAX_INFLATE_BYTES}`);
+    }
     const zData = encoded.subarray(10, 5 + bodyLen);
-    const inflated = new Uint8Array(inflateSync(zData));
+    const inflated = new Uint8Array(inflateSync(zData, { maxOutputLength: MAX_INFLATE_BYTES }));
     if (inflated.length !== expectedRawLen) {
       throw new Error(`SmartStream rawLen mismatch: expected ${expectedRawLen}, got ${inflated.length}`);
     }
@@ -219,23 +223,35 @@ export class SmartStreamReader {
     return this.buf.length - this.pos;
   }
 
+  private ensure(n: number): void {
+    if (n < 0 || this.pos + n > this.buf.length) {
+      throw new RangeError(
+        `SmartStreamReader out of bounds: need ${n} byte(s) at offset ${this.pos}/${this.buf.length}`,
+      );
+    }
+  }
+
   public u8(): number {
+    this.ensure(1);
     return this.buf[this.pos++]!;
   }
 
   public u16(): number {
+    this.ensure(2);
     const v = this.dv.getUint16(this.pos, true);
     this.pos += 2;
     return v;
   }
 
   public u32(): number {
+    this.ensure(4);
     const v = this.dv.getUint32(this.pos, true);
     this.pos += 4;
     return v;
   }
 
   public raw(len: number): Uint8Array {
+    this.ensure(len);
     const slice = this.buf.slice(this.pos, this.pos + len);
     this.pos += len;
     return slice;

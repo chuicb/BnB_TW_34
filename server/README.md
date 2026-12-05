@@ -25,7 +25,7 @@ Clean-room server implementation matching the `CA.exe` (爆爆王 / Crazy Arcade
   - Quests (`C→S 43/44` → `S→C 248`), player reports (`C→S 105`), password change (`C→S 36` → `S→C 37`)
   - Memos (`S→C 242..246`), Couple (`S→C 250..254`), Guild (`S→C 292..316` incl. 16-field `295`, direct 12-field `306`, `298/299/301/302/303/304/309/310/311/312/314/315/316`)
 - **Authentic TW v34 Catalog, Reliability & Protocol Coverage**:
-  - **228 C→S TCP opcodes** routed (**100% of active TW v34 ops**; the only 7 omitted from `CA.exe` are non-TW/disabled: `264`, `312`, `365`, `378`, `385..387`) and **180 distinct S→C opcodes** verified against `CA.exe`, backed by **16 SQLite tables** (`bun:sqlite` WAL + Argon2id passwords via `Bun.password`)
+  - **228 C→S TCP opcodes** routed (**100% of active TW v34 ops**; the only 6 literal `CSendPacket` opcodes omitted from `CA.exe` are non-TW/disabled: `264`, `365`, `378`, `385..387`) and **180 distinct S→C opcodes** verified against `CA.exe`, backed by **17 SQLite tables** (`bun:sqlite` WAL + Argon2id passwords via `Bun.password`, with secondary indexes and automatic schema migrations)
   - Per-socket RX buffer cap (`256 KiB`), TX partial-write `drain` backpressure queue (`4 MiB` cap), CSPRNG session keys (`crypto.getRandomValues`), strict FIFO async packet dispatch chain, and stale auth-token pruning
   - 12 maps across 11 authentic TW v34 map themes & CP950 descriptions extracted from `csysstr.ssd` (`Village`, `Patrit`, `Forest`, `Factory`, `Mine`, `Ice`, `Ocean`, `Desert`, `Camp`, `Cemetery`, `Cookie`) + 17 shop items across `CA.exe` item categories (`1, 9, 10, 11, 13, 15, 17, 20, 34, 36, 37, 39`, incl. starter bundle `8001` mapped in `packagemap.ini`)
   - Dynamic `C→S 0` `.ssd` diff-sync (`S→C 192` `fxdynimginfo.ssd`, `S→C 2` `csysstr.ssd`, `S→C 1` `multisvr.ssd`, `S→C 51` `filterstr.ssd`) when a client reports a mismatched non-zero hash
@@ -94,8 +94,20 @@ bun run admin -- create-coupon SUMMER2026 2001 --qty 1 --days 7 --max-uses 500
 bun run admin -- send-memo bazzi "活動獎勵已發放！" --from GM
 bun run admin -- ban spammer --hours 24
 bun run admin -- unban spammer
+bun run admin -- set-gm bazzi 1
 bun run admin -- reset-password bazzi newPass123
 ```
 
 Pass `--db /path/to/bnb_tw34.db` (or set `BNB_DB_PATH`) to target a specific database file.
+
+## Real Windows `CA.exe` Launch Prerequisites
+
+Before launching the original TW v34 `CA.exe` against this server on Windows (keeping original repo files untouched — copy the client directory or run in an isolated folder):
+
+1. **Extract `Fx.idd.zip`**: `Fx.idd` (`113,797,734` B) is archived inside `Fx.idd.zip` and must be unzipped beside `Fx.idx` / `CA.exe` so maps (`Map/*`), themes (`Theme/*`), and audio (`MP3/*`) load.
+2. **Server endpoint (`multisvr.ssd`)**: Replace the client copy's `multisvr.ssd` with `server/data/multisvr.local.ssd` (for `127.0.0.1:3838`) or generate one via `bun run make-multisvr -- <ip> <port> <out.ssd>`.
+3. **Anti-cheat / launcher binaries**: `CA.exe` probes `HackShield\EhSvc.dll` (`CFxApp::sub_62A364`), `GameGuard.des`, and `NMCOSrv.exe` / `nmco3.dll` during startup; this repository does not include a `HackShield/` folder, so launching unmodified `CA.exe` outside its original Beanfun/Nexon TW environment requires addressing those client-side startup checks separately.
+4. **GM commands**: Privileged slash commands (`/lucci`, `/cash`, `/notice` via `C→S 364`) are locked to accounts with `is_gm = 1` by default — run `bun run admin -- set-gm <username> 1` (or set `BNB_OPEN_GM_COMMANDS=true` in local dev only).
+5. **Docker `./data` permissions**: The container runs as non-root `bun` (UID 1000). When mounting `./data:/app/data`, ensure the host directory is writable by UID 1000 (`mkdir -p data && chown 1000:1000 data`).
+
 

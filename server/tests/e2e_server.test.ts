@@ -428,6 +428,28 @@ describe("UDP Probe & P2P Relay", () => {
 
     const AUTH_A = 0x11223344;
     const AUTH_B = 0x55667788;
+    // Register both keys as valid auth tokens so the authenticated UDP relay accepts them
+    const now = Date.now();
+    srv.world.authTokens.set(AUTH_A, {
+      authKey: AUTH_A,
+      accountId: 9001,
+      charId: 9001,
+      username: "udpA",
+      nickname: "udpA",
+      targetChannelId: 1,
+      targetChannelType: 1,
+      issuedAt: now,
+    });
+    srv.world.authTokens.set(AUTH_B, {
+      authKey: AUTH_B,
+      accountId: 9002,
+      charId: 9002,
+      username: "udpB",
+      nickname: "udpB",
+      targetChannelId: 1,
+      targetChannelType: 1,
+      issuedAt: now,
+    });
     // B registers its endpoint with type=4 keep-alive (not forwarded)
     sockB.send(wrapRelay(AUTH_B, AUTH_A, new Uint8Array([4, 0, 1])), srv.ports.udpRelay, "127.0.0.1");
     await Bun.sleep(40);
@@ -440,6 +462,8 @@ describe("UDP Probe & P2P Relay", () => {
     const innerPayload = decodeMtUdpFrame(receivedByB[0]!);
     expect([...innerPayload!]).toEqual([1, 0xaa, 0xbb, 0xcc]);
 
+    srv.world.authTokens.delete(AUTH_A);
+    srv.world.authTokens.delete(AUTH_B);
     sockA.close();
     sockB.close();
   });
@@ -1479,8 +1503,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     };
     sq1.send(sqAuth("bazzi", p1.authKey));
     const p327a = await sq1.waitOpcode(327);
-    expect(p327a.reader.str()).toBe("square_01");
-    expect(p327a.reader.str()).toBe("bgm_square");
+    expect(p327a.reader.str()).toBe("Square01");
+    expect(p327a.reader.str()).toBe("Square");
     p327a.reader.u32();
 
     // sq1 requests full snapshot -> S->C 328 (sub_5F08BF: u16 cnt, SquarePlayer[])
@@ -1588,6 +1612,10 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p351rej.reader.u16()).toBe(slot2);
     expect(p351rej.reader.u8()).toBe(3);
     expect(p351rej.reader.remaining).toBe(0);
+
+    // Re-challenge before accept (prior C->S 379 was consumed by reject)
+    sq1.send(pk);
+    expect((await sq2.waitOpcode(350)).reader.u16()).toBe(slot1);
 
     const pkRep = PacketWriter.withOpcode(380, 2);
     pkRep.u16(slot2);
@@ -1709,6 +1737,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     guest.chClient.send(chpw);
     expect((await guest.chClient.waitOpcode(37)).reader.u8()).toBe(0);
 
+    const guestChar = srv.db.getCharacterByNickname(guest.nickname)!;
+    srv.db.addInventoryItem(guestChar.id, 3003, 1, 0); // Rename Card required by C->S 287
     const ren = PacketWriter.withOpcode(287, 2);
     ren.u8(0); // playerIdx (CA.exe sub_4DF000 layout)
     ren.str("cappiTW");
@@ -1774,6 +1804,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p84.reader.u8()).toBe(0);
 
     // Atomic CExchangeStage swap: exA offers 500 lucci + 1 item, exB offers 200 lucci
+    srv.world.getRoom(1, rid)!.kind = "exchange";
     const rowA0 = srv.db.getCharacterByNickname("exA")!;
     const rowB0 = srv.db.getCharacterByNickname("exB")!;
     const itemA = srv.db.getInventory(rowA0.id)[0]!;
@@ -2353,6 +2384,16 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p315.reader.str()).toBe("modM");
     expect(p315.reader.remaining).toBe(0);
 
+    // Switch back to PrivateGuild (join_mode=0) so C->S 340 queues approval request instead of auto-joining
+    const g352Priv = PacketWriter.withOpcode(352, 2);
+    g352Priv.u32(gid);
+    g352Priv.u8(0);
+    g352Priv.str("新簡介");
+    g352Priv.u32(1);
+    g352Priv.str("新公告");
+    h.chClient.send(g352Priv);
+    expect((await h.chClient.waitOpcode(312)).reader.u8()).toBe(1);
+
     // Then join via standard C->S 340 apply (S->C 298 code=2 GuildWaitRequest) + C->S 339 approve (S->C 298 code=1)
     const gapp = PacketWriter.withOpcode(340, 2);
     gapp.str("modM");
@@ -2418,10 +2459,11 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect((await h.chClient.waitOpcode(254)).reader.u8()).toBe(0);
     expect((await m.chClient.waitOpcode(254)).reader.u8()).toBe(0);
 
-    // Item extend (285->200 status=2), market list + cancel (329->284, 330->285), item delete (274->203)
+    // Item extend (285->200 status=2 on timed item), market list + cancel (329->284, 330->285), item delete (274->203)
+    const timedItem = srv.db.addInventoryItem(hRow0.id, 2001, 1, Date.now() + 24 * 3_600_000);
     const invItem = srv.db.getInventory(hRow0.id)[0]!;
     const ext = PacketWriter.withOpcode(285, 2);
-    ext.u32(invItem.uid);
+    ext.u32(timedItem.uid);
     h.chClient.send(ext);
     const extRes = await h.chClient.waitOpcode(200);
     expect(extRes.reader.u8()).toBe(2); // sub_59998F -> sub_612C03 direct BuyResult (NO leading playerIdx/itemId!)
@@ -2477,7 +2519,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p356Bad.reader.u8()).toBe(27);
     expect(p356Bad.reader.remaining).toBe(0);
 
-    // Rename character (C->S 287 -> S->C 213: u8 ok=1, u8 pIdx, str newName)
+    // Rename character (C->S 287 requires Rename Card 3003 -> S->C 213: u8 ok=1, u8 pIdx, str newName)
+    srv.db.addInventoryItem(hRow0.id, 3003, 1, 0);
     const ren = PacketWriter.withOpcode(287, 2);
     ren.u8(0);
     ren.str("modHRenamed");
@@ -4328,7 +4371,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     eqOff.u8(1); eqOff.u8(0);
     u1.chClient.send(eqOff);
     await u1.chClient.waitOpcode(197);
-    expect(srv.db.getInventoryItem(ch1.id, eqA.uid)!.equip_slot).toBe(0); // unequipped cleanly (NOT 255!)
+    expect(srv.db.getInventoryItem(ch1.id, eqA.uid)!.equip_slot).toBe(0xff); // unequipped sentinel (0 is valid slot 0!)
     expect(srv.db.getInventoryItem(ch1.id, eqB.uid)!.equip_slot).toBe(5); // untouched!
 
     // 3) CS 279 batch text update by item_id (sub_604DAE compares *(entry+0))
@@ -4616,7 +4659,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     const e288c = await sh2.waitOpcode(288);
     expect((e288c.reader.u16() << 16) >> 16).toBe(-45);
 
-    // 4) GM /notice (CS 364: str cmd, str args) emits SC 21 with noticeType=0 (NOT 1 which expects u32 mins!)
+    // 4) GM /notice (CS 364: str cmd, str args; requires is_gm=1) emits SC 21 with noticeType=0 (NOT 1 which expects u32 mins!)
+    srv.db.setAccountGm(srv.db.findAccountByUsername("p19s1")!.id, true);
     const notice = PacketWriter.withOpcode(364, 2);
     notice.str("/notice");
     notice.str("伺服器維護測試");
@@ -4821,6 +4865,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(r82.reader.u8()).toBe(0);
     const exRoomId = r82.reader.u16();
     const exRoomKey = r82.reader.u32();
+    srv.world.getRoom(1, exRoomId)!.kind = "exchange";
 
     const jn = PacketWriter.withOpcode(76, 2);
     jn.u16(exRoomId); jn.u32(exRoomKey); jn.u8(0); jn.u8(1); jn.u8(1);
@@ -5064,11 +5109,12 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     // Connect frame = 15B (3B hdr + 12B channel body); Mode-3 SC 18 = 7B hdr + 10B body (u16 op + 2*u32) = 17B
     expect(totalOut).toBe(15 + 17);
 
-    // 3) Stalled peer exceeding 4 MiB pending TX cap is cleanly disconnected
+    // 3) Stalled peer exceeding 4 MiB pending TX cap is cleanly disconnected (each packet fits 17-bit Mode-3 cap)
     maxBytesPerWrite = 0;
+    const chunkPayload = 120 * 1024;
     const big = PacketWriter.withOpcode(20, 3);
-    big.raw(new Uint8Array(1024 * 1024));
-    for (let i = 0; i <= Math.ceil(MAX_PENDING_TX_BYTES / (1024 * 1024)) + 1; i++) {
+    big.raw(new Uint8Array(chunkPayload));
+    for (let i = 0; i <= Math.ceil(MAX_PENDING_TX_BYTES / chunkPayload) + 1; i++) {
       sess.send(big);
     }
     expect(sess.closed).toBe(true);
@@ -5115,5 +5161,398 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(srv.world.authTokens.has(idleTok.authKey)).toBe(false);
     expect(srv.world.authTokens.has(uLive.authKey)).toBe(true); // active session protected!
     uLive.chClient.close();
+  });
+
+  test("39. Phase 23 full-stack audit regressions: GM gate, rename card, permanent extend, Q-mark/quest anti-farm, gift batch/bundle, exchange/market guards, slot 0 equip, guild RBAC/join_mode/expand/disband, Square PK auth, brick dedup, invite bypass, UDP auth, DB migration", async () => {
+    const { formatDateStr } = await import("../src/codec/structs.ts");
+    const { FramingError, MAX_RX_PACKET_LEN, ServerFrameCodec } = await import("../src/crypto/framing.ts");
+    const { GameDatabase } = await import("../src/db/database.ts");
+    const { SHOP_ITEM_MAP } = await import("../src/data/catalogs.ts");
+    const { Database } = await import("bun:sqlite");
+
+    // 1) Config eager IPv4 validation, bundle 8001 text fix, UTC+8 display date, Mode-3 17-bit cap, SmartStreamReader bounds
+    expect(() => loadConfig({ publicIp: "example.com" })).toThrow(/Invalid IPv4/);
+    expect(SHOP_ITEM_MAP.get(8001)!.desc).toContain("盾牌");
+    // 2026-06-01T18:00:00Z is 2026-06-02 02:00:00 UTC+8 (Asia/Taipei)
+    expect(formatDateStr(Date.UTC(2026, 5, 1, 18, 0, 0))).toBe("2026-06-02");
+    const scCodec = new ServerFrameCodec();
+    scCodec.encodeConnect(new Uint8Array(12), 5);
+    expect(() => scCodec.encodeServerPacket(new Uint8Array(MAX_RX_PACKET_LEN + 1))).toThrow(FramingError);
+    expect(() => new SmartStreamReader(new Uint8Array([1, 2])).u32()).toThrow(/out of bounds/);
+
+    // 2) Unauthenticated pre-auth router gate drops protected opcodes silently without crashing
+    const rawConn = await TestClient.open(srv.ports.channelTcp);
+    const badRoom = PacketWriter.withOpcode(75, 2);
+    badRoom.str("unauth"); badRoom.str(""); badRoom.u8(0); badRoom.u8(1); badRoom.u8(0);
+    rawConn.send(badRoom);
+    const ping = PacketWriter.withOpcode(13, 2);
+    ping.u32(42);
+    rawConn.send(ping);
+    const pong = await rawConn.waitOpcode(18);
+    pong.reader.u32(); // serverTickMs
+    expect(pong.reader.u32()).toBe(42);
+    rawConn.close();
+
+    // 3) GM command gating (CS 364 denied when is_gm=0, enabled via adminCli set-gm)
+    const uA = await loginAndEnterChannel(srv, "p23u1", "pw1", 4);
+    const uB = await loginAndEnterChannel(srv, "p23u2", "pw2", 4);
+    const accA = srv.db.findAccountByUsername("p23u1")!;
+    const chA0 = srv.db.getCharacterByNickname("p23u1")!;
+    const chB0 = srv.db.getCharacterByNickname("p23u2")!;
+    expect(accA.is_gm).toBe(0);
+
+    const tryLucci = PacketWriter.withOpcode(364, 2);
+    tryLucci.str("/lucci"); tryLucci.str("99999");
+    uA.chClient.send(tryLucci);
+    await Bun.sleep(30);
+    expect(srv.db.getCharacterById(chA0.id)!.lucci).toBe(chA0.lucci);
+
+    const gmOut = await runAdminCommand(srv.db, ["set-gm", "p23u1", "1"]);
+    expect(gmOut).toContain("0 -> 1");
+    expect(srv.db.findAccountByUsername("p23u1")!.is_gm).toBe(1);
+    const okLucci = PacketWriter.withOpcode(364, 2);
+    okLucci.str("/lucci"); okLucci.str("2000");
+    uA.chClient.send(okLucci);
+    await Bun.sleep(30);
+    expect(srv.db.getCharacterById(chA0.id)!.lucci).toBe(chA0.lucci + 2000);
+
+    // 4) CS 287 requires & consumes Rename Card 3003
+    const renFail = PacketWriter.withOpcode(287, 2);
+    renFail.u8(0); renFail.str("p23fail");
+    uA.chClient.send(renFail);
+    expect((await uA.chClient.waitOpcode(213)).reader.u8()).toBe(0);
+    expect(srv.db.getCharacterById(chA0.id)!.nickname).toBe("p23u1");
+
+    const card = srv.db.addInventoryItem(chA0.id, 3003, 1, 0);
+    const renOk = PacketWriter.withOpcode(287, 2);
+    renOk.u8(0); renOk.str("p23u1R");
+    uA.chClient.send(renOk);
+    expect((await uA.chClient.waitOpcode(213)).reader.u8()).toBe(1);
+    expect(srv.db.getInventoryItem(chA0.id, card.uid)).toBeNull();
+
+    // 5) CS 285 rejects permanent item (expire_ms=0 -> SC 200 status=1 fail), extends timed item & deducts fee
+    const perm = srv.db.addInventoryItem(chA0.id, 1001, 1, 0);
+    const extPerm = PacketWriter.withOpcode(285, 2);
+    extPerm.u32(perm.uid);
+    uA.chClient.send(extPerm);
+    expect((await uA.chClient.waitOpcode(200)).reader.u8()).toBe(1);
+
+    const timed = srv.db.addInventoryItem(chA0.id, 2001, 1, Date.now() + 24 * 3_600_000);
+    const lucciBeforeExt = srv.db.getCharacterById(chA0.id)!.lucci;
+    const extTimed = PacketWriter.withOpcode(285, 2);
+    extTimed.u32(timed.uid);
+    uA.chClient.send(extTimed);
+    expect((await uA.chClient.waitOpcode(200)).reader.u8()).toBe(2);
+    expect(srv.db.getCharacterById(chA0.id)!.lucci).toBeLessThan(lucciBeforeExt);
+
+    // 6) CS 288 Q-mark 5s cooldown & CS 44 quest completion once per unique questId
+    const lucciPreQ = srv.db.getCharacterById(chA0.id)!.lucci;
+    uA.chClient.send(PacketWriter.withOpcode(288, 2));
+    const q1 = await uA.chClient.waitOpcode(214);
+    expect(q1.reader.u32()).toBe(2);
+    expect(q1.reader.u32()).toBe(500);
+    uA.chClient.send(PacketWriter.withOpcode(288, 2)); // throttled within 5s
+    expect((await uA.chClient.waitOpcode(214)).reader.u32()).toBe(0);
+    expect(srv.db.getCharacterById(chA0.id)!.lucci).toBe(lucciPreQ + 500);
+
+    const lucciPreQuest = srv.db.getCharacterById(chA0.id)!.lucci;
+    const sendQ44 = (qid: number) => {
+      const w = PacketWriter.withOpcode(44, 2);
+      w.u8(0); // playerIdx
+      w.u32(qid);
+      uA.chClient.send(w);
+    };
+    sendQ44(0); // invalid questId ignored
+    sendQ44(1234);
+    await uA.chClient.waitOpcode(248);
+    sendQ44(1234); // duplicate replay does not grant Lucci twice
+    await uA.chClient.waitOpcode(248);
+    expect(srv.db.getCharacterById(chA0.id)!.lucci).toBe(lucciPreQuest + 300);
+
+    // 7) CS 291 gift reject (fixed to_char_id column, no SQLITE_ERROR!) + CS 289 bundle 8001 expansion
+    const gRej = srv.db.addGift(chA0.id, "GM", 3001, 2, "reject-me");
+    const b291 = PacketWriter.withOpcode(291, 2);
+    b291.u32(gRej.id);
+    uA.chClient.send(b291);
+    expect((await uA.chClient.waitOpcode(214)).reader.u32()).toBe(0);
+    expect(srv.db.getUnclaimedGifts(chA0.id).some((g) => g.id === gRej.id)).toBe(false);
+
+    const gBundle = srv.db.addGift(chB0.id, "GM", 8001, 1, "pkg");
+    const preNeedle = srv.db.getInventory(chB0.id).filter((i) => i.item_id === 1001).reduce((s, i) => s + i.quantity, 0);
+    const preShield = srv.db.getInventory(chB0.id).filter((i) => i.item_id === 1002).reduce((s, i) => s + i.quantity, 0);
+    const b289 = PacketWriter.withOpcode(289, 2);
+    b289.u32(gBundle.id);
+    uB.chClient.send(b289);
+    expect((await uB.chClient.waitOpcode(214)).reader.u32()).toBe(0);
+    const postNeedle = srv.db.getInventory(chB0.id).filter((i) => i.item_id === 1001).reduce((s, i) => s + i.quantity, 0);
+    const postShield = srv.db.getInventory(chB0.id).filter((i) => i.item_id === 1002).reduce((s, i) => s + i.quantity, 0);
+    expect(postNeedle).toBeGreaterThan(preNeedle);
+    expect(postShield).toBeGreaterThan(preShield);
+
+    // 8) CS 277 equips slot 0 cleanly (distinct from 0xff unequipped sentinel)
+    const slot0Item = srv.db.addInventoryItem(chA0.id, 1001, 1, 0);
+    const eq0 = PacketWriter.withOpcode(277, 2);
+    eq0.u8(1); eq0.u8(0); eq0.u16(1); eq0.u8(0); eq0.u32(slot0Item.uid); eq0.u8(1); eq0.u8(0);
+    uA.chClient.send(eq0);
+    expect((await uA.chClient.waitOpcode(197)).reader.u8()).toBe(0);
+    expect(srv.db.getInventoryItem(chA0.id, slot0Item.uid)!.equip_slot).toBe(0);
+
+    // 9) Market CS 329 rejects non-marketable item 3003 (-42) + LIKE wildcard escaping in searchMarket
+    const nmCard = srv.db.addInventoryItem(chA0.id, 3003, 1, 0);
+    const badList = PacketWriter.withOpcode(329, 2);
+    badList.u32(nmCard.uid); badList.u32(500);
+    uA.chClient.send(badList);
+    const r284 = await uA.chClient.waitOpcode(284);
+    expect((r284.reader.u16() << 16) >> 16).toBe(-14); // non-marketable item rejected
+    expect(srv.db.searchMarket("%_NO_MATCH_%", []).length).toBe(0);
+
+    // 10) Real channel-4 exchange room (channelType=128): partner confirm reset on offer edit & stack qty preserved
+    const stackTrade = srv.db.addInventoryItem(chA0.id, 1002, 7, 0);
+    const mkEx = PacketWriter.withOpcode(75, 2);
+    mkEx.u8(0); mkEx.str("Ch4交易"); mkEx.u8(1); mkEx.u8(0);
+    uA.chClient.send(mkEx);
+    const ex82 = await uA.chClient.waitOpcode(82);
+    expect(ex82.reader.u8()).toBe(0);
+    expect(ex82.reader.u8()).toBe(0); // CExchangeLobbyStrategy SC 82: subFlag (0 = exchange)
+    const exRid = ex82.reader.u16();
+    const exKey = ex82.reader.u32();
+    expect(srv.world.getRoom(4, exRid)!.kind).toBe("exchange");
+    const jEx = PacketWriter.withOpcode(76, 2);
+    jEx.u16(exRid); jEx.u32(exKey); jEx.u8(0); jEx.u8(1); jEx.u8(1);
+    uB.chClient.send(jEx);
+    expect((await uB.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+    // uA submits valid stack (qty=7) + non-marketable 3003 (stripped!), uB submits 0 & confirms, then uA edits offer -> uB confirmation resets!
+    const subA1 = PacketWriter.withOpcode(100, 2);
+    subA1.u8(3); subA1.u32(100); subA1.u8(2);
+    subA1.u32(stackTrade.uid); subA1.raw(new Uint8Array(16));
+    subA1.u32(nmCard.uid); subA1.raw(new Uint8Array(16));
+    uA.chClient.send(subA1);
+    await uB.chClient.waitOpcode(130);
+    await uA.chClient.waitOpcode(130);
+    expect(srv.world.getRoom(4, exRid)!.slots[0]!.exchangeOffer!.items.map((x) => x.itemId)).toEqual([1002]);
+
+    const subB = PacketWriter.withOpcode(100, 2);
+    subB.u8(3); subB.u32(0); subB.u8(0);
+    uB.chClient.send(subB);
+    await uA.chClient.waitOpcode(130);
+    await uB.chClient.waitOpcode(130);
+
+    const cfmB = PacketWriter.withOpcode(100, 2); cfmB.u8(4);
+    uB.chClient.send(cfmB);
+    await uA.chClient.waitOpcode(129);
+    await uB.chClient.waitOpcode(129);
+    expect(srv.world.getRoom(4, exRid)!.slots[1]!.exchangeOffer?.confirmed).toBe(true);
+
+    const subA2 = PacketWriter.withOpcode(100, 2);
+    subA2.u8(3); subA2.u32(50); subA2.u8(1);
+    subA2.u32(stackTrade.uid); subA2.raw(new Uint8Array(16));
+    uA.chClient.send(subA2);
+    await uB.chClient.waitOpcode(130);
+    await uA.chClient.waitOpcode(130);
+    // Partner's earlier confirmation MUST be reset when uA modifies offer!
+    expect(srv.world.getRoom(4, exRid)!.slots[1]!.exchangeOffer?.confirmed).toBe(false);
+    // Re-confirm both and verify full qty=7 moved to uB
+    const cA = PacketWriter.withOpcode(100, 2); cA.u8(4); uA.chClient.send(cA);
+    await uB.chClient.waitOpcode(129);
+    await uA.chClient.waitOpcode(129);
+    const cB2 = PacketWriter.withOpcode(100, 2); cB2.u8(4); uB.chClient.send(cB2);
+    const done129 = await uA.chClient.waitOpcode(129);
+    expect(done129.reader.u8()).toBe(10);
+    expect(srv.db.getInventoryItem(chA0.id, stackTrade.uid)).toBeNull();
+    expect(srv.db.getInventoryItem(chA0.id, nmCard.uid)).not.toBeNull(); // non-marketable stayed with uA
+    expect(srv.db.getInventory(chB0.id).some((i) => i.item_id === 1002 && i.quantity === 7)).toBe(true);
+    uA.chClient.send(PacketWriter.withOpcode(78, 2));
+    uB.chClient.send(PacketWriter.withOpcode(78, 2));
+    await Bun.sleep(20);
+
+    // 11) Guild RBAC, join_mode=1 (PublicGuild auto-join), CS 383 member_limit expansion, master disband SC 316
+    const gCreate = PacketWriter.withOpcode(342, 2);
+    gCreate.str("p23u1R"); gCreate.str("p23公會"); gCreate.str("intro"); gCreate.str("hi");
+    uA.chClient.send(gCreate);
+    const g296 = await uA.chClient.waitOpcode(296);
+    expect(g296.reader.u8()).toBe(1);
+    const gId = srv.db.getCharacterById(chA0.id)!.guild_id;
+    expect(srv.db.getGuildById(gId)!.member_limit).toBe(50);
+
+    // Switch guild to join_mode=1 (PublicGuild)
+    const gPub = PacketWriter.withOpcode(352, 2);
+    gPub.u32(gId); gPub.u8(1); gPub.str("intro"); gPub.u32(1); gPub.str("hi");
+    uA.chClient.send(gPub);
+    expect((await uA.chClient.waitOpcode(312)).reader.u8()).toBe(1);
+
+    // Expand member_limit via CS 383 (50 -> 60) -> SC 356
+    const expTicket = srv.db.addInventoryItem(chA0.id, 3050, 1, 0);
+    const ex383 = PacketWriter.withOpcode(383, 2);
+    ex383.u32(expTicket.uid);
+    uA.chClient.send(ex383);
+    expect((await uA.chClient.waitOpcode(356)).reader.u8()).toBe(0);
+    expect(srv.db.getGuildById(gId)!.member_limit).toBe(60);
+
+    // join_mode=1 (PublicGuild) auto-joins uB immediately (SC 298 code=1)
+    const gJoin = PacketWriter.withOpcode(340, 2);
+    gJoin.str("p23u2"); gJoin.u32(gId);
+    uB.chClient.send(gJoin);
+    expect((await uB.chClient.waitOpcode(298)).reader.u8()).toBe(1);
+
+    // Regular member uB cannot post guild notice (action 2 -> SC 309 ok=0)
+    const badNotice = PacketWriter.withOpcode(338, 2);
+    badNotice.u8(2); badNotice.u32(gId); badNotice.str("hack"); badNotice.str("body");
+    uB.chClient.send(badNotice);
+    const r309 = await uB.chClient.waitOpcode(309);
+    expect(r309.reader.u8()).toBe(2);
+    expect(r309.reader.u8()).toBe(0);
+
+    // Master uA disbands -> online member uB gets SC 316 and cleared cache
+    const gQuit = PacketWriter.withOpcode(341, 2);
+    gQuit.str("p23u1R"); gQuit.u32(gId);
+    uA.chClient.send(gQuit);
+    expect((await uA.chClient.waitOpcode(299)).reader.u32()).toBe(1);
+    await uB.chClient.waitOpcode(316);
+    expect(srv.db.getCharacterById(chB0.id)!.guild_id).toBe(0);
+
+    // 12) Password-protected room invite bypass via CS 21 + reject non-invited + CS 100 blocked in battle room
+    const uC = await loginAndEnterChannel(srv, "p23u3", "pw3", 1);
+    const uD = await loginAndEnterChannel(srv, "p23u4", "pw4", 1);
+    const uE = await loginAndEnterChannel(srv, "p23u5", "pw5", 1);
+    const mkPw = PacketWriter.withOpcode(75, 2);
+    mkPw.str("密碼房"); mkPw.str("sec99"); mkPw.u8(0); mkPw.u8(1); mkPw.u8(0);
+    uC.chClient.send(mkPw);
+    const pw82 = await uC.chClient.waitOpcode(82);
+    expect(pw82.reader.u8()).toBe(0);
+    const pwRid = pw82.reader.u16();
+    const pwKey = pw82.reader.u32();
+
+    // Uninvited uE with empty password -> rejected (SC 83 code=1)
+    const jFail = PacketWriter.withOpcode(76, 2);
+    jFail.u16(pwRid); jFail.u32(pwKey); jFail.u8(0); jFail.u8(1); jFail.u8(1);
+    uE.chClient.send(jFail);
+    expect((await uE.chClient.waitOpcode(83)).reader.u8()).toBe(1);
+
+    // uC invites uD via CS 21 -> uD joins without knowing password!
+    const inv = PacketWriter.withOpcode(21, 2);
+    inv.u16(pwRid); inv.u32(pwKey); inv.str("p23u4"); inv.u8(0);
+    uC.chClient.send(inv);
+    await uD.chClient.waitOpcode(24);
+    const jInv = PacketWriter.withOpcode(76, 2);
+    jInv.u16(pwRid); jInv.u32(pwKey); jInv.u8(0); jInv.u8(1); jInv.u8(1);
+    uD.chClient.send(jInv);
+    expect((await uD.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+    // 13) Battle: CS 134 Lucci brick dedup (same tile only awards +10 once) & CS 113 subType=4 3rd-party kill spoof blocked
+    const jEok = PacketWriter.withOpcode(76, 2);
+    jEok.u16(pwRid); jEok.u32(pwKey); jEok.str("sec99"); jEok.u8(1); jEok.u8(1);
+    uE.chClient.send(jEok);
+    expect((await uE.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+    const rdD = PacketWriter.withOpcode(85, 2); rdD.u8(1); uD.chClient.send(rdD);
+    const rdE = PacketWriter.withOpcode(85, 2); rdE.u8(1); uE.chClient.send(rdE);
+    await Bun.sleep(20);
+    const sg = PacketWriter.withOpcode(93, 2);
+    sg.u32(1); sg.u32(0); sg.u8(0); sg.u32(1);
+    uC.chClient.send(sg);
+    await uC.chClient.waitOpcode(115);
+    for (const cli of [uC.chClient, uD.chClient, uE.chClient]) {
+      cli.send(PacketWriter.withOpcode(130, 2));
+    }
+    await uC.chClient.waitOpcode(137);
+
+    const chC0 = srv.db.getCharacterByNickname("p23u3")!;
+    const brk = PacketWriter.withOpcode(134, 2);
+    brk.u8(0); brk.u8(3); brk.u8(4); brk.u8(1);
+    uC.chClient.send(brk);
+    uC.chClient.send(brk); // duplicate same tile (3,4)
+    await Bun.sleep(30);
+    expect(srv.db.getCharacterById(chC0.id)!.lucci).toBe(chC0.lucci + 10);
+
+    // 3rd party uE (slot 2) tries to spoof uD (slot 1) killing uC (slot 0) -> dropped!
+    const spoofKill = PacketWriter.withOpcode(113, 2);
+    spoofKill.u8((4 << 4) | 0); // subType=4, victim=slot 0
+    spoofKill.u16(100); spoofKill.u16(100);
+    spoofKill.u8(1); // killer=slot 1 (neither uE nor host)
+    spoofKill.u8(0);
+    uE.chClient.send(spoofKill);
+    await Bun.sleep(30);
+    expect(srv.world.getRoom(1, pwRid)!.slots[0]!.alive).toBe(true);
+
+    // 14) Square PK CS 380 rejects unsolicited accept with SC 351 code=2
+    const sqA = await TestClient.open(srv.ports.squareTcp);
+    const sqB = await TestClient.open(srv.ports.squareTcp);
+    const mkSqAuth = (user: string, key: number) => {
+      const w = PacketWriter.withOpcode(6, 2);
+      w.u8(1);
+      w.str(user);
+      w.u32(key);
+      return w;
+    };
+    sqA.send(mkSqAuth("p23u1", uA.authKey));
+    sqB.send(mkSqAuth("p23u2", uB.authKey));
+    await sqA.waitOpcode(327);
+    await sqB.waitOpcode(327);
+    const badPk = PacketWriter.withOpcode(380, 2);
+    badPk.u16(0); badPk.u16(1); badPk.u8(0); // unsolicited accept
+    sqA.send(badPk);
+    const pkDeny = await sqA.waitOpcode(351);
+    pkDeny.reader.u16();
+    expect(pkDeny.reader.u8()).toBe(2); // PlayWithInvalidReqUser
+
+    // 15) Unauthenticated UDP relay datagrams with unknown authKey are dropped
+    let rogueGot = false;
+    const rogueB = await Bun.udpSocket({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: { data() { rogueGot = true; } },
+    });
+    const rogueA = await Bun.udpSocket({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    const wrapUdp = (src: number, dst: number, body: Uint8Array) => {
+      const buf = new Uint8Array(8 + body.length);
+      const dv = new DataView(buf.buffer);
+      dv.setUint32(0, src, false); dv.setUint32(4, dst, false);
+      buf.set(body, 8);
+      return encodeMtUdpFrame(buf);
+    };
+    rogueB.send(wrapUdp(0xdeadbeef, 0xcafebabe, new Uint8Array([4, 0, 1])), srv.ports.udpRelay, "127.0.0.1");
+    await Bun.sleep(20);
+    rogueA.send(wrapUdp(0xcafebabe, 0xdeadbeef, new Uint8Array([1, 9, 9])), srv.ports.udpRelay, "127.0.0.1");
+    await Bun.sleep(40);
+    expect(rogueGot).toBe(false);
+    rogueA.close();
+    rogueB.close();
+
+    // 16) Schema migration upgrades legacy DB lacking is_gm / member_limit / item_expire_ms & backfills equip_slot 0 -> 255
+    const migPath = `/tmp/bnb_mig_${Date.now()}.db`;
+    const rawDb = new Database(migPath);
+    rawDb.exec(`
+      CREATE TABLE accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, cash INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, last_login_at INTEGER NOT NULL DEFAULT 0, ban_until INTEGER);
+      CREATE TABLE characters (id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER NOT NULL, slot INTEGER NOT NULL DEFAULT 0, nickname TEXT UNIQUE NOT NULL, gender INTEGER NOT NULL DEFAULT 0, char_id INTEGER NOT NULL DEFAULT 0, level INTEGER NOT NULL DEFAULT 1, exp INTEGER NOT NULL DEFAULT 0, lucci INTEGER NOT NULL DEFAULT 0, wins INTEGER NOT NULL DEFAULT 0, losses INTEGER NOT NULL DEFAULT 0, draws INTEGER NOT NULL DEFAULT 0, kills INTEGER NOT NULL DEFAULT 0, status_flag INTEGER NOT NULL DEFAULT 0, guild_id INTEGER NOT NULL DEFAULT 0, guild_grade INTEGER NOT NULL DEFAULT 0, guild_joined_at INTEGER NOT NULL DEFAULT 0, profile_intro TEXT NOT NULL DEFAULT '', profile_region TEXT NOT NULL DEFAULT '', profile_age INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+      CREATE TABLE inventory (uid INTEGER PRIMARY KEY AUTOINCREMENT, char_id INTEGER NOT NULL, item_id INTEGER NOT NULL, quantity INTEGER NOT NULL DEFAULT 1, equip_slot INTEGER NOT NULL DEFAULT 0, expire_ms INTEGER NOT NULL DEFAULT 0, acquired_at INTEGER NOT NULL);
+      CREATE TABLE guilds (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, master_id INTEGER NOT NULL, master_name TEXT NOT NULL, intro TEXT NOT NULL DEFAULT '', notice TEXT NOT NULL DEFAULT '', join_mode INTEGER NOT NULL DEFAULT 0, min_level INTEGER NOT NULL DEFAULT 1, mark INTEGER NOT NULL DEFAULT 0, points INTEGER NOT NULL DEFAULT 0, member_count INTEGER NOT NULL DEFAULT 1, tag TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+      CREATE TABLE market_listings (id INTEGER PRIMARY KEY AUTOINCREMENT, seller_id INTEGER NOT NULL, item_id INTEGER NOT NULL, main_cat INTEGER NOT NULL DEFAULT 0, sub_cat INTEGER NOT NULL DEFAULT 0, price INTEGER NOT NULL, quantity INTEGER NOT NULL DEFAULT 1, status INTEGER NOT NULL DEFAULT 0, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
+      INSERT INTO accounts (username, password_hash, created_at) VALUES ('leg', 'h', 1);
+      INSERT INTO characters (account_id, nickname, created_at) VALUES (1, 'leg', 1);
+      INSERT INTO inventory (char_id, item_id, quantity, equip_slot, acquired_at) VALUES (1, 1001, 1, 0, 1), (1, 2001, 1, 3, 1);
+    `);
+    rawDb.close();
+    const migrated = new GameDatabase(migPath);
+    expect(migrated.findAccountByUsername("leg")!.is_gm).toBe(0);
+    const legInv = migrated.getInventory(1);
+    expect(legInv.find((i) => i.item_id === 1001)!.equip_slot).toBe(255);
+    expect(legInv.find((i) => i.item_id === 2001)!.equip_slot).toBe(3);
+    const gCols = (migrated.db.query("PRAGMA table_info(guilds)").all() as Array<{ name: string }>).map((c) => c.name);
+    const mCols = (migrated.db.query("PRAGMA table_info(market_listings)").all() as Array<{ name: string }>).map((c) => c.name);
+    expect(gCols).toContain("member_limit");
+    expect(mCols).toContain("item_expire_ms");
+    migrated.close();
+    for (const suf of ["", "-wal", "-shm"]) {
+      try { (await import("node:fs")).unlinkSync(migPath + suf); } catch {}
+    }
+
+    sqA.close();
+    sqB.close();
+    uA.chClient.close();
+    uB.chClient.close();
+    uC.chClient.close();
+    uD.chClient.close();
+    uE.chClient.close();
+    await Bun.sleep(25);
   });
 });

@@ -11,6 +11,7 @@
  */
 
 import type { TCPSocketListener } from "bun";
+import { PacketWriter } from "./codec/packet.ts";
 import type { ServerConfig } from "./config.ts";
 import { encodeMultisvrAsset } from "./data/catalogs.ts";
 import { GameDatabase } from "./db/database.ts";
@@ -48,6 +49,14 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
       port,
       socket: {
         open(socket) {
+          if (config.maxConnections > 0 && world.sessions.size >= config.maxConnections) {
+            try {
+              socket.end();
+            } catch {
+              // ignore close race
+            }
+            return;
+          }
           // initKey MUST be in 0..15 (CA.exe verifies `key < 16` in CPacketSocket!)
           const rnd = new Uint32Array(2);
           crypto.getRandomValues(rnd);
@@ -64,6 +73,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
         data(socket, chunk) {
           const session = socket.data?.session;
           if (!session || session.closed) return;
+          session.lastActivityAt = Date.now();
           const bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
           let payloads: Uint8Array[];
           try {
@@ -106,7 +116,18 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
   const squareTcp = listenTcp("square", config.squarePort);
 
   const loginUdp: UdpHandle = await startLoginUdpProbe(config.bindHost, config.loginUdpPort);
-  const udpRelay: UdpHandle = await startUdpRelay(config.bindHost, config.udpRelayPort);
+  const udpRelay: UdpHandle = await startUdpRelay(config.bindHost, config.udpRelayPort, world);
+
+  const idleTimer =
+    config.idleTimeoutMs > 0
+      ? setInterval(() => {
+          const cutoff = Date.now() - config.idleTimeoutMs;
+          for (const s of [...world.sessions]) {
+            if (s.lastActivityAt < cutoff) s.close();
+          }
+        }, Math.max(1000, Math.min(30_000, Math.floor(config.idleTimeoutMs / 2))))
+      : null;
+  idleTimer?.unref();
 
   // Sync actual bound ports (supports ephemeral port 0 in tests!)
   config.loginPort = loginTcp.port;
@@ -130,10 +151,13 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
       udpRelay: udpRelay.port,
     },
     stop() {
+      if (idleTimer) clearInterval(idleTimer);
       for (const s of [...world.sessions]) {
-        cleanupSession(world, s);
+        // Close socket BEFORE cleanupSession so room/square leave broadcasts don't enqueue onto dying sockets.
         s.close();
+        cleanupSession(world, s);
       }
+      world.clearAllTimers();
       for (const l of listeners) l.stop(true);
       loginUdp.close();
       udpRelay.close();
@@ -146,6 +170,24 @@ function cleanupSession(world: WorldState, session: ClientSession | undefined): 
   if (!session) return;
   if (!world.sessions.delete(session)) return;
   session.closed = true;
+  session.clearTxQueue();
+  // Notify any pending couple proposers that the target disconnected (SC 252 sub_63FD1D: u8 pIdx, u8 15, str nick, str "").
+  if (session.pendingProposals.size > 0) {
+    for (const [targetCharId, prop] of session.pendingProposals.entries()) {
+      const proposer = world.findOnlineOnService(prop.fromCharId, "channel");
+      if (proposer && !proposer.closed) {
+        const targetNick =
+          session.players.find((pl) => pl.character.id === targetCharId)?.character.nickname ?? "";
+        const w = PacketWriter.withOpcode(252, 3);
+        w.u8(prop.fromPlayerIdx);
+        w.u8(15);
+        w.str(targetNick);
+        w.str("");
+        proposer.send(w);
+      }
+    }
+    session.pendingProposals.clear();
+  }
   if (session.service === "channel") {
     leaveCurrentRoom(world, session);
   } else if (session.service === "square") {

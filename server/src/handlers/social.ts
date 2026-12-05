@@ -44,6 +44,7 @@ import {
   formatDateStr,
   fromClientGuildGrade,
   toClientGuildGrade,
+  TW_TZ_OFFSET_MS,
   writeGuildBrief,
   writeGuildDetail,
   writeGuildMember,
@@ -112,7 +113,7 @@ export function handleListMemos(world: WorldState, session: ClientSession, r: Pa
   w.u8(15);
   w.u8(memos.length);
   for (const m of memos) {
-    const d = new Date(m.created_at);
+    const d = new Date(m.created_at + TW_TZ_OFFSET_MS);
     w.u32(m.id);
     w.str(m.from_name);
     w.str(m.body);
@@ -154,6 +155,9 @@ export function handleMarkMemoRead(world: WorldState, session: ClientSession, r:
   r.str();
   const memoId = r.u32();
   world.db.markMemoRead(p.character.id, memoId);
+  const w = PacketWriter.withOpcode(246, 3);
+  w.u8(Math.min(255, world.db.countUnreadMemos(p.character.id)));
+  session.send(w);
 }
 
 // ======================== COUPLE SYSTEM ========================
@@ -266,13 +270,13 @@ export function handleCouplePropose(world: WorldState, session: ClientSession, r
   }
 
   const targetIdx = target.players.findIndex((pl) => pl.character.id === targetChar.id);
-  target.pendingProposal = {
+  target.pendingProposals.set(targetChar.id, {
     fromCharId: p.character.id,
     fromPlayerIdx: playerIdx,
     fromName: p.character.nickname,
     message,
     ringType,
-  };
+  });
   // Notify proposer with S->C 253(playerIdx, 2, targetName) so CA.exe sets pending flag `this[pIdx+2] = 1`
   sendCoupleProposeAck(session, playerIdx, 2, targetChar.nickname);
   // sub_63DD3F: u8 targetPlayerIdx, str fromName, str msg, u8 ringType
@@ -289,9 +293,10 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
   const playerIdx = r.u8();
   const accept = r.u8() !== 0;
   const p = session.players[playerIdx] ?? session.primary;
-  const prop = session.pendingProposal;
-  session.pendingProposal = null;
-  if (!p || !prop) return;
+  if (!p) return;
+  const prop = session.pendingProposals.get(p.character.id);
+  session.pendingProposals.delete(p.character.id);
+  if (!prop) return;
 
   const proposer = world.findOnlineOnService(prop.fromCharId, "channel");
   const proposerIdx = proposer
@@ -535,33 +540,41 @@ export function handleGuildBoardList(world: WorldState, session: ClientSession, 
 export function handleGuildBoardAction(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
+  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
+  p.character = fresh;
   const action = r.u8();
   const guildId = r.u32();
-  if (p.character.guild_id !== guildId) {
-    const fail = PacketWriter.withOpcode(309, 3);
-    fail.u8(action);
-    fail.u8(0);
-    session.send(fail);
-    return;
+  const isOfficer = fresh.guild_grade > 0 && fresh.guild_grade <= 2;
+  let ok = false;
+
+  if (fresh.guild_id === guildId && guildId > 0) {
+    if (action === 0) {
+      world.db.addGuildPost(guildId, false, fresh.nickname, "", r.str().slice(0, 300));
+      ok = true;
+    } else if (action === 1) {
+      const postId = r.u32();
+      const post = world.db.getGuildPostById(guildId, postId);
+      if (post && (isOfficer || post.author_name.toLowerCase() === fresh.nickname.toLowerCase())) {
+        ok = world.db.deleteGuildPost(guildId, postId);
+      }
+    } else if (action === 2 && isOfficer) {
+      const title = r.str().slice(0, 60);
+      const body = r.str().slice(0, 400);
+      world.db.addGuildPost(guildId, true, fresh.nickname, title, body);
+      ok = true;
+    } else if (action === 3 && isOfficer) {
+      ok = world.db.deleteGuildPost(guildId, r.u32());
+    } else if (action === 4 && isOfficer) {
+      const postId = r.u32();
+      const title = r.str().slice(0, 60);
+      const body = r.str().slice(0, 400);
+      ok = world.db.editGuildPost(guildId, postId, title, body);
+    }
   }
 
-  if (action === 0) {
-    world.db.addGuildPost(guildId, false, p.character.nickname, "", r.str().slice(0, 300));
-  } else if (action === 1 || action === 3) {
-    world.db.deleteGuildPost(guildId, r.u32());
-  } else if (action === 2) {
-    const title = r.str().slice(0, 60);
-    const body = r.str().slice(0, 400);
-    world.db.addGuildPost(guildId, true, p.character.nickname, title, body);
-  } else if (action === 4) {
-    const postId = r.u32();
-    const title = r.str().slice(0, 60);
-    const body = r.str().slice(0, 400);
-    world.db.editGuildPost(guildId, postId, title, body);
-  }
   const w = PacketWriter.withOpcode(309, 3);
   w.u8(action);
-  w.u8(1); // sub_5BC7C1: ok != 0
+  w.u8(ok ? 1 : 0); // sub_5BC7C1: ok != 0
   session.send(w);
 }
 
@@ -569,21 +582,28 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
 export function handleGuildMemberAction(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
+  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
+  p.character = fresh;
   const action = r.u8();
   const guildId = r.u32();
-  if (p.character.guild_id !== guildId || p.character.guild_grade > 2) return;
+  if (fresh.guild_id !== guildId || fresh.guild_grade <= 0 || fresh.guild_grade > 2) {
+    const deny = PacketWriter.withOpcode(300, 3);
+    deny.u8(0);
+    deny.u8(action);
+    deny.u8(0);
+    session.send(deny);
+    return;
+  }
   const g = world.db.getGuildById(guildId);
+  let ok = false;
 
   if (action === 0) {
     const cnt = r.u16();
     for (let i = 0; i < cnt; i++) {
       const approved = world.db.approveGuildRequest(guildId, r.str().trim());
       if (approved) {
-        for (const s of world.sessions) {
-          for (const pl of s.players) {
-            if (pl.character.id === approved.id) pl.character = approved;
-          }
-        }
+        ok = true;
+        world.syncCharacterCache(approved.id);
         const chSess = world.findOnlineOnService(approved.id, "channel");
         if (chSess && g) {
           // S->C 298 (sub_4DFC86): code 1 = GuildJoinSuccess + u32 guildId, u32 mark
@@ -599,58 +619,63 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
     }
   } else if (action === 1) {
     const cnt = r.u16();
-    for (let i = 0; i < cnt; i++) world.db.rejectGuildRequest(guildId, r.str().trim());
+    for (let i = 0; i < cnt; i++) {
+      if (world.db.rejectGuildRequest(guildId, r.str().trim())) ok = true;
+    }
   } else if (action === 2) {
     const name = r.str().trim();
     // CA.exe L389180 writes dword_8C59D8[comboIdx]: 3=master, 2=submaster, 1=officer, 0=member
     const clientGrade = r.u16();
-    if (clientGrade === 3 && p.character.guild_grade === 1) {
-      if (world.db.transferGuildMaster(guildId, p.character.id, name)) {
-        const freshSelf = world.db.getCharacterById(p.character.id)!;
-        const freshTarget = world.db.getCharacterByNickname(name);
-        for (const s of world.sessions) {
-          for (const pl of s.players) {
-            if (pl.character.id === freshSelf.id) pl.character = freshSelf;
-            else if (freshTarget && pl.character.id === freshTarget.id) pl.character = freshTarget;
-          }
+    const target = world.db.getCharacterByNickname(name);
+    if (target && target.guild_id === guildId && target.id !== fresh.id) {
+      if (clientGrade === 3 && fresh.guild_grade === 1) {
+        if (world.db.transferGuildMaster(guildId, fresh.id, name)) {
+          ok = true;
+          world.syncCharacterCache(fresh.id);
+          world.syncCharacterCache(target.id);
         }
-      }
-    } else if (clientGrade < 3) {
-      world.db.setGuildMemberGrade(guildId, name, fromClientGuildGrade(clientGrade));
-      const freshTarget = world.db.getCharacterByNickname(name);
-      if (freshTarget) {
-        for (const s of world.sessions) {
-          for (const pl of s.players) {
-            if (pl.character.id === freshTarget.id) pl.character = freshTarget;
-          }
+      } else if (clientGrade < 3) {
+        const newDbGrade = fromClientGuildGrade(clientGrade);
+        // Only master may modify submasters or assign submaster; officers cannot modify master or peers.
+        const allowed =
+          fresh.guild_grade === 1 ||
+          (target.guild_grade > fresh.guild_grade && newDbGrade > fresh.guild_grade);
+        if (allowed && world.db.setGuildMemberGrade(guildId, name, newDbGrade)) {
+          ok = true;
+          world.syncCharacterCache(target.id);
         }
       }
     }
   } else if (action === 3) {
-    const removed = world.db.removeGuildMember(guildId, r.str().trim());
-    if (removed) {
-      const freshRemoved = world.db.getCharacterById(removed.id)!;
-      for (const s of world.sessions) {
-        for (const pl of s.players) {
-          if (pl.character.id === removed.id) pl.character = freshRemoved;
+    const name = r.str().trim();
+    const target = world.db.getCharacterByNickname(name);
+    // Cannot kick self, guild master, or equal/higher grade member.
+    if (
+      target &&
+      target.guild_id === guildId &&
+      target.id !== fresh.id &&
+      target.guild_grade !== 1 &&
+      target.guild_grade > fresh.guild_grade
+    ) {
+      const removed = world.db.removeGuildMember(guildId, name);
+      if (removed) {
+        ok = true;
+        world.syncCharacterCache(removed.id);
+        const chSess = world.findOnlineOnService(removed.id, "channel");
+        if (chSess) {
+          chSess.sendEmpty(316); // UserBannedGuild (handled on channel/guild stage only)
         }
-      }
-      const chSess = world.findOnlineOnService(removed.id, "channel");
-      if (chSess) {
-        chSess.sendEmpty(316); // UserBannedGuild (handled on channel/guild stage only)
       }
     }
   }
 
   // sub_5B1317 & sub_59A573: u8 ok (1=JobSuccess/GuildMasterChanged, 0=fail), u8 action, u8 extra
   const w = PacketWriter.withOpcode(300, 3);
-  w.u8(1);
+  w.u8(ok ? 1 : 0);
   w.u8(action);
   w.u8(0);
   session.send(w);
 }
-
-const GUILD_MAX_MEMBERS = 50;
 
 /**
  * C->S 340 (L392452 / L399730 `ConfirmGuildJoin`: str selfNick, u32 guildId):
@@ -664,32 +689,53 @@ const GUILD_MAX_MEMBERS = 50;
 export function handleGuildApply(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
+  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
+  p.character = fresh;
   if (r.remaining >= 2) r.str(); // selfNick
   const guildId = r.remaining >= 4 ? r.u32() : 0;
   const g = guildId > 0 ? world.db.getGuildById(guildId) : null;
   const w = PacketWriter.withOpcode(298, 3);
-  if (!g || p.character.guild_id > 0) {
-    w.u8(0); // CannotJoinGuild
+  if (!g || fresh.guild_id > 0 || g.join_mode === 2) {
+    w.u8(0); // CannotJoinGuild (missing, already in guild, or recruitment closed)
     w.u8(0);
     w.str(g?.name ?? "");
     session.send(w);
     return;
   }
-  if (g.member_count >= GUILD_MAX_MEMBERS) {
+  if (g.member_count >= g.member_limit) {
     w.u8(3); // CannotJoinOverflow
     w.u8(0);
     w.str(g.name);
     session.send(w);
     return;
   }
-  if (p.character.level < g.min_level) {
+  if (fresh.level < g.min_level) {
     w.u8(4); // CannotJoinLevellimit
     w.u8(0);
     w.str(g.name);
     session.send(w);
     return;
   }
-  world.db.addGuildRequest(guildId, p.character.id);
+  if (g.join_mode === 1) {
+    // Open recruitment: join immediately
+    const joined = world.db.addGuildMemberDirect(guildId, fresh.id);
+    if (!joined) {
+      w.u8(3); // CannotJoinOverflow
+      w.u8(0);
+      w.str(g.name);
+      session.send(w);
+      return;
+    }
+    world.syncCharacterCache(fresh.id);
+    w.u8(1); // GuildJoinSuccess
+    w.u8(0);
+    w.str(g.name);
+    w.u32(g.id);
+    w.u32(g.mark);
+    session.send(w);
+    return;
+  }
+  world.db.addGuildRequest(guildId, fresh.id);
   w.u8(2); // GuildWaitRequest -> sub_4DC7EC(pIdx, 1)
   w.u8(0);
   w.str(g.name);
@@ -703,30 +749,48 @@ export function handleGuildApply(world: WorldState, session: ClientSession, r: P
 export function handleGuildQuit(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
+  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
+  p.character = fresh;
   if (r.remaining >= 2) r.str(); // selfNick
-  const guildId = r.remaining >= 4 ? r.u32() : p.character.guild_id;
+  const guildId = r.remaining >= 4 ? r.u32() : fresh.guild_id;
   const w = PacketWriter.withOpcode(299, 3);
-  if (guildId <= 0 || p.character.guild_id !== guildId) {
+  if (guildId <= 0 || fresh.guild_id !== guildId) {
     w.u32(0);
     session.send(w);
     return;
   }
-  if (p.character.guild_grade === 1) {
-    world.db.disbandGuild(guildId);
+  if (fresh.guild_grade === 1) {
+    const memberIds = world.db.disbandGuild(guildId);
+    for (const mid of memberIds) {
+      world.syncCharacterCache(mid);
+      if (mid !== fresh.id) {
+        const memberSess = world.findOnlineOnService(mid, "channel");
+        if (memberSess) memberSess.sendEmpty(316);
+      }
+    }
   } else {
-    world.db.removeGuildMember(guildId, p.character.nickname);
+    world.db.removeGuildMember(guildId, fresh.nickname);
+    world.syncCharacterCache(fresh.id);
   }
-  p.character = world.db.getCharacterById(p.character.id)!;
   w.u32(1); // GuildQuitSuccess
   session.send(w);
 }
 
-/** C->S 347: List pending join requests -> S->C 303 (sub_5B57E1: u16 cnt, cnt*(str nick, u32 lv, str msg, str date)). */
+/** C->S 347: List pending join requests (officers+ only) -> S->C 303 (sub_5B57E1). */
 export function handleGuildRequestList(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
   r.str();
   const guildId = r.u32();
-  const reqs = world.db.getGuildRequests(guildId);
+  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
+  p.character = fresh;
   const w = PacketWriter.withOpcode(303, 3);
+  if (fresh.guild_id !== guildId || fresh.guild_grade <= 0 || fresh.guild_grade > 2) {
+    w.u16(0);
+    session.send(w);
+    return;
+  }
+  const reqs = world.db.getGuildRequests(guildId);
   w.u16(reqs.length);
   for (const rq of reqs) {
     w.str(rq.nickname);
@@ -771,7 +835,10 @@ export function handleGuildUpdateSettings(world: WorldState, session: ClientSess
  */
 export function handleGuildInvite(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p || p.character.guild_id <= 0) return;
+  if (!p) return;
+  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
+  p.character = fresh;
+  if (fresh.guild_id <= 0 || fresh.guild_grade <= 0 || fresh.guild_grade > 2) return;
   const first = r.remaining >= 2 ? r.str().trim() : "";
   const second = r.remaining >= 2 ? r.str().trim() : "";
   const targetName = second.length > 0 ? second : first;
@@ -779,8 +846,8 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
     r.u32();
     r.u32();
   }
-  const g = world.db.getGuildById(p.character.guild_id);
-  if (!g || !targetName) return;
+  const g = world.db.getGuildById(fresh.guild_id);
+  if (!g || !targetName || g.member_count >= g.member_limit) return;
 
   // Strict service check: if target is in Square, return RefuseGuildInviteBySquare (reason=2)
   // (Previously findOnlineByNickname(..., "channel") fell back to square, making reason=2 dead code!)
@@ -807,6 +874,7 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
 
 /** C->S 356: Pending join request count -> S->C 314 (NOT 311!). */
 export function handleGuildPendingCount(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated) return;
   const guildId = r.u32();
   const count = world.db.getGuildRequests(guildId).length;
   const w = PacketWriter.withOpcode(314, 3);

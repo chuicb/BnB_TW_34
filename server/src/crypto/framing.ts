@@ -178,6 +178,11 @@ export class ServerFrameCodec {
 
   /** Encode an S->C Mode 3 packet frame and advance scSeq by +3. */
   public encodeServerPacket(payload: Uint8Array): Uint8Array {
+    if (payload.length > MAX_RX_PACKET_LEN) {
+      throw new FramingError(
+        `S->C Mode 3 payload exceeds 17-bit framing cap (${payload.length} > ${MAX_RX_PACKET_LEN})`,
+      );
+    }
     const frame = encodeGeneralFrame(payload, 3, SC_LEAD_BASE, this.scSeq, this.sessionKey);
     this.scSeq = (this.scSeq + SEQ_STEP) >>> 0;
     return frame;
@@ -216,7 +221,7 @@ export class ServerFrameCodec {
       // NOTE: rxBuf[offset + 1] is intentionally ignored (uninitialized memory in CA.exe).
       const maskedLen = (this.rxBuf[offset + 2]! << 8) | this.rxBuf[offset + 3]!;
       const len = (maskedLen ^ LEN_MASK_16) & 0xffff;
-      if (len < 2 || len > MAX_RX_PACKET_LEN) {
+      if (len < 2) {
         throw new FramingError(`Invalid C->S Mode 2 payload length: ${len}`);
       }
       const total = 5 + len;

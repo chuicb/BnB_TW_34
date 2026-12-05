@@ -47,6 +47,7 @@ export function handleMarketEnter(world: WorldState, session: ClientSession): vo
 
 /** C->S 328 (L421575: u8 mainCat, u8 subCat, u16 page, u8 sortType): Browse market -> S->C 283. */
 export function handleMarketBrowse(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated) return;
   const mainCat = r.u8();
   const subCat = r.u8();
   const page = r.u16();
@@ -66,12 +67,6 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
   if (!p) return;
   const idOrItemId = r.u32();
   const price = r.u32();
-  const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId);
-  const def = inv ? SHOP_ITEM_MAP.get(inv.item_id) : undefined;
-  const created = inv
-    ? world.db.createMarketListing(p.character.id, inv.uid, price, def?.category ?? 0, 0)
-    : null;
-
   const w = PacketWriter.withOpcode(284, 3);
   if (price <= 0) {
     w.u16(-10 & 0xffff); // sub_5DFE6D: UMErrInvalidPrice
@@ -79,6 +74,16 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
     session.send(w);
     return;
   }
+  const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId);
+  const def = inv ? SHOP_ITEM_MAP.get(inv.item_id) : undefined;
+  // Block non-marketable catalog items from being listed on UserMarket.
+  if (!inv || (def && !def.marketable)) {
+    w.u16(-14 & 0xffff); // sub_5DFE6D: UMErrInvalidItem
+    w.u32(0);
+    session.send(w);
+    return;
+  }
+  const created = world.db.createMarketListing(p.character.id, inv.uid, price, def?.category ?? 0, 0);
   if (!created) {
     w.u16(-14 & 0xffff); // sub_5DFE6D: UMErrInvalidItem
     w.u32(0);
@@ -106,6 +111,7 @@ export function handleMarketCancel(world: WorldState, session: ClientSession, r:
 
 /** C->S 331 (L420132: str keyword, u16 page, u8 sortType): Search market -> S->C 286. */
 export function handleMarketSearch(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated) return;
   const keyword = r.str().trim().toLowerCase();
   const page = r.remaining >= 2 ? r.u16() : 0;
   const sortType = r.remaining >= 1 ? r.u8() : 0;
@@ -130,6 +136,7 @@ export function handleMarketClaim(world: WorldState, session: ClientSession, r: 
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
   const { claimed, remaining } = world.db.claimMarketProceeds(p.character.id, amountOrListingId);
+  world.syncCharacterCache(p.character.id);
   const ch = world.db.getCharacterById(p.character.id)!;
   p.character = ch;
 
@@ -168,6 +175,7 @@ export function handleMarketBuy(world: WorldState, session: ClientSession, r: Pa
     session.send(w);
     return;
   }
+  world.syncCharacterCache(p.character.id);
   p.character.lucci = res.buyerLucci;
   w.u16(0);
   w.u32(res.listing.item_id); // sub_5E0DBC L424180: sub_61C8CF(catalog, v25) item catalog lookup!

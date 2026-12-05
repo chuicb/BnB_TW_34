@@ -24,14 +24,27 @@
  */
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
-import { toClientGuildGrade, writeInventoryItem, writeUserSummary } from "../codec/structs.ts";
+import { toClientGuildGrade, TW_TZ_OFFSET_MS, writeInventoryItem, writeUserSummary } from "../codec/structs.ts";
 import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER, ipv4ToHostU32 } from "../config.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { sendSystemNotice } from "./common.ts";
 import { sendRoomListPage } from "./lobby.ts";
 import { leaveCurrentRoom } from "./room.ts";
-import { sendSquareBootstrap } from "./square.ts";
+import { leaveSquare, sendSquareBootstrap } from "./square.ts";
+
+function kickDuplicateSessions(world: WorldState, accountId: number, except: ClientSession): void {
+  for (const s of [...world.sessions]) {
+    if (s === except || s.closed) continue;
+    if (!s.players.some((p) => p.account.id === accountId)) continue;
+    const kick = PacketWriter.withOpcode(14, 3);
+    kick.u8(1);
+    s.send(kick);
+    if (s.service === "channel") leaveCurrentRoom(world, s);
+    else if (s.service === "square") leaveSquare(world, s);
+    s.close();
+  }
+}
 
 /**
  * C->S 0 (sub_626F1D): initial client resource version sync -> S->C 192, 2, 1, 51 (all Mode 3).
@@ -110,6 +123,7 @@ export async function handleLoginAuth(
       return;
     }
     const res = await world.db.verifyLogin(c.username, c.password, world.config.autoRegister);
+    if (session.closed) return;
     if (!res.ok) {
       if (res.code === "not_found" || res.code === "wrong_password") {
         // CA.exe sub_5D5042: code 1 = ErrLoginNotRegistered ("帳號或密碼錯誤")
@@ -121,11 +135,11 @@ export async function handleLoginAuth(
         ban.u8(4);
         ban.u8(authed.length); // banned player slot index (0 or 1)
         const until = res.banUntil;
-        // Treat far-future bans (>= 10 years out) as permanent (0, 0)
+        // Treat far-future bans (>= 10 years out) as permanent (0, 0); display month/day in TW time (UTC+8).
         if (until && until - Date.now() < 10 * 365 * 86400 * 1000) {
-          const dt = new Date(until);
-          ban.u16(dt.getMonth() + 1);
-          ban.u16(dt.getDate());
+          const dt = new Date(until + TW_TZ_OFFSET_MS);
+          ban.u16(dt.getUTCMonth() + 1);
+          ban.u16(dt.getUTCDate());
         } else {
           ban.u16(0);
           ban.u16(0);
@@ -135,15 +149,14 @@ export async function handleLoginAuth(
       return;
     }
 
-    // Kick duplicate login on another channel session if present
-    const dup = world.findOnlineByAccountId(res.account.id, "channel");
-    if (dup && dup !== session) {
-      const kick = PacketWriter.withOpcode(14, 3);
-      kick.u8(1);
-      dup.send(kick);
-      leaveCurrentRoom(world, dup);
-      dup.close();
+    // Prevent the same account from being bound to both 1P and 2P on one session.
+    if (authed.some((a) => a.account.id === res.account.id)) {
+      sendLoginFail(session, 2);
+      return;
     }
+
+    // Kick duplicate login across all services (login/channel/shop/square) if present.
+    kickDuplicateSessions(world, res.account.id, session);
 
     const token = world.issueAuthToken({
       accountId: res.account.id,
@@ -266,15 +279,58 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
             return;
           }
           if (session.primary) {
-            world.db.renameCharacter(session.primary.character.id, n1);
-            session.primary.character = world.db.getCharacterById(session.primary.character.id)!;
-            if (mode === 2 && session.players[1]) {
-              world.db.renameCharacter(session.players[1].character.id, n2);
-              session.players[1].character = world.db.getCharacterById(session.players[1].character.id)!;
+            // Authenticated rename via C->S 4 requires and consumes Rename Card (item_id 3003) per player.
+            const card1 = world.db.getInventoryByItemId(session.primary.character.id, 3003);
+            const card2 =
+              mode === 2 && session.players[1]
+                ? world.db.getInventoryByItemId(session.players[1].character.id, 3003)
+                : null;
+            if (!card1 || (mode === 2 && session.players[1] && !card2)) {
+              w.u8(1);
+              session.send(w);
+              return;
             }
+            const renamed = world.db.db.transaction(() => {
+              if (!world.db.renameCharacter(session.primary!.character.id, n1)) return false;
+              if (card1.quantity > 1) {
+                world.db.db
+                  .query("UPDATE inventory SET quantity = quantity - 1 WHERE uid = ?")
+                  .run(card1.uid);
+              } else {
+                world.db.deleteInventoryItem(session.primary!.character.id, card1.uid);
+              }
+              if (mode === 2 && session.players[1] && card2) {
+                if (!world.db.renameCharacter(session.players[1].character.id, n2)) {
+                  throw new Error("2P rename conflict");
+                }
+                if (card2.quantity > 1) {
+                  world.db.db
+                    .query("UPDATE inventory SET quantity = quantity - 1 WHERE uid = ?")
+                    .run(card2.uid);
+                } else {
+                  world.db.deleteInventoryItem(session.players[1].character.id, card2.uid);
+                }
+              }
+              return true;
+            });
+            let ok = false;
+            try {
+              ok = renamed();
+            } catch {
+              ok = false;
+            }
+            if (!ok) {
+              w.u8(1);
+              session.send(w);
+              return;
+            }
+            world.syncCharacterCache(session.primary.character.id);
+            if (mode === 2 && session.players[1]) world.syncCharacterCache(session.players[1].character.id);
           } else {
-            await world.db.createAccount(n1, n1, n1, g1);
-            if (mode === 2) await world.db.createAccount(n2, n2, n2, g2);
+            // Beanfun TW nickname creation without password uses an unguessable CSPRNG password (never pwd === user).
+            await world.db.createAccount(n1, crypto.randomUUID(), n1, g1);
+            if (mode === 2) await world.db.createAccount(n2, crypto.randomUUID(), n2, g2);
+            if (session.closed) return;
           }
           w.u8(0);
           session.send(w);
@@ -301,6 +357,7 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
     return;
   }
   await world.db.createAccount(id, pwd, id, gender);
+  if (session.closed) return;
   const w = PacketWriter.withOpcode(6, 3);
   w.u8(0);
   session.send(w);
@@ -332,13 +389,20 @@ export async function handleExtRegister(world: WorldState, session: ClientSessio
   for (let i = 0; i < 3 && r.remaining >= 2; i++) r.str();
   const gender = r.remaining >= 1 ? r.u8() : 0;
   for (let i = 0; i < 2 && r.remaining >= 2; i++) r.str(); // trailing optional strings at L163788
-  if (!id || !pwd || world.db.findAccountByUsername(id) !== null) {
+  if (
+    !id ||
+    !pwd ||
+    id.length > 24 ||
+    world.db.findAccountByUsername(id) !== null ||
+    world.db.isNicknameTaken(id)
+  ) {
     const w = PacketWriter.withOpcode(36, 3);
     w.u8(1);
     session.send(w);
     return;
   }
   await world.db.createAccount(id, pwd, id, gender);
+  if (session.closed) return;
   const w = PacketWriter.withOpcode(36, 3);
   w.u8(0);
   session.send(w);
@@ -467,8 +531,10 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
   }
 
   const authed: ClientSession["players"] = [];
+  const seenAccountIds = new Set<number>();
   let targetChannelId = world.config.channels[0]?.id ?? 1;
   let targetChannelType = world.config.channels[0]?.channelType ?? 1;
+  const now = Date.now();
 
   for (const e of entries) {
     const tok = world.authTokens.get(e.authKey);
@@ -478,28 +544,48 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
       session.send(deny);
       return;
     }
-    const account = world.db.getAccountById(tok.accountId);
-    const character = world.db.getCharacterById(tok.charId);
-    if (!account || !character) {
+    const cleanUid = e.userId.trim().toLowerCase();
+    if (
+      cleanUid.length > 0 &&
+      cleanUid !== tok.username.toLowerCase() &&
+      cleanUid !== tok.nickname.toLowerCase()
+    ) {
       const deny = PacketWriter.withOpcode(14, 3);
       deny.u8(2);
       session.send(deny);
       return;
     }
+    if (seenAccountIds.has(tok.accountId)) {
+      const deny = PacketWriter.withOpcode(14, 3);
+      deny.u8(2);
+      session.send(deny);
+      return;
+    }
+    const account = world.db.getAccountById(tok.accountId);
+    const character = world.db.getCharacterById(tok.charId);
+    if (!account || !character || (account.ban_until !== null && account.ban_until > now)) {
+      const deny = PacketWriter.withOpcode(14, 3);
+      deny.u8(2);
+      session.send(deny);
+      return;
+    }
+    seenAccountIds.add(account.id);
     targetChannelId = tok.targetChannelId;
     targetChannelType = tok.targetChannelType;
     authed.push({ authKey: tok.authKey, account, character });
   }
 
   session.players = authed;
-  session.channelId = targetChannelId;
-  session.channelType = targetChannelType;
-
   if (session.service === "square") {
+    const sq = world.config.channels.find((c) => c.isSquare);
+    session.channelId = sq?.id ?? 99;
+    session.channelType = sq?.channelType ?? 120;
     sendSquareBootstrap(world, session);
     return;
   }
 
+  session.channelId = targetChannelId;
+  session.channelType = targetChannelType;
   sendChannelBootstrap(world, session);
 }
 
@@ -654,9 +740,11 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
   const destType = r.u8(); // 1 = shop, 2 = market
   const count = Math.min(2, Math.max(1, r.u8()));
   const authed: ClientSession["players"] = [];
+  const seenAccountIds = new Set<number>();
+  const now = Date.now();
 
   for (let i = 0; i < count; i++) {
-    r.str(); // userId
+    const userId = r.str();
     const authKey = r.u32();
     const tok = world.authTokens.get(authKey);
     if (!tok) {
@@ -665,9 +753,32 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
       session.send(deny);
       return;
     }
+    const cleanUid = userId.trim().toLowerCase();
+    if (
+      cleanUid.length > 0 &&
+      cleanUid !== tok.username.toLowerCase() &&
+      cleanUid !== tok.nickname.toLowerCase()
+    ) {
+      const deny = PacketWriter.withOpcode(14, 3);
+      deny.u8(2);
+      session.send(deny);
+      return;
+    }
+    if (seenAccountIds.has(tok.accountId)) {
+      const deny = PacketWriter.withOpcode(14, 3);
+      deny.u8(2);
+      session.send(deny);
+      return;
+    }
     const account = world.db.getAccountById(tok.accountId);
     const character = world.db.getCharacterById(tok.charId);
-    if (!account || !character) return;
+    if (!account || !character || (account.ban_until !== null && account.ban_until > now)) {
+      const deny = PacketWriter.withOpcode(14, 3);
+      deny.u8(2);
+      session.send(deny);
+      return;
+    }
+    seenAccountIds.add(account.id);
     session.channelId = tok.targetChannelId;
     session.channelType = tok.targetChannelType;
     authed.push({ authKey: tok.authKey, account, character });

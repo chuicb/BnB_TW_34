@@ -42,6 +42,12 @@ export interface ServerConfig {
   assetsDir: string;
   /** Auto-create accounts on first login if unknown (handy for private/dev servers). */
   autoRegister: boolean;
+  /** Allow any logged-in account to invoke /lucci, /cash, /notice (default: false, requires accounts.is_gm = 1). */
+  enableOpenGmCommands: boolean;
+  /** Maximum concurrent TCP connections across all services (0 = unlimited). */
+  maxConnections: number;
+  /** Idle TCP session disconnect timeout in ms (0 = disabled). */
+  idleTimeoutMs: number;
   motd: string;
   verbose: boolean;
   channels: ChannelDef[];
@@ -70,11 +76,22 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
   const squarePort = overrides.squarePort ?? Number(process.env.BNB_SQUARE_PORT ?? 3842);
   const udpRelayPort = overrides.udpRelayPort ?? Number(process.env.BNB_UDP_RELAY_PORT ?? 3850);
 
+  const publicIp = (
+    overrides.publicIp ??
+    process.env.BNB_PUBLIC_IP ??
+    process.env.BNB_PUBLIC_HOST ??
+    "127.0.0.1"
+  ).trim();
+  // Validate eagerly at startup so hostnames fail fast with a clear message (CA.exe wire fields require IPv4).
+  ipv4ToHostU32(publicIp);
+
   return {
     bindHost: overrides.bindHost ?? process.env.BNB_BIND_HOST ?? "0.0.0.0",
-    publicIp: overrides.publicIp ?? process.env.BNB_PUBLIC_IP ?? process.env.BNB_PUBLIC_HOST ?? "127.0.0.1",
+    publicIp,
     loginPort,
-    loginUdpPort: overrides.loginUdpPort ?? loginPort + 1,
+    loginUdpPort:
+      overrides.loginUdpPort ??
+      (process.env.BNB_LOGIN_UDP_PORT ? Number(process.env.BNB_LOGIN_UDP_PORT) : loginPort + 1),
     channelPort,
     shopPort,
     squarePort,
@@ -82,6 +99,12 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     dbPath: overrides.dbPath ?? process.env.BNB_DB_PATH ?? "data/bnb_tw34.db",
     assetsDir: overrides.assetsDir ?? process.env.BNB_ASSETS_DIR ?? "..",
     autoRegister: overrides.autoRegister ?? (process.env.BNB_AUTO_REGISTER ?? "true") !== "false",
+    enableOpenGmCommands:
+      overrides.enableOpenGmCommands ?? process.env.BNB_OPEN_GM_COMMANDS === "true",
+    maxConnections:
+      overrides.maxConnections ?? Number(process.env.BNB_MAX_CONNECTIONS ?? 2048),
+    idleTimeoutMs:
+      overrides.idleTimeoutMs ?? Number(process.env.BNB_IDLE_TIMEOUT_MS ?? 0),
     motd: overrides.motd ?? process.env.BNB_MOTD ?? "歡迎來到爆爆王 TW v34 伺服器！",
     verbose: overrides.verbose ?? process.env.BNB_VERBOSE === "true",
     channels: overrides.channels ?? [

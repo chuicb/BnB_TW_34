@@ -18,9 +18,24 @@ export interface AuthenticatedPlayer {
 
 export interface ExchangeOffer {
   lucci: number;
-  items: Array<{ itemUid: number; itemId: number; expireDate: Date | null }>;
+  items: Array<{ itemUid: number; itemId: number; quantity: number; expireDate: Date | null }>;
   locked: boolean;
   confirmed: boolean;
+}
+
+export interface PendingCoupleProposal {
+  fromCharId: number;
+  fromPlayerIdx: number;
+  fromName: string;
+  message: string;
+  ringType: number;
+}
+
+export interface PendingGuildInvite {
+  guildId: number;
+  fromCharId: number;
+  fromName: string;
+  issuedAt: number;
 }
 
 export interface SessionSocketData {
@@ -38,6 +53,9 @@ export class ClientSession {
   public readonly codec: ServerFrameCodec;
   public readonly remoteAddress: string;
   public closed = false;
+  public lastActivityAt = Date.now();
+  public lastQmarkAt = 0;
+  public lastEmoteAt = 0;
   private pendingWrites: Uint8Array[] = [];
   private pendingBytes = 0;
   private dispatchChain: Promise<void> | null = null;
@@ -58,17 +76,18 @@ export class ClientSession {
   /** Active square slot when inside CSquareStage. */
   public squareSlot = -1;
 
-  /** Pending incoming couple proposal. */
-  public pendingProposal: {
-    fromCharId: number;
-    fromPlayerIdx: number;
-    fromName: string;
-    message: string;
-    ringType: number;
-  } | null = null;
+  /** Pending incoming couple proposals keyed by target character id (supports 1P & 2P independently). */
+  public pendingProposals = new Map<number, PendingCoupleProposal>();
 
-  /** Pending incoming room/exchange invite. */
+  /** Pending incoming room/exchange invite sender nickname & allowed room keys ("chId:roomId:roomKey"). */
   public pendingInviteFrom: string | null = null;
+  public invitedRooms = new Set<string>();
+
+  /** Pending guild invite sent via C->S 354. */
+  public pendingGuildInvite: PendingGuildInvite | null = null;
+
+  /** Pending incoming Square PK challenges (keyed by challenger square slotIdx). */
+  public pendingPkChallenges = new Set<number>();
 
   /** Client stage tracker for server-side routing hints. */
   public stage:
@@ -138,7 +157,7 @@ export class ClientSession {
 
   /**
    * Queue a packet handler strictly FIFO per session so back-to-back TCP packets
-   * never overtake an async handler (e.g. Argon2id password verification on C->S 15).
+   * never overtake an async handler (e.g. Argon2id password verification on C->S 2 / 4 / 31 / 35).
    */
   public enqueueDispatch(fn: () => Promise<void> | void, onError: (err: unknown) => void): void {
     const run = async () => {
@@ -207,11 +226,16 @@ export class ClientSession {
     this.pendingBytes += rem.length;
   }
 
+  /** Drop any buffered outbound chunks (called on close and disconnect cleanup). */
+  public clearTxQueue(): void {
+    this.pendingWrites = [];
+    this.pendingBytes = 0;
+  }
+
   public close(): void {
     if (this.closed) return;
     this.closed = true;
-    this.pendingWrites = [];
-    this.pendingBytes = 0;
+    this.clearTxQueue();
     try {
       this.socket.end();
     } catch {

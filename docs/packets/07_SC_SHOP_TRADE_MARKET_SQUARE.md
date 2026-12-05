@@ -131,7 +131,7 @@
 | Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
 |---|---|---|---|---|
 | `12, 20, 82, 83, 208, 261, 374` | — | 專屬覆寫 | `82`: 廣場 PK 開房回覆；`83`: PK 加入回覆（`0`=`u8, u16, u8, u8`）；其餘同共通／大廳 | 廣場共用封包 |
-| `327` | `0x0147` | `sub_5EACED` | `str squareName, str mapFile, u32 mapId` | **廣場地圖資訊**（對應 `C→S 366`） |
+| `327` | `0x0147` | `sub_5EACED` | `str mapName, str themeName, u32 serverTickMs` | **廣場地圖資訊**（`Map/<mapName>` 如 `Square01`、`Theme/<themeName>` 如 `Square`，對應 `C→S 366`） |
 | `328` | `0x0148` | `sub_5F08BF` → `5F08A0` | `u16 playerCnt, playerCnt × SquarePlayer` | **廣場初始全體玩家清單**（見下） |
 | `330` | `0x014A` | `sub_5F0878` | `SquarePlayer` | **新玩家進入廣場** |
 | `331` | `0x014B` | `sub_5EAE0D` | `u16 slotIdx` | **玩家離開廣場** |

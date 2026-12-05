@@ -99,6 +99,12 @@ export interface GameRoom {
   slots: RoomSlot[];
   /** Pending kick vote */
   kickVote?: { targetAuthKey: number; yes: number; no: number; voters: Set<number> };
+  /** Guards finishMatch against double-settlement within the same round. */
+  matchSettled: boolean;
+  /** Deduplicates broken destructible bricks ("x,y") per round so CS 134 cannot farm unlimited items. */
+  brokenBricks: Set<number>;
+  /** One-shot round timeout timer (auto-draws when timeLimitSec elapses). */
+  matchTimeoutTimer?: ReturnType<typeof setTimeout>;
   /** One-shot post-match S->C 185 probe timer (cleared on C->S 146 completion or room close). */
   matchReturnTimer?: ReturnType<typeof setTimeout>;
 }
@@ -162,8 +168,9 @@ export class WorldState {
   public readonly squarePlayers = new Map<number, SquarePlayerState>();
   public readonly squareDominoes = new Map<number, DominoState>();
   public squareGlobalState = 0;
+  public squareNextDominoId = 1;
+  public squareNextItemSeq = 1;
 
-  private nextAuthKey = 0x100001;
   private nextRoomKey = 0x500001;
   private nextRoundId = 1;
   private nextSquareSlot = 1;
@@ -192,7 +199,60 @@ export class WorldState {
   }
 
   public allocateAuthKey(): number {
-    return this.nextAuthKey++;
+    const buf = new Uint32Array(1);
+    for (let attempt = 0; attempt < 64; attempt++) {
+      crypto.getRandomValues(buf);
+      const key = (buf[0]! & 0x7fffffff) >>> 0;
+      if (key === 0) continue;
+      if (this.authTokens.has(key)) continue;
+      let inUse = false;
+      for (const s of this.sessions) {
+        if (s.players.some((p) => p.authKey === key)) {
+          inUse = true;
+          break;
+        }
+      }
+      if (!inUse) return key;
+    }
+    throw new Error("Failed to allocate unique CSPRNG authKey");
+  }
+
+  /** Refresh cached CharacterRow across all active sessions (channel/shop/square/login). */
+  public syncCharacterCache(charId: number): void {
+    const fresh = this.db.getCharacterById(charId);
+    if (!fresh) return;
+    for (const s of this.sessions) {
+      for (const p of s.players) {
+        if (p.character.id === charId) p.character = fresh;
+      }
+    }
+  }
+
+  /** Refresh cached AccountRow across all active sessions. */
+  public syncAccountCache(accountId: number): void {
+    const fresh = this.db.getAccountById(accountId);
+    if (!fresh) return;
+    for (const s of this.sessions) {
+      for (const p of s.players) {
+        if (p.account.id === accountId) p.account = fresh;
+      }
+    }
+  }
+
+  /** Clear all active room timers on server shutdown. */
+  public clearAllTimers(): void {
+    for (const rooms of this.roomsByChannel.values()) {
+      for (const room of rooms.values()) {
+        if (room.matchReturnTimer) {
+          clearTimeout(room.matchReturnTimer);
+          room.matchReturnTimer = undefined;
+        }
+        if (room.matchTimeoutTimer) {
+          clearTimeout(room.matchTimeoutTimer);
+          room.matchTimeoutTimer = undefined;
+        }
+      }
+    }
   }
 
   public issueAuthToken(entry: Omit<AuthTokenEntry, "authKey" | "issuedAt">): AuthTokenEntry {
@@ -351,9 +411,20 @@ export class WorldState {
     }
     if (roomId < 0) return null;
 
-    const maxPlayers = opts.maxPlayers ?? (opts.kind === "exchange" ? 2 : 8);
+    const defaultMax =
+      opts.kind === "exchange" ? 2 : opts.kind === "chatting" ? 12 : 8;
+    const requestedMax = opts.maxPlayers ?? defaultMax;
+    const slotCap =
+      opts.kind === "chatting" || opts.channelType === 128
+        ? 12
+        : (opts.channelType >= 43 && opts.channelType <= 71) ||
+            opts.channelType === 80 ||
+            opts.channelType === 81
+          ? 10
+          : 8;
+    const maxPlayers = Math.max(1, Math.min(slotCap, requestedMax));
     const slots: RoomSlot[] = [];
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < Math.max(10, slotCap); i++) {
       slots.push({
         slotIdx: i,
         state: i < maxPlayers ? "open" : "closed",
@@ -374,14 +445,16 @@ export class WorldState {
       });
     }
 
+    const cleanTitle = opts.title.trim().slice(0, 60);
+    const cleanPassword = opts.password.slice(0, 24);
     const room: GameRoom = {
       roomId,
       roomKey: this.nextRoomKey++,
       channelId: opts.channelId,
       channelType: opts.channelType,
       kind: opts.kind,
-      title: opts.title.trim() || `爆爆王房間 #${roomId}`,
-      password: opts.password,
+      title: cleanTitle || `爆爆王房間 #${roomId}`,
+      password: cleanPassword,
       gameMode: opts.gameMode,
       roomOption: opts.roomOption,
       mapId: opts.mapId || 1,
@@ -398,6 +471,8 @@ export class WorldState {
       bombs: new Map(),
       syncObjects: new Map(),
       slots,
+      matchSettled: false,
+      brokenBricks: new Set(),
     };
     rooms.set(roomId, room);
     return room;
@@ -430,6 +505,10 @@ export class WorldState {
     if (room.matchReturnTimer) {
       clearTimeout(room.matchReturnTimer);
       room.matchReturnTimer = undefined;
+    }
+    if (room.matchTimeoutTimer) {
+      clearTimeout(room.matchTimeoutTimer);
+      room.matchTimeoutTimer = undefined;
     }
     this.getChannelRooms(room.channelId).delete(room.roomId);
     return true;

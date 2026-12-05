@@ -29,6 +29,7 @@ const USERS_PER_PAGE = 11;
  * Note: clears client pending flag *(CUserListMan + 1049) = 0.
  */
 export function handleAllUsersPage(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated) return;
   const pageIdx = r.remaining >= 2 ? r.u16() : 0;
   const entries = world
     .getChannelSessions(session.channelId)
@@ -78,6 +79,7 @@ export function sendRoomListPage(world: WorldState, session: ClientSession, page
 
 /** C->S 79: Request lobby waiting players page -> S->C 69 (sub_4C50F2). */
 export function handleWaitingUserList(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated) return;
   const pageIdx = r.remaining >= 2 ? r.u16() : 0;
   const lobbySessions = world.getLobbySessions(session.channelId);
   const entries = lobbySessions.flatMap((s) => s.players.map((p) => p.character));
@@ -94,6 +96,7 @@ export function handleWaitingUserList(world: WorldState, session: ClientSession,
 
 /** C->S 67: Query room details -> S->C 86 ('V', sub_4E51B3: u8 1=ok, 8/12 slots, u32 mapId; 0=NotValidRoomInfo!). */
 export function handleRoomDetail(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated) return;
   const roomId = r.u16();
   const roomKey = r.u32();
   const room = world.getRoom(session.channelId, roomId);
@@ -186,15 +189,25 @@ export function handleRoomInvite(world: WorldState, session: ClientSession, r: P
   const targetName = r.str().trim();
   const roomKind = r.remaining >= 1 ? r.u8() : 0;
 
-  const target = world.findOnlineByNicknameOnService(targetName, "channel");
-  if (!target) return;
+  // Caller must actually be a member of the room they are inviting into.
+  if (session.roomId !== roomId) return;
   const room = world.getRoom(session.channelId, roomId);
-  if (!room) return;
+  if (!room || (roomKey !== 0 && roomKey !== room.roomKey)) return;
+  const target = world.findOnlineByNicknameOnService(targetName, "channel");
+  if (!target || target === session) return;
+
+  // Record invite so invited player can bypass room password on C->S 76.
+  target.pendingInviteFrom = p.character.nickname;
+  target.invitedRooms.add(`${room.channelId}:${room.roomId}:${room.roomKey}`);
+  if (target.invitedRooms.size > 32) {
+    const first = target.invitedRooms.values().next().value;
+    if (first !== undefined) target.invitedRooms.delete(first);
+  }
 
   // S->C 24 (sub_4EA384): chType==128 (sub_621479) reads u8 isChatting before roomTitle and u8 roomKind after!
   const w = PacketWriter.withOpcode(24, 3);
   w.u16(room.roomId);
-  w.u32(roomKey || room.roomKey);
+  w.u32(room.roomKey);
   w.str(p.character.nickname);
   if (isExchangeChannel(room.channelType)) {
     w.u8(room.kind === "chatting" ? 1 : roomKind);
@@ -208,6 +221,7 @@ export function handleRoomInvite(world: WorldState, session: ClientSession, r: P
 
 /** C->S 104: Reply to room invite -> notify inviter if rejected. */
 export function handleRoomInviteReply(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated) return;
   const roomId = r.u16();
   r.u32(); // roomKey
   const response = r.u8();
@@ -220,8 +234,9 @@ export function handleRoomInviteReply(world: WorldState, session: ClientSession,
   }
 }
 
-/** C->S 319 / 326: Request Shop or UserMarket transition -> S->C 261 (sub_577CA3: u8 1 = ok!). */
+/** C->S 319: Request Shop transition -> S->C 261 (sub_577CA3: u8 1 = ok!). */
 export function handleRequestShopRedirect(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated) return;
   if (r.remaining >= 1) r.u8(); // subParam (0=shop, 1=market)
   if (session.roomId !== null) {
     const rm = world.getRoom(session.channelId, session.roomId);
@@ -236,6 +251,7 @@ export function handleRequestShopRedirect(world: WorldState, session: ClientSess
 
 /** C->S 326: Request entering UserMarket -> S->C 280 (sub_4DE88D: u8 1 = enter stage 19 CUserMarketStage). */
 export function handleRequestMarketRedirect(world: WorldState, session: ClientSession): void {
+  if (!session.isAuthenticated) return;
   if (session.roomId !== null) {
     const rm = world.getRoom(session.channelId, session.roomId);
     session.prevRoomId = session.roomId;
@@ -248,11 +264,22 @@ export function handleRequestMarketRedirect(world: WorldState, session: ClientSe
 
 /** C->S 388: Lobby requests redirect to Square server -> S->C 373 (sub_4E789C). */
 export function handleRequestSquareRedirect(world: WorldState, session: ClientSession): void {
+  if (!session.isAuthenticated) return;
   const sq = world.config.channels.find((c) => c.isSquare);
+  const sqId = sq?.id ?? 99;
+  const sqType = sq?.channelType ?? 120;
+  // Sync auth token target so subsequent C->S 6 on Square socket carries channelType=120 (sub_4C42FB extra u16).
+  for (const pl of session.players) {
+    const tok = world.authTokens.get(pl.authKey);
+    if (tok) {
+      tok.targetChannelId = sqId;
+      tok.targetChannelType = sqType;
+    }
+  }
   const w = PacketWriter.withOpcode(373, 3);
   w.u8(1); // v3 == 1 ok
-  w.u8(sq?.channelType ?? 120); // sub_6214E9() Square predicate matches 120 | 121
-  w.u32(sq?.id ?? 4);
+  w.u8(sqType); // sub_6214E5() ladder/square predicate matches 120 | 121
+  w.u32(sqId);
   w.u32(ipv4ToHostU32(world.config.publicIp)); // host-order IPv4 (client calls htonl!)
   w.u16(world.config.squarePort);
   session.send(w);
@@ -260,6 +287,7 @@ export function handleRequestSquareRedirect(world: WorldState, session: ClientSe
 
 /** C->S 389: Returning from Square back to Lobby -> S->C 13 (stage 11). */
 export function handleReturnFromSquare(world: WorldState, session: ClientSession): void {
+  if (!session.isAuthenticated) return;
   const p13 = PacketWriter.withOpcode(13, 3);
   p13.u8(1);
   p13.u8(1);
