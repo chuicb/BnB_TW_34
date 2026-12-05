@@ -1129,9 +1129,11 @@ export class GameDatabase {
     price: number,
     mainCat = 0,
     subCat = 0,
+    listingDays = 3,
   ): MarketListingRow | null {
     const cleanPrice = Math.trunc(price);
     if (!Number.isFinite(price) || cleanPrice <= 0 || cleanPrice > MAX_U32) return null;
+    const safeDays = Math.min(365, Math.max(1, Math.trunc(Number.isFinite(listingDays) ? listingDays : 3)));
     return this.db.transaction(() => {
       const now = Date.now();
       this.reclaimExpiredMarketListings(now);
@@ -1160,7 +1162,7 @@ export class GameDatabase {
           item.quantity,
           item.expire_ms,
           item.custom_text,
-          now + 3 * 86400000,
+          now + safeDays * 86400000,
           now,
         );
       return this.getMarketListingById(Number(res.lastInsertRowid));
@@ -1237,16 +1239,16 @@ export class GameDatabase {
     if (itemIds.length > 0) {
       const safeIds = itemIds.map((id) => Math.trunc(id)).filter((id) => Number.isFinite(id) && id > 0);
       if (safeIds.length > 0) {
-        const placeholders = safeIds.map(() => "?").join(",");
+        // Use SQLite json_each(?) as a single bind parameter so large custom catalogs never hit SQLITE_MAX_VARIABLE_NUMBER.
         return this.db
           .query(
             `SELECT m.*, c.nickname AS seller_name
              FROM market_listings m JOIN characters c ON c.id = m.seller_id
              WHERE m.status = 0 AND m.expires_at > ?
-               AND (LOWER(c.nickname) LIKE LOWER(?) ESCAPE '\\' OR m.item_id IN (${placeholders}))
+               AND (LOWER(c.nickname) LIKE LOWER(?) ESCAPE '\\' OR m.item_id IN (SELECT value FROM json_each(?)))
              ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
           )
-          .all(now, escaped, ...safeIds, pageSize, offset) as MarketListingRow[];
+          .all(now, escaped, JSON.stringify(safeIds), pageSize, offset) as MarketListingRow[];
       }
     }
     return this.db

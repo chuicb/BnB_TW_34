@@ -28,6 +28,8 @@ import type { ClientSession, ExchangeOffer } from "../net/session.ts";
 import { type Logger, createLogger } from "../util/logger.ts";
 
 export const AUTH_TOKEN_TTL_MS = 86_400_000; // 24 hours
+/** Hard ceiling on cached auth tokens to prevent unbounded memory growth under login floods. */
+export const MAX_AUTH_TOKENS = 16_384;
 
 export interface WorldMetrics {
   startedAt: number;
@@ -517,11 +519,25 @@ export class WorldState {
     return dupes;
   }
 
-  public issueAuthToken(entry: Omit<AuthTokenEntry, "authKey" | "issuedAt">): AuthTokenEntry {
+  public issueAuthToken(
+    entry: Omit<AuthTokenEntry, "authKey" | "issuedAt">,
+    maxTokens = MAX_AUTH_TOKENS,
+  ): AuthTokenEntry {
     const now = Date.now();
     // Prune stale tokens (>24h old and no longer held by any active session) to bound memory over long uptimes.
-    if (this.authTokens.size > 1000) {
+    if (this.authTokens.size > 1000 || this.authTokens.size >= maxTokens) {
       this.pruneStaleAuthTokens(now, AUTH_TOKEN_TTL_MS);
+    }
+    // Hard-cap eviction: if still at/above capacity inside the 24h TTL window, evict oldest inactive tokens first.
+    if (this.authTokens.size >= maxTokens) {
+      const activeKeys = new Set<number>();
+      for (const s of this.sessions) {
+        for (const pl of s.players) activeKeys.add(pl.authKey);
+      }
+      for (const key of this.authTokens.keys()) {
+        if (this.authTokens.size < maxTokens) break;
+        if (!activeKeys.has(key)) this.authTokens.delete(key);
+      }
     }
     const token: AuthTokenEntry = {
       ...entry,

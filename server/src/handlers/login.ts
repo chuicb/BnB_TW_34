@@ -259,7 +259,7 @@ export async function handleLoginAuth(
   w.u8(authed.length); // playerCount (1 or 2)
   for (const p of authed) {
     const ch = p.character;
-    w.u32(0); // f1: permissionId (sub_676AC0 — bit 10 controls S->C 80 megaphone!)
+    w.u32(0); // f1: permission/account flag byte (sub_676AC0 stores low char at dword_8D1AD0+3*i+53; item attr+56 & 0x400 is L471699)
     w.u32(0); // f2: restrictionId (sub_676ADA — non-zero shows ban/mute popup!)
     w.u16(0); // f3: restrictionMonth
     w.u16(0); // f4: restrictionDay
@@ -670,7 +670,7 @@ export function handleSelectChannel(world: WorldState, session: ClientSession, r
   if (r.remaining < 5) return;
   const chType = r.u8();
   const chId = r.u32();
-  const ch = world.getChannel(chId) ?? world.config.channels[0];
+  const ch = world.getChannel(chId);
   const curUsers = ch ? world.countChannelUsers(ch.id) : 0;
   const levelOk = ch
     ? session.players.every((p) => p.character.level >= ch.minLevel && p.character.level <= ch.maxLevel)

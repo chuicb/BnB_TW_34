@@ -5,12 +5,13 @@ import { join } from "node:path";
 import { decodeCp950, encodeCp950 } from "../src/codec/cp950.ts";
 import { oleDateToUnixMs, PacketReader, PacketWriter, unixMsToOleDate } from "../src/codec/packet.ts";
 import { decodeSsdFile, decodeSmartStream, encodeSmartStream, SmartStreamReader, SmartStreamWriter } from "../src/codec/smartStream.ts";
-import { buildConnectPayload } from "../src/codec/structs.ts";
+import { buildConnectPayload, writeGameResultForMode } from "../src/codec/structs.ts";
 import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER } from "../src/config.ts";
 import { adler32, crc8, crc32 } from "../src/crypto/crc.ts";
 import { ClientFrameCodec, ServerFrameCodec } from "../src/crypto/framing.ts";
 import {
   crossCheckMapsAgainstFxIndex,
+  crossCheckShopItemsAgainstPacks,
   decryptPackEntry,
   decryptPackIndex,
   encryptPackIndex,
@@ -28,7 +29,7 @@ import {
 } from "../src/crypto/packArchive.ts";
 import { S_DEC, S_ENC, sboxDec, sboxEnc } from "../src/crypto/sbox.ts";
 import { xorCbcDecrypt, xorCbcEncrypt } from "../src/crypto/xorCbc.ts";
-import { DEFAULT_MAPS } from "../src/data/catalogs.ts";
+import { DEFAULT_MAPS, DEFAULT_SHOP_ITEMS } from "../src/data/catalogs.ts";
 import { decodeMtUdpFrame, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
 import { buildMultiSvrSsd, parseMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
 
@@ -593,5 +594,66 @@ describe("Pack archive (.idx / .idd / .idd.zip) decoder (CA.exe sub_6FBE50 / sub
     expect(byEntry.get("Map/Patrit14")!.spawnCount).toBe(8);
     // 4 advisory warnings where DEFAULT_MAPS maxPlayers=8 exceeds binary spawnCount (4 or 6)
     expect(report.warnings.length).toBe(4);
+  });
+
+  test("crossCheckShopItemsAgainstPacks & S->C 151 u8/u16 saturation (Phase 38)", async () => {
+    const assetsDir = join(import.meta.dir, "..", "..");
+    const fxIdx = parsePackIndex(new Uint8Array(readFileSync(join(assetsDir, "Fx.idx"))), PACK_KEY_FX);
+    const charIdx = parsePackIndex(new Uint8Array(readFileSync(join(assetsDir, "CharTE.idx"))), PACK_KEY_TE);
+    const emoIdx = parsePackIndex(new Uint8Array(readFileSync(join(assetsDir, "EmoTE.idx"))), PACK_KEY_TE);
+
+    const sc = crossCheckShopItemsAgainstPacks(DEFAULT_SHOP_ITEMS, {
+      Fx: fxIdx,
+      CharTE: charIdx,
+      EmoTE: emoIdx,
+    });
+    expect(sc.checked).toBe(19);
+    // 16 exact (Icon/Slot000, Icon/CharDeco_I0000icon, Icon/Set_defaulticon), 2 prefixed (Shield, Dart), 1 missing (Needle)
+    expect(sc.exactMatches).toBe(16);
+    expect(sc.prefixedMatches.map((m) => `${m.resourceName}->${m.matched}`).sort()).toEqual([
+      "Dart->Fx:Item/Dart",
+      "Shield->Fx:Item/Shield",
+    ]);
+    expect(sc.missingResources.map((m) => m.resourceName)).toEqual(["Needle"]);
+
+    // Verify S->C 151 writeGameResultForMode saturates kills (u8) & gainedLucci (u16) instead of wrapping modulo
+    const w = PacketWriter.withOpcode(151, 3);
+    writeGameResultForMode(
+      w,
+      0,
+      { winTeam: 0, isDraw: false },
+      [
+        {
+          kind: 1,
+          authKey: 42,
+          teamId: 0,
+          isWinner: true,
+          rank: 1,
+          kills: 300,
+          totalExp: 999999,
+          leveledUp: true,
+          totalLucci: 999999,
+          gainedExp: 12000,
+          bonusExp: 5000,
+          gainedLucci: 70000,
+          guildBonus: 10,
+        },
+      ],
+    );
+    const r = new PacketReader(w.toBytes(), 3);
+    expect(r.u16()).toBe(151); // opcode
+    r.u8(); r.u8(); r.u8(); r.u8(); r.u8(); // 5B header
+    expect(r.u8()).toBe(1); // kind
+    expect(r.u32()).toBe(42); // authKey
+    expect(r.u8()).toBe(0); // teamId
+    expect(r.u8()).toBe(1); // isWinner
+    expect(r.u8()).toBe(1); // rank
+    expect(r.u8()).toBe(255); // kills saturated to u8 max (NOT 44!)
+    expect(r.u32()).toBe(999999); // totalExp
+    expect(r.u8()).toBe(1); // leveledUp
+    expect(r.u32()).toBe(999999); // totalLucci
+    expect(r.u16()).toBe(999); // gainedExp CA.exe cap
+    expect(r.u16()).toBe(999); // bonusExp CA.exe cap
+    expect(r.u16()).toBe(65535); // gainedLucci saturated to u16 max (NOT 4464!)
   });
 });

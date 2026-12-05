@@ -399,7 +399,7 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
   const shopItemId = r.u32();
   const targetName = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim();
   if (r.remaining < 2) return;
-  const giftMsg = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120);
+  const giftMsg = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120));
 
   const def = world.shopItemMap.get(shopItemId);
   const target = world.db.getCharacterByNickname(targetName);
@@ -827,7 +827,13 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
   session.lastQmarkAt = now;
   world.lastQmarkByCharId.set(p.character.id, now);
   world.dailyQmarkByCharId.set(p.character.id, { day: utcDay, count: nextDailyCount });
-  const lucciReward = 500;
+  const lucciReward = world.config.economy.qmarkLucciReward;
+  if (lucciReward <= 0) {
+    const empty = PacketWriter.withOpcode(214, 3);
+    empty.u32(0); // rewardKind 0 = disabled / no reward
+    session.send(empty);
+    return;
+  }
   p.character.lucci = world.db.adjustLucci(p.character.id, lucciReward);
   world.syncCharacterCache(p.character.id);
   const w = PacketWriter.withOpcode(214, 3);
@@ -917,7 +923,7 @@ export function handleQueryTargetWardrobe(world: WorldState, session: ClientSess
 export function handleUpdateIntro(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 3) return;
   const playerIdx = r.u8();
-  const intro = r.str().slice(0, 200);
+  const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
   world.db.updateCharacterProfile(p.character.id, { intro });
@@ -965,9 +971,11 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
     } else if (ticket && isInventoryExpired(ticket, now)) {
       return null;
     } else {
+      const cashPrice = world.config.economy.gachaCashPrice;
+      if (cashPrice <= 0) return null; // ticket-only mode
       const acc = world.db.getAccountById(p.account.id);
-      if (!acc || acc.cash_balance < 50) return null;
-      world.db.adjustCash(acc.id, -50);
+      if (!acc || acc.cash_balance < cashPrice) return null;
+      world.db.adjustCash(acc.id, -cashPrice);
     }
     return world.db.addInventoryItem(p.character.id, picked.itemId, picked.quantity, expireMs);
   })();

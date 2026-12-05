@@ -69,6 +69,12 @@ export async function dispatchClientPacket(
     return;
   }
 
+  // Block unauthenticated C->S 29 secondary-password checks on non-login sockets
+  // (still allowed on login pre-auth and on authenticated channel/shop sessions).
+  if (!session.isAuthenticated && opcode === 29 && session.service !== "login") {
+    return;
+  }
+
   switch (opcode) {
     // ---- General / Login / Handoff (0..47) ----
     case 0:

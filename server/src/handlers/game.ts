@@ -1161,8 +1161,14 @@ export function handlePickLucciBrick(world: WorldState, session: ClientSession, 
   const p = session.primary;
   if (p && !room.brokenBricks.has(brickKey) && room.brokenBricks.size < MAX_BRICK_REWARDS_PER_ROUND) {
     room.brokenBricks.add(brickKey);
-    p.character.lucci = world.db.adjustLucci(p.character.id, 10);
-    world.syncCharacterCache(p.character.id);
+    const brickReward = Math.max(
+      0,
+      Math.round(world.config.economy.lucciBrickReward * world.config.economy.lucciRate),
+    );
+    if (brickReward > 0) {
+      p.character.lucci = world.db.adjustLucci(p.character.id, brickReward);
+      world.syncCharacterCache(p.character.id);
+    }
   }
   const brickId = (room.nextBombId++ & 0xff) || 1;
   const w = PacketWriter.withOpcode(173, 3);

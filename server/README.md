@@ -55,7 +55,7 @@ bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.
 | Variable | Default | Description |
 |---|---|---|
 | `BNB_BIND_HOST` | `0.0.0.0` | Listen interface |
-| `BNB_PUBLIC_IP` | `127.0.0.1` | IPv4 advertised in `S→C 7`, `137`, `373` (host-order `u32`) |
+| `BNB_PUBLIC_IP` (`BNB_PUBLIC_HOST`) | `127.0.0.1` | IPv4 advertised in `S→C 7`, `137`, `373` (host-order `u32`; `BNB_PUBLIC_HOST` is legacy fallback) |
 | `BNB_LOGIN_PORT` | `3838` | Login TCP port |
 | `BNB_LOGIN_UDP_PORT` | `3839` | Login UDP probe port (defaults to `BNB_LOGIN_PORT + 1`) |
 | `BNB_CHANNEL_PORT` | `3840` | Channel / Lobby / Room / Game TCP port |
@@ -63,11 +63,36 @@ bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.
 | `BNB_SQUARE_PORT` | `3842` | Square TCP port |
 | `BNB_UDP_RELAY_PORT` | `3850` | UDP P2P relay port |
 | `BNB_DB_PATH` | `data/bnb_tw34.db` | SQLite database file path |
-| `BNB_ASSETS_DIR` | `..` | Directory of client `.ssd` files for `C→S 0` dynamic diff-sync (set empty to disable) |
-| `BNB_AUTO_REGISTER` | `true` | Auto-create account on first login (`false` to require registration) |
+| `BNB_SEED_WELCOME_COUPON` | `true` (`false` in Docker) | Seed default `WELCOME2026` coupon on startup |
+| `BNB_ASSETS_DIR` | `..` | Directory of client `.ssd` / `.idx` files for `C→S 0` hot-sync & validation (empty = disable) |
+| `BNB_CONFIG_FILE` | *(empty)* | Optional external JSON config override file (see `config.example.json`) |
+| `BNB_CHARGE_URL` | *(empty)* | Optional safe `http(s)` cash-charge URL passed in `S→C 16` / `S→C 224` |
+| `BNB_AUTO_REGISTER` | `true` (`false` in Docker) | Auto-create account on first login (`false` to require explicit registration) |
 | `BNB_OPEN_GM_COMMANDS` | `false` | Allow privileged GM slash commands for non-GM accounts (dev only) |
-| `BNB_MAX_CONNECTIONS` | `2048` | Max concurrent TCP connections across all listeners |
+| `BNB_MIN_PASSWORD_LEN` | `1` (`6` in Docker) | Minimum password length for registration / password changes (`1..128`) |
+| `BNB_ARGON2_MEMORY_KB` | `4096` (`19456` in Docker) | Argon2id memory cost in KiB (`4096..1048576`) |
+| `BNB_ARGON2_TIME_COST` | `1` (`2` in Docker) | Argon2id iteration/time cost (`1..20`) |
+| `BNB_ENABLE_CHAT_FILTER` | `false` | Mask chat, bubbles, room titles, memos, gifts & guild texts via `filterstr.ssd` |
+| `BNB_MAX_CONNECTIONS` | `2048` | Max concurrent TCP connections across all listeners (`0` = reject all) |
+| `BNB_MAX_CONNECTIONS_PER_IP` | `64` | Per-IP concurrent TCP connection cap |
 | `BNB_IDLE_TIMEOUT_MS` | `0` | Idle socket disconnect timeout in ms (`0` = disabled) |
+| `BNB_MATCH_LOAD_TIMEOUT_MS` | `30000` | Max wait (ms) for all room players to finish `C→S 130` map load |
+| `BNB_MATCH_RETURN_PROBE_MS` | `6000` | Delay (ms) after `S→C 151` before sending `S→C 185` return probe |
+| `BNB_MATCH_FORCE_RETURN_MS` | `15000` | Fallback wait (ms) after `S→C 185` before forcing return to waiting room |
+| `BNB_MARKET_TAX_BPS` | `0` | UserMarket seller proceeds tax in basis points (`0..5000` = `0%..50%`) |
+| `BNB_MARKET_LISTING_DAYS` | `3` | UserMarket listing expiration window in days (`1..365`) |
+| `BNB_GIFT_EXPIRE_DAYS` | `0` | Default gift expiration window in days (`0` = never expire, `1..3650`) |
+| `BNB_EXP_RATE` | `1` | Match settlement EXP reward multiplier (`0.1..100`) |
+| `BNB_LUCCI_RATE` | `1` | Match settlement & Lucci-brick reward multiplier (`0.1..100`) |
+| `BNB_GACHA_CASH_PRICE` | `50` | `C→S 310` gachapon Cash spin cost when no ticket is held (`0` = ticket required) |
+| `BNB_QMARK_LUCCI_REWARD` | `500` | `C→S 288` daily Q-mark Lucci reward (`0` = disabled) |
+| `BNB_LUCCI_BRICK_REWARD` | `10` | `C→S 134` base Lucci brick reward before `BNB_LUCCI_RATE` |
+| `BNB_UNCATALOGED_EXTEND_PRICE` | `500` | Fallback Lucci price for `C→S 285` on uncataloged items (`0` = disallow) |
+| `BNB_UNCATALOGED_EXTEND_DAYS` | `30` | Fallback extension duration in days for `C→S 285` on uncataloged items (`1..3650`) |
+| `BNB_UNCATALOGED_SELL_LUCCI` | `100` | Fallback Lucci payout for `C→S 286` on uncataloged items (`0` = disallow) |
+| `BNB_LOG_FORMAT` | `text` | Structured logging format (`text` \| `json` NDJSON) |
+| `BNB_METRICS_PORT` | `-1` | Optional HTTP `/health` & `/metrics` (`?format=prom`) port (`-1` = disabled, `0` = ephemeral) |
+| `BNB_METRICS_HOST` | `127.0.0.1` | Bind address for optional HTTP `/health` & `/metrics` listener |
 | `BNB_MOTD` | `歡迎來到爆爆王 TW v34 伺服器！` | Welcome banner |
 | `BNB_VERBOSE` | `false` | Log connections and unhandled opcodes |
 
@@ -80,7 +105,7 @@ docker compose up -d --build    # Exposes 3838, 3840-3842 TCP + 3839, 3850 UDP
 docker compose ps               # Built-in UDP probe healthcheck (030005a6 -> 030002b3)
 ```
 
-`docker-compose.yml` mounts `./data` for the SQLite WAL database and read-only binds `../{csysstr,filterstr,fxdynimginfo}.ssd` into `/assets` for `C→S 0` dynamic hot-sync.
+`docker-compose.yml` mirrors `Dockerfile`'s production-safe defaults (`BNB_AUTO_REGISTER=false`, `BNB_SEED_WELCOME_COUPON=false`, `BNB_MIN_PASSWORD_LEN=6`, Argon2id `19456 KiB / 2`), mounts `./data` for the SQLite WAL database, and read-only binds `../{csysstr,filterstr,fxdynimginfo}.ssd` + `../Fx.idx` into `/assets` for `C→S 0` dynamic hot-sync and offline `check-config` cross-checking.
 
 ## GM / Admin CLI (`src/tools/adminCli.ts`)
 

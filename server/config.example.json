@@ -13,7 +13,11 @@
     "lucciRate": 1.0,
     "uncatalogedExtendPrice": 500,
     "uncatalogedExtendDays": 30,
-    "uncatalogedSellLucci": 100
+    "uncatalogedSellLucci": 100,
+    "gachaCashPrice": 50,
+    "qmarkLucciReward": 500,
+    "lucciBrickReward": 10,
+    "marketListingDays": 3
   },
   "extraShopItems": [
     {

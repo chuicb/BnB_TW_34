@@ -160,7 +160,7 @@ export function handleCreateRoom(world: WorldState, session: ClientSession, r: P
     }
   }
 
-  title = title.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 40);
+  title = world.filterChat(title.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 40));
   password = password.slice(0, 16);
   leaveCurrentRoom(world, session);
 
@@ -172,6 +172,7 @@ export function handleCreateRoom(world: WorldState, session: ClientSession, r: P
       ? "practice"
       : "battle";
 
+  const mapMaxPlayers = kind === "battle" ? world.mapDefMap.get(mapId)?.maxPlayers : undefined;
   const room = world.createRoom({
     channelId: session.channelId,
     channelType: session.channelType,
@@ -181,6 +182,7 @@ export function handleCreateRoom(world: WorldState, session: ClientSession, r: P
     gameMode,
     roomOption,
     mapId,
+    ...(mapMaxPlayers !== undefined ? { maxPlayers: mapMaxPlayers } : {}),
   });
 
   if (!room) {
@@ -639,7 +641,8 @@ export function handleUpdateRoomTitle(world: WorldState, session: ClientSession,
   const rawTitle = r.str();
   if (r.remaining < 2) return;
   const rawPass = r.str();
-  room.title = rawTitle.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 40) || room.title;
+  room.title =
+    world.filterChat(rawTitle.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 40)) || room.title;
   room.password = rawPass.slice(0, 16);
   if (r.remaining >= 1) room.roomOption = r.u8();
   if (r.remaining >= 1) room.gameMode = r.u8();

@@ -129,7 +129,7 @@ export function runCheckConfig(configPath?: string): string {
     `maps          : ${merged.maps.length} (+${cfg.extraMaps.length} override/extra)`,
     `packages      : ${merged.packageMap.size} bundles / ${merged.packages.length} entries (+${cfg.extraPackages.length} override/extra)`,
     `quests        : ${merged.quests.length} (+${cfg.extraQuests.length} override/extra)`,
-    `economy       : starter=${cfg.economy.starterLucci}L/${cfg.economy.starterCash}C tax=${cfg.economy.marketTaxBps}bps giftExp=${cfg.economy.giftExpireDays}d exp=${cfg.economy.expRate}x lucci=${cfg.economy.lucciRate}x uncatExt=${cfg.economy.uncatalogedExtendPrice}L/${cfg.economy.uncatalogedExtendDays}d uncatSell=${cfg.economy.uncatalogedSellLucci}L`,
+    `economy       : starter=${cfg.economy.starterLucci}L/${cfg.economy.starterCash}C tax=${cfg.economy.marketTaxBps}bps listDays=${cfg.economy.marketListingDays}d giftExp=${cfg.economy.giftExpireDays}d exp=${cfg.economy.expRate}x lucci=${cfg.economy.lucciRate}x gacha=${cfg.economy.gachaCashPrice}C qmark=${cfg.economy.qmarkLucciReward}L brick=${cfg.economy.lucciBrickReward}L uncatExt=${cfg.economy.uncatalogedExtendPrice}L/${cfg.economy.uncatalogedExtendDays}d uncatSell=${cfg.economy.uncatalogedSellLucci}L`,
   ];
   const fxIdxPath = join(cfg.assetsDir, "Fx.idx");
   if (existsSync(fxIdxPath)) {
@@ -162,15 +162,16 @@ export async function runInspectAssets(
   const report = await inspectClientAssets(cfg.assetsDir, merged.maps, {
     verifyMaps: options.verifyMaps,
     verifyAllMaps: options.verifyAllMaps,
+    shopItems: merged.shopItems,
   });
 
   if (options.json) {
     return { output: JSON.stringify(report, null, 2), ok: report.ok };
   }
 
-  const warnSuffix = report.warnings.length > 0 ? `, ${report.warnings.length} warning(s)` : "";
+  const warnSuffix = report.warnings.length > 0 ? ` [${report.warnings.length} warning(s)]` : "";
   const lines: string[] = [
-    `Client Assets Audit (${report.assetsDir}): ${report.ok ? `OK${warnSuffix}` : `FAILED (${report.errors.length} issue(s)${warnSuffix})`}`,
+    `Client Assets Audit (${report.assetsDir}): ${report.ok ? `OK${warnSuffix}` : `FAILED (${report.errors.length} issue(s))${warnSuffix}`}`,
   ];
   for (const p of report.packs) {
     if (!p.idxPresent) {
@@ -206,6 +207,12 @@ export async function runInspectAssets(
     const mc = report.mapCrossCheck;
     lines.push(
       `  MapCheck  : ${mc.checked} server maps checked (missingFiles=${mc.missingFiles.length}, missingThemes=${mc.missingThemes.length})`,
+    );
+  }
+  if (report.shopCrossCheck) {
+    const sc = report.shopCrossCheck;
+    lines.push(
+      `  ShopCheck : ${sc.checked} shop resourceNames checked (exact=${sc.exactMatches}, prefixed=${sc.prefixedMatches.length}, missing=${sc.missingResources.length})`,
     );
   }
   if (report.mapBinaryChecks.length > 0) {

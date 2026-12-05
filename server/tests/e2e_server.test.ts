@@ -9935,4 +9935,330 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       p37Srv.stop();
     }
   });
+
+  test("54) Phase 38: pre-auth CS 29 guard, CS 5 strict channelId, authTokens cap, map maxPlayers, searchMarket json_each, expanded filterChat & economy config", async () => {
+    const p38Srv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        dbPath: ":memory:",
+        assetsDir: "..",
+        enableChatFilter: true,
+        extraMaps: [
+          {
+            id: 9,
+            code: 9,
+            themeType: 8,
+            name: "沙漠 01",
+            desc: "4-spawn override",
+            fileName: "Desert01",
+            themeFile: "Desert",
+            rgbColor: 0xddaa55,
+            modeFlags: 0,
+            minPlayers: 1,
+            maxPlayers: 4,
+          },
+        ],
+        economy: {
+          lucciRate: 2,
+          gachaCashPrice: 120,
+          qmarkLucciReward: 250,
+          lucciBrickReward: 15,
+          marketListingDays: 7,
+        },
+      }),
+    );
+    try {
+      const u1 = await loginAndEnterChannel(p38Srv, "p38_u1", "pw1234");
+      const u2 = await loginAndEnterChannel(p38Srv, "p38_u2", "pw1234");
+      const ch1 = p38Srv.db.getCharacterByNickname("p38_u1")!;
+      const ch2 = p38Srv.db.getCharacterByNickname("p38_u2")!;
+      const acc1 = p38Srv.db.getAccountById(ch1.account_id)!;
+
+      // (1) Unauthenticated C->S 29 is blocked on channel/shop/square sockets, allowed on login & authenticated channel
+      for (const port of [p38Srv.ports.channelTcp, p38Srv.ports.shopTcp, p38Srv.ports.squareTcp]) {
+        const raw = await TestClient.open(port);
+        const w29 = PacketWriter.withOpcode(29, 2);
+        w29.str("p38_u1");
+        w29.str("pw1234");
+        raw.send(w29);
+        expect(await raw.waitOpcode(33, 60).then(() => true, () => false)).toBe(false);
+        raw.close();
+      }
+      // Login socket pre-auth C->S 29 still responds S->C 33(0)
+      const loginRaw = await TestClient.open(p38Srv.ports.loginTcp);
+      const l29 = PacketWriter.withOpcode(29, 2);
+      l29.str("p38_u1");
+      l29.str("pw1234");
+      loginRaw.send(l29);
+      expect((await loginRaw.waitOpcode(33)).reader.u8()).toBe(0);
+
+      // (2) C->S 5 with invalid channelId=9999 returns S->C 7(0) failure (no silent fallback to channel 1)
+      const authW = PacketWriter.withOpcode(2, 2);
+      authW.u8(1);
+      authW.encStr("p38_ch", ENC_STR_KEY_USER);
+      authW.encStr("pw1234", ENC_STR_KEY_PASS);
+      authW.raw(new Uint8Array(16));
+      authW.u32(0);
+      authW.u32(0x7f000001);
+      loginRaw.send(authW);
+      await loginRaw.waitOpcode(4);
+      const badSel = PacketWriter.withOpcode(5, 2);
+      badSel.u8(1);
+      badSel.u32(9999);
+      loginRaw.send(badSel);
+      const p7 = (await loginRaw.waitOpcode(7)).reader;
+      expect(p7.u8()).toBe(0);
+      expect(p7.u8()).toBe(1);
+      expect(p7.u32()).toBe(9999);
+      loginRaw.close();
+
+      // (3) authTokens hard cap evicts oldest inactive tokens while keeping active session tokens
+      const activeKey = u1.authKey;
+      const inactiveFirst = p38Srv.world.issueAuthToken({
+        accountId: acc1.id,
+        username: "p38_u1",
+        charId: ch1.id,
+        nickname: "p38_u1",
+        targetChannelId: 1,
+        targetChannelType: 1,
+      });
+      for (let i = 0; i < 6; i++) {
+        p38Srv.world.issueAuthToken(
+          {
+            accountId: acc1.id,
+            username: "p38_u1",
+            charId: ch1.id,
+            nickname: "p38_u1",
+            targetChannelId: 1,
+            targetChannelType: 1,
+          },
+          5, // explicit small maxTokens cap for unit check
+        );
+      }
+      expect(p38Srv.world.authTokens.has(activeKey)).toBe(true);
+      expect(p38Srv.world.authTokens.has(inactiveFirst.authKey)).toBe(false);
+      expect(p38Srv.world.authTokens.size).toBeLessThanOrEqual(5);
+
+      // (4) handleCreateRoom adopts overridden map maxPlayers (Desert01 = 4) & applies filterChat to room title
+      const badWord = p38Srv.world.chatFilterWords[0]!;
+      expect(badWord.length).toBeGreaterThan(0);
+      const cr = PacketWriter.withOpcode(75, 2);
+      cr.str(`room ${badWord} test`);
+      cr.str("");
+      cr.u8(0); // gameMode 0
+      cr.u8(1); // pCnt
+      cr.u8(0); // charId
+      cr.u32(9); // Desert01 (overridden maxPlayers: 4)
+      u1.chClient.send(cr);
+      const r82 = (await u1.chClient.waitOpcode(82)).reader;
+      expect(r82.u8()).toBe(0); // ok
+      const rid = r82.u16();
+      const createdRoom = p38Srv.world.getRoom(1, rid)!;
+      expect(createdRoom.maxPlayers).toBe(4);
+      expect(createdRoom.slots[3]!.state).toBe("open");
+      expect(createdRoom.slots[4]!.state).toBe("closed");
+      expect(createdRoom.title).not.toContain(badWord);
+      expect(createdRoom.title).toContain("*".repeat(badWord.length));
+
+      // C->S 81 update room title also masks via filterChat
+      const upd = PacketWriter.withOpcode(81, 2);
+      upd.str(`new ${badWord} title`);
+      upd.str("");
+      u1.chClient.send(upd);
+      await Bun.sleep(20);
+      expect(createdRoom.title).not.toContain(badWord);
+
+      // (4b) C->S 134 Lucci brick uses lucciBrickReward (15) * lucciRate (2) = +30 Lucci!
+      const jr = PacketWriter.withOpcode(76, 2);
+      jr.u16(rid);
+      jr.u32(createdRoom.roomKey);
+      jr.str("");
+      jr.u8(1);
+      jr.u8(0);
+      u2.chClient.send(jr);
+      await u2.chClient.waitOpcode(83);
+      const rdy = PacketWriter.withOpcode(85, 2);
+      rdy.u8(1);
+      rdy.u32(0);
+      u2.chClient.send(rdy);
+      await u1.chClient.waitOpcode(105);
+      const startW = PacketWriter.withOpcode(93, 2);
+      startW.u8(0);
+      u1.chClient.send(startW);
+      await u1.chClient.waitOpcode(115);
+      await u2.chClient.waitOpcode(115);
+      u1.chClient.send(PacketWriter.withOpcode(130, 2));
+      u2.chClient.send(PacketWriter.withOpcode(130, 2));
+      await u1.chClient.waitOpcode(137);
+      const lucciBeforeBrick = p38Srv.db.getCharacterById(ch1.id)!.lucci;
+      const brk = PacketWriter.withOpcode(134, 2);
+      brk.u8(0);
+      brk.u32(10);
+      brk.u32(0);
+      brk.u8(2);
+      brk.u8(3);
+      u1.chClient.send(brk);
+      await u1.chClient.waitOpcode(173);
+      expect(p38Srv.db.getCharacterById(ch1.id)!.lucci).toBe(lucciBeforeBrick + 30);
+
+      // Leave room cleanly
+      u1.chClient.send(PacketWriter.withOpcode(78, 2));
+      u2.chClient.send(PacketWriter.withOpcode(78, 2));
+      await u1.chClient.waitOpcode(70);
+      await u2.chClient.waitOpcode(70);
+
+      // (5) Expanded filterChat & control-char stripping on memo, gift msg, intro & guild create/post/settings
+      const mw = PacketWriter.withOpcode(300, 2);
+      mw.str("p38_u1");
+      mw.str("p38_u2");
+      mw.str(`memo ${badWord}!`);
+      u1.chClient.send(mw);
+      expect((await u1.chClient.waitOpcode(242)).reader.u8()).toBe(10);
+      expect(p38Srv.db.getMemos(ch2.id)[0]!.body).not.toContain(badWord);
+
+      const gw = PacketWriter.withOpcode(283, 2);
+      gw.u32(1001);
+      gw.str("p38_u2");
+      gw.str(`gift ${badWord}!`);
+      u1.chClient.send(gw);
+      await u1.chClient.waitOpcode(238);
+      expect(p38Srv.db.getUnclaimedGifts(ch2.id)[0]!.message).not.toContain(badWord);
+
+      const iw = PacketWriter.withOpcode(295, 2);
+      iw.u8(0);
+      iw.str(`hi\x07 ${badWord}`);
+      u1.chClient.send(iw);
+      await Bun.sleep(20);
+      const fresh1 = p38Srv.db.getCharacterById(ch1.id)!;
+      expect(fresh1.intro).not.toContain("\x07");
+      expect(fresh1.intro).not.toContain(badWord);
+
+      const cg = PacketWriter.withOpcode(342, 2);
+      cg.str("p38_u1");
+      cg.str("FilterG38");
+      cg.str(`intro\x01 ${badWord}`);
+      cg.str(`notice\x02 ${badWord}`);
+      cg.str("TAG");
+      u1.chClient.send(cg);
+      expect((await u1.chClient.waitOpcode(296)).reader.u8()).toBe(1);
+      const guild = p38Srv.db.getGuildById(p38Srv.db.getCharacterById(ch1.id)!.guild_id)!;
+      expect(guild.name).toBe("FilterG38");
+      expect(guild.intro).not.toContain("\x01");
+      expect(guild.intro).not.toContain(badWord);
+      expect(guild.notice).not.toContain("\x02");
+      expect(guild.notice).not.toContain(badWord);
+
+      const gp = PacketWriter.withOpcode(338, 2);
+      gp.u8(0);
+      gp.u32(guild.id);
+      gp.str(`post ${badWord}`);
+      u1.chClient.send(gp);
+      await u1.chClient.waitOpcode(309);
+      expect(p38Srv.db.getGuildPosts(guild.id).items[0]!.body).not.toContain(badWord);
+
+      const gs = PacketWriter.withOpcode(352, 2);
+      gs.u32(guild.id);
+      gs.u8(0); // joinMode
+      gs.str(`updIntro ${badWord}`);
+      gs.u32(1); // minLevel
+      gs.str(`updNotice ${badWord}`);
+      u1.chClient.send(gs);
+      await u1.chClient.waitOpcode(312);
+      const updGuild = p38Srv.db.getGuildById(guild.id)!;
+      expect(updGuild.intro).not.toContain(badWord);
+      expect(updGuild.notice).not.toContain(badWord);
+
+      // (6) searchMarket json_each handles > 1,500 itemIds without SQLITE_MAX_VARIABLE_NUMBER error
+      const invM = p38Srv.db.addInventoryItem(ch1.id, 1001, 1, 0);
+      const shopCl = await TestClient.open(p38Srv.ports.shopTcp);
+      const s6 = PacketWriter.withOpcode(6, 2);
+      s6.u8(1);
+      s6.str("p38_u1");
+      s6.u32(u1.authKey);
+      shopCl.send(s6);
+      await shopCl.waitOpcode(196);
+      const nowBeforeList = Date.now();
+      const ml = PacketWriter.withOpcode(329, 2);
+      ml.u32(invM.uid);
+      ml.u32(555);
+      shopCl.send(ml);
+      expect((await shopCl.waitOpcode(284)).reader.u16()).toBe(0);
+      const hugeIds = Array.from({ length: 1500 }, (_, i) => i + 1);
+      const foundHuge = p38Srv.db.searchMarket("nomatch_xyz", hugeIds, 0, 20, 0);
+      expect(foundHuge.length).toBe(1);
+      // Verify custom marketListingDays = 7 applied!
+      const daysDiff = (foundHuge[0]!.expires_at - nowBeforeList) / 86_400_000;
+      expect(daysDiff).toBeGreaterThan(6.9);
+      expect(daysDiff).toBeLessThan(7.1);
+
+      // (7) Custom gachaCashPrice (120) & qmarkLucciReward (250)
+      const cash0 = p38Srv.db.getAccountById(acc1.id)!.cash_balance;
+      const gSpin = PacketWriter.withOpcode(310, 2);
+      gSpin.u32(0); // cash spin
+      shopCl.send(gSpin);
+      expect((await shopCl.waitOpcode(255)).reader.u8()).toBe(1);
+      expect(p38Srv.db.getAccountById(acc1.id)!.cash_balance).toBe(cash0 - 120);
+      shopCl.close();
+
+      const lucci0 = p38Srv.db.getCharacterById(ch1.id)!.lucci;
+      u1.chClient.send(PacketWriter.withOpcode(288, 2));
+      const r214 = (await u1.chClient.waitOpcode(214)).reader;
+      expect(r214.u32()).toBe(2);
+      expect(r214.u32()).toBe(250);
+      expect(p38Srv.db.getCharacterById(ch1.id)!.lucci).toBe(lucci0 + 250);
+
+      // (7b) gachaCashPrice=0 enforces ticket-only gachapon & qmarkLucciReward=0 returns no-op 0
+      const zeroSrv = await startBnbServer(
+        loadConfig({
+          bindHost: "127.0.0.1",
+          publicIp: "127.0.0.1",
+          loginPort: 0,
+          loginUdpPort: 0,
+          channelPort: 0,
+          shopPort: 0,
+          squarePort: 0,
+          udpRelayPort: 0,
+          dbPath: ":memory:",
+          assetsDir: "..",
+          economy: { gachaCashPrice: 0, qmarkLucciReward: 0 },
+        }),
+      );
+      try {
+        const zu = await loginAndEnterChannel(zeroSrv, "p38_zero", "pw1234");
+        const zCh = zeroSrv.db.getCharacterByNickname("p38_zero")!;
+        const zLucci = zCh.lucci;
+        const zg = PacketWriter.withOpcode(310, 2);
+        zg.u32(0);
+        zu.chClient.send(zg);
+        expect((await zu.chClient.waitOpcode(255)).reader.u8()).toBe(0);
+        zu.chClient.send(PacketWriter.withOpcode(288, 2));
+        expect((await zu.chClient.waitOpcode(214)).reader.u32()).toBe(0);
+        expect(zeroSrv.db.getCharacterById(zCh.id)!.lucci).toBe(zLucci);
+        zu.chClient.close();
+      } finally {
+        zeroSrv.stop();
+      }
+
+      // (8) CLI inspect-assets reports ShopCheck advisory summary with ok=true
+      const insp = await runInspectAssets("..");
+      expect(insp.ok).toBe(true);
+      expect(insp.output).toContain("ShopCheck : 19 shop resourceNames checked (exact=16, prefixed=2, missing=1)");
+      const chk = runCheckConfig("config.example.json");
+      expect(chk).toContain("listDays=3d");
+      expect(chk).toContain("gacha=50C qmark=500L brick=10L");
+
+      u1.chClient.close();
+      u2.chClient.close();
+      await Bun.sleep(25);
+    } finally {
+      p38Srv.stop();
+    }
+  });
 });

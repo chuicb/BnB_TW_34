@@ -55,6 +55,14 @@ export interface EconomyConfig {
   uncatalogedExtendDays: number;
   /** Fallback Lucci payout for C->S 286 reselling an uncataloged item (0 = disallow; default 100). */
   uncatalogedSellLucci: number;
+  /** Cash price for C->S 310 gachapon spin when no ticket is held (0 = ticket required; default 50). */
+  gachaCashPrice: number;
+  /** Lucci reward granted per C->S 288 daily Q-mark spin (0 = disabled/0 reward; default 500). */
+  qmarkLucciReward: number;
+  /** Base Lucci reward per C->S 134 in-match Lucci brick before lucciRate multiplier (default 10). */
+  lucciBrickReward: number;
+  /** UserMarket listing expiration window in days (1..365; default 3). */
+  marketListingDays: number;
 }
 
 export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
@@ -70,6 +78,10 @@ export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
   uncatalogedExtendPrice: 500,
   uncatalogedExtendDays: 30,
   uncatalogedSellLucci: 100,
+  gachaCashPrice: 50,
+  qmarkLucciReward: 500,
+  lucciBrickReward: 10,
+  marketListingDays: 3,
 };
 
 export interface ServerConfig {
@@ -249,6 +261,38 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
         extEcon.uncatalogedSellLucci ?? DEFAULT_ECONOMY_CONFIG.uncatalogedSellLucci,
         0,
         0xffff_ffff,
+      ),
+    gachaCashPrice:
+      overrides.economy?.gachaCashPrice ??
+      parseIntEnv(
+        "BNB_GACHA_CASH_PRICE",
+        extEcon.gachaCashPrice ?? DEFAULT_ECONOMY_CONFIG.gachaCashPrice,
+        0,
+        0xffff_ffff,
+      ),
+    qmarkLucciReward:
+      overrides.economy?.qmarkLucciReward ??
+      parseIntEnv(
+        "BNB_QMARK_LUCCI_REWARD",
+        extEcon.qmarkLucciReward ?? DEFAULT_ECONOMY_CONFIG.qmarkLucciReward,
+        0,
+        0xffff_ffff,
+      ),
+    lucciBrickReward:
+      overrides.economy?.lucciBrickReward ??
+      parseIntEnv(
+        "BNB_LUCCI_BRICK_REWARD",
+        extEcon.lucciBrickReward ?? DEFAULT_ECONOMY_CONFIG.lucciBrickReward,
+        0,
+        0xffff_ffff,
+      ),
+    marketListingDays:
+      overrides.economy?.marketListingDays ??
+      parseIntEnv(
+        "BNB_MARKET_LISTING_DAYS",
+        extEcon.marketListingDays ?? DEFAULT_ECONOMY_CONFIG.marketListingDays,
+        1,
+        365,
       ),
   };
 

@@ -258,6 +258,10 @@ export function parseExternalConfigJson(
     const uep = readOptInt(root.economy, "uncatalogedExtendPrice", 0, MAX_U32_VAL, "economy");
     const ued = readOptInt(root.economy, "uncatalogedExtendDays", 1, 3650, "economy");
     const usl = readOptInt(root.economy, "uncatalogedSellLucci", 0, MAX_U32_VAL, "economy");
+    const gcp = readOptInt(root.economy, "gachaCashPrice", 0, MAX_U32_VAL, "economy");
+    const qlr = readOptInt(root.economy, "qmarkLucciReward", 0, MAX_U32_VAL, "economy");
+    const lbr = readOptInt(root.economy, "lucciBrickReward", 0, MAX_U32_VAL, "economy");
+    const mld = readOptInt(root.economy, "marketListingDays", 1, 365, "economy");
     if (sl !== undefined) econ.starterLucci = sl;
     if (sc !== undefined) econ.starterCash = sc;
     if (mf !== undefined) econ.megaphoneFee = mf;
@@ -270,6 +274,10 @@ export function parseExternalConfigJson(
     if (uep !== undefined) econ.uncatalogedExtendPrice = uep;
     if (ued !== undefined) econ.uncatalogedExtendDays = ued;
     if (usl !== undefined) econ.uncatalogedSellLucci = usl;
+    if (gcp !== undefined) econ.gachaCashPrice = gcp;
+    if (qlr !== undefined) econ.qmarkLucciReward = qlr;
+    if (lbr !== undefined) econ.lucciBrickReward = lbr;
+    if (mld !== undefined) econ.marketListingDays = mld;
     out.economy = econ;
   }
   if (root.extraShopItems !== undefined) {

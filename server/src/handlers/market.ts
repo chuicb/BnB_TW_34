@@ -88,7 +88,14 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
     return;
   }
   const tab = itemCategoryToMarketTab(def.category);
-  const created = world.db.createMarketListing(p.character.id, inv.uid, price, tab.mainCat, tab.subCat);
+  const created = world.db.createMarketListing(
+    p.character.id,
+    inv.uid,
+    price,
+    tab.mainCat,
+    tab.subCat,
+    world.config.economy.marketListingDays,
+  );
   if (!created) {
     w.u16(-14 & 0xffff); // sub_5DFE6D: UMErrInvalidItem
     w.u32(0);

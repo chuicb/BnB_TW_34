@@ -161,6 +161,21 @@ export interface MapAssetCrossCheck {
   missingThemes: { id: number; name: string; themeFile: string; expected: string }[];
 }
 
+export interface ShopAssetCheckTarget {
+  itemId: number;
+  name: string;
+  resourceName?: string;
+}
+
+export interface ShopAssetCrossCheck {
+  checked: number;
+  exactMatches: number;
+  /** Matched only after prepending `Item/` or `Icon/` (e.g. `Shield` -> `Fx:Item/Shield`). */
+  prefixedMatches: { itemId: number; name: string; resourceName: string; matched: string }[];
+  /** Not found directly or with `Item/`/`Icon/` prefix in Fx/CharTE/EmoTE `.idx` directories. */
+  missingResources: { itemId: number; name: string; resourceName: string }[];
+}
+
 export interface MapBinaryCheckResult {
   id: number;
   name: string;
@@ -198,6 +213,8 @@ export interface InspectClientAssetsOptions {
   verifyMaps?: boolean;
   /** Decrypt, CRC-32 verify, and parse binary headers for ALL `Map/*` entries in `Fx.idx`. */
   verifyAllMaps?: boolean;
+  /** Optional shop item definitions whose `resourceName` keys are cross-checked against loaded `.idx` packs (advisory). */
+  shopItems?: readonly ShopAssetCheckTarget[];
 }
 
 export interface PackSummary {
@@ -222,6 +239,7 @@ export interface ClientAssetReport {
   mapGroups: { name: string; count: number }[];
   objectTables: ObjectTableSummary[];
   mapCrossCheck: MapAssetCrossCheck | null;
+  shopCrossCheck: ShopAssetCrossCheck | null;
   mapBinaryChecks: MapBinaryCheckResult[];
   allMapsSummary: AllMapsAuditSummary | null;
   warnings: string[];
@@ -1063,6 +1081,65 @@ export function crossCheckMapsAgainstFxIndex(
 }
 
 /**
+ * Advisory cross-check of shop item `resourceName` asset keys against parsed pack `.idx` indices.
+ * Recognizes exact matches (`Fx:Icon/Slot000`) and `Item/` / `Icon/` prefixed matches (`Shield` -> `Fx:Item/Shield`).
+ */
+export function crossCheckShopItemsAgainstPacks(
+  items: readonly ShopAssetCheckTarget[],
+  packIndices: Partial<Record<KnownPackName, PackIndex>>,
+): ShopAssetCrossCheck {
+  const ordered: [KnownPackName, PackIndex][] = [];
+  for (const name of ["Fx", "CharTE", "EmoTE"] as const) {
+    const idx = packIndices[name];
+    if (idx) ordered.push([name, idx]);
+  }
+  let exactMatches = 0;
+  const prefixedMatches: ShopAssetCrossCheck["prefixedMatches"] = [];
+  const missingResources: ShopAssetCrossCheck["missingResources"] = [];
+
+  for (const it of items) {
+    const res = (it.resourceName ?? "").trim();
+    if (!res) continue;
+    const low = res.toLowerCase();
+    let foundExact = false;
+    for (const [, idx] of ordered) {
+      if (idx.byLowerName.has(low)) {
+        foundExact = true;
+        break;
+      }
+    }
+    if (foundExact) {
+      exactMatches++;
+      continue;
+    }
+    let foundPrefixed: string | null = null;
+    for (const prefix of ["item/", "icon/"]) {
+      const candidate = `${prefix}${low}`;
+      for (const [packName, idx] of ordered) {
+        const hit = idx.byLowerName.get(candidate);
+        if (hit) {
+          foundPrefixed = `${packName}:${hit.name}`;
+          break;
+        }
+      }
+      if (foundPrefixed) break;
+    }
+    if (foundPrefixed) {
+      prefixedMatches.push({ itemId: it.itemId, name: it.name, resourceName: res, matched: foundPrefixed });
+    } else {
+      missingResources.push({ itemId: it.itemId, name: it.name, resourceName: res });
+    }
+  }
+
+  return {
+    checked: exactMatches + prefixedMatches.length + missingResources.length,
+    exactMatches,
+    prefixedMatches,
+    missingResources,
+  };
+}
+
+/**
  * Inspect TW v34 client pack archives in `assetsDir` (read-only), verify encrypted attribute and
  * object-table CRC-32 checksums, decode `Attr/{BomberAttr,ItemAttr,MapGroup}`, and cross-check
  * merged server maps against `Fx.idx`.
@@ -1083,6 +1160,7 @@ export async function inspectClientAssets(
   const warnings: string[] = [];
   const objectTables: ObjectTableSummary[] = [];
   const mapBinaryChecks: MapBinaryCheckResult[] = [];
+  const loadedIndices: Partial<Record<KnownPackName, PackIndex>> = {};
   let allMapsSummary: AllMapsAuditSummary | null = null;
   let fxMapCount = 0;
   let fxThemeCount = 0;
@@ -1091,6 +1169,7 @@ export async function inspectClientAssets(
   let dropItemCount: number | null = null;
   let mapGroups: { name: string; count: number }[] = [];
   let mapCrossCheck: MapAssetCrossCheck | null = null;
+  let shopCrossCheck: ShopAssetCrossCheck | null = null;
 
   for (const spec of packSpecs) {
     const idxPath = join(assetsDir, `${spec.pack}.idx`);
@@ -1118,6 +1197,7 @@ export async function inspectClientAssets(
     let index: PackIndex;
     try {
       index = parsePackIndex(new Uint8Array(readFileSync(idxPath)), spec.key);
+      loadedIndices[spec.pack] = index;
     } catch (err) {
       errors.push(`${spec.pack}.idx: ${err instanceof Error ? err.message : String(err)}`);
       packs.push({
@@ -1356,6 +1436,20 @@ export async function inspectClientAssets(
     });
   }
 
+  if (options.shopItems && options.shopItems.length > 0 && Object.keys(loadedIndices).length > 0) {
+    shopCrossCheck = crossCheckShopItemsAgainstPacks(options.shopItems, loadedIndices);
+    for (const pm of shopCrossCheck.prefixedMatches) {
+      warnings.push(
+        `Shop item #${pm.itemId} (${pm.name}): resourceName "${pm.resourceName}" not found literally in .idx (closest: ${pm.matched})`,
+      );
+    }
+    for (const mr of shopCrossCheck.missingResources) {
+      warnings.push(
+        `Shop item #${mr.itemId} (${mr.name}): resourceName "${mr.resourceName}" not found in Fx/CharTE/EmoTE.idx`,
+      );
+    }
+  }
+
   return {
     assetsDir,
     ok: errors.length === 0,
@@ -1368,6 +1462,7 @@ export async function inspectClientAssets(
     mapGroups,
     objectTables,
     mapCrossCheck,
+    shopCrossCheck,
     mapBinaryChecks,
     allMapsSummary,
     warnings,

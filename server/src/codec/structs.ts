@@ -365,13 +365,13 @@ export function writeGameResultForMode(
       w.u8(s.teamId ?? 0);
       w.bool(s.isWinner ?? false);
       w.u8(s.rank ?? i + 1);
-      w.u8(s.kills ?? 0);
+      w.u8(Math.min(0xff, Math.max(0, Math.trunc(s.kills ?? 0))));
       w.u32(s.totalExp ?? 0);
       w.bool(s.leveledUp ?? false);
       w.u32(s.totalLucci ?? 0);
-      w.u16(Math.min(999, s.gainedExp ?? 0));
-      w.u16(Math.min(999, s.bonusExp ?? 0));
-      w.u16(s.gainedLucci ?? 0);
+      w.u16(Math.min(999, Math.max(0, Math.trunc(s.gainedExp ?? 0))));
+      w.u16(Math.min(999, Math.max(0, Math.trunc(s.bonusExp ?? 0))));
+      w.u16(Math.min(0xffff, Math.max(0, Math.trunc(s.gainedLucci ?? 0))));
       w.u8(s.bonusFlags ?? 0);
       // HasFlag(8) TW=True: u8 emblemFlag, followed by unconditional u16, u16, u32
       w.u8(0);
