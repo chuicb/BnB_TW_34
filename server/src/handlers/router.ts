@@ -259,27 +259,25 @@ export async function dispatchClientPacket(
       game.handlePlayerBattleEvent(world, session, r);
       return;
     case 114:
-      game.handleBattleRawRelay(world, session, r, 153); // StageClear item/gate
+      game.handleStageClearItems(world, session, r); // -> S->C 154 (NOT 153 loop!)
       return;
     case 115:
-      game.handleBattleRawRelay(world, session, r, 152, true); // NPC spawn/action
+      game.handleNpcStateChange(world, session, r); // host -> S->C 179 (3 B)
       return;
     case 116:
-      game.handleBattleRawRelay(world, session, r, 154); // NPC hit/damage
+      game.handleNpcAttack(world, session, r); // -> S->C 152 (2 B)
       return;
     case 117:
     case 118:
-      game.handleBattleRawRelay(world, session, r, 160); // Boss attack/phase
-      return;
     case 119:
     case 120:
-      game.handleBattleRawRelay(world, session, r, 169); // Map object / AI action
+      game.handleNpcScriptAction(world, session, r); // -> S->C 180 (6 B)
       return;
     case 121:
-      game.handleBattleRawRelay(world, session, r, 148); // Interactive tile / bush / portal
+      game.handleInteractiveTile(world, session, r); // -> S->C 148 (1 or 8 B)
       return;
     case 122:
-      game.handleBattleRawRelay(world, session, r, 167); // Destructible block damage
+      game.handleBlockDamage(world, session, r); // -> S->C 184 (4 B)
       return;
     case 123:
       game.handleGameBubble(world, session, r);
@@ -288,19 +286,23 @@ export async function dispatchClientPacket(
       game.handleThrowDart(world, session, r);
       return;
     case 126:
-    case 129:
-      game.handleBattleRawRelay(world, session, r, 157); // Teleport / combo sync
+      game.handlePortalTrigger(world, session, r); // -> S->C 184 (4 B)
       return;
     case 127:
+      game.handleNpcDeath(world, session, r); // -> S->C 160 (1 B)
+      return;
     case 128:
-      game.handleBattleRawRelay(world, session, r, 160); // Monster wave / boss skill
+      game.handleNextStageRequest(world, session, r); // -> S->C 169 (7 or 15 B)
+      return;
+    case 129:
+      game.handleComboAction(world, session, r); // -> S->C 157 (3 B)
       return;
     case 130:
       game.handleMapLoaded(world, session);
       return;
     case 131:
       if (r.remaining > 0) {
-        game.handleBattleRawRelay(world, session, r, 171); // StageClear wave sync
+        game.handleStageClearWaveStart(world, session, r); // -> S->C 171
       } else {
         game.handleMapLoaded(world, session);
       }
@@ -309,7 +311,7 @@ export async function dispatchClientPacket(
       game.handleDropItems(world, session, r);
       return;
     case 133:
-      game.handleBattleRawRelay(world, session, r, 173); // Bonus reward brick
+      game.handleBonusRewardDrop(world, session, r); // host -> S->C 176
       return;
     case 134:
       game.handlePickLucciBrick(world, session, r);
@@ -321,18 +323,22 @@ export async function dispatchClientPacket(
       game.handleNetSyncEvent(world, session, r);
       return;
     case 139:
+      game.handlePaintTiles(world, session, r); // -> S->C 181 (cnt, cnt*(x,y,slot))
+      return;
     case 140:
-      game.handleBattleRawRelay(world, session, r, 181); // Paint / Bula tile capture
+      game.handleTerritoryCapture(world, session, r); // -> S->C 182 (+scorePerTile, +objId)
       return;
     case 141:
-      game.handleBattleRawRelay(world, session, r, 182); // Paint / mode score timer
+      game.handleModeTimerDone(world, session); // timer completion (no S->C 182 underflow)
       return;
     case 142:
+      // C->S 142 (sub_608911): client inventory count sync (u8 slot, u8 itemId, u8 count); no S->C echo
+      return;
     case 143:
-      game.handleBattleRawRelay(world, session, r, 183); // Slot item sync / named item
+      game.handlePlayerSpecialInteract(world, session, r); // -> S->C 183 (4 B)
       return;
     case 144:
-      game.handleBattleRawRelay(world, session, r, 184); // Special mode interact
+      // C->S 144 (sub_60A86F): named item trigger (str itemName, u8 slot, u8 itemId); no S->C 184 echo
       return;
     case 145:
       game.handleRespawn(world, session, r);
@@ -347,17 +353,19 @@ export async function dispatchClientPacket(
       room.handleResyncRoom(world, session);
       return;
     case 154:
-      game.handleBattleSyncGeneric(world, session, r);
+      game.handleBattleSyncGeneric(world, session, r); // -> S->C 278 (structured)
       return;
     case 155:
-      game.handleBattleRawRelay(world, session, r, 270); // Script bomb
+      game.handleScriptBomb(world, session, r); // -> S->C 270 (12 B, type first, no objId)
       return;
     case 156:
-      game.handleBattleRawRelay(world, session, r, 272); // AI battle quick voice
+      game.handleAiBattleVoice(world, session, r); // -> S->C 272 (6 B)
       return;
     case 158:
+      // C->S 158 (sub_4F89AF): mid-game snapshot request (HasFlag(56) TW=disabled); no-op
+      return;
     case 159:
-      game.handleBattleRawRelay(world, session, r, 279); // AI battle special item
+      game.handleAiBattleSpecialItem(world, session, r); // -> S->C 279 (full structured reply)
       return;
     case 136:
     case 137:

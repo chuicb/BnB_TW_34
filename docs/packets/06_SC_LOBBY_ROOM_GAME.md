@@ -148,7 +148,7 @@ u8  hasExtraModeData;
 | `185` | `0x00B9` | `sub_5167AB` | *(empty)* | 詢問單局結束確認（自動回 `C→S 146` `u8 1`） |
 | `187` | `0x00BB` | `sub_51D9E4` | `u8 flag` | 遊戲旗標 |
 | `193` | `0x00C1` | `sub_51D45C` | *(empty)* | 網路不穩斷線（`BadNetwork`，退回大廳） |
-| `270` | `0x010E` | `sub_518045` | `u8 type` (`9`=接 `u8×7, u32`), `u8 x, u8 y` | 腳本水球／特殊物件生成（對應 `C→S 155`） |
+| `270` | `0x010E` | `sub_518045` | `u8 type, u8 tileX, u8 tileY`（若 `type==9` 續讀 `5×u8, u32`；無 `u16 objId`） | 腳本水球／特殊物件生成（對應 `C→S 155`） |
 | `275` | `0x0113` | `sub_51C37A` | `u8 slot, u32 uid, u16 a, u16 b, u32 c, u32 d, str name` | 遊戲中獲得寶箱／特殊道具通知 |
 | `276` | `0x0114` | `sub_520F79` | `u8 slot, u32 itemId, u32 qty, u32 days, u8 f1, u8 f2` | 遊戲中道具即時入包 |
 | `277` | `0x0115` | `sub_51ADB1` | `u8 slot, u32 a, u32 b, u32 c` | 裝備耐久／狀態更新 |

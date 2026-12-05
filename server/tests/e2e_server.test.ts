@@ -1639,28 +1639,210 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     await h.chClient.waitOpcode(115);
     await m.chClient.waitOpcode(115);
 
-    // Verify battle relays map to exact CA.exe S->C opcodes
-    const relayPairs: Array<[number, number]> = [
-      [114, 153], // StageClear item
-      [115, 152], // NPC spawn (host)
-      [116, 154], // NPC hit
-      [117, 160], // Boss attack
-      [121, 148], // Interactive tile
-      [122, 167], // Block damage
-      [139, 181], // Paint tile
-      [141, 182], // Paint timer
-      [154, 278], // AI battle sync
-      [155, 270], // Script bomb
-      [156, 272], // AI battle voice
-      [159, 279], // AI battle special item
-    ];
-    for (const [csOp, scOp] of relayPairs) {
-      const pkt = PacketWriter.withOpcode(csOp, 2);
-      pkt.u16(0x4242);
-      h.chClient.send(pkt);
-      const recv = await m.chClient.waitOpcode(scOp);
-      expect(recv.reader.u16()).toBe(0x4242);
-    }
+    // Verify EVERY battle mode handler emits byte-exact CA.exe.c S->C layout with remaining === 0!
+    // 1) C->S 114 (StageClear items) -> S->C 154 (sub_51EED5, NOT S->C 153 infinite loop!)
+    const sc114 = PacketWriter.withOpcode(114, 2);
+    sc114.u16(10); sc114.u16(20); sc114.u16(1); sc114.u8(3); sc114.u8(4);
+    h.chClient.send(sc114);
+    const p154 = await m.chClient.waitOpcode(154);
+    expect(p154.reader.u16()).toBe(10);
+    expect(p154.reader.u16()).toBe(20);
+    expect(p154.reader.u8()).toBe(0);
+    expect(p154.reader.remaining).toBe(0);
+
+    // 2) C->S 115 (host NPC state) -> S->C 179 (CNetSyncMan::sub_5FD97C: u16, u8)
+    const sc115 = PacketWriter.withOpcode(115, 2);
+    sc115.u16(50); sc115.u16(2);
+    h.chClient.send(sc115);
+    const p179 = await m.chClient.waitOpcode(179);
+    expect(p179.reader.u16()).toBe(50);
+    expect(p179.reader.u8()).toBe(2);
+    expect(p179.reader.remaining).toBe(0);
+
+    // 3) C->S 116 (NPC attack) -> S->C 152 (sub_518A17: u16 npcId)
+    const sc116 = PacketWriter.withOpcode(116, 2);
+    sc116.u16(50); sc116.u16(1);
+    h.chClient.send(sc116);
+    const p152 = await m.chClient.waitOpcode(152);
+    expect(p152.reader.u16()).toBe(50);
+    expect(p152.reader.remaining).toBe(0);
+
+    // 4) C->S 117 (NPC script action) -> S->C 180 (CNetSyncMan: u16, u32)
+    const sc117 = PacketWriter.withOpcode(117, 2);
+    sc117.u16(51); sc117.u16(7);
+    h.chClient.send(sc117);
+    const p180 = await m.chClient.waitOpcode(180);
+    expect(p180.reader.u16()).toBe(51);
+    expect(p180.reader.u32()).toBe(7);
+    expect(p180.reader.remaining).toBe(0);
+
+    // 5) C->S 121 (interactive tile) -> S->C 148 (sub_5177BC: u8 0, u16, u16, u8, u16)
+    const sc121 = PacketWriter.withOpcode(121, 2);
+    sc121.u8(0); sc121.u16(1); sc121.u16(2); sc121.u8(3); sc121.u16(4);
+    h.chClient.send(sc121);
+    const p148 = await m.chClient.waitOpcode(148);
+    expect(p148.reader.u8()).toBe(0);
+    expect(p148.reader.u16()).toBe(1);
+    expect(p148.reader.u16()).toBe(2);
+    expect(p148.reader.u8()).toBe(3);
+    expect(p148.reader.u16()).toBe(4);
+    expect(p148.reader.remaining).toBe(0);
+
+    // 6) C->S 122 (block damage) -> S->C 184 (sub_51BC2E: 4*u8)
+    const sc122 = PacketWriter.withOpcode(122, 2);
+    sc122.u8(0); sc122.u8(1); sc122.u8(5); sc122.u8(6);
+    h.chClient.send(sc122);
+    const p184a = await m.chClient.waitOpcode(184);
+    expect([p184a.reader.u8(), p184a.reader.u8(), p184a.reader.u8(), p184a.reader.u8()]).toEqual([0, 1, 5, 6]);
+    expect(p184a.reader.remaining).toBe(0);
+
+    // 7) C->S 126 (portal trigger: x, y, slot, flag) -> S->C 184 (slot, flag, x, y)
+    const sc126 = PacketWriter.withOpcode(126, 2);
+    sc126.u8(7); sc126.u8(8); sc126.u8(1); sc126.u8(2);
+    h.chClient.send(sc126);
+    const p184b = await m.chClient.waitOpcode(184);
+    expect([p184b.reader.u8(), p184b.reader.u8(), p184b.reader.u8(), p184b.reader.u8()]).toEqual([1, 2, 7, 8]);
+    expect(p184b.reader.remaining).toBe(0);
+
+    // 8) C->S 127 (NPC death) -> S->C 160 (sub_51A12A: u8 npcSlot)
+    const sc127 = PacketWriter.withOpcode(127, 2);
+    sc127.u8(3);
+    h.chClient.send(sc127);
+    const p160 = await m.chClient.waitOpcode(160);
+    expect(p160.reader.u8()).toBe(3);
+    expect(p160.reader.remaining).toBe(0);
+
+    // 9) C->S 128 (next stage) -> S->C 169 (sub_520917: u8 mode=1, u32 roundId, u16 stageVal, 8*u8)
+    const sc128 = PacketWriter.withOpcode(128, 2);
+    sc128.u8(1);
+    h.chClient.send(sc128);
+    const p169 = await m.chClient.waitOpcode(169);
+    expect(p169.reader.u8()).toBe(1);
+    p169.reader.u32();
+    expect(p169.reader.u16()).toBe(1);
+    for (let i = 0; i < 8; i++) expect(p169.reader.u8()).toBe(0);
+    expect(p169.reader.remaining).toBe(0);
+
+    // 10) C->S 129 (combo action) -> S->C 157 (sub_517974: 3*u8)
+    const sc129 = PacketWriter.withOpcode(129, 2);
+    sc129.u8(0); sc129.u8(4); sc129.u8(2);
+    h.chClient.send(sc129);
+    const p157 = await m.chClient.waitOpcode(157);
+    expect([p157.reader.u8(), p157.reader.u8(), p157.reader.u8()]).toEqual([0, 4, 2]);
+    expect(p157.reader.remaining).toBe(0);
+
+    // 11) C->S 131 (StageClear wave start) -> S->C 171 (sub_5209CD: 3*u32 + activeCount*u8)
+    const sc131 = PacketWriter.withOpcode(131, 2);
+    sc131.u32(0x12345678);
+    h.chClient.send(sc131);
+    const p171 = await m.chClient.waitOpcode(171);
+    expect(p171.reader.u32()).toBe(0x12345678);
+    p171.reader.u32();
+    p171.reader.u32();
+    expect(p171.reader.u8()).toBe(0);
+    expect(p171.reader.u8()).toBe(0);
+    expect(p171.reader.remaining).toBe(0);
+
+    // 12) C->S 133 (host bonus reward scatter) -> S->C 176 (sub_51ACB4)
+    const sc133 = PacketWriter.withOpcode(133, 2);
+    sc133.u8(1); sc133.u16(0x0001); sc133.u16(0x0002); sc133.u8(5); sc133.u16(99);
+    sc133.u8(4); sc133.u8(9);
+    h.chClient.send(sc133);
+    const p176 = await m.chClient.waitOpcode(176);
+    expect(p176.reader.u32()).toBe(0x00010002);
+    expect(p176.reader.u32()).toBe(99);
+    expect(p176.reader.u8()).toBe(5);
+    expect(p176.reader.u8()).toBe(1);
+    expect([p176.reader.u8(), p176.reader.u8()]).toEqual([4, 9]);
+    expect(p176.reader.remaining).toBe(0);
+
+    // 13) C->S 139 (Paint tiles: slot, cnt, cnt*(x,y)) -> S->C 181 (sub_5310DF: cnt, cnt*(x,y,slot))
+    const sc139 = PacketWriter.withOpcode(139, 2);
+    sc139.u8(1); sc139.u8(2); sc139.u8(3); sc139.u8(4); sc139.u8(5); sc139.u8(6);
+    h.chClient.send(sc139);
+    const p181 = await m.chClient.waitOpcode(181);
+    expect(p181.reader.u8()).toBe(2);
+    expect([p181.reader.u8(), p181.reader.u8(), p181.reader.u8()]).toEqual([3, 4, 1]);
+    expect([p181.reader.u8(), p181.reader.u8(), p181.reader.u8()]).toEqual([5, 6, 1]);
+    expect(p181.reader.remaining).toBe(0);
+
+    // 14) C->S 140 (Territory capture) -> S->C 182 (sub_531842: +scorePerTile, +objId per item!)
+    const sc140 = PacketWriter.withOpcode(140, 2);
+    sc140.u8(0); sc140.u8(1); sc140.u8(2); sc140.u8(3); // slot 0, 1 tile (y=2,x=3)
+    sc140.u8(1); sc140.u8(11); sc140.u8(4); sc140.u8(5); // 1 obj (type=11,x=4,y=5)
+    h.chClient.send(sc140);
+    const p182 = await m.chClient.waitOpcode(182);
+    expect(p182.reader.u8()).toBe(0);
+    expect(p182.reader.u8()).toBe(1);
+    expect([p182.reader.u8(), p182.reader.u8()]).toEqual([2, 3]);
+    expect(p182.reader.u8()).toBe(1); // scorePerTile
+    expect(p182.reader.u8()).toBe(1); // objCnt
+    expect(p182.reader.u8()).toBeGreaterThanOrEqual(1); // objId
+    expect([p182.reader.u8(), p182.reader.u8(), p182.reader.u8()]).toEqual([11, 4, 5]);
+    expect(p182.reader.remaining).toBe(0);
+
+    // 15) C->S 143 (special interact) -> S->C 183 (sub_517F13: 4*u8)
+    const sc143 = PacketWriter.withOpcode(143, 2);
+    sc143.u8(0); sc143.u8(10); sc143.u8(20); sc143.u8(30);
+    h.chClient.send(sc143);
+    const p183 = await m.chClient.waitOpcode(183);
+    expect([p183.reader.u8(), p183.reader.u8(), p183.reader.u8(), p183.reader.u8()]).toEqual([0, 10, 20, 30]);
+    expect(p183.reader.remaining).toBe(0);
+
+    // 16) C->S 145 (respawn) -> S->C 155 (sub_540C4B: 5*u8 exact!)
+    const sc145 = PacketWriter.withOpcode(145, 2);
+    sc145.u8(0);
+    h.chClient.send(sc145);
+    const p155 = await m.chClient.waitOpcode(155);
+    expect([p155.reader.u8(), p155.reader.u8(), p155.reader.u8(), p155.reader.u8(), p155.reader.u8()]).toEqual([0xff, 0, 0, 0, 0]);
+    expect(p155.reader.remaining).toBe(0);
+
+    // 17) C->S 154 (AI battle sync subType=4) -> S->C 278 (sub_523AB4)
+    const sc154 = PacketWriter.withOpcode(154, 2);
+    sc154.u16(0); sc154.u16(4); sc154.u16(1); sc154.u16(10); sc154.u16(20); sc154.u16(30);
+    h.chClient.send(sc154);
+    const p278 = await m.chClient.waitOpcode(278);
+    expect([p278.reader.u16(), p278.reader.u16(), p278.reader.u16()]).toEqual([0, 4, 1]);
+    expect([p278.reader.u16(), p278.reader.u16(), p278.reader.u16()]).toEqual([10, 20, 30]);
+    expect(p278.reader.remaining).toBe(0);
+
+    // 18) C->S 155 (script bomb 14B) -> S->C 270 (sub_518045 12B: type first, objId stripped!)
+    const sc155 = PacketWriter.withOpcode(155, 2);
+    sc155.u16(88); sc155.u8(4); sc155.u8(6); sc155.u8(9);
+    sc155.u8(1); sc155.u8(2); sc155.u8(3); sc155.u8(4); sc155.u8(5); sc155.u32(1000);
+    h.chClient.send(sc155);
+    const p270 = await m.chClient.waitOpcode(270);
+    expect([p270.reader.u8(), p270.reader.u8(), p270.reader.u8()]).toEqual([9, 4, 6]);
+    expect([p270.reader.u8(), p270.reader.u8(), p270.reader.u8(), p270.reader.u8(), p270.reader.u8()]).toEqual([1, 2, 3, 4, 5]);
+    expect(p270.reader.u32()).toBe(1000);
+    expect(p270.reader.remaining).toBe(0);
+
+    // 19) C->S 156 (AI battle voice) -> S->C 272 (sub_56299E: 3*u16)
+    const sc156 = PacketWriter.withOpcode(156, 2);
+    sc156.u16(0); sc156.u16(3); sc156.u16(42);
+    h.chClient.send(sc156);
+    const p272 = await m.chClient.waitOpcode(272);
+    expect([p272.reader.u16(), p272.reader.u16(), p272.reader.u16()]).toEqual([0, 3, 42]);
+    expect(p272.reader.remaining).toBe(0);
+
+    // 20) C->S 159 (AI battle special item 5B) -> S->C 279 (sub_562191 structured reply!)
+    const sc159 = PacketWriter.withOpcode(159, 2);
+    sc159.u8(0); sc159.u16(5); sc159.u16(9);
+    h.chClient.send(sc159);
+    const p279 = await m.chClient.waitOpcode(279);
+    expect(p279.reader.u8()).toBe(0);
+    expect(p279.reader.u8()).toBe(1);
+    expect(p279.reader.u16()).toBe(5);
+    expect(p279.reader.u16()).toBe(9);
+    expect([p279.reader.u32(), p279.reader.u32(), p279.reader.u32()]).toEqual([0, 0, 0]);
+    expect(p279.reader.str()).toBe("");
+    expect(p279.reader.remaining).toBe(0);
+
+    // Verify safe no-ops C->S 141, 142, 144, 158 do not crash or error
+    const n141 = PacketWriter.withOpcode(141, 2); n141.u8(0); h.chClient.send(n141);
+    const n142 = PacketWriter.withOpcode(142, 2); n142.u8(0); n142.u8(1); n142.u8(2); h.chClient.send(n142);
+    const n144 = PacketWriter.withOpcode(144, 2); n144.str("pet"); n144.u8(0); n144.u8(1); h.chClient.send(n144);
+    h.chClient.send(PacketWriter.withOpcode(158, 2));
 
     // Host random item drop (C->S 132 -> S->C 172 sub_52463F: +ownerSlot, +serverTickMs, 4B/item)
     const drop = PacketWriter.withOpcode(132, 2);

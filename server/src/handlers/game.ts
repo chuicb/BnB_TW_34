@@ -352,17 +352,21 @@ export function handleNetSyncEvent(world: WorldState, session: ClientSession, r:
   broadcastRoom(world, room, w);
 }
 
-/** C->S 145: Respawn request -> S->C 155. */
+/** C->S 145: Respawn request -> S->C 155 (CSurvivalComponent::sub_540C4B: 5*u8 exact). */
 export function handleRespawn(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room) return;
+  if (!room || r.remaining < 1) return;
   const slotIdx = r.u8();
   const sl = room.slots[slotIdx];
   if (!sl) return;
   sl.alive = true;
   sl.trapped = false;
   const w = PacketWriter.withOpcode(155, 3);
-  w.u8(slotIdx);
+  w.u8(0xff); // killerSlot (0xff = none / self respawn; sub_540C4B skips > 7)
+  w.u8(slotIdx); // victimSlot
+  w.u8(0); // killerScore
+  w.u8(0); // extra
+  w.u8(0); // victimDeaths
   broadcastRoom(world, room, w);
 }
 
@@ -377,30 +381,378 @@ export function handleTimebombEvent(world: WorldState, session: ClientSession, r
   broadcastRoom(world, room, w);
 }
 
-/** C->S 154: AI Battle / block batch event relay -> S->C 278 (sub_523AB4). */
-export function handleBattleSyncGeneric(world: WorldState, session: ClientSession, r: PacketReader): void {
+/**
+ * C->S 114 (CStageClearComponent::sub_548D82): u16 p1, u16 p2, u16 cnt, cnt*(u8 x, u8 y).
+ * NOTE: S->C 153 triggers the client to SEND C->S 114 — never echo 114->153 (infinite loop!).
+ * -> S->C 154 (sub_51EED5): u16 p1, u16 p2, u8 groupCnt (0 = no extra groups).
+ */
+export function handleStageClearItems(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room) return;
-  const rest = r.raw(r.remaining);
-  const w = PacketWriter.withOpcode(278, 3);
-  w.raw(rest);
+  if (!room || r.remaining < 6) return;
+  const p1 = r.u16();
+  const p2 = r.u16();
+  const cnt = Math.min(r.u16(), Math.floor(r.remaining / 2));
+  for (let i = 0; i < cnt; i++) {
+    r.u8();
+    r.u8();
+  }
+  const w = PacketWriter.withOpcode(154, 3);
+  w.u16(p1);
+  w.u16(p2);
+  w.u8(0); // groupCnt (each group would carry u8 subCnt, u16 itemType, subCnt*(u16 objId, u8 y, u8 x))
   broadcastRoom(world, room, w);
 }
 
-/** Generic authoritative raw relay for Monster/Boss/StageClear/Paint/Special battle sub-opcodes. */
-export function handleBattleRawRelay(
-  world: WorldState,
-  session: ClientSession,
-  r: PacketReader,
-  scOpcode: number,
-  hostOnly = false,
-): void {
+/**
+ * C->S 115: Host NPC state change: u16 npcId, u16 newState
+ * -> S->C 179 (CNetSyncMan::sub_5FD97C: u16 objId, u8 state, 3 B exact).
+ */
+export function handleNpcStateChange(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || room.hostSlot !== session.slotIdx || r.remaining < 4) return;
+  const npcId = r.u16();
+  const newState = r.u16();
+  const w = PacketWriter.withOpcode(179, 3);
+  w.u16(npcId);
+  w.u8(newState & 0xff);
+  broadcastRoom(world, room, w);
+}
+
+/**
+ * C->S 116 (sub_55217B): Attack NPC event: u16 npcId, u16 targetSlot
+ * -> S->C 152 (sub_518A17: u16 npcId, 2 B exact).
+ */
+export function handleNpcAttack(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || r.remaining < 2) return;
+  const npcId = r.u16();
+  if (r.remaining >= 2) r.u16(); // targetSlot
+  const w = PacketWriter.withOpcode(152, 3);
+  w.u16(npcId);
+  broadcastRoom(world, room, w);
+}
+
+/**
+ * C->S 117/118/119/120: Map script / NPC / Boss AI event
+ * -> S->C 180 (CNetSyncMan::sub_5FD97C: u16 objId, u32 eventVal, 6 B exact).
+ */
+export function handleNpcScriptAction(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || r.remaining < 2) return;
+  const objId = r.u16();
+  const actionVal =
+    r.remaining >= 4 ? r.u32() : r.remaining >= 2 ? r.u16() : r.remaining >= 1 ? r.u8() : 0;
+  const w = PacketWriter.withOpcode(180, 3);
+  w.u16(objId);
+  w.u32(actionVal >>> 0);
+  broadcastRoom(world, room, w);
+}
+
+/**
+ * C->S 121 (sub_512458): Interactive tile trigger: u8 type, [if 0: u16 p1, u16 p2, u8 p3, u16 p4]
+ * -> S->C 148 (sub_5177BC: exact matching layout, 8 B when type===0).
+ */
+export function handleInteractiveTile(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || r.remaining < 1) return;
+  const type = r.u8();
+  const w = PacketWriter.withOpcode(148, 3);
+  w.u8(type);
+  if (type === 0) {
+    if (r.remaining < 7) return;
+    w.u16(r.u16());
+    w.u16(r.u16());
+    w.u8(r.u8());
+    w.u16(r.u16());
+  }
+  broadcastRoom(world, room, w);
+}
+
+/**
+ * C->S 122 (sub_518CAA): Block damage / tile state: 4*u8
+ * -> S->C 184 (sub_51BC2E: u8 slot, u8 state, u8 x, u8 y, 4 B exact).
+ */
+export function handleBlockDamage(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || r.remaining < 4) return;
+  const w = PacketWriter.withOpcode(184, 3);
+  w.u8(r.u8());
+  w.u8(r.u8());
+  w.u8(r.u8());
+  w.u8(r.u8());
+  broadcastRoom(world, room, w);
+}
+
+/**
+ * C->S 126 (sub_51A70F): Portal / mechanism tile trigger: u8 x, u8 y, u8 slot, u8 flag
+ * -> S->C 184 (sub_51BC2E: u8 slot, u8 flag, u8 x, u8 y, 4 B exact).
+ */
+export function handlePortalTrigger(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || r.remaining < 4) return;
+  const x = r.u8();
+  const y = r.u8();
+  const slot = r.u8();
+  const flag = r.u8();
+  const w = PacketWriter.withOpcode(184, 3);
+  w.u8(slot);
+  w.u8(flag);
+  w.u8(x);
+  w.u8(y);
+  broadcastRoom(world, room, w);
+}
+
+/**
+ * C->S 127 (sub_52011D / sub_548BF5): NPC death / mount dismount: u8 npcSlot
+ * -> S->C 160 (sub_51A12A: u8 npcSlot, 1 B exact).
+ */
+export function handleNpcDeath(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || r.remaining < 1) return;
+  const w = PacketWriter.withOpcode(160, 3);
+  w.u8(r.u8());
+  broadcastRoom(world, room, w);
+}
+
+/**
+ * C->S 128 (sub_516906): Request next stage/wave: u8 stageVal
+ * -> S->C 169 (sub_520917: u8 mode (0|1), u32 roundId, u16 stageParam, [if mode===1: 8*u8]).
+ */
+export function handleNextStageRequest(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || r.remaining < 1) return;
+  const stageVal = r.u8();
+  const mode = stageVal === 1 ? 1 : 0;
+  const w = PacketWriter.withOpcode(169, 3);
+  w.u8(mode);
+  w.u32(room.roundId);
+  w.u16(stageVal);
+  if (mode === 1) {
+    for (let i = 0; i < 8; i++) w.u8(0);
+  }
+  broadcastRoom(world, room, w);
+}
+
+/**
+ * C->S 129 (sub_450204 / sub_453DDB): Combo / action step: u8 slot, u8 actionId, u8 nextStep
+ * -> S->C 157 (sub_517974: u8 slot, u8 actionId, u8 nextStep, 3 B exact).
+ */
+export function handleComboAction(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || r.remaining < 3) return;
+  const w = PacketWriter.withOpcode(157, 3);
+  w.u8(r.u8());
+  w.u8(r.u8());
+  w.u8(r.u8());
+  broadcastRoom(world, room, w);
+}
+
+/**
+ * C->S 131 (with payload): StageClear wave start
+ * -> S->C 171 (sub_5209CD: u32 seed, u32 timeLimitSec, u32 tickMs, activePlayerCount * u8(0)).
+ */
+export function handleStageClearWaveStart(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room) return;
-  if (hostOnly && room.hostSlot !== session.slotIdx) return;
-  const rest = r.raw(r.remaining);
-  const w = PacketWriter.withOpcode(scOpcode, 3);
-  w.raw(rest);
+  const seed = r.remaining >= 4 ? r.u32() : room.randSeed;
+  const activeCount = room.slots.filter((s) => s.state === "player" || s.state === "ai").length;
+  const w = PacketWriter.withOpcode(171, 3);
+  w.u32(seed);
+  w.u32(room.timeLimitSec);
+  w.u32((Date.now() - room.matchStartedAt) >>> 0);
+  for (let i = 0; i < activeCount; i++) w.u8(0);
+  broadcastRoom(world, room, w);
+}
+
+/**
+ * C->S 133 (sub_51D530): Host bonus reward scatter: u8 cnt, u16 a5, u16 a4, u8 a2, u16 a9, cnt*(u8 y, u8 x)
+ * -> S->C 176 (sub_51ACB4: u32 a, u32 b, u8 f, u8 cnt, cnt*(u8 y, u8 x)).
+ */
+export function handleBonusRewardDrop(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || room.hostSlot !== session.slotIdx || r.remaining < 8) return;
+  const rawCnt = r.u8();
+  const a5 = r.u16();
+  const a4 = r.u16();
+  const a2 = r.u8();
+  const a9 = r.u16();
+  const cnt = Math.min(rawCnt, Math.floor(r.remaining / 2));
+  const w = PacketWriter.withOpcode(176, 3);
+  w.u32(((a5 << 16) | a4) >>> 0);
+  w.u32(a9);
+  w.u8(a2);
+  w.u8(cnt);
+  for (let i = 0; i < cnt; i++) {
+    w.u8(r.u8()); // tileY
+    w.u8(r.u8()); // tileX
+  }
+  broadcastRoom(world, room, w);
+}
+
+/**
+ * C->S 139 (sub_514BC6): Paint / Bula tile report: u8 slotIdx, u8 cnt, cnt*(u8 x, u8 y)
+ * -> S->C 181 (CBulaComponent::sub_5310DF: u8 cnt, cnt*(u8 x, u8 y, u8 slotIdx)).
+ */
+export function handlePaintTiles(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || r.remaining < 2) return;
+  const slotIdx = r.u8();
+  const cnt = Math.min(r.u8(), Math.floor(r.remaining / 2));
+  const w = PacketWriter.withOpcode(181, 3);
+  w.u8(cnt);
+  for (let i = 0; i < cnt; i++) {
+    w.u8(r.u8()); // tileX
+    w.u8(r.u8()); // tileY
+    w.u8(slotIdx);
+  }
+  broadcastRoom(world, room, w);
+}
+
+/**
+ * C->S 140 (sub_533807): Territory capture & item spawn:
+ *   u8 slot, u8 tileCnt, tileCnt*(u8 y, u8 x), u8 objCnt, objCnt*(u8 type, u8 x, u8 y)
+ * -> S->C 182 (CBulaComponent::sub_531842):
+ *   u8 slot, u8 tileCnt, tileCnt*(u8 y, u8 x), u8 scorePerTile(1),
+ *   u8 objCnt, objCnt*(u8 objId, u8 type, u8 x, u8 y).
+ */
+export function handleTerritoryCapture(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || r.remaining < 2) return;
+  const slot = r.u8();
+  const tileCnt = Math.min(r.u8(), Math.floor(r.remaining / 2));
+  const tiles: Array<[number, number]> = [];
+  for (let i = 0; i < tileCnt; i++) {
+    tiles.push([r.u8(), r.u8()]);
+  }
+  const objCnt = r.remaining >= 1 ? Math.min(r.u8(), Math.floor(r.remaining / 3)) : 0;
+  const objs: Array<[number, number, number]> = [];
+  for (let i = 0; i < objCnt; i++) {
+    objs.push([r.u8(), r.u8(), r.u8()]); // type, x, y
+  }
+  const w = PacketWriter.withOpcode(182, 3);
+  w.u8(slot);
+  w.u8(tiles.length);
+  for (const [ty, tx] of tiles) {
+    w.u8(ty);
+    w.u8(tx);
+  }
+  w.u8(1); // scorePerTile (sub_531842 L36: v6 = tileCnt * R_u8)
+  w.u8(objs.length);
+  for (const [type, ox, oy] of objs) {
+    const objId = (room.nextBombId++ & 0xff) || 1;
+    w.u8(objId);
+    w.u8(type);
+    w.u8(ox);
+    w.u8(oy);
+  }
+  broadcastRoom(world, room, w);
+}
+
+/**
+ * C->S 141 (sub_53401D): Mode phase / timer completion signal (`u8 0`).
+ * Never relay to S->C 182 (which expects 4+ B territory capture payload!).
+ */
+export function handleModeTimerDone(world: WorldState, session: ClientSession): void {
+  const room = getPlayingRoom(world, session);
+  if (!room) return;
+  checkAndSettleMatch(world, room);
+}
+
+/**
+ * C->S 143 (sub_511E5D): Player special interact cache: u8 slot, u8 p1, u8 p2, u8 p3
+ * -> S->C 183 (sub_517F13: 4*u8 exact).
+ */
+export function handlePlayerSpecialInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || r.remaining < 4) return;
+  const w = PacketWriter.withOpcode(183, 3);
+  w.u8(r.u8());
+  w.u8(r.u8());
+  w.u8(r.u8());
+  w.u8(r.u8());
+  broadcastRoom(world, room, w);
+}
+
+/**
+ * C->S 154: AI Battle / block batch event: u16 slot, u16 subType, [if subType===4: u16 cnt, cnt*(3*u16)]
+ * -> S->C 278 (sub_523AB4: exact matching layout).
+ */
+export function handleBattleSyncGeneric(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || r.remaining < 4) return;
+  const slot = r.u16();
+  const subType = r.u16();
+  const w = PacketWriter.withOpcode(278, 3);
+  w.u16(slot);
+  w.u16(subType);
+  if (subType === 4 && r.remaining >= 2) {
+    const cnt = Math.min(r.u16(), Math.floor(r.remaining / 6));
+    w.u16(cnt);
+    for (let i = 0; i < cnt; i++) {
+      w.u16(r.u16());
+      w.u16(r.u16());
+      w.u16(r.u16());
+    }
+  }
+  broadcastRoom(world, room, w);
+}
+
+/**
+ * C->S 155 (sub_55868C): Script bomb spawn: u16 objId, u8 tileX, u8 tileY, u8 type(9), 5*u8, u32 (14 B)
+ * -> S->C 270 (sub_518045): u8 type(9), u8 tileX, u8 tileY, [if type===9: 5*u8, u32] (12 B, NO u16 objId!).
+ */
+export function handleScriptBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || r.remaining < 5) return;
+  r.u16(); // objId (stripped in S->C 270)
+  const tileX = r.u8();
+  const tileY = r.u8();
+  const type = r.u8();
+  const w = PacketWriter.withOpcode(270, 3);
+  w.u8(type);
+  w.u8(tileX);
+  w.u8(tileY);
+  if (type === 9) {
+    if (r.remaining < 9) return;
+    for (let i = 0; i < 5; i++) w.u8(r.u8());
+    w.u32(r.u32());
+  }
+  broadcastRoom(world, room, w);
+}
+
+/**
+ * C->S 156: AI Battle quick voice / expression: u16 slotIdx, u16 eventType, u16 msgId (6 B)
+ * -> S->C 272 (sub_56299E / sub_506B91: 3*u16 exact, 6 B).
+ */
+export function handleAiBattleVoice(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || r.remaining < 6) return;
+  const w = PacketWriter.withOpcode(272, 3);
+  w.u16(r.u16());
+  w.u16(r.u16());
+  w.u16(r.u16());
+  broadcastRoom(world, room, w);
+}
+
+/**
+ * C->S 159 (sub_561B10): AI Battle special item (type 95): u8 slotIdx, u16 paramA, u16 paramB (5 B)
+ * -> S->C 279 (sub_562191): u8 slot, u8 ok(1), u16 paramA, u16 paramB, u32 itemId, u32 qty, u32 days, str name.
+ */
+export function handleAiBattleSpecialItem(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || r.remaining < 5) return;
+  const slotIdx = r.u8();
+  const paramA = r.u16();
+  const paramB = r.u16();
+  const w = PacketWriter.withOpcode(279, 3);
+  w.u8(slotIdx);
+  w.u8(1); // ok != 0
+  w.u16(paramA);
+  w.u16(paramB);
+  w.u32(0); // itemId
+  w.u32(0); // qty
+  w.u32(0); // days
+  w.str(""); // itemName
   broadcastRoom(world, room, w);
 }
 
