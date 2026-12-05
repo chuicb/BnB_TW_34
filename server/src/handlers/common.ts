@@ -33,7 +33,7 @@ export function handlePublicChat(world: WorldState, session: ClientSession, r: P
   const lineCount = Math.min(4, Math.max(0, r.u8()));
   const lines: string[] = [];
   for (let i = 0; i < lineCount && r.remaining >= 2; i++) {
-    lines.push(r.str().slice(0, 200));
+    lines.push(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200));
   }
   if (lines.length === 0) return;
 
@@ -107,7 +107,7 @@ export function handleWhisper(world: WorldState, session: ClientSession, r: Pack
 export function handleSpeechBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.isAuthenticated || r.remaining < 3) return;
   r.u8(); // slotIdx (sender)
-  const text = r.str().slice(0, 120);
+  const text = r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120);
   const w = PacketWriter.withOpcode(25, 3);
   w.str(text);
   w.u8(0); // 0 = literal string (non-zero performs csysstr/csysqstr key lookup!)
@@ -124,7 +124,8 @@ export function handleGuildChat(world: WorldState, session: ClientSession, r: Pa
   const lineCount = r.remaining >= 1 ? r.u8() : 0;
   const lines: string[] = [];
   for (let i = 0; i < Math.min(4, lineCount) && r.remaining >= 2; i++) {
-    lines.push(r.str().slice(0, 200));
+    const clean = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200);
+    if (clean) lines.push(clean);
   }
   const activeGuildId = p.character.guild_id;
   if (activeGuildId <= 0 || (guildId !== 0 && guildId !== activeGuildId)) return;
@@ -147,7 +148,10 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
   const megaType = r.u8();
   const lineCount = Math.min(3, r.u8());
   const lines: string[] = [];
-  for (let i = 0; i < lineCount && r.remaining >= 2; i++) lines.push(r.str().slice(0, 160));
+  for (let i = 0; i < lineCount && r.remaining >= 2; i++) {
+    const clean = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 160);
+    if (clean) lines.push(clean);
+  }
   if (lines.length === 0) return;
   const sender = session.players[playerIdx] ?? p;
 
@@ -156,7 +160,7 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
   if (lastAt > 0 && now - lastAt < MEGAPHONE_COOLDOWN_MS) {
     return;
   }
-  // Consume a megaphone ticket if owned (itemId=3001 / item_id matched by role), otherwise charge a modest Lucci fee.
+  // Charge the global megaphone Lucci fee atomically inside a transaction.
   const charged = world.db.db.transaction((): boolean => {
     const fresh = world.db.getCharacterById(sender.character.id);
     if (!fresh || fresh.lucci < MEGAPHONE_LUCCI_FEE) return false;

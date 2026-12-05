@@ -109,7 +109,7 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
   let customTitle = "";
   let guildMark = 0;
   if (def.category === 36 && r.remaining >= 2) {
-    customTitle = r.str().slice(0, 32);
+    customTitle = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32);
   } else if (def.category === 38 && r.remaining >= 4) {
     r.u32();
   } else if (def.category === 39 && r.remaining >= 4) {

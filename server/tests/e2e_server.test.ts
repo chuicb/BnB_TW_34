@@ -3,14 +3,22 @@ import type { Socket } from "bun";
 import { PacketReader, PacketWriter } from "../src/codec/packet.ts";
 import { decodeSmartStream, SmartStreamReader } from "../src/codec/smartStream.ts";
 import { writeMarketItem } from "../src/codec/structs.ts";
-import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER, ipv4ToHostU32, loadConfig, PROTOCOL_VERSION } from "../src/config.ts";
-import { ClientFrameCodec, MAX_RX_PACKET_LEN } from "../src/crypto/framing.ts";
+import {
+  ENC_STR_KEY_PASS,
+  ENC_STR_KEY_USER,
+  ipv4ToHostU32,
+  ipv4ToNetBytes,
+  loadConfig,
+  PROTOCOL_VERSION,
+} from "../src/config.ts";
+import { ClientFrameCodec, MAX_RX_PACKET_LEN, ServerFrameCodec } from "../src/crypto/framing.ts";
 import { DEFAULT_SHOP_ITEMS, itemCategoryToMarketTab, SHOP_ITEM_MAP } from "../src/data/catalogs.ts";
 import { MAX_U32 } from "../src/db/database.ts";
 import { decodeMtUdpFrame, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
 import { type RunningServer, startBnbServer } from "../src/server.ts";
 import { AUTH_TOKEN_TTL_MS } from "../src/state/world.ts";
 import { runAdminCommand } from "../src/tools/adminCli.ts";
+import { buildMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
 
 interface ReceivedPacket {
   isConnect: boolean;
@@ -7354,6 +7362,141 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     a.chClient.close();
     b.chClient.close();
     c.chClient.close();
+    await Bun.sleep(25);
+  });
+
+  test("45. Phase 29 hardening: strict IPv4/port validation, CS 339 bounds, guild post/request caps, transferGuildMaster grade guard, mid-match host delegate lock, chat control-char strip, framing rxBuf reset, adminCli bounds", async () => {
+    // (1) Strict IPv4 validation rejects trailing garbage, signs, ports, and leading zeros
+    expect(() => ipv4ToHostU32("127.0.0.1abc")).toThrow();
+    expect(() => ipv4ToHostU32("127.0.0.1:3838")).toThrow();
+    expect(() => ipv4ToHostU32("+127.0.0.1")).toThrow();
+    expect(() => ipv4ToNetBytes("01.2.3.4")).toThrow();
+    expect(ipv4ToHostU32("127.0.0.1")).toBe(0x7f000001);
+    expect(loadConfig({ loginPort: 65535 }).loginUdpPort).toBe(0);
+
+    // (2) makeMultisvr rejects out-of-range / NaN ports
+    expect(() => buildMultiSvrSsd([{ host: "127.0.0.1", port: 0, groupIdx: 0 }])).toThrow();
+    expect(() => buildMultiSvrSsd([{ host: "127.0.0.1", port: 65536, groupIdx: 0 }])).toThrow();
+    expect(() => buildMultiSvrSsd([{ host: "127.0.0.1", port: Number.NaN, groupIdx: 0 }])).toThrow();
+
+    // (3) ServerFrameCodec clears buffered rxBuf after framing error
+    const fc = new ServerFrameCodec(0);
+    expect(() => fc.pushClientBytes(new Uint8Array([0xff, 0x00, 0x00, 0x00, 0x00]))).toThrow();
+    expect(fc.pushClientBytes(new Uint8Array(0))).toEqual([]);
+
+    // (4) Guild CS 339 action 2/3 truncated payloads return SC 307(0) cleanly; board/request caps & master transfer guard
+    const gm = await loginAndEnterChannel(srv, "p29_m", "p29pass");
+    const g2 = await loginAndEnterChannel(srv, "p29_g", "p29pass");
+    const mRow = srv.db.getCharacterByNickname("p29_m")!;
+    const gRow = srv.db.getCharacterByNickname("p29_g")!;
+    const guild = srv.db.createGuild(mRow.id, "P29Guard", "intro", "notice", "P29")!;
+    srv.db.addGuildMemberDirect(guild.id, gRow.id);
+    srv.world.syncCharacterCache(mRow.id);
+    srv.world.syncCharacterCache(gRow.id);
+
+    // Non-master cannot invoke transferGuildMaster directly in DAL
+    expect(srv.db.transferGuildMaster(guild.id, gRow.id, "p29_m")).toBe(false);
+    expect(srv.db.getCharacterById(mRow.id)!.guild_grade).toBe(1);
+
+    // Truncated CS 339 action=2 (no name/grade) and action=3 (no name) reply SC 300(0, action) without disconnect
+    const t2 = PacketWriter.withOpcode(339, 2);
+    t2.u8(2);
+    t2.u32(guild.id);
+    gm.chClient.send(t2);
+    const r2 = (await gm.chClient.waitOpcode(300)).reader;
+    expect(r2.u8()).toBe(0);
+    expect(r2.u8()).toBe(2);
+
+    const t2Half = PacketWriter.withOpcode(339, 2);
+    t2Half.u8(2);
+    t2Half.u32(guild.id);
+    t2Half.str("p29_g"); // missing u16 grade
+    gm.chClient.send(t2Half);
+    const r2h = (await gm.chClient.waitOpcode(300)).reader;
+    expect(r2h.u8()).toBe(0);
+    expect(r2h.u8()).toBe(2);
+
+    const t3 = PacketWriter.withOpcode(339, 2);
+    t3.u8(3);
+    t3.u32(guild.id);
+    gm.chClient.send(t3);
+    const r3 = (await gm.chClient.waitOpcode(300)).reader;
+    expect(r3.u8()).toBe(0);
+    expect(r3.u8()).toBe(3);
+
+    // Guild post cap (default 200; verify custom cap=2 and CS 338 response)
+    expect(srv.db.addGuildPost(guild.id, false, "p29_m", "", "post1", 2)).not.toBeNull();
+    expect(srv.db.addGuildPost(guild.id, false, "p29_m", "", "post2", 2)).not.toBeNull();
+    expect(srv.db.addGuildPost(guild.id, false, "p29_m", "", "post3", 2)).toBeNull();
+
+    // Guild request cap per guild (idempotent re-apply still succeeds)
+    const app1 = await loginAndEnterChannel(srv, "p29_a1", "p29pass");
+    const app2 = await loginAndEnterChannel(srv, "p29_a2", "p29pass");
+    const a1Row = srv.db.getCharacterByNickname("p29_a1")!;
+    const a2Row = srv.db.getCharacterByNickname("p29_a2")!;
+    expect(srv.db.addGuildRequest(guild.id, a1Row.id, "", 1, 10)).toBe(true);
+    expect(srv.db.addGuildRequest(guild.id, a1Row.id, "updated", 1, 10)).toBe(true); // idempotent
+    expect(srv.db.addGuildRequest(guild.id, a2Row.id, "", 1, 10)).toBe(false); // guild queue full
+
+    // (5) Public chat (CS 16 -> SC 20) strips ASCII control characters (\r\n\x00) to prevent multiline notice spoofing
+    const chat = PacketWriter.withOpcode(16, 2);
+    chat.u8(1);
+    chat.str("hello\r\n[GM] fake\x00!");
+    gm.chClient.send(chat);
+    const sc20 = await gm.chClient.waitOpcode(20);
+    const chatLine = sc20.reader.str();
+    expect(chatLine).toBe("p29_m : hello[GM] fake!");
+
+    // (6) CS 94 host delegation is blocked while a match is in progress (room.isPlaying === true)
+    const cr = PacketWriter.withOpcode(75, 2);
+    cr.str("P29Room");
+    cr.str("");
+    cr.u8(0);
+    cr.u8(1);
+    cr.u8(0);
+    cr.u32(1);
+    gm.chClient.send(cr);
+    const sc82 = await gm.chClient.waitOpcode(82);
+    expect(sc82.reader.u8()).toBe(0);
+    const roomId = sc82.reader.u16();
+    const roomKey = sc82.reader.u32();
+    const jr = PacketWriter.withOpcode(76, 2);
+    jr.u16(roomId);
+    jr.u32(roomKey);
+    jr.str("");
+    g2.chClient.send(jr);
+    expect((await g2.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+    const rdy = PacketWriter.withOpcode(85, 2);
+    rdy.u8(1);
+    g2.chClient.send(rdy);
+    await gm.chClient.waitOpcode(105);
+
+    const start = PacketWriter.withOpcode(93, 2);
+    start.u32(1); start.u32(0); start.u8(0); start.u32(1);
+    gm.chClient.send(start);
+    await gm.chClient.waitOpcode(115);
+    await g2.chClient.waitOpcode(115);
+
+    const roomObj = srv.world.getRoom(1, roomId)!;
+    expect(roomObj.hostSlot).toBe(0);
+    const del = PacketWriter.withOpcode(94, 2);
+    del.str("p29_g");
+    gm.chClient.send(del);
+    await Bun.sleep(30);
+    expect(roomObj.hostSlot).toBe(0); // unchanged during active match
+
+    // (7) adminCli clamps huge --hours (no Invalid Date) and huge --exp (<= MAX_U32)
+    const expOut = await runAdminCommand(srv.db, ["set-level", "p29_a2", "50", "--exp", "999999999999"]);
+    expect(expOut).toContain(`EXP=${MAX_U32}`);
+    expect(srv.db.getCharacterById(a2Row.id)!.exp).toBe(MAX_U32);
+    const banOut = await runAdminCommand(srv.db, ["ban", "p29_a2", "--hours", "999999999999"]);
+    expect(banOut).toContain("Banned account p29_a2 until ");
+    await runAdminCommand(srv.db, ["unban", "p29_a2"]);
+
+    gm.chClient.close();
+    g2.chClient.close();
+    app1.chClient.close();
+    app2.chClient.close();
     await Bun.sleep(25);
   });
 });

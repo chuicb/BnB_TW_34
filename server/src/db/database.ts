@@ -829,13 +829,26 @@ export class GameDatabase {
     );
   }
 
-  public addGuildPost(guildId: number, isNotice: boolean, author: string, title: string, body: string): number {
-    const res = this.db
-      .query(
-        "INSERT INTO guild_posts (guild_id, is_notice, author_name, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-      )
-      .run(guildId, isNotice ? 1 : 0, author, title, body, Date.now());
-    return Number(res.lastInsertRowid);
+  public addGuildPost(
+    guildId: number,
+    isNotice: boolean,
+    author: string,
+    title: string,
+    body: string,
+    maxPosts = 200,
+  ): number | null {
+    return this.db.transaction(() => {
+      const cnt = (
+        this.db.query("SELECT COUNT(*) AS c FROM guild_posts WHERE guild_id = ?").get(guildId) as { c: number }
+      ).c;
+      if (cnt >= maxPosts) return null;
+      const res = this.db
+        .query(
+          "INSERT INTO guild_posts (guild_id, is_notice, author_name, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .run(guildId, isNotice ? 1 : 0, author, title, body, Date.now());
+      return Number(res.lastInsertRowid);
+    })();
   }
 
   public editGuildPost(guildId: number, postId: number, title: string, body: string): boolean {
@@ -852,10 +865,32 @@ export class GameDatabase {
     return res.changes > 0;
   }
 
-  public addGuildRequest(guildId: number, charId: number, message = ""): void {
-    this.db
-      .query("INSERT OR REPLACE INTO guild_requests (guild_id, char_id, message, created_at) VALUES (?, ?, ?, ?)")
-      .run(guildId, charId, message, Date.now());
+  public addGuildRequest(
+    guildId: number,
+    charId: number,
+    message = "",
+    maxPerGuild = 200,
+    maxPerChar = 10,
+  ): boolean {
+    return this.db.transaction(() => {
+      const existing = this.db
+        .query("SELECT 1 FROM guild_requests WHERE guild_id = ? AND char_id = ?")
+        .get(guildId, charId);
+      if (!existing) {
+        const gCnt = (
+          this.db.query("SELECT COUNT(*) AS c FROM guild_requests WHERE guild_id = ?").get(guildId) as { c: number }
+        ).c;
+        if (gCnt >= maxPerGuild) return false;
+        const cCnt = (
+          this.db.query("SELECT COUNT(*) AS c FROM guild_requests WHERE char_id = ?").get(charId) as { c: number }
+        ).c;
+        if (cCnt >= maxPerChar) return false;
+      }
+      this.db
+        .query("INSERT OR REPLACE INTO guild_requests (guild_id, char_id, message, created_at) VALUES (?, ?, ?, ?)")
+        .run(guildId, charId, message, Date.now());
+      return true;
+    })();
   }
 
   public getGuildRequests(guildId: number): GuildRequestRow[] {
@@ -933,7 +968,10 @@ export class GameDatabase {
     return this.db.transaction(() => {
       const target = this.getCharacterByNickname(newMasterNick);
       if (!target || target.guild_id !== guildId || target.id === oldMasterId) return false;
-      this.db.query("UPDATE characters SET guild_grade = 2 WHERE id = ? AND guild_id = ?").run(oldMasterId, guildId);
+      const demoted = this.db
+        .query("UPDATE characters SET guild_grade = 2 WHERE id = ? AND guild_id = ? AND guild_grade = 1")
+        .run(oldMasterId, guildId);
+      if (demoted.changes === 0) return false;
       this.db.query("UPDATE characters SET guild_grade = 1 WHERE id = ? AND guild_id = ?").run(target.id, guildId);
       this.db.query("UPDATE guilds SET master_id = ? WHERE id = ?").run(target.id, guildId);
       return true;

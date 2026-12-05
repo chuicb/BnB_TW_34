@@ -53,20 +53,27 @@ export interface ServerConfig {
   channels: ChannelDef[];
 }
 
-export function ipv4ToHostU32(ip: string): number {
-  const parts = ip.split(".").map((p) => Number.parseInt(p, 10));
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+const IPV4_OCTET_RE = /^(?:0|[1-9]\d{0,2})$/;
+
+function parseIpv4Octets(ip: string): [number, number, number, number] {
+  const raw = ip.split(".");
+  if (raw.length !== 4 || raw.some((p) => !IPV4_OCTET_RE.test(p))) {
     throw new Error(`Invalid IPv4 address: ${ip}`);
   }
-  return (((parts[0]! << 24) | (parts[1]! << 16) | (parts[2]! << 8) | parts[3]!) >>> 0);
+  const parts = raw.map((p) => Number(p));
+  if (parts.some((n) => n < 0 || n > 255)) {
+    throw new Error(`Invalid IPv4 address: ${ip}`);
+  }
+  return [parts[0]!, parts[1]!, parts[2]!, parts[3]!];
+}
+
+export function ipv4ToHostU32(ip: string): number {
+  const [a, b, c, d] = parseIpv4Octets(ip);
+  return (((a << 24) | (b << 16) | (c << 8) | d) >>> 0);
 }
 
 export function ipv4ToNetBytes(ip: string): Uint8Array {
-  const parts = ip.split(".").map((p) => Number.parseInt(p, 10));
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
-    throw new Error(`Invalid IPv4 address: ${ip}`);
-  }
-  return new Uint8Array(parts);
+  return new Uint8Array(parseIpv4Octets(ip));
 }
 
 function parseIntEnv(name: string, fallback: number, min = 0, max = 0x7fffffff): number {
@@ -99,7 +106,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     loginPort,
     loginUdpPort:
       overrides.loginUdpPort ??
-      parseIntEnv("BNB_LOGIN_UDP_PORT", loginPort === 0 ? 0 : loginPort + 1, 0, 65535),
+      parseIntEnv("BNB_LOGIN_UDP_PORT", loginPort === 0 || loginPort >= 65535 ? 0 : loginPort + 1, 0, 65535),
     channelPort,
     shopPort,
     squarePort,

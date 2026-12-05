@@ -214,6 +214,7 @@ export class ServerFrameCodec {
       const lead = this.rxBuf[offset]!;
       const expectedLead = computeLeadByte(CS_LEAD_BASE, this.csSeq, this.sessionKey);
       if (lead !== expectedLead) {
+        this.rxBuf = new Uint8Array(0);
         throw new FramingError(
           `Invalid C->S lead byte: got 0x${lead.toString(16).padStart(2, "0")}, expected 0x${expectedLead.toString(16).padStart(2, "0")} (seq=${this.csSeq}, key=${this.sessionKey})`,
         );
@@ -222,6 +223,7 @@ export class ServerFrameCodec {
       const maskedLen = (this.rxBuf[offset + 2]! << 8) | this.rxBuf[offset + 3]!;
       const len = (maskedLen ^ LEN_MASK_16) & 0xffff;
       if (len < 2) {
+        this.rxBuf = new Uint8Array(0);
         throw new FramingError(`Invalid C->S Mode 2 payload length: ${len}`);
       }
       const total = 5 + len;
@@ -232,6 +234,7 @@ export class ServerFrameCodec {
       const plain = xorCbcDecrypt(cipher, this.csSeq);
       const calcCrc = crc8(this.csSeq & 0xff, plain);
       if (wireCrc !== calcCrc) {
+        this.rxBuf = new Uint8Array(0);
         throw new FramingError(
           `C->S CRC-8 mismatch: wire=0x${wireCrc.toString(16).padStart(2, "0")}, calc=0x${calcCrc.toString(16).padStart(2, "0")} (seq=${this.csSeq})`,
         );

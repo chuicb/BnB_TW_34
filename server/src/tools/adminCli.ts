@@ -21,7 +21,9 @@
  *   reset-password <username> <newPassword>
  */
 
-import { GameDatabase } from "../db/database.ts";
+import { GameDatabase, MAX_U32 } from "../db/database.ts";
+
+const MAX_BAN_HOURS = 876_000; // ~100 years (prevents Date overflow / Invalid time value)
 
 const HELP_TEXT = `BnB TW v34 GM / Admin CLI
 Usage: bun run admin -- [--db data/bnb_tw34.db] <command> [args...]
@@ -152,7 +154,8 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       if (!nick) throw new Error("Usage: inspect <nickname>");
       const ch = db.getCharacterByNickname(nick);
       if (!ch) throw new Error(`Character not found: ${nick}`);
-      const acc = db.getAccountById(ch.account_id)!;
+      const acc = db.getAccountById(ch.account_id);
+      if (!acc) throw new Error(`Account #${ch.account_id} not found for ${ch.nickname}`);
       const inv = db.getInventory(ch.id);
       const couple = db.getCouple(ch.id);
       const guild = ch.guild_id > 0 ? db.getGuildById(ch.guild_id) : null;
@@ -191,7 +194,8 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       const delta = requireInt(positional[2], "delta");
       const ch = db.getCharacterByNickname(nick);
       if (!ch) throw new Error(`Character not found: ${nick}`);
-      const acc = db.getAccountById(ch.account_id)!;
+      const acc = db.getAccountById(ch.account_id);
+      if (!acc) throw new Error(`Account #${ch.account_id} not found for ${ch.nickname}`);
       const next = db.adjustCash(acc.id, delta);
       return `Updated ${ch.nickname} (${acc.username}) Cash: ${acc.cash_balance} -> ${next} (delta=${delta >= 0 ? `+${delta}` : delta})`;
     }
@@ -216,7 +220,7 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       const level = Math.max(1, Math.min(999, requireInt(positional[2], "level")));
       const ch = db.getCharacterByNickname(nick);
       if (!ch) throw new Error(`Character not found: ${nick}`);
-      const exp = flags.has("exp") ? Math.max(0, optionalInt(flags, "exp", ch.exp)) : ch.exp;
+      const exp = flags.has("exp") ? Math.max(0, Math.min(MAX_U32, optionalInt(flags, "exp", ch.exp))) : ch.exp;
       db.db.query("UPDATE characters SET level = ?, exp = ? WHERE id = ?").run(level, exp, ch.id);
       return `Updated ${ch.nickname}: Lv.${ch.level} -> Lv.${level} (EXP=${exp})`;
     }
@@ -261,7 +265,9 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       if (!username) throw new Error("Usage: ban <username> [--hours H]");
       const acc = db.findAccountByUsername(username);
       if (!acc) throw new Error(`Account not found: ${username}`);
-      const hours = flags.has("hours") ? Math.max(1, optionalInt(flags, "hours", 24)) : null;
+      const hours = flags.has("hours")
+        ? Math.max(1, Math.min(MAX_BAN_HOURS, optionalInt(flags, "hours", 24)))
+        : null;
       const until = hours !== null ? Date.now() + hours * 3_600_000 : Date.UTC(2099, 0, 1);
       db.db.query("UPDATE accounts SET ban_until = ? WHERE id = ?").run(until, acc.id);
       return `Banned account ${acc.username} until ${new Date(until).toISOString()}`;

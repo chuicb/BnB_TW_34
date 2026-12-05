@@ -19,7 +19,10 @@ console.log(`  P2P UDP Relay   : :${running.ports.udpRelay}`);
 console.log(`  SQLite DB       : ${config.dbPath}`);
 console.log(`  Auto-Register   : ${config.autoRegister ? "ON" : "OFF"}`);
 
+let stopping = false;
 const shutdown = (sig: string) => {
+  if (stopping) return;
+  stopping = true;
   console.log(`\nReceived ${sig}, shutting down cleanly...`);
   running.stop();
   process.exit(0);

@@ -23,6 +23,9 @@ export function buildMultiSvrSsd(entries: MultiSvrEntry[]): Uint8Array {
   w.u8(0); // groupCount = 0 (TW convention)
   w.u16(entries.length);
   for (const e of entries) {
+    if (!Number.isInteger(e.port) || e.port < 1 || e.port > 65535) {
+      throw new RangeError(`Invalid multisvr port (must be 1..65535): ${e.port}`);
+    }
     w.raw(ipv4ToNetBytes(e.host));
     w.u16(e.port);
     w.u8(e.groupIdx & 0xff);

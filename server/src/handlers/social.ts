@@ -628,8 +628,7 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
 
   if (fresh.guild_id === guildId && guildId > 0) {
     if (action === 0 && r.remaining >= 2) {
-      world.db.addGuildPost(guildId, false, fresh.nickname, "", r.str().slice(0, 300));
-      ok = true;
+      ok = world.db.addGuildPost(guildId, false, fresh.nickname, "", r.str().slice(0, 300)) !== null;
     } else if (action === 1 && r.remaining >= 4) {
       const postId = r.u32();
       const post = world.db.getGuildPostById(guildId, postId);
@@ -640,8 +639,7 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
       const title = r.str().slice(0, 60);
       if (r.remaining >= 2) {
         const body = r.str().slice(0, 400);
-        world.db.addGuildPost(guildId, true, fresh.nickname, title, body);
-        ok = true;
+        ok = world.db.addGuildPost(guildId, true, fresh.nickname, title, body) !== null;
       }
     } else if (action === 3 && isOfficer && r.remaining >= 4) {
       ok = world.db.deleteGuildPost(guildId, r.u32());
@@ -706,31 +704,33 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
     for (let i = 0; i < cnt && r.remaining >= 2; i++) {
       if (world.db.rejectGuildRequest(guildId, r.str().trim())) ok = true;
     }
-  } else if (action === 2) {
+  } else if (action === 2 && r.remaining >= 4) {
     const name = r.str().trim();
-    // CA.exe L389180 writes dword_8C59D8[comboIdx]: 3=master, 2=submaster, 1=officer, 0=member
-    const clientGrade = r.u16();
-    const target = world.db.getCharacterByNickname(name);
-    if (target && target.guild_id === guildId && target.id !== fresh.id) {
-      if (clientGrade === 3 && fresh.guild_grade === 1) {
-        if (world.db.transferGuildMaster(guildId, fresh.id, name)) {
-          ok = true;
-          world.syncCharacterCache(fresh.id);
-          world.syncCharacterCache(target.id);
-        }
-      } else if (clientGrade < 3) {
-        const newDbGrade = fromClientGuildGrade(clientGrade);
-        // Only master may modify submasters or assign submaster; officers cannot modify master or peers.
-        const allowed =
-          fresh.guild_grade === 1 ||
-          (target.guild_grade > fresh.guild_grade && newDbGrade > fresh.guild_grade);
-        if (allowed && world.db.setGuildMemberGrade(guildId, name, newDbGrade)) {
-          ok = true;
-          world.syncCharacterCache(target.id);
+    if (r.remaining >= 2) {
+      // CA.exe L389180 writes dword_8C59D8[comboIdx]: 3=master, 2=submaster, 1=officer, 0=member
+      const clientGrade = r.u16();
+      const target = world.db.getCharacterByNickname(name);
+      if (target && target.guild_id === guildId && target.id !== fresh.id) {
+        if (clientGrade === 3 && fresh.guild_grade === 1) {
+          if (world.db.transferGuildMaster(guildId, fresh.id, name)) {
+            ok = true;
+            world.syncCharacterCache(fresh.id);
+            world.syncCharacterCache(target.id);
+          }
+        } else if (clientGrade < 3) {
+          const newDbGrade = fromClientGuildGrade(clientGrade);
+          // Only master may modify submasters or assign submaster; officers cannot modify master or peers.
+          const allowed =
+            fresh.guild_grade === 1 ||
+            (target.guild_grade > fresh.guild_grade && newDbGrade > fresh.guild_grade);
+          if (allowed && world.db.setGuildMemberGrade(guildId, name, newDbGrade)) {
+            ok = true;
+            world.syncCharacterCache(target.id);
+          }
         }
       }
     }
-  } else if (action === 3) {
+  } else if (action === 3 && r.remaining >= 2) {
     const name = r.str().trim();
     const target = world.db.getCharacterByNickname(name);
     // Cannot kick self, guild master, or equal/higher grade member.
@@ -820,8 +820,8 @@ export function handleGuildApply(world: WorldState, session: ClientSession, r: P
     session.send(w);
     return;
   }
-  world.db.addGuildRequest(guildId, fresh.id);
-  w.u8(2); // GuildWaitRequest -> sub_4DC7EC(pIdx, 1)
+  const queued = world.db.addGuildRequest(guildId, fresh.id);
+  w.u8(queued ? 2 : 0); // 2=GuildWaitRequest, 0=CannotJoinGuild (request queue cap reached)
   w.u8(0);
   w.str(g.name);
   session.send(w);

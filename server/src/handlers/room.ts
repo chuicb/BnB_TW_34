@@ -832,7 +832,7 @@ export function handleVoteReply(world: WorldState, session: ClientSession, r: Pa
 /** C->S 94: Host delegates host to target nickname -> S->C 136 (NOT 113!). */
 export function handleDelegateHost(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
-  if (!room || r.remaining < 2) return;
+  if (!room || room.isPlaying || r.remaining < 2) return;
   const targetName = r.str().trim().toLowerCase();
   const targetSlot = room.slots.find((sl) => {
     if (sl.state !== "player") return false;
@@ -961,7 +961,6 @@ export function handleRoomMiscAction(world: WorldState, session: ClientSession, 
   const optionVal = r.u8();
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
-  world.db.updateCharacterStatusFlag(p.character.id, optionVal);
   p.character.status_flag = optionVal;
   world.db.updateCharacterStatusFlag(p.character.id, optionVal);
 }
@@ -980,6 +979,8 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
 
   room.isPlaying = true;
   room.matchSettled = false;
+  room.bombs.clear();
+  room.syncObjects.clear();
   room.brokenBricks.clear();
   if (room.matchTimeoutTimer) {
     clearTimeout(room.matchTimeoutTimer);
