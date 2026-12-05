@@ -14,12 +14,14 @@
 | `24` | `0x0018` | `sub_4EA384` | `u16 roomId, u32 roomKey, str inviter`, *`[if ch==128: u8 kind]`*, `str roomTitle`, *`[if ch==128: u8 flag]`* | **收到房間邀請**（對應 `C→S 21`；回覆 `C→S 104` 或 `76`） |
 | `28` | `0x001C` | `sub_4EC102` | `u8 hasData`, 槽位迴圈 (`u8 1, str name, u8, u8` ... `0` 結束), `str, str, u16, 8 × u16` | 擂台／活動對戰表資訊 |
 | `70` | `0x0046` | `sub_4E3246` | *(empty)* | 清空／刷新大廳房間清單 |
-| `82` | `0x0052` | `sub_4E52D1` | `u8 resultCode`：<br>`0`=成功，依 `CLobbyStrategy` 接：<br>· **Normal** (`4F2EA6`): `u16 roomId, u32 roomKey, u8 mode, u8 maxSlot, u8 opt`<br>· **Ladder/Mission/Special** (`4F15CF/4F2233/4F3ED2`): `u16 roomId, u32 roomKey, u8 mode`<br>· **Exchange** (`4F0C5D`): `u8 kind, u16 roomId, u32 roomKey`<br>失敗碼：`1`=SameRoomExist, `2`=NoEmptySlot, `3`=CantCreateRoom, `4`=NoAuthority, `5`=InvalidGradeCreate, `6`=InvalidLucciCreate, `7/8`=DontHaveTMItemCreate, `9`=UserRejectCreateSession, `10/11`=TournamentAlreadyStarted | **建立房間回覆**（對應 `C→S 75`） |
-| `83` | `0x0053` | `sub_4E5BAD` | `u8 resultCode`：<br>`0`=成功（**Normal** `4F2C4B`: `u8 roomOption` → stage 12）<br>`1`=WrongPassword, `2`=CantJoinRoom, `3`=InvalidGrade, `4/5/6`=DontHaveTMItemJoin, `7`=UserRejectJoinSession | **加入房間回覆**（對應 `C→S 76`） |
-| `84` | `0x0054` | `sub_4E62D9` | `u8 resultCode`：`0`=`u16 roomId, u32 roomKey, u8 mode, u8 slot`（**Normal** `4F2C2E` 無額外欄位 → stage 12）; `2`=CantFindEmptyRoom; `3..8`=同 `83` | **快速加入回覆**（對應 `C→S 77`） |
-| `85, 86` | `0x55,0x56` | `sub_4E51B3` | `u8 ok`（**`1`/非 `0`=成功**，依 `Strategy` 讀 `8` 槽（`ch==128` 為 `12` 槽）：`u8 occ, [if occ: u8, str name, u16 lv, u8 team, u8 flag]` + `u32 mapId`；**`0`=`NotValidRoomInfo`**！） | **房間詳細資訊回覆**（對應 `C→S 67`） |
-| `87` | `0x0057` | `vtable[+372/+376/+380]` | `RoomListEntry` / `RoomDeltaUpdate`（見 `02` §9） | **大廳房間清單更新／新增** |
-| `88, 89` | `0x58,0x59` | `sub_4E3FA0` → `4E3B2F` | `u16 roomId, u32 roomKey` | **大廳移除房間** |
+| `82` | `0x0052` | `sub_4E52D1` | `u8 resultCode`：<br>`0`=成功，依 `CLobbyStrategy::vtable[+16]` 接：<br>· **Normal** (`4F2EA6`): `u16 roomId, u32 roomKey, u8 roomOption (62B5CA), u8 gameMode (62A785), u8 hostSlot (62A5B7)` → stage 12<br>· **Ladder/Mission/Special** (`4F15CF/4F2233/4F3ED2`): `u16 roomId, u32 roomKey, u8 roomOption` → stage 12<br>· **Exchange** (`4F0C5D`, `ch==128`): `u8 isChatting` (`1`=stage 16 聊天室, `0`=stage 17 交易室), `u16 roomId, u32 roomKey`<br>失敗碼：`1`=SameRoomExist, `2`=NoEmptySlot, `3`=CantCreateRoom, `4`=NoAuthority, `5`=InvalidGradeCreate, `6`=InvalidLucciCreate, `7/8`=DontHaveTMItemCreate, `9`=UserRejectCreateSession, `10/11`=TournamentAlreadyStarted | **建立房間回覆**（對應 `C→S 75`） |
+| `83` | `0x0053` | `sub_4E5BAD` | `u8 resultCode`：<br>`0`=成功，依 `CLobbyStrategy::vtable[+24]` 接 **`sub_4E3FD9`** (`u16 roomId, u8 gameMode, u8 roomOption`)：<br>· **Normal/Mission** (`4F2C4B/4F220B`): `u8 hostSlot (62A5B7), u16 roomId, u8 gameMode, u8 roomOption` → stage 12<br>· **Ladder/Special** (`4F15BF/4F3EC2`): *(無 `hostSlot`)* `u16 roomId, u8 gameMode, u8 roomOption` → stage 12<br>· **Exchange** (`4F0B66`, `ch==128`): `u8 isChatting (1=16, 0=17), u16 roomId, u8 gameMode, u8 roomOption`<br>`1`=WrongPassword, `2`=CantJoinRoom, `3`=InvalidGrade, `4/5/6`=DontHaveTMItemJoin, `7`=UserRejectJoinSession | **加入房間回覆**（對應 `C→S 76`） |
+| `84` | `0x0054` | `sub_4E62D9` | `u8 resultCode`：`0`=`u16 roomId, u32 roomKey, u8 gameMode (62A785), u8 roomOption (62B5CA)`（`vtable[+20]` 皆不讀額外位元組）; `2`=CantFindEmptyRoom; `3..8`=同 `83` | **快速加入回覆**（對應 `C→S 77`） |
+| `85` (`'U'`) | `0x0055` | `vtable[+372]` `4E37F7`→`4E3583` | `u16 roomId, u32 roomKey, str title, u8 mode, u8 hasPwd, u8 isPlaying, u16 mapCode, u8 cur, u8 max, u8 status, u8 roomOpt, u32 mapId, u8 extra` | **大廳完整房間項目新增／覆寫**（含 `isPlaying` 與 `mapCode`） |
+| `86` (`'V'`) | `0x0056` | `sub_4E51B3` | `u8 ok`（**`1`/非 `0`=成功**，依 `vtable[+28]` `4F319F`/`4F0EB2` 讀 `8` 槽（`ch==128` 為 `12` 槽）：`u8 occ, [if occ: u8 charId, str name, u16 lv, u8 team, u8 ready]` + `u32 mapId`；**`0`=`NotValidRoomInfo`**！） | **房間詳細資訊回覆**（對應 `C→S 67`；**非 `85`！**） |
+| `87` | `0x0057` | `vtable[+376]` `4E3830`→`4E368A` | `u16 roomId, u32 roomKey, str title, u8 mode, u8 hasPwd, u8 cur, u8 max, u8 status, u8 roomOpt, u32 mapId, u8 extra`（**不含** `isPlaying` 與 `mapCode`，固定設 `0`/`255`） | 大廳新房精簡通知 |
+| `88` | `0x0058` | `vtable[+380]` `4E5298`→`4E4C7C` | `u16 roomId, u32 roomKey, u16 mask, ...`（依位元遮罩差量更新欄位） | 大廳房間差量更新 |
+| `89` | `0x0059` | `sub_4E3FA0` → `4E3B2F` | `u16 roomId, u32 roomKey`（將 `active` 設為 `0`） | **大廳移除房間**（**非 `88`！**） |
 | `90` | `0x005A` | `sub_4E693D` | `u8 resultCode`（`0`=`vtable[+52]` `4F2C80`: `u16 roomId, u32 roomKey` → stage 18; 失敗同 `82`） | 進入練習模式回覆（對應 `C→S 80`） |
 | `239` | `0x00EF` | `sub_4EA2BC` | *(empty)* | 自動建立特別房間觸發（`sub_4F3409`） |
 | `241` | `0x00F1` | `sub_4EAF19` | `str name, 7 × u32`（舊段位／新段位／排名／變動／WP 扣分等） | 天梯段位升降通知 |
@@ -40,11 +42,11 @@
 | Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
 |---|---|---|---|---|
 | `94` | `0x005E` | `sub_501DBA` | 對戰準備室（`CPrepareGameStage::sub_4FE0FE`，所有非交易頻道無條件）：`str title, str pwd, u8 opt1, u8 opt2`；聊天/交易室（`4FDF83`）：`str title, str pwd` | 房間設定變更廣播（對應 `C→S 83`） |
-| `105` (`'i'`) | `0x0069` | `4F7693` (Practice) | `u8 slot, u16 val` | 準備室／練習室槽位同步 |
-| `106` | `0x006A` | `505D3A` (AIBattle) / `507F7E` (Tutorial) | `u16 a, u8 b, u16 c, u16 d` | AI 對戰／教學模式槽位設定 |
-| `107` | `0x006B` | `sub_4FBE7D` | `u8 packed` (`(slot<<4)\|team`), `u8 extra`, `u8 swapPacked` (`0xFF`=無交換) | **切換隊伍廣播**（對應 `C→S 87`） |
+| `105` (`'i'`) | `0x0069` | `vtable[+392]` (`L225942` / `4F749F` / `L189985`) | `u8 slotIdx, raw(3) slotState3`（`b0`: bit0=`isClosed`, bit1=`isHost`, bit2=`0x04` READY），依場景續讀：<br>· **Normal** (`L225942`): `u8 colorIdx`<br>· **Practice** (`4F749F`): `u8 isAi, [if isAi: u16 aiLevel]`<br>· **Exchange/Chatting** (`L189985`): 無 | **準備狀態／房主權限 `SlotState3` 同步**（對應 `C→S 85`；清除 `*(this+2555)==4` 並更新 `PRE_Bt_Start`！） |
+| `106` | `0x006A` | `sub_505D3A` (AIBattle) / `507F7E` (Tutorial) | `u16 targetSlot, u8 enabled (0=移除/1=新增更新), u16 hostSlot, u16 aiLevel`（清除 `*(this+3724)==1`） | **AI 對戰／教學模式槽位設定**（對應 `C→S 89`；**非 `110`！**） |
+| `107` | `0x006B` | `sub_4FBE7D` | `u8 packed` (`(slot<<4)\|team`), `u8 colorId`, `u8 swapPacked` (`0xFF`=無交換) | **切換隊伍廣播**（對應 `C→S 87`） |
 | `108` (`'l'`) | `0x006C` | `4FA757` / `4F73BC` | `u8 slotIdx, u8 charId, u8 reserved` | **切換角色廣播**（對應 `C→S 88`） |
-| `109` (`'m'`) | `0x006D` | `sub_4F9108` (`+396`) | `u8 packed` (`(slot<<4)\|readyBit`)（**僅 1 byte！** `Practice` 亦走 `+396`） | **準備狀態廣播**（對應 `C→S 85`） |
+| `109` (`'m'`) | `0x006D` | `sub_4F9108` / `4F76FB` (`+396`) | `u8 packed` (`(slot<<4)\|closedBit`)（**僅改 bit0 `isClosed` 並清除 `*(this+2555)==2`！** `Practice` `4F76FB` 於 `closedBit==0` 開啟 AI 槽時續讀 `u16 aiLevel`） | **房主開關／鎖定槽位廣播**（對應 `C→S 90`；**非 `C→S 85`！**） |
 | `110` (`'n'`) | `0x006E` | `sub_4F7693` (`Practice`) | `u8 slot, u16 newLevel`（清除 `*(this+2555)==8` 鎖定） | **練習模式 NPC 等級變更**（對應 `C→S 96`） |
 | `111` | `0x006F` | `sub_4FA2E6` | `u16 mapCode, u32 mapId` | **地圖選擇廣播**（對應 `C→S 86`） |
 | `112` | `0x0070` | `sub_502AE6` | `u32 targetKey, str targetName` | 收到房主發起投票踢人確認（`BanAgree`） |
@@ -117,9 +119,9 @@ u8  hasExtraModeData;
 | `127` | `0x007F` | inline | `u8 peerId` | 移除 UDP Peer（`sub_676292`） |
 | `137` | `0x0089` | **`sub_51EE2C` → `51DE10`** | `u32 randSeed, u32 roundId, u32 timeLimitSec, u32 suddenDeathSec, u8 isSuddenDeath`（秒數×1000）, **`u32 relayIpv4_host, u16 relayPort, u8 myPeerId`**, `10 × (u8 hasPeer, [if !=0: 3 × (u32 ip, u16 port)])`（**有人槽必須送 `1 + 18×0x00`**，送 `0` 會呼叫 `sub_62D253` 清除槽位並跳過 `sub_676434` Relay 註冊！） | **正式開局同步＋UDP P2P/Relay 端點下發**（詳見 `08` §2） |
 | `138` | `0x008A` | `sub_51686F` | `u8 val` | 開始倒數／波次狀態 |
-| `139` | `0x008B` | `sub_51791E` | `u8 cnt, cnt × (u16 objId, u8 flag, [if flag==0: u32 bombId])` | **水球／方塊狀態批次同步（引爆確認）** |
-| `140` | `0x008C` | **`sub_5186CA`** | `u16 mapSeq` *(須符當前)*, `u8 ownerSlot, u32 bombId, u32 t1, u32 t2, u8 tileX, u8 tileY, u8 style, u8 flags` *(bit `0x20` → `u8, u8, u8`)*, `u16 w1, u16 w2, u8 extType` *(`1`或`2` → `u8`)* | **廣播放置水球**（對應 `C→S 107`） |
-| `141` | `0x008D` | `sub_518882` | `u16 a, u16 b, u32 bombId` | 廣播水球引爆（對應 `C→S 109`） |
+| `139` | `0x008B` | **`sub_51791E` → `50DFBD`** | `u8 cnt, cnt × (u16 serverBombId [*(bomb+144)], u8 action [0=引爆(52D9BE) + u32 a4(截斷 i16), 1=踢出落地停止並將 id 重設為 -1])` | **廣播水球引爆／踢球落地**（對應 `C→S 109`；**非 `141`！**） |
+| `140` | `0x008C` | **`sub_5186CA`** | `u16 mapSeq` *(須符當前)*, `u8 ownerSlot, u32 clientBombId [*(bomb+316)], u32 v15, u32 v16` *(傳入 `CBombOwner::vtable[+68]=00438AFE` 空函式 `ret 8`)*, `u8 tileX, u8 tileY, u8 style, u8 flags` *(bit `0x20` → `u8, u8, u8`)*, `u16 serverBombId [*(bomb+144), 1..0xFFFE], u16 w2, u8 extType` *(`1`或`2` → `u8`)* | **廣播放置水球確認**（對應 `C→S 107`；查無 `clientBombId` 時回報 `C→S 149`） |
+| `141` | `0x008D` | `sub_518882` → `50D417` → `4394AA` | `u16 kind (<=1), u16 ownerSlot, u32 clientBombId [*(bomb+316)]` | **取消／移除未確認之本地水球**（`SetActive(0)`，**並非引爆！**） |
 | `142` | `0x008E` | `sub_519BF3` | `u8 packed, u16 bombId, u8 srcX, u8 srcY, u8 dstX, u8 dstY` | **廣播踢／拋水球**（對應 `C→S 108`） |
 | `143` | `0x008F` | `sub_5188E5` | `u8 srcX, u8 srcY, u8 dstX, u8 dstY, u8 dir, u8 slot` | 廣播推動方塊（對應 `C→S 110`） |
 | `144` | `0x0090` | **`sub_519D37`** | `u8 slot, u8 tileY, u8 tileX, u8 objIdx, u8 itemId`, *`[if itemType ∈ {97,99}: u8 coinMult, u8 bonusFlag, u32 bonusVal]`*（與 `C→S 111` 順序相同，`objIdx` 在前） | **廣播撿取道具**（對應 `C→S 111`） |
@@ -130,7 +132,7 @@ u8  hasExtraModeData;
 | `151` | `0x0097` | **`sub_523C29` (`+388`)** | `GameResultData`（詳見 `02` §10） | **單局結算（勝敗／EXP／Lucci）** |
 | `152` | `0x0098` | `sub_518A17` | `u16 npcOrEvent` | 怪物／回合狀態 |
 | `154` | `0x009A` | `sub_51EED5` | `u16 a, u16 b, u8 cnt, cnt × (u8 x, u16 y, ...)` | 批次生成／更新地圖方塊與 NPC |
-| `156` | `0x009C` | `sub_51F7AE` | `u8 flag`, *`[if ch∈{43..71,80,81}: 3 槽同 115 格式]`* | **結束結算，返回準備室 `CPrepareStage`** |
+| `156` | `0x009C` | `sub_51F7AE` | `u8 roomOption (sub_62B5CA)`, *`[if ch∈{43..71,80,81}: 3 槽同 115 格式]`* | **結束結算，返回準備室 `CPrepareStage`** |
 | `157` | `0x009D` | `sub_517974` | `u8 slot, u8 actionId, u8 step` | 連段／特殊動作廣播（對應 `C→S 129`） |
 | `159` | `0x009F` | `sub_51A021` | `u8 npcSlot, i8 ownerSlot`, *`[if ownerSlot < 0: u8, u8]`* | NPC／載具歸屬變更 |
 | `160` | `0x00A0` | `sub_51A12A` | `u8 npcSlot` | NPC／載具解除／死亡 |

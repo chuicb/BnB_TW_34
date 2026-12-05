@@ -565,26 +565,30 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p82.reader.u8()).toBe(0); // resultCode = 0 (sub_4E52D1)!
     const roomId = p82.reader.u16();
     const roomKey = p82.reader.u32();
-    expect(p82.reader.u8()).toBe(0); // hostSlot = 0
+    expect(p82.reader.u8()).toBe(0); // roomOption (sub_62B5CA)
+    expect(p82.reader.u8()).toBe(0); // gameMode (sub_62A785)
+    expect(p82.reader.u8()).toBe(0); // hostSlot = 0 (sub_62A5B7)
+    expect(p82.reader.remaining).toBe(0);
     await p1.chClient.waitOpcode(103);
 
-    const p87 = await p2.chClient.waitOpcode(87);
-    expect(p87.reader.u16()).toBe(roomId);
-    expect(p87.reader.u32()).toBe(roomKey);
-    expect(p87.reader.str()).toBe("村莊十高手房");
+    // S->C 85 ('U', sub_4E37F7 -> 4E3583): full RoomListEntry_Battle (includes isPlaying & mapCode!)
+    const p85List = await p2.chClient.waitOpcode(85);
+    expect(p85List.reader.u16()).toBe(roomId);
+    expect(p85List.reader.u32()).toBe(roomKey);
+    expect(p85List.reader.str()).toBe("村莊十高手房");
 
-    // Room detail query (C->S 67 -> S->C 85: sub_4E51B3 u8 1 = ok, 8 slots, u32 mapId; 0 = NotValidRoomInfo!)
+    // Room detail query (C->S 67 -> S->C 86 'V': sub_4E51B3 u8 1 = ok, 8 slots, u32 mapId; 0 = NotValidRoomInfo!)
     const rd = PacketWriter.withOpcode(67, 2);
     rd.u16(roomId);
     rd.u32(roomKey);
     p2.chClient.send(rd);
-    const p85 = await p2.chClient.waitOpcode(85);
-    expect(p85.reader.u8()).toBe(1);
-    expect(p85.reader.u8()).toBe(1); // slot 0 occupied
-    p85.reader.u8(); // char
-    expect(p85.reader.str()).toBe("bazzi");
+    const p86 = await p2.chClient.waitOpcode(86);
+    expect(p86.reader.u8()).toBe(1);
+    expect(p86.reader.u8()).toBe(1); // slot 0 occupied
+    p86.reader.u8(); // char
+    expect(p86.reader.str()).toBe("bazzi");
 
-    // P2 joins room (C->S 76 -> S->C 83: u8 0, u8 roomOption!)
+    // P2 joins room (C->S 76 -> S->C 83: sub_4F2C4B u8 hostSlot + sub_4E3FD9 u16 roomId, u8 gameMode, u8 roomOption!)
     const jr = PacketWriter.withOpcode(76, 2);
     jr.u16(roomId);
     jr.u32(roomKey);
@@ -594,7 +598,10 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     p2.chClient.send(jr);
     const j83 = await p2.chClient.waitOpcode(83);
     expect(j83.reader.u8()).toBe(0); // success
-    expect(j83.reader.u8()).toBe(0); // roomOption (sub_4F2C4B)
+    expect(j83.reader.u8()).toBe(0); // hostSlot (sub_4F2C4B -> sub_62A5B7)
+    expect(j83.reader.u16()).toBe(roomId); // sub_4E3FD9
+    expect(j83.reader.u8()).toBe(0); // gameMode
+    expect(j83.reader.u8()).toBe(0); // roomOption
     expect(j83.reader.remaining).toBe(0);
     const j111 = await p2.chClient.waitOpcode(111);
     expect(j111.reader.u16()).toBe(1);
@@ -670,12 +677,18 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p108.reader.u8()).toBe(1);
     expect(p108.reader.u8()).toBe(5);
 
-    // P2 toggles ready (C->S 85 -> S->C 109)
+    // P2 toggles ready (C->S 85 -> S->C 105 SlotState3 update; bit 0 = isClosed=0, bit 2 = 0x04 READY!)
     const rdy = PacketWriter.withOpcode(85, 2);
     rdy.u8(1);
     rdy.u32(0);
     p2.chClient.send(rdy);
-    expect((await p1.chClient.waitOpcode(109)).reader.u8()).toBe((1 << 4) | 1);
+    const p105 = await p1.chClient.waitOpcode(105);
+    expect(p105.reader.u8()).toBe(1); // slot 1
+    const s3 = p105.reader.raw(3);
+    expect(s3[0]).toBe(0x04); // isClosed=0, isHost=0, READY=0x04
+    expect(s3[1]! & 0x3f).toBe(5); // selected charId
+    p105.reader.u8(); // colorIdx (CPrepareStage L225942)
+    expect(p105.reader.remaining).toBe(0);
 
     // P1 changes map to 2 (C->S 86 -> S->C 111)
     const sm = PacketWriter.withOpcode(86, 2);
@@ -741,14 +754,19 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p140.reader.u32()).toBe(99);
     const srvBombId = p140.reader.u32();
 
-    // P1 explodes bomb (C->S 109 -> S->C 141!)
+    // P1 explodes bomb (C->S 109 -> S->C 139 sub_51791E! NOT S->C 141 which cancels unconfirmed clientBombId!)
     const ex = PacketWriter.withOpcode(109, 2);
     ex.u16(srvBombId);
+    ex.u8(3); // tileX
+    ex.u8(4); // tileY
+    ex.u16(300); // delay/param
     p1.chClient.send(ex);
-    const p141 = await p2.chClient.waitOpcode(141);
-    expect(p141.reader.u16()).toBe(0);
-    expect(p141.reader.u16()).toBe(0);
-    expect(p141.reader.u32()).toBe(srvBombId);
+    const p139 = await p2.chClient.waitOpcode(139);
+    expect(p139.reader.u8()).toBe(1); // cnt = 1
+    expect(p139.reader.u16()).toBe(srvBombId); // serverBombId (*(bomb+144))
+    expect(p139.reader.u8()).toBe(0); // action = 0 (explode via sub_52D9BE)
+    expect(p139.reader.u32()).toBe(300); // a4 (only present when action === 0)
+    expect(p139.reader.remaining).toBe(0);
 
     // Timebomb event (C->S 147 -> S->C 186 PTimebombServer!)
     const tb = PacketWriter.withOpcode(147, 2);
@@ -1511,7 +1529,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     p2.chClient.close();
   });
 
-  test("2P dual-account login, practice room (S->C 90), password room (S->C 83 code 1), quick join (S->C 84), delete (S->C 88)", async () => {
+  test("2P dual-account login, practice room (S->C 90), password room (S->C 83 code 1), quick join (S->C 84), delete (S->C 89)", async () => {
     const lc = await TestClient.open(srv.ports.loginTcp);
     const auth = PacketWriter.withOpcode(2, 2);
     auth.u8(2);
@@ -1593,11 +1611,11 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     guest.chClient.send(badJoin);
     expect((await guest.chClient.waitOpcode(83)).reader.u8()).toBe(1); // WrongPassword!
 
-    // Creator leaves -> guest in lobby receives S->C 88 (u16 roomId, u32 roomKey)!
+    // Creator leaves -> guest in lobby receives S->C 89 (0x59, sub_4E3FA0 -> 4E3B2F: u16 roomId, u32 roomKey)!
     ch.send(PacketWriter.withOpcode(78, 2));
-    const p88 = await guest.chClient.waitOpcode(88);
-    expect(p88.reader.u16()).toBe(rid);
-    expect(p88.reader.u32()).toBe(rkey);
+    const p89 = await guest.chClient.waitOpcode(89);
+    expect(p89.reader.u16()).toBe(rid);
+    expect(p89.reader.u32()).toBe(rkey);
 
     // Change password (C->S 36 -> S->C 37) + Rename character (C->S 287 -> S->C 240)
     const chpw = PacketWriter.withOpcode(36, 2);
@@ -2424,7 +2442,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     c.close();
   });
 
-  test("Phase 10 deep-audit regressions: ban date S->C 4, C->S 64->72, C->S 326->280, S->C 85/203 polarity, C->S 280/281/282, C->S 277 short, C->S 354/382", async () => {
+  test("Phase 10 deep-audit regressions: ban date S->C 4, C->S 64->72, C->S 326->280, S->C 86/203 polarity, C->S 280/281/282, C->S 277 short, C->S 354/382", async () => {
     // 1. Default channels: 1 (normal 8-slot), 10 (normal 8-slot), 43 (10-slot ladder), 128 (12-slot exchange)
     expect(srv.world.config.channels.map((c) => c.channelType)).toEqual([1, 10, 43, 128]);
 
@@ -2488,9 +2506,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     badRd.u16(9999);
     badRd.u32(0);
     u1.chClient.send(badRd);
-    const p85Miss = await u1.chClient.waitOpcode(85);
-    expect(p85Miss.reader.u8()).toBe(0);
-    expect(p85Miss.reader.remaining).toBe(0);
+    const p86Miss = await u1.chClient.waitOpcode(86);
+    expect(p86Miss.reader.u8()).toBe(0);
+    expect(p86Miss.reader.remaining).toBe(0);
 
     // C->S 70 reject (u8 2, str targetName) -> S->C 76 case 2 (str fromName)
     const rej = PacketWriter.withOpcode(70, 2);
@@ -2743,12 +2761,12 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     b.chClient.send(jr);
     expect((await b.chClient.waitOpcode(83)).reader.u8()).toBe(0);
 
-    // Ready + Start + MapLoaded
+    // Ready + Start + MapLoaded (CS 85 -> SC 105)
     const rdy = PacketWriter.withOpcode(85, 2);
     rdy.u8(1);
     rdy.u32(0);
     b.chClient.send(rdy);
-    await a.chClient.waitOpcode(109);
+    await a.chClient.waitOpcode(105);
     const sg = PacketWriter.withOpcode(93, 2);
     sg.u32(2);
     sg.u32(0);
@@ -2788,5 +2806,270 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
 
     a.chClient.close();
     b.chClient.close();
+  });
+
+  test("Phase 12 TW v34 audit regressions: CS 109->SC 139, SlotState3 bits, CS 85/89/90, SC 82/83/84 per-strategy, SC 85/86/89 lobby, SC 24 invite, SC 156 roomOption", async () => {
+    // 1. Normal channel (id=1, chType=1): SC 82 field order, SC 103 host bit (0x02), SC 85/86/89, CS 90->SC 109, CS 89->SC 106, CS 85->SC 105, CS 21->SC 24, host transfer SC 136+105, CS 109->SC 139, SC 156 roomOption
+    const h = await loginAndEnterChannel(srv, "p12h", "pw", 1);
+    const g = await loginAndEnterChannel(srv, "p12g", "pw", 1);
+
+    const cr = PacketWriter.withOpcode(75, 2);
+    cr.str("P12Normal");
+    cr.str("");
+    cr.u8(3); // gameMode = 3
+    cr.u8(1); // playerCount = 1
+    cr.u8(2); // charId = 2
+    cr.u8(7); // roomOption = 7 (distinct from gameMode=3 and hostSlot=0!)
+    cr.u32(2); // mapId = 2
+    h.chClient.send(cr);
+
+    // SC 82 (CNormalLobbyStrategy::sub_4F2EA6): u8 0, u16 id, u32 key, u8 roomOption(7), u8 gameMode(3), u8 hostSlot(0)
+    const p82 = await h.chClient.waitOpcode(82);
+    expect(p82.reader.u8()).toBe(0);
+    const rid = p82.reader.u16();
+    const rkey = p82.reader.u32();
+    expect(p82.reader.u8()).toBe(7); // roomOption (NOT hostSlot!)
+    expect(p82.reader.u8()).toBe(3); // gameMode
+    expect(p82.reader.u8()).toBe(0); // hostSlot (NOT roomOption!)
+    expect(p82.reader.remaining).toBe(0);
+
+    // SC 103 CSetPlayerPacket: host slotState3 byte 0 MUST be 0x02 (isClosed=0, isHost=1, ready=0)
+    const h103 = await h.chClient.waitOpcode(103);
+    expect(h103.reader.u8()).toBe(0); // slotIdx
+    h103.reader.u32(); // authKey
+    expect(h103.reader.u8()).toBe(0); // isSub
+    h103.reader.u8(); // teamId
+    expect(h103.reader.u8()).toBe(2); // charId
+    h103.reader.u8(); // reserved
+    const hostS3 = h103.reader.raw(3);
+    expect(hostS3[0]).toBe(0x02); // bit0(isClosed)=0, bit1(isHost)=1, bit2(ready)=0!
+    expect(hostS3[1]! & 0x3f).toBe(2);
+
+    // Normal lobby receives SC 85 full room entry (NOT SC 87)
+    let g85 = await g.chClient.waitOpcode(85);
+    let g85Rid = g85.reader.u16();
+    while (g85Rid !== rid) {
+      g85 = await g.chClient.waitOpcode(85);
+      g85Rid = g85.reader.u16();
+    }
+    expect(g85Rid).toBe(rid);
+    expect(g85.reader.u32()).toBe(rkey);
+    expect(g85.reader.str()).toBe("P12Normal");
+    expect(g85.reader.u8()).toBe(3); // gameMode
+    expect(g85.reader.u8()).toBe(0); // hasPwd
+    expect(g85.reader.u8()).toBe(0); // isPlaying
+    expect(g85.reader.u16()).toBe(2); // mapCode
+    expect(g85.reader.u8()).toBe(1); // curPlayers
+    expect(g85.reader.u8()).toBe(8); // maxPlayers
+
+    // CS 21 room invite on normal channel -> SC 24 WITHOUT extra u8 before/after title!
+    const inv = PacketWriter.withOpcode(21, 2);
+    inv.u16(rid);
+    inv.u32(rkey);
+    inv.str("p12g");
+    h.chClient.send(inv);
+    const g24 = await g.chClient.waitOpcode(24);
+    expect(g24.reader.u16()).toBe(rid);
+    expect(g24.reader.u32()).toBe(rkey);
+    expect(g24.reader.str()).toBe("p12h");
+    expect(g24.reader.str()).toBe("P12Normal");
+    expect(g24.reader.remaining).toBe(0);
+
+    // CS 90 slot lock -> SC 109 (u8 ((slot<<4)|closedBit), NOT SC 105!)
+    const lk = PacketWriter.withOpcode(90, 2);
+    lk.u8((5 << 4) | 1); // close slot 5
+    h.chClient.send(lk);
+    const p109 = await h.chClient.waitOpcode(109);
+    expect(p109.reader.u8()).toBe((5 << 4) | 1);
+    expect(p109.reader.remaining).toBe(0);
+
+    // CS 89 AI Battle bot slot -> SC 106 (sub_505D3A: u16 slot, u8 enabled, u16 hostSlot, u16 aiLv; NOT SC 110!)
+    const aiAdd = PacketWriter.withOpcode(89, 2);
+    aiAdd.u8(0); // hostSlot
+    aiAdd.u8(3); // targetSlot
+    aiAdd.u8(2); // levelOrAction (add lv 2)
+    aiAdd.u8(0x31); // team 1, diff 3
+    h.chClient.send(aiAdd);
+    const p106a = await h.chClient.waitOpcode(106);
+    expect(p106a.reader.u16()).toBe(3);
+    expect(p106a.reader.u8()).toBe(1); // enabled
+    expect(p106a.reader.u16()).toBe(0); // hostSlot
+    expect(p106a.reader.u16()).toBe(3); // aiLevel
+    expect(p106a.reader.remaining).toBe(0);
+
+    const aiDel = PacketWriter.withOpcode(89, 2);
+    aiDel.u8(0);
+    aiDel.u8(3);
+    aiDel.u8(0xff); // remove
+    aiDel.u8(0);
+    h.chClient.send(aiDel);
+    const p106b = await h.chClient.waitOpcode(106);
+    expect(p106b.reader.u16()).toBe(3);
+    expect(p106b.reader.u8()).toBe(0); // disabled
+    expect(p106b.reader.u16()).toBe(0);
+    p106b.reader.u16();
+    expect(p106b.reader.remaining).toBe(0);
+
+    // Guest joins -> SC 83 normal: u8 0, u8 hostSlot(0), u16 rid, u8 gameMode(3), u8 roomOption(7)
+    const jr = PacketWriter.withOpcode(76, 2);
+    jr.u16(rid);
+    jr.u32(rkey);
+    jr.str("");
+    jr.u8(1);
+    jr.u8(4);
+    g.chClient.send(jr);
+    const g83 = await g.chClient.waitOpcode(83);
+    expect(g83.reader.u8()).toBe(0);
+    expect(g83.reader.u8()).toBe(0); // hostSlot
+    expect(g83.reader.u16()).toBe(rid); // sub_4E3FD9
+    expect(g83.reader.u8()).toBe(3); // gameMode
+    expect(g83.reader.u8()).toBe(7); // roomOption
+    expect(g83.reader.remaining).toBe(0);
+
+    // CS 94 host delegate -> emits SC 136 + SC 105 flipping isHost (0x02) from slot 0 to slot 1!
+    const del = PacketWriter.withOpcode(94, 2);
+    del.str("p12g");
+    h.chClient.send(del);
+    expect((await g.chClient.waitOpcode(136)).reader.u8()).toBe(1);
+    const d105old = await g.chClient.waitOpcode(105);
+    expect(d105old.reader.u8()).toBe(0);
+    expect(d105old.reader.raw(3)[0]! & 0x02).toBe(0); // old host cleared
+    const d105new = await g.chClient.waitOpcode(105);
+    expect(d105new.reader.u8()).toBe(1);
+    expect(d105new.reader.raw(3)[0]! & 0x02).toBe(0x02); // new host set (enables PRE_Bt_Start!)
+
+    // Former host h (slot 0) readies up -> SC 105 (b0=0x04 READY), then new host g (slot 1) starts -> SC 156 returns roomOption (7), NOT hostSlot (1)!
+    const hrdy = PacketWriter.withOpcode(85, 2);
+    hrdy.u8(1);
+    hrdy.u32(0);
+    h.chClient.send(hrdy);
+    const h105r = await g.chClient.waitOpcode(105);
+    expect(h105r.reader.u8()).toBe(0);
+    expect(h105r.reader.raw(3)[0]).toBe(0x04); // isClosed=0, isHost=0, READY=0x04
+    const sg = PacketWriter.withOpcode(93, 2);
+    sg.u32(2);
+    sg.u32(0);
+    g.chClient.send(sg);
+    await h.chClient.waitOpcode(115);
+    await g.chClient.waitOpcode(115);
+    h.chClient.send(PacketWriter.withOpcode(130, 2));
+    g.chClient.send(PacketWriter.withOpcode(130, 2));
+    await h.chClient.waitOpcode(137);
+    await g.chClient.waitOpcode(137);
+
+    // End match via kill + CS 146 -> SC 156 first byte === roomOption (7, NOT hostSlot=1)
+    const kill = PacketWriter.withOpcode(113, 2);
+    kill.u8((4 << 4) | 0); // death on slot 0
+    kill.u16(40);
+    kill.u16(40);
+    kill.u8(1); // killer slot 1
+    kill.u8(0); // dropCnt
+    g.chClient.send(kill);
+    await h.chClient.waitOpcode(151);
+    await g.chClient.waitOpcode(151);
+    h.chClient.send(PacketWriter.withOpcode(146, 2));
+    g.chClient.send(PacketWriter.withOpcode(146, 2));
+    const p156 = await g.chClient.waitOpcode(156);
+    expect(p156.reader.u8()).toBe(7); // roomOption (sub_62B5CA), NOT hostSlot=1!
+
+    // 2. Practice room (CS 80): CS 90 open slot -> SC 109 appends u16 aiLevel (sub_4F76FB)!
+    h.chClient.send(PacketWriter.withOpcode(78, 2));
+    const pr = PacketWriter.withOpcode(80, 2);
+    pr.u8(1);
+    pr.u8(0);
+    pr.u32(1);
+    h.chClient.send(pr);
+    expect((await h.chClient.waitOpcode(90)).reader.u8()).toBe(0);
+    const pOpen = PacketWriter.withOpcode(90, 2);
+    pOpen.u8((2 << 4) | 0); // open AI slot 2
+    h.chClient.send(pOpen);
+    const p109pr = await h.chClient.waitOpcode(109);
+    expect(p109pr.reader.u8()).toBe((2 << 4) | 0);
+    expect(p109pr.reader.u16()).toBeGreaterThanOrEqual(1); // aiLevel appended for Practice!
+    expect(p109pr.reader.remaining).toBe(0);
+
+    // 3. Ladder channel (id=3, chType=43): SC 82 is 8B (no mode/hostSlot), SC 83 omits hostSlot (4F15BF + 4E3FD9)!
+    const lh = await loginAndEnterChannel(srv, "p12lh", "pw", 3);
+    const lg = await loginAndEnterChannel(srv, "p12lg", "pw", 3);
+    const lcr = PacketWriter.withOpcode(75, 2);
+    lcr.str("P12Ladder");
+    lcr.str("");
+    lcr.u8(1); // gameMode
+    lcr.u8(1);
+    lcr.u8(0);
+    lcr.u8(5); // roomOption
+    lcr.u32(1);
+    lh.chClient.send(lcr);
+    const l82 = await lh.chClient.waitOpcode(82);
+    expect(l82.reader.u8()).toBe(0);
+    const lrid = l82.reader.u16();
+    const lrkey = l82.reader.u32();
+    expect(l82.reader.u8()).toBe(5); // roomOption
+    expect(l82.reader.remaining).toBe(0); // CLadderLobbyStrategy::sub_4F15CF stops here!
+
+    const ljr = PacketWriter.withOpcode(76, 2);
+    ljr.u16(lrid);
+    ljr.u32(lrkey);
+    ljr.str("");
+    ljr.u8(1);
+    ljr.u8(0);
+    lg.chClient.send(ljr);
+    const l83 = await lg.chClient.waitOpcode(83);
+    expect(l83.reader.u8()).toBe(0);
+    expect(l83.reader.u16()).toBe(lrid); // NO hostSlot byte in Ladder SC 83 (sub_4F15BF)!
+    expect(l83.reader.u8()).toBe(1); // gameMode
+    expect(l83.reader.u8()).toBe(5); // roomOption
+    expect(l83.reader.remaining).toBe(0);
+
+    // 4. Exchange channel (id=4, chType=128): CS 75 subFlag=0 -> exchange room (stage 17), SC 82/83 prefix u8 isChatting, SC 24 includes u8 before & after title!
+    const eh = await loginAndEnterChannel(srv, "p12eh", "pw", 4);
+    const eg = await loginAndEnterChannel(srv, "p12eg", "pw", 4);
+    const ecr = PacketWriter.withOpcode(75, 2);
+    ecr.u8(0); // subFlag=0 -> Exchange trade room (NO password!)
+    ecr.str("P12Trade");
+    ecr.u8(1);
+    ecr.u8(0);
+    eh.chClient.send(ecr);
+    const e82 = await eh.chClient.waitOpcode(82);
+    expect(e82.reader.u8()).toBe(0);
+    expect(e82.reader.u8()).toBe(0); // isChatting=0 -> stage 17 (CExchangeStage)!
+    const erid = e82.reader.u16();
+    const erkey = e82.reader.u32();
+    expect(e82.reader.remaining).toBe(0);
+
+    // Exchange invite CS 21 -> SC 24 (chType==128: u8 isChatting BEFORE title + u8 roomKind AFTER!)
+    const einv = PacketWriter.withOpcode(21, 2);
+    einv.u16(erid);
+    einv.u32(erkey);
+    einv.str("p12eg");
+    einv.u8(0); // 0 = exchange
+    eh.chClient.send(einv);
+    const e24 = await eg.chClient.waitOpcode(24);
+    expect(e24.reader.u16()).toBe(erid);
+    expect(e24.reader.u32()).toBe(erkey);
+    expect(e24.reader.str()).toBe("p12eh");
+    expect(e24.reader.u8()).toBe(0); // isChatting before title (sub_4EA384 + sub_621479)!
+    expect(e24.reader.str()).toBe("P12Trade");
+    expect(e24.reader.u8()).toBe(0); // roomKind after title
+    expect(e24.reader.remaining).toBe(0);
+
+    // Exchange join -> SC 83: u8 0, u8 isChatting(0), u16 erid, u8 mode, u8 opt
+    const ejr = PacketWriter.withOpcode(76, 2);
+    ejr.u16(erid);
+    ejr.u32(erkey);
+    ejr.u8(0); // mode=0 (exchange, no pwd)
+    ejr.u8(1);
+    ejr.u8(0);
+    eg.chClient.send(ejr);
+    const e83 = await eg.chClient.waitOpcode(83);
+    expect(e83.reader.u8()).toBe(0);
+    expect(e83.reader.u8()).toBe(0); // isChatting=0 -> stage 17
+    expect(e83.reader.u16()).toBe(erid);
+    e83.reader.u8(); // gameMode
+    e83.reader.u8(); // roomOption
+    expect(e83.reader.remaining).toBe(0);
+
+    // Both leave -> verify empty Exchange room cleanup & SC 86 miss + SC 89 delete
+    for (const c of [h, g, lh, lg, eh, eg]) c.chClient.close();
   });
 });

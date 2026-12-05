@@ -64,7 +64,12 @@ CSetPlayerPacket {
   u8          reserved;       // 保留（讀後捨棄）
   // [if isAIOrSub != 0]
   u8          extraByte;      // 預設 -1 (0xFF)
-  raw(3)      slotState3;     // 3 bytes 槽位／外觀狀態旗標
+  raw(3)      slotState3;     // 3 bytes 槽位位元組：
+                              //   b0: bit0 (0x01) = isClosed (1=關閉/鎖定, 0=開啟/有效玩家; L218149/L220319/L221613)
+                              //       bit1 (0x02) = isHost (sub_62C6C5 IsLocalPlayerHost -> 啟用 PRE_Bt_Start)
+                              //       bit2..4 (0x1C) = status (0=一般, 0x04=READY [L219718], 0x1C=開局中 [L225996])
+                              //   b1: bits 0..5 (0x3F) = charId
+                              //   b2: bits 0..4 (0x1F) = teamId
   UserSummary user;           // 見 §2（sub_4C42FB）
   u32         userFlags;      // 取低位元組傳入 sub_4C408E
   u8          readyState;     // 準備／房主狀態
@@ -183,28 +188,28 @@ StockContainer {
 
 ---
 
-## 9. `RoomListEntry`（`sub_4E3583` / `sub_4E368A`）與 `RoomDeltaUpdate`（`sub_4E4C7C`）
+## 9. `RoomListEntry`（S→C `85` `sub_4E3583` / S→C `87` `sub_4E368A`）與 `RoomDeltaUpdate`（S→C `88` `sub_4E4C7C`）
 
-### 完整房間項目（`sub_4E3583`，標準對戰大廳；`sub_4E368A` 少了 `u16 mapCode` 與 1 個 `u8`）
+### 完整房間項目（S→C `85` `'U'` `sub_4E37F7`→`sub_4E3583`；S→C `87` `sub_4E3830`→`sub_4E368A` 不含 `isPlaying` 與 `mapCode`）
 ```text
 RoomListEntry_Battle {
-  u16 roomId;             // 由外層 sub_4E37F7 讀取
+  u16 roomId;             // 由外層 sub_4E37F7 (SC 85) / sub_4E3830 (SC 87) 讀取
   u32 roomKey;
   str title;
   u8  gameMode;
   u8  hasPassword;
-  u8  isPlaying;
-  u16 mapCode;            // [僅 sub_4E3583；sub_4E368A 無此欄與下一個 u8]
+  u8  isPlaying;          // [僅 SC 85 sub_4E3583；SC 87 sub_4E368A 固定設 0]
+  u16 mapCode;            // [僅 SC 85 sub_4E3583；SC 87 sub_4E368A 固定設 255]
   u8  curPlayers;
   u8  maxPlayers;
-  u8  statusFlag;         // [僅 sub_4E3583 獨立]
+  u8  statusFlag;         // (+39)
   u8  roomOption;         // (+24)
   u32 mapId;              // (+45)
-  u8  extraFlag;
+  u8  extraFlag;          // (+42)
 }
 ```
 
-### 房間增量更新（`sub_4E5298` → `sub_4E4C7C`）
+### 房間增量更新（S→C `88` `sub_4E5298` → `sub_4E4C7C`；移除房間為 S→C `89` `sub_4E3FA0` → `sub_4E3B2F`）
 ```text
 RoomDeltaUpdate {
   u16 roomId;

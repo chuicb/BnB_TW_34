@@ -130,9 +130,22 @@ export function writeSlotAccessory(w: PacketWriter, acc: SlotAccessoryData = {})
   }
 }
 
-/** Pack 3-byte room slot state array matching CA.exe slot bitfields. */
-export function makeSlotState3(occupied: boolean, charId: number, teamId: number, ready: boolean): Uint8Array {
-  const b0 = (occupied ? 1 : 0) | (ready ? 0x04 : 0);
+/**
+ * Pack 3-byte room slot state array matching CA.exe slot bitfields:
+ *   byte 0: bit 0 (0x01) = isClosed (1=locked/closed, 0=open/active; L218149/L220319/L221613)
+ *           bit 1 (0x02) = isHost   (sub_62C6C5 IsLocalPlayerHost -> enables PRE_Bt_Start)
+ *           bits 2..4 (0x1C) = status (0=normal, 0x04=READY [L219718], 0x1C=starting [L225996])
+ *   byte 1: bits 0..5 (0x3F) = charId
+ *   byte 2: bits 0..4 (0x1F) = teamId
+ */
+export function makeSlotState3(
+  closed: boolean,
+  charId: number,
+  teamId: number,
+  ready: boolean,
+  isHost = false,
+): Uint8Array {
+  const b0 = (closed ? 0x01 : 0) | (isHost ? 0x02 : 0) | (ready && !isHost ? 0x04 : 0);
   const b1 = charId & 0x3f;
   const b2 = teamId & 0x1f;
   return new Uint8Array([b0, b1, b2]);
@@ -149,6 +162,7 @@ export function writeSetPlayer(
     teamId: number;
     charId: number;
     ready: boolean;
+    isHost?: boolean;
     character: CharacterRow;
     guildName: string;
     channelType: number;
@@ -165,7 +179,7 @@ export function writeSetPlayer(
   if (isSub !== 0) {
     w.u8(opts.extraByte ?? 0xff);
   }
-  w.raw(makeSlotState3(true, opts.charId, opts.teamId, opts.ready));
+  w.raw(makeSlotState3(false, opts.charId, opts.teamId, opts.ready, opts.isHost ?? false));
   writeUserSummary(w, opts.character, opts.guildName, opts.channelType);
   w.u32(opts.userFlags ?? 0);
   w.u8(opts.ready ? 1 : 0);

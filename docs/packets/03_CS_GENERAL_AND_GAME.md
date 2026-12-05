@@ -255,6 +255,7 @@
 ### `85` (`0x0055`) — 準備 / 取消準備（Ready Toggle）`TCP_200ms`
 - **聊天房（`sub_4D3A76`）**：`u8 isReady`
 - **對戰準備室（`sub_4FCF18`）**：`u8 isReady`, `u32 mapCrcOrOption`（`*(dword_9192AC + 136)`）
+- **伺服器回覆**：`S→C 105`（`SlotState3` 同步，清除 `*(this+2555)==4` 並更新 bit 2 `0x04` READY；**非 `S→C 109`！**）
 
 ### `86` (`0x0056`) — 開啟／關閉房間空槽位或地圖選擇 `TCP_200ms`
 - **聊天房（`sub_4D3BA3`）**：`u16 mapOrSlot`
@@ -269,9 +270,11 @@
 ### `89` (`0x0059`) — 設定 AI / 電腦玩家槽位（難度／角色／隊伍）
 - `sub_505BD7`, `sub_506254`, `sub_507D72` (`TCP_200ms`), `sub_50803B` (`TCP`):
   - `u8 hostSlot`, `u8 targetSlot`, `u8 charOrAction`, `u8 teamOrDifficulty`
+  - **伺服器回覆**：`S→C 106`（`CPrepareStrategyAIBattle::sub_505D3A`: `u16 targetSlot, u8 enabled, u16 hostSlot, u16 aiLevel`；**非 `S→C 110`！**）
 
 ### `90` (`0x005A`) — 房主變更槽位狀態（開／關／鎖定）`TCP_200ms`
-- `sub_4DA0C5`, `sub_4F975D`: `u8 packed`（高 4 bits = `slotIdx`, 低 4 bits = `slotState`）
+- `sub_4DA0C5`, `sub_4F975D`: `u8 packed`（高 4 bits = `slotIdx`, 低 4 bits = `closedBit`，`1`=鎖定關閉、`0`=開啟）
+- **伺服器回覆**：`S→C 109`（`sub_4F9108`: `u8 packed`；練習房 `sub_4F76FB` 於 `closedBit==0` 續附 `u16 aiLevel`；清除 `*(this+2555)==2`；**非 `S→C 105`！**）
 
 ### `91` (`0x005B`) — 房主強制踢人（Kick）`TCP_200ms`
 - `sub_4D69C8`, `sub_5031B5`: `u32 targetAuthKey`, `u8 reason`
@@ -348,7 +351,8 @@
 
 ### `109` (`0x006D`) — **水球引爆／連鎖爆破通知** (`TCP` / `TCP_BUF`)
 - 5 處呼叫點（`44BDB6`, `452B96`, `459D15`, `45A4E9`, `51A58A`）
-- **欄位**：`u16 bombId`, `u8 tileX`, `u8 tileY`, `u16 delayMs`（即時引爆為 `0`；部分情況 `300`）
+- **欄位**：`u16 serverBombId` (`*(bomb+144)`), `u8 tileX`, `u8 tileY`, `u16 delayMs`（即時引爆為 `0`；部分情況 `300`）
+- **伺服器回覆**：`S→C 139`（`sub_51791E` → `sub_50DFBD` → `sub_52D9BE`：`u8 cnt, cnt × (u16 serverBombId, u8 action [0=引爆 + u32 a4])`；**非 `S→C 141`！** `S→C 141` 為取消未確認之 `clientBombId`）
 
 ### `110` (`0x006E`) — 推動地圖方塊（Push Block）`TCP_BUF`
 - `sub_5124DA` (`L242356`): `u8 srcX`, `u8 srcY`, `u8 dstX`, `u8 dstY`, `u8 dir`, `u8 slotIdx`

@@ -109,7 +109,9 @@ export function handlePlaceBomb(world: WorldState, session: ClientSession, r: Pa
     ex4 = r.u16();
   }
 
-  const serverBombId = room.nextBombId++;
+  // Wrap within 1..0xFFFE: sub_50DFBD uses -1 (0xFFFF) as "unassigned serverBombId".
+  const serverBombId = room.nextBombId >= 1 && room.nextBombId <= 0xfffe ? room.nextBombId : 1;
+  room.nextBombId = serverBombId >= 0xfffe ? 1 : serverBombId + 1;
   room.bombs.set(serverBombId, {
     bombId: serverBombId,
     ownerSlot,
@@ -170,20 +172,29 @@ export function handleKickBomb(world: WorldState, session: ClientSession, r: Pac
   broadcastRoom(world, room, w);
 }
 
-/** C->S 109: Explode bomb -> S->C 141 (sub_518882). */
+/**
+ * C->S 109: Explode bomb (u16 serverBombId[, u8 tileX, u8 tileY, u16 param])
+ * -> S->C 139 (sub_51791E -> sub_50DFBD -> sub_52D9BE):
+ *    u8 cnt, cnt * (u16 serverBombId [*(bomb+144)], u8 action [0=explode + u32 a4, 1=land kicked bomb]).
+ * Note: S->C 141 (sub_518882 -> sub_4394AA) cancels an unconfirmed bomb by clientBombId (*(bomb+316)), NOT explosion!
+ */
 export function handleExplodeBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room) return;
 
   const bombId = r.u16();
-  const bomb = room.bombs.get(bombId);
-  const ownerSlot = bomb?.ownerSlot ?? Math.max(0, session.slotIdx);
+  if (r.remaining >= 2) {
+    r.u8(); // tileX
+    r.u8(); // tileY
+  }
+  const param = r.remaining >= 2 ? r.u16() : 0;
   room.bombs.delete(bombId);
 
-  const w = PacketWriter.withOpcode(141, 3);
-  w.u16(0); // explode kind (<= 1)
-  w.u16(ownerSlot);
-  w.u32(bombId);
+  const w = PacketWriter.withOpcode(139, 3);
+  w.u8(1); // cnt = 1
+  w.u16(bombId & 0xffff);
+  w.u8(0); // action = 0 (explode via sub_52D9BE)
+  w.u32(param); // a4 (truncated to i16; only read when action === 0)
   broadcastRoom(world, room, w);
 }
 
@@ -972,21 +983,21 @@ export function handleMatchEndAck(world: WorldState, session: ClientSession): vo
     }
   }
 
-  // S->C 156 (sub_51F7AE, NOT 158 which is CRabbitCatchComponent!): u8 hostSlot + [if 10-slot: 3 slots]
+  // S->C 156 (sub_51F7AE, NOT 158 which is CRabbitCatchComponent!): u8 roomOption (sub_62B5CA) + [if 10-slot: 3 slots]
   const w = PacketWriter.withOpcode(156, 3);
-  w.u8(room.hostSlot);
+  w.u8(room.roomOption);
   if (isTenSlotChannel(room.channelType)) {
     for (let i = 0; i < 3; i++) {
       const sl = room.slots[i]!;
       if (sl.state !== "player") {
         w.u8(1);
-        w.raw(makeSlotState3(sl.state === "ai", sl.selectedChar, sl.teamId, false));
+        w.raw(makeSlotState3(sl.state === "closed", sl.selectedChar, sl.teamId, false));
       } else {
         const ch = world.db.getCharacterById(sl.charId)!;
         w.u8(0);
         w.u32(sl.authKey);
         writeUserSummary(w, ch, world.db.getGuildName(ch.guild_id), room.channelType);
-        w.raw(makeSlotState3(true, sl.selectedChar, sl.teamId, false));
+        w.raw(makeSlotState3(false, sl.selectedChar, sl.teamId, false, sl.slotIdx === room.hostSlot));
         w.u8(sl.teamId);
         // HasFlag(13) TW=True
         w.str(ch.custom_title);

@@ -3,17 +3,19 @@
  * trade/friend requests, and server redirect requests to Shop/Market/Square).
  *
  * Every S->C opcode & layout audited directly against CA.exe.c (TW v34):
+ *   S->C  24  Room invite popup (sub_4EA384; chType==128 adds u8 isChatting before title & u8 roomKind after)
  *   S->C  69  Waiting player list (sub_4C50F2)
  *   S->C  70  Clear lobby room list
+ *   S->C  72  All-users page (sub_4C5051)
  *   S->C  76  Direct invite / trade request forward (C->S 70)
- *   S->C  85  Room detail response (sub_4E51B3: u8 0=ok, 8 slots, u32 mapId; non-0=NotValidRoomInfo)
- *   S->C  87  Lobby room list entry add/update (RoomListEntry_Battle)
+ *   S->C  85  Lobby room list full entry add/update (sub_4E37F7 -> sub_4E3583, includes isPlaying & mapCode)
+ *   S->C  86  Room detail response (sub_4E51B3: u8 1=ok, 8/12 slots, u32 mapId; 0=NotValidRoomInfo)
  *   S->C 261  Shop/Market redirect ok (sub_577CA3: u8 != 0 ok, 0 = CannotConnectToShopServer)
  *   S->C 373  Square redirect (sub_4E789C: u8 1, u8 chType, u32 chId, u32 ipv4_host, u16 port)
  */
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
-import { writeRoomListEntryBattle, writeUserSummary } from "../codec/structs.ts";
+import { isExchangeChannel, writeRoomListEntryBattle, writeUserSummary } from "../codec/structs.ts";
 import { ipv4ToHostU32 } from "../config.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
@@ -53,9 +55,10 @@ export function sendRoomListPage(world: WorldState, session: ClientSession, page
   // S->C 70: clear current client lobby room list page
   session.sendEmpty(70);
 
-  // S->C 87: one RoomListEntry_Battle per room on the page
+  // S->C 85 ('U', sub_4E37F7 -> sub_4E3583): one full RoomListEntry_Battle per room on the page
+  // (NOTE: S->C 87 sub_4E368A omits isPlaying + mapCode and hardcodes 0 / 255!)
   for (const rm of slice) {
-    const w = PacketWriter.withOpcode(87, 3);
+    const w = PacketWriter.withOpcode(85, 3);
     writeRoomListEntryBattle(w, {
       roomId: rm.roomId,
       roomKey: rm.roomKey,
@@ -89,12 +92,12 @@ export function handleWaitingUserList(world: WorldState, session: ClientSession,
   session.send(w);
 }
 
-/** C->S 67: Query room details -> S->C 85 (sub_4E51B3: u8 1=ok, 8/12 slots, u32 mapId; 0=NotValidRoomInfo!). */
+/** C->S 67: Query room details -> S->C 86 ('V', sub_4E51B3: u8 1=ok, 8/12 slots, u32 mapId; 0=NotValidRoomInfo!). */
 export function handleRoomDetail(world: WorldState, session: ClientSession, r: PacketReader): void {
   const roomId = r.u16();
   const roomKey = r.u32();
   const room = world.getRoom(session.channelId, roomId);
-  const w = PacketWriter.withOpcode(85, 3);
+  const w = PacketWriter.withOpcode(86, 3);
   if (!room || (roomKey !== 0 && room.roomKey !== roomKey)) {
     w.u8(0); // 0 = NotValidRoomInfo (sub_4E51B3: if (R_u8 != 0) parse slots else error!)
     session.send(w);
@@ -173,12 +176,18 @@ export function handleRoomInvite(world: WorldState, session: ClientSession, r: P
   const room = world.getRoom(session.channelId, roomId);
   if (!room) return;
 
+  // S->C 24 (sub_4EA384): chType==128 (sub_621479) reads u8 isChatting before roomTitle and u8 roomKind after!
   const w = PacketWriter.withOpcode(24, 3);
   w.u16(room.roomId);
   w.u32(roomKey || room.roomKey);
   w.str(p.character.nickname);
-  w.str(room.title);
-  w.u8(roomKind);
+  if (isExchangeChannel(room.channelType)) {
+    w.u8(room.kind === "chatting" ? 1 : roomKind);
+    w.str(room.title);
+    w.u8(roomKind);
+  } else {
+    w.str(room.title);
+  }
   target.send(w);
 }
 
