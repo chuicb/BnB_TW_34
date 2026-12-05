@@ -50,8 +50,12 @@ import {
   writeGuildMember,
   writeGuildStageInfo,
 } from "../codec/structs.ts";
+import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
+
+const GUILD_CREATE_LUCCI_FEE = 1_000;
+const COUPLE_RING_LUCCI_FEE = 500;
 
 // ======================== MEMO SYSTEM ========================
 
@@ -309,7 +313,16 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
     : prop.fromPlayerIdx;
 
   if (accept) {
-    if (world.db.createCouple(prop.fromCharId, p.character.id, prop.ringType)) {
+    // Charge couple ring fee atomically unless free/zero, preventing cost-free ring tier spoofing.
+    const married = world.db.db.transaction((): boolean => {
+      const proposerChar = world.db.getCharacterById(prop.fromCharId);
+      if (!proposerChar || proposerChar.lucci < COUPLE_RING_LUCCI_FEE) return false;
+      if (!world.db.createCouple(prop.fromCharId, p.character.id, prop.ringType)) return false;
+      world.db.adjustLucci(prop.fromCharId, -COUPLE_RING_LUCCI_FEE);
+      return true;
+    })();
+    if (married) {
+      world.syncCharacterCache(prop.fromCharId);
       sendCoupleResult(session, playerIdx, 13, prop.fromName, prop.ringType);
       if (proposer) {
         sendCoupleResult(proposer, proposerIdx, 13, p.character.nickname, prop.ringType);
@@ -350,9 +363,14 @@ export function handleCoupleBreak(world: WorldState, session: ClientSession, r: 
 
 /** C->S 349: Check guild name duplicate -> S->C 304 (sub_5AE71D: 1=IsExistGuild, 0=available). */
 export function handleGuildCheckName(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 4) return;
   r.str(); // userName
   const guildName = r.str().trim();
-  const taken = guildName.length < 2 || world.db.isGuildNameTaken(guildName);
+  const taken =
+    guildName.length < 2 ||
+    guildName.length > 24 ||
+    /[\x00-\x1f\x7f]/.test(guildName) ||
+    world.db.isGuildNameTaken(guildName);
   const w = PacketWriter.withOpcode(304, 3);
   w.u8(taken ? 1 : 0);
   session.send(w);
@@ -361,7 +379,7 @@ export function handleGuildCheckName(world: WorldState, session: ClientSession, 
 /** C->S 342 (L384356: 5*str, u32 optMark): Create guild -> S->C 296 (sub_5AEFAE: u8 1=ok + str + u32; 0=fail). */
 export function handleGuildCreate(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 8) return;
   r.str(); // userName
   const guildName = r.str().trim().slice(0, 24);
   const intro = r.str().slice(0, 200);
@@ -369,15 +387,28 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
   const tag = r.remaining >= 2 ? r.str().slice(0, 12) : "";
   const optMark = r.remaining >= 4 ? r.u32() : 0;
 
-  const created = world.db.createGuild(p.character.id, guildName, intro, notice, tag);
   const w = PacketWriter.withOpcode(296, 3);
+  if (guildName.length < 2 || /[\x00-\x1f\x7f]/.test(guildName)) {
+    w.u8(0);
+    session.send(w);
+    return;
+  }
+
+  const created = world.db.db.transaction(() => {
+    const fresh = world.db.getCharacterById(p.character.id);
+    if (!fresh || fresh.guild_id > 0 || fresh.lucci < GUILD_CREATE_LUCCI_FEE) return null;
+    const g = world.db.createGuild(fresh.id, guildName, intro, notice, tag);
+    if (!g) return null;
+    world.db.adjustLucci(fresh.id, -GUILD_CREATE_LUCCI_FEE);
+    if (optMark !== 0) {
+      world.db.updateGuildMark(g.id, optMark);
+    }
+    return g;
+  })();
   if (!created) {
     w.u8(0); // fail
     session.send(w);
     return;
-  }
-  if (optMark !== 0) {
-    world.db.updateGuildMark(created.id, optMark);
   }
   world.syncCharacterCache(p.character.id);
   // sub_5AEFAE: if (R_u8 != 0) { R_strNew(name); R_u32(guildId); MakeGuildSuccess }
@@ -406,9 +437,14 @@ export function handleGuildBasicInfo(world: WorldState, session: ClientSession, 
 
 /** C->S 348 (sub_5BCA52 L395578 / sub_5BC7C1 L395401): List guild notices -> S->C 305 (sub_5BE8B7 -> this+4187). */
 export function handleGuildNoticeList(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
   if (r.remaining >= 2) r.str(); // selfNick
-  const guildId = r.remaining >= 4 ? r.u32() : (session.primary?.character.guild_id ?? 0);
-  const notices = guildId > 0 ? world.db.getGuildNotices(guildId, 4) : [];
+  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
+  p.character = fresh;
+  const guildId = r.remaining >= 4 ? r.u32() : fresh.guild_id;
+  const isMember = guildId > 0 && fresh.guild_id === guildId;
+  const notices = isMember ? world.db.getGuildNotices(guildId, 4) : [];
   const w = PacketWriter.withOpcode(305, 3);
   w.u16(notices.length);
   for (const n of notices) {
@@ -496,10 +532,15 @@ export function handleGuildMembers(
   r: PacketReader,
   replyOpcode: 301 | 302 = 301,
 ): void {
+  const p = session.primary;
+  if (!p || r.remaining < 12) return;
   const guildId = r.u32();
   const page = r.u32();
   const pageSize = Math.min(20, Math.max(1, r.u32()));
-  const members = world.db.getGuildMembers(guildId, page, pageSize);
+  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
+  p.character = fresh;
+  const isMember = guildId > 0 && fresh.guild_id === guildId;
+  const members = isMember ? world.db.getGuildMembers(guildId, page, pageSize) : [];
   const w = PacketWriter.withOpcode(replyOpcode, 3);
   w.u16(members.length);
   for (const m of members) {
@@ -510,9 +551,14 @@ export function handleGuildMembers(
 
 /** C->S 344: Search guild members -> S->C 297 (sub_5BB9A0, NOT 302!). */
 export function handleGuildSearchMembers(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p || r.remaining < 6) return;
   const guildId = r.u32();
   const keyword = r.str().trim();
-  const members = world.db.searchGuildMembers(guildId, keyword);
+  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
+  p.character = fresh;
+  const isMember = guildId > 0 && fresh.guild_id === guildId;
+  const members = isMember ? world.db.searchGuildMembers(guildId, keyword) : [];
   const w = PacketWriter.withOpcode(297, 3);
   w.u16(members.length);
   for (const m of members) {
@@ -523,9 +569,14 @@ export function handleGuildSearchMembers(world: WorldState, session: ClientSessi
 
 /** C->S 337: Guild board / notices -> S->C 294 (sub_5B735C: u32 total, u16 cnt, cnt*(u32, str author, str titleOrBody, str date)). */
 export function handleGuildBoardList(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p || r.remaining < 6) return;
   const guildId = r.u32();
   const page = r.u16();
-  const { items, total } = world.db.getGuildPosts(guildId, page, 10);
+  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
+  p.character = fresh;
+  const isMember = guildId > 0 && fresh.guild_id === guildId;
+  const { items, total } = isMember ? world.db.getGuildPosts(guildId, page, 10) : { items: [], total: 0 };
   const w = PacketWriter.withOpcode(294, 3);
   w.u32(total);
   w.u16(items.length);
@@ -797,7 +848,15 @@ export function handleGuildRequestList(world: WorldState, session: ClientSession
     session.send(w);
     return;
   }
-  const reqs = world.db.getGuildRequests(guildId);
+  const allReqs = world.db.getGuildRequests(guildId);
+  const reqs: typeof allReqs = [];
+  let bytes = 64;
+  for (const rq of allReqs) {
+    const est = 32 + (rq.nickname.length + rq.message.length) * 2;
+    if (bytes + est > MAX_RX_PACKET_LEN - 256 || reqs.length >= 200) break;
+    reqs.push(rq);
+    bytes += est;
+  }
   w.u16(reqs.length);
   for (const rq of reqs) {
     w.str(rq.nickname);
@@ -814,9 +873,17 @@ export function handleGuildRequestList(world: WorldState, session: ClientSession
  */
 export function handleGuildUpdateSettings(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 4) return;
+  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
+  p.character = fresh;
   const guildId = r.u32();
-  if (p.character.guild_id !== guildId || p.character.guild_grade > 2) {
+  if (guildId <= 0 || fresh.guild_id !== guildId || fresh.guild_grade <= 0 || fresh.guild_grade > 2) {
+    const fail = PacketWriter.withOpcode(312, 3);
+    fail.u8(0);
+    session.send(fail);
+    return;
+  }
+  if (r.remaining < 9) {
     const fail = PacketWriter.withOpcode(312, 3);
     fail.u8(0);
     session.send(fail);
@@ -889,9 +956,13 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
 
 /** C->S 356: Pending join request count -> S->C 314 (NOT 311!). */
 export function handleGuildPendingCount(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated) return;
+  const p = session.primary;
+  if (!p || r.remaining < 4) return;
   const guildId = r.u32();
-  const count = world.db.getGuildRequests(guildId).length;
+  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
+  p.character = fresh;
+  const isOfficer = guildId > 0 && fresh.guild_id === guildId && fresh.guild_grade > 0 && fresh.guild_grade <= 2;
+  const count = isOfficer ? world.db.getGuildRequests(guildId).length : 0;
   const w = PacketWriter.withOpcode(314, 3);
   w.u32(count);
   session.send(w);

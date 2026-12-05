@@ -49,6 +49,7 @@ import {
   writeUserSummary,
 } from "../codec/structs.ts";
 import { SHOP_ITEM_MAP } from "../data/catalogs.ts";
+import { isInventoryExpired, MAX_U32 } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { GameRoom, RoomSlot, WorldState } from "../state/world.ts";
 import { checkAndSettleMatch, maybeEmitMatchStart, maybeFinishMatchReturn } from "./game.ts";
@@ -244,7 +245,22 @@ export function handleJoinRoom(world: WorldState, session: ClientSession, r: Pac
     for (let i = 0; i < pCnt && r.remaining >= 1; i++) charIds.push(r.u8());
   }
 
-  const room = world.getRoom(session.channelId, roomId);
+  let room = world.getRoom(session.channelId, roomId);
+  if (!room && roomKey !== 0) {
+    const resKey = `${roomId}:${roomKey}`;
+    const reserved = world.squareReservedRooms.get(resKey);
+    const charAllowed =
+      reserved &&
+      (reserved.allowedCharIds.size === 0 ||
+        session.players.some((pl) => reserved.allowedCharIds.has(pl.character.id)));
+    if (reserved && charAllowed) {
+      room = world.getRoom(reserved.channelId, roomId);
+      if (room && session.service === "channel") {
+        session.channelId = room.channelId;
+        session.channelType = room.channelType;
+      }
+    }
+  }
   if (!room || (roomKey !== 0 && room.roomKey !== roomKey)) {
     sendJoinFail(session, 2); // CantJoinRoom
     return;
@@ -316,13 +332,20 @@ export function handleQuickJoin(world: WorldState, session: ClientSession, r: Pa
 
 /** C->S 81: Return from shop/market to previous room if still open. */
 export function handleReturnToRoom(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || r.remaining < 6) return;
   const prevId = r.u16();
   const prevKey = r.u32();
   const room = world.getRoom(session.channelId, prevId);
-  if (room && room.roomKey === prevKey && !room.isPlaying) {
+  const wasInRoom = session.prevRoomId === prevId && session.prevRoomKey === prevKey;
+  const inviteKey = room ? `${room.channelId}:${room.roomId}:${room.roomKey}` : "";
+  const isInvited = inviteKey.length > 0 && session.invitedRooms.has(inviteKey);
+  const allowed = room ? room.password.length === 0 || wasInRoom || isInvited : false;
+  if (room && room.roomKey === prevKey && !room.isPlaying && allowed) {
     const open = room.slots.filter((s) => s.slotIdx < room.maxPlayers && s.state === "open");
     if (open.length >= session.players.length) {
+      session.prevRoomId = 0;
+      session.prevRoomKey = 0;
+      if (isInvited) session.invitedRooms.delete(inviteKey);
       leaveCurrentRoom(world, session);
       placeSessionIntoRoom(world, session, room, [], false, "join");
       return;
@@ -473,7 +496,8 @@ function placeSessionIntoRoom(
 
 export function buildSetPlayerOnPreparePacket(world: WorldState, room: GameRoom, sl: RoomSlot): PacketWriter {
   const ch = world.db.getCharacterById(sl.charId)!;
-  const inv = world.db.getInventory(sl.charId);
+  const now = Date.now();
+  const inv = world.db.getInventory(sl.charId).filter((row) => !isInventoryExpired(row, now));
   const w = PacketWriter.withOpcode(103, 3);
   writeSetPlayerOnPrepare(w, {
     slotIdx: sl.slotIdx,
@@ -617,7 +641,7 @@ export function handleUpdateRoomTitle(world: WorldState, session: ClientSession,
  * Note: S->C 109 (sub_4F9108) only toggles bit 0 (isClosed) for C->S 90 and never clears ready lock!
  */
 export function handleToggleReady(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.roomId === null) return;
+  if (session.roomId === null || r.remaining < 1) return;
   const room = world.getRoom(session.channelId, session.roomId);
   if (!room || room.isPlaying) return;
   const isReady = r.u8() !== 0;
@@ -634,7 +658,7 @@ export function handleToggleReady(world: WorldState, session: ClientSession, r: 
 /** C->S 86: Host changes selected map -> S->C 111 (sub_4FA2E6: u16 mapCode, u32 mapId). */
 export function handleSelectMap(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
-  if (!room || room.isPlaying) return;
+  if (!room || room.isPlaying || r.remaining < 2) return;
   const mapCode = r.u16();
   const mapId = r.remaining >= 4 ? r.u32() : mapCode;
   room.mapCode = mapCode;
@@ -649,7 +673,7 @@ export function handleSelectMap(world: WorldState, session: ClientSession, r: Pa
 
 /** C->S 87: Switch team/color -> S->C 107 (sub_4FBE7D). */
 export function handleChangeTeam(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.roomId === null) return;
+  if (session.roomId === null || r.remaining < 1) return;
   const room = world.getRoom(session.channelId, session.roomId);
   if (!room || room.isPlaying) return;
   const packed = r.u8();
@@ -669,7 +693,7 @@ export function handleChangeTeam(world: WorldState, session: ClientSession, r: P
 
 /** C->S 88: Change character in prepare room -> S->C 108 (sub_4FA757). */
 export function handleChangeCharacter(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.roomId === null) return;
+  if (session.roomId === null || r.remaining < 2) return;
   const room = world.getRoom(session.channelId, session.roomId);
   if (!room || room.isPlaying) return;
   const playerIdx = r.u8();
@@ -750,7 +774,7 @@ export function handleSetSlotState(world: WorldState, session: ClientSession, r:
 /** C->S 91: Host kicks player -> S->C 112 (sub_502AE6: u32 targetAuthKey, str targetName) + remove slot. */
 export function handleKickPlayer(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
-  if (!room || room.isPlaying) return;
+  if (!room || room.isPlaying || r.remaining < 4) return;
   const targetAuthKey = r.u32();
   if (r.remaining >= 1) r.u8(); // optional reason
 
@@ -773,7 +797,7 @@ export function handleKickPlayer(world: WorldState, session: ClientSession, r: P
 
 /** C->S 92: Reply to host transfer / kick vote. */
 export function handleVoteReply(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.roomId === null) return;
+  if (session.roomId === null || r.remaining < 5) return;
   const room = world.getRoom(session.channelId, session.roomId);
   if (!room?.kickVote || !session.primary) return;
   const targetKey = r.u32();
@@ -788,7 +812,7 @@ export function handleVoteReply(world: WorldState, session: ClientSession, r: Pa
 /** C->S 94: Host delegates host to target nickname -> S->C 136 (NOT 113!). */
 export function handleDelegateHost(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
-  if (!room) return;
+  if (!room || r.remaining < 2) return;
   const targetName = r.str().trim().toLowerCase();
   const targetSlot = room.slots.find((sl) => {
     if (sl.state !== "player") return false;
@@ -812,7 +836,7 @@ export function handleDelegateHost(world: WorldState, session: ClientSession, r:
 
 /** C->S 95: Emoticon / motion in room -> S->C 117 (sub_4F9BD3, NOT 114!). */
 export function handleRoomEmoticon(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.roomId === null) return;
+  if (session.roomId === null || r.remaining < 3) return;
   const room = world.getRoom(session.channelId, session.roomId);
   if (!room) return;
   const slotIdx = r.u8();
@@ -925,6 +949,7 @@ export function handleRoomMiscAction(world: WorldState, session: ClientSession, 
 export function handleStartGame(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
   if (!room || room.isPlaying) return;
+  if (room.kind === "chatting" || room.kind === "exchange") return;
 
   const resolvedMapId = r.remaining >= 4 ? r.u32() : room.mapId;
   if (r.remaining >= 4) r.u32(); // mapFlags
@@ -1076,6 +1101,9 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
         const chA = world.db.getCharacterById(mySlot.charId);
         const chB = world.db.getCharacterById(otherSlot.charId);
         if (!chA || !chB || chA.lucci < offA.lucci || chB.lucci < offB.lucci) return false;
+        const nextLucciA = chA.lucci - offA.lucci + offB.lucci;
+        const nextLucciB = chB.lucci - offB.lucci + offA.lucci;
+        if (nextLucciA > MAX_U32 || nextLucciB > MAX_U32) return false;
 
         // Re-verify every offered item still belongs to its seller with unchanged item_id,
         // stack quantity, and non-expired lifetime (blocks cross-socket stack consumption scams).
@@ -1099,12 +1127,12 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
         for (const row of verifiedA) {
           if (!row) continue;
           if (!world.db.deleteInventoryItem(chA.id, row.uid)) throw new Error("exchange item vanished");
-          world.db.addInventoryItem(chB.id, row.item_id, Math.max(1, row.quantity), row.expire_ms);
+          world.db.addInventoryItem(chB.id, row.item_id, Math.max(1, row.quantity), row.expire_ms, row.custom_text);
         }
         for (const row of verifiedB) {
           if (!row) continue;
           if (!world.db.deleteInventoryItem(chB.id, row.uid)) throw new Error("exchange item vanished");
-          world.db.addInventoryItem(chA.id, row.item_id, Math.max(1, row.quantity), row.expire_ms);
+          world.db.addInventoryItem(chA.id, row.item_id, Math.max(1, row.quantity), row.expire_ms, row.custom_text);
         }
         return true;
       });
@@ -1158,6 +1186,8 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
 function getHostRoom(world: WorldState, session: ClientSession): GameRoom | null {
   if (session.roomId === null) return null;
   const room = world.getRoom(session.channelId, session.roomId);
-  if (!room || room.hostSlot !== session.slotIdx) return null;
+  if (!room) return null;
+  const hostSlot = room.slots[room.hostSlot];
+  if (!hostSlot || hostSlot.session !== session) return null;
   return room;
 }

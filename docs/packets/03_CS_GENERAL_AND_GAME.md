@@ -18,11 +18,11 @@
 ### `0` (`0x0000`) — 客戶端資源版本同步請求
 - **呼叫點**：`sub_626F1D` (`L488104`)，收到 S→C `Connect` 後送出
 - **欄位**：
-  - `u32` `verTableA`（`*(dword_8D2A28 + 8)`）
-  - `u32` `csysstrVer`（`*(dword_8D1928 + 88)`）
-  - *`[if HasFlag(37), TW=停用]`* `u32` `verFlag37`（`*(dword_8D89F4 + 88)`）
-  - `u32` `filterVer`（`*(dword_8D5E64 + 108)`）
-  - `u32` `dynImgVer`（`sub_64E8AB(dword_921774)`）
+  - `u32` `dynImgVer`（`*(dword_8D2A28 + 8)` → 對應 S→C `192` `sub_4BBE30` `fxdynimginfo.ssd`）
+  - `u32` `csysstrVer`（`*(dword_8D1928 + 88)` → 對應 S→C `2` `sub_65814A` `csysstr.ssd`）
+  - *`[if HasFlag(37), TW=停用]`* `u32` `verFlag37`（`*(dword_8D89F4 + 88)` → 對應 S→C `67`）
+  - `u32` `multisvrVer`（`*(dword_8D5E64 + 108)` → 對應 S→C `1` `sub_660D5A` `multisvr.ssd`）
+  - `u32` `filterVer`（`sub_64E8AB(dword_921774)` → 對應 S→C `51` `sub_64F1EA` `filterstr.ssd`）
   - *`[if IsNation(4), TW=停用]`* `u32` `cnFilterVer`（`*(dword_8D5E64 + 112)`）
 - **TW v34 總長**：`2 + 16 = 18` bytes（4 × `u32`）。伺服器依序回傳 S→C `192, 2, [67 if flag37], 1, 51`。
 

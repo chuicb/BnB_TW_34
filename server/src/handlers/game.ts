@@ -355,6 +355,9 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
   const x = r.u16();
   const y = r.u16();
   const victim = room.slots[slotIdx];
+  if (!victim) return;
+  const isHost = room.slots[room.hostSlot]?.session === session;
+  const isVictim = victim.session === session;
 
   const relay = PacketWriter.withOpcode(147, 3);
   relay.u8(packed);
@@ -363,21 +366,43 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
 
   let killerSlot = 0xff;
   switch (subType) {
-    case 0:
+    case 0: {
+      if (!isHost && !isVictim) return;
+      const b0 = r.remaining >= 1 ? r.u8() : 0;
+      const b1 = r.remaining >= 1 ? r.u8() : 0;
+      const b2 = r.remaining >= 1 ? r.u8() : 0;
+      // Consume 1 matching active consumable if the client used a tracked quickslot shop item.
+      if (victim.state === "player" && b0 > 0) {
+        const needleLike = b0 === 1 ? 5001 : b0 === 2 ? 5002 : 0;
+        if (needleLike > 0) {
+          const invRow = world.db.getInventoryByItemId(victim.charId, needleLike);
+          if (invRow && invRow.quantity > 0) {
+            world.db.consumeOneInventoryItem(victim.charId, invRow.uid);
+          }
+        }
+      }
+      relay.u8(b0);
+      relay.u8(b1);
+      relay.u8(b2);
+      break;
+    }
     case 8:
+      if (!isHost && !isVictim) return;
       relay.u8(r.remaining >= 1 ? r.u8() : 0);
       relay.u8(r.remaining >= 1 ? r.u8() : 0);
       relay.u8(r.remaining >= 1 ? r.u8() : 0);
       break;
-    case 3:
-      relay.u8(r.remaining >= 1 ? r.u8() : 0xff);
+    case 3: {
+      const rescuerSlot = r.remaining >= 1 ? r.u8() : 0xff;
+      const isRescuer = rescuerSlot < room.slots.length && room.slots[rescuerSlot]?.session === session;
+      if (!isHost && !isVictim && !isRescuer) return;
+      relay.u8(rescuerSlot);
       break;
+    }
     case 4: {
       killerSlot = r.remaining >= 1 ? r.u8() : 0xff;
-      const isHost = room.slots[room.hostSlot]?.session === session;
-      const isVictim = victim?.session === session;
-      const isKiller = killerSlot < room.slots.length && room.slots[killerSlot]?.session === session;
-      if (!isHost && !isVictim && !isKiller) return;
+      // Only the room P2P host or the victim themselves may report a death (blocks instakill spoofing).
+      if (!isHost && !isVictim) return;
       const dropCnt = r.remaining >= 1 ? Math.min(r.u8(), Math.floor(r.remaining / 3)) : 0;
       relay.u8(killerSlot);
       relay.u8(dropCnt);
@@ -398,6 +423,7 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
       break;
     }
     case 5: {
+      if (!isHost && !isVictim) return;
       const cnt = r.remaining >= 1 ? Math.min(r.u8(), Math.floor(r.remaining / 5)) : 0;
       relay.u8(cnt);
       for (let i = 0; i < cnt; i++) {
@@ -408,13 +434,16 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
       break;
     }
     case 11:
+      if (!isHost && !isVictim) return;
       relay.u8(r.remaining >= 1 ? r.u8() : 0);
       break;
     case 13:
+      if (!isHost && !isVictim) return;
       relay.u8(r.remaining >= 1 ? r.u8() : 0);
       relay.u8(r.remaining >= 1 ? r.u8() : 0);
       break;
     case 14: {
+      if (!isHost && !isVictim) return;
       const flag = r.remaining >= 1 ? r.u8() : 0;
       relay.u8(flag);
       if (flag !== 0) {
@@ -430,6 +459,7 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
     case 10:
     case 12:
     default:
+      if (!isHost && !isVictim) return;
       break;
   }
 
@@ -534,11 +564,14 @@ export function handleNetSyncEvent(world: WorldState, session: ClientSession, r:
 /** C->S 145: Respawn request -> S->C 155 (CSurvivalComponent::sub_540C4B: 5*u8 exact). */
 export function handleRespawn(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 1) return;
+  if (!room || room.matchSettled || r.remaining < 1) return;
   const slotIdx = r.u8();
   const sl = room.slots[slotIdx];
   if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
-  if (!canControlSlot(room, session, slotIdx) && room.hostSlot !== session.slotIdx) return;
+  const isHost = room.slots[room.hostSlot]?.session === session;
+  if (!canControlSlot(room, session, slotIdx) && !isHost) return;
+  // Disallow non-host dead players from self-resurrecting in single-life modes.
+  if (!sl.alive && !isHost && room.gameMode !== 1) return;
   sl.alive = true;
   sl.trapped = false;
   const w = PacketWriter.withOpcode(155, 3);
@@ -1092,18 +1125,20 @@ export function handleAiBattleSpecialItem(world: WorldState, session: ClientSess
  */
 export function handlePickLucciBrick(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room) return;
+  if (!room || room.matchSettled) return;
   const kind = r.remaining >= 1 ? r.u8() : 0;
   const lucciA = r.remaining >= 4 ? r.u32() : 0;
   const lucciB = r.remaining >= 4 ? r.u32() : 0;
   const tileY = r.remaining >= 1 ? r.u8() : 0;
   const tileX = r.remaining >= 1 ? r.u8() : 0;
+  if (tileX >= 32 || tileY >= 32) return;
   const brickKey = ((tileY & 0xff) << 8) | (tileX & 0xff);
   const MAX_BRICK_REWARDS_PER_ROUND = 40;
   const p = session.primary;
   if (p && !room.brokenBricks.has(brickKey) && room.brokenBricks.size < MAX_BRICK_REWARDS_PER_ROUND) {
     room.brokenBricks.add(brickKey);
     p.character.lucci = world.db.adjustLucci(p.character.id, 10);
+    world.syncCharacterCache(p.character.id);
   }
   const brickId = (room.nextBombId++ & 0xff) || 1;
   const w = PacketWriter.withOpcode(173, 3);
@@ -1138,22 +1173,35 @@ export function checkAndSettleMatch(
 
   const isDraw = aliveTeams.size === 0;
   const winTeam = isDraw ? 0xff : ([...aliveTeams][0] ?? 0);
+  // Anti-suicide-farm: a solo single-player room dying immediately into a draw earns 0 EXP/Lucci.
+  const isSoloSuicide = activeSlots.length <= 1 && isDraw;
 
   const entries: PlayerResultEntry[] = [];
-  for (let i = 0; i < 8; i++) {
-    const sl = room.slots[i]!;
+  const totalSlots = Math.max(8, room.slots.length);
+  for (let i = 0; i < totalSlots; i++) {
+    const sl = room.slots[i];
+    if (!sl) {
+      if (i < 8) entries.push({ kind: 0 });
+      continue;
+    }
     if (sl.state === "ai") {
-      entries.push({
-        kind: 2,
-        teamId: sl.teamId,
-        isWinner: !isDraw && sl.teamId === winTeam,
-        rank: !isDraw && sl.teamId === winTeam ? 1 : 2,
-        kills: sl.kills,
-      });
+      if (i < 8) {
+        entries.push({
+          kind: 2,
+          teamId: sl.teamId,
+          isWinner: !isDraw && sl.teamId === winTeam,
+          rank: !isDraw && sl.teamId === winTeam ? 1 : 2,
+          kills: sl.kills,
+        });
+      }
     } else if (sl.state === "player") {
       const outcome: "win" | "loss" | "draw" = isDraw ? "draw" : sl.teamId === winTeam ? "win" : "loss";
-      const gainedExp = (outcome === "win" ? 120 : outcome === "draw" ? 60 : 40) + sl.kills * 25;
-      const gainedLucci = (outcome === "win" ? 250 : outcome === "draw" ? 120 : 80) + sl.kills * 50;
+      const gainedExp = isSoloSuicide
+        ? 0
+        : (outcome === "win" ? 120 : outcome === "draw" ? 60 : 40) + sl.kills * 25;
+      const gainedLucci = isSoloSuicide
+        ? 0
+        : (outcome === "win" ? 250 : outcome === "draw" ? 120 : 80) + sl.kills * 50;
       const { character, leveledUp } = world.db.applyMatchReward(
         sl.charId,
         outcome,
@@ -1161,29 +1209,31 @@ export function checkAndSettleMatch(
         gainedLucci,
         sl.kills,
       );
-      const guildBonus = character.guild_id > 0 ? 10 : 0;
+      const guildBonus = !isSoloSuicide && character.guild_id > 0 ? 10 : 0;
       if (guildBonus > 0) {
         world.db.addGuildPoints(character.guild_id, guildBonus);
       }
       world.syncCharacterCache(character.id);
-      entries.push({
-        kind: 1,
-        authKey: sl.authKey,
-        teamId: sl.teamId,
-        isWinner: outcome === "win",
-        rank: outcome === "win" ? 1 : 2,
-        kills: sl.kills,
-        totalExp: character.exp,
-        leveledUp,
-        totalLucci: character.lucci,
-        gainedExp,
-        bonusExp: 0,
-        gainedLucci,
-        bonusFlags: 0,
-        guildBonus,
-        tailByte: 0,
-      });
-    } else {
+      if (i < 8) {
+        entries.push({
+          kind: 1,
+          authKey: sl.authKey,
+          teamId: sl.teamId,
+          isWinner: outcome === "win",
+          rank: outcome === "win" ? 1 : 2,
+          kills: sl.kills,
+          totalExp: character.exp,
+          leveledUp,
+          totalLucci: character.lucci,
+          gainedExp,
+          bonusExp: 0,
+          gainedLucci,
+          bonusFlags: 0,
+          guildBonus,
+          tailByte: 0,
+        });
+      }
+    } else if (i < 8) {
       entries.push({ kind: 0 });
     }
   }
@@ -1275,7 +1325,7 @@ export function handleMatchEndAck(world: WorldState, session: ClientSession, r?:
   if (r && r.remaining >= 1) r.u8(); // CA.exe sub_5167AB writes u8(1)
   if (session.roomId === null) return;
   const room = world.getRoom(session.channelId, session.roomId);
-  if (!room || !room.isPlaying) return;
+  if (!room || !room.isPlaying || !room.matchSettled) return;
 
   for (const sl of room.slots) {
     if (sl.session === session) sl.endAcked = true;

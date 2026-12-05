@@ -69,12 +69,20 @@ export function ipv4ToNetBytes(ip: string): Uint8Array {
   return new Uint8Array(parts);
 }
 
+function parseIntEnv(name: string, fallback: number, min = 0, max = 0x7fffffff): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < min || n > max) return fallback;
+  return n;
+}
+
 export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
-  const loginPort = overrides.loginPort ?? Number(process.env.BNB_LOGIN_PORT ?? 3838);
-  const channelPort = overrides.channelPort ?? Number(process.env.BNB_CHANNEL_PORT ?? 3840);
-  const shopPort = overrides.shopPort ?? Number(process.env.BNB_SHOP_PORT ?? 3841);
-  const squarePort = overrides.squarePort ?? Number(process.env.BNB_SQUARE_PORT ?? 3842);
-  const udpRelayPort = overrides.udpRelayPort ?? Number(process.env.BNB_UDP_RELAY_PORT ?? 3850);
+  const loginPort = overrides.loginPort ?? parseIntEnv("BNB_LOGIN_PORT", 3838, 0, 65535);
+  const channelPort = overrides.channelPort ?? parseIntEnv("BNB_CHANNEL_PORT", 3840, 0, 65535);
+  const shopPort = overrides.shopPort ?? parseIntEnv("BNB_SHOP_PORT", 3841, 0, 65535);
+  const squarePort = overrides.squarePort ?? parseIntEnv("BNB_SQUARE_PORT", 3842, 0, 65535);
+  const udpRelayPort = overrides.udpRelayPort ?? parseIntEnv("BNB_UDP_RELAY_PORT", 3850, 0, 65535);
 
   const publicIp = (
     overrides.publicIp ??
@@ -91,7 +99,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     loginPort,
     loginUdpPort:
       overrides.loginUdpPort ??
-      (process.env.BNB_LOGIN_UDP_PORT ? Number(process.env.BNB_LOGIN_UDP_PORT) : loginPort + 1),
+      parseIntEnv("BNB_LOGIN_UDP_PORT", loginPort === 0 ? 0 : loginPort + 1, 0, 65535),
     channelPort,
     shopPort,
     squarePort,
@@ -102,9 +110,9 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     enableOpenGmCommands:
       overrides.enableOpenGmCommands ?? process.env.BNB_OPEN_GM_COMMANDS === "true",
     maxConnections:
-      overrides.maxConnections ?? Number(process.env.BNB_MAX_CONNECTIONS ?? 2048),
+      overrides.maxConnections ?? parseIntEnv("BNB_MAX_CONNECTIONS", 2048, 1, 65535),
     idleTimeoutMs:
-      overrides.idleTimeoutMs ?? Number(process.env.BNB_IDLE_TIMEOUT_MS ?? 0),
+      overrides.idleTimeoutMs ?? parseIntEnv("BNB_IDLE_TIMEOUT_MS", 0, 0, 86_400_000),
     motd: overrides.motd ?? process.env.BNB_MOTD ?? "歡迎來到爆爆王 TW v34 伺服器！",
     verbose: overrides.verbose ?? process.env.BNB_VERBOSE === "true",
     channels: overrides.channels ?? [

@@ -21,6 +21,37 @@ const PRE_AUTH_OPCODES = new Set([
   0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 29, 31, 32, 33, 34, 35, 37, 39, 45, 46, 106, 358, 359, 363, 384, 394,
 ]);
 
+/** Opcodes permitted on the Login TCP socket (port 3838). */
+const LOGIN_SERVICE_OPCODES = new Set([
+  0, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 29, 31, 32, 33, 34, 35, 36, 39, 45, 46, 106, 358, 359, 363, 384, 394,
+]);
+
+/** Credential/registration opcodes strictly restricted to the Login TCP socket. */
+const LOGIN_ONLY_OPCODES = new Set([2, 3, 4, 31, 34, 35]);
+
+/** Square-stage opcodes strictly restricted to the Square TCP socket (port 3842). */
+const SQUARE_ONLY_OPCODES = new Set([
+  366, 367, 368, 369, 370, 371, 372, 373, 374, 375, 376, 379, 380, 381, 382, 390, 391, 392,
+]);
+
+function isOpcodeAllowedForService(service: ClientSession["service"], opcode: number): boolean {
+  if (service === "login") return LOGIN_SERVICE_OPCODES.has(opcode);
+  if (LOGIN_ONLY_OPCODES.has(opcode)) return false;
+  if (service === "channel") return !SQUARE_ONLY_OPCODES.has(opcode);
+  if (service === "shop") {
+    if (SQUARE_ONLY_OPCODES.has(opcode)) return false;
+    if (opcode >= 74 && opcode <= 199 && opcode !== 105 && opcode !== 106) return false;
+    return true;
+  }
+  if (service === "square") {
+    if (opcode === 37) return false;
+    // Allow C->S 76 (PK/shortcut room join) and common 105/106; block lobby/match gameplay ops on Square socket.
+    if (opcode >= 74 && opcode <= 199 && opcode !== 76 && opcode !== 105 && opcode !== 106) return false;
+    return true;
+  }
+  return false;
+}
+
 export async function dispatchClientPacket(
   world: WorldState,
   session: ClientSession,
@@ -29,6 +60,10 @@ export async function dispatchClientPacket(
   if (payload.length < 2) return;
   const r = new PacketReader(payload, 2);
   const opcode = r.u16();
+
+  if (!isOpcodeAllowedForService(session.service, opcode)) {
+    return;
+  }
 
   if (!session.isAuthenticated && !PRE_AUTH_OPCODES.has(opcode)) {
     return;
@@ -54,8 +89,15 @@ export async function dispatchClientPacket(
     case 6:
       login.handleSessionAuth(world, session, r);
       return;
-    case 7:
     case 8:
+      // Client explicit disconnect / logout: revoke tokens owned by this session on login socket.
+      if (session.service === "login") {
+        for (const pl of session.players) {
+          world.revokeAuthTokensForAccount(pl.account.id);
+        }
+      }
+      return;
+    case 7:
     case 11:
     case 32:
     case 33:

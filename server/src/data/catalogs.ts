@@ -97,10 +97,26 @@ export interface MapDef {
   maxPlayers: number;
 }
 
+export type ShopItemRole =
+  | "gacha_ticket"
+  | "egg_hammer"
+  | "guild_mark"
+  | "guild_limit"
+  | "rename_card"
+  | "title_ticket";
+
 export interface ShopItemDef {
   itemId: number;
   category: number;
   name: string;
+  /** ASCII resource/sprite key emitted at UserItem +32 (sub_61BBA0 / sub_61BEE2); avoids CP950 display text breaking asset lookup. */
+  resourceName?: string;
+  /** Optional UserItem +56 (attr1), e.g. cat 39: 0 = guild mark (CS 377), 2 = guild limit (CS 383) per sub_60278F L454059. */
+  attr1?: number;
+  /** Optional UserItem +68 (attr2), e.g. cat 10: 1|4|6|7 -> subTab 0..3, cat 20: 0..1 -> subTab 1 per sub_60B9BE. */
+  attr2?: number;
+  /** Server-side special consumption role checked by CS 287 / 310 / 315 / 377 / 383. */
+  role?: ShopItemRole;
   desc: string;
   price: number;
   /** 0 = Lucci, 1 = Cash (Gash/Point) */
@@ -110,6 +126,48 @@ export interface ShopItemDef {
   marketable: boolean;
   sellBackLucci: number;
 }
+
+/**
+ * Map a CA.exe UserItem category to UserMarket browse tabs matching sub_5DB6CD / sub_5DB6DE (L419922..419947):
+ *   mainCat 0 (tab 5000 UM_TabMain) = All/Featured
+ *   mainCat 1 (tab 5001 S_TabChar)  = Character cosmetics / balloons / rides / flags / nametags
+ *   mainCat 2 (tab 5002 S_TabSlot)  = Active slot / consumable / ticket / functional items
+ */
+export function itemCategoryToMarketTab(category: number): { mainCat: number; subCat: number } {
+  switch (category) {
+    case 9:
+    case 10:
+    case 13:
+    case 17:
+    case 34:
+      return { mainCat: 1, subCat: 0 };
+    default:
+      return { mainCat: 2, subCat: 0 };
+  }
+}
+
+export interface QuestDef {
+  questId: number;
+  rewardLucci: number;
+  rewardExp: number;
+}
+
+/** Authoritative server-side quest catalog (blocks arbitrary questId 1..9999 Lucci farming on C->S 44). */
+export const DEFAULT_QUESTS: QuestDef[] = [
+  { questId: 1, rewardLucci: 300, rewardExp: 50 },
+  { questId: 2, rewardLucci: 300, rewardExp: 50 },
+  { questId: 3, rewardLucci: 300, rewardExp: 50 },
+  { questId: 4, rewardLucci: 300, rewardExp: 50 },
+  { questId: 5, rewardLucci: 500, rewardExp: 100 },
+  { questId: 10, rewardLucci: 300, rewardExp: 50 },
+  { questId: 101, rewardLucci: 300, rewardExp: 50 },
+  { questId: 102, rewardLucci: 300, rewardExp: 50 },
+  { questId: 103, rewardLucci: 300, rewardExp: 50 },
+  { questId: 201, rewardLucci: 400, rewardExp: 80 },
+  { questId: 777, rewardLucci: 300, rewardExp: 50 },
+  { questId: 1234, rewardLucci: 300, rewardExp: 50 },
+];
+export const QUEST_MAP = new Map<number, QuestDef>(DEFAULT_QUESTS.map((q) => [q.questId, q]));
 
 /** Authentic TW v34 map themes matching keys & descriptions in csysstr.ssd. */
 export const DEFAULT_MAPS: MapDef[] = [
@@ -276,20 +334,9 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 1001,
     category: 1,
     name: "針 (10個)",
+    resourceName: "Needle",
     desc: "被水球包住時可立即戳破脫困",
     price: 500,
-    currency: "lucci",
-    quantity: 10,
-    days: 0,
-    marketable: true,
-    sellBackLucci: 150,
-  },
-  {
-    itemId: 1002,
-    category: 1,
-    name: "盾牌 (10個)",
-    desc: "短時間內抵擋水柱攻擊",
-    price: 800,
     currency: "lucci",
     quantity: 10,
     days: 0,
@@ -297,33 +344,51 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     sellBackLucci: 250,
   },
   {
+    itemId: 1002,
+    category: 1,
+    name: "盾牌 (10個)",
+    resourceName: "Shield",
+    desc: "短時間內抵擋水柱攻擊",
+    price: 800,
+    currency: "lucci",
+    quantity: 10,
+    days: 0,
+    marketable: true,
+    sellBackLucci: 400,
+  },
+  {
     itemId: 1003,
     category: 1,
     name: "飛鏢 (10個)",
+    resourceName: "Dart",
     desc: "朝前方直線射出引爆水球",
     price: 600,
     currency: "lucci",
     quantity: 10,
     days: 0,
     marketable: true,
-    sellBackLucci: 180,
+    sellBackLucci: 300,
   },
   {
     itemId: 2001,
     category: 10,
     name: "經典水球",
+    resourceName: "Icon/Slot000",
+    attr2: 1,
     desc: "藍色經典造型水球",
     price: 2000,
     currency: "lucci",
     quantity: 1,
     days: 30,
     marketable: true,
-    sellBackLucci: 500,
+    sellBackLucci: 1000,
   },
   {
     itemId: 2002,
     category: 10,
     name: "黃金皇冠水球",
+    resourceName: "Icon/Slot000",
+    attr2: 1,
     desc: "閃耀金色光芒的限定水球",
     price: 120,
     currency: "cash",
@@ -336,6 +401,8 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 3001,
     category: 36,
     name: "自訂稱號券",
+    resourceName: "Icon/Slot000",
+    role: "title_ticket",
     desc: "可自訂專屬角色稱號",
     price: 100,
     currency: "cash",
@@ -348,8 +415,26 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 3002,
     category: 39,
     name: "公會徽章編輯券",
+    resourceName: "Icon/Slot000",
+    attr1: 0, // sub_60278F L454059: +56 == 0 -> sends C->S 377
+    role: "guild_mark",
     desc: "變更所屬公會徽章樣式",
     price: 150,
+    currency: "cash",
+    quantity: 1,
+    days: 0,
+    marketable: false,
+    sellBackLucci: 0,
+  },
+  {
+    itemId: 3004,
+    category: 39,
+    name: "公會人數擴充券",
+    resourceName: "Icon/Slot000",
+    attr1: 2, // sub_60278F L454064: +56 == 2 -> sends C->S 383
+    role: "guild_limit",
+    desc: "將公會成員人數上限擴充 10 人（最高 100 人）",
+    price: 200,
     currency: "cash",
     quantity: 1,
     days: 0,
@@ -360,8 +445,26 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 4001,
     category: 20,
     name: "幸運轉蛋券",
+    resourceName: "Icon/Slot000",
+    attr2: 0,
+    role: "gacha_ticket",
     desc: "開啟可隨機獲得稀有道具",
     price: 50,
+    currency: "cash",
+    quantity: 1,
+    days: 0,
+    marketable: true,
+    sellBackLucci: 200,
+  },
+  {
+    itemId: 4002,
+    category: 20,
+    name: "驚喜蛋黃金槌",
+    resourceName: "Icon/Slot000",
+    attr2: 1,
+    role: "egg_hammer",
+    desc: "用來敲開驚喜蛋獲得隨機獎勵",
+    price: 60,
     currency: "cash",
     quantity: 1,
     days: 0,
@@ -373,66 +476,73 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 1004,
     category: 15,
     name: "超級香蕉 (10個)",
+    resourceName: "Icon/Slot000",
     desc: "在地上放置香蕉皮使對手滑倒",
     price: 700,
     currency: "lucci",
     quantity: 10,
     days: 0,
     marketable: true,
-    sellBackLucci: 200,
+    sellBackLucci: 350,
   },
   {
     itemId: 1005,
     category: 15,
     name: "定時彈簧 (10個)",
+    resourceName: "Icon/Slot000",
     desc: "踩到時可快速彈跳越過障礙物",
     price: 900,
     currency: "lucci",
     quantity: 10,
     days: 0,
     marketable: true,
-    sellBackLucci: 260,
+    sellBackLucci: 450,
   },
   {
     itemId: 2003,
-    category: 1,
+    category: 10, // Water balloon category matching 2001/2002 (was mistakenly 1)
     name: "愛心水球",
+    resourceName: "Icon/Slot000",
+    attr2: 1,
     desc: "粉紅愛心造型水球，散發浪漫水花",
     price: 2500,
     currency: "lucci",
     quantity: 1,
     days: 30,
     marketable: true,
-    sellBackLucci: 600,
+    sellBackLucci: 1250,
   },
   {
     itemId: 5001,
     category: 9,
     name: "海盜船長帽",
+    resourceName: "Icon/CharDeco_I0000icon",
     desc: "帕特里特海盜船長同款造型帽",
     price: 3500,
     currency: "lucci",
     quantity: 1,
     days: 30,
     marketable: true,
-    sellBackLucci: 800,
+    sellBackLucci: 1750,
   },
   {
     itemId: 5002,
     category: 13,
     name: "繁榮村莊旗幟",
+    resourceName: "Icon/Slot000",
     desc: "插在角色背後的經典村莊裝飾旗",
     price: 1800,
     currency: "lucci",
     quantity: 1,
     days: 30,
     marketable: true,
-    sellBackLucci: 450,
+    sellBackLucci: 900,
   },
   {
     itemId: 6001,
     category: 17,
     name: "烏龜座騎 (30日)",
+    resourceName: "Icon/Slot000",
     desc: "可愛烏龜夥伴，提供額外防護",
     price: 180,
     currency: "cash",
@@ -445,18 +555,21 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 7001,
     category: 34,
     name: "彩虹名牌背景",
+    resourceName: "Icon/Slot000",
     desc: "讓等待室角色名牌綻放彩虹光芒",
     price: 3000,
     currency: "lucci",
     quantity: 1,
     days: 30,
     marketable: true,
-    sellBackLucci: 700,
+    sellBackLucci: 1500,
   },
   {
     itemId: 3003,
     category: 37,
     name: "更名卡",
+    resourceName: "Icon/Slot000",
+    role: "rename_card",
     desc: "每一張更名卡只能更改暱稱一次",
     price: 150,
     currency: "cash",
@@ -469,6 +582,7 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 8001,
     category: 11, // sub_4A5658 package category -> sub_60B8BE mainTab 2, sub_60B9BE subTab 1 (< 5)
     name: "新手實用禮包",
+    resourceName: "Icon/Set_defaulticon",
     desc: "內含針與盾牌各一組的超值 Lucci 禮包",
     price: 1200,
     currency: "lucci",
@@ -557,11 +671,11 @@ export function encodeItemCatalogStream(items: ShopItemDef[] = DEFAULT_SHOP_ITEM
   for (const it of items) {
     s.u32(it.itemId); // +8: itemId
     s.u8(it.category); // +20: itemType/category
-    s.str(it.name); // +32: resource/asset name (sub_61BEE2)
-    // +56 (attr1): sub_60B9BE L463091 checks ==0 (subTab 3) or ==1 (subTab 4) for cat 34; do NOT write it.price!
-    s.u32(0);
+    s.str(it.resourceName ?? it.name); // +32: ASCII resource/asset key (sub_61BBA0 / sub_61BEE2)
+    // +56 (attr1): sub_60B9BE L463091 (cat 34: 0|1) & sub_60278F L454059 (cat 39: 0=guildMark CS 377, 2=guildLimit CS 383)
+    s.u32(it.attr1 ?? 0);
     // +68 (attr2): sub_60B9BE L463055 checks 1|4|6|7 for cat 10 (subTab 0..3) and L463012 checks 0..1 for cat 20 (subTab 1)
-    s.u32(it.category === 10 ? 1 : 0);
+    s.u32(it.attr2 ?? (it.category === 10 ? 1 : 0));
     s.u32(it.quantity); // +80: attr3
     s.str(it.name); // +92: display name printed as "[%s]" in SC 205/284/289/290 & Market UI!
     s.u16(0); // +116: minLevel (L478574 compares > playerLevel — do NOT write it.days!)

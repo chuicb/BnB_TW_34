@@ -25,9 +25,9 @@ Clean-room server implementation matching the `CA.exe` (爆爆王 / Crazy Arcade
   - Quests (`C→S 43/44` → `S→C 248`), player reports (`C→S 105`), password change (`C→S 36` → `S→C 37`)
   - Memos (`S→C 242..246`), Couple (`S→C 250..254`), Guild (`S→C 292..316` incl. 16-field `295`, direct 12-field `306`, `298/299/301/302/303/304/309/310/311/312/314/315/316`)
 - **Authentic TW v34 Catalog, Reliability & Protocol Coverage**:
-  - **228 C→S TCP opcodes** routed (**100% of active TW v34 ops**; the only 6 literal `CSendPacket` opcodes omitted from `CA.exe` are non-TW/disabled: `264`, `365`, `378`, `385..387`) and **180 distinct S→C opcodes** verified against `CA.exe`, backed by **17 SQLite tables** (`bun:sqlite` WAL + Argon2id passwords via `Bun.password`, with secondary indexes and automatic schema migrations)
-  - Per-socket RX buffer cap (`256 KiB`), TX partial-write `drain` backpressure queue (`4 MiB` cap), CSPRNG session keys (`crypto.getRandomValues`), strict FIFO async packet dispatch chain, and stale auth-token pruning
-  - 12 maps across 11 authentic TW v34 map themes & CP950 descriptions extracted from `csysstr.ssd` (`Village`, `Patrit`, `Forest`, `Factory`, `Mine`, `Ice`, `Ocean`, `Desert`, `Camp`, `Cemetery`, `Cookie`) + 17 shop items across `CA.exe` item categories (`1, 9, 10, 11, 13, 15, 17, 20, 34, 36, 37, 39`, incl. starter bundle `8001` mapped in `packagemap.ini`)
+  - **228 C→S TCP opcodes** routed (**100% of active TW v34 ops**; the only 7 literal `CSendPacket` opcodes omitted from `CA.exe` are non-TW/disabled: `264`, `312`, `365`, `378`, `385..387`) and **190 distinct S→C opcodes** emitted & verified against `CA.exe`, backed by **17 SQLite tables** (`bun:sqlite` WAL + Argon2id passwords via `Bun.password`, with secondary indexes and automatic schema migrations)
+  - Per-socket RX buffer cap (`256 KiB`), TX partial-write `drain` backpressure queue (`4 MiB` cap), CSPRNG session keys (`crypto.getRandomValues`), strict FIFO async packet dispatch chain (`256`-packet queue cap), per-service opcode isolation, 24h auth-token TTL + IP-bound UDP relay, and decoupled 15s orphan-room reaper
+  - 12 maps across 11 authentic TW v34 map themes & CP950 descriptions extracted from `csysstr.ssd` (`Village`, `Patrit`, `Forest`, `Factory`, `Mine`, `Ice`, `Ocean`, `Desert`, `Camp`, `Cemetery`, `Cookie`) + 19 shop items across `CA.exe` item categories (`1, 9, 10, 11, 13, 15, 17, 20, 34, 36, 37, 39`, incl. starter bundle `8001` mapped in `packagemap.ini`, guild mark `3002`, guild limit `3004`, and egg hammer `4002`)
   - Dynamic `C→S 0` `.ssd` diff-sync (`S→C 192` `fxdynimginfo.ssd`, `S→C 2` `csysstr.ssd`, `S→C 1` `multisvr.ssd`, `S→C 51` `filterstr.ssd`) when a client reports a mismatched non-zero hash
   - Pre-generated `data/multisvr.local.ssd` (`127.0.0.1:3838`, `25 B`, Adler-32 `0x0a8101b1`) ready for local testing without modifying root `multisvr.ssd`
 
@@ -37,7 +37,7 @@ Clean-room server implementation matching the `CA.exe` (爆爆王 / Crazy Arcade
 cd server
 bun install
 bun run typecheck   # TypeScript 7.1 strict check
-bun test            # 38 unit + end-to-end simulated client tests
+bun test            # 42 unit + end-to-end simulated client tests
 bun run start       # Launch all 6 services
 ```
 
@@ -56,7 +56,8 @@ bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.
 |---|---|---|
 | `BNB_BIND_HOST` | `0.0.0.0` | Listen interface |
 | `BNB_PUBLIC_IP` | `127.0.0.1` | IPv4 advertised in `S→C 7`, `137`, `373` (host-order `u32`) |
-| `BNB_LOGIN_PORT` | `3838` | Login TCP port (`loginUdpPort` defaults to `loginPort + 1`) |
+| `BNB_LOGIN_PORT` | `3838` | Login TCP port |
+| `BNB_LOGIN_UDP_PORT` | `3839` | Login UDP probe port (defaults to `BNB_LOGIN_PORT + 1`) |
 | `BNB_CHANNEL_PORT` | `3840` | Channel / Lobby / Room / Game TCP port |
 | `BNB_SHOP_PORT` | `3841` | Shop & UserMarket TCP port |
 | `BNB_SQUARE_PORT` | `3842` | Square TCP port |
@@ -64,6 +65,9 @@ bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.
 | `BNB_DB_PATH` | `data/bnb_tw34.db` | SQLite database file path |
 | `BNB_ASSETS_DIR` | `..` | Directory of client `.ssd` files for `C→S 0` dynamic diff-sync (set empty to disable) |
 | `BNB_AUTO_REGISTER` | `true` | Auto-create account on first login (`false` to require registration) |
+| `BNB_OPEN_GM_COMMANDS` | `false` | Allow privileged GM slash commands for non-GM accounts (dev only) |
+| `BNB_MAX_CONNECTIONS` | `2048` | Max concurrent TCP connections across all listeners |
+| `BNB_IDLE_TIMEOUT_MS` | `0` | Idle socket disconnect timeout in ms (`0` = disabled) |
 | `BNB_MOTD` | `歡迎來到爆爆王 TW v34 伺服器！` | Welcome banner |
 | `BNB_VERBOSE` | `false` | Log connections and unhandled opcodes |
 
@@ -105,7 +109,7 @@ Pass `--db /path/to/bnb_tw34.db` (or set `BNB_DB_PATH`) to target a specific dat
 Before launching the original TW v34 `CA.exe` against this server on Windows (keeping original repo files untouched — copy the client directory or run in an isolated folder):
 
 1. **Extract `Fx.idd.zip`**: `Fx.idd` (`113,797,734` B) is archived inside `Fx.idd.zip` and must be unzipped beside `Fx.idx` / `CA.exe` so maps (`Map/*`), themes (`Theme/*`), and audio (`MP3/*`) load.
-2. **Server endpoint (`multisvr.ssd`)**: Replace the client copy's `multisvr.ssd` with `server/data/multisvr.local.ssd` (for `127.0.0.1:3838`) or generate one via `bun run make-multisvr -- <ip> <port> <out.ssd>`.
+2. **Server endpoint (`multisvr.ssd`)**: Replace the client copy's `multisvr.ssd` with `server/data/multisvr.local.ssd` (for `127.0.0.1:3838`) or generate one via `bun run make-multisvr -- --host <ip> --port <port> --out <out.ssd>`.
 3. **Anti-cheat / launcher binaries**: `CA.exe` probes `HackShield\EhSvc.dll` (`CFxApp::sub_62A364`), `GameGuard.des`, and `NMCOSrv.exe` / `nmco3.dll` during startup; this repository does not include a `HackShield/` folder, so launching unmodified `CA.exe` outside its original Beanfun/Nexon TW environment requires addressing those client-side startup checks separately.
 4. **GM commands**: Privileged slash commands (`/lucci`, `/cash`, `/notice` via `C→S 364`) are locked to accounts with `is_gm = 1` by default — run `bun run admin -- set-gm <username> 1` (or set `BNB_OPEN_GM_COMMANDS=true` in local dev only).
 5. **Docker `./data` permissions**: The container runs as non-root `bun` (UID 1000). When mounting `./data:/app/data`, ensure the host directory is writable by UID 1000 (`mkdir -p data && chown 1000:1000 data`).

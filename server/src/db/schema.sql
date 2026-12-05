@@ -131,6 +131,7 @@ CREATE TABLE IF NOT EXISTS market_listings (
   price          INTEGER NOT NULL,
   quantity       INTEGER NOT NULL DEFAULT 1,
   item_expire_ms INTEGER NOT NULL DEFAULT 0,
+  custom_text    TEXT NOT NULL DEFAULT '',
   status         INTEGER NOT NULL DEFAULT 0,
   expires_at     INTEGER NOT NULL,
   created_at     INTEGER NOT NULL

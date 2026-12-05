@@ -6,7 +6,12 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-const MAX_U32 = 0xffffffff;
+export const MAX_U32 = 0xffffffff;
+export const ARGON2_HASH_OPTIONS = { algorithm: "argon2id", memoryCost: 4096, timeCost: 1 } as const;
+
+export function isInventoryExpired(row: Pick<InventoryRow, "expire_ms">, now = Date.now()): boolean {
+  return row.expire_ms > 0 && row.expire_ms <= now;
+}
 
 function escapeLike(input: string): string {
   return input.replace(/[\\%_]/g, (ch) => `\\${ch}`);
@@ -146,6 +151,7 @@ export interface MarketListingRow {
   price: number;
   quantity: number;
   item_expire_ms: number;
+  custom_text?: string;
   status: number;
   expires_at: number;
   created_at: number;
@@ -180,6 +186,9 @@ export class GameDatabase {
     }
     if (!this.hasColumn("market_listings", "item_expire_ms")) {
       this.db.exec("ALTER TABLE market_listings ADD COLUMN item_expire_ms INTEGER NOT NULL DEFAULT 0;");
+    }
+    if (!this.hasColumn("market_listings", "custom_text")) {
+      this.db.exec("ALTER TABLE market_listings ADD COLUMN custom_text TEXT NOT NULL DEFAULT '';");
     }
     // One-time migration from legacy equip_slot=0 (unequipped) to 255 (0xFF = CA.exe unequipped sentinel),
     // freeing slot 0 so all 24 equipment slots (0..23) work properly.
@@ -221,6 +230,17 @@ export class GameDatabase {
     return row !== null;
   }
 
+  private allocateUniqueNickname(base: string, accountId: number): string {
+    const clean = base.trim().slice(0, 24) || `user${accountId}`;
+    if (!this.isNicknameTaken(clean)) return clean;
+    for (let attempt = 0; attempt < 32; attempt++) {
+      const suffix = attempt === 0 ? `_${accountId}` : `_${accountId}_${attempt}`;
+      const cand = `${clean.slice(0, Math.max(1, 24 - suffix.length))}${suffix}`;
+      if (!this.isNicknameTaken(cand)) return cand;
+    }
+    return `u${accountId}_${Date.now().toString(36).slice(-6)}`.slice(0, 24);
+  }
+
   public async createAccount(
     username: string,
     password: string,
@@ -228,7 +248,7 @@ export class GameDatabase {
     gender = 0,
   ): Promise<{ account: AccountRow; character: CharacterRow }> {
     const now = Date.now();
-    const hash = await Bun.password.hash(password, { algorithm: "argon2id", memoryCost: 4096, timeCost: 1 });
+    const hash = await Bun.password.hash(password, ARGON2_HASH_OPTIONS);
     return this.db.transaction(() => {
       const insertAcc = this.db.query(
         "INSERT INTO accounts (username, password_hash, cash_balance, is_gm, created_at) VALUES (?, ?, 10000, 0, ?)",
@@ -236,7 +256,7 @@ export class GameDatabase {
       const accRes = insertAcc.run(username, hash, now);
       const accountId = Number(accRes.lastInsertRowid);
 
-      const uniqueNick = this.isNicknameTaken(nickname) ? `${nickname}_${accountId}` : nickname;
+      const uniqueNick = this.allocateUniqueNickname(nickname, accountId);
       const insertChar = this.db.query(
         `INSERT INTO characters (account_id, slot_index, nickname, gender, level, exp, lucci)
          VALUES (?, 0, ?, ?, 1, 0, 50000)`,
@@ -266,11 +286,18 @@ export class GameDatabase {
     | { ok: true; account: AccountRow; character: CharacterRow }
     | { ok: false; code: "not_found" | "wrong_password" | "banned"; banUntil?: number }
   > {
-    const existing = this.findAccountByUsername(username);
+    let existing = this.findAccountByUsername(username);
     if (!existing) {
       if (!autoRegister) return { ok: false, code: "not_found" };
-      const created = await this.createAccount(username, password, username, 0);
-      return { ok: true, ...created };
+      try {
+        const created = await this.createAccount(username, password, username, 0);
+        return { ok: true, ...created };
+      } catch (err) {
+        // Handle concurrent auto-register TOCTOU race across async Argon2id hashing.
+        const raced = this.findAccountByUsername(username);
+        if (!raced) throw err;
+        existing = raced;
+      }
     }
     if (existing.ban_until !== null && existing.ban_until > Date.now()) {
       return { ok: false, code: "banned", banUntil: existing.ban_until };
@@ -280,7 +307,7 @@ export class GameDatabase {
 
     let character = this.getPrimaryCharacter(existing.id);
     if (!character) {
-      const nick = this.isNicknameTaken(username) ? `${username}_${existing.id}` : username;
+      const nick = this.allocateUniqueNickname(username, existing.id);
       this.db
         .query("INSERT INTO characters (account_id, slot_index, nickname, gender) VALUES (?, 0, ?, 0)")
         .run(existing.id, nick);
@@ -616,7 +643,7 @@ export class GameDatabase {
 
   public getMemos(charId: number): MemoRow[] {
     return this.db
-      .query("SELECT * FROM memos WHERE to_char_id = ? ORDER BY id DESC LIMIT 50")
+      .query("SELECT * FROM memos WHERE to_char_id = ? ORDER BY id DESC LIMIT 100")
       .all(charId) as MemoRow[];
   }
 
@@ -967,6 +994,7 @@ export class GameDatabase {
         item_id: number;
         quantity: number;
         item_expire_ms: number;
+        custom_text?: string;
       }>;
       let count = 0;
       for (const l of expired) {
@@ -974,7 +1002,7 @@ export class GameDatabase {
           .query("UPDATE market_listings SET status = 2 WHERE id = ? AND status = 0")
           .run(l.id);
         if (upd.changes > 0) {
-          this.addInventoryItem(l.seller_id, l.item_id, l.quantity, l.item_expire_ms);
+          this.addInventoryItem(l.seller_id, l.item_id, l.quantity, l.item_expire_ms, l.custom_text ?? "");
           count++;
         }
       }
@@ -1000,8 +1028,8 @@ export class GameDatabase {
       if (!this.deleteInventoryItem(sellerId, itemUid)) return null;
       const res = this.db
         .query(
-          `INSERT INTO market_listings (seller_id, item_id, main_cat, sub_cat, price, quantity, item_expire_ms, status, expires_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+          `INSERT INTO market_listings (seller_id, item_id, main_cat, sub_cat, price, quantity, item_expire_ms, custom_text, status, expires_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
         )
         .run(
           sellerId,
@@ -1011,6 +1039,7 @@ export class GameDatabase {
           cleanPrice,
           item.quantity,
           item.expire_ms,
+          item.custom_text,
           now + 3 * 86400000,
           now,
         );
@@ -1131,7 +1160,7 @@ export class GameDatabase {
         .query("UPDATE market_listings SET status = 3 WHERE id = ? AND seller_id = ? AND status = 0")
         .run(l.id, sellerId);
       if (upd.changes === 0) return { ok: false, itemId: 0 };
-      this.addInventoryItem(sellerId, l.item_id, l.quantity, l.item_expire_ms);
+      this.addInventoryItem(sellerId, l.item_id, l.quantity, l.item_expire_ms, l.custom_text ?? "");
       return { ok: true, itemId: l.item_id };
     })();
   }
@@ -1154,7 +1183,7 @@ export class GameDatabase {
         .run(listingId, now);
       if (upd.changes === 0) return { ok: false, code: -45 } as const;
       const buyerLucci = this.adjustLucci(buyerId, -l.price);
-      const item = this.addInventoryItem(buyerId, l.item_id, l.quantity, l.item_expire_ms);
+      const item = this.addInventoryItem(buyerId, l.item_id, l.quantity, l.item_expire_ms, l.custom_text ?? "");
       return { ok: true, listing: l, item, buyerLucci } as const;
     })();
   }
@@ -1169,35 +1198,38 @@ export class GameDatabase {
   public claimMarketProceeds(sellerId: number, withdrawAmount: number): { claimed: number; remaining: number } {
     return this.db.transaction(() => {
       const total = this.getClaimableMarketLucci(sellerId);
-      if (withdrawAmount === 0) {
-        if (total > 0) {
-          this.db.query("UPDATE market_listings SET status = 3 WHERE seller_id = ? AND status = 1").run(sellerId);
-          this.adjustLucci(sellerId, total);
-        }
+      const seller = this.getCharacterById(sellerId);
+      if (!seller || total <= 0) return { claimed: 0, remaining: total };
+      // Never silently burn proceeds above MAX_U32; cap actual withdrawal to remaining wallet headroom.
+      const headroom = Math.max(0, MAX_U32 - seller.lucci);
+      if (headroom <= 0) return { claimed: 0, remaining: total };
+      const req = withdrawAmount === 0 ? Math.min(total, headroom) : Math.trunc(withdrawAmount);
+      if (req <= 0 || req > total || req > headroom) {
+        return { claimed: 0, remaining: total };
+      }
+      if (req === total) {
+        this.db.query("UPDATE market_listings SET status = 3 WHERE seller_id = ? AND status = 1").run(sellerId);
+        this.adjustLucci(sellerId, total);
         return { claimed: total, remaining: 0 };
       }
       // Real CA.exe C->S 332 (sub_5DF3EA L422964): u8 playerIdx, u32 withdrawAmount (j__atol from edit box).
       // Always honor withdrawAmount first so listing id=1 never shadows withdrawing 1 Lucci!
-      const req = Math.trunc(withdrawAmount);
-      if (req > 0 && req <= total) {
-        const rows = this.db
-          .query("SELECT id, price FROM market_listings WHERE seller_id = ? AND status = 1 ORDER BY id ASC")
-          .all(sellerId) as Array<{ id: number; price: number }>;
-        let need = req;
-        for (const row of rows) {
-          if (need <= 0) break;
-          if (row.price <= need) {
-            this.db.query("UPDATE market_listings SET status = 3 WHERE id = ?").run(row.id);
-            need -= row.price;
-          } else {
-            this.db.query("UPDATE market_listings SET price = ? WHERE id = ?").run(row.price - need, row.id);
-            need = 0;
-          }
+      const rows = this.db
+        .query("SELECT id, price FROM market_listings WHERE seller_id = ? AND status = 1 ORDER BY id ASC")
+        .all(sellerId) as Array<{ id: number; price: number }>;
+      let need = req;
+      for (const row of rows) {
+        if (need <= 0) break;
+        if (row.price <= need) {
+          this.db.query("UPDATE market_listings SET status = 3 WHERE id = ?").run(row.id);
+          need -= row.price;
+        } else {
+          this.db.query("UPDATE market_listings SET price = ? WHERE id = ?").run(row.price - need, row.id);
+          need = 0;
         }
-        this.adjustLucci(sellerId, req);
-        return { claimed: req, remaining: this.getClaimableMarketLucci(sellerId) };
       }
-      return { claimed: 0, remaining: total };
+      this.adjustLucci(sellerId, req);
+      return { claimed: req, remaining: this.getClaimableMarketLucci(sellerId) };
     })();
   }
 
@@ -1215,7 +1247,7 @@ export class GameDatabase {
   // ---- Password / Nickname / Quests / Reports / Basket ----
 
   public async updatePassword(accountId: number, newPassword: string): Promise<void> {
-    const hash = await Bun.password.hash(newPassword, { algorithm: "argon2id", memoryCost: 4096, timeCost: 1 });
+    const hash = await Bun.password.hash(newPassword, ARGON2_HASH_OPTIONS);
     this.db.query("UPDATE accounts SET password_hash = ? WHERE id = ?").run(hash, accountId);
   }
 

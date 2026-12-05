@@ -21,6 +21,8 @@ import {
 import type { GameDatabase } from "../db/database.ts";
 import type { ClientSession, ExchangeOffer } from "../net/session.ts";
 
+export const AUTH_TOKEN_TTL_MS = 86_400_000; // 24 hours
+
 export interface AuthTokenEntry {
   authKey: number;
   accountId: number;
@@ -29,6 +31,9 @@ export interface AuthTokenEntry {
   nickname: string;
   targetChannelId: number;
   targetChannelType: number;
+  /** Last non-Square channel remembered before redirecting into Square (C->S 388 -> 389 / PK). */
+  previousChannelId?: number;
+  previousChannelType?: number;
   issuedAt: number;
 }
 
@@ -169,9 +174,23 @@ export class WorldState {
   /** Square (Secret Garden) connected players by slotIdx. */
   public readonly squarePlayers = new Map<number, SquarePlayerState>();
   public readonly squareDominoes = new Map<number, DominoState>();
+  /** Pending Square water-bomb detonation timers (bombId -> timeout) emitting S->C 339. */
+  public readonly squareBombTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  /** Per-character QMark roulette anti-farm tracker (survives socket reconnect). */
+  public readonly lastQmarkByCharId = new Map<number, number>();
+  /** Per-character daily QMark roulette claim count ("charId" -> { day, count }). */
+  public readonly dailyQmarkByCharId = new Map<number, { day: number; count: number }>();
+  /** Per-character megaphone cooldown tracker (survives socket reconnect). */
+  public readonly lastMegaphoneByCharId = new Map<number, number>();
+  /** Square PK / shortcut room reservations: "roomId:roomKey" -> { channelId, allowedCharIds (empty = open) }. */
+  public readonly squareReservedRooms = new Map<
+    string,
+    { channelId: number; allowedCharIds: Set<number>; createdAt: number }
+  >();
   public squareGlobalState = 0;
   public squareNextDominoId = 1;
   public squareNextItemSeq = 1;
+  public squareNextBombId = 1;
 
   private nextRoomKey = 0x500001;
   private nextRoundId = 1;
@@ -241,7 +260,7 @@ export class WorldState {
     }
   }
 
-  /** Clear all active room timers on server shutdown. */
+  /** Clear all active room & Square timers on server shutdown. */
   public clearAllTimers(): void {
     for (const rooms of this.roomsByChannel.values()) {
       for (const room of rooms.values()) {
@@ -255,13 +274,66 @@ export class WorldState {
         }
       }
     }
+    this.clearSquareBombTimers();
+  }
+
+  public clearSquareBombTimers(): void {
+    for (const t of this.squareBombTimers.values()) clearTimeout(t);
+    this.squareBombTimers.clear();
+  }
+
+  /** Validate an auth token against AUTH_TOKEN_TTL_MS, pruning if expired. */
+  public getValidAuthToken(authKey: number, now = Date.now()): AuthTokenEntry | undefined {
+    const tok = this.authTokens.get(authKey);
+    if (!tok) return undefined;
+    if (now - tok.issuedAt > AUTH_TOKEN_TTL_MS) {
+      this.authTokens.delete(authKey);
+      return undefined;
+    }
+    return tok;
+  }
+
+  /** Revoke all auth tokens belonging to an account (called on logout / password change / ban). */
+  public revokeAuthTokensForAccount(accountId: number): number {
+    let removed = 0;
+    for (const [key, tok] of this.authTokens) {
+      if (tok.accountId === accountId) {
+        this.authTokens.delete(key);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  /** Update cached nickname inside authTokens after rename (C->S 287). */
+  public updateAuthTokenNickname(charId: number, newNickname: string): void {
+    for (const tok of this.authTokens.values()) {
+      if (tok.charId === charId) tok.nickname = newNickname;
+    }
+  }
+
+  /** Close any other live connection on the same TCP service holding the same authKey. */
+  public closeDuplicateServiceSessions(
+    service: ClientSession["service"],
+    authKey: number,
+    exceptSession: ClientSession,
+  ): ClientSession[] {
+    const dupes: ClientSession[] = [];
+    for (const s of [...this.sessions]) {
+      if (s === exceptSession || s.service !== service || s.closed) continue;
+      if (s.players.some((p) => p.authKey === authKey)) {
+        dupes.push(s);
+        s.close();
+      }
+    }
+    return dupes;
   }
 
   public issueAuthToken(entry: Omit<AuthTokenEntry, "authKey" | "issuedAt">): AuthTokenEntry {
     const now = Date.now();
     // Prune stale tokens (>24h old and no longer held by any active session) to bound memory over long uptimes.
     if (this.authTokens.size > 1000) {
-      this.pruneStaleAuthTokens(now, 86_400_000);
+      this.pruneStaleAuthTokens(now, AUTH_TOKEN_TTL_MS);
     }
     const token: AuthTokenEntry = {
       ...entry,

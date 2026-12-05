@@ -370,6 +370,8 @@ export function writeUserInfoResult(
     | {
         found: true;
         isSelf: boolean;
+        /** Verified server-side self ownership; gates private PII fields such as email. */
+        includeEmail?: boolean;
         playerIdx?: number;
         character: CharacterRow;
         online: boolean;
@@ -423,7 +425,7 @@ export function writeUserInfoResult(
   w.str(c.region);
   w.u16(0);
   w.str(c.intro);
-  w.str(c.email);
+  w.str((info.includeEmail ?? info.isSelf) ? c.email : "");
   w.str("");
   w.u32(0);
   w.u32(0);
@@ -599,7 +601,8 @@ export function writeGuildMember(w: PacketWriter, m: CharacterRow, online: boole
 
 /** MarketItem (S->C 283/286). */
 export function writeMarketItem(w: PacketWriter, l: MarketListingRow): void {
-  const remainHours = Math.max(1, Math.ceil((l.expires_at - Date.now()) / 3600000));
+  const diffMs = l.expires_at - Date.now();
+  const remainHours = diffMs > 0 ? Math.max(1, Math.ceil(diffMs / 3600000)) : 0;
   w.u32(l.id);
   w.u32(l.item_id);
   w.str(l.seller_name);

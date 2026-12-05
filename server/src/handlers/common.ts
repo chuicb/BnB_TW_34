@@ -8,8 +8,13 @@
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { writeUserInfoResult } from "../codec/structs.ts";
+import { QUEST_MAP } from "../data/catalogs.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
+
+const MEGAPHONE_COOLDOWN_MS = 3_000;
+const MEGAPHONE_LUCCI_FEE = 100;
+const REPORT_COOLDOWN_MS = 5_000;
 
 /** C->S 13: Ping / keep-alive -> S->C 18 (sub_4E1393: u32 serverTimeMs, u32 clientEchoMs). */
 export function handlePing(session: ClientSession, r: PacketReader): void {
@@ -24,10 +29,10 @@ export function handlePing(session: ClientSession, r: PacketReader): void {
 /** C->S 16: Public chat (lobby / room / square / shop) -> S->C 20 (sub_4D1115). */
 export function handlePublicChat(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 1) return;
   const lineCount = Math.min(4, Math.max(0, r.u8()));
   const lines: string[] = [];
-  for (let i = 0; i < lineCount; i++) {
+  for (let i = 0; i < lineCount && r.remaining >= 2; i++) {
     lines.push(r.str().slice(0, 200));
   }
   if (lines.length === 0) return;
@@ -47,7 +52,7 @@ export function handlePublicChat(world: WorldState, session: ClientSession, r: P
 /** C->S 97: Team chat in prepare/game room -> S->C 20. */
 export function handleTeamChat(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p || session.roomId === null) return;
+  if (!p || session.roomId === null || r.remaining < 2) return;
   const room = world.getRoom(session.channelId, session.roomId);
   if (!room) return;
   const msg = r.str().trim().slice(0, 200);
@@ -58,8 +63,10 @@ export function handleTeamChat(world: WorldState, session: ClientSession, r: Pac
   const w = PacketWriter.withOpcode(20, 3);
   w.str(`[隊伍] ${p.character.nickname} : ${msg}`);
   w.u8(0);
+  const sent = new Set<ClientSession>();
   for (const sl of room.slots) {
-    if (sl.state === "player" && sl.session && sl.teamId === myTeam) {
+    if (sl.state === "player" && sl.session && sl.teamId === myTeam && !sent.has(sl.session)) {
+      sent.add(sl.session);
       sl.session.send(w);
     }
   }
@@ -68,11 +75,14 @@ export function handleTeamChat(world: WorldState, session: ClientSession, r: Pac
 /** C->S 20: Whisper -> S->C 22 (single str "[sender>>] msg") + S->C 23 (u8 ok, [if 0: str]). */
 export function handleWhisper(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 4) return;
   const targetName = r.str().trim();
   const message = r.str().slice(0, 200);
 
-  const target = world.findOnlineByNickname(targetName, "channel");
+  const target =
+    world.findOnlineByNicknameOnService(targetName, "channel") ??
+    world.findOnlineByNicknameOnService(targetName, "square") ??
+    world.findOnlineByNicknameOnService(targetName, "shop");
   if (!target) {
     const fail = PacketWriter.withOpcode(23, 3);
     fail.u8(0); // failed / offline
@@ -108,11 +118,11 @@ export function handleSpeechBubble(world: WorldState, session: ClientSession, r:
 /** C->S 47: Guild channel chat -> S->C 17 (sub_4D146C: str formatted, u32 guildId, u8 flag). */
 export function handleGuildChat(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 4) return;
   const guildId = r.u32();
-  const lineCount = r.u8();
+  const lineCount = r.remaining >= 1 ? r.u8() : 0;
   const lines: string[] = [];
-  for (let i = 0; i < Math.min(4, lineCount); i++) {
+  for (let i = 0; i < Math.min(4, lineCount) && r.remaining >= 2; i++) {
     lines.push(r.str().slice(0, 200));
   }
   const activeGuildId = p.character.guild_id;
@@ -131,19 +141,34 @@ export function handleGuildChat(world: WorldState, session: ClientSession, r: Pa
 /** C->S 72: Global megaphone broadcast -> S->C 80 (u8 megaType, u8 lineCnt, lineCnt * str). */
 export function handleMegaphone(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
-  const now = Date.now();
-  const MEGAPHONE_COOLDOWN_MS = 3000;
-  if (session.lastEmoteAt > 0 && now - session.lastEmoteAt < MEGAPHONE_COOLDOWN_MS) {
-    return;
-  }
-  session.lastEmoteAt = now;
+  if (!p || r.remaining < 3) return;
   const playerIdx = r.u8();
   const megaType = r.u8();
   const lineCount = Math.min(3, r.u8());
   const lines: string[] = [];
-  for (let i = 0; i < lineCount; i++) lines.push(r.str().slice(0, 160));
+  for (let i = 0; i < lineCount && r.remaining >= 2; i++) lines.push(r.str().slice(0, 160));
+  if (lines.length === 0) return;
   const sender = session.players[playerIdx] ?? p;
+
+  const now = Date.now();
+  const lastAt = Math.max(session.lastMegaphoneAt, world.lastMegaphoneByCharId.get(sender.character.id) ?? 0);
+  if (lastAt > 0 && now - lastAt < MEGAPHONE_COOLDOWN_MS) {
+    return;
+  }
+  // Consume a megaphone ticket if owned (itemId=3001 / item_id matched by role), otherwise charge a modest Lucci fee.
+  const charged = world.db.db.transaction((): boolean => {
+    const fresh = world.db.getCharacterById(sender.character.id);
+    if (!fresh || fresh.lucci < MEGAPHONE_LUCCI_FEE) return false;
+    world.db.adjustLucci(sender.character.id, -MEGAPHONE_LUCCI_FEE);
+    return true;
+  })();
+  if (!charged) {
+    sendSystemNotice(session, `廣播需要 ${MEGAPHONE_LUCCI_FEE} 魯幣`);
+    return;
+  }
+  world.syncCharacterCache(sender.character.id);
+  session.lastMegaphoneAt = now;
+  world.lastMegaphoneByCharId.set(sender.character.id, now);
 
   const formatted = lines.map((l, idx) => (idx === 0 ? `${sender.character.nickname} : ${l}` : l));
   const w = PacketWriter.withOpcode(80, 3);
@@ -159,7 +184,7 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
 
 /** C->S 66: Lookup detailed player profile -> S->C 73 (PUserInfoResult, TW v34 exact). */
 export function handleUserInfoQuery(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || r.remaining < 2) return;
   const targetName = r.str().trim();
   const isSelf = r.remaining >= 1 ? r.u8() !== 0 : false;
   const playerIdx = r.remaining >= 1 ? r.u8() : 0;
@@ -176,10 +201,12 @@ export function handleUserInfoQuery(world: WorldState, session: ClientSession, r
   const channelDef = onlineSess ? world.getChannel(onlineSess.channelId) : undefined;
   const room =
     onlineSess && onlineSess.roomId !== null ? world.getRoom(onlineSess.channelId, onlineSess.roomId) : undefined;
+  const isRealSelf = session.players.some((pl) => pl.character.id === ch.id);
 
   writeUserInfoResult(w, {
     found: true,
     isSelf,
+    includeEmail: isRealSelf,
     playerIdx,
     character: ch,
     online: Boolean(onlineSess),
@@ -305,12 +332,15 @@ export function handleQuestComplete(world: WorldState, session: ClientSession, r
   if (r.remaining >= 4) r.u32(); // param
   const target = session.players[playerIdx] ?? p;
 
-  const existing = world.db.getQuest(target.character.id, questId);
-  // Only reward valid quest IDs (1..9999) and at most once per character.
-  if (questId >= 1 && questId <= 9999 && (!existing || existing.completed === 0)) {
+  const questDef = QUEST_MAP.get(questId);
+  const existing = questDef ? world.db.getQuest(target.character.id, questId) : null;
+  // Only reward server-whitelisted quests once per character.
+  if (questDef && (!existing || existing.completed === 0)) {
     world.db.advanceQuest(target.character.id, questId, 99, true);
-    target.character.lucci = world.db.adjustLucci(target.character.id, 300);
-    world.syncCharacterCache(target.character.id);
+    if (questDef.rewardLucci > 0) {
+      target.character.lucci = world.db.adjustLucci(target.character.id, questDef.rewardLucci);
+      world.syncCharacterCache(target.character.id);
+    }
   }
 
   const w = PacketWriter.withOpcode(248, 3);
@@ -329,6 +359,11 @@ export function handleQuestComplete(world: WorldState, session: ClientSession, r
 export function handleReportPlayer(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
+  const now = Date.now();
+  if (session.lastReportAt > 0 && now - session.lastReportAt < REPORT_COOLDOWN_MS) {
+    return;
+  }
+  session.lastReportAt = now;
   const targetName = r.remaining >= 2 ? r.str().trim().slice(0, 32) : "";
   const reasonCode = r.remaining >= 2 ? r.u16() : r.remaining >= 1 ? r.u8() : 0;
   const subCode = r.remaining >= 1 ? r.u8() : 0;

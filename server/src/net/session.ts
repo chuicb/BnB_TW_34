@@ -45,6 +45,8 @@ export interface SessionSocketData {
 let nextSessionId = 1;
 /** Maximum queued unsent TX bytes per socket before disconnecting a stalled peer (4 MiB). */
 export const MAX_PENDING_TX_BYTES = 4 * 1024 * 1024;
+/** Maximum queued FIFO packet handlers per socket before disconnecting a flooding peer. */
+export const MAX_DISPATCH_QUEUE_DEPTH = 256;
 
 export class ClientSession {
   public readonly id: number;
@@ -56,9 +58,14 @@ export class ClientSession {
   public lastActivityAt = Date.now();
   public lastQmarkAt = 0;
   public lastEmoteAt = 0;
+  public lastMegaphoneAt = 0;
+  public lastCouponAt = 0;
+  public lastReportAt = 0;
+  public lastSquareRoomAt = 0;
   private pendingWrites: Uint8Array[] = [];
   private pendingBytes = 0;
   private dispatchChain: Promise<void> | null = null;
+  private dispatchDepth = 0;
 
   /** Authenticated 1P (and optional 2P) players bound to this connection. */
   public players: AuthenticatedPlayer[] = [];
@@ -141,7 +148,13 @@ export class ClientSession {
   /** Encode and send a Mode 3 S->C packet. */
   public send(writer: PacketWriter): void {
     if (this.closed) return;
-    const frame = this.codec.encodeServerPacket(writer.toBytes());
+    let frame: Uint8Array;
+    try {
+      frame = this.codec.encodeServerPacket(writer.toBytes());
+    } catch {
+      // Guard against oversized payloads (> MAX_RX_PACKET_LEN = 131,070 B) throwing out of broadcasts.
+      return;
+    }
     this.writeRaw(frame);
   }
 
@@ -155,11 +168,23 @@ export class ClientSession {
     return this.pendingBytes;
   }
 
+  /** Number of queued/in-flight FIFO packet dispatches (diagnostics/tests). */
+  public get queuedDispatchDepth(): number {
+    return this.dispatchDepth;
+  }
+
   /**
    * Queue a packet handler strictly FIFO per session so back-to-back TCP packets
    * never overtake an async handler (e.g. Argon2id password verification on C->S 2 / 4 / 31 / 35).
+   * Disconnects stalled/flooding peers exceeding MAX_DISPATCH_QUEUE_DEPTH.
    */
   public enqueueDispatch(fn: () => Promise<void> | void, onError: (err: unknown) => void): void {
+    if (this.closed) return;
+    if (this.dispatchDepth >= MAX_DISPATCH_QUEUE_DEPTH) {
+      this.close();
+      return;
+    }
+    this.dispatchDepth++;
     const run = async () => {
       if (this.closed) return;
       try {
@@ -169,6 +194,7 @@ export class ClientSession {
       }
     };
     const next = (this.dispatchChain ? this.dispatchChain.then(run) : run()).finally(() => {
+      this.dispatchDepth = Math.max(0, this.dispatchDepth - 1);
       if (this.dispatchChain === next) this.dispatchChain = null;
     });
     this.dispatchChain = next;

@@ -118,6 +118,16 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
   const loginUdp: UdpHandle = await startLoginUdpProbe(config.bindHost, config.loginUdpPort);
   const udpRelay: UdpHandle = await startUdpRelay(config.bindHost, config.udpRelayPort, world);
 
+  // Always reap orphaned empty rooms (e.g. abandoned Square PK/shortcut rooms) independent of idleTimeoutMs.
+  const orphanReapTimer = setInterval(() => {
+    const now = Date.now();
+    world.reapOrphanRooms(60_000, now);
+    for (const [key, res] of world.squareReservedRooms) {
+      if (now - res.createdAt > 60_000) world.squareReservedRooms.delete(key);
+    }
+  }, 15_000);
+  orphanReapTimer.unref();
+
   const idleTimer =
     config.idleTimeoutMs > 0
       ? setInterval(() => {
@@ -126,7 +136,6 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
           for (const s of [...world.sessions]) {
             if (s.lastActivityAt < cutoff) s.close();
           }
-          world.reapOrphanRooms(60_000, now);
         }, Math.max(1000, Math.min(30_000, Math.floor(config.idleTimeoutMs / 2))))
       : null;
   idleTimer?.unref();
@@ -153,6 +162,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
       udpRelay: udpRelay.port,
     },
     stop() {
+      clearInterval(orphanReapTimer);
       if (idleTimer) clearInterval(idleTimer);
       for (const s of [...world.sessions]) {
         // Close socket BEFORE cleanupSession so room/square leave broadcasts don't enqueue onto dying sockets.
@@ -160,6 +170,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
         cleanupSession(world, s);
       }
       world.clearAllTimers();
+      world.clearSquareBombTimers();
       for (const l of listeners) l.stop(true);
       loginUdp.close();
       udpRelay.close();

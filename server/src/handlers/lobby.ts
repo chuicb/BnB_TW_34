@@ -20,6 +20,7 @@ import { ipv4ToHostU32 } from "../config.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { sendSystemNotice } from "./common.ts";
+import { leaveSquare } from "./square.ts";
 
 const ROOMS_PER_PAGE = 8;
 const USERS_PER_PAGE = 11;
@@ -96,7 +97,7 @@ export function handleWaitingUserList(world: WorldState, session: ClientSession,
 
 /** C->S 67: Query room details -> S->C 86 ('V', sub_4E51B3: u8 1=ok, 8/12 slots, u32 mapId; 0=NotValidRoomInfo!). */
 export function handleRoomDetail(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || r.remaining < 6) return;
   const roomId = r.u16();
   const roomKey = r.u32();
   const room = world.getRoom(session.channelId, roomId);
@@ -183,7 +184,7 @@ export function handleLobbyRefresh(_world: WorldState, session: ClientSession, r
 /** C->S 21: Invite player to room -> S->C 24 to target. */
 export function handleRoomInvite(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 8) return;
   const roomId = r.u16();
   const roomKey = r.u32();
   const targetName = r.str().trim();
@@ -221,7 +222,7 @@ export function handleRoomInvite(world: WorldState, session: ClientSession, r: P
 
 /** C->S 104: Reply to room invite -> notify inviter if rejected. */
 export function handleRoomInviteReply(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || r.remaining < 7) return;
   const roomId = r.u16();
   r.u32(); // roomKey
   const response = r.u8();
@@ -268,10 +269,16 @@ export function handleRequestSquareRedirect(world: WorldState, session: ClientSe
   const sq = world.config.channels.find((c) => c.isSquare);
   const sqId = sq?.id ?? 99;
   const sqType = sq?.channelType ?? 120;
-  // Sync auth token target so subsequent C->S 6 on Square socket carries channelType=120 (sub_4C42FB extra u16).
+  const curCh = world.getChannel(session.channelId);
+  // Sync auth token target so subsequent C->S 6 on Square socket carries channelType=120 (sub_4C42FB extra u16),
+  // while preserving the player's real channel for returning to lobby or accepting Square PK / room shortcuts.
   for (const pl of session.players) {
     const tok = world.authTokens.get(pl.authKey);
     if (tok) {
+      if (curCh && !curCh.isSquare) {
+        tok.previousChannelId = curCh.id;
+        tok.previousChannelType = curCh.channelType;
+      }
       tok.targetChannelId = sqId;
       tok.targetChannelType = sqType;
     }
@@ -288,6 +295,20 @@ export function handleRequestSquareRedirect(world: WorldState, session: ClientSe
 /** C->S 389: Returning from Square back to Lobby -> S->C 13 (stage 11). */
 export function handleReturnFromSquare(world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated) return;
+  if (session.service === "square" || session.squareSlot >= 0) {
+    leaveSquare(world, session);
+  }
+  for (const pl of session.players) {
+    const tok = world.authTokens.get(pl.authKey);
+    if (tok) {
+      const prevDef = tok.previousChannelId ? world.getChannel(tok.previousChannelId) : undefined;
+      const dest = prevDef && !prevDef.isSquare ? prevDef : world.config.channels[0];
+      if (dest) {
+        tok.targetChannelId = dest.id;
+        tok.targetChannelType = dest.channelType;
+      }
+    }
+  }
   const p13 = PacketWriter.withOpcode(13, 3);
   p13.u8(1);
   p13.u8(1);

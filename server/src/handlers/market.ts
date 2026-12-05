@@ -16,7 +16,8 @@
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { writeMarketItem } from "../codec/structs.ts";
-import { DEFAULT_SHOP_ITEMS, SHOP_ITEM_MAP } from "../data/catalogs.ts";
+import { DEFAULT_SHOP_ITEMS, SHOP_ITEM_MAP, itemCategoryToMarketTab } from "../data/catalogs.ts";
+import { isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { sendFullInventory } from "./login.ts";
@@ -79,14 +80,15 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
   }
   const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId);
   const def = inv ? SHOP_ITEM_MAP.get(inv.item_id) : undefined;
-  // Block non-marketable catalog items from being listed on UserMarket.
-  if (!inv || (def && !def.marketable)) {
+  // Default-deny unknown, expired, or non-marketable items on UserMarket.
+  if (!inv || !def || !def.marketable || isInventoryExpired(inv)) {
     w.u16(-14 & 0xffff); // sub_5DFE6D: UMErrInvalidItem
     w.u32(0);
     session.send(w);
     return;
   }
-  const created = world.db.createMarketListing(p.character.id, inv.uid, price, def?.category ?? 0, 0);
+  const tab = itemCategoryToMarketTab(def.category);
+  const created = world.db.createMarketListing(p.character.id, inv.uid, price, tab.mainCat, tab.subCat);
   if (!created) {
     w.u16(-14 & 0xffff); // sub_5DFE6D: UMErrInvalidItem
     w.u32(0);
@@ -114,7 +116,7 @@ export function handleMarketCancel(world: WorldState, session: ClientSession, r:
 
 /** C->S 331 (L420132: str keyword, u16 page, u8 sortType): Search market -> S->C 286. */
 export function handleMarketSearch(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || r.remaining < 2) return;
   const keyword = r.str().trim().toLowerCase();
   const page = r.remaining >= 2 ? r.u16() : 0;
   const sortType = r.remaining >= 1 ? r.u8() : 0;

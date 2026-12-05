@@ -38,9 +38,43 @@ import {
   SHOP_PACKAGE_MAP,
   encodeSingleShopItemStream,
 } from "../data/catalogs.ts";
+import { type InventoryRow, MAX_U32, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { sendFullInventory, sendFullMacros, sendItemCatalog } from "./login.ts";
+
+/**
+ * Collision-safe lookup for CA.exe (itemId, slotIdxOrUid) packets (C->S 274 delete & C->S 286 resell).
+ * Real CA.exe passes `first = item_id` and `second = 0-based UI slotIdx` (NOT DB uid!).
+ * Checking `second` only when `row.item_id === first` (or `first === second`) prevents DB `uid`
+ * from shadowing a UI slot index and deleting/selling the wrong item!
+ */
+function resolveItemPair(
+  world: WorldState,
+  charId: number,
+  first: number,
+  second: number,
+): InventoryRow | null {
+  if (second > 0) {
+    const bySecond = world.db.getInventoryItem(charId, second);
+    if (bySecond && (bySecond.item_id === first || first === second)) {
+      return bySecond;
+    }
+  }
+  if (first > 0) {
+    const byItemId = world.db.getInventoryByItemId(charId, first);
+    if (byItemId) return byItemId;
+    // Allow legacy single-uid lookup only when `first` is NOT a known catalog itemId
+    // (prevents uid=1001 from matching a request for missing catalog item 1001).
+    if (!SHOP_ITEM_MAP.has(first)) {
+      return world.db.getInventoryItem(charId, first);
+    }
+  }
+  return null;
+}
+
+const MAX_DAILY_QMARK_CLAIMS = 20;
+const QMARK_COOLDOWN_MS = 5_000;
 
 /** C->S 272: Query cash balance -> S->C 199 (sub_586535, TW: u32 cash, u8 flag). */
 export function handleQueryBalance(world: WorldState, session: ClientSession): void {
@@ -61,7 +95,7 @@ export function handleQueryBalance(world: WorldState, session: ClientSession): v
 /** C->S 273: Purchase shop item -> S->C 200 (sub_587D68 -> sub_612C03, NOT 194!) + S->C 199. */
 export function handleBuyShopItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 4) return;
   const shopItemId = r.u32();
   const periodOrOpt = r.remaining >= 4 ? r.u32() : 0;
 
@@ -181,10 +215,7 @@ export function handleDeleteItem(world: WorldState, session: ClientSession, r: P
     if (r.remaining >= 4) secondId = r.u32();
   }
 
-  const existing =
-    world.db.getInventoryItem(p.character.id, firstId) ??
-    (secondId > 0 ? world.db.getInventoryItem(p.character.id, secondId) : null) ??
-    world.db.getInventoryByItemId(p.character.id, firstId);
+  const existing = resolveItemPair(world, p.character.id, firstId, secondId);
 
   const w = PacketWriter.withOpcode(203, 3);
   if (existing && world.db.deleteInventoryItem(p.character.id, existing.uid)) {
@@ -221,6 +252,7 @@ export function handleShopItemCheck(_session: ClientSession, r: PacketReader): v
  * (`L455796`). Never clear `WHERE equip_slot = 255` to `0` (would promote unequipped rows).
  */
 export function handleSaveEquipment(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 2) return;
   const saveMode = r.u8();
   const playerIdx = r.u8();
   const p = session.players[playerIdx] ?? session.primary;
@@ -258,6 +290,7 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
 
 /** C->S 278: Set quick-voice macro slot (0..7) -> S->C 198. */
 export function handleSetMacro(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 8) return;
   const playerIdx = r.u8();
   const macroSlot = r.u8();
   const itemUid = r.u32();
@@ -271,6 +304,7 @@ export function handleSetMacro(world: WorldState, session: ClientSession, r: Pac
 
 /** C->S 279 (L151457: u8 playerIdx, u8 count, count*(u32 itemId, str text)): Batch update text items -> S->C 196. */
 export function handleBatchUpdateItemText(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 2) return;
   const playerIdx = r.u8();
   const count = Math.min(24, r.u8());
   const p = session.players[playerIdx] ?? session.primary;
@@ -320,7 +354,7 @@ export const handleRequestMacros = handleRequestStringTable;
 /** C->S 283: Send gift to another player -> S->C 238 (sub_58599C, NOT 203!) + S->C 204 online push. */
 export function handleSendGift(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 8) return;
   const shopItemId = r.u32();
   const targetName = r.str().trim();
   const giftMsg = r.str().slice(0, 120);
@@ -394,9 +428,31 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
  *     2=UsedCoupon, 3=InvalidForAWhileCoupon, 4=NotYetCoupon, 5=ExpiredCoupon,
  *     6/9/14=WrongCouponNo, 17=NotRegisteredUser, 19=CantPresentExceed(+u16), 20=CouponSNIsNotExist.
  */
+const COUPON_WINDOW_MS = 10_000;
+const MAX_COUPONS_PER_WINDOW = 6;
+const couponAttemptsByAccount = new Map<number, number[]>();
+
 export function handleRedeemCoupon(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 2) return;
+  const now = Date.now();
+  const prev = couponAttemptsByAccount.get(p.account.id) ?? [];
+  const recent = prev.filter((ts) => now - ts < COUPON_WINDOW_MS);
+  if (recent.length >= MAX_COUPONS_PER_WINDOW) {
+    couponAttemptsByAccount.set(p.account.id, recent);
+    const throttled = PacketWriter.withOpcode(205, 3);
+    throttled.u8(3); // InvalidForAWhileCoupon
+    session.send(throttled);
+    return;
+  }
+  recent.push(now);
+  couponAttemptsByAccount.set(p.account.id, recent);
+  if (couponAttemptsByAccount.size > 4096) {
+    for (const [k, arr] of couponAttemptsByAccount) {
+      if (arr.every((ts) => now - ts >= COUPON_WINDOW_MS)) couponAttemptsByAccount.delete(k);
+    }
+  }
+  session.lastCouponAt = now;
   const code = r.str().trim();
   const targetName = r.remaining >= 2 ? r.str().trim() : "";
   const target = targetName ? world.db.getCharacterByNickname(targetName) : p.character;
@@ -495,18 +551,29 @@ export function handleSellItem(world: WorldState, session: ClientSession, r: Pac
   if (!p || r.remaining < 4) return;
   const first = r.u32();
   const second = r.remaining >= 4 ? r.u32() : 0;
-  const inv =
-    (second > 0 ? world.db.getInventoryItem(p.character.id, second) : null) ??
-    world.db.resolveInventoryItem(p.character.id, first);
+  const inv = resolveItemPair(world, p.character.id, first, second);
   const w = PacketWriter.withOpcode(212, 3);
-  if (!inv) {
+  const now = Date.now();
+  if (!inv || isInventoryExpired(inv, now)) {
     w.u8(1); // fail ("ResellItemFail")
     session.send(w);
     return;
   }
   const def = SHOP_ITEM_MAP.get(inv.item_id);
-  const payout = def?.sellBackLucci ?? 100;
+  if (def && def.sellBackLucci <= 0) {
+    // Reject non-resellable items (e.g. cash tickets/bundles) so they aren't destroyed for 0 Lucci.
+    w.u8(1);
+    session.send(w);
+    return;
+  }
+  const basePayout = def ? def.sellBackLucci : 100;
+  const payout =
+    def && def.quantity > 1
+      ? Math.max(1, Math.floor((basePayout * Math.min(def.quantity, Math.max(1, inv.quantity))) / def.quantity))
+      : basePayout;
   const sold = world.db.db.transaction((): boolean => {
+    const ch = world.db.getCharacterById(p.character.id);
+    if (!ch || ch.lucci + payout > MAX_U32) return false;
     if (!world.db.deleteInventoryItem(p.character.id, inv.uid)) return false;
     world.db.adjustLucci(p.character.id, payout);
     return true;
@@ -557,12 +624,18 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
   const target = session.players[playerIdx] ?? p;
   const w = PacketWriter.withOpcode(213, 3);
 
-  // Always require and consume a Rename Card (item_id = 3003).
+  // Always require and consume an unexpired Rename Card (item_id = 3003, role = rename_card).
   const card =
     itemUid > 0
       ? world.db.getInventoryItem(target.character.id, itemUid)
       : world.db.getInventoryByItemId(target.character.id, 3003);
-  if (!card || card.item_id !== 3003 || !newName) {
+  if (
+    !card ||
+    SHOP_ITEM_MAP.get(card.item_id)?.role !== "rename_card" ||
+    isInventoryExpired(card) ||
+    !newName ||
+    /[\x00-\x1f\x7f]/.test(newName)
+  ) {
     w.u8(0); // fail
     w.u8(playerIdx);
     session.send(w);
@@ -588,6 +661,7 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
     return;
   }
   world.syncCharacterCache(target.character.id);
+  world.updateAuthTokenNickname(target.character.id, target.character.nickname);
   w.u8(1); // sub_4DE4F2: v1 != 0 -> read str newName & update local character name
   w.u8(playerIdx);
   w.str(target.character.nickname);
@@ -622,16 +696,24 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
     session.send(w);
     return;
   }
-  // Real CA.exe QMark roulette stop: grant fixed 500 Lucci with 5-second cooldown to prevent spam farming.
+  // Real CA.exe QMark roulette stop: per-character 5s cooldown & daily cap (survives socket reconnect).
   const now = Date.now();
-  const QMARK_COOLDOWN_MS = 5000;
-  if (session.lastQmarkAt > 0 && now - session.lastQmarkAt < QMARK_COOLDOWN_MS) {
+  const prevQmark = world.lastQmarkByCharId.get(p.character.id) ?? 0;
+  const utcDay = Math.floor((now + 8 * 3_600_000) / 86_400_000); // Taiwan UTC+8 day bucket
+  const daily = world.dailyQmarkByCharId.get(p.character.id);
+  const usedToday = daily && daily.day === utcDay ? daily.count : 0;
+  if (
+    (prevQmark > 0 && now - prevQmark < QMARK_COOLDOWN_MS) ||
+    usedToday >= MAX_DAILY_QMARK_CLAIMS
+  ) {
     const throttled = PacketWriter.withOpcode(214, 3);
-    throttled.u32(0); // rewardKind 0 = no-op ack while on cooldown
+    throttled.u32(0); // rewardKind 0 = no-op ack while on cooldown / daily cap reached
     session.send(throttled);
     return;
   }
   session.lastQmarkAt = now;
+  world.lastQmarkByCharId.set(p.character.id, now);
+  world.dailyQmarkByCharId.set(p.character.id, { day: utcDay, count: usedToday + 1 });
   const lucciReward = 500;
   p.character.lucci = world.db.adjustLucci(p.character.id, lucciReward);
   world.syncCharacterCache(p.character.id);
@@ -720,10 +802,11 @@ export function handleQueryTargetWardrobe(world: WorldState, session: ClientSess
   if (!p) return;
   const targetName = r.remaining >= 2 ? r.str().trim() : "";
   const ch = targetName ? world.db.getCharacterByNickname(targetName) : world.db.getCharacterById(p.character.id);
+  const now = Date.now();
   const equipped = ch
     ? world.db
         .getInventory(ch.id)
-        .filter((it) => it.equip_slot >= 0 && it.equip_slot < 0xff)
+        .filter((it) => it.equip_slot >= 0 && it.equip_slot < 0xff && !isInventoryExpired(it, now))
         .map((it) => it.item_id)
     : [];
   const w = PacketWriter.withOpcode(221, 3);
@@ -735,6 +818,7 @@ export function handleQueryTargetWardrobe(world: WorldState, session: ClientSess
 
 /** C->S 295: Update personal intro / status message. */
 export function handleUpdateIntro(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 3) return;
   const playerIdx = r.u8();
   const intro = r.str().slice(0, 200);
   const p = session.players[playerIdx] ?? session.primary;
@@ -753,17 +837,26 @@ export function handleMyPageAck(session: ClientSession, scOpcode: number): void 
 /** C->S 310: Spin gachapon -> S->C 255 (sub_58739C, NOT 256!). */
 export function handleGachaponSpin(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 4) return;
   const gachaItemId = r.u32();
+  const w = PacketWriter.withOpcode(255, 3);
+  // Reject non-ticket itemIds so players cannot burn cheap Lucci items (e.g. needle 1001) as gachapon tickets.
+  if (gachaItemId > 0 && SHOP_ITEM_MAP.get(gachaItemId)?.role !== "gacha_ticket") {
+    w.u8(0);
+    session.send(w);
+    return;
+  }
   const pool = DEFAULT_SHOP_ITEMS.filter((it) => it.category <= 10);
   const picked = (pool.length > 0 ? pool[randomInt(pool.length)] : undefined) ?? DEFAULT_SHOP_ITEMS[0]!;
-  const expireMs = picked.days > 0 ? Date.now() + picked.days * 86_400_000 : 0;
+  const now = Date.now();
+  const expireMs = picked.days > 0 ? now + picked.days * 86_400_000 : 0;
 
-  const w = PacketWriter.withOpcode(255, 3);
   const reward = world.db.db.transaction(() => {
     const ticket = gachaItemId > 0 ? world.db.getInventoryByItemId(p.character.id, gachaItemId) : null;
-    if (ticket) {
+    if (ticket && !isInventoryExpired(ticket, now)) {
       if (!world.db.consumeOneInventoryItem(p.character.id, ticket.uid)) return null;
+    } else if (ticket && isInventoryExpired(ticket, now)) {
+      return null;
     } else {
       const acc = world.db.getAccountById(p.account.id)!;
       if (acc.cash_balance < 50) return null;
@@ -842,12 +935,18 @@ export function handleShopExtQuery(
     r.u32(); // groupId (*v16)
     r.u32(); // eggSlot (5 - v17)
     const target = session.players[playerIdx] ?? p;
+    if (SHOP_ITEM_MAP.get(hammerItemId)?.role !== "egg_hammer") {
+      w.u8(0);
+      session.send(w);
+      return;
+    }
     const pool = DEFAULT_SHOP_ITEMS.filter((it) => it.category <= 10);
     const prize = (pool.length > 0 ? pool[randomInt(pool.length)] : undefined) ?? DEFAULT_SHOP_ITEMS[0]!;
-    const expireMs = prize.days > 0 ? Date.now() + prize.days * 86_400_000 : 0;
+    const now = Date.now();
+    const expireMs = prize.days > 0 ? now + prize.days * 86_400_000 : 0;
     const ok = world.db.db.transaction((): boolean => {
       const hammerInv = world.db.getInventoryByItemId(target.character.id, hammerItemId);
-      if (!hammerInv) return false;
+      if (!hammerInv || isInventoryExpired(hammerInv, now)) return false;
       if (!world.db.consumeOneInventoryItem(target.character.id, hammerInv.uid)) return false;
       world.db.addInventoryItem(target.character.id, prize.itemId, prize.quantity, expireMs);
       return true;
@@ -931,7 +1030,7 @@ export function handleUseGuildMarkItem(world: WorldState, session: ClientSession
     return;
   }
   const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId);
-  if (!inv) {
+  if (!inv || SHOP_ITEM_MAP.get(inv.item_id)?.role !== "guild_mark" || isInventoryExpired(inv)) {
     w.u8(27); // UseInvalidItem
     session.send(w);
     return;
@@ -976,7 +1075,7 @@ export function handleUseGuildLimitItem(world: WorldState, session: ClientSessio
     return;
   }
   const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId);
-  if (!inv) {
+  if (!inv || SHOP_ITEM_MAP.get(inv.item_id)?.role !== "guild_limit" || isInventoryExpired(inv)) {
     w.u8(27); // UseInvalidItem
     session.send(w);
     return;

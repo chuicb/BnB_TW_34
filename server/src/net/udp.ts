@@ -137,10 +137,31 @@ export async function startUdpRelay(
         const payload = frameInner.subarray(8);
         if (srcAuthKey === 0) return;
 
-        if (world && !world.authTokens.has(srcAuthKey)) return;
-
         const now = Date.now();
-        if (!peersByAuthKey.has(srcAuthKey) && peersByAuthKey.size >= MAX_UDP_RELAY_PEERS) {
+        const normIp = (ip: string): string => (ip.startsWith("::ffff:") ? ip.slice(7) : ip);
+        const srcIp = normIp(srcAddr);
+        if (world) {
+          if (!world.getValidAuthToken(srcAuthKey, now)) return;
+          // Bind srcAuthKey to the remote IP of any active TCP session holding it (prevents UDP peer hijack).
+          let matchedSessionIp = false;
+          let hasActiveSession = false;
+          for (const s of world.sessions) {
+            if (s.players.some((p) => p.authKey === srcAuthKey)) {
+              hasActiveSession = true;
+              if (normIp(s.remoteAddress) === srcIp) {
+                matchedSessionIp = true;
+                break;
+              }
+            }
+          }
+          if (hasActiveSession && !matchedSessionIp) return;
+        }
+
+        const existingPeer = peersByAuthKey.get(srcAuthKey);
+        if (existingPeer && now - existingPeer.lastSeen <= PEER_TTL_MS && normIp(existingPeer.address) !== srcIp) {
+          return;
+        }
+        if (!existingPeer && peersByAuthKey.size >= MAX_UDP_RELAY_PEERS) {
           for (const [k, p] of peersByAuthKey) {
             if (now - p.lastSeen > PEER_TTL_MS) peersByAuthKey.delete(k);
           }
@@ -159,7 +180,7 @@ export async function startUdpRelay(
         }
 
         if (dstAuthKey === 0 || dstAuthKey === srcAuthKey) return;
-        if (world && !world.authTokens.has(dstAuthKey)) return;
+        if (world && !world.getValidAuthToken(dstAuthKey, now)) return;
 
         const dst = peersByAuthKey.get(dstAuthKey);
         if (!dst || (dst.address === srcAddr && dst.port === srcPort)) return;

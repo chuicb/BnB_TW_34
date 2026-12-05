@@ -295,8 +295,7 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       if (!username || !newPw) throw new Error("Usage: reset-password <username> <newPassword>");
       const acc = db.findAccountByUsername(username);
       if (!acc) throw new Error(`Account not found: ${username}`);
-      const hash = await Bun.password.hash(newPw, { algorithm: "argon2id" });
-      db.db.query("UPDATE accounts SET password_hash = ? WHERE id = ?").run(hash, acc.id);
+      await db.updatePassword(acc.id, newPw);
       return `Password reset for account ${acc.username}`;
     }
 

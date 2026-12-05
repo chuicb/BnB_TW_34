@@ -26,6 +26,7 @@
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { toClientGuildGrade, TW_TZ_OFFSET_MS, writeInventoryItem, writeUserSummary } from "../codec/structs.ts";
 import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER, ipv4ToHostU32 } from "../config.ts";
+import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { sendSystemNotice } from "./common.ts";
@@ -234,6 +235,7 @@ function sendLoginFail(session: ClientSession, code: number): void {
 
 /** C->S 3: check duplicate account/nickname -> S->C 5 (sub_5D2FD8: u8 status). */
 export function handleCheckDuplicate(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 2) return;
   const name = r.str().trim();
   const taken = name.length === 0 || world.db.findAccountByUsername(name) !== null || world.db.isNicknameTaken(name);
   const w = PacketWriter.withOpcode(5, 3);
@@ -374,6 +376,7 @@ export function handleSecondaryAuth(session: ClientSession, r: PacketReader): vo
 
 /** C->S 34: extended register duplicate check -> S->C 35. */
 export function handleExtCheckDuplicate(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 3) return;
   const checkType = r.u8();
   const value = r.str().trim();
   const taken = value.length === 0 || world.db.findAccountByUsername(value) !== null || world.db.isNicknameTaken(value);
@@ -385,6 +388,7 @@ export function handleExtCheckDuplicate(world: WorldState, session: ClientSessio
 
 /** C->S 35 (L163788: 5*str, u8 gender, 2*str): extended register -> S->C 36. */
 export async function handleExtRegister(world: WorldState, session: ClientSession, r: PacketReader): Promise<void> {
+  if (r.remaining < 4) return;
   const id = r.str().trim();
   const pwd = r.str();
   for (let i = 0; i < 3 && r.remaining >= 2; i++) r.str();
@@ -431,6 +435,13 @@ export async function handleChangePassword(
   if (ok) {
     await world.db.updatePassword(p.account.id, newPwd);
     if (session.closed) return;
+    // Invalidate all other authTokens for this account (keep active session's own token alive).
+    const activeKeys = new Set(session.players.map((pl) => pl.authKey));
+    for (const [key, tok] of world.authTokens) {
+      if (tok.accountId === p.account.id && !activeKeys.has(key)) {
+        world.authTokens.delete(key);
+      }
+    }
   }
   const w = PacketWriter.withOpcode(37, 3);
   w.u8(ok ? 0 : 1);
@@ -468,10 +479,15 @@ export function handleRequestServerList(world: WorldState, session: ClientSessio
 
 /** C->S 5: select channel -> S->C 7 (sub_5D7652: host-order u32 IPv4 + port!). */
 export function handleSelectChannel(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 5) return;
   const chType = r.u8();
   const chId = r.u32();
   const ch = world.getChannel(chId) ?? world.config.channels[0];
-  if (!ch || !session.isAuthenticated) {
+  const curUsers = ch ? world.countChannelUsers(ch.id) : 0;
+  const levelOk = ch
+    ? session.players.every((p) => p.character.level >= ch.minLevel && p.character.level <= ch.maxLevel)
+    : false;
+  if (!ch || !session.isAuthenticated || curUsers >= ch.maxUsers || !levelOk) {
     const fail = PacketWriter.withOpcode(7, 3);
     fail.u8(0);
     fail.u8(chType);
@@ -487,11 +503,15 @@ export function handleSelectChannel(world: WorldState, session: ClientSession, r
     if (tok) {
       tok.targetChannelId = ch.id;
       tok.targetChannelType = ch.channelType;
+      if (!ch.isSquare) {
+        tok.previousChannelId = ch.id;
+        tok.previousChannelType = ch.channelType;
+      }
     }
   }
 
   // CA.exe sub_5D7652 -> sub_6611CB -> htonl(ip): MUST send host-order u32 IPv4!
-  const targetPort = ch.isSquare ? world.config.squarePort : world.config.channelPort;
+  const targetPort = ch.isSquare ? world.config.squarePort : (ch.port || world.config.channelPort);
   const w = PacketWriter.withOpcode(7, 3);
   w.u8(1); // ok = 1
   w.u8(ch.channelType);
@@ -506,6 +526,7 @@ export function handleSelectChannel(world: WorldState, session: ClientSession, r
  * Supports all 3 client builder variants (A: 2-tuple, B: +u8, C: +guildId & 9-byte trailer).
  */
 export function handleSessionAuth(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 1) return;
   const count = Math.min(2, Math.max(1, r.u8()));
   const entries: Array<{ userId: string; authKey: number }> = [];
   const startPos = r.offset;
@@ -546,7 +567,7 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
   const now = Date.now();
 
   for (const e of entries) {
-    const tok = world.authTokens.get(e.authKey);
+    const tok = world.getValidAuthToken(e.authKey, now);
     if (!tok) {
       const deny = PacketWriter.withOpcode(14, 3);
       deny.u8(2);
@@ -573,15 +594,45 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
     const account = world.db.getAccountById(tok.accountId);
     const character = world.db.getCharacterById(tok.charId);
     if (!account || !character || (account.ban_until !== null && account.ban_until > now)) {
+      if (account && account.ban_until !== null && account.ban_until > now) {
+        world.revokeAuthTokensForAccount(account.id);
+      }
       const deny = PacketWriter.withOpcode(14, 3);
       deny.u8(2);
       session.send(deny);
       return;
     }
     seenAccountIds.add(account.id);
-    targetChannelId = tok.targetChannelId;
-    targetChannelType = tok.targetChannelType;
+    // On channel sockets, if tok.targetChannelId still points to the Square sentinel (99 / isSquare),
+    // restore the player's last real channel so post-Square reconnects & PK joins land in a valid channel.
+    const tgtDef = world.getChannel(tok.targetChannelId);
+    if (session.service === "channel" && (!tgtDef || tgtDef.isSquare)) {
+      const prevDef = tok.previousChannelId ? world.getChannel(tok.previousChannelId) : undefined;
+      const fallback = prevDef && !prevDef.isSquare ? prevDef : world.config.channels[0];
+      targetChannelId = fallback?.id ?? 1;
+      targetChannelType = fallback?.channelType ?? 1;
+      tok.targetChannelId = targetChannelId;
+      tok.targetChannelType = targetChannelType;
+    } else {
+      targetChannelId = tok.targetChannelId;
+      targetChannelType = tok.targetChannelType;
+    }
     authed.push({ authKey: tok.authKey, account, character });
+  }
+
+  // Clean up prior slot/room state if C->S 6 is sent twice on the same socket.
+  if (session.service === "square" && session.squareSlot >= 0) {
+    leaveSquare(world, session);
+  } else if (session.service === "channel" && session.roomId !== null) {
+    leaveCurrentRoom(world, session);
+  }
+  // Kick any duplicate same-service session carrying the same authKey.
+  for (const pl of authed) {
+    for (const dupe of world.closeDuplicateServiceSessions(session.service, pl.authKey, session)) {
+      if (dupe.service === "channel") leaveCurrentRoom(world, dupe);
+      if (dupe.service === "square") leaveSquare(world, dupe);
+      world.sessions.delete(dupe);
+    }
   }
 
   session.players = authed;
@@ -694,10 +745,20 @@ export function sendItemCatalog(world: WorldState, session: ClientSession): void
 export function sendFullInventory(world: WorldState, session: ClientSession): void {
   const p196 = PacketWriter.withOpcode(196, 3);
   p196.u8(session.players.length);
+  const perPlayerBudget = Math.floor((MAX_RX_PACKET_LEN - 256) / Math.max(1, session.players.length));
   for (const p of session.players) {
-    const items = world.db.getInventory(p.character.id);
-    p196.u32(items.length);
-    for (const it of items) {
+    const all = world.db.getInventory(p.character.id);
+    // Guard against exceeding CA.exe MAX_RX_PACKET_LEN (131,070 B) on huge inventories.
+    const fitted: typeof all = [];
+    let used = 4;
+    for (const it of all) {
+      const est = 24 + Buffer.byteLength(it.custom_text, "utf8") * 2;
+      if (used + est > perPlayerBudget) break;
+      fitted.push(it);
+      used += est;
+    }
+    p196.u32(fitted.length);
+    for (const it of fitted) {
       writeInventoryItem(p196, it);
     }
   }
@@ -746,6 +807,7 @@ export function sendLobbySelfInfo(world: WorldState, session: ClientSession): vo
 
 /** C->S 37: Shop / Market socket authentication. */
 export function handleShopMarketAuth(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 2) return;
   const destType = r.u8(); // 1 = shop, 2 = market
   const count = Math.min(2, Math.max(1, r.u8()));
   const authed: ClientSession["players"] = [];
@@ -753,9 +815,15 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
   const now = Date.now();
 
   for (let i = 0; i < count; i++) {
+    if (r.remaining < 6) {
+      const deny = PacketWriter.withOpcode(14, 3);
+      deny.u8(2);
+      session.send(deny);
+      return;
+    }
     const userId = r.str();
     const authKey = r.u32();
-    const tok = world.authTokens.get(authKey);
+    const tok = world.getValidAuthToken(authKey, now);
     if (!tok) {
       const deny = PacketWriter.withOpcode(14, 3);
       deny.u8(2);
@@ -782,6 +850,9 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
     const account = world.db.getAccountById(tok.accountId);
     const character = world.db.getCharacterById(tok.charId);
     if (!account || !character || (account.ban_until !== null && account.ban_until > now)) {
+      if (account && account.ban_until !== null && account.ban_until > now) {
+        world.revokeAuthTokensForAccount(account.id);
+      }
       const deny = PacketWriter.withOpcode(14, 3);
       deny.u8(2);
       session.send(deny);
@@ -794,6 +865,12 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
   }
   if (r.remaining >= 1) r.u8(); // subParam
   const shopVer = r.remaining >= 4 ? r.u32() : 0;
+
+  for (const pl of authed) {
+    for (const dupe of world.closeDuplicateServiceSessions(session.service, pl.authKey, session)) {
+      world.sessions.delete(dupe);
+    }
+  }
 
   session.players = authed;
   session.stage = destType === 2 ? "market" : "shop";
