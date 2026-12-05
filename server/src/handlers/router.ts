@@ -527,7 +527,7 @@ export async function dispatchClientPacket(
       social.handleDeleteMemo(world, session, r);
       return;
     case 303:
-      social.handleDeleteAllMemos(world, session);
+      social.handleDeleteAllMemos(world, session, r);
       return;
     case 306:
       social.handleCoupleQuery(world, session);
@@ -592,8 +592,8 @@ export async function dispatchClientPacket(
     // ---- Guild (335..357) ----
     case 335: {
       if (r.remaining < 5) return;
-      r.u8(); // playerIdx
-      social.handleGuildBasicInfo(world, session, r.u32());
+      const playerIdx = r.u8();
+      social.handleGuildBasicInfo(world, session, r.u32(), playerIdx);
       return;
     }
     case 336:

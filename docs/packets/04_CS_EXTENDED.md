@@ -27,7 +27,7 @@
 | `284` | `0x011C` | `sub_4AA48D` / `sub_4AEF28` | `str couponCode`, `str targetName`（自用為空字串 `""`） | 兌換序號／酷碰券（Coupon） |
 | `285` | `0x011D` | `sub_50903B` (`50BE81` / `50BBA1` / `4FF6D0`) | *(empty)* | **請求重送 `fxdynmapinfo.ssd` 動態地圖清單**（本地檔缺失或雜湊不符時送出，回 **`S→C 206`** `sub_50BED9`；切勿回 `S→C 200(1)`！） |
 | `286` | `0x011E` | `sub_610886` (`L468604`) | `u32 itemId` (`*(itemInfo+8)`), `u32 itemUid` | **道具回售換半價 Lucci**（`itemId` 在前、`itemUid` 在後；回覆 `S→C 212`） |
-| `287` | `0x011F` | `sub_4DF000` (3 sites) | `u8 playerIdx`, `str field1`, `str field2` | 使用改名／密碼／特殊功能券 |
+| `287` | `0x011F` | `sub_4DF000` (3 sites) | `u8 playerIdx`, `str field1`, `str field2` | 使用改名／密碼／特殊功能券（Phase 36：支援 2 字串 `sub_4DF000` 原生格式、1 字串格式及舊版 `u32 itemUid, str newName`） |
 | `288` | `0x0120` | `sub_63AFFB` (`L507070`) | *(empty)* | **問號優惠券輪盤停止（`Shop/S_BtStopAni`）**（回覆 `S→C 214`） |
 | `289` | `0x0121` | `sub_639D3A` (`L506245`) | `u32 couponUid` | **刪除折扣優惠券（`"DeleteDC"`）** |
 | `291` | `0x0123` | `sub_585EFA` | `u32 playerIdx`, `u32 count`, `count × (u32 itemId, u32 field59, u32 field74)` | GM / 商場 FxItem 屬性更新（後接 C→S `364 "/sc" "UpdateFxItem"`） |
@@ -38,10 +38,10 @@
 | `297` | `0x0129` | `sub_4E2C22` | *(empty)* | 大廳初始化／請求活動狀態（勿回 `S→C 224`） |
 | `298` | `0x012A` | `sub_58454F` | `u8 playerIdx` | 商場切換 1P / 2P 角色（同步 `S→C 224`） |
 | `299` | `0x012B` | `sub_4C487E` (`L175127`) | *(empty)* | **請求大廳前 3 名排行/頒獎台**（回 `S→C 240` `sub_4C5168`，最多 3 筆） |
-| `300` | `0x012C` | `sub_499935` | `str senderName`, `str receiverName`, `str memoText` | **發送紙條（Memo）** |
-| `301` | `0x012D` | `sub_497D38` (`0`), `sub_66D3F8` (`1`) | `str userName`, `u8 isAutoCheck` (`0`=開窗查清單, `1`=背景查未讀) | 請求紙條清單／未讀數 |
-| `302` | `0x012E` | `sub_498569` | `str userName`, `u32 memoId` | 刪除單筆紙條 |
-| `303` | `0x012F` | `sub_497DA0` | `str userName` | 刪除全部紙條／關閉紙條箱 |
+| `300` | `0x012C` | `sub_499935` | `str senderName`, `str receiverName`, `str memoText` | **發送紙條（Memo）**（Phase 36：僅限比對同連線 `session.players`，支援 2P 且阻擋跨連線冒名） |
+| `301` | `0x012D` | `sub_497D38` (`0`), `sub_66D3F8` (`1`) | `str userName`, `u8 isAutoCheck` (`0`=開窗查清單, `1`=背景查未讀) | 請求紙條清單／未讀數（2P 依 `userName` 隔離） |
+| `302` | `0x012E` | `sub_498569` | `str userName`, `u32 memoId` | 刪除單筆紙條（2P 依 `userName` 隔離） |
+| `303` | `0x012F` | `sub_497DA0` | `str userName` | 刪除全部紙條／關閉紙條箱（Phase 36：改讀 `userName`，避免 2P 誤刪 1P 紙條箱） |
 | `304` | `0x0130` | `sub_4EF2D0` | *(empty)* | 進入大廳請求個人/活動狀態 |
 | `305` | `0x0131` | `sub_4DE3F0` (`L197557`) | *(empty)* | 由非商場介面開啟 MyPage 時同步商場目錄雜湊（回 `S→C 224` `sub_598B49 -> sub_595CD2`） |
 | `306` | `0x0132` | `4DCD28/587D68/5A3A11` | `u8 0` | 請求情侶／MyInfo 道具同步（`HasFlag(1)` TW=啟用） |
@@ -90,7 +90,7 @@
 
 | Opcode | Hex | 呼叫點 | 欄位（opcode 之後） | 說明 |
 |---|---|---|---|---|
-| `335` | `0x014F` | `5B1317`, `5BCCD0` | `u8 playerIdx`, `u32 guildId` | 請求公會基本資訊 |
+| `335` | `0x014F` | `5B1317`, `5BCCD0` | `u8 playerIdx`, `u32 guildId` | 請求公會基本資訊（Phase 36：依 `playerIdx` 查詢 1P/2P 最新 DB `myGrade`） |
 | `336` | `0x0150` | `5AA269`, `5AA8F7`（動態 `v24=336`） | `str userName`, `u32 pageOrId`, `u8 tab`, `u8 flag` | 瀏覽／查詢公會清單（`CFindGuildDlg`） |
 | `337` | `0x0151` | `sub_5B5B42` | `u32 guildId`, `u16 page` | 請求公會留言板／公告清單 |
 | `338` | `0x0152` | `5B62E8`, `5B64EA`, `5B8C89`, `5B8E87` | `u8 action`, `u32 guildId` ＋依 `action`：<br>`0`=`str text`（發文）<br>`1`=`u32 postId`（刪文）<br>`2`=`str title, str body`（新增公告）<br>`3`=`u32 postId`（刪公告）<br>`4`=`u32 postId, str title, str body`（編輯公告） | 公會留言板／公告操作（回覆 **`S→C 309`**；`action≤1` 重載留言板、`2..4` 觸發 `C→S 348` 重載公告） |
@@ -111,7 +111,7 @@
 | `354` | `0x0162` | `sub_5C173B` | `str inviterName`, `str targetName`, `u32 guildId`, `u32 guildMark` | **邀請玩家加入公會**（`ConfirmInviteToGuild`；向對方推播 **`S→C 311`**，廣場拒絕回 **`S→C 315`**） |
 | `355` | `0x0163` | `sub_5BFED0` | `str userName` | **取消待審入會申請**（`WannaCancelGuildJoinWait`；回覆 **`S→C 313`**） |
 | `356` | `0x0164` | `5B1317`, `5B1FCB` | `u32 guildId` | 請求待審人數統計（緊接送 `347`） |
-| `357` | `0x0165` | `sub_4E0571` (`site 1` 走 `PRI`) | `u8 reason` (`1`=拒絕, `2`=在廣場自動拒, `3`=設定拒收), `str targetName`, `str inviterName` | 拒絕公會邀請（接受時改開 `CGuildInfoDlg` 走 `C→S 341`） |
+| `357` | `0x0165` | `sub_4E0571` (`site 1` 走 `PRI`) | `u8 reason` (`1`=拒絕, `2`=在廣場自動拒, `3`=設定拒收), `str targetName`, `str inviterName` | 拒絕公會邀請（接受時改開 `CGuildInfoDlg` 走 `C→S 340`；Phase 36：回覆 `S→C 315` 使用 `pendingGuildInvite` 記錄之受邀者暱稱，支援 2P） |
 
 ---
 

@@ -21,8 +21,16 @@
  *   reset-password <username> <newPassword>
  */
 
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { TW_TZ_OFFSET_MS } from "../codec/structs.ts";
 import { loadConfig } from "../config.ts";
+import {
+  crossCheckMapsAgainstFxIndex,
+  inspectClientAssets,
+  PACK_KEY_FX,
+  parsePackIndex,
+} from "../crypto/packArchive.ts";
 import { mergeServerCatalogs } from "../data/catalogs.ts";
 import { GameDatabase, MAX_U32 } from "../db/database.ts";
 
@@ -52,12 +60,15 @@ Commands:
   prune-old-memos <days>                             Delete read memos older than <days> (1..3650)
   prune-qmark                                        Delete previous-day rows from qmark_daily
   prune-expired-gifts                                Delete unclaimed expired gifts (expire_at <= now)
-  check-config [path]                                Validate external JSON config & merged catalogs (no DB writes)`;
+  check-config [path]                                Validate external JSON config & merged catalogs (no DB writes)
+  inspect-assets [assetsDir] [--json]                Audit TW v34 .idx/.idd(.zip) packs, CRCs & map cross-check`;
 
 interface ParsedArgs {
   positional: string[];
   flags: Map<string, string>;
 }
+
+const BOOLEAN_FLAGS = new Set(["help", "json"]);
 
 function parseFlags(argv: string[]): ParsedArgs {
   const positional: string[] = [];
@@ -68,10 +79,13 @@ function parseFlags(argv: string[]): ParsedArgs {
       const eq = tok.indexOf("=");
       if (eq >= 0) {
         flags.set(tok.slice(2, eq), tok.slice(eq + 1));
-      } else if (i + 1 < argv.length && !argv[i + 1]!.startsWith("--")) {
-        flags.set(tok.slice(2), argv[++i]!);
       } else {
-        flags.set(tok.slice(2), "true");
+        const key = tok.slice(2);
+        if (!BOOLEAN_FLAGS.has(key) && i + 1 < argv.length && !argv[i + 1]!.startsWith("--")) {
+          flags.set(key, argv[++i]!);
+        } else {
+          flags.set(key, "true");
+        }
       }
     } else {
       positional.push(tok);
@@ -116,7 +130,77 @@ export function runCheckConfig(configPath?: string): string {
     `quests        : ${merged.quests.length} (+${cfg.extraQuests.length} override/extra)`,
     `economy       : starter=${cfg.economy.starterLucci}L/${cfg.economy.starterCash}C tax=${cfg.economy.marketTaxBps}bps giftExp=${cfg.economy.giftExpireDays}d exp=${cfg.economy.expRate}x lucci=${cfg.economy.lucciRate}x`,
   ];
+  const fxIdxPath = join(cfg.assetsDir, "Fx.idx");
+  if (existsSync(fxIdxPath)) {
+    const fxIndex = parsePackIndex(new Uint8Array(readFileSync(fxIdxPath)), PACK_KEY_FX);
+    const xcheck = crossCheckMapsAgainstFxIndex(merged.maps, fxIndex);
+    if (xcheck.missingFiles.length === 0 && xcheck.missingThemes.length === 0) {
+      lines.push(`fxAssets      : OK (${xcheck.checked}/${xcheck.checked} maps & themes present in Fx.idx)`);
+    } else {
+      const missing: string[] = [
+        ...xcheck.missingFiles.map((m) => `#${m.id}:${m.expected}`),
+        ...xcheck.missingThemes.map((m) => `#${m.id}:${m.expected}`),
+      ];
+      lines.push(`fxAssets      : WARN ${missing.length} missing in Fx.idx (${missing.join(", ")})`);
+    }
+  }
   return lines.join("\n");
+}
+
+/** Read-only audit of TW v34 client pack archives (.idx/.idd/.idd.zip), Attr/* CRCs & map cross-check. */
+export async function runInspectAssets(
+  assetsDir?: string,
+  options: { json?: boolean; configPath?: string } = {},
+): Promise<{ output: string; ok: boolean }> {
+  const effectiveCfg = (options.configPath ?? process.env.BNB_CONFIG_FILE ?? "").trim();
+  const cfg = loadConfig({
+    ...(effectiveCfg ? { configFile: effectiveCfg } : {}),
+    ...(assetsDir ? { assetsDir } : {}),
+  });
+  const merged = mergeServerCatalogs(cfg);
+  const report = await inspectClientAssets(cfg.assetsDir, merged.maps);
+
+  if (options.json) {
+    return { output: JSON.stringify(report, null, 2), ok: report.ok };
+  }
+
+  const lines: string[] = [
+    `Client Assets Audit (${report.assetsDir}): ${report.ok ? "OK" : `FAILED (${report.errors.length} issue(s))`}`,
+  ];
+  for (const p of report.packs) {
+    if (!p.idxPresent) {
+      lines.push(`  ${p.pack.padEnd(6)}: .idx missing (data=${p.dataSource})`);
+      continue;
+    }
+    const crcSummary =
+      p.verifiedEntries.length > 0
+        ? p.verifiedEntries
+            .map((v) => `${v.name}=${v.crcOk ? "OK" : "FAIL"}(0x${v.actual.toString(16).padStart(8, "0")})`)
+            .join(", ")
+        : "none checked";
+    lines.push(
+      `  ${p.pack.padEnd(6)}: v${p.version} ${p.entryCount} entries (${p.encryptedCount} encrypted, data=${p.dataSource}) | CRC: ${crcSummary}`,
+    );
+  }
+  if (report.fxMapCount > 0 || report.fxThemeCount > 0) {
+    lines.push(`  FxCatalog: ${report.fxMapCount} Map/* entries, ${report.fxThemeCount} Theme/* entries`);
+  }
+  if (report.bomberCount !== null || report.shipCount !== null || report.mapGroups.length > 0) {
+    const groups = report.mapGroups.map((g) => `${g.name}(${g.count})`).join(", ");
+    lines.push(
+      `  AttrTables: bombers=${report.bomberCount ?? "?"}, ships=${report.shipCount ?? "?"}, dropItems=${report.dropItemCount ?? "?"}, mapGroups=[${groups}]`,
+    );
+  }
+  if (report.mapCrossCheck) {
+    const mc = report.mapCrossCheck;
+    lines.push(
+      `  MapCheck  : ${mc.checked} server maps checked (missingFiles=${mc.missingFiles.length}, missingThemes=${mc.missingThemes.length})`,
+    );
+  }
+  for (const err of report.errors) {
+    lines.push(`  [ERROR] ${err}`);
+  }
+  return { output: lines.join("\n"), ok: report.ok };
 }
 
 export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise<string> {
@@ -127,6 +211,16 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
   }
   if (cmd === "check-config") {
     return runCheckConfig(positional[1]);
+  }
+  if (cmd === "inspect-assets") {
+    const res = await runInspectAssets(positional[1], {
+      json: flags.has("json"),
+      configPath: flags.get("config"),
+    });
+    if (!res.ok) {
+      throw new Error(res.output);
+    }
+    return res.output;
   }
 
   switch (cmd) {
@@ -404,10 +498,25 @@ if (import.meta.main) {
     }
   }
 
-  // Run offline config validation without creating or opening the SQLite database.
+  // Run offline validation / asset inspection commands without creating or opening the SQLite database.
   if (forwarded[0] === "check-config") {
     try {
       console.log(runCheckConfig(forwarded[1]));
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    }
+    process.exit(process.exitCode ?? 0);
+  }
+  if (forwarded[0] === "inspect-assets") {
+    try {
+      const { positional, flags } = parseFlags(forwarded);
+      const res = await runInspectAssets(positional[1], {
+        json: flags.has("json"),
+        configPath: flags.get("config"),
+      });
+      console.log(res.output);
+      if (!res.ok) process.exitCode = 1;
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
       process.exitCode = 1;

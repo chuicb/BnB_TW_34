@@ -377,3 +377,32 @@ u8   trailerFlag                // TW = 0
 | **TV5** | `WriteEncString("test", 0x11223344)`（Mode 1..3） | `a5 6d ac 4b 64 36`（`len=4^0xA569`, 直接 XOR-CBC，無 `WriteRaw`） |
 | **TV6** | `CRC32` 校驗 | `CRC32(40, "123456789") = 0x38A36B66`<br>`CRC32(0, "123456789") = 0x89A1897F` |
 | **TV7** | `CRC8` 校驗（`MTUDPBase` 範例） | `CRC8(0, [0x03, 0x00, 0x00]) = 0xBD`（`[.., 0xBD]→0x00`）；登入探測 `03 00 05 → 0xA6`、回覆 `03 00 02 → 0xB3` |
+
+---
+
+## 10. 客戶端封裝檔 `.idx` / `.idd` 加解密格式（TW v34 實測驗證）
+
+> 對應 `CA.exe` `CPackSysMan::sub_6FD940` (`L680670`)、`CPackData::Load` (`L680506..680566`)、伺服器唯讀解碼器 `server/src/crypto/packArchive.ts` 及 `adminCli inspect-assets`。
+
+- **封裝檔索引金鑰**（`CA.exe.c:489224..489231`）：
+  - `Fx.idx` / `Fx.idd`（或 `Fx.idd.zip`）：`0x719CAB30`（v15，`5,115` 筆；`574` 筆加密 = `3` `Attr/*` + `570` `Map/*` + `ObjectTable/ObjectTable`）
+  - `CharTE.idx` / `CharTE.idd`：`0x05B201FC`（v15，`3,695` 筆；`1` 筆加密 = `ObjectTable/CharTEObjectTable`）
+  - `EmoTE.idx` / `EmoTE.idd`：`0x05B201FC`（v15，`3,541` 筆；`1` 筆加密 = `ObjectTable/EmoTEObjectTable`）
+- **`.idx` 索引解密（`sub_6FBE50`, `CA.exe.c:679330`）**：
+  - 32-bit little-endian 明文回饋 XOR-CBC：`plain[0] = cipher[0] ^ key`，`plain[i] = cipher[i] ^ plain[i-1]`；尾端 1..3 bytes 與最後一個 `plain` dword（或 `key`）低位元組 XOR。
+  - 表頭：`w0 == 0 && w1 == 15` → v15（`u32 count` 接於 `offset 8`）；否則為舊版 v0（`count = w0`）。
+  - 每筆目錄項：`u32 nameLen`（`1 <= nameLen < 128`）、`char[nameLen]`（CP950，查詢時 `_mbsicmp` 不分大小寫）、`u32 offset`、`u32 size`、`u32 entryKey`、`[v15: u32 entryCrc]`。
+- **`.idd` 項目解密（`sub_6FBEE0`, `CA.exe.c:679391`）**：
+  - `entryKey == 0`：未加密（直接讀取原始位元組）。
+  - `entryKey != 0`：32-bit LE 多項式 XOR-CBC（必須以 32-bit 整數乘法 `mod 2^32`，例如 JS `Math.imul`，否則 `i >= 9,742`（約 39 KB）時 `i^4` 會超出 IEEE-754 `2^53` 精確範圍）：
+    - `out[0] = entryKey ^ in[0] ^ 0x9C6C95CE`
+    - `out[i] = out[i-1] ^ in[i] ^ (i * i * (i + 966) * (i + 2020)) ^ 0x9C6C95CE`（`mod 2^32`）
+    - 尾端 1..3 bytes 與最後一個 `out` dword 低位元組 XOR。
+- **完整性校驗（`sub_6F2400`, `CA.exe.c:680547..680566`）**：
+  - `entryCrc == 0` 略過；`entryCrc == 1` 為哨兵值，允許 `CRC32(entryKey, plain) <= 1`；其餘須完全等於 `CRC32(entryKey, plain)`（MSB-first `0x04C11DB7`，無最終 XOR）。
+  - 實檔驗證向量：
+    - `Fx/Attr/BomberAttr`（`912 B`, `key=0x970E1760`）→ `CRC32 = 0x94D19963`（`16` 名角色：`C00..C10`, `N01..N05`）
+    - `Fx/Attr/ItemAttr`（`8,569 B`, `key=0x1520FE8C`）→ `CRC32 = 0x26E0660C`（`dropRate=60`, `12` 騎寵/載具, `116` 戰場掉落道具）
+    - `Fx/Attr/MapGroup`（`663 B`, `key=0x852BFEB5`）→ `CRC32 = 0xCD7F27E1`（`PraticeMapGroup(45)`, `LadderMapGroup(6)`, `ReBirthMapGroup(2)`）
+    - `CharTE/ObjectTable/CharTEObjectTable`（`204,713 B`, `key=0xAC831FD8`）→ `CRC32 = 0x4D163299`
+    - `EmoTE/ObjectTable/EmoTEObjectTable`（`478,753 B`, `key=0xEB61F278`）→ `CRC32 = 0xC86F4C4C`

@@ -690,7 +690,9 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
   let playerIdx = 0;
   let itemUid = 0;
   let newName = "";
-  // Support both CA.exe sub_4DF000 layout (u8 pIdx, str newName, [str extra]) and legacy test (u32 itemUid, str newName)
+  // Support real CA.exe sub_4DF000 layout (u8 pIdx, str newName, [str extra]) and legacy (u32 itemUid, str newName).
+  // Note: sub_4DF000 (CA.exe.c:198263, 198386, 198431) always appends a 2nd string (password/extra);
+  // requiring s1.length > 0 and exact r.remaining === 0 prevents collisions with legacy u32 itemUid framing.
   if (r.remaining >= 3) {
     const start = r.offset;
     let parsedShort = false;
@@ -698,10 +700,19 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
       const maybeIdx = r.u8();
       if (maybeIdx <= 1 && r.remaining >= 2) {
         const s1 = r.str().trim();
-        if (r.remaining === 0) {
-          playerIdx = maybeIdx;
-          newName = s1;
-          parsedShort = true;
+        if (s1.length > 0) {
+          if (r.remaining === 0) {
+            playerIdx = maybeIdx;
+            newName = s1;
+            parsedShort = true;
+          } else if (r.remaining >= 2) {
+            r.str(); // optional 2nd string (password/extra in sub_4DF000)
+            if (r.remaining === 0) {
+              playerIdx = maybeIdx;
+              newName = s1;
+              parsedShort = true;
+            }
+          }
         }
       }
     } catch {

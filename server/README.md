@@ -102,9 +102,11 @@ bun run admin -- set-gm bazzi 1
 bun run admin -- reset-password bazzi newPass123
 bun run admin -- prune-expired-gifts
 bun run admin -- check-config config.example.json
+bun run admin -- inspect-assets ..
+bun run admin -- inspect-assets .. --json
 ```
 
-Pass `--db /path/to/bnb_tw34.db` (or set `BNB_DB_PATH`) to target a specific database file.
+Pass `--db /path/to/bnb_tw34.db` (or set `BNB_DB_PATH`) to target a specific database file. Both `check-config` and `inspect-assets` run offline without creating or opening SQLite (`check-config` also cross-checks configured maps/themes when `Fx.idx` is present; `inspect-assets` streams directly from `Fx.idd.zip` when `Fx.idd` has not been extracted and verifies `sub_6F2400` CRC-32 checksums).
 
 ## Real Windows `CA.exe` Launch Prerequisites
 

@@ -25,7 +25,7 @@ import { GameDatabase, MAX_U32 } from "../src/db/database.ts";
 import { decodeMtUdpFrame, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
 import { type RunningServer, startBnbServer } from "../src/server.ts";
 import { AUTH_TOKEN_TTL_MS } from "../src/state/world.ts";
-import { runAdminCommand, runCheckConfig } from "../src/tools/adminCli.ts";
+import { runAdminCommand, runCheckConfig, runInspectAssets } from "../src/tools/adminCli.ts";
 import { buildMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
 
 interface ReceivedPacket {
@@ -9135,6 +9135,469 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       await Bun.sleep(25);
     } finally {
       p35Srv.stop();
+    }
+  });
+
+  test("52. Phase 36: CS 287 2-string sub_4DF000 rename, 2P memo & guild isolation (CS 300..303/393/335..357, SC 298 pIdx), adminCli inspect-assets & Fx.idx cross-check", async () => {
+    const p36Srv = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        publicIp: "127.0.0.1",
+        assetsDir: "..",
+      }),
+    );
+
+    const openDuo = async (u1: string, u2: string): Promise<TestClient> => {
+      const lc = await TestClient.open(p36Srv.ports.loginTcp);
+      const auth = PacketWriter.withOpcode(2, 2);
+      auth.u8(2);
+      auth.encStr(u1, ENC_STR_KEY_USER);
+      auth.encStr("pw", ENC_STR_KEY_PASS);
+      auth.encStr(u2, ENC_STR_KEY_USER);
+      auth.encStr("pw", ENC_STR_KEY_PASS);
+      auth.raw(new Uint8Array(16));
+      auth.u32(0);
+      auth.u32(0x7f000001);
+      lc.send(auth);
+      const res = parseSc4LoginOk((await lc.waitOpcode(4)).reader);
+      expect(res.length).toBe(2);
+      lc.close();
+
+      const ch = await TestClient.open(p36Srv.ports.channelTcp);
+      const c6 = PacketWriter.withOpcode(6, 2);
+      c6.u8(2);
+      c6.str(u1);
+      c6.u32(res[0]!.authKey);
+      c6.str(u2);
+      c6.u32(res[1]!.authKey);
+      ch.send(c6);
+      await ch.waitOpcode(196);
+      await ch.waitOpcode(78);
+      return ch;
+    };
+
+    try {
+      const duoA = await openDuo("p36_a1", "p36_a2");
+      const duoB = await openDuo("p36_b1", "p36_b2");
+      const outsider = await loginAndEnterChannel(p36Srv, "p36_out", "pw");
+
+      const chA1 = p36Srv.db.getCharacterByNickname("p36_a1")!;
+      const chA2 = p36Srv.db.getCharacterByNickname("p36_a2")!;
+      const chB1 = p36Srv.db.getCharacterByNickname("p36_b1")!;
+      const chB2 = p36Srv.db.getCharacterByNickname("p36_b2")!;
+
+      // (1) C->S 287: real CA.exe sub_4DF000 2-string layout (u8 pIdx, str newName, str extra) for 2P & 1P,
+      //     plus legacy (u32 itemUid, str newName) non-collision!
+      p36Srv.db.addInventoryItem(chA2.id, 3003, 1, 0);
+      const ren2p = PacketWriter.withOpcode(287, 2);
+      ren2p.u8(1); // 2P
+      ren2p.str("p36_a2_new");
+      ren2p.str("extraPassField");
+      duoA.send(ren2p);
+      const p213_2p = (await duoA.waitOpcode(213)).reader;
+      expect(p213_2p.u8()).toBe(1);
+      expect(p213_2p.u8()).toBe(1);
+      expect(p213_2p.str()).toBe("p36_a2_new");
+      expect(p36Srv.db.getCharacterById(chA1.id)!.nickname).toBe("p36_a1");
+      expect(p36Srv.db.getCharacterById(chA2.id)!.nickname).toBe("p36_a2_new");
+
+      // Empty newName with 2nd string must fail cleanly (not misparsed as legacy)
+      p36Srv.db.addInventoryItem(chA1.id, 3003, 1, 0);
+      const renEmpty = PacketWriter.withOpcode(287, 2);
+      renEmpty.u8(0);
+      renEmpty.str("   ");
+      renEmpty.str("extra");
+      duoA.send(renEmpty);
+      expect((await duoA.waitOpcode(213)).reader.u8()).toBe(0);
+
+      // Legacy (u32 itemUid, str newName) with itemUid <= 1 still works (s1 len=0 falls back cleanly)
+      const a1Card = p36Srv.db.getInventoryByItemId(chA1.id, 3003, Date.now())!;
+      const renLegacy = PacketWriter.withOpcode(287, 2);
+      renLegacy.u32(a1Card.uid);
+      renLegacy.str("p36_a1_leg");
+      duoA.send(renLegacy);
+      const p213_leg = (await duoA.waitOpcode(213)).reader;
+      expect(p213_leg.u8()).toBe(1);
+      expect(p213_leg.u8()).toBe(0);
+      expect(p213_leg.str()).toBe("p36_a1_leg");
+
+      // Rename A1 back via 1-string (u8 0, str) to verify all 3 layouts stay intact
+      p36Srv.db.addInventoryItem(chA1.id, 3003, 1, 0);
+      const ren1s = PacketWriter.withOpcode(287, 2);
+      ren1s.u8(0);
+      ren1s.str("p36_a1");
+      duoA.send(ren1s);
+      expect((await duoA.waitOpcode(213)).reader.u8()).toBe(1);
+      const a2Nick = "p36_a2_new";
+
+      // (2) 2P Memo isolation (CS 300, 301, 302, 303, 393) + cross-session anti-spoof
+      const sendMemo = (cl: TestClient, from: string, to: string, body: string): void => {
+        const w = PacketWriter.withOpcode(300, 2);
+        w.str(from);
+        w.str(to);
+        w.str(body);
+        cl.send(w);
+      };
+      // 2P sends memo to B2
+      sendMemo(duoA, a2Nick, "p36_b2", "hello from A2");
+      expect((await duoA.waitOpcode(242)).reader.u8()).toBe(10);
+      expect((await duoB.waitOpcode(246)).reader.u8()).toBe(1);
+      // Cross-session spoof attempt ("p36_out" is NOT on duoA) must authenticate as A1 (session.primary)
+      sendMemo(duoA, "p36_out", "p36_b1", "spoof check");
+      expect((await duoA.waitOpcode(242)).reader.u8()).toBe(10);
+      expect((await duoB.waitOpcode(246)).reader.u8()).toBe(1);
+      // Add second memo to B2 so we can test CS 302 (delete single) + CS 303 (delete all)
+      sendMemo(outsider.chClient, "p36_out", "p36_b2", "second for B2");
+      expect((await outsider.chClient.waitOpcode(242)).reader.u8()).toBe(10);
+      expect((await duoB.waitOpcode(246)).reader.u8()).toBe(2);
+
+      // List B1 inbox -> 1 memo from p36_a1 (NOT p36_out!)
+      const listB1 = PacketWriter.withOpcode(301, 2);
+      listB1.str("p36_b1");
+      listB1.u8(0);
+      duoB.send(listB1);
+      const r243_b1 = (await duoB.waitOpcode(243)).reader;
+      expect(r243_b1.u8()).toBe(15);
+      expect(r243_b1.u8()).toBe(1);
+      const b1MemoId = r243_b1.u32();
+      expect(r243_b1.str()).toBe("p36_a1");
+      expect(r243_b1.str()).toBe("spoof check");
+
+      // List B2 inbox -> 2 memos, one from p36_a2_new
+      const listB2 = PacketWriter.withOpcode(301, 2);
+      listB2.str("p36_b2");
+      listB2.u8(0);
+      duoB.send(listB2);
+      const r243_b2 = (await duoB.waitOpcode(243)).reader;
+      expect(r243_b2.u8()).toBe(15);
+      expect(r243_b2.u8()).toBe(2);
+      const b2Memos: { id: number; from: string; body: string }[] = [];
+      for (let i = 0; i < 2; i++) {
+        const id = r243_b2.u32();
+        const from = r243_b2.str();
+        const body = r243_b2.str();
+        r243_b2.u16(); r243_b2.u16(); r243_b2.u16(); r243_b2.u16(); r243_b2.u8();
+        b2Memos.push({ id, from, body });
+      }
+      expect(b2Memos.map((m) => m.from).sort()).toEqual([a2Nick, "p36_out"]);
+
+      // Mark one B2 memo read (CS 393) -> B2 unread drops 2 -> 1, B1 stays 1
+      const readB2 = PacketWriter.withOpcode(393, 2);
+      readB2.str("p36_b2");
+      readB2.u32(b2Memos[0]!.id);
+      duoB.send(readB2);
+      expect((await duoB.waitOpcode(246)).reader.u8()).toBe(1);
+      expect(p36Srv.db.countUnreadMemos(chB1.id)).toBe(1);
+
+      // Delete B2's first memo (CS 302) — trying to delete B1's memo as B2 fails (1)
+      const delCross = PacketWriter.withOpcode(302, 2);
+      delCross.str("p36_b2");
+      delCross.u32(b1MemoId);
+      duoB.send(delCross);
+      expect((await duoB.waitOpcode(244)).reader.u8()).toBe(1);
+
+      const delB2One = PacketWriter.withOpcode(302, 2);
+      delB2One.str("p36_b2");
+      delB2One.u32(b2Memos[0]!.id);
+      duoB.send(delB2One);
+      expect((await duoB.waitOpcode(244)).reader.u8()).toBe(0);
+      expect(p36Srv.db.countMemos(chB2.id)).toBe(1);
+      expect(p36Srv.db.countMemos(chB1.id)).toBe(1);
+
+      // Delete ALL memos for B2 (CS 303 with str "p36_b2") -> wipes B2 ONLY, B1 stays intact!
+      const delAllB2 = PacketWriter.withOpcode(303, 2);
+      delAllB2.str("p36_b2");
+      duoB.send(delAllB2);
+      expect((await duoB.waitOpcode(245)).reader.u8()).toBe(0);
+      expect(p36Srv.db.countMemos(chB2.id)).toBe(0);
+      expect(p36Srv.db.countMemos(chB1.id)).toBe(1);
+
+      // (3) 2P Guild isolation (CS 342, 335, 338, 348, 337, 345, 344, 352, 354, 357, 340, 353, 355, 347, 356, 339, 341)
+      p36Srv.db.adjustLucci(chA2.id, 100_000);
+      const createG = PacketWriter.withOpcode(342, 2);
+      createG.str(a2Nick);
+      createG.str("DuoGuild36");
+      createG.str("intro");
+      createG.str("notice0");
+      createG.str("DG36");
+      duoA.send(createG);
+      const r296 = (await duoA.waitOpcode(296)).reader;
+      expect(r296.u8()).toBe(1);
+      expect(r296.str()).toBe("DuoGuild36");
+      const gId = r296.u32();
+      expect(p36Srv.db.getCharacterById(chA1.id)!.guild_id).toBe(0);
+      expect(p36Srv.db.getCharacterById(chA2.id)!.guild_id).toBe(gId);
+
+      // CS 335: playerIdx=1 (A2 master) -> myGrade=3; playerIdx=0 (A1 non-member) -> myGrade=0
+      const q335_p2 = PacketWriter.withOpcode(335, 2);
+      q335_p2.u8(1);
+      q335_p2.u32(gId);
+      duoA.send(q335_p2);
+      const r295_p2 = (await duoA.waitOpcode(295)).reader;
+      expect(r295_p2.u32()).toBe(3); // client grade 3 = master
+      expect(r295_p2.u8()).toBe(1);
+
+      const q335_p1 = PacketWriter.withOpcode(335, 2);
+      q335_p1.u8(0);
+      q335_p1.u32(gId);
+      duoA.send(q335_p1);
+      const r295_p1 = (await duoA.waitOpcode(295)).reader;
+      expect(r295_p1.u32()).toBe(0);
+      expect(r295_p1.u8()).toBe(1);
+
+      // Board post & notice CRUD by 2P master while 1P is NOT in the guild
+      const postBbs = PacketWriter.withOpcode(338, 2);
+      postBbs.u8(0);
+      postBbs.u32(gId);
+      postBbs.str("2P board hello");
+      duoA.send(postBbs);
+      const r309_0 = (await duoA.waitOpcode(309)).reader;
+      expect(r309_0.u8()).toBe(0);
+      expect(r309_0.u8()).toBe(1);
+
+      const postNotice = PacketWriter.withOpcode(338, 2);
+      postNotice.u8(2);
+      postNotice.u32(gId);
+      postNotice.str("T1");
+      postNotice.str("Notice body");
+      duoA.send(postNotice);
+      const r309_2 = (await duoA.waitOpcode(309)).reader;
+      expect(r309_2.u8()).toBe(2);
+      expect(r309_2.u8()).toBe(1);
+
+      // List notices as A2 (1 notice) vs A1 (0 notices — non-member!)
+      const nA2 = PacketWriter.withOpcode(348, 2);
+      nA2.str(a2Nick);
+      nA2.u32(gId);
+      duoA.send(nA2);
+      expect((await duoA.waitOpcode(305)).reader.u16()).toBe(1);
+
+      const nA1 = PacketWriter.withOpcode(348, 2);
+      nA1.str("p36_a1");
+      nA1.u32(gId);
+      duoA.send(nA1);
+      expect((await duoA.waitOpcode(305)).reader.u16()).toBe(0);
+
+      // Board list (CS 337: includes both BBS post + notice = 2), member list (CS 345) & search members (CS 344)
+      const bList = PacketWriter.withOpcode(337, 2);
+      bList.u32(gId);
+      bList.u16(0);
+      duoA.send(bList);
+      expect((await duoA.waitOpcode(294)).reader.u32()).toBe(2);
+
+      const mList = PacketWriter.withOpcode(345, 2);
+      mList.u32(gId);
+      mList.u32(0);
+      mList.u32(10);
+      duoA.send(mList);
+      expect((await duoA.waitOpcode(301)).reader.u16()).toBe(1);
+
+      const mSearch = PacketWriter.withOpcode(344, 2);
+      mSearch.u32(gId);
+      mSearch.str("a2_new");
+      duoA.send(mSearch);
+      expect((await duoA.waitOpcode(297)).reader.u16()).toBe(1);
+
+      // 2P master (A2) invites duoB's 2P (p36_b2); duoB declines with spoofed names -> SC 315 echoes "p36_b2"!
+      const inv = PacketWriter.withOpcode(354, 2);
+      inv.str(a2Nick);
+      inv.str("p36_b2");
+      inv.u32(gId);
+      inv.u32(0);
+      duoA.send(inv);
+      const r311 = (await duoB.waitOpcode(311)).reader;
+      expect(r311.str()).toBe(a2Nick);
+      expect(r311.str()).toBe("DuoGuild36");
+      expect(r311.u32()).toBe(gId);
+      r311.u32();
+      expect(r311.str()).toBe("p36_b2");
+
+      const decline = PacketWriter.withOpcode(357, 2);
+      decline.u8(1);
+      decline.str("spoofed_target");
+      decline.str("spoofed_inviter");
+      duoB.send(decline);
+      const r315 = (await duoA.waitOpcode(315)).reader;
+      expect(r315.u8()).toBe(1);
+      expect(r315.str()).toBe("p36_b2"); // exact invited 2P nickname!
+
+      // Ensure approval join_mode=0, B2 applies -> SC 298(code=2, pIdx=1, "DuoGuild36")
+      const applyB2 = PacketWriter.withOpcode(340, 2);
+      applyB2.str("p36_b2");
+      applyB2.u32(gId);
+      duoB.send(applyB2);
+      const r298_wait = (await duoB.waitOpcode(298)).reader;
+      expect(r298_wait.u8()).toBe(2); // GuildWaitRequest
+      expect(r298_wait.u8()).toBe(1); // playerIdx === 1 (2P!)
+      expect(r298_wait.str()).toBe("DuoGuild36");
+
+      // Wait summary (CS 353): B2 shows gId, B1 shows 0
+      const wB2 = PacketWriter.withOpcode(353, 2);
+      wB2.str("p36_b2");
+      wB2.str("");
+      duoB.send(wB2);
+      const r310_b2 = (await duoB.waitOpcode(310)).reader;
+      expect(r310_b2.str()).toBe("DuoGuild36");
+      expect(r310_b2.str()).toBe(a2Nick);
+      expect(r310_b2.u32()).toBe(gId);
+
+      const wB1 = PacketWriter.withOpcode(353, 2);
+      wB1.str("p36_b1");
+      wB1.str("");
+      duoB.send(wB1);
+      const r310_b1 = (await duoB.waitOpcode(310)).reader;
+      expect(r310_b1.str()).toBe("");
+      expect(r310_b1.str()).toBe("");
+      expect(r310_b1.u32()).toBe(0);
+
+      // Cancel B2 wait (CS 355) -> ok=1
+      const cWait = PacketWriter.withOpcode(355, 2);
+      cWait.str("p36_b2");
+      duoB.send(cWait);
+      expect((await duoB.waitOpcode(313)).reader.u8()).toBe(1);
+
+      // Re-apply B2, verify CS 356 pending count=1 & CS 347 list=1 as A2, approve via CS 339 -> push SC 298(1, pIdx=1)!
+      const applyB2Again = PacketWriter.withOpcode(340, 2);
+      applyB2Again.str("p36_b2");
+      applyB2Again.u32(gId);
+      duoB.send(applyB2Again);
+      expect((await duoB.waitOpcode(298)).reader.u8()).toBe(2);
+
+      const pCnt = PacketWriter.withOpcode(356, 2);
+      pCnt.u32(gId);
+      duoA.send(pCnt);
+      expect((await duoA.waitOpcode(314)).reader.u32()).toBe(1);
+
+      const reqList = PacketWriter.withOpcode(347, 2);
+      reqList.str(a2Nick);
+      reqList.u32(gId);
+      duoA.send(reqList);
+      const r303 = (await duoA.waitOpcode(303)).reader;
+      expect(r303.u16()).toBe(1);
+      expect(r303.str()).toBe("p36_b2");
+
+      const approve = PacketWriter.withOpcode(339, 2);
+      approve.u8(0);
+      approve.u32(gId);
+      approve.u16(1);
+      approve.str("p36_b2");
+      duoA.send(approve);
+      expect((await duoA.waitOpcode(300)).reader.u8()).toBe(1);
+      const push298 = (await duoB.waitOpcode(298)).reader;
+      expect(push298.u8()).toBe(1); // GuildJoinSuccess
+      expect(push298.u8()).toBe(1); // approvedIdx === 1 (2P!)
+      expect(push298.str()).toBe("DuoGuild36");
+      expect(push298.u32()).toBe(gId);
+
+      // Switch guild to open recruitment (CS 352) as 2P master -> B1 joins directly with pIdx=0
+      const upd = PacketWriter.withOpcode(352, 2);
+      upd.u32(gId);
+      upd.u8(1); // open
+      upd.str("open intro");
+      upd.u32(1);
+      upd.str("open notice");
+      duoA.send(upd);
+      expect((await duoA.waitOpcode(312)).reader.u8()).toBe(1);
+
+      const applyB1 = PacketWriter.withOpcode(340, 2);
+      applyB1.str("p36_b1");
+      applyB1.u32(gId);
+      duoB.send(applyB1);
+      const r298_b1 = (await duoB.waitOpcode(298)).reader;
+      expect(r298_b1.u8()).toBe(1);
+      expect(r298_b1.u8()).toBe(0); // playerIdx === 0 (1P)
+      expect(r298_b1.str()).toBe("DuoGuild36");
+
+      // B2 quits (CS 341) -> B1 stays in guild!
+      const quitB2 = PacketWriter.withOpcode(341, 2);
+      quitB2.str("p36_b2");
+      quitB2.u32(gId);
+      duoB.send(quitB2);
+      expect((await duoB.waitOpcode(299)).reader.u32()).toBe(1);
+      expect(p36Srv.db.getCharacterById(chB2.id)!.guild_id).toBe(0);
+      expect(p36Srv.db.getCharacterById(chB1.id)!.guild_id).toBe(gId);
+
+      // A2 disbands (CS 341) -> guild gone and B1 receives SC 316
+      const disband = PacketWriter.withOpcode(341, 2);
+      disband.str(a2Nick);
+      disband.u32(gId);
+      duoA.send(disband);
+      expect((await duoA.waitOpcode(299)).reader.u32()).toBe(1);
+      await duoB.waitOpcode(316);
+      expect(p36Srv.db.getGuildById(gId)).toBeNull();
+      expect(p36Srv.db.getCharacterById(chB1.id)!.guild_id).toBe(0);
+
+      // (4) Offline adminCli check-config (with Fx.idx check) & inspect-assets (--json & human)
+      const chkOut = runCheckConfig();
+      expect(chkOut).toContain("fxAssets      : OK (12/12 maps & themes present in Fx.idx)");
+      const inspJson = await runInspectAssets("..", { json: true });
+      expect(inspJson.ok).toBe(true);
+      const parsed = JSON.parse(inspJson.output) as {
+        ok: boolean;
+        fxMapCount: number;
+        bomberCount: number;
+        shipCount: number;
+        dropItemCount: number;
+      };
+      expect(parsed.ok).toBe(true);
+      expect(parsed.fxMapCount).toBe(570);
+      expect(parsed.bomberCount).toBe(16);
+      expect(parsed.shipCount).toBe(12);
+      expect(parsed.dropItemCount).toBe(116);
+
+      // runAdminCommand supports `--json` BEFORE positional path (boolean flag guard!)
+      const viaCli = await runAdminCommand(p36Srv.db, ["inspect-assets", "--json", ".."]);
+      expect(JSON.parse(viaCli).ok).toBe(true);
+
+      // Verify missing map/theme warning in check-config and failure in inspect-assets
+      const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+      const { tmpdir } = await import("node:os");
+      const { join } = await import("node:path");
+      const tmpDir = mkdtempSync(join(tmpdir(), "bnb-p36-"));
+      try {
+        const badCfgPath = join(tmpDir, "bad-map.json");
+        writeFileSync(
+          badCfgPath,
+          JSON.stringify({
+            extraMaps: [
+              {
+                id: 99,
+                code: 99,
+                themeType: 0,
+                name: "幽靈測試圖",
+                desc: "test",
+                fileName: "GhostMap99",
+                themeFile: "GhostTheme",
+                rgbColor: 0x112233,
+                modeFlags: 0,
+                minPlayers: 1,
+                maxPlayers: 8,
+              },
+            ],
+          }),
+        );
+        const badChk = runCheckConfig(badCfgPath);
+        expect(badChk).toContain("WARN 2 missing in Fx.idx");
+        expect(badChk).toContain("Map/GhostMap99");
+        expect(badChk).toContain("Theme/GhostTheme");
+        const badInsp = await runInspectAssets("..", { configPath: badCfgPath });
+        expect(badInsp.ok).toBe(false);
+        expect(badInsp.output).toContain("FAILED (2 issue(s))");
+      } finally {
+        rmSync(tmpDir, { recursive: true, force: true });
+      }
+
+      duoA.close();
+      duoB.close();
+      outsider.chClient.close();
+      await Bun.sleep(25);
+    } finally {
+      p36Srv.stop();
     }
   });
 });

@@ -35,6 +35,8 @@ export interface PendingGuildInvite {
   guildId: number;
   fromCharId: number;
   fromName: string;
+  targetCharId?: number;
+  targetName?: string;
   issuedAt: number;
 }
 

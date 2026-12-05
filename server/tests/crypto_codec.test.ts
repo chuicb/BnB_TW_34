@@ -9,8 +9,24 @@ import { buildConnectPayload } from "../src/codec/structs.ts";
 import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER } from "../src/config.ts";
 import { adler32, crc8, crc32 } from "../src/crypto/crc.ts";
 import { ClientFrameCodec, ServerFrameCodec } from "../src/crypto/framing.ts";
+import {
+  crossCheckMapsAgainstFxIndex,
+  decryptPackEntry,
+  decryptPackIndex,
+  encryptPackIndex,
+  inspectClientAssets,
+  PACK_KEY_FX,
+  PACK_KEY_TE,
+  parseBomberAttr,
+  parseItemAttr,
+  parseMapGroup,
+  parsePackIndex,
+  readAndVerifyPackEntry,
+  verifyPackEntryCrc,
+} from "../src/crypto/packArchive.ts";
 import { S_DEC, S_ENC, sboxDec, sboxEnc } from "../src/crypto/sbox.ts";
 import { xorCbcDecrypt, xorCbcEncrypt } from "../src/crypto/xorCbc.ts";
+import { DEFAULT_MAPS } from "../src/data/catalogs.ts";
 import { decodeMtUdpFrame, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
 import { buildMultiSvrSsd, parseMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
 
@@ -289,5 +305,141 @@ describe("SmartStream & real repository .ssd files", () => {
     const rawEnc = encodeSmartStream(new Uint8Array([1, 2, 3]), false);
     expect(rawEnc.compressed).toBe(false);
     expect(toHex(decodeSmartStream(rawEnc.encoded).raw)).toBe("01 02 03");
+  });
+});
+
+describe("Pack archive (.idx / .idd / .idd.zip) decoder (CA.exe sub_6FBE50 / sub_6FBEE0 / sub_6FD940)", () => {
+  test("decryptPackIndex / encryptPackIndex round-trip across aligned & trailing lengths", () => {
+    for (const len of [0, 1, 2, 3, 4, 5, 7, 12, 31, 64]) {
+      const plain = new Uint8Array(len);
+      for (let i = 0; i < len; i++) plain[i] = (i * 37 + 11) & 0xff;
+      const enc = encryptPackIndex(plain, PACK_KEY_FX);
+      const dec = decryptPackIndex(enc, PACK_KEY_FX);
+      expect(dec).toEqual(plain);
+    }
+  });
+
+  test("parsePackIndex supports legacy v0 format and rejects bad keys / invalid headers", () => {
+    // Build minimal v0 index: count=1, name="A/B", off=10, size=20, key=0
+    const nameBytes = encodeCp950("A/B");
+    const buf = new Uint8Array(4 + 4 + nameBytes.length + 12);
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(0, 1, true);
+    dv.setUint32(4, nameBytes.length, true);
+    buf.set(nameBytes, 8);
+    const meta = 8 + nameBytes.length;
+    dv.setUint32(meta, 10, true);
+    dv.setUint32(meta + 4, 20, true);
+    dv.setUint32(meta + 8, 0, true);
+
+    const enc = encryptPackIndex(buf, PACK_KEY_TE);
+    const idx = parsePackIndex(enc, PACK_KEY_TE);
+    expect(idx.version).toBe(0);
+    expect(idx.entries.length).toBe(1);
+    expect(idx.byLowerName.get("a/b")).toEqual({ name: "A/B", offset: 10, size: 20, key: 0, crc: 0 });
+
+    // Wrong key must throw
+    expect(() => parsePackIndex(enc, PACK_KEY_FX)).toThrow();
+    expect(() => parsePackIndex(new Uint8Array(2), PACK_KEY_FX)).toThrow();
+  });
+
+  test("verifyPackEntryCrc handles skip (crc=0), sentinel (crc=1), exact match, and mismatch", () => {
+    const sample = new Uint8Array([1, 2, 3, 4, 5]);
+    expect(verifyPackEntryCrc(sample, { key: 0x1234, crc: 0 })).toEqual({
+      ok: true,
+      skipped: true,
+      expected: 0,
+      actual: 0,
+    });
+    const exact = crc32(0x1234, sample);
+    expect(verifyPackEntryCrc(sample, { key: 0x1234, crc: exact }).ok).toBe(true);
+    expect(verifyPackEntryCrc(sample, { key: 0x1234, crc: (exact ^ 1) >>> 0 }).ok).toBe(false);
+    // Sentinel crc=1 rejects non-{0,1} actual CRC; accepts empty buffer seeded with 0 or 1.
+    expect(verifyPackEntryCrc(sample, { key: 0x1234, crc: 1 }).ok).toBe(false);
+    expect(verifyPackEntryCrc(new Uint8Array(0), { key: 0, crc: 1 }).ok).toBe(true);
+    expect(verifyPackEntryCrc(new Uint8Array(0), { key: 1, crc: 1 }).ok).toBe(true);
+    // Unencrypted entry (key=0) returns copy unchanged
+    const unenc = decryptPackEntry(sample, 0);
+    expect(unenc).toEqual(sample);
+    expect(unenc).not.toBe(sample);
+  });
+
+  test("decodes real TW v34 Fx/CharTE/EmoTE archives, Attr tables & >40KB ObjectTables (Math.imul)", async () => {
+    const fxIdx = parsePackIndex(new Uint8Array(readFileSync(join(REPO_ROOT, "Fx.idx"))), PACK_KEY_FX);
+    expect(fxIdx.version).toBe(15);
+    expect(fxIdx.entries.length).toBe(5115);
+
+    // Cross-check all 12 built-in DEFAULT_MAPS (Map/* and Theme/*) + verify synthetic missing detection
+    const okCheck = crossCheckMapsAgainstFxIndex(DEFAULT_MAPS, fxIdx);
+    expect(okCheck.checked).toBe(DEFAULT_MAPS.length);
+    expect(okCheck.missingFiles).toEqual([]);
+    expect(okCheck.missingThemes).toEqual([]);
+
+    const badCheck = crossCheckMapsAgainstFxIndex(
+      [{ id: 999, name: "Fake", fileName: "NoSuchMap99", themeFile: "NoSuchTheme" }],
+      fxIdx,
+    );
+    expect(badCheck.missingFiles.length).toBe(1);
+    expect(badCheck.missingThemes.length).toBe(1);
+
+    // Stream Attr/* directly from Fx.idd.zip (no disk extraction) and verify CRC-32 & parsed records
+    const bomberEntry = fxIdx.byLowerName.get("attr/bomberattr")!;
+    const bomberRes = await readAndVerifyPackEntry(REPO_ROOT, "Fx", bomberEntry);
+    expect(bomberRes.crc.ok).toBe(true);
+    expect(bomberRes.crc.actual).toBe(0x94d19963);
+    const bombers = parseBomberAttr(bomberRes.data);
+    expect(bombers.length).toBe(16);
+    expect(bombers[0]!.name).toBe("Character/C00");
+    expect(bombers[15]!.name).toBe("Character/N05");
+
+    const itemEntry = fxIdx.byLowerName.get("attr/itemattr")!;
+    const itemRes = await readAndVerifyPackEntry(REPO_ROOT, "Fx", itemEntry);
+    expect(itemRes.crc.ok).toBe(true);
+    expect(itemRes.crc.actual).toBe(0x26e0660c);
+    const itemAttr = parseItemAttr(itemRes.data);
+    expect(itemAttr.dropRate).toBe(60);
+    expect(itemAttr.ships.length).toBe(12);
+    expect(itemAttr.ships[0]!.name).toBe("Ship/Airship");
+    expect(itemAttr.items.length).toBe(116);
+    expect(itemAttr.items[0]!.spritePath).toBe("Item/ItemBomb");
+
+    const mgEntry = fxIdx.byLowerName.get("attr/mapgroup")!;
+    const mgRes = await readAndVerifyPackEntry(REPO_ROOT, "Fx", mgEntry);
+    expect(mgRes.crc.ok).toBe(true);
+    expect(mgRes.crc.actual).toBe(0xcd7f27e1);
+    const groups = parseMapGroup(mgRes.data);
+    expect(groups.map((g) => [g.name, g.maps.length])).toEqual([
+      ["PraticeMapGroup", 45],
+      ["LadderMapGroup", 6],
+      ["ReBirthMapGroup", 2],
+    ]);
+
+    // Full inspectClientAssets also verifies 204 KB CharTEObjectTable & 478 KB EmoTEObjectTable
+    // (dword indices up to 119,688 — proves Math.imul wraps i^2*(i+966)*(i+2020) mod 2^32 beyond 2^53!)
+    const report = await inspectClientAssets(REPO_ROOT, DEFAULT_MAPS);
+    expect(report.ok).toBe(true);
+    expect(report.errors).toEqual([]);
+    expect(report.fxMapCount).toBe(570);
+    expect(report.bomberCount).toBe(16);
+    expect(report.shipCount).toBe(12);
+    expect(report.dropItemCount).toBe(116);
+    const charTe = report.packs.find((p) => p.pack === "CharTE")!;
+    expect(charTe.entryCount).toBe(3695);
+    expect(charTe.verifiedEntries[0]).toEqual({
+      name: "ObjectTable/CharTEObjectTable",
+      size: 204713,
+      crcOk: true,
+      expected: 0x4d163299,
+      actual: 0x4d163299,
+    });
+    const emoTe = report.packs.find((p) => p.pack === "EmoTE")!;
+    expect(emoTe.entryCount).toBe(3541);
+    expect(emoTe.verifiedEntries[0]).toEqual({
+      name: "ObjectTable/EmoTEObjectTable",
+      size: 478753,
+      crcOk: true,
+      expected: 0xc86f4c4c,
+      actual: 0xc86f4c4c,
+    });
   });
 });

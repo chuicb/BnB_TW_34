@@ -51,17 +51,65 @@ import {
   writeGuildStageInfo,
 } from "../codec/structs.ts";
 import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
-import type { ClientSession } from "../net/session.ts";
+import type { AuthenticatedPlayer, ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
+
+/**
+ * Resolve the acting local player on a 1P/2P session from a client-supplied nickname.
+ * Only matches characters authenticated on THIS socket (never allows cross-session spoofing);
+ * falls back to `session.primary` when empty or unrecognized.
+ */
+function resolveSessionPlayerByNick(
+  session: ClientSession,
+  rawNick: string,
+): { player: AuthenticatedPlayer; playerIdx: number } | null {
+  const nick = rawNick.trim().toLowerCase();
+  if (nick.length > 0) {
+    for (let i = 0; i < session.players.length; i++) {
+      const pl = session.players[i]!;
+      if (pl.character.nickname.toLowerCase() === nick) {
+        return { player: pl, playerIdx: i };
+      }
+    }
+  }
+  const primary = session.primary;
+  return primary ? { player: primary, playerIdx: 0 } : null;
+}
+
+/**
+ * Resolve the acting local player on a 1P/2P session for guild packets that carry only `guildId`
+ * (no `selfNick` or `playerIdx`). Refreshes each local player's character row from DB and prefers
+ * a member (or officer when `requireOfficer` is true) of `guildId` on THIS socket only.
+ */
+function resolveSessionPlayerByGuild(
+  world: WorldState,
+  session: ClientSession,
+  guildId: number,
+  requireOfficer = false,
+): AuthenticatedPlayer | null {
+  if (session.players.length === 0) return null;
+  let memberMatch: AuthenticatedPlayer | null = null;
+  for (const pl of session.players) {
+    const fresh = world.db.getCharacterById(pl.character.id) ?? pl.character;
+    pl.character = fresh;
+    if (guildId > 0 && fresh.guild_id === guildId) {
+      if (!requireOfficer) return pl;
+      if (fresh.guild_grade > 0 && fresh.guild_grade <= 2) return pl;
+      if (!memberMatch) memberMatch = pl;
+    }
+  }
+  return memberMatch ?? session.primary ?? null;
+}
 
 // ======================== MEMO SYSTEM ========================
 
 /** C->S 300: Send memo -> S->C 242 (sub_49C1ED) + S->C 246 unread notify. */
 export function handleSendMemo(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 6) return;
-  r.str(); // senderName (always authenticate from session!)
-  if (r.remaining < 4) return;
+  if (!session.primary || r.remaining < 6) return;
+  const senderNick = r.str(); // resolved strictly against session.players (blocks cross-session spoofing!)
+  const resolved = resolveSessionPlayerByNick(session, senderNick);
+  if (!resolved || r.remaining < 4) return;
+  const p = resolved.player;
   const receiverName = r.str().trim();
   if (r.remaining < 2) return;
   const body = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 300);
@@ -104,9 +152,11 @@ export function handleSendMemo(world: WorldState, session: ClientSession, r: Pac
 
 /** C->S 301: List memos or check unread count -> S->C 246 / S->C 243 (sub_49CDCF). */
 export function handleListMemos(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 2) return;
-  r.str(); // userName
+  if (!session.primary || r.remaining < 2) return;
+  const userNick = r.str(); // userName (restricted to session.players)
+  const resolved = resolveSessionPlayerByNick(session, userNick);
+  if (!resolved) return;
+  const p = resolved.player;
   const isAutoCheck = r.remaining >= 1 ? r.u8() !== 0 : false;
   if (isAutoCheck) {
     const w = PacketWriter.withOpcode(246, 3);
@@ -144,10 +194,11 @@ export function handleListMemos(world: WorldState, session: ClientSession, r: Pa
 
 /** C->S 302: Delete single memo -> S->C 244 (sub_497DFC: u8 result only). */
 export function handleDeleteMemo(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 6) return;
-  r.str();
-  if (r.remaining < 4) return;
+  if (!session.primary || r.remaining < 6) return;
+  const userNick = r.str();
+  const resolved = resolveSessionPlayerByNick(session, userNick);
+  if (!resolved || r.remaining < 4) return;
+  const p = resolved.player;
   const memoId = r.u32();
   const ok = world.db.deleteMemo(p.character.id, memoId);
   const w = PacketWriter.withOpcode(244, 3);
@@ -155,11 +206,13 @@ export function handleDeleteMemo(world: WorldState, session: ClientSession, r: P
   session.send(w);
 }
 
-/** C->S 303: Delete all memos -> S->C 245. */
-export function handleDeleteAllMemos(world: WorldState, session: ClientSession): void {
-  const p = session.primary;
-  if (!p) return;
-  world.db.deleteAllMemos(p.character.id);
+/** C->S 303 (CA.exe.c:138788: str userName): Delete all memos -> S->C 245. */
+export function handleDeleteAllMemos(world: WorldState, session: ClientSession, r?: PacketReader): void {
+  if (!session.primary) return;
+  const userNick = r && r.remaining >= 2 ? r.str() : "";
+  const resolved = resolveSessionPlayerByNick(session, userNick);
+  if (!resolved) return;
+  world.db.deleteAllMemos(resolved.player.character.id);
   const w = PacketWriter.withOpcode(245, 3);
   w.u8(0);
   session.send(w);
@@ -167,10 +220,11 @@ export function handleDeleteAllMemos(world: WorldState, session: ClientSession):
 
 /** C->S 393: Mark memo read -> update DB + refresh unread S->C 246. */
 export function handleMarkMemoRead(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 6) return;
-  r.str();
-  if (r.remaining < 4) return;
+  if (!session.primary || r.remaining < 6) return;
+  const userNick = r.str();
+  const resolved = resolveSessionPlayerByNick(session, userNick);
+  if (!resolved || r.remaining < 4) return;
+  const p = resolved.player;
   const memoId = r.u32();
   world.db.markMemoRead(p.character.id, memoId);
   const w = PacketWriter.withOpcode(246, 3);
@@ -393,10 +447,11 @@ export function handleGuildCheckName(world: WorldState, session: ClientSession, 
 
 /** C->S 342 (L384356: 5*str, u32 optMark): Create guild -> S->C 296 (sub_5AEFAE: u8 1=ok + str + u32; 0=fail). */
 export function handleGuildCreate(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 8) return;
-  r.str(); // userName
-  if (r.remaining < 6) return;
+  if (!session.primary || r.remaining < 8) return;
+  const creatorNick = r.str(); // userName (restricted to session.players)
+  const resolved = resolveSessionPlayerByNick(session, creatorNick);
+  if (!resolved || r.remaining < 6) return;
+  const p = resolved.player;
   const guildName = r.str().trim().slice(0, 24);
   if (r.remaining < 4) return;
   const intro = r.str().slice(0, 200);
@@ -437,10 +492,18 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
   session.send(w);
 }
 
-/** C->S 335: Query guild info for Guild Stage -> S->C 295 (sub_5BDDF3: u32 myGrade, u8 hasGuild, [16 fields]). */
-export function handleGuildBasicInfo(world: WorldState, session: ClientSession, guildId: number): void {
+/** C->S 335 (L386761: u8 playerIdx, u32 guildId): Query guild info for Guild Stage -> S->C 295 (sub_5BDDF3: u32 myGrade, u8 hasGuild, [16 fields]). */
+export function handleGuildBasicInfo(
+  world: WorldState,
+  session: ClientSession,
+  guildId: number,
+  playerIdx = 0,
+): void {
   const g = guildId > 0 ? world.db.getGuildById(guildId) : null;
-  const p = session.primary;
+  const p = session.players[playerIdx] ?? session.primary;
+  if (p) {
+    p.character = world.db.getCharacterById(p.character.id) ?? p.character;
+  }
   const myGrade = p && g && p.character.guild_id === g.id ? toClientGuildGrade(p.character.guild_grade) : 0;
   const w = PacketWriter.withOpcode(295, 3);
   w.u32(myGrade);
@@ -456,9 +519,11 @@ export function handleGuildBasicInfo(world: WorldState, session: ClientSession, 
 
 /** C->S 348 (sub_5BCA52 L395578 / sub_5BC7C1 L395401): List guild notices -> S->C 305 (sub_5BE8B7 -> this+4187). */
 export function handleGuildNoticeList(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p) return;
-  if (r.remaining >= 2) r.str(); // selfNick
+  if (!session.primary) return;
+  const selfNick = r.remaining >= 2 ? r.str() : "";
+  const resolved = resolveSessionPlayerByNick(session, selfNick);
+  if (!resolved) return;
+  const p = resolved.player;
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
   const guildId = r.remaining >= 4 ? r.u32() : fresh.guild_id;
@@ -489,9 +554,14 @@ export function handleGuildInfo(world: WorldState, session: ClientSession, guild
  * Query pending join-wait (or current member) guild summary -> S->C 310 (sub_5BFE59: str guildName, str masterName, u32 guildId).
  */
 export function handleGuildWaitSummary(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (r.remaining >= 2) r.str(); // selfNick
+  const selfNick = r.remaining >= 2 ? r.str() : "";
   if (r.remaining >= 2) r.str(); // waitTarget/msg
-  const ch = session.primary?.character;
+  const resolved = resolveSessionPlayerByNick(session, selfNick);
+  let ch = resolved?.player.character ?? null;
+  if (resolved && ch) {
+    ch = world.db.getCharacterById(ch.id) ?? ch;
+    resolved.player.character = ch;
+  }
   const g = ch
     ? ch.guild_id > 0
       ? world.db.getGuildById(ch.guild_id)
@@ -509,8 +579,9 @@ export function handleGuildWaitSummary(world: WorldState, session: ClientSession
  * Cancel pending guild join request -> S->C 313 (0059A573 L368198: u8 ok; 1=`CancelGuildJoinWait` + sub_4DC7EC(pIdx,0)).
  */
 export function handleGuildCancelWait(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (r.remaining >= 2) r.str(); // selfNick
-  const p = session.primary;
+  const selfNick = r.remaining >= 2 ? r.str() : "";
+  const resolved = resolveSessionPlayerByNick(session, selfNick);
+  const p = resolved?.player ?? null;
   const removed = p ? world.db.cancelGuildRequestsForChar(p.character.id) : 0;
   const w = PacketWriter.withOpcode(313, 3);
   w.u8(removed > 0 ? 1 : 0);
@@ -554,14 +625,13 @@ export function handleGuildMembers(
   r: PacketReader,
   replyOpcode: 301 | 302 = 301,
 ): void {
-  const p = session.primary;
-  if (!p || r.remaining < 12) return;
+  if (!session.primary || r.remaining < 12) return;
   const guildId = r.u32();
   const page = r.u32();
   const pageSize = Math.min(20, Math.max(1, r.u32()));
-  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
-  p.character = fresh;
-  const isMember = guildId > 0 && fresh.guild_id === guildId;
+  const p = resolveSessionPlayerByGuild(world, session, guildId);
+  if (!p) return;
+  const isMember = guildId > 0 && p.character.guild_id === guildId;
   const members = isMember ? world.db.getGuildMembers(guildId, page, pageSize) : [];
   const w = PacketWriter.withOpcode(replyOpcode, 3);
   w.u16(members.length);
@@ -573,13 +643,12 @@ export function handleGuildMembers(
 
 /** C->S 344: Search guild members -> S->C 297 (sub_5BB9A0, NOT 302!). */
 export function handleGuildSearchMembers(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 6) return;
+  if (!session.primary || r.remaining < 6) return;
   const guildId = r.u32();
   const keyword = r.str().trim();
-  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
-  p.character = fresh;
-  const isMember = guildId > 0 && fresh.guild_id === guildId;
+  const p = resolveSessionPlayerByGuild(world, session, guildId);
+  if (!p) return;
+  const isMember = guildId > 0 && p.character.guild_id === guildId;
   const members = isMember ? world.db.searchGuildMembers(guildId, keyword) : [];
   const w = PacketWriter.withOpcode(297, 3);
   w.u16(members.length);
@@ -591,13 +660,12 @@ export function handleGuildSearchMembers(world: WorldState, session: ClientSessi
 
 /** C->S 337: Guild board / notices -> S->C 294 (sub_5B735C: u32 total, u16 cnt, cnt*(u32, str author, str titleOrBody, str date)). */
 export function handleGuildBoardList(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 6) return;
+  if (!session.primary || r.remaining < 6) return;
   const guildId = r.u32();
   const page = r.u16();
-  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
-  p.character = fresh;
-  const isMember = guildId > 0 && fresh.guild_id === guildId;
+  const p = resolveSessionPlayerByGuild(world, session, guildId);
+  if (!p) return;
+  const isMember = guildId > 0 && p.character.guild_id === guildId;
   const { items, total } = isMember ? world.db.getGuildPosts(guildId, page, 10) : { items: [], total: 0 };
   const w = PacketWriter.withOpcode(294, 3);
   w.u32(total);
@@ -616,12 +684,12 @@ export function handleGuildBoardList(world: WorldState, session: ClientSession, 
  * -> S->C 309 (sub_5BC7C1: u8 action, u8 ok [1=ok]; action<=1 reloads BBS, action 2..4 sends C->S 348).
  */
 export function handleGuildBoardAction(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 5) return;
-  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
-  p.character = fresh;
+  if (!session.primary || r.remaining < 5) return;
   const action = r.u8();
   const guildId = r.u32();
+  const p = resolveSessionPlayerByGuild(world, session, guildId, action >= 1);
+  if (!p) return;
+  const fresh = p.character;
   const isOfficer = fresh.guild_grade > 0 && fresh.guild_grade <= 2;
   let ok = false;
 
@@ -632,7 +700,12 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
     } else if (action === 1 && r.remaining >= 4) {
       const postId = r.u32();
       const post = world.db.getGuildPostById(guildId, postId);
-      if (post && (isOfficer || post.author_name.toLowerCase() === fresh.nickname.toLowerCase())) {
+      const isAuthorOnSession =
+        post !== null &&
+        session.players.some(
+          (pl) => pl.character.guild_id === guildId && pl.character.nickname.toLowerCase() === post.author_name.toLowerCase(),
+        );
+      if (post && (isOfficer || isAuthorOnSession)) {
         ok = world.db.deleteGuildPost(guildId, postId);
       }
     } else if (action === 2 && isOfficer && r.remaining >= 4) {
@@ -661,12 +734,12 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
 
 /** C->S 339: Guild member management (approve/reject/grade/kick) -> S->C 300 (sub_5B1317, NOT 296!). */
 export function handleGuildMemberAction(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 5) return;
-  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
-  p.character = fresh;
+  if (!session.primary || r.remaining < 5) return;
   const action = r.u8();
   const guildId = r.u32();
+  const p = resolveSessionPlayerByGuild(world, session, guildId, true);
+  if (!p) return;
+  const fresh = p.character;
   if (fresh.guild_id !== guildId || fresh.guild_grade <= 0 || fresh.guild_grade > 2) {
     const deny = PacketWriter.withOpcode(300, 3);
     deny.u8(0);
@@ -687,11 +760,14 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
         world.syncCharacterCache(approved.id);
         const chSess = world.findOnlineOnService(approved.id, "channel");
         if (chSess && g) {
-          chSess.pendingGuildInvite = null;
-          // S->C 298 (sub_4DFC86): code 1 = GuildJoinSuccess + u32 guildId, u32 mark
+          if (!chSess.pendingGuildInvite?.targetCharId || chSess.pendingGuildInvite.targetCharId === approved.id) {
+            chSess.pendingGuildInvite = null;
+          }
+          const approvedIdx = Math.max(0, chSess.players.findIndex((pl) => pl.character.id === approved.id));
+          // S->C 298 (sub_4DFC86): code 1 = GuildJoinSuccess, u8 pIdx, str name, u32 guildId, u32 mark
           const n = PacketWriter.withOpcode(298, 3);
           n.u8(1);
-          n.u8(0);
+          n.u8(approvedIdx);
           n.str(g.name);
           n.u32(g.id);
           n.u32(g.mark);
@@ -771,31 +847,33 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
  *   4 = CannotJoinLevellimit
  */
 export function handleGuildApply(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p) return;
+  if (!session.primary) return;
+  const selfNick = r.remaining >= 2 ? r.str() : "";
+  const resolved = resolveSessionPlayerByNick(session, selfNick);
+  if (!resolved) return;
+  const { player: p, playerIdx } = resolved;
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
-  if (r.remaining >= 2) r.str(); // selfNick
   const guildId = r.remaining >= 4 ? r.u32() : 0;
   const g = guildId > 0 ? world.db.getGuildById(guildId) : null;
   const w = PacketWriter.withOpcode(298, 3);
   if (!g || fresh.guild_id > 0 || g.join_mode === 2) {
     w.u8(0); // CannotJoinGuild (missing, already in guild, or recruitment closed)
-    w.u8(0);
+    w.u8(playerIdx);
     w.str(g?.name ?? "");
     session.send(w);
     return;
   }
   if (g.member_count >= g.member_limit) {
     w.u8(3); // CannotJoinOverflow
-    w.u8(0);
+    w.u8(playerIdx);
     w.str(g.name);
     session.send(w);
     return;
   }
   if (fresh.level < g.min_level) {
     w.u8(4); // CannotJoinLevellimit
-    w.u8(0);
+    w.u8(playerIdx);
     w.str(g.name);
     session.send(w);
     return;
@@ -805,15 +883,17 @@ export function handleGuildApply(world: WorldState, session: ClientSession, r: P
     const joined = world.db.addGuildMemberDirect(guildId, fresh.id);
     if (!joined) {
       w.u8(3); // CannotJoinOverflow
-      w.u8(0);
+      w.u8(playerIdx);
       w.str(g.name);
       session.send(w);
       return;
     }
-    session.pendingGuildInvite = null;
+    if (!session.pendingGuildInvite?.targetCharId || session.pendingGuildInvite.targetCharId === fresh.id) {
+      session.pendingGuildInvite = null;
+    }
     world.syncCharacterCache(fresh.id);
     w.u8(1); // GuildJoinSuccess
-    w.u8(0);
+    w.u8(playerIdx);
     w.str(g.name);
     w.u32(g.id);
     w.u32(g.mark);
@@ -822,7 +902,7 @@ export function handleGuildApply(world: WorldState, session: ClientSession, r: P
   }
   const queued = world.db.addGuildRequest(guildId, fresh.id);
   w.u8(queued ? 2 : 0); // 2=GuildWaitRequest, 0=CannotJoinGuild (request queue cap reached)
-  w.u8(0);
+  w.u8(playerIdx);
   w.str(g.name);
   session.send(w);
 }
@@ -832,11 +912,13 @@ export function handleGuildApply(world: WorldState, session: ClientSession, r: P
  * Quit guild (or disband if master) -> S->C 299 (sub_5BC339: u32 ok; 1=`GuildQuitSuccess` + clears guild state to 0).
  */
 export function handleGuildQuit(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p) return;
+  if (!session.primary) return;
+  const selfNick = r.remaining >= 2 ? r.str() : "";
+  const resolved = resolveSessionPlayerByNick(session, selfNick);
+  if (!resolved) return;
+  const p = resolved.player;
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
-  if (r.remaining >= 2) r.str(); // selfNick
   const guildId = r.remaining >= 4 ? r.u32() : fresh.guild_id;
   const w = PacketWriter.withOpcode(299, 3);
   if (guildId <= 0 || fresh.guild_id !== guildId) {
@@ -863,10 +945,11 @@ export function handleGuildQuit(world: WorldState, session: ClientSession, r: Pa
 
 /** C->S 347: List pending join requests (officers+ only) -> S->C 303 (sub_5B57E1). */
 export function handleGuildRequestList(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 6) return;
-  r.str();
-  if (r.remaining < 4) return;
+  if (!session.primary || r.remaining < 6) return;
+  const selfNick = r.str();
+  const resolved = resolveSessionPlayerByNick(session, selfNick);
+  if (!resolved || r.remaining < 4) return;
+  const p = resolved.player;
   const guildId = r.u32();
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
@@ -900,11 +983,11 @@ export function handleGuildRequestList(world: WorldState, session: ClientSession
  * Update guild settings -> S->C 312 (sub_5BD11B: u8 ok [1=`GuildInfoChangeSuccess`], [if!=0: u8 joinMode, u32 minLevel]).
  */
 export function handleGuildUpdateSettings(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 4) return;
-  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
-  p.character = fresh;
+  if (!session.primary || r.remaining < 4) return;
   const guildId = r.u32();
+  const p = resolveSessionPlayerByGuild(world, session, guildId, true);
+  if (!p) return;
+  const fresh = p.character;
   if (guildId <= 0 || fresh.guild_id !== guildId || fresh.guild_grade <= 0 || fresh.guild_grade > 2) {
     const fail = PacketWriter.withOpcode(312, 3);
     fail.u8(0);
@@ -942,14 +1025,17 @@ export function handleGuildUpdateSettings(world: WorldState, session: ClientSess
  * CA.exe sends `str selfNick, str targetNick, u32 guildId, u32 guildMark`; single `str targetNick` also accepted.
  */
 export function handleGuildInvite(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p) return;
+  if (!session.primary) return;
+  const first = r.remaining >= 2 ? r.str().trim() : "";
+  const second = r.remaining >= 2 ? r.str().trim() : "";
+  const selfNick = second.length > 0 ? first : "";
+  const targetName = second.length > 0 ? second : first;
+  const resolved = resolveSessionPlayerByNick(session, selfNick);
+  if (!resolved) return;
+  const p = resolved.player;
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
   if (fresh.guild_id <= 0 || fresh.guild_grade <= 0 || fresh.guild_grade > 2) return;
-  const first = r.remaining >= 2 ? r.str().trim() : "";
-  const second = r.remaining >= 2 ? r.str().trim() : "";
-  const targetName = second.length > 0 ? second : first;
   if (r.remaining >= 8) {
     r.u32();
     r.u32();
@@ -982,6 +1068,8 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
       guildId: g.id,
       fromCharId: fresh.id,
       fromName: fresh.nickname,
+      targetCharId: targetChar.id,
+      targetName: targetChar.nickname,
       issuedAt: Date.now(),
     };
     // sub_4E0571: str inviterName, str guildName, u32 guildId, u32 guildMark, str targetName
@@ -997,11 +1085,11 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
 
 /** C->S 356: Pending join request count -> S->C 314 (NOT 311!). */
 export function handleGuildPendingCount(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 4) return;
+  if (!session.primary || r.remaining < 4) return;
   const guildId = r.u32();
-  const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
-  p.character = fresh;
+  const p = resolveSessionPlayerByGuild(world, session, guildId, true);
+  if (!p) return;
+  const fresh = p.character;
   const isOfficer = guildId > 0 && fresh.guild_id === guildId && fresh.guild_grade > 0 && fresh.guild_grade <= 2;
   const count = isOfficer ? world.db.getGuildRequests(guildId).length : 0;
   const w = PacketWriter.withOpcode(314, 3);
@@ -1022,7 +1110,7 @@ export function handleGuildInviteReply(world: WorldState, session: ClientSession
   const p = session.primary;
   if (!p || r.remaining < 1) return;
   const reason = r.u8();
-  if (r.remaining >= 2) r.str(); // client targetName (ignored; use authoritative session nickname)
+  if (r.remaining >= 2) r.str(); // client targetName (ignored; use authoritative pending invite target)
   if (r.remaining >= 2) r.str(); // client inviterName (ignored; use authoritative pendingGuildInvite)
 
   const pending = session.pendingGuildInvite;
@@ -1033,6 +1121,6 @@ export function handleGuildInviteReply(world: WorldState, session: ClientSession
   if (!inviter) return;
   const ref = PacketWriter.withOpcode(315, 3);
   ref.u8(reason);
-  ref.str(p.character.nickname);
+  ref.str(pending.targetName ?? p.character.nickname);
   inviter.send(ref);
 }
