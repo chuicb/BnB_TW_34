@@ -198,10 +198,12 @@ CREATE TABLE IF NOT EXISTS schema_meta (
 CREATE INDEX IF NOT EXISTS idx_characters_guild_id ON characters(guild_id);
 CREATE INDEX IF NOT EXISTS idx_inventory_char_id ON inventory(char_id);
 CREATE INDEX IF NOT EXISTS idx_inventory_char_item ON inventory(char_id, item_id);
+CREATE INDEX IF NOT EXISTS idx_inventory_expire ON inventory(expire_ms);
 CREATE INDEX IF NOT EXISTS idx_gifts_to_char_claimed ON gifts(to_char_id, claimed);
 CREATE INDEX IF NOT EXISTS idx_memos_to_char_read ON memos(to_char_id, is_read);
 CREATE INDEX IF NOT EXISTS idx_market_listings_status_cat ON market_listings(status, main_cat, sub_cat);
 CREATE INDEX IF NOT EXISTS idx_market_listings_seller_status ON market_listings(seller_id, status);
+CREATE INDEX IF NOT EXISTS idx_market_listings_status_expires ON market_listings(status, expires_at);
 CREATE INDEX IF NOT EXISTS idx_guild_posts_guild_notice ON guild_posts(guild_id, is_notice);
 CREATE INDEX IF NOT EXISTS idx_basket_items_char_id ON basket_items(char_id);
 

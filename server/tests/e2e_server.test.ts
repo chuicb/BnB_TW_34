@@ -23,6 +23,7 @@ import { parseExternalConfigJson, validateChargeUrl } from "../src/data/external
 import { createLogger } from "../src/util/logger.ts";
 import { GameDatabase, MAX_U32 } from "../src/db/database.ts";
 import { decodeMtUdpFrame, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
+import { formatSmokeReport, runSmokeProbe } from "../src/tools/smokeProbe.ts";
 import { type RunningServer, startBnbServer } from "../src/server.ts";
 import { AUTH_TOKEN_TTL_MS } from "../src/state/world.ts";
 import { runAdminCommand, runCheckConfig, runInspectAssets } from "../src/tools/adminCli.ts";
@@ -11123,6 +11124,91 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       await Bun.sleep(25);
     } finally {
       p42Srv.stop();
+    }
+  });
+
+  test("59) Phase 43: strict externalConfig unknown-key checks, SQLite expiry indexes & live smokeProbe", async () => {
+    // (1) Strict unknown-key validation across root, economy, and settlement (while permitting $schema/_comment)
+    const okMeta = parseExternalConfigJson(
+      JSON.stringify({ $schema: "https://example.invalid/schema.json", _comment: "prod", motd: "hi" }),
+      3840,
+      3842,
+    );
+    expect(okMeta.motd).toBe("hi");
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ extraMap: [] }), 3840, 3842),
+    ).toThrow(/Unknown key root\.extraMap/);
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ economy: { marketTax: 500 } }), 3840, 3842),
+    ).toThrow(/Unknown key economy\.marketTax/);
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ settlement: { winEXP: 200 } }), 3840, 3842),
+    ).toThrow(/Unknown key settlement\.winEXP/);
+
+    // (2) SQLite schema includes the 3 maintenance/expiry indexes
+    const idxRows = srv.db.db
+      .query("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%'")
+      .all() as Array<{ name: string }>;
+    const idxNames = new Set(idxRows.map((r) => r.name));
+    expect(idxNames.has("idx_inventory_expire")).toBe(true);
+    expect(idxNames.has("idx_gifts_claimed_expire")).toBe(true);
+    expect(idxNames.has("idx_market_listings_status_expires")).toBe(true);
+    expect(idxNames.size).toBe(12);
+
+    // (3) Live deployment smoke probe verifies UDP probe, all 4 TCP services (ver=34), C->S 0 ssdSync & Bearer /metrics
+    const probeSrv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        metricsHost: "127.0.0.1",
+        metricsToken: "smoke-secret-tok",
+        dbPath: ":memory:",
+        assetsDir: "..",
+      }),
+    );
+    try {
+      const okReport = await runSmokeProbe({
+        host: "127.0.0.1",
+        loginPort: probeSrv.ports.loginTcp,
+        loginUdpPort: probeSrv.ports.loginUdp,
+        channelPort: probeSrv.ports.channelTcp,
+        shopPort: probeSrv.ports.shopTcp,
+        squarePort: probeSrv.ports.squareTcp,
+        metricsPort: probeSrv.ports.metricsHttp,
+        metricsToken: "smoke-secret-tok",
+        timeoutMs: 2000,
+      });
+      expect(okReport.ok).toBe(true);
+      expect(okReport.checks.length).toBe(7);
+      const formatted = formatSmokeReport(okReport);
+      expect(formatted).toContain("7/7 checks passed (HEALTHY)");
+      expect(formatted).toContain("ssdSync=[192,2,1,51]");
+
+      // Wrong Bearer token fails only the /metrics check
+      const badTok = await runSmokeProbe({
+        host: "127.0.0.1",
+        loginPort: probeSrv.ports.loginTcp,
+        loginUdpPort: probeSrv.ports.loginUdp,
+        channelPort: probeSrv.ports.channelTcp,
+        shopPort: probeSrv.ports.shopTcp,
+        squarePort: probeSrv.ports.squareTcp,
+        metricsPort: probeSrv.ports.metricsHttp,
+        metricsToken: "wrong-token",
+        timeoutMs: 2000,
+      });
+      expect(badTok.ok).toBe(false);
+      expect(badTok.checks.filter((c) => !c.ok).map((c) => c.name)).toEqual([
+        `http-metrics:${probeSrv.ports.metricsHttp}`,
+      ]);
+    } finally {
+      probeSrv.stop();
     }
   });
 });

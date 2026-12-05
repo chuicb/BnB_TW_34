@@ -1,0 +1,307 @@
+/**
+ * Live deployment smoke-probe CLI for BnB TW v34 (`bun run smoke`).
+ *
+ * Verifies against a running server instance (LAN, Docker, or local host):
+ *   1. Login UDP probe (03 00 05 a6 -> 03 00 02 b3)
+ *   2. Mode-0 encrypted TCP Connect handshake across login/channel/shop/square (`ver2 === 34`)
+ *   3. Login `C->S 0` dynamic `.ssd` hot-sync sequence (`S->C 192, 2, 1, 51`)
+ *   4. Optional HTTP `/health` and `/metrics` (with Bearer token when configured)
+ */
+
+import dgram from "node:dgram";
+import { PacketReader, PacketWriter } from "../codec/packet.ts";
+import { PROTOCOL_VERSION } from "../config.ts";
+import { ClientFrameCodec } from "../crypto/framing.ts";
+import { LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../net/udp.ts";
+
+export interface SmokeProbeOptions {
+  host: string;
+  loginPort: number;
+  loginUdpPort: number;
+  channelPort: number;
+  shopPort: number;
+  squarePort: number;
+  metricsHost?: string;
+  metricsPort?: number;
+  metricsToken?: string;
+  timeoutMs: number;
+}
+
+export interface SmokeCheckResult {
+  name: string;
+  ok: boolean;
+  ms: number;
+  detail: string;
+}
+
+export interface SmokeProbeReport {
+  ok: boolean;
+  checks: SmokeCheckResult[];
+}
+
+function nowMs(): number {
+  return performance.now();
+}
+
+function roundMs(start: number): number {
+  return Math.round((nowMs() - start) * 10) / 10;
+}
+
+async function probeLoginUdp(host: string, port: number, timeoutMs: number): Promise<SmokeCheckResult> {
+  const start = nowMs();
+  const name = `udp-probe:${port}`;
+  return new Promise((resolve) => {
+    const sock = dgram.createSocket("udp4");
+    let settled = false;
+    const done = (ok: boolean, detail: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        sock.close();
+      } catch {
+        // ignore close race
+      }
+      resolve({ name, ok, ms: roundMs(start), detail });
+    };
+    const timer = setTimeout(() => done(false, `timed out after ${timeoutMs}ms`), timeoutMs);
+    sock.on("error", (err) => done(false, err.message));
+    sock.on("message", (msg) => {
+      const match =
+        msg.length === LOGIN_PROBE_RESPONSE.length &&
+        LOGIN_PROBE_RESPONSE.every((b, i) => msg[i] === b);
+      done(match, match ? "030002b3 OK" : `unexpected reply (${Buffer.from(msg).toString("hex")})`);
+    });
+    sock.send(LOGIN_PROBE_REQUEST, port, host, (err) => {
+      if (err) done(false, err.message);
+    });
+  });
+}
+
+async function probeTcpService(
+  label: string,
+  host: string,
+  port: number,
+  expectLogin: boolean,
+  checkSsdSync: boolean,
+  timeoutMs: number,
+): Promise<SmokeCheckResult> {
+  const start = nowMs();
+  const name = `tcp-${label}:${port}`;
+  const codec = new ClientFrameCodec();
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let sockRef: { write(data: Uint8Array): number; end(): void } | undefined;
+    let connectChecked = false;
+    const syncOps: number[] = [];
+
+    const done = (ok: boolean, detail: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        sockRef?.end();
+      } catch {
+        // ignore close race
+      }
+      resolve({ name, ok, ms: roundMs(start), detail });
+    };
+
+    const timer = setTimeout(() => done(false, `timed out after ${timeoutMs}ms`), timeoutMs);
+
+    Bun.connect({
+      hostname: host,
+      port,
+      socket: {
+        open(sock) {
+          sockRef = sock;
+        },
+        data(sock, chunk) {
+          if (settled) return;
+          try {
+            const bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+            const frames = codec.pushServerBytes(bytes);
+            for (const f of frames) {
+              if (!connectChecked) {
+                if (!f.isConnect) {
+                  done(false, "expected Mode-0 Connect frame first");
+                  return;
+                }
+                const r = new PacketReader(f.payload, 0);
+                const status = r.u8();
+                const ver1 = r.i16();
+                const ver2 = r.i16();
+                const newKey = r.u32();
+                r.str(); // banner message
+                const isLogin = r.u8() !== 0;
+                if (status !== 0 || ver2 !== PROTOCOL_VERSION) {
+                  done(false, `bad connect status=${status} ver=${ver1}/${ver2}`);
+                  return;
+                }
+                if (isLogin !== expectLogin) {
+                  done(false, `isLogin=${isLogin} (expected ${expectLogin})`);
+                  return;
+                }
+                connectChecked = true;
+                codec.setSessionKey(newKey);
+                if (!checkSsdSync) {
+                  done(true, `ver=${ver1}/${ver2} isLogin=${isLogin}`);
+                  return;
+                }
+                // Send TW v34 C->S 0 with 4 zero hashes -> expect S->C 192, 2, 1, 51
+                const w = PacketWriter.withOpcode(0, 2);
+                w.u32(0);
+                w.u32(0);
+                w.u32(0);
+                w.u32(0);
+                sock.write(codec.encodeClientPacket(w.toBytes()));
+              } else {
+                const r = new PacketReader(f.payload, 3);
+                syncOps.push(r.u16());
+                if (syncOps.length === 4) {
+                  const expected = [192, 2, 1, 51];
+                  const match = expected.every((op, i) => syncOps[i] === op);
+                  done(
+                    match,
+                    match
+                      ? `ver=${PROTOCOL_VERSION} ssdSync=[192,2,1,51]`
+                      : `unexpected ssdSync=[${syncOps.join(",")}]`,
+                  );
+                  return;
+                }
+              }
+            }
+          } catch (err) {
+            done(false, err instanceof Error ? err.message : String(err));
+          }
+        },
+        error(_sock, err) {
+          done(false, err.message);
+        },
+        close() {
+          if (!settled) done(false, "connection closed before handshake completed");
+        },
+      },
+    }).catch((err) => done(false, err instanceof Error ? err.message : String(err)));
+  });
+}
+
+async function probeHttp(
+  label: string,
+  url: string,
+  token: string | undefined,
+  timeoutMs: number,
+): Promise<SmokeCheckResult> {
+  const start = nowMs();
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const headers: Record<string, string> = {};
+    if (token) headers.authorization = `Bearer ${token}`;
+    const res = await fetch(url, { signal: ac.signal, headers });
+    const body = await res.text();
+    if (!res.ok) {
+      return { name: label, ok: false, ms: roundMs(start), detail: `HTTP ${res.status}` };
+    }
+    return { name: label, ok: true, ms: roundMs(start), detail: `HTTP ${res.status} (${body.length}B)` };
+  } catch (err) {
+    return { name: label, ok: false, ms: roundMs(start), detail: err instanceof Error ? err.message : String(err) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function runSmokeProbe(opts: SmokeProbeOptions): Promise<SmokeProbeReport> {
+  const checks: SmokeCheckResult[] = [
+    await probeLoginUdp(opts.host, opts.loginUdpPort, opts.timeoutMs),
+    await probeTcpService("login", opts.host, opts.loginPort, true, true, opts.timeoutMs),
+    await probeTcpService("channel", opts.host, opts.channelPort, false, false, opts.timeoutMs),
+    await probeTcpService("shop", opts.host, opts.shopPort, false, false, opts.timeoutMs),
+    await probeTcpService("square", opts.host, opts.squarePort, false, false, opts.timeoutMs),
+  ];
+
+  if (opts.metricsPort !== undefined && opts.metricsPort > 0) {
+    const mHost = opts.metricsHost || opts.host;
+    checks.push(await probeHttp(`http-health:${opts.metricsPort}`, `http://${mHost}:${opts.metricsPort}/health`, undefined, opts.timeoutMs));
+    checks.push(await probeHttp(`http-metrics:${opts.metricsPort}`, `http://${mHost}:${opts.metricsPort}/metrics`, opts.metricsToken, opts.timeoutMs));
+  }
+
+  return { ok: checks.every((c) => c.ok), checks };
+}
+
+export function formatSmokeReport(report: SmokeProbeReport): string {
+  const lines = report.checks.map(
+    (c) => `[${c.ok ? "OK" : "FAIL"}] ${c.name.padEnd(20)} ${c.ms.toFixed(1).padStart(6)}ms  ${c.detail}`,
+  );
+  const passed = report.checks.filter((c) => c.ok).length;
+  lines.push(`Summary: ${passed}/${report.checks.length} checks passed (${report.ok ? "HEALTHY" : "FAILED"})`);
+  return lines.join("\n");
+}
+
+function parsePort(raw: string, label: string): number {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) {
+    throw new Error(`Invalid port for ${label}: ${raw}`);
+  }
+  return n;
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(
+      [
+        "BnB TW v34 Live Deployment Smoke Probe",
+        "Usage: bun run smoke -- [options]",
+        "  --host <ip>            Target host (default: 127.0.0.1)",
+        "  --login-port <p>       Login TCP port (default: BNB_LOGIN_PORT or 3838)",
+        "  --login-udp-port <p>   Login UDP probe port (default: BNB_LOGIN_UDP_PORT or 3839)",
+        "  --channel-port <p>     Channel TCP port (default: BNB_CHANNEL_PORT or 3840)",
+        "  --shop-port <p>        Shop TCP port (default: BNB_SHOP_PORT or 3841)",
+        "  --square-port <p>      Square TCP port (default: BNB_SQUARE_PORT or 3842)",
+        "  --metrics-host <host>  Optional HTTP metrics host (default: same as --host)",
+        "  --metrics-port <p>     Optional HTTP /health & /metrics port (default: BNB_METRICS_PORT if > 0)",
+        "  --metrics-token <tok>  Optional Bearer token for /metrics (default: BNB_METRICS_TOKEN)",
+        "  --timeout-ms <ms>      Per-check timeout in ms (default: 3000)",
+      ].join("\n"),
+    );
+    process.exit(0);
+  }
+
+  const readFlag = (name: string): string | undefined => {
+    const i = args.indexOf(name);
+    if (i < 0) return undefined;
+    if (i + 1 >= args.length) throw new Error(`Missing value for ${name}`);
+    return args[i + 1];
+  };
+
+  try {
+    const envMetrics = Number(process.env.BNB_METRICS_PORT ?? "-1");
+    const rawMetricsPort = readFlag("--metrics-port");
+    const metricsPort =
+      rawMetricsPort !== undefined
+        ? parsePort(rawMetricsPort, "--metrics-port")
+        : Number.isInteger(envMetrics) && envMetrics > 0
+          ? envMetrics
+          : undefined;
+
+    const report = await runSmokeProbe({
+      host: readFlag("--host") ?? "127.0.0.1",
+      loginPort: parsePort(readFlag("--login-port") ?? process.env.BNB_LOGIN_PORT ?? "3838", "--login-port"),
+      loginUdpPort: parsePort(readFlag("--login-udp-port") ?? process.env.BNB_LOGIN_UDP_PORT ?? "3839", "--login-udp-port"),
+      channelPort: parsePort(readFlag("--channel-port") ?? process.env.BNB_CHANNEL_PORT ?? "3840", "--channel-port"),
+      shopPort: parsePort(readFlag("--shop-port") ?? process.env.BNB_SHOP_PORT ?? "3841", "--shop-port"),
+      squarePort: parsePort(readFlag("--square-port") ?? process.env.BNB_SQUARE_PORT ?? "3842", "--square-port"),
+      metricsHost: readFlag("--metrics-host") ?? process.env.BNB_METRICS_HOST,
+      metricsPort,
+      metricsToken: readFlag("--metrics-token") ?? (process.env.BNB_METRICS_TOKEN?.trim() || undefined),
+      timeoutMs: Math.max(100, Number(readFlag("--timeout-ms") ?? "3000") || 3000),
+    });
+    console.log(formatSmokeReport(report));
+    process.exit(report.ok ? 0 : 1);
+  } catch (err) {
+    console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+}

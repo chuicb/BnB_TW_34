@@ -10,6 +10,78 @@ import type { MapDef, QuestDef, ShopItemDef, ShopItemRole, ShopPackageEntry } fr
 
 const MAX_U32_VAL = 0xffff_ffff;
 const UNSAFE_URL_CHAR_RE = /[\x00-\x20\x7f"'`<>|\\^]/;
+function assertAllowedKeys(obj: Record<string, unknown>, allowed: ReadonlySet<string>, path: string): void {
+  for (const k of Object.keys(obj)) {
+    if (!allowed.has(k)) {
+      throw new Error(`Unknown key ${path}.${k}`);
+    }
+  }
+}
+
+const ALLOWED_ROOT_KEYS = new Set([
+  "$schema",
+  "_comment",
+  "motd",
+  "chargeUrl",
+  "channels",
+  "economy",
+  "settlement",
+  "rateLimits",
+  "starterItems",
+  "extraShopItems",
+  "extraMaps",
+  "extraPackages",
+  "extraQuests",
+]);
+
+const ALLOWED_ECONOMY_KEYS = new Set([
+  "starterLucci",
+  "starterCash",
+  "megaphoneFee",
+  "coupleRingFee",
+  "guildCreateFee",
+  "marketTaxBps",
+  "giftExpireDays",
+  "expRate",
+  "lucciRate",
+  "uncatalogedExtendPrice",
+  "uncatalogedExtendDays",
+  "uncatalogedSellLucci",
+  "gachaCashPrice",
+  "qmarkLucciReward",
+  "lucciBrickReward",
+  "marketListingDays",
+  "expPerLevel",
+  "matchTimeLimitSec",
+]);
+
+const ALLOWED_SETTLEMENT_KEYS = new Set([
+  "winExp",
+  "drawExp",
+  "loseExp",
+  "killExp",
+  "winLucci",
+  "drawLucci",
+  "loseLucci",
+  "killLucci",
+  "guildMatchBonus",
+]);
+
+const ALLOWED_RATE_LIMIT_KEYS = new Set([
+  "loginWindowMs",
+  "maxLoginFailsPerIp",
+  "maxRegistersPerIp",
+  "maxDupChecksPerIp",
+  "megaphoneCooldownMs",
+  "reportCooldownMs",
+  "maxDailyQmarkClaims",
+  "qmarkCooldownMs",
+  "couponWindowMs",
+  "maxCouponsPerWindow",
+  "guildInviteTtlMs",
+  "squareRoomCooldownMs",
+]);
+
 const VALID_ROLES = new Set<string>([
   "gacha_ticket",
   "egg_hammer",
@@ -221,6 +293,7 @@ export function parseExternalConfigJson(
   if (!isRecord(root)) {
     throw new Error("External config root must be a JSON object");
   }
+  assertAllowedKeys(root, ALLOWED_ROOT_KEYS, "root");
 
   const out: ExternalConfigData = {};
   if (root.motd !== undefined) {
@@ -248,6 +321,7 @@ export function parseExternalConfigJson(
   }
   if (root.economy !== undefined) {
     if (!isRecord(root.economy)) throw new Error("root.economy must be an object");
+    assertAllowedKeys(root.economy, ALLOWED_ECONOMY_KEYS, "economy");
     const econ: Partial<EconomyConfig> = {};
     const sl = readOptInt(root.economy, "starterLucci", 0, MAX_U32_VAL, "economy");
     const sc = readOptInt(root.economy, "starterCash", 0, MAX_U32_VAL, "economy");
@@ -289,6 +363,7 @@ export function parseExternalConfigJson(
   }
   if (root.settlement !== undefined) {
     if (!isRecord(root.settlement)) throw new Error("root.settlement must be an object");
+    assertAllowedKeys(root.settlement, ALLOWED_SETTLEMENT_KEYS, "settlement");
     const st: Partial<SettlementConfig> = {};
     const we = readOptInt(root.settlement, "winExp", 0, 100_000, "settlement");
     const de = readOptInt(root.settlement, "drawExp", 0, 100_000, "settlement");
@@ -312,23 +387,7 @@ export function parseExternalConfigJson(
   }
   if (root.rateLimits !== undefined) {
     if (!isRecord(root.rateLimits)) throw new Error("root.rateLimits must be an object");
-    const allowedRl = new Set([
-      "loginWindowMs",
-      "maxLoginFailsPerIp",
-      "maxRegistersPerIp",
-      "maxDupChecksPerIp",
-      "megaphoneCooldownMs",
-      "reportCooldownMs",
-      "maxDailyQmarkClaims",
-      "qmarkCooldownMs",
-      "couponWindowMs",
-      "maxCouponsPerWindow",
-      "guildInviteTtlMs",
-      "squareRoomCooldownMs",
-    ]);
-    for (const k of Object.keys(root.rateLimits)) {
-      if (!allowedRl.has(k)) throw new Error(`Unknown key rateLimits.${k}`);
-    }
+    assertAllowedKeys(root.rateLimits, ALLOWED_RATE_LIMIT_KEYS, "rateLimits");
     const rl: Partial<RateLimitConfig> = {};
     const lwm = readOptInt(root.rateLimits, "loginWindowMs", 1_000, 3_600_000, "rateLimits");
     const mlf = readOptInt(root.rateLimits, "maxLoginFailsPerIp", 1, 10_000, "rateLimits");

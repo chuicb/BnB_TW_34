@@ -252,6 +252,8 @@ export class GameDatabase {
     if (!this.hasColumn("gifts", "expire_at")) {
       this.db.exec("ALTER TABLE gifts ADD COLUMN expire_at INTEGER NOT NULL DEFAULT 0;");
     }
+    // Create after the column migration so pre-Phase-33 DB files upgrade cleanly.
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_gifts_claimed_expire ON gifts(claimed, expire_at);");
     if (!this.hasColumn("market_listings", "custom_text")) {
       this.db.exec("ALTER TABLE market_listings ADD COLUMN custom_text TEXT NOT NULL DEFAULT '';");
     }

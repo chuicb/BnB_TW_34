@@ -13,7 +13,8 @@
     "test": "bun test",
     "typecheck": "tsc --noEmit",
     "make-multisvr": "bun run src/tools/makeMultisvr.ts",
-    "admin": "bun run src/tools/adminCli.ts"
+    "admin": "bun run src/tools/adminCli.ts",
+    "smoke": "bun run src/tools/smokeProbe.ts"
   },
   "dependencies": {
     "iconv-lite": "^0.7.3"
