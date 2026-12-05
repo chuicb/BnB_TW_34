@@ -343,6 +343,16 @@ export function handleCouplePropose(world: WorldState, session: ClientSession, r
     return;
   }
 
+  // If a different player already had an unanswered proposal pending on this target, notify them
+  // with S->C 252(15) so their client clears the pending couple flag instead of staying stuck.
+  const prevProp = target.pendingProposals.get(targetChar.id);
+  if (prevProp && prevProp.fromCharId !== p.character.id) {
+    const prevProposer = world.findOnlineGameplay(prevProp.fromCharId);
+    if (prevProposer && !prevProposer.closed) {
+      sendCoupleResult(prevProposer, prevProp.fromPlayerIdx, 15, targetChar.nickname);
+    }
+  }
+
   const targetIdx = target.players.findIndex((pl) => pl.character.id === targetChar.id);
   target.pendingProposals.set(targetChar.id, {
     fromCharId: p.character.id,

@@ -50,7 +50,7 @@ import {
 } from "../codec/structs.ts";
 import { isInventoryExpired, MAX_U32 } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
-import type { GameRoom, RoomSlot, WorldState } from "../state/world.ts";
+import { type GameRoom, type RoomSlot, SQUARE_RESERVATION_TTL_MS, type WorldState } from "../state/world.ts";
 import { checkAndSettleMatch, maybeEmitMatchStart, maybeFinishMatchReturn } from "./game.ts";
 import { sendRoomListPage } from "./lobby.ts";
 
@@ -278,15 +278,18 @@ export function handleJoinRoom(world: WorldState, session: ClientSession, r: Pac
     for (let i = 0; i < pCnt && r.remaining >= 1; i++) charIds.push(r.u8());
   }
 
+  const now = Date.now();
   let room = world.getRoom(session.channelId, roomId);
   if (!room && roomKey !== 0) {
     const resKey = `${roomId}:${roomKey}`;
     const reserved = world.squareReservedRooms.get(resKey);
-    const charAllowed =
+    if (reserved && now - reserved.createdAt > SQUARE_RESERVATION_TTL_MS) {
+      world.squareReservedRooms.delete(resKey);
+    } else if (
       reserved &&
       (reserved.allowedCharIds.size === 0 ||
-        session.players.some((pl) => reserved.allowedCharIds.has(pl.character.id)));
-    if (reserved && charAllowed) {
+        session.players.some((pl) => reserved.allowedCharIds.has(pl.character.id)))
+    ) {
       room = world.getRoom(reserved.channelId, roomId);
       if (room && session.service === "channel") {
         session.channelId = room.channelId;
@@ -304,6 +307,11 @@ export function handleJoinRoom(world: WorldState, session: ClientSession, r: Pac
   }
   const inviteKey = `${room.channelId}:${room.roomId}:${room.roomKey}`;
   const isInvited = session.invitedRooms.has(inviteKey);
+  // Enforce private Square PK reservation ACL even when the intruder is already on the same channel.
+  if (!isInvited && world.isRoomReservedForOther(room, session, now)) {
+    sendJoinFail(session, 2); // CantJoinRoom
+    return;
+  }
   if (room.password.length > 0 && room.password !== password && !isInvited) {
     sendJoinFail(session, 1); // WrongPassword (sub_4E5BAD)
     return;
@@ -343,11 +351,13 @@ export function handleQuickJoin(world: WorldState, session: ClientSession, r: Pa
   for (let i = 0; i < pCnt && r.remaining >= 1; i++) charIds.push(r.u8());
   const preferredMode = r.remaining >= 1 ? r.u8() : 0xff;
 
+  const now = Date.now();
   const rooms = [...world.getChannelRooms(session.channelId).values()];
   const candidate = rooms.find(
     (rm) =>
       !rm.isPlaying &&
       rm.password.length === 0 &&
+      !world.isRoomReservedForOther(rm, session, now) &&
       (preferredMode === 0xff || rm.gameMode === preferredMode) &&
       rm.slots.filter((s) => s.slotIdx < rm.maxPlayers && s.state === "open").length >= session.players.length,
   );

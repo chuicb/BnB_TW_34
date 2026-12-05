@@ -12624,4 +12624,223 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv49.stop();
     }
   });
+
+  test("66) Phase 50: private Square PK room ACL (C->S 76/77/390), deleteRoom reservation cleanup, couple proposal supersede notify & safe logger", async () => {
+    // (1) createLogger safely handles bigint, Error, circular references & escapes newlines in text mode
+    const captured: string[] = [];
+    const origLog = console.log;
+    console.log = (...args: unknown[]) => {
+      captured.push(args.map(String).join(" "));
+    };
+    try {
+      const circ: Record<string, unknown> = { ok: true };
+      circ.self = circ;
+      const jsonLog = createLogger({ format: "json", verbose: true });
+      expect(() =>
+        jsonLog.info("test.event", { big: 12345678901234567890n, err: new Error("boom"), circ }),
+      ).not.toThrow();
+      const parsed = JSON.parse(captured[0]!) as { big: string; err: { message: string }; circ: { self: string } };
+      expect(parsed.big).toBe("12345678901234567890");
+      expect(parsed.err.message).toBe("boom");
+      expect(parsed.circ.self).toBe("[Circular]");
+
+      const txtLog = createLogger({ format: "text", verbose: false });
+      txtLog.info("line\ninject", { msg: "hello\r\nfake=1", big: 42n });
+      expect(captured[1]).not.toContain("\n");
+      expect(captured[1]).not.toContain("\r");
+      expect(captured[1]).toContain("big=42");
+    } finally {
+      console.log = origLog;
+    }
+
+    // (2) Live server: private Square PK room ACL enforced across C->S 76 (same-channel), C->S 77 (QuickJoin)
+    //     and C->S 390 (Square shortcut), plus reservation cleanup on deleteRoomIfEmpty & superseded couple proposal
+    const srv50 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        dbPath: ":memory:",
+        assetsDir: "..",
+        argon2MemoryKb: 1024,
+        argon2TimeCost: 1,
+      }),
+    );
+    try {
+      const alice = await srv50.db.createAccount("p50alice", "pass1234", "P50Alice");
+      const bob = await srv50.db.createAccount("p50bob", "pass1234", "P50Bob");
+      const eve = await srv50.db.createAccount("p50eve", "pass1234", "P50Eve");
+
+      const issue = (u: typeof alice) =>
+        srv50.world.issueAuthToken({
+          accountId: u.account.id,
+          charId: u.character.id,
+          username: u.account.username,
+          nickname: u.character.nickname,
+          targetChannelId: 1,
+          targetChannelType: 0,
+        });
+      const tokA = issue(alice);
+      const tokB = issue(bob);
+      const tokE = issue(eve);
+
+      const sendC6 = (cli: TestClient, username: string, authKey: number) => {
+        const w = PacketWriter.withOpcode(6, 2);
+        w.u8(1);
+        w.str(username);
+        w.u32(authKey);
+        w.u32(0);
+        w.u8(0);
+        w.u32(0);
+        w.u32(0);
+        cli.send(w);
+      };
+
+      const sqA = await TestClient.open(srv50.ports.squareTcp);
+      const sqB = await TestClient.open(srv50.ports.squareTcp);
+      const sqE = await TestClient.open(srv50.ports.squareTcp);
+      const chE = await TestClient.open(srv50.ports.channelTcp);
+      const chA = await TestClient.open(srv50.ports.channelTcp);
+      const chB = await TestClient.open(srv50.ports.channelTcp);
+      try {
+        sendC6(sqA, alice.account.username, tokA.authKey);
+        await sqA.waitOpcode(327);
+        sendC6(sqB, bob.account.username, tokB.authKey);
+        await sqB.waitOpcode(327);
+        sendC6(sqE, eve.account.username, tokE.authKey);
+        await sqE.waitOpcode(327);
+
+        sendC6(chE, eve.account.username, tokE.authKey);
+        await chE.waitOpcode(78);
+        sendC6(chA, alice.account.username, tokA.authKey);
+        await chA.waitOpcode(78);
+        sendC6(chB, bob.account.username, tokB.authKey);
+        await chB.waitOpcode(78);
+
+        const slotA = [...srv50.world.squarePlayers.values()].find((s) => s.charId === alice.character.id)!.slotIdx;
+        const slotB = [...srv50.world.squarePlayers.values()].find((s) => s.charId === bob.character.id)!.slotIdx;
+
+        // Alice challenges Bob -> Bob accepts -> private PK room created on channel 1
+        const chal = PacketWriter.withOpcode(379, 2);
+        chal.u16(slotA);
+        chal.u16(slotB);
+        sqA.send(chal);
+        await sqB.waitOpcode(350);
+
+        const accPk = PacketWriter.withOpcode(380, 2);
+        accPk.u16(slotB);
+        accPk.u16(slotA);
+        accPk.u8(0); // accept
+        sqB.send(accPk);
+        const goA = await sqA.waitOpcode(352);
+        const pkRoomId = goA.reader.u16();
+        const pkRoomKey = goA.reader.u32();
+        const pkResKey = `${pkRoomId}:${pkRoomKey}`;
+        expect(srv50.world.squareReservedRooms.get(pkResKey)?.allowedCharIds.size).toBe(2);
+
+        // (2a) Eve on SAME channel CANNOT hijack private PK room via direct C->S 76 join
+        const joinEve = PacketWriter.withOpcode(76, 2);
+        joinEve.u16(pkRoomId);
+        joinEve.u32(pkRoomKey);
+        joinEve.str("");
+        joinEve.u8(1);
+        joinEve.u8(0);
+        chE.send(joinEve);
+        const sc83Eve = await chE.waitOpcode(83);
+        expect(sc83Eve.reader.u8()).toBe(2); // CantJoinRoom
+
+        // (2b) Eve on SAME channel CANNOT land in private PK room via C->S 77 QuickJoin
+        const qj = PacketWriter.withOpcode(77, 2);
+        qj.u8(1);
+        qj.u8(0);
+        qj.u8(0xff);
+        chE.send(qj);
+        const sc84Eve = await chE.waitOpcode(84);
+        expect(sc84Eve.reader.u8()).toBe(2); // CantFindEmptyRoom
+
+        // (2c) Eve in Square sending C->S 390 MUST NOT match or overwrite Alice/Bob's private PK room ACL!
+        sqE.send(PacketWriter.withOpcode(390, 2));
+        const goEve = await sqE.waitOpcode(352);
+        const eveRoomId = goEve.reader.u16();
+        const eveRoomKey = goEve.reader.u32();
+        expect(eveRoomId).not.toBe(pkRoomId);
+        expect(srv50.world.squareReservedRooms.get(pkResKey)?.allowedCharIds.size).toBe(2);
+        expect(srv50.world.squareReservedRooms.get(pkResKey)?.allowedCharIds.has(alice.character.id)).toBe(true);
+
+        // Clean up Eve's created room -> deleteRoomIfEmpty removes its squareReservedRooms entry immediately
+        const eveRoom = srv50.world.getRoom(1, eveRoomId)!;
+        expect(srv50.world.squareReservedRooms.has(`${eveRoomId}:${eveRoomKey}`)).toBe(true);
+        expect(srv50.world.deleteRoomIfEmpty(eveRoom)).toBe(true);
+        expect(srv50.world.squareReservedRooms.has(`${eveRoomId}:${eveRoomKey}`)).toBe(false);
+
+        // (2d) Allowed participant (Alice) using C->S 390 keeps private PK room ACL intact (never wiped to empty Set)
+        sqA.send(PacketWriter.withOpcode(390, 2));
+        const goA2 = await sqA.waitOpcode(352);
+        expect(goA2.reader.u16()).toBe(pkRoomId);
+        expect(srv50.world.squareReservedRooms.get(pkResKey)?.allowedCharIds.size).toBe(2);
+
+        // (2e) Allowed participant (Alice) joins private PK room cleanly via C->S 76
+        const joinA = PacketWriter.withOpcode(76, 2);
+        joinA.u16(pkRoomId);
+        joinA.u32(pkRoomKey);
+        joinA.str("");
+        joinA.u8(1);
+        joinA.u8(0);
+        chA.send(joinA);
+        const sc83A = await chA.waitOpcode(83);
+        expect(sc83A.reader.u8()).toBe(0); // success!
+
+        // (2f) Reaping/leaving room removes its squareReservedRooms entry immediately
+        chA.send(PacketWriter.withOpcode(78, 2)); // leave room (C->S 78)
+        for (let i = 0; i < 30 && srv50.world.getRoom(1, pkRoomId); i++) await Bun.sleep(10);
+        expect(srv50.world.getRoom(1, pkRoomId)).toBeUndefined();
+        expect(srv50.world.squareReservedRooms.has(pkResKey)).toBe(false);
+
+        // (3) Couple proposal overwrite: close Square sockets first (Square users cannot receive proposals),
+        //     then Alice proposes to Bob, and Eve also proposes to Bob -> Alice MUST receive S->C 252(15)!
+        sqA.close();
+        sqB.close();
+        sqE.close();
+        for (let i = 0; i < 30 && srv50.world.squarePlayers.size > 0; i++) await Bun.sleep(10);
+
+        const pA = PacketWriter.withOpcode(307, 2);
+        pA.u8(0);
+        pA.str("P50Bob");
+        pA.str("first");
+        pA.u8(1);
+        chA.send(pA);
+        await chA.waitOpcode(253);
+        await chB.waitOpcode(251);
+
+        const pE = PacketWriter.withOpcode(307, 2);
+        pE.u8(0);
+        pE.str("P50Bob");
+        pE.str("second");
+        pE.u8(1);
+        chE.send(pE);
+        await chE.waitOpcode(253);
+        await chB.waitOpcode(251);
+
+        const sc252Superseded = await chA.waitOpcode(252);
+        expect(sc252Superseded.reader.u8()).toBe(0);
+        expect(sc252Superseded.reader.u8()).toBe(15); // superseded/cancelled
+        expect(sc252Superseded.reader.str()).toBe("P50Bob");
+      } finally {
+        sqA.close();
+        sqB.close();
+        sqE.close();
+        chE.close();
+        chA.close();
+        chB.close();
+      }
+    } finally {
+      srv50.stop();
+    }
+  });
 });

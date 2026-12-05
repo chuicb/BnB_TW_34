@@ -33,6 +33,8 @@ import { type Logger, createLogger } from "../util/logger.ts";
 export const AUTH_TOKEN_TTL_MS = 86_400_000; // 24 hours
 /** Hard ceiling on cached auth tokens to prevent unbounded memory growth under login floods. */
 export const MAX_AUTH_TOKENS = 16_384;
+/** TTL for Square PK / shortcut room reservations before expiry. */
+export const SQUARE_RESERVATION_TTL_MS = 60_000;
 
 export interface WorldMetrics {
   startedAt: number;
@@ -658,29 +660,6 @@ export class WorldState {
     return undefined;
   }
 
-  public findOnlineByCharId(charId: number, preferredService?: ClientSession["service"]): ClientSession | undefined {
-    let fallback: ClientSession | undefined;
-    for (const s of this.sessions) {
-      if (s.players.some((p) => p.character.id === charId)) {
-        if (!preferredService || s.service === preferredService) return s;
-        fallback = s;
-      }
-    }
-    return fallback;
-  }
-
-  public findOnlineByNickname(nickname: string, preferredService?: ClientSession["service"]): ClientSession | undefined {
-    const lower = nickname.toLowerCase();
-    let fallback: ClientSession | undefined;
-    for (const s of this.sessions) {
-      if (s.players.some((p) => p.character.nickname.toLowerCase() === lower)) {
-        if (!preferredService || s.service === preferredService) return s;
-        fallback = s;
-      }
-    }
-    return fallback;
-  }
-
   public countChannelUsers(channelId: number): number {
     let count = 0;
     for (const s of this.sessions) {
@@ -857,9 +836,26 @@ export class WorldState {
     return [...seen];
   }
 
+  /**
+   * Returns `true` when `room` has an unexpired private Square PK reservation (`allowedCharIds.size > 0`)
+   * that does not include any player in `session`. Lazily prunes expired entries.
+   */
+  public isRoomReservedForOther(room: GameRoom, session: ClientSession, now = Date.now()): boolean {
+    const key = `${room.roomId}:${room.roomKey}`;
+    const res = this.squareReservedRooms.get(key);
+    if (!res) return false;
+    if (now - res.createdAt > SQUARE_RESERVATION_TTL_MS) {
+      this.squareReservedRooms.delete(key);
+      return false;
+    }
+    if (res.allowedCharIds.size === 0) return false;
+    return !session.players.some((pl) => res.allowedCharIds.has(pl.character.id));
+  }
+
   public deleteRoomIfEmpty(room: GameRoom): boolean {
     if (this.countRoomPlayers(room) > 0) return false;
     this.clearRoomTimers(room);
+    this.squareReservedRooms.delete(`${room.roomId}:${room.roomKey}`);
     this.getChannelRooms(room.channelId).delete(room.roomId);
     return true;
   }

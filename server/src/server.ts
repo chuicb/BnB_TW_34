@@ -21,7 +21,7 @@ import { dispatchClientPacket } from "./handlers/router.ts";
 import { leaveSquare } from "./handlers/square.ts";
 import { ClientSession, type ServiceKind, type SessionSocketData } from "./net/session.ts";
 import { startLoginUdpProbe, startUdpRelay, type UdpHandle } from "./net/udp.ts";
-import { WorldState } from "./state/world.ts";
+import { SQUARE_RESERVATION_TTL_MS, WorldState } from "./state/world.ts";
 import { normIp } from "./util/net.ts";
 
 export interface RunningServer {
@@ -309,9 +309,9 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     // Always reap orphaned empty rooms, stale reservations, auth tokens & rate-limit maps independent of idleTimeoutMs.
     orphanReapTimer = setInterval(() => {
       const now = Date.now();
-      world.reapOrphanRooms(60_000, now);
+      world.reapOrphanRooms(SQUARE_RESERVATION_TTL_MS, now);
       for (const [key, res] of world.squareReservedRooms) {
-        if (now - res.createdAt > 60_000) world.squareReservedRooms.delete(key);
+        if (now - res.createdAt > SQUARE_RESERVATION_TTL_MS) world.squareReservedRooms.delete(key);
       }
       world.pruneStaleAuthTokens(now);
       world.pruneRateLimitTrackers(now);

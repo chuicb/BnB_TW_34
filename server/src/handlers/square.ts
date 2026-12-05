@@ -576,7 +576,12 @@ export function handleSquareRoomShortcut(world: WorldState, session: ClientSessi
   const ch = resolveSquareTargetChannel(world, session);
   if (!ch) return;
   const existing = [...world.getChannelRooms(ch.id).values()].find(
-    (rm) => !rm.isPlaying && !rm.password && rm.slots.some((s) => s.state === "open"),
+    (rm) =>
+      rm.kind === "battle" &&
+      !rm.isPlaying &&
+      !rm.password &&
+      !world.isRoomReservedForOther(rm, session, now) &&
+      rm.slots.filter((s) => s.slotIdx < rm.maxPlayers && s.state === "open").length >= session.players.length,
   );
   const rm =
     existing ??
@@ -591,11 +596,15 @@ export function handleSquareRoomShortcut(world: WorldState, session: ClientSessi
       mapId: 1,
     });
   if (!rm) return;
-  world.squareReservedRooms.set(`${rm.roomId}:${rm.roomKey}`, {
-    channelId: rm.channelId,
-    allowedCharIds: new Set<number>(),
-    createdAt: now,
-  });
+  const resKey = `${rm.roomId}:${rm.roomKey}`;
+  // Never overwrite an existing private PK room ACL (e.g. if an allowed participant uses C->S 390).
+  if (!world.squareReservedRooms.has(resKey)) {
+    world.squareReservedRooms.set(resKey, {
+      channelId: rm.channelId,
+      allowedCharIds: new Set<number>(),
+      createdAt: now,
+    });
+  }
   setTokensTargetChannel(world, session, rm.channelId, rm.channelType);
   const go = PacketWriter.withOpcode(352, 3);
   go.u16(rm.roomId);
