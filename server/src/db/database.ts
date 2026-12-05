@@ -330,8 +330,8 @@ export class GameDatabase {
       .run(MAX_U32, Math.trunc(delta), accountId);
     const row = this.db.query("SELECT cash_balance FROM accounts WHERE id = ?").get(accountId) as {
       cash_balance: number;
-    };
-    return row.cash_balance;
+    } | null;
+    return row?.cash_balance ?? 0;
   }
 
   // ---- Characters ----
@@ -393,8 +393,10 @@ export class GameDatabase {
     this.db
       .query("UPDATE characters SET lucci = MIN(?, MAX(0, lucci + ?)) WHERE id = ?")
       .run(MAX_U32, Math.trunc(delta), charId);
-    const row = this.db.query("SELECT lucci FROM characters WHERE id = ?").get(charId) as { lucci: number };
-    return row.lucci;
+    const row = this.db.query("SELECT lucci FROM characters WHERE id = ?").get(charId) as {
+      lucci: number;
+    } | null;
+    return row?.lucci ?? 0;
   }
 
   public applyMatchReward(
@@ -403,9 +405,10 @@ export class GameDatabase {
     gainedExp: number,
     gainedLucci: number,
     kills: number,
-  ): { character: CharacterRow; leveledUp: boolean } {
+  ): { character: CharacterRow; leveledUp: boolean } | null {
     return this.db.transaction(() => {
-      const cur = this.getCharacterById(charId)!;
+      const cur = this.getCharacterById(charId);
+      if (!cur) return null;
       const newExp = Math.min(MAX_U32, Math.max(0, cur.exp + Math.max(0, Math.trunc(gainedExp))));
       const computedLevel = Math.min(999, Math.floor(newExp / 1000) + 1);
       // Never demote an admin-adjusted or pre-existing higher level.
@@ -1197,20 +1200,25 @@ export class GameDatabase {
 
   public claimMarketProceeds(sellerId: number, withdrawAmount: number): { claimed: number; remaining: number } {
     return this.db.transaction(() => {
-      const total = this.getClaimableMarketLucci(sellerId);
+      // Query unclamped SQL sum so total proceeds > MAX_U32 never get silently wiped on full-u32 withdraw.
+      const sumRow = this.db
+        .query("SELECT COALESCE(SUM(price), 0) AS s FROM market_listings WHERE seller_id = ? AND status = 1")
+        .get(sellerId) as { s: number };
+      const rawTotal = Math.max(0, sumRow.s);
+      const displayTotal = Math.min(MAX_U32, rawTotal);
       const seller = this.getCharacterById(sellerId);
-      if (!seller || total <= 0) return { claimed: 0, remaining: total };
+      if (!seller || rawTotal <= 0) return { claimed: 0, remaining: displayTotal };
       // Never silently burn proceeds above MAX_U32; cap actual withdrawal to remaining wallet headroom.
       const headroom = Math.max(0, MAX_U32 - seller.lucci);
-      if (headroom <= 0) return { claimed: 0, remaining: total };
-      const req = withdrawAmount === 0 ? Math.min(total, headroom) : Math.trunc(withdrawAmount);
-      if (req <= 0 || req > total || req > headroom) {
-        return { claimed: 0, remaining: total };
+      if (headroom <= 0) return { claimed: 0, remaining: displayTotal };
+      const req = withdrawAmount === 0 ? Math.min(rawTotal, headroom) : Math.trunc(withdrawAmount);
+      if (req <= 0 || req > rawTotal || req > headroom) {
+        return { claimed: 0, remaining: displayTotal };
       }
-      if (req === total) {
+      if (req === rawTotal) {
         this.db.query("UPDATE market_listings SET status = 3 WHERE seller_id = ? AND status = 1").run(sellerId);
-        this.adjustLucci(sellerId, total);
-        return { claimed: total, remaining: 0 };
+        this.adjustLucci(sellerId, req);
+        return { claimed: req, remaining: 0 };
       }
       // Real CA.exe C->S 332 (sub_5DF3EA L422964): u8 playerIdx, u32 withdrawAmount (j__atol from edit box).
       // Always honor withdrawAmount first so listing id=1 never shadows withdrawing 1 Lucci!

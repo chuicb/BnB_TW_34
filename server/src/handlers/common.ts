@@ -104,7 +104,7 @@ export function handleWhisper(world: WorldState, session: ClientSession, r: Pack
 
 /** C->S 22: Overhead speech bubble / status phrase -> S->C 25 (sub_4CB8F4: str text, u8 strMode; 0=literal, 1=csysstr, 2=csysqstr). */
 export function handleSpeechBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || r.remaining < 3) return;
   r.u8(); // slotIdx (sender)
   const text = r.str().slice(0, 120);
   const w = PacketWriter.withOpcode(25, 3);
@@ -222,7 +222,7 @@ export function handleUserInfoQuery(world: WorldState, session: ClientSession, r
 
 /** C->S 68: Lookup player location (/find) -> S->C 74 (sub_4CDD43). */
 export function handleFindPlayer(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || r.remaining < 2) return;
   const targetName = r.str().trim();
   const ch = world.db.getCharacterByNickname(targetName);
   const w = PacketWriter.withOpcode(74, 3);
@@ -259,15 +259,22 @@ export function handleFindPlayer(world: WorldState, session: ClientSession, r: P
 
 /** C->S 65: Save MyInfo profile. */
 export function handleSaveProfile(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 13) return;
   const playerIdx = r.u8();
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
   r.str(); // name (read-only)
+  if (r.remaining < 2) return;
   r.str(); // field2
+  if (r.remaining < 1) return;
   const gender = r.u8();
+  if (r.remaining < 2) return;
   const region = r.str().slice(0, 32);
+  if (r.remaining < 1) return;
   r.u8(); // flag
+  if (r.remaining < 2) return;
   const email = r.str().slice(0, 64);
+  if (r.remaining < 2) return;
   const intro = r.str().slice(0, 200);
   world.db.updateCharacterProfile(p.character.id, { gender, region, email, intro });
   p.character = world.db.getCharacterById(p.character.id)!;
@@ -277,7 +284,7 @@ export function handleSaveProfile(world: WorldState, session: ClientSession, r: 
 /** C->S 71: Update player busy/invite flag. */
 export function handleUpdateStatusFlag(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 1) return;
   const flag = r.u8();
   world.db.updateCharacterStatusFlag(p.character.id, flag);
   p.character.status_flag = flag;

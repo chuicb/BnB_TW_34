@@ -118,13 +118,15 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
   const loginUdp: UdpHandle = await startLoginUdpProbe(config.bindHost, config.loginUdpPort);
   const udpRelay: UdpHandle = await startUdpRelay(config.bindHost, config.udpRelayPort, world);
 
-  // Always reap orphaned empty rooms (e.g. abandoned Square PK/shortcut rooms) independent of idleTimeoutMs.
+  // Always reap orphaned empty rooms, stale reservations, auth tokens & rate-limit maps independent of idleTimeoutMs.
   const orphanReapTimer = setInterval(() => {
     const now = Date.now();
     world.reapOrphanRooms(60_000, now);
     for (const [key, res] of world.squareReservedRooms) {
       if (now - res.createdAt > 60_000) world.squareReservedRooms.delete(key);
     }
+    world.pruneStaleAuthTokens(now);
+    world.pruneRateLimitTrackers(now);
   }, 15_000);
   orphanReapTimer.unref();
 

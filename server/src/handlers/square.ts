@@ -30,6 +30,7 @@ import type { ClientSession } from "../net/session.ts";
 import type { SquarePlayerState, WorldState } from "../state/world.ts";
 
 const SQUARE_BOMB_FUSE_MS = 2_500;
+const MAX_SQUARE_BOMBS = 256;
 const SQUARE_ROOM_COOLDOWN_MS = 3_000;
 
 /** Resolve the preferred real battle channel for a Square session (restoring pre-Square channel if valid). */
@@ -187,6 +188,7 @@ export function leaveSquare(world: WorldState, session: ClientSession): void {
 
   if (world.squarePlayers.size === 0) {
     world.squareDominoes.clear();
+    world.clearSquareBombTimers();
   }
 
   const w = PacketWriter.withOpcode(331, 3);
@@ -221,6 +223,7 @@ export function handleSquareMove(world: WorldState, session: ClientSession, r: P
  */
 export function handleSquareBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (session.squareSlot < 0 || r.remaining < 10) return;
+  if (world.squareBombTimers.size >= MAX_SQUARE_BOMBS) return;
   r.u16(); // client slotIdx (use authoritative session.squareSlot to block spoofing)
   const slotIdx = session.squareSlot;
   const clientBombId = r.u32();
@@ -312,7 +315,7 @@ export function handleSquarePickItem(world: WorldState, session: ClientSession, 
 
 /** C->S 371: Square speech bubble -> S->C 25 (sub_4CB8F4: str text, u8 strMode=0 literal). */
 export function handleSquareBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.squareSlot < 0) return;
+  if (session.squareSlot < 0 || r.remaining < 3) return;
   r.u8(); // sender slotIdx
   const text = r.str().slice(0, 120);
   const w = PacketWriter.withOpcode(25, 3);

@@ -126,7 +126,7 @@ export async function startUdpRelay(
     port,
     socket: {
       data(sock, buf, srcPort, srcAddr) {
-        if (buf.byteLength < 11) return;
+        if (buf.byteLength < 11 || buf.byteLength > 2048) return;
         const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
         const frameInner = decodeMtUdpFrame(bytes);
         if (!frameInner || frameInner.length < 9) return;
@@ -188,7 +188,10 @@ export async function startUdpRelay(
         if (world) {
           const srcRoom = findRoomForAuthKey(srcAuthKey);
           const dstRoom = findRoomForAuthKey(dstAuthKey);
-          if (srcRoom || dstRoom) {
+          const anyActiveTcp = [...world.sessions].some((s) =>
+            s.players.some((p) => p.authKey === srcAuthKey || p.authKey === dstAuthKey),
+          );
+          if (srcRoom || dstRoom || anyActiveTcp) {
             if (
               !srcRoom ||
               !dstRoom ||

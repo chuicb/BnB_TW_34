@@ -97,15 +97,39 @@ export function handleVersionSync(world: WorldState, session: ClientSession, r: 
 }
 
 /** Shared login credential processor for C->S 2 and C->S 31. */
+const LOGIN_FAIL_WINDOW_MS = 60_000;
+const MAX_LOGIN_FAILS_PER_IP = 30;
+
+function isLoginRateLimited(world: WorldState, ip: string, now: number): boolean {
+  const arr = world.loginFailuresByIp.get(ip);
+  if (!arr) return false;
+  const recent = arr.filter((ts) => now - ts < LOGIN_FAIL_WINDOW_MS);
+  if (recent.length === 0) {
+    world.loginFailuresByIp.delete(ip);
+    return false;
+  }
+  if (recent.length !== arr.length) world.loginFailuresByIp.set(ip, recent);
+  return recent.length >= MAX_LOGIN_FAILS_PER_IP;
+}
+
+function recordLoginFailure(world: WorldState, ip: string, now: number): void {
+  const prev = world.loginFailuresByIp.get(ip) ?? [];
+  const recent = prev.filter((ts) => now - ts < LOGIN_FAIL_WINDOW_MS);
+  recent.push(now);
+  world.loginFailuresByIp.set(ip, recent);
+}
+
 export async function handleLoginAuth(
   world: WorldState,
   session: ClientSession,
   r: PacketReader,
   hasClientTrailer: boolean,
 ): Promise<void> {
+  if (r.remaining < 1) return;
   const playerCount = Math.min(2, Math.max(1, r.u8()));
   const creds: Array<{ username: string; password: string }> = [];
   for (let i = 0; i < playerCount; i++) {
+    if (r.remaining < 4) return;
     const username = r.encStr(ENC_STR_KEY_USER).trim();
     const password = r.encStr(ENC_STR_KEY_PASS);
     creds.push({ username, password });
@@ -116,11 +140,24 @@ export async function handleLoginAuth(
     r.u32(); // localIpv4
   }
 
-  const authed: ClientSession["players"] = [];
+  const now = Date.now();
+  const clientIp = session.remoteAddress || "unknown";
+  if (isLoginRateLimited(world, clientIp, now)) {
+    sendLoginFail(session, 1);
+    return;
+  }
+
+  // Verify ALL credentials first before kicking duplicate sessions or issuing authTokens,
+  // so a failed 2P Player-2 login never leaks Player-1's token or kicks Player-1's live session.
+  const verified: Array<{
+    account: ClientSession["players"][number]["account"];
+    character: ClientSession["players"][number]["character"];
+  }> = [];
 
   const MAX_PASSWORD_LEN = 128;
   for (const c of creds) {
     if (!c.username || c.username.length > 32 || /[\x00-\x1f\x7f]/.test(c.username) || c.password.length > MAX_PASSWORD_LEN) {
+      recordLoginFailure(world, clientIp, Date.now());
       sendLoginFail(session, 1); // ErrLoginNotRegistered
       return;
     }
@@ -128,6 +165,7 @@ export async function handleLoginAuth(
     if (session.closed) return;
     if (!res.ok) {
       if (res.code === "not_found" || res.code === "wrong_password") {
+        recordLoginFailure(world, clientIp, Date.now());
         // CA.exe sub_5D5042: code 1 = ErrLoginNotRegistered ("帳號或密碼錯誤")
         sendLoginFail(session, 1);
       } else {
@@ -135,7 +173,7 @@ export async function handleLoginAuth(
         // Reads u8 playerIdx, u16 month, u16 day (0, 0 = permanent ban; else %d月%d號後解除鎖定)
         const ban = PacketWriter.withOpcode(4, 3);
         ban.u8(4);
-        ban.u8(authed.length); // banned player slot index (0 or 1)
+        ban.u8(verified.length); // banned player slot index (0 or 1)
         const until = res.banUntil;
         // Treat far-future bans (>= 10 years out) as permanent (0, 0); display month/day in TW time (UTC+8).
         if (until && until - Date.now() < 10 * 365 * 86400 * 1000) {
@@ -152,26 +190,31 @@ export async function handleLoginAuth(
     }
 
     // Prevent the same account from being bound to both 1P and 2P on one session.
-    if (authed.some((a) => a.account.id === res.account.id)) {
+    if (verified.some((a) => a.account.id === res.account.id)) {
       sendLoginFail(session, 2);
       return;
     }
+    verified.push({ account: res.account, character: res.character });
+  }
 
-    // Kick duplicate login across all services (login/channel/shop/square) if present.
-    kickDuplicateSessions(world, res.account.id, session);
+  const authed: ClientSession["players"] = [];
+  for (const v of verified) {
+    // Kick duplicate login across all services AND revoke stale prior authTokens before issuing a fresh one.
+    kickDuplicateSessions(world, v.account.id, session);
+    world.revokeAuthTokensForAccount(v.account.id);
 
     const token = world.issueAuthToken({
-      accountId: res.account.id,
-      charId: res.character.id,
-      username: res.account.username,
-      nickname: res.character.nickname,
+      accountId: v.account.id,
+      charId: v.character.id,
+      username: v.account.username,
+      nickname: v.character.nickname,
       targetChannelId: world.config.channels[0]?.id ?? 1,
       targetChannelType: world.config.channels[0]?.channelType ?? 1,
     });
     authed.push({
       authKey: token.authKey,
-      account: res.account,
-      character: res.character,
+      account: v.account,
+      character: v.character,
     });
   }
 
@@ -422,7 +465,7 @@ export async function handleChangePassword(
   r: PacketReader,
 ): Promise<void> {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 4) return;
   const oldPwd = r.str();
   const newPwd = r.str();
   if (r.remaining >= 1) r.u8(); // L164202: *(this + 1812) == 4

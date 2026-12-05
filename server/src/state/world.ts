@@ -182,6 +182,10 @@ export class WorldState {
   public readonly dailyQmarkByCharId = new Map<number, { day: number; count: number }>();
   /** Per-character megaphone cooldown tracker (survives socket reconnect). */
   public readonly lastMegaphoneByCharId = new Map<number, number>();
+  /** Per-account coupon redemption attempt timestamps (sliding window, isolated per server instance). */
+  public readonly couponAttemptsByAccount = new Map<number, number[]>();
+  /** Per-IP failed login attempt timestamps (sliding window against password stuffing). */
+  public readonly loginFailuresByIp = new Map<string, number[]>();
   /** Square PK / shortcut room reservations: "roomId:roomKey" -> { channelId, allowedCharIds (empty = open) }. */
   public readonly squareReservedRooms = new Map<
     string,
@@ -357,6 +361,34 @@ export class WorldState {
       }
     }
     return removed;
+  }
+
+  /** Prune expired entries from per-character/account/IP rate-limit trackers to keep memory bounded. */
+  public pruneRateLimitTrackers(now = Date.now()): void {
+    const qmarkCutoff = now - 60_000;
+    for (const [k, ts] of this.lastQmarkByCharId) {
+      if (ts < qmarkCutoff) this.lastQmarkByCharId.delete(k);
+    }
+    const twDay = Math.floor((now + 8 * 3_600_000) / 86_400_000);
+    for (const [k, rec] of this.dailyQmarkByCharId) {
+      if (rec.day !== twDay) this.dailyQmarkByCharId.delete(k);
+    }
+    const megaCutoff = now - 60_000;
+    for (const [k, ts] of this.lastMegaphoneByCharId) {
+      if (ts < megaCutoff) this.lastMegaphoneByCharId.delete(k);
+    }
+    const couponCutoff = now - 10_000;
+    for (const [k, arr] of this.couponAttemptsByAccount) {
+      const kept = arr.filter((ts) => ts >= couponCutoff);
+      if (kept.length === 0) this.couponAttemptsByAccount.delete(k);
+      else if (kept.length !== arr.length) this.couponAttemptsByAccount.set(k, kept);
+    }
+    const loginCutoff = now - 60_000;
+    for (const [ip, arr] of this.loginFailuresByIp) {
+      const kept = arr.filter((ts) => ts >= loginCutoff);
+      if (kept.length === 0) this.loginFailuresByIp.delete(ip);
+      else if (kept.length !== arr.length) this.loginFailuresByIp.set(ip, kept);
+    }
   }
 
   public findOnlineByAccountId(accountId: number, service?: ClientSession["service"]): ClientSession | undefined {

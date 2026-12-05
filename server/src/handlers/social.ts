@@ -62,9 +62,11 @@ const COUPLE_RING_LUCCI_FEE = 500;
 /** C->S 300: Send memo -> S->C 242 (sub_49C1ED) + S->C 246 unread notify. */
 export function handleSendMemo(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 6) return;
   r.str(); // senderName (always authenticate from session!)
+  if (r.remaining < 4) return;
   const receiverName = r.str().trim();
+  if (r.remaining < 2) return;
   const body = r.str().slice(0, 300);
 
   const receiver = world.db.getCharacterByNickname(receiverName);
@@ -106,7 +108,7 @@ export function handleSendMemo(world: WorldState, session: ClientSession, r: Pac
 /** C->S 301: List memos or check unread count -> S->C 246 / S->C 243 (sub_49CDCF). */
 export function handleListMemos(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 2) return;
   r.str(); // userName
   const isAutoCheck = r.remaining >= 1 ? r.u8() !== 0 : false;
   if (isAutoCheck) {
@@ -117,7 +119,15 @@ export function handleListMemos(world: WorldState, session: ClientSession, r: Pa
   }
 
   // sub_49CDCF: u8 15 (inbox tag), u8 count, count*(u32 id, str from, str body, 4*u16 Y/M/D/H, u8 read)
-  const memos = world.db.getMemos(p.character.id).slice(0, 255);
+  const allMemos = world.db.getMemos(p.character.id).slice(0, 255);
+  const memos: typeof allMemos = [];
+  let estBytes = 16;
+  for (const m of allMemos) {
+    const est = 24 + (m.from_name.length + m.body.length) * 2;
+    if (estBytes + est > MAX_RX_PACKET_LEN - 512) break;
+    memos.push(m);
+    estBytes += est;
+  }
   const w = PacketWriter.withOpcode(243, 3);
   w.u8(15);
   w.u8(memos.length);
@@ -138,8 +148,9 @@ export function handleListMemos(world: WorldState, session: ClientSession, r: Pa
 /** C->S 302: Delete single memo -> S->C 244 (sub_497DFC: u8 result only). */
 export function handleDeleteMemo(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 6) return;
   r.str();
+  if (r.remaining < 4) return;
   const memoId = r.u32();
   const ok = world.db.deleteMemo(p.character.id, memoId);
   const w = PacketWriter.withOpcode(244, 3);
@@ -160,8 +171,9 @@ export function handleDeleteAllMemos(world: WorldState, session: ClientSession):
 /** C->S 393: Mark memo read -> update DB + refresh unread S->C 246. */
 export function handleMarkMemoRead(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 6) return;
   r.str();
+  if (r.remaining < 4) return;
   const memoId = r.u32();
   world.db.markMemoRead(p.character.id, memoId);
   const w = PacketWriter.withOpcode(246, 3);
@@ -231,8 +243,10 @@ function sendCoupleResult(
  * -> S->C 251 (sub_63DD3F) proposal dialog to target on success.
  */
 export function handleCouplePropose(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 5) return;
   const playerIdx = r.u8();
   const targetName = r.str().trim();
+  if (r.remaining < 2) return;
   const message = r.str().slice(0, 120);
   const rawRing = r.remaining >= 1 ? r.u8() : 1;
   const ringType = Math.max(1, Math.min(6, rawRing || 1));
@@ -299,6 +313,7 @@ export function handleCouplePropose(world: WorldState, session: ClientSession, r
 
 /** C->S 308 (sub_63DA1C: u8 playerIdx, u8 accept [0=reject, 1=accept]) -> S->C 252 (sub_63FD1D). */
 export function handleCoupleReply(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 2) return;
   const playerIdx = r.u8();
   const accept = r.u8() !== 0;
   const p = session.players[playerIdx] ?? session.primary;
@@ -340,6 +355,7 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
 
 /** C->S 309 (sub_63EA50: u8 playerIdx) -> S->C 254 (sub_63FCE9: u8 playerIdx, NOT result code!). */
 export function handleCoupleBreak(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 1) return;
   const playerIdx = r.u8();
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
@@ -500,7 +516,9 @@ export function handleGuildCancelWait(world: WorldState, session: ClientSession,
 
 /** C->S 336: Browse guild list -> S->C 292 (sub_5AC6F9: u16 cnt, cnt*GuildBrief, u32 totalCount AT END!). */
 export function handleGuildList(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 6) return;
   r.str(); // userName
+  if (r.remaining < 4) return;
   const page = r.u32();
   const { items, total } = world.db.listGuilds(page, 10);
   const w = PacketWriter.withOpcode(292, 3);
@@ -514,6 +532,7 @@ export function handleGuildList(world: WorldState, session: ClientSession, r: Pa
 
 /** C->S 343: Search guilds by name -> S->C 293 (sub_5AC8D6: u16 cnt, cnt*GuildBrief, NO trailing total!). */
 export function handleGuildSearch(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (r.remaining < 2) return;
   const first = r.str();
   const keyword = r.remaining >= 2 ? r.str().trim() : first.trim();
   const items = world.db.searchGuilds(keyword);
@@ -595,7 +614,7 @@ export function handleGuildBoardList(world: WorldState, session: ClientSession, 
  */
 export function handleGuildBoardAction(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 5) return;
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
   const action = r.u8();
@@ -604,27 +623,31 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
   let ok = false;
 
   if (fresh.guild_id === guildId && guildId > 0) {
-    if (action === 0) {
+    if (action === 0 && r.remaining >= 2) {
       world.db.addGuildPost(guildId, false, fresh.nickname, "", r.str().slice(0, 300));
       ok = true;
-    } else if (action === 1) {
+    } else if (action === 1 && r.remaining >= 4) {
       const postId = r.u32();
       const post = world.db.getGuildPostById(guildId, postId);
       if (post && (isOfficer || post.author_name.toLowerCase() === fresh.nickname.toLowerCase())) {
         ok = world.db.deleteGuildPost(guildId, postId);
       }
-    } else if (action === 2 && isOfficer) {
+    } else if (action === 2 && isOfficer && r.remaining >= 4) {
       const title = r.str().slice(0, 60);
-      const body = r.str().slice(0, 400);
-      world.db.addGuildPost(guildId, true, fresh.nickname, title, body);
-      ok = true;
-    } else if (action === 3 && isOfficer) {
+      if (r.remaining >= 2) {
+        const body = r.str().slice(0, 400);
+        world.db.addGuildPost(guildId, true, fresh.nickname, title, body);
+        ok = true;
+      }
+    } else if (action === 3 && isOfficer && r.remaining >= 4) {
       ok = world.db.deleteGuildPost(guildId, r.u32());
-    } else if (action === 4 && isOfficer) {
+    } else if (action === 4 && isOfficer && r.remaining >= 8) {
       const postId = r.u32();
       const title = r.str().slice(0, 60);
-      const body = r.str().slice(0, 400);
-      ok = world.db.editGuildPost(guildId, postId, title, body);
+      if (r.remaining >= 2) {
+        const body = r.str().slice(0, 400);
+        ok = world.db.editGuildPost(guildId, postId, title, body);
+      }
     }
   }
 
@@ -637,7 +660,7 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
 /** C->S 339: Guild member management (approve/reject/grade/kick) -> S->C 300 (sub_5B1317, NOT 296!). */
 export function handleGuildMemberAction(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 5) return;
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
   const action = r.u8();
@@ -837,8 +860,9 @@ export function handleGuildQuit(world: WorldState, session: ClientSession, r: Pa
 /** C->S 347: List pending join requests (officers+ only) -> S->C 303 (sub_5B57E1). */
 export function handleGuildRequestList(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
+  if (!p || r.remaining < 6) return;
   r.str();
+  if (r.remaining < 4) return;
   const guildId = r.u32();
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;

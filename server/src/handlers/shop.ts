@@ -430,28 +430,22 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
  */
 const COUPON_WINDOW_MS = 10_000;
 const MAX_COUPONS_PER_WINDOW = 6;
-const couponAttemptsByAccount = new Map<number, number[]>();
 
 export function handleRedeemCoupon(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || r.remaining < 2) return;
   const now = Date.now();
-  const prev = couponAttemptsByAccount.get(p.account.id) ?? [];
+  const prev = world.couponAttemptsByAccount.get(p.account.id) ?? [];
   const recent = prev.filter((ts) => now - ts < COUPON_WINDOW_MS);
   if (recent.length >= MAX_COUPONS_PER_WINDOW) {
-    couponAttemptsByAccount.set(p.account.id, recent);
+    world.couponAttemptsByAccount.set(p.account.id, recent);
     const throttled = PacketWriter.withOpcode(205, 3);
     throttled.u8(3); // InvalidForAWhileCoupon
     session.send(throttled);
     return;
   }
   recent.push(now);
-  couponAttemptsByAccount.set(p.account.id, recent);
-  if (couponAttemptsByAccount.size > 4096) {
-    for (const [k, arr] of couponAttemptsByAccount) {
-      if (arr.every((ts) => now - ts >= COUPON_WINDOW_MS)) couponAttemptsByAccount.delete(k);
-    }
-  }
+  world.couponAttemptsByAccount.set(p.account.id, recent);
   session.lastCouponAt = now;
   const code = r.str().trim();
   const targetName = r.remaining >= 2 ? r.str().trim() : "";
@@ -604,21 +598,31 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
   // Support both CA.exe sub_4DF000 layout (u8 pIdx, str newName, [str extra]) and legacy test (u32 itemUid, str newName)
   if (r.remaining >= 3) {
     const start = r.offset;
-    const maybeIdx = r.u8();
-    if (maybeIdx <= 1 && r.remaining >= 2) {
-      const s1 = r.str().trim();
-      if (s1.length > 0 && s1.length <= 24) {
-        playerIdx = maybeIdx;
-        newName = s1;
-      } else {
-        r.offset = start;
+    let parsedShort = false;
+    try {
+      const maybeIdx = r.u8();
+      if (maybeIdx <= 1 && r.remaining >= 2) {
+        const s1 = r.str().trim();
+        if (r.remaining === 0) {
+          playerIdx = maybeIdx;
+          newName = s1;
+          parsedShort = true;
+        }
       }
-    } else {
-      r.offset = start;
+    } catch {
+      parsedShort = false;
     }
-    if (!newName && r.remaining >= 6) {
-      itemUid = r.u32();
-      newName = r.str().trim();
+    if (!parsedShort) {
+      r.offset = start;
+      if (r.remaining >= 6) {
+        try {
+          itemUid = r.u32();
+          newName = r.str().trim();
+        } catch {
+          itemUid = 0;
+          newName = "";
+        }
+      }
     }
   }
   const target = session.players[playerIdx] ?? p;
@@ -634,6 +638,7 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
     SHOP_ITEM_MAP.get(card.item_id)?.role !== "rename_card" ||
     isInventoryExpired(card) ||
     !newName ||
+    newName.length > 24 ||
     /[\x00-\x1f\x7f]/.test(newName)
   ) {
     w.u8(0); // fail
@@ -676,8 +681,16 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
 export function handleListGifts(world: WorldState, session: ClientSession): void {
   const p = session.primary;
   if (!p) return;
-  const gifts = world.db.getUnclaimedGifts(p.character.id).slice(0, 255);
-  if (gifts.length > 0) {
+  const allGifts = world.db.getUnclaimedGifts(p.character.id).slice(0, 255);
+  if (allGifts.length > 0) {
+    const gifts: typeof allGifts = [];
+    let estBytes = 16;
+    for (const g of allGifts) {
+      const est = 24 + (g.sender_name.length + g.message.length) * 2;
+      if (estBytes + est > 130_000) break;
+      gifts.push(g);
+      estBytes += est;
+    }
     const w = PacketWriter.withOpcode(204, 3);
     w.u8(gifts.length);
     for (const g of gifts) {

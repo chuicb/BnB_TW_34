@@ -4,7 +4,7 @@ import { PacketReader, PacketWriter } from "../src/codec/packet.ts";
 import { decodeSmartStream, SmartStreamReader } from "../src/codec/smartStream.ts";
 import { writeMarketItem } from "../src/codec/structs.ts";
 import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER, ipv4ToHostU32, loadConfig, PROTOCOL_VERSION } from "../src/config.ts";
-import { ClientFrameCodec } from "../src/crypto/framing.ts";
+import { ClientFrameCodec, MAX_RX_PACKET_LEN } from "../src/crypto/framing.ts";
 import { DEFAULT_SHOP_ITEMS, itemCategoryToMarketTab, SHOP_ITEM_MAP } from "../src/data/catalogs.ts";
 import { MAX_U32 } from "../src/db/database.ts";
 import { decodeMtUdpFrame, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
@@ -6752,6 +6752,323 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     b.chClient.close();
     c.chClient.close();
     srv.world.clearSquareBombTimers();
+    await Bun.sleep(25);
+  });
+
+  test("43. Phase 27 hardening: market >u32 proceeds, UDP relay idle block, 2P login atomicity/rate-limit, 2P host delegation, bomb/kill auth, truncated frames & tracker pruning", async () => {
+    const expectNoOp = async (cli: TestClient, op: number, ms = 45): Promise<void> => {
+      let saw = false;
+      try {
+        await cli.waitOpcode(op, ms);
+        saw = true;
+      } catch {
+        saw = false;
+      }
+      expect(saw).toBe(false);
+    };
+
+    const a = await loginAndEnterChannel(srv, "p27_a", "passA123");
+    const b = await loginAndEnterChannel(srv, "p27_b", "passB123");
+    const chA = srv.db.getCharacterByNickname("p27_a")!;
+    const chB = srv.db.getCharacterByNickname("p27_b")!;
+
+    // 1) Database null guards & claimMarketProceeds > MAX_U32 preservation
+    expect(srv.db.adjustCash(999_999_999, 500)).toBe(0);
+    expect(srv.db.adjustLucci(999_999_999, 500)).toBe(0);
+    expect(srv.db.applyMatchReward(999_999_999, "win", 100, 100, 1)).toBeNull();
+
+    const nowMs = Date.now();
+    srv.db.db.query("UPDATE characters SET lucci = 0 WHERE id = ?").run(chA.id);
+    srv.db.db
+      .query(
+        `INSERT INTO market_listings (seller_id, item_id, main_cat, sub_cat, price, status, expires_at, created_at)
+         VALUES (?, 1001, 2, 1, 3000000000, 1, ?, ?), (?, 1001, 2, 1, 3000000000, 1, ?, ?)`,
+      )
+      .run(chA.id, nowMs + 86_400_000, nowMs, chA.id, nowMs + 86_400_000, nowMs);
+
+    const claim1 = srv.db.claimMarketProceeds(chA.id, 0);
+    expect(claim1.claimed).toBe(MAX_U32);
+    // Remaining proceeds MUST NOT be wiped: 6_000_000_000 - 4_294_967_295 = 1_705_032_705
+    const rawRem = (
+      srv.db.db
+        .query("SELECT COALESCE(SUM(price), 0) AS s FROM market_listings WHERE seller_id = ? AND status = 1")
+        .get(chA.id) as { s: number }
+    ).s;
+    expect(rawRem).toBe(6_000_000_000 - MAX_U32);
+    expect(claim1.remaining).toBe(rawRem);
+    // Clean up test listings & restore normal wallet
+    srv.db.db.query("DELETE FROM market_listings WHERE seller_id = ?").run(chA.id);
+    srv.db.db.query("UPDATE characters SET lucci = 50000 WHERE id = ?").run(chA.id);
+
+    // 2) UDP relay blocks idle Lobby/Square peers and >2048 B packets; permits same-room peers
+    const wrapRelay = (srcKey: number, dstKey: number, payload: Uint8Array): Uint8Array => {
+      const inner = new Uint8Array(8 + payload.length);
+      const dv = new DataView(inner.buffer);
+      dv.setUint32(0, srcKey, false);
+      dv.setUint32(4, dstKey, false);
+      inner.set(payload, 8);
+      return encodeMtUdpFrame(inner);
+    };
+    const rxB: Uint8Array[] = [];
+    const sockA = await Bun.udpSocket({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    const sockB = await Bun.udpSocket({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: { data(_s, buf) { rxB.push(new Uint8Array(buf)); } },
+    });
+    // Register peer B endpoint via self-ping
+    sockB.send(wrapRelay(b.authKey, b.authKey, new Uint8Array([1])), srv.ports.udpRelay, "127.0.0.1");
+    await Bun.sleep(25);
+    rxB.length = 0;
+    // Neither A nor B is in a room -> idle-peer relay MUST be dropped
+    sockA.send(wrapRelay(a.authKey, b.authKey, new Uint8Array([0xaa, 0xbb])), srv.ports.udpRelay, "127.0.0.1");
+    await Bun.sleep(40);
+    expect(rxB.length).toBe(0);
+
+    // 3) Create room & test pre-parse eviction guard + mid-match title edit + control-char stripping
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("P27\x07Room"); mk.str(""); mk.u8(0); mk.u8(1); mk.u8(0); mk.u32(1);
+    a.chClient.send(mk);
+    const p82 = await a.chClient.waitOpcode(82);
+    expect(p82.reader.u8()).toBe(0);
+    const rid = p82.reader.u16();
+    const rkey = p82.reader.u32();
+    const room = srv.world.getRoom(1, rid)!;
+    expect(room.title).toBe("P27Room");
+
+    // Truncated CS 75 & CS 80 must NOT evict A from room
+    a.chClient.send(PacketWriter.withOpcode(75, 2));
+    a.chClient.send(PacketWriter.withOpcode(80, 2));
+    await Bun.sleep(25);
+    const sessA = [...srv.world.sessions].find((s) => s.service === "channel" && s.primary?.authKey === a.authKey)!;
+    expect(sessA.roomId).toBe(rid);
+
+    // Pre-match CS 83 strips control chars
+    const upPre = PacketWriter.withOpcode(83, 2);
+    upPre.str("Clean\x1bTitle\x01"); upPre.str("");
+    a.chClient.send(upPre);
+    await a.chClient.waitOpcode(94);
+    expect(room.title).toBe("CleanTitle");
+
+    // B joins same room -> UDP relay now succeeds for small packets, drops >2048 B
+    const jn = PacketWriter.withOpcode(76, 2);
+    jn.u16(rid); jn.u32(rkey); jn.str(""); jn.u8(1); jn.u8(1);
+    b.chClient.send(jn);
+    await b.chClient.waitOpcode(83);
+    sockA.send(wrapRelay(a.authKey, b.authKey, new Uint8Array([0xde, 0xad])), srv.ports.udpRelay, "127.0.0.1");
+    await Bun.sleep(40);
+    expect(rxB.length).toBeGreaterThanOrEqual(1);
+    const countAfterValid = rxB.length;
+    const oversized = new Uint8Array(2050);
+    oversized.set(wrapRelay(a.authKey, b.authKey, new Uint8Array([0xfe])), 0);
+    sockA.send(oversized, srv.ports.udpRelay, "127.0.0.1");
+    await Bun.sleep(40);
+    expect(rxB.length).toBe(countAfterValid);
+    sockA.close();
+    sockB.close();
+
+    // 4) Start match: mid-match CS 83 ignored; non-host CS 109 blocked; delegated 2P host works; kill credit requires opposing occupied slot
+    const rdyB = PacketWriter.withOpcode(85, 2);
+    rdyB.u8((1 << 4) | 1);
+    b.chClient.send(rdyB);
+    await Bun.sleep(20);
+    const sg = PacketWriter.withOpcode(93, 2);
+    sg.u32(1); sg.u32(0); sg.u8(0); sg.u32(1);
+    a.chClient.send(sg);
+    await a.chClient.waitOpcode(115);
+    await b.chClient.waitOpcode(115);
+    expect(room.isPlaying).toBe(true);
+
+    // Mid-match CS 83 must be rejected
+    const upMid = PacketWriter.withOpcode(83, 2);
+    upMid.str("HackedMidMatch"); upMid.str("");
+    a.chClient.send(upMid);
+    await expectNoOp(a.chClient, 94, 40);
+    expect(room.title).toBe("CleanTitle");
+
+    // Place a bomb owned by slot 0 (A) -> non-host B cannot explode it via CS 109
+    room.bombs.set(555, { bombId: 555, ownerSlot: 0, x: 3, y: 3, style: 0, flags: 2, placedAt: Date.now() });
+    const badPop = PacketWriter.withOpcode(109, 2);
+    badPop.u16(555);
+    b.chClient.send(badPop);
+    await expectNoOp(a.chClient, 139, 40);
+    expect(room.bombs.has(555)).toBe(true);
+
+    // Simulate 2P delegated host: session A owns slot 2 as room.hostSlot while sessA.slotIdx remains 0
+    const origSlot2 = { ...room.slots[2]! };
+    room.slots[2]!.state = "player";
+    room.slots[2]!.session = sessA;
+    room.slots[2]!.playerIdx = 1;
+    room.slots[2]!.charId = chA.id;
+    room.slots[2]!.teamId = 0; // same team as slot 0
+    room.slots[2]!.alive = true;
+    room.hostSlot = 2;
+
+    // Delegated host session A CAN send CS 132 (drop items -> SC 172 with ownerSlot = room.hostSlot = 2)
+    const drop = PacketWriter.withOpcode(132, 2);
+    drop.u16(1); drop.u16(1); drop.u8(1); drop.u8(1); drop.u8(4); drop.u8(5);
+    a.chClient.send(drop);
+    const p172 = await a.chClient.waitOpcode(172);
+    expect(p172.reader.u16()).toBe(1);
+    expect(p172.reader.u16()).toBe(1);
+    expect(p172.reader.u8()).toBe(2);
+
+    // Delegated host session A CAN explode bomb 555
+    const okPop = PacketWriter.withOpcode(109, 2);
+    okPop.u16(555);
+    a.chClient.send(okPop);
+    await a.chClient.waitOpcode(139);
+    expect(room.bombs.has(555)).toBe(false);
+
+    // Same-team kill (slot 2 killed by slot 0, both team 0) must NOT credit killer.kills
+    const killsBefore = room.slots[0]!.kills;
+    const tk = PacketWriter.withOpcode(113, 2);
+    tk.u8((4 << 4) | 2); // subType=4 (die), victim=slot 2
+    tk.u16(100); tk.u16(100);
+    tk.u8(0); tk.u8(0); // killerSlot = 0 (same team 0!), dropCnt = 0
+    a.chClient.send(tk);
+    await a.chClient.waitOpcode(147);
+    expect(room.slots[0]!.kills).toBe(killsBefore);
+
+    // Restore slot 2 & hostSlot before settling opposing kill (slot 1 killed by slot 0, team 1 vs team 0)
+    Object.assign(room.slots[2]!, origSlot2);
+    room.hostSlot = 0;
+    const oppKill = PacketWriter.withOpcode(113, 2);
+    oppKill.u8((4 << 4) | 1); // subType=4 (die), victim=slot 1 (team 1)
+    oppKill.u16(120); oppKill.u16(120);
+    oppKill.u8(0); oppKill.u8(0); // killerSlot = 0 (team 0), dropCnt = 0
+    a.chClient.send(oppKill);
+    await a.chClient.waitOpcode(151);
+    expect(room.slots[0]!.kills).toBe(killsBefore + 1);
+
+    // Leave room cleanly (CS 78)
+    a.chClient.send(PacketWriter.withOpcode(78, 2));
+    b.chClient.send(PacketWriter.withOpcode(78, 2));
+    await Bun.sleep(25);
+
+    // 5) CS 287 rename card length cap (>24 chars rejected in BOTH [u8, str] and [u32 uid, str] forms, no RangeError, card NOT consumed)
+    const renCard = srv.db.addInventoryItem(chA.id, 3003, 1, 0);
+    const longRenUid = PacketWriter.withOpcode(287, 2);
+    longRenUid.u32(renCard.uid); longRenUid.str("a".repeat(25));
+    a.chClient.send(longRenUid);
+    expect((await a.chClient.waitOpcode(213)).reader.u8()).toBe(0);
+    const longRenIdx = PacketWriter.withOpcode(287, 2);
+    longRenIdx.u8(0); longRenIdx.str("b".repeat(25));
+    a.chClient.send(longRenIdx);
+    expect((await a.chClient.waitOpcode(213)).reader.u8()).toBe(0);
+    expect(srv.db.getInventoryItem(chA.id, renCard.uid)).not.toBeNull();
+
+    // 6) Byte-budget cap on SC 243 (memos) & SC 204 (gifts) — always < MAX_RX_PACKET_LEN (actively triggers truncation)
+    const bigMsg = "漢".repeat(300); // 600 CP950 bytes each -> 230 rows ~= 138 KB > 130 KB cap
+    for (let i = 0; i < 40; i++) {
+      srv.db.addMemo(chA.id, "sender", bigMsg);
+    }
+    for (let i = 0; i < 230; i++) {
+      srv.db.addGift(chA.id, "sender", 1001, 1, bigMsg);
+    }
+    const reqMemos = PacketWriter.withOpcode(301, 2);
+    reqMemos.str(chA.nickname); reqMemos.u8(0);
+    a.chClient.send(reqMemos);
+    const p243 = await a.chClient.waitOpcode(243);
+    expect(p243.raw.byteLength).toBeLessThan(MAX_RX_PACKET_LEN);
+    a.chClient.send(PacketWriter.withOpcode(288, 2));
+    const p204 = await a.chClient.waitOpcode(204);
+    expect(p204.raw.byteLength).toBeLessThan(MAX_RX_PACKET_LEN);
+    expect(p204.reader.u8()).toBeLessThan(230);
+    srv.db.deleteAllMemos(chA.id);
+    srv.db.db.query("DELETE FROM gifts WHERE to_char_id = ?").run(chA.id);
+
+    // 7) Square bomb timer cap (MAX_SQUARE_BOMBS = 256) + auto-clear on empty Square
+    const sq = await TestClient.open(srv.ports.squareTcp);
+    const authSq = PacketWriter.withOpcode(6, 2);
+    authSq.u8(1); authSq.str("p27_a"); authSq.u32(a.authKey);
+    sq.send(authSq);
+    await sq.waitOpcode(327);
+    const sqSlot = [...srv.world.squarePlayers.values()].find((s) => s.charId === chA.id)!.slotIdx;
+    // Pre-fill 256 synthetic timer handles to verify cap drops #257
+    srv.world.clearSquareBombTimers();
+    for (let i = 1; i <= 256; i++) {
+      const t = setTimeout(() => {}, 60_000);
+      t.unref?.();
+      srv.world.squareBombTimers.set(900_000 + i, t);
+    }
+    const bomb257 = PacketWriter.withOpcode(369, 2);
+    bomb257.u16(sqSlot); bomb257.u32(1); bomb257.u8(5); bomb257.u8(5); bomb257.u8(0); bomb257.u8(1);
+    sq.send(bomb257);
+    await expectNoOp(sq, 340, 40);
+    expect(srv.world.squareBombTimers.size).toBe(256);
+    // Truncated CS 371 in Square does not crash socket
+    sq.send(PacketWriter.withOpcode(371, 2));
+    // Leaving Square when last player clears all bomb timers
+    sq.send(PacketWriter.withOpcode(389, 2));
+    await sq.waitOpcode(13);
+    expect(srv.world.squareBombTimers.size).toBe(0);
+    sq.close();
+
+    // 8) Truncated 0-byte frames across hardened Channel opcodes keep session alive without RangeError
+    for (const op of [25, 29, 70, 71, 83, 89, 90, 109, 123, 124, 138, 300, 301, 302, 307, 308, 309, 336, 338, 339, 343, 347, 393]) {
+      a.chClient.send(PacketWriter.withOpcode(op, 2));
+    }
+    await Bun.sleep(30);
+    expect(sessA.closed).toBe(false);
+
+    // 9) 2P partial login failure must NOT kick live P1 or leak P1 authToken; fresh login revokes stale token
+    const tokenCountBefore = srv.world.authTokens.size;
+    const oldKeyA = a.authKey;
+    const loginCli = await TestClient.open(srv.ports.loginTcp);
+    const bad2p = PacketWriter.withOpcode(2, 2);
+    bad2p.u8(2);
+    bad2p.encStr("p27_a", ENC_STR_KEY_USER);
+    bad2p.encStr("passA123", ENC_STR_KEY_PASS);
+    bad2p.encStr("p27_b", ENC_STR_KEY_USER);
+    bad2p.encStr("WRONG_PW", ENC_STR_KEY_PASS);
+    loginCli.send(bad2p);
+    const fail4 = await loginCli.waitOpcode(4);
+    expect(fail4.reader.u8()).toBe(1);
+    expect(sessA.closed).toBe(false);
+    expect(srv.world.authTokens.has(oldKeyA)).toBe(true);
+    expect(srv.world.authTokens.size).toBe(tokenCountBefore);
+
+    // Truncated CS 2 on login socket safely ignored
+    loginCli.send(PacketWriter.withOpcode(2, 2));
+    await Bun.sleep(20);
+
+    // Successful re-login revokes oldKeyA and issues fresh authKey
+    const ok1p = PacketWriter.withOpcode(2, 2);
+    ok1p.u8(1);
+    ok1p.encStr("p27_a", ENC_STR_KEY_USER);
+    ok1p.encStr("passA123", ENC_STR_KEY_PASS);
+    loginCli.send(ok1p);
+    const ok4 = await loginCli.waitOpcode(4);
+    expect(ok4.reader.u8()).toBe(0);
+    expect(srv.world.authTokens.has(oldKeyA)).toBe(false);
+
+    // 10) Per-IP failed login rate limit & WorldState.pruneRateLimitTrackers()
+    const nowT = Date.now();
+    const loginSess = [...srv.world.sessions].find((s) => s.service === "login")!;
+    const ip = loginSess.remoteAddress || "unknown";
+    srv.world.loginFailuresByIp.set(ip, Array.from({ length: 30 }, () => nowT));
+    const throttled = PacketWriter.withOpcode(2, 2);
+    throttled.u8(1);
+    throttled.encStr("p27_a", ENC_STR_KEY_USER);
+    throttled.encStr("passA123", ENC_STR_KEY_PASS);
+    loginCli.send(throttled);
+    expect((await loginCli.waitOpcode(4)).reader.u8()).toBe(1);
+
+    srv.world.lastQmarkByCharId.set(chA.id, nowT - 120_000);
+    srv.world.dailyQmarkByCharId.set(chA.id, { day: 1, count: 5 });
+    srv.world.lastMegaphoneByCharId.set(chA.id, nowT - 120_000);
+    srv.world.couponAttemptsByAccount.set(chA.account_id, [nowT - 20_000]);
+    srv.world.pruneRateLimitTrackers(nowT + 120_000);
+    expect(srv.world.loginFailuresByIp.size).toBe(0);
+    expect(srv.world.lastQmarkByCharId.has(chA.id)).toBe(false);
+    expect(srv.world.dailyQmarkByCharId.has(chA.id)).toBe(false);
+    expect(srv.world.lastMegaphoneByCharId.has(chA.id)).toBe(false);
+    expect(srv.world.couponAttemptsByAccount.has(chA.account_id)).toBe(false);
+
+    loginCli.close();
+    a.chClient.close();
+    b.chClient.close();
     await Bun.sleep(25);
   });
 });

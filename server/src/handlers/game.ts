@@ -212,9 +212,13 @@ export function handleKickBomb(world: WorldState, session: ClientSession, r: Pac
  */
 export function handleExplodeBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room) return;
+  if (!room || r.remaining < 2) return;
 
   const bombId = r.u16();
+  const bomb = room.bombs.get(bombId);
+  if (bomb && !isRoomHost(room, session) && !canControlSlot(room, session, bomb.ownerSlot)) {
+    return;
+  }
   if (r.remaining >= 2) {
     r.u8(); // tileX
     r.u8(); // tileY
@@ -230,11 +234,17 @@ export function handleExplodeBomb(world: WorldState, session: ClientSession, r: 
   broadcastRoom(world, room, w);
 }
 
+/** True when `session` owns the room's host slot (works for both 1P and 2P delegated host). */
+function isRoomHost(room: GameRoom, session: ClientSession): boolean {
+  const host = room.slots[room.hostSlot];
+  return host?.state === "player" && host.session === session;
+}
+
 /** Returns true when `session` owns `slotIdx` (including 2P split-screen) or hosts an AI slot. */
 function canControlSlot(room: GameRoom, session: ClientSession, slotIdx: number): boolean {
   const sl = room.slots[slotIdx];
   if (!sl) return false;
-  return sl.session === session || (sl.state === "ai" && room.hostSlot === session.slotIdx);
+  return sl.session === session || (sl.state === "ai" && isRoomHost(room, session));
 }
 
 /** C->S 110: Push map block -> S->C 143 (sub_5188E5). */
@@ -475,7 +485,13 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
     victim.trapped = false;
     if (killerSlot !== 0xff && killerSlot !== slotIdx) {
       const killer = room.slots[killerSlot];
-      if (killer) killer.kills++;
+      if (
+        killer &&
+        (killer.state === "player" || killer.state === "ai") &&
+        killer.teamId !== victim.teamId
+      ) {
+        killer.kills++;
+      }
     }
     checkAndSettleMatch(world, room);
   }
@@ -484,7 +500,7 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
 /** C->S 123 (L80308: u8 slotIdx, str text): In-game speech bubble -> S->C 25 (sub_4CB8F4: str text, u8 isSysKey=0). */
 export function handleGameBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room) return;
+  if (!room || r.remaining < 3) return;
   r.u8(); // slotIdx (sender)
   const text = r.str().slice(0, 120);
   const w = PacketWriter.withOpcode(25, 3);
@@ -496,7 +512,7 @@ export function handleGameBubble(world: WorldState, session: ClientSession, r: P
 /** C->S 124: Throw dart / projectile -> S->C 149 (sub_5198E5). */
 export function handleThrowDart(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room) return;
+  if (!room || r.remaining < 3) return;
   const x = r.u8();
   const y = r.u8();
   const packed = r.u8();
@@ -514,14 +530,14 @@ export function handleThrowDart(world: WorldState, session: ClientSession, r: Pa
  */
 export function handleDropItems(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || room.hostSlot !== session.slotIdx || r.remaining < 5) return;
+  if (!room || !isRoomHost(room, session) || r.remaining < 5) return;
   const mapSeq = r.u16();
   const mapCode = r.u16();
   const cnt = Math.min(r.u8(), Math.floor(r.remaining / 3));
   const w = PacketWriter.withOpcode(172, 3);
   w.u16(mapSeq);
   w.u16(mapCode);
-  w.u8(Math.max(0, session.slotIdx));
+  w.u8(Math.max(0, room.hostSlot));
   w.u32((Date.now() - room.matchStartedAt) >>> 0);
   w.u8(cnt);
   for (let i = 0; i < cnt; i++) {
@@ -552,7 +568,7 @@ export function handleSlideBomb(world: WorldState, session: ClientSession, r: Pa
 /** C->S 138: CNetSyncMan object event relay -> S->C 180 (sub_5FD97C). */
 export function handleNetSyncEvent(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room) return;
+  if (!room || r.remaining < 6) return;
   const objId = r.u16();
   const eventVal = r.u32();
   const w = PacketWriter.withOpcode(180, 3);
@@ -657,7 +673,7 @@ export function handleStageClearItems(world: WorldState, session: ClientSession,
  */
 export function handleNpcStateChange(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || room.hostSlot !== session.slotIdx || r.remaining < 4) return;
+  if (!room || !isRoomHost(room, session) || r.remaining < 4) return;
   const npcId = r.u16();
   const newState = r.u16();
   const w = PacketWriter.withOpcode(179, 3);
@@ -930,7 +946,7 @@ export function handleStageClearWaveStart(world: WorldState, session: ClientSess
  */
 export function handleBonusRewardDrop(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || room.hostSlot !== session.slotIdx || r.remaining < 8) return;
+  if (!room || !isRoomHost(room, session) || r.remaining < 8) return;
   const rawCnt = r.u8();
   const a5 = r.u16();
   const a4 = r.u16();
@@ -957,7 +973,7 @@ export function handlePaintTiles(world: WorldState, session: ClientSession, r: P
   const room = getPlayingRoom(world, session);
   if (!room || r.remaining < 2) return;
   const slotIdx = r.u8();
-  if (!canControlSlot(room, session, slotIdx) && room.hostSlot !== session.slotIdx) return;
+  if (!canControlSlot(room, session, slotIdx) && !isRoomHost(room, session)) return;
   const cnt = Math.min(r.u8(), Math.floor(r.remaining / 2));
   const w = PacketWriter.withOpcode(181, 3);
   w.u8(cnt);
@@ -980,7 +996,7 @@ export function handleTerritoryCapture(world: WorldState, session: ClientSession
   const room = getPlayingRoom(world, session);
   if (!room || r.remaining < 2) return;
   const slot = r.u8();
-  if (!canControlSlot(room, session, slot) && room.hostSlot !== session.slotIdx) return;
+  if (!canControlSlot(room, session, slot) && !isRoomHost(room, session)) return;
   const tileCnt = Math.min(r.u8(), Math.floor(r.remaining / 2));
   const tiles: Array<[number, number]> = [];
   for (let i = 0; i < tileCnt; i++) {
@@ -1202,13 +1218,18 @@ export function checkAndSettleMatch(
       const gainedLucci = isSoloSuicide
         ? 0
         : (outcome === "win" ? 250 : outcome === "draw" ? 120 : 80) + sl.kills * 50;
-      const { character, leveledUp } = world.db.applyMatchReward(
+      const reward = world.db.applyMatchReward(
         sl.charId,
         outcome,
         gainedExp,
         gainedLucci,
         sl.kills,
       );
+      if (!reward) {
+        if (i < 8) entries.push({ kind: 0 });
+        continue;
+      }
+      const { character, leveledUp } = reward;
       const guildBonus = !isSoloSuicide && character.guild_id > 0 ? 10 : 0;
       if (guildBonus > 0) {
         world.db.addGuildPoints(character.guild_id, guildBonus);

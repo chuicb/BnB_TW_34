@@ -122,7 +122,6 @@ export function broadcastRoomListDeltaOrFull(world: WorldState, session: ClientS
 /** C->S 75: Create room -> S->C 82 (u8 0 + room info, or u8 errCode). */
 export function handleCreateRoom(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.isAuthenticated) return;
-  leaveCurrentRoom(world, session);
 
   let title = "";
   let password = "";
@@ -134,18 +133,26 @@ export function handleCreateRoom(world: WorldState, session: ClientSession, r: P
 
   if (isExchangeChannel(session.channelType)) {
     // CExchangeLobbyStrategy CS 75: subFlag 0 = Exchange trade room (no pwd -> stage 17), !=0 = Chatting room (with pwd -> stage 16)
+    if (r.remaining < 4) return;
     exchangeSubFlag = r.u8();
     title = r.str();
-    if (exchangeSubFlag !== 0) password = r.str();
+    if (exchangeSubFlag !== 0) {
+      if (r.remaining < 2) return;
+      password = r.str();
+    }
+    if (r.remaining < 1) return;
     const pCnt = Math.min(2, Math.max(1, r.u8()));
-    for (let i = 0; i < pCnt; i++) charIds.push(r.u8());
+    for (let i = 0; i < pCnt && r.remaining >= 1; i++) charIds.push(r.u8());
     if (r.remaining >= 1) roomOption = r.u8();
   } else {
+    if (r.remaining < 6) return;
     title = r.str();
+    if (r.remaining < 4) return;
     password = r.str();
+    if (r.remaining < 2) return;
     gameMode = r.u8();
     const pCnt = Math.min(2, Math.max(1, r.u8()));
-    for (let i = 0; i < pCnt; i++) charIds.push(r.u8());
+    for (let i = 0; i < pCnt && r.remaining >= 1; i++) charIds.push(r.u8());
     if (r.remaining === 5) {
       roomOption = r.u8();
       mapId = r.u32();
@@ -153,6 +160,10 @@ export function handleCreateRoom(world: WorldState, session: ClientSession, r: P
       mapId = r.u32();
     }
   }
+
+  title = title.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 40);
+  password = password.slice(0, 16);
+  leaveCurrentRoom(world, session);
 
   const kind: GameRoom["kind"] = isExchangeChannel(session.channelType)
     ? exchangeSubFlag !== 0
@@ -185,12 +196,13 @@ export function handleCreateRoom(world: WorldState, session: ClientSession, r: P
 
 /** C->S 80: Create practice / tutorial room -> S->C 90 (sub_4E693D -> 4F2C80 -> stage 18). */
 export function handleCreatePracticeRoom(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated) return;
-  leaveCurrentRoom(world, session);
+  if (!session.isAuthenticated || r.remaining < 1) return;
   const pCnt = Math.min(2, Math.max(1, r.u8()));
+  if (r.remaining < pCnt) return;
   const charIds: number[] = [];
   for (let i = 0; i < pCnt; i++) charIds.push(r.u8());
   const mapId = r.remaining >= 4 ? r.u32() : 1;
+  leaveCurrentRoom(world, session);
 
   const room = world.createRoom({
     channelId: session.channelId,
@@ -619,9 +631,12 @@ export function leaveCurrentRoom(world: WorldState, session: ClientSession, reas
 /** C->S 83: Host updates room title & password -> S->C 94 (sub_501DBA -> 4FE0FE / 4FDF83). */
 export function handleUpdateRoomTitle(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
-  if (!room) return;
-  room.title = r.str().trim().slice(0, 40) || room.title;
-  room.password = r.str().slice(0, 16);
+  if (!room || room.isPlaying || r.remaining < 4) return;
+  const rawTitle = r.str();
+  if (r.remaining < 2) return;
+  const rawPass = r.str();
+  room.title = rawTitle.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 40) || room.title;
+  room.password = rawPass.slice(0, 16);
   if (r.remaining >= 1) room.roomOption = r.u8();
   if (r.remaining >= 1) room.gameMode = r.u8();
   const w = PacketWriter.withOpcode(94, 3);
@@ -719,7 +734,7 @@ export function handleChangeCharacter(world: WorldState, session: ClientSession,
  */
 export function handleSetAiSlot(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
-  if (!room || room.isPlaying) return;
+  if (!room || room.isPlaying || r.remaining < 4) return;
   const hostSlot = r.u8();
   const targetSlot = r.u8();
   const levelOrAction = r.u8();
@@ -753,7 +768,7 @@ export function handleSetAiSlot(world: WorldState, session: ClientSession, r: Pa
  */
 export function handleSetSlotState(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
-  if (!room || room.isPlaying) return;
+  if (!room || room.isPlaying || r.remaining < 1) return;
   const packed = r.u8();
   const slotIdx = (packed >> 4) & 0x0f;
   const closedBit = (packed & 0x0f) !== 0 ? 1 : 0;
