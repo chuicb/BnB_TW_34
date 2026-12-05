@@ -18,6 +18,12 @@
  *   - `Attr/BomberAttr`: CA.exe.c:522707 (16 characters in TW v34, 912 B)
  *   - `Attr/ItemAttr`:   CA.exe.c:462487 (12 mounts/ships + 116 battle drop items, 8,569 B)
  *   - `Attr/MapGroup`:   map group playlists (PraticeMapGroup, LadderMapGroup, ReBirthMapGroup, 663 B)
+ * - Map binary loader:
+ *   - `Map/*`: `sub_52CD14` (CA.exe.c:266481..266540) + bulk scanner (CA.exe.c:268335..268418)
+ *     (570 encrypted maps in TW v34 `Fx.idx`: 569 × 15×13 + `Map/Square01` 49×37, all ver=1000)
+ * - ObjectTable directory index:
+ *   - `ObjectTable/{ObjectTable,CharTEObjectTable,EmoTEObjectTable}`:
+ *     `u32 count, count * (u32 nameLen, cp950 name, i32 offset [-1 = dir])`
  */
 
 import { closeSync, createReadStream, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
@@ -91,17 +97,107 @@ export interface MapGroupEntry {
   maps: string[];
 }
 
+export interface MapSpawnPoint {
+  x: number;
+  y: number;
+}
+
+/** Decoded `Map/*` binary header matching `sub_52CD14` (CA.exe.c:266481..266540). */
+export interface ParsedMapHeader {
+  /** Format version (`1000` in all 570 TW v34 maps; legacy `<1000` normalized to `232`). */
+  version: number;
+  /** Number of team groups (`hdr[1]` for ver>=1000, `8` for legacy). */
+  teamCount: number;
+  /** Players per team group (`hdr[2]` for ver>=1000, `1` for legacy). */
+  perTeam: number;
+  /** `teamCount * perTeam`. */
+  maxTeamSlots: number;
+  width: number;
+  height: number;
+  spawnCount: number;
+  /** `Math.min(maxTeamSlots, spawnCount)`. */
+  effectiveMaxPlayers: number;
+  /** Unseeded MSB-first CRC-32 `sub_6F2400(0, plain)` computed by `sub_52CD14` (CA.exe.c:266483). */
+  mapCrc0: number;
+  /** `hdr[10]` (ver>=1000): timer scalar loaded into `this+409268` at CA.exe.c:266511. */
+  extraTimerMs: number;
+  /** `hdr[11]` (ver>=1000): hurry-up threshold in ms (typically `60000`). */
+  hurryUpMs: number;
+  /** `hdr[12]` (ver>=1000): sudden-death threshold in ms (typically `22000`). */
+  suddenDeathMs: number;
+  /** `hdr[13..16]` (ver>=1000): map attributes stored at `this+492812..492815`. */
+  flags: readonly [number, number, number, number];
+  spawns: MapSpawnPoint[];
+  /** `u32` trailing section count immediately following the spawn coordinate array. */
+  extraCount: number;
+}
+
+export interface ObjectTableEntry {
+  name: string;
+  /** Byte offset into the ObjectTable payload, or `-1` for a directory node. */
+  offset: number;
+}
+
+export interface ObjectTableIndex {
+  entryCount: number;
+  directoryCount: number;
+  leafCount: number;
+  tableEndOffset: number;
+  entries: ObjectTableEntry[];
+}
+
 export interface MapAssetCheckTarget {
   id: number;
   name: string;
   fileName: string;
   themeFile: string;
+  /** Optional configured room maxPlayers for advisory comparison against binary spawn/team counts. */
+  maxPlayers?: number;
 }
 
 export interface MapAssetCrossCheck {
   checked: number;
   missingFiles: { id: number; name: string; fileName: string; expected: string }[];
   missingThemes: { id: number; name: string; themeFile: string; expected: string }[];
+}
+
+export interface MapBinaryCheckResult {
+  id: number;
+  name: string;
+  entryName: string;
+  size: number;
+  crcOk: boolean;
+  expectedCrc: number;
+  actualCrc: number;
+  configuredMaxPlayers: number | null;
+  header: ParsedMapHeader | null;
+  error?: string;
+}
+
+export interface AllMapsAuditSummary {
+  total: number;
+  crcOk: number;
+  crcFailed: number;
+  parseFailed: number;
+  versions: Record<string, number>;
+  dimensions: Record<string, number>;
+  minSpawns: number;
+  maxSpawns: number;
+}
+
+export interface ObjectTableSummary {
+  pack: KnownPackName;
+  name: string;
+  entryCount: number;
+  directoryCount: number;
+  leafCount: number;
+}
+
+export interface InspectClientAssetsOptions {
+  /** Decrypt, CRC-32 verify, and parse binary headers for every configured server map (single streaming pass). */
+  verifyMaps?: boolean;
+  /** Decrypt, CRC-32 verify, and parse binary headers for ALL `Map/*` entries in `Fx.idx`. */
+  verifyAllMaps?: boolean;
 }
 
 export interface PackSummary {
@@ -124,7 +220,11 @@ export interface ClientAssetReport {
   shipCount: number | null;
   dropItemCount: number | null;
   mapGroups: { name: string; count: number }[];
+  objectTables: ObjectTableSummary[];
   mapCrossCheck: MapAssetCrossCheck | null;
+  mapBinaryChecks: MapBinaryCheckResult[];
+  allMapsSummary: AllMapsAuditSummary | null;
+  warnings: string[];
   errors: string[];
 }
 
@@ -438,6 +538,129 @@ export function parseMapGroup(data: Uint8Array): MapGroupEntry[] {
   return groups;
 }
 
+/**
+ * Parse a decrypted `Map/*` binary file header and spawn coordinates matching
+ * `sub_52CD14` (CA.exe.c:266481..266540) and the bulk scanner (CA.exe.c:268335..268418).
+ */
+export function parseMapHeader(data: Uint8Array): ParsedMapHeader {
+  if (data.length < 68) {
+    throw new Error(`Map binary too short: ${data.length} B`);
+  }
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const mapCrc0 = crc32(0, data);
+  const w0 = dv.getUint32(0, true);
+  const isModern = w0 >= 1000;
+  const base = isModern ? 3 : 0; // dwords shifted when (ver, teamCount, perTeam) prefix is present
+  const headerDwords = base + 16; // 19 for ver>=1000 (76 B), 16 for legacy (64 B)
+  if (data.length < headerDwords * 4 + 4) {
+    throw new Error(`Map header truncated: ${data.length} B (need >= ${headerDwords * 4 + 4} B)`);
+  }
+
+  const version = isModern ? w0 : 232;
+  const teamCount = isModern ? dv.getUint32(4, true) : 8;
+  const perTeam = isModern ? dv.getUint32(8, true) : 1;
+  const width = dv.getUint32(base * 4, true);
+  const height = dv.getUint32((base + 1) * 4, true);
+  const spawnCount = dv.getUint32((base + 2) * 4, true);
+
+  if (width === 0 || width > 256 || height === 0 || height > 256) {
+    throw new Error(`Invalid map dimensions ${width}x${height}`);
+  }
+  if (spawnCount > 64) {
+    throw new Error(`Invalid map spawn count ${spawnCount}`);
+  }
+
+  const extraTimerMs = dv.getUint32((base + 7) * 4, true);
+  const hurryUpMs = dv.getUint32((base + 8) * 4, true);
+  const suddenDeathMs = dv.getUint32((base + 9) * 4, true);
+  const flags = [
+    dv.getUint32((base + 10) * 4, true),
+    dv.getUint32((base + 11) * 4, true),
+    dv.getUint32((base + 12) * 4, true),
+    dv.getUint32((base + 13) * 4, true),
+  ] as const;
+
+  let pos = headerDwords * 4;
+  if (pos + spawnCount * 8 + 4 > data.length) {
+    throw new Error(`Map spawns truncated: need ${pos + spawnCount * 8 + 4} B, got ${data.length} B`);
+  }
+  const spawns: MapSpawnPoint[] = [];
+  for (let i = 0; i < spawnCount; i++) {
+    spawns.push({
+      x: dv.getUint32(pos, true),
+      y: dv.getUint32(pos + 4, true),
+    });
+    pos += 8;
+  }
+  const extraCount = dv.getUint32(pos, true);
+  const maxTeamSlots = teamCount * perTeam;
+  return {
+    version,
+    teamCount,
+    perTeam,
+    maxTeamSlots,
+    width,
+    height,
+    spawnCount,
+    effectiveMaxPlayers: Math.min(maxTeamSlots, spawnCount),
+    mapCrc0,
+    extraTimerMs,
+    hurryUpMs,
+    suddenDeathMs,
+    flags,
+    spawns,
+    extraCount,
+  };
+}
+
+/**
+ * Parse a decrypted `ObjectTable/{ObjectTable,CharTEObjectTable,EmoTEObjectTable}` header index:
+ * `u32 count`, followed by `count * (u32 nameLen, cp950 name, i32 offset [-1 = directory])`.
+ */
+export function parseObjectTableIndex(data: Uint8Array): ObjectTableIndex {
+  if (data.length < 4) {
+    throw new Error(`ObjectTable too short: ${data.length} B`);
+  }
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const count = dv.getUint32(0, true);
+  if (count > Math.floor((data.length - 4) / 9)) {
+    throw new Error(`ObjectTable entry count ${count} exceeds buffer capacity (${data.length} B)`);
+  }
+  let pos = 4;
+  let directoryCount = 0;
+  let leafCount = 0;
+  const entries: ObjectTableEntry[] = [];
+  for (let i = 0; i < count; i++) {
+    if (pos + 4 > data.length) {
+      throw new Error(`ObjectTable truncated reading name length at entry ${i}`);
+    }
+    const nameLen = dv.getUint32(pos, true);
+    pos += 4;
+    if (nameLen === 0 || nameLen >= 256 || pos + nameLen + 4 > data.length) {
+      throw new Error(`Invalid ObjectTable name length ${nameLen} at entry ${i}`);
+    }
+    const name = decodeCp950(data.subarray(pos, pos + nameLen));
+    pos += nameLen;
+    const offset = dv.getInt32(pos, true);
+    pos += 4;
+    if (offset === -1) {
+      directoryCount++;
+    } else if (offset >= 0 && offset < data.length) {
+      leafCount++;
+    } else {
+      throw new Error(`Invalid ObjectTable offset ${offset} at entry ${i} (${name})`);
+    }
+    entries.push({ name, offset });
+  }
+  return {
+    entryCount: entries.length,
+    directoryCount,
+    leafCount,
+    tableEndOffset: pos,
+    entries,
+  };
+}
+
 interface ZipMemberMeta {
   dataOffset: number;
   compressedSize: number;
@@ -611,6 +834,170 @@ export async function readZipMemberSlice(
 }
 
 /**
+ * Stream multiple arbitrary byte ranges `[offset, offset + length)` out of a ZIP member in a
+ * single forward decompression pass (stops immediately once the highest slice ends).
+ * Returned array preserves the caller's input order.
+ */
+export async function readZipMemberSlices(
+  zipPath: string,
+  memberName: string,
+  slices: readonly { offset: number; length: number }[],
+): Promise<Uint8Array[]> {
+  if (slices.length === 0) return [];
+  const meta = locateZipMember(zipPath, memberName);
+  const results: Uint8Array[] = slices.map((s) => {
+    if (s.offset < 0 || s.length < 0 || s.offset + s.length > meta.uncompressedSize) {
+      throw new Error(
+        `ZIP slice [${s.offset}, ${s.offset + s.length}) out of range for ${memberName} (${meta.uncompressedSize} B)`,
+      );
+    }
+    return new Uint8Array(s.length);
+  });
+
+  const active = slices
+    .map((s, idx) => ({ idx, start: s.offset, end: s.offset + s.length, written: 0 }))
+    .filter((t) => t.end > t.start)
+    .sort((a, b) => a.start - b.start);
+
+  if (active.length === 0) return results;
+
+  if (meta.method === 0) {
+    const fd = openSync(zipPath, "r");
+    try {
+      for (const t of active) {
+        const len = t.end - t.start;
+        const n = readSync(fd, results[t.idx]!, 0, len, meta.dataOffset + t.start);
+        if (n !== len) throw new Error(`Short read from stored ZIP member ${memberName}`);
+      }
+      return results;
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  if (meta.method !== 8) {
+    throw new Error(`Unsupported ZIP compression method ${meta.method} for ${memberName}`);
+  }
+
+  const maxEnd = Math.max(...active.map((t) => t.end));
+  return new Promise<Uint8Array[]>((resolve, reject) => {
+    let streamPos = 0;
+    let firstPending = 0;
+    let completed = 0;
+    let settled = false;
+
+    const src = createReadStream(zipPath, {
+      start: meta.dataOffset,
+      end: meta.dataOffset + meta.compressedSize - 1,
+      highWaterMark: 64 * 1024,
+    });
+    const inf = createInflateRaw();
+
+    const finishOk = (): void => {
+      if (settled) return;
+      settled = true;
+      src.unpipe(inf);
+      src.destroy();
+      inf.destroy();
+      resolve(results);
+    };
+
+    const finishErr = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      src.destroy();
+      inf.destroy();
+      reject(err);
+    };
+
+    inf.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      const chunkStart = streamPos;
+      const chunkEnd = chunkStart + chunk.length;
+      streamPos = chunkEnd;
+
+      for (let i = firstPending; i < active.length; i++) {
+        const t = active[i]!;
+        if (t.start >= chunkEnd) break;
+        if (t.written >= t.end - t.start) {
+          if (i === firstPending) firstPending++;
+          continue;
+        }
+        if (chunkEnd > t.start && chunkStart < t.end) {
+          const copyStart = Math.max(0, t.start - chunkStart);
+          const copyEnd = Math.min(chunk.length, t.end - chunkStart);
+          const dstOff = Math.max(0, chunkStart - t.start);
+          results[t.idx]!.set(chunk.subarray(copyStart, copyEnd), dstOff);
+          t.written += copyEnd - copyStart;
+          if (t.written >= t.end - t.start) {
+            completed++;
+            if (i === firstPending) firstPending++;
+          }
+        }
+      }
+
+      if (completed >= active.length || streamPos >= maxEnd) {
+        if (completed >= active.length) finishOk();
+      }
+    });
+
+    inf.on("end", () => {
+      if (!settled) {
+        if (completed >= active.length) finishOk();
+        else finishErr(new Error(`Unexpected EOF reading ${memberName} (${completed}/${active.length} slices)`));
+      }
+    });
+    inf.on("error", (err) => finishErr(err));
+    src.on("error", (err) => finishErr(err));
+    src.pipe(inf);
+  });
+}
+
+/**
+ * Batch-read raw (still encrypted if `entry.key !== 0`) payloads for multiple pack entries in
+ * either one file descriptor (`.idd`) or a single forward decompression pass (`.idd.zip`).
+ */
+export async function readPackEntriesRaw(
+  assetsDir: string,
+  packName: string,
+  entries: readonly PackIndexEntry[],
+): Promise<Uint8Array[]> {
+  if (entries.length === 0) return [];
+  const iddPath = join(assetsDir, `${packName}.idd`);
+  if (existsSync(iddPath)) {
+    const fileSize = statSync(iddPath).size;
+    const fd = openSync(iddPath, "r");
+    try {
+      return entries.map((entry) => {
+        if (entry.offset + entry.size > fileSize) {
+          throw new Error(
+            `Pack entry ${entry.name} [${entry.offset}+${entry.size}] exceeds ${iddPath} (${fileSize} B)`,
+          );
+        }
+        const out = new Uint8Array(entry.size);
+        if (entry.size > 0) {
+          const n = readSync(fd, out, 0, entry.size, entry.offset);
+          if (n !== entry.size) throw new Error(`Short read for ${entry.name} from ${iddPath}`);
+        }
+        return out;
+      });
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  const zipPath = join(assetsDir, `${packName}.idd.zip`);
+  if (existsSync(zipPath)) {
+    return readZipMemberSlices(
+      zipPath,
+      `${packName}.idd`,
+      entries.map((e) => ({ offset: e.offset, length: e.size })),
+    );
+  }
+  throw new Error(`Neither ${packName}.idd nor ${packName}.idd.zip exists in ${assetsDir}`);
+}
+
+/**
  * Read raw (still encrypted if `entry.key !== 0`) bytes for a pack entry from `<pack>.idd`,
  * or stream directly from `<pack>.idd.zip` when `<pack>.idd` is absent.
  */
@@ -683,6 +1070,7 @@ export function crossCheckMapsAgainstFxIndex(
 export async function inspectClientAssets(
   assetsDir: string,
   maps: readonly MapAssetCheckTarget[] = [],
+  options: InspectClientAssetsOptions = {},
 ): Promise<ClientAssetReport> {
   const packSpecs: readonly { pack: KnownPackName; key: number }[] = [
     { pack: "Fx", key: PACK_KEY_FX },
@@ -692,6 +1080,10 @@ export async function inspectClientAssets(
 
   const packs: PackSummary[] = [];
   const errors: string[] = [];
+  const warnings: string[] = [];
+  const objectTables: ObjectTableSummary[] = [];
+  const mapBinaryChecks: MapBinaryCheckResult[] = [];
+  let allMapsSummary: AllMapsAuditSummary | null = null;
   let fxMapCount = 0;
   let fxThemeCount = 0;
   let bomberCount: number | null = null;
@@ -757,23 +1149,46 @@ export async function inspectClientAssets(
       }
 
       if (dataSource !== "missing") {
-        // Read the three contiguous Attr/* entries in one prefix slice when streaming from Fx.idd.zip.
+        // Combine Attr/* + optional Map/* entries into ONE streaming pass when reading from Fx.idd.zip!
         const attrNames = ["Attr/BomberAttr", "Attr/ItemAttr", "Attr/MapGroup"] as const;
         const foundAttrs = attrNames
           .map((n) => index.byLowerName.get(n.toLowerCase()))
           .filter((e): e is PackIndexEntry => e !== undefined);
-        let prefixBuf: Uint8Array | null = null;
-        if (dataSource === "zip" && foundAttrs.length > 0) {
-          const maxEnd = Math.max(...foundAttrs.map((e) => e.offset + e.size));
-          if (maxEnd <= 256 * 1024) {
-            prefixBuf = await readZipMemberSlice(zipPath, "Fx.idd", 0, maxEnd);
+
+        const configuredMapPairs =
+          options.verifyMaps || options.verifyAllMaps
+            ? maps
+                .map((m) => ({
+                  map: m,
+                  entry: index.byLowerName.get(`map/${m.fileName}`.toLowerCase()),
+                }))
+                .filter((p): p is { map: MapAssetCheckTarget; entry: PackIndexEntry } => p.entry !== undefined)
+            : [];
+
+        const allMapEntries = options.verifyAllMaps
+          ? index.entries.filter((e) => e.name.toLowerCase().startsWith("map/"))
+          : [];
+
+        // Deduplicate entries by lowercase name so a single streaming pass handles everything.
+        const uniqueEntries: PackIndexEntry[] = [];
+        const rawIdxByLower = new Map<string, number>();
+        const enqueue = (entry: PackIndexEntry): void => {
+          const low = entry.name.toLowerCase();
+          if (!rawIdxByLower.has(low)) {
+            rawIdxByLower.set(low, uniqueEntries.length);
+            uniqueEntries.push(entry);
           }
-        }
+        };
+        for (const e of foundAttrs) enqueue(e);
+        for (const p of configuredMapPairs) enqueue(p.entry);
+        for (const e of allMapEntries) enqueue(e);
+
+        const rawPayloads =
+          uniqueEntries.length > 0 ? await readPackEntriesRaw(assetsDir, "Fx", uniqueEntries) : [];
+
         for (const entry of foundAttrs) {
           try {
-            const raw = prefixBuf
-              ? prefixBuf.subarray(entry.offset, entry.offset + entry.size)
-              : await readPackEntryRaw(assetsDir, "Fx", entry);
+            const raw = rawPayloads[rawIdxByLower.get(entry.name.toLowerCase())!]!;
             const dec = decryptPackEntry(raw, entry.key);
             const crc = verifyPackEntryCrc(dec, entry);
             verifiedEntries.push({
@@ -801,6 +1216,102 @@ export async function inspectClientAssets(
             errors.push(`Fx/${entry.name}: ${err instanceof Error ? err.message : String(err)}`);
           }
         }
+
+        const decodedMapCache = new Map<
+          string,
+          { crc: PackCrcCheck; header: ParsedMapHeader | null; error?: string }
+        >();
+        const decodeMapEntry = (entry: PackIndexEntry) => {
+          const low = entry.name.toLowerCase();
+          const cached = decodedMapCache.get(low);
+          if (cached) return cached;
+          const raw = rawPayloads[rawIdxByLower.get(low)!]!;
+          const dec = decryptPackEntry(raw, entry.key);
+          const crc = verifyPackEntryCrc(dec, entry);
+          let header: ParsedMapHeader | null = null;
+          let error: string | undefined;
+          if (!crc.ok) {
+            error = `CRC mismatch (expected 0x${crc.expected.toString(16)}, got 0x${crc.actual.toString(16)})`;
+          } else {
+            try {
+              header = parseMapHeader(dec);
+            } catch (err) {
+              error = err instanceof Error ? err.message : String(err);
+            }
+          }
+          const rec = { crc, header, error };
+          decodedMapCache.set(low, rec);
+          return rec;
+        };
+
+        for (const { map, entry } of configuredMapPairs) {
+          const rec = decodeMapEntry(entry);
+          mapBinaryChecks.push({
+            id: map.id,
+            name: map.name,
+            entryName: entry.name,
+            size: entry.size,
+            crcOk: rec.crc.ok,
+            expectedCrc: rec.crc.expected,
+            actualCrc: rec.crc.actual,
+            configuredMaxPlayers: map.maxPlayers ?? null,
+            header: rec.header,
+            ...(rec.error ? { error: rec.error } : {}),
+          });
+          if (rec.error) {
+            errors.push(`Map #${map.id} (${entry.name}): ${rec.error}`);
+          } else if (rec.header && map.maxPlayers !== undefined) {
+            if (map.maxPlayers > rec.header.spawnCount) {
+              warnings.push(
+                `Map #${map.id} (${map.name} / ${entry.name}): configured maxPlayers=${map.maxPlayers} exceeds binary spawnCount=${rec.header.spawnCount} (teams=${rec.header.teamCount}x${rec.header.perTeam})`,
+              );
+            } else if (map.maxPlayers > rec.header.maxTeamSlots) {
+              warnings.push(
+                `Map #${map.id} (${map.name} / ${entry.name}): configured maxPlayers=${map.maxPlayers} exceeds binary maxTeamSlots=${rec.header.maxTeamSlots} (${rec.header.teamCount}x${rec.header.perTeam})`,
+              );
+            }
+          }
+        }
+
+        if (options.verifyAllMaps) {
+          let crcOkCount = 0;
+          let crcFailed = 0;
+          let parseFailed = 0;
+          let minSpawns = Number.POSITIVE_INFINITY;
+          let maxSpawns = 0;
+          const versions: Record<string, number> = {};
+          const dimensions: Record<string, number> = {};
+          for (const entry of allMapEntries) {
+            const rec = decodeMapEntry(entry);
+            if (!rec.crc.ok) {
+              crcFailed++;
+              errors.push(`Fx/${entry.name}: ${rec.error}`);
+            } else {
+              crcOkCount++;
+              if (!rec.header) {
+                parseFailed++;
+                errors.push(`Fx/${entry.name}: ${rec.error}`);
+              } else {
+                const vk = String(rec.header.version);
+                versions[vk] = (versions[vk] ?? 0) + 1;
+                const dk = `${rec.header.width}x${rec.header.height}`;
+                dimensions[dk] = (dimensions[dk] ?? 0) + 1;
+                if (rec.header.spawnCount < minSpawns) minSpawns = rec.header.spawnCount;
+                if (rec.header.spawnCount > maxSpawns) maxSpawns = rec.header.spawnCount;
+              }
+            }
+          }
+          allMapsSummary = {
+            total: allMapEntries.length,
+            crcOk: crcOkCount,
+            crcFailed,
+            parseFailed,
+            versions,
+            dimensions,
+            minSpawns: Number.isFinite(minSpawns) ? minSpawns : 0,
+            maxSpawns,
+          };
+        }
       }
     } else if (dataSource === "idd") {
       // Unpacked CharTE.idd / EmoTE.idd: O(1) slice read of the encrypted ObjectTable entry (~200-480 KB).
@@ -808,7 +1319,7 @@ export async function inspectClientAssets(
       const entry = index.byLowerName.get(tableName.toLowerCase());
       if (entry) {
         try {
-          const { crc } = await readAndVerifyPackEntry(assetsDir, spec.pack, entry);
+          const { data, crc } = await readAndVerifyPackEntry(assetsDir, spec.pack, entry);
           verifiedEntries.push({
             name: entry.name,
             size: entry.size,
@@ -818,6 +1329,15 @@ export async function inspectClientAssets(
           });
           if (!crc.ok) {
             errors.push(`${spec.pack}/${entry.name}: CRC mismatch (expected 0x${crc.expected.toString(16)}, got 0x${crc.actual.toString(16)})`);
+          } else {
+            const ot = parseObjectTableIndex(data);
+            objectTables.push({
+              pack: spec.pack,
+              name: entry.name,
+              entryCount: ot.entryCount,
+              directoryCount: ot.directoryCount,
+              leafCount: ot.leafCount,
+            });
           }
         } catch (err) {
           errors.push(`${spec.pack}/${entry.name}: ${err instanceof Error ? err.message : String(err)}`);
@@ -846,7 +1366,11 @@ export async function inspectClientAssets(
     shipCount,
     dropItemCount,
     mapGroups,
+    objectTables,
     mapCrossCheck,
+    mapBinaryChecks,
+    allMapsSummary,
+    warnings,
     errors,
   };
 }

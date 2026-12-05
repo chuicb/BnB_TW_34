@@ -49,6 +49,12 @@ export interface EconomyConfig {
   expRate: number;
   /** Match settlement Lucci reward multiplier (0.1..100; default 1.0). */
   lucciRate: number;
+  /** Fallback Lucci price for C->S 285 extending an uncataloged item (0 = disallow; default 500). */
+  uncatalogedExtendPrice: number;
+  /** Fallback extension duration in days for C->S 285 on uncataloged items (1..3650; default 30). */
+  uncatalogedExtendDays: number;
+  /** Fallback Lucci payout for C->S 286 reselling an uncataloged item (0 = disallow; default 100). */
+  uncatalogedSellLucci: number;
 }
 
 export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
@@ -61,6 +67,9 @@ export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
   giftExpireDays: 0,
   expRate: 1,
   lucciRate: 1,
+  uncatalogedExtendPrice: 500,
+  uncatalogedExtendDays: 30,
+  uncatalogedSellLucci: 100,
 };
 
 export interface ServerConfig {
@@ -167,7 +176,11 @@ function parseFloatEnv(name: string, fallback: number, min: number, max: number)
   return n;
 }
 
-export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
+export type ServerConfigOverrides = Omit<Partial<ServerConfig>, "economy"> & {
+  economy?: Partial<EconomyConfig>;
+};
+
+export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig {
   const loginPort = overrides.loginPort ?? parseIntEnv("BNB_LOGIN_PORT", 3838, 0, 65535);
   const channelPort = overrides.channelPort ?? parseIntEnv("BNB_CHANNEL_PORT", 3840, 0, 65535);
   const shopPort = overrides.shopPort ?? parseIntEnv("BNB_SHOP_PORT", 3841, 0, 65535);
@@ -213,6 +226,30 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     lucciRate:
       overrides.economy?.lucciRate ??
       parseFloatEnv("BNB_LUCCI_RATE", extEcon.lucciRate ?? DEFAULT_ECONOMY_CONFIG.lucciRate, 0.1, 100),
+    uncatalogedExtendPrice:
+      overrides.economy?.uncatalogedExtendPrice ??
+      parseIntEnv(
+        "BNB_UNCATALOGED_EXTEND_PRICE",
+        extEcon.uncatalogedExtendPrice ?? DEFAULT_ECONOMY_CONFIG.uncatalogedExtendPrice,
+        0,
+        0xffff_ffff,
+      ),
+    uncatalogedExtendDays:
+      overrides.economy?.uncatalogedExtendDays ??
+      parseIntEnv(
+        "BNB_UNCATALOGED_EXTEND_DAYS",
+        extEcon.uncatalogedExtendDays ?? DEFAULT_ECONOMY_CONFIG.uncatalogedExtendDays,
+        1,
+        3650,
+      ),
+    uncatalogedSellLucci:
+      overrides.economy?.uncatalogedSellLucci ??
+      parseIntEnv(
+        "BNB_UNCATALOGED_SELL_LUCCI",
+        extEcon.uncatalogedSellLucci ?? DEFAULT_ECONOMY_CONFIG.uncatalogedSellLucci,
+        0,
+        0xffff_ffff,
+      ),
   };
 
   return {

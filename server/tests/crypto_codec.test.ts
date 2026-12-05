@@ -20,6 +20,8 @@ import {
   parseBomberAttr,
   parseItemAttr,
   parseMapGroup,
+  parseMapHeader,
+  parseObjectTableIndex,
   parsePackIndex,
   readAndVerifyPackEntry,
   verifyPackEntryCrc,
@@ -441,5 +443,155 @@ describe("Pack archive (.idx / .idd / .idd.zip) decoder (CA.exe sub_6FBE50 / sub
       expected: 0xc86f4c4c,
       actual: 0xc86f4c4c,
     });
+    expect(report.objectTables).toEqual([
+      {
+        pack: "CharTE",
+        name: "ObjectTable/CharTEObjectTable",
+        entryCount: 726,
+        directoryCount: expect.any(Number),
+        leafCount: expect.any(Number),
+      },
+      {
+        pack: "EmoTE",
+        name: "ObjectTable/EmoTEObjectTable",
+        entryCount: 1668,
+        directoryCount: expect.any(Number),
+        leafCount: expect.any(Number),
+      },
+    ]);
+    for (const ot of report.objectTables) {
+      expect(ot.directoryCount + ot.leafCount).toBe(ot.entryCount);
+    }
+    expect(report.warnings).toEqual([]);
+  });
+
+  test("parseMapHeader & parseObjectTableIndex synthetic + bounds checks", () => {
+    // Legacy map header (w0 < 1000 -> version=232, teamCount=8, perTeam=1)
+    const legacy = new Uint8Array((16 + 2 * 2 + 1) * 4);
+    const ldv = new DataView(legacy.buffer);
+    ldv.setUint32(0, 15, true); // width
+    ldv.setUint32(4, 13, true); // height
+    ldv.setUint32(8, 2, true); // spawnCount
+    ldv.setUint32(7 * 4, 500, true); // extraTimerMs
+    ldv.setUint32(8 * 4, 60000, true); // hurryUpMs
+    ldv.setUint32(9 * 4, 22000, true); // suddenDeathMs
+    ldv.setUint32(10 * 4, 11, true);
+    ldv.setUint32(13 * 4, 44, true);
+    ldv.setUint32(16 * 4, 1, true);
+    ldv.setUint32(17 * 4, 2, true);
+    ldv.setUint32(18 * 4, 13, true);
+    ldv.setUint32(19 * 4, 11, true);
+    ldv.setUint32(20 * 4, 7, true); // extraCount
+    const parsed = parseMapHeader(legacy);
+    expect(parsed.version).toBe(232);
+    expect(parsed.teamCount).toBe(8);
+    expect(parsed.perTeam).toBe(1);
+    expect(parsed.maxTeamSlots).toBe(8);
+    expect(parsed.width).toBe(15);
+    expect(parsed.height).toBe(13);
+    expect(parsed.spawnCount).toBe(2);
+    expect(parsed.effectiveMaxPlayers).toBe(2);
+    expect(parsed.extraTimerMs).toBe(500);
+    expect(parsed.hurryUpMs).toBe(60000);
+    expect(parsed.suddenDeathMs).toBe(22000);
+    expect(parsed.flags).toEqual([11, 0, 0, 44]);
+    expect(parsed.spawns).toEqual([
+      { x: 1, y: 2 },
+      { x: 13, y: 11 },
+    ]);
+    expect(parsed.extraCount).toBe(7);
+    expect(parsed.mapCrc0).toBe(crc32(0, legacy));
+
+    // Error boundaries
+    expect(() => parseMapHeader(new Uint8Array(32))).toThrow();
+    const badDims = legacy.slice();
+    new DataView(badDims.buffer).setUint32(0, 0, true);
+    expect(() => parseMapHeader(badDims)).toThrow();
+    const badSpawns = legacy.slice();
+    new DataView(badSpawns.buffer).setUint32(8, 65, true);
+    expect(() => parseMapHeader(badSpawns)).toThrow();
+    expect(() => parseMapHeader(legacy.subarray(0, legacy.length - 4))).toThrow();
+
+    // Synthetic ObjectTable index (1 dir + 1 leaf + 4 payload bytes)
+    const dirName = encodeCp950("Dir");
+    const leafName = encodeCp950("Dir/Item");
+    const tblEnd = 4 + (4 + dirName.length + 4) + (4 + leafName.length + 4);
+    const otBuf = new Uint8Array(tblEnd + 4);
+    const odv = new DataView(otBuf.buffer);
+    let p = 0;
+    odv.setUint32(p, 2, true); p += 4;
+    odv.setUint32(p, dirName.length, true); p += 4;
+    otBuf.set(dirName, p); p += dirName.length;
+    odv.setInt32(p, -1, true); p += 4;
+    odv.setUint32(p, leafName.length, true); p += 4;
+    otBuf.set(leafName, p); p += leafName.length;
+    odv.setInt32(p, tblEnd, true);
+    const ot = parseObjectTableIndex(otBuf);
+    expect(ot.entryCount).toBe(2);
+    expect(ot.directoryCount).toBe(1);
+    expect(ot.leafCount).toBe(1);
+    expect(ot.tableEndOffset).toBe(tblEnd);
+    expect(ot.entries).toEqual([
+      { name: "Dir", offset: -1 },
+      { name: "Dir/Item", offset: tblEnd },
+    ]);
+    // Out-of-bounds leaf offset rejected
+    odv.setInt32(tblEnd - 4, otBuf.length + 10, true);
+    expect(() => parseObjectTableIndex(otBuf)).toThrow();
+  });
+
+  test("real TW v34 ObjectTable indices (CharTE/EmoTE) & Map/* binary streaming audit (Fx.idd.zip)", async () => {
+    const assetsDir = join(import.meta.dir, "..", "..");
+    // CharTE & EmoTE ObjectTables match exact tableEndOffset === first leaf offset
+    const charIdx = parsePackIndex(new Uint8Array(readFileSync(join(assetsDir, "CharTE.idx"))), PACK_KEY_TE);
+    const charEnt = charIdx.byLowerName.get("objecttable/charteobjecttable")!;
+    const charDec = await readAndVerifyPackEntry(assetsDir, "CharTE", charEnt);
+    expect(charDec.crc.ok).toBe(true);
+    const charOt = parseObjectTableIndex(charDec.data);
+    expect(charOt.entryCount).toBe(726);
+    expect(charOt.tableEndOffset).toBe(21851);
+    expect(charOt.entries[0]).toEqual({ name: "_ForITE", offset: -1 });
+    expect(charOt.entries[1]).toEqual({ name: "_ForITE/C00", offset: 21851 });
+
+    const emoIdx = parsePackIndex(new Uint8Array(readFileSync(join(assetsDir, "EmoTE.idx"))), PACK_KEY_TE);
+    const emoEnt = emoIdx.byLowerName.get("objecttable/emoteobjecttable")!;
+    const emoDec = await readAndVerifyPackEntry(assetsDir, "EmoTE", emoEnt);
+    expect(emoDec.crc.ok).toBe(true);
+    const emoOt = parseObjectTableIndex(emoDec.data);
+    expect(emoOt.entryCount).toBe(1668);
+    expect(emoOt.tableEndOffset).toBe(45779);
+    expect(emoOt.entries[1]).toEqual({ name: "_ForITE/C00", offset: 45779 });
+
+    // Single streaming pass over Fx.idd.zip for all 12 DEFAULT_MAPS
+    const report = await inspectClientAssets(assetsDir, DEFAULT_MAPS, { verifyMaps: true });
+    expect(report.ok).toBe(true);
+    expect(report.errors).toEqual([]);
+    expect(report.mapBinaryChecks.length).toBe(DEFAULT_MAPS.length);
+    for (const m of report.mapBinaryChecks) {
+      expect(m.crcOk).toBe(true);
+      expect(m.header).not.toBeNull();
+      expect(m.header!.version).toBe(1000);
+      expect(m.header!.width).toBe(15);
+      expect(m.header!.height).toBe(13);
+    }
+    const byEntry = new Map(report.mapBinaryChecks.map((m) => [m.entryName, m.header!]));
+    expect(byEntry.get("Map/Camp01")!.teamCount).toBe(2);
+    expect(byEntry.get("Map/Camp01")!.perTeam).toBe(4);
+    expect(byEntry.get("Map/Camp01")!.spawnCount).toBe(8);
+    expect(byEntry.get("Map/Village10")!.spawnCount).toBe(6);
+    expect(byEntry.get("Map/Village10")!.spawns).toEqual([
+      { x: 0, y: 0 },
+      { x: 13, y: 1 },
+      { x: 14, y: 12 },
+      { x: 1, y: 11 },
+      { x: 7, y: 0 },
+      { x: 6, y: 12 },
+    ]);
+    expect(byEntry.get("Map/Desert01")!.spawnCount).toBe(4);
+    expect(byEntry.get("Map/Ice01")!.spawnCount).toBe(4);
+    expect(byEntry.get("Map/Mine01")!.spawnCount).toBe(6);
+    expect(byEntry.get("Map/Patrit14")!.spawnCount).toBe(8);
+    // 4 advisory warnings where DEFAULT_MAPS maxPlayers=8 exceeds binary spawnCount (4 or 6)
+    expect(report.warnings.length).toBe(4);
   });
 });

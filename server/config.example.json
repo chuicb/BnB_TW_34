@@ -10,7 +10,10 @@
     "marketTaxBps": 500,
     "giftExpireDays": 30,
     "expRate": 1.0,
-    "lucciRate": 1.0
+    "lucciRate": 1.0,
+    "uncatalogedExtendPrice": 500,
+    "uncatalogedExtendDays": 30,
+    "uncatalogedSellLucci": 100
   },
   "extraShopItems": [
     {

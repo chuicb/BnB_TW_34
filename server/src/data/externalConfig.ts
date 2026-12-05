@@ -255,6 +255,9 @@ export function parseExternalConfigJson(
     const ge = readOptInt(root.economy, "giftExpireDays", 0, 3650, "economy");
     const er = readOptNum(root.economy, "expRate", 0.1, 100, "economy");
     const lr = readOptNum(root.economy, "lucciRate", 0.1, 100, "economy");
+    const uep = readOptInt(root.economy, "uncatalogedExtendPrice", 0, MAX_U32_VAL, "economy");
+    const ued = readOptInt(root.economy, "uncatalogedExtendDays", 1, 3650, "economy");
+    const usl = readOptInt(root.economy, "uncatalogedSellLucci", 0, MAX_U32_VAL, "economy");
     if (sl !== undefined) econ.starterLucci = sl;
     if (sc !== undefined) econ.starterCash = sc;
     if (mf !== undefined) econ.megaphoneFee = mf;
@@ -264,6 +267,9 @@ export function parseExternalConfigJson(
     if (ge !== undefined) econ.giftExpireDays = ge;
     if (er !== undefined) econ.expRate = er;
     if (lr !== undefined) econ.lucciRate = lr;
+    if (uep !== undefined) econ.uncatalogedExtendPrice = uep;
+    if (ued !== undefined) econ.uncatalogedExtendDays = ued;
+    if (usl !== undefined) econ.uncatalogedSellLucci = usl;
     out.economy = econ;
   }
   if (root.extraShopItems !== undefined) {

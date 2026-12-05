@@ -26,11 +26,11 @@
 | `283` | `0x011B` | `sub_57A0BB` (`flag=0`), `sub_612C03` (`flag=1`) | `u32 shopItemId`, `str targetName`, `str giftMsg`, *`[if KR(1)/VN(64) TW=停用: str pwd]`*, `u8 isFromBasket` (`0`/`1`) | **贈送禮物（Gift Item）** |
 | `284` | `0x011C` | `sub_4AA48D` / `sub_4AEF28` | `str couponCode`, `str targetName`（自用為空字串 `""`） | 兌換序號／酷碰券（Coupon） |
 | `285` | `0x011D` | `sub_50903B` (`50BE81` / `50BBA1` / `4FF6D0`) | *(empty)* | **請求重送 `fxdynmapinfo.ssd` 動態地圖清單**（本地檔缺失或雜湊不符時送出，回 **`S→C 206`** `sub_50BED9`；切勿回 `S→C 200(1)`！） |
-| `286` | `0x011E` | `sub_610886` (`L468604`) | `u32 itemId` (`*(itemInfo+8)`), `u32 itemUid` | **道具回售換半價 Lucci**（`itemId` 在前、`itemUid` 在後；回覆 `S→C 212`） |
+| `286` | `0x011E` | `sub_610886` (`L468604`) | `u32 itemId` (`*(itemInfo+8)`), `u32 itemUid` | **道具回售換半價 Lucci**（`itemId` 在前、`itemUid` 在後；回覆 `S→C 212`；Phase 37：未收錄道具 fallback 可由 `economy.uncatalogedSellLucci` / `BNB_UNCATALOGED_SELL_LUCCI` 設定，預設 `100`、`0` 拒絕） |
 | `287` | `0x011F` | `sub_4DF000` (3 sites) | `u8 playerIdx`, `str field1`, `str field2` | 使用改名／密碼／特殊功能券（Phase 36：支援 2 字串 `sub_4DF000` 原生格式、1 字串格式及舊版 `u32 itemUid, str newName`） |
 | `288` | `0x0120` | `sub_63AFFB` (`L507070`) | *(empty)* | **問號優惠券輪盤停止（`Shop/S_BtStopAni`）**（回覆 `S→C 214`） |
-| `289` | `0x0121` | `sub_639D3A` (`L506245`) | `u32 couponUid` | **刪除折扣優惠券（`"DeleteDC"`）** |
-| `291` | `0x0123` | `sub_585EFA` | `u32 playerIdx`, `u32 count`, `count × (u32 itemId, u32 field59, u32 field74)` | GM / 商場 FxItem 屬性更新（後接 C→S `364 "/sc" "UpdateFxItem"`） |
+| `289` | `0x0121` | `sub_639D3A` (`L506245`) | `u32 couponUid` | **刪除折扣優惠券（`"DeleteDC"`）**（伺服器相容領取同 PK 未領禮物；Phase 37：支援 2P 同連線領取且禁止跨連線） |
+| `291` | `0x0123` | `sub_585EFA` | `u32 playerIdx`, `u32 count`, `count × (u32 itemId, u32 field59, u32 field74)` | GM / 商場 FxItem 屬性更新（後接 C→S `364 "/sc" "UpdateFxItem"`；單 `u32` 舊格式拒絕禮物 Phase 37 支援 2P 同連線） |
 | `292` | `0x0124` | `sub_598DF5` | `str targetName` | 查詢對方 MyInfo 留言／戰績 |
 | `293` | `0x0125` | `sub_58D1EB` | `str targetName` | 查詢對方商場／衣櫃預覽 |
 | `295` | `0x0127` | `sub_598BB3` | `u8 playerIdx`, `str text` | 更新個人簽名／心情小語 |
@@ -79,7 +79,7 @@
 | `327` | `0x0147` | `sub_5DECBD` | `u8 playerIdx` | 進入市集／請求我的拍賣資料 |
 | `328` | `0x0148` | `sub_5DD664` | `u8 mainCat`, `u8 subCat`, `u16 page`, `u8 sortType` | 依分類瀏覽市集商品清單 |
 | `329` | `0x0149` | `sub_5E2669` | `u32 itemId`, `u32 price` | 上架販售道具（回 `S→C 284`：`u16 res, u32 itemId`） |
-| `330` | `0x014A` | `sub_5DB948` | `u32 listingId` | 下架／取消上架（回 `S→C 285`：`u16 res, u32 itemId`） |
+| `330` | `0x014A` | `sub_5DB948` | `u32 listingId` | 下架／取消上架（回 `S→C 285`：`u16 res, u32 itemId`；Phase 37：支援 2P 取消自己同連線之掛單） |
 | `331` | `0x014B` | `sub_5DBA7A` | `str keyword`, `u16 page`, `u8 sortType` | 關鍵字搜尋市集商品 |
 | `332` | `0x014C` | `sub_5DF3EA` (`L422964`) | `u8 playerIdx`, `u32 withdrawAmount`（`j__atol` 輸入框提領金額，非 `listingId`！） | 提領市集收益 Lucci（回 `S→C 287`：`u16 res, u32 newPlayerLucci, u32 remainMarketLucci`） |
 | `333` | `0x014D` | `sub_5E491F` | `u32 listingId` | 購買市集商品 |
@@ -137,12 +137,12 @@
 | `374` | `0x0176` | `TCP` | `sub_5E9547` | `u16 slotIdx`, `u8 state` | 廣場角色狀態變更 |
 | `375` | `0x0177` | `TCP` | `sub_5EBB42` (`L433216`) | `u16 slotIdx`, `u8 tileX`, `u8 tileY` | **廣場放置骨牌**（檢查 `sub_5F5E73` / `DominoNotInit` / `DominoDisablePos`；回 **`S→C 346`** `sub_5E87C8`） |
 | `376` | `0x0178` | `TCP` | `CGOSquareBomber::sub_5E632C` (`L428445`) | `u16 slotIdx`, `u32 dominoId`, `u8 tileX`, `u8 tileY` | **廣場延伸骨牌**（依 `dword_8C81BC` 轉換 `(dx,dy)→dir∈0..3`；回 **`S→C 347`** `sub_5E8B8B`，非法／反轉／已點燃／滿格回 `S→C 345`） |
-| `377` | `0x0179` | `TCP` | `60278F`, `602B74` + `60FFF4` (`L454071`) | `u32 itemId`, `u32 guildMarkCode` | 背包使用**公會徽章**道具（`type == 0`，回覆 `S→C 353`） |
+| `377` | `0x0179` | `TCP` | `60278F`, `602B74` + `60FFF4` (`L454071`) | `u32 itemId`, `u32 guildMarkCode` | 背包使用**公會徽章**道具（`type == 0`，回覆 `S→C 353`；Phase 37：支援 2P 會長並回傳實際 `playerIdx` `0|1`） |
 | `378` | `0x017A` | `TCP` | `sub_5EE11E` | `u16 targetSlot` | 廣場互動（**`IsNation(1)` KR 專用**，TW 僅送出？註：`if (IsNation(1))` 才送） |
 | `379` | `0x017B` | `TCP` | `sub_5EBA2C` | `u16 mySlot`, `u16 targetSlot` | 廣場向玩家發起互動／小遊戲 |
 | `380` | `0x017C` | `TCP` | `sub_5EF20B` | `u16 mySlot`, `u16 targetSlot`, `u8 code` (`0`=同意, `2`=申請者無效, `3`=拒絕, `4`=自動拒絕) | 廣場回覆玩家 PK 申請 |
 | `382` | `0x017E` | `TCP` | `sub_5EB200` | `u8 mapW`, `u8 mapH`, `u16 count`, `count × (u8 y, u8 x)` | 廣場地圖可走／物品格子回報 |
-| `383` | `0x017F` | `TCP` | `60278F` (`L454064`) | `u32 itemId` | 背包使用**公會人數上限擴充**道具（`type == 2`，回覆 `S→C 356`） |
+| `383` | `0x017F` | `TCP` | `60278F` (`L454064`) | `u32 itemId` | 背包使用**公會人數上限擴充**道具（`type == 2`，回覆 `S→C 356`；Phase 37：支援 2P 會長並回傳實際 `playerIdx` `0|1`） |
 | `384` | `0x0180` | `TCP` | `436D08` (`0`), `436E77` (`1`), `436FC9` (`2`) | `u8 type`, `u32 param`, `u32 chunkCnt`, `chunkCnt × str pipeSeparated`（`type 0/1` 每 30 個整數切段；`type 2` 每 3 個字串切段，以 `"\|"` 分隔） | 客戶端行為／系統遙測批次上報 |
 | `385` | `0x0181` | `TCP` | `sub_5CF2CD`（`CLoginStageChina`） | `3 × u8`（各 `0..99`） | 密保卡（E-Card）3 組座標驗證（CN） |
 | `386` | `0x0182` | `TCP` | `sub_5CF44A`（`CLoginStageChina`） | 2 輪（1P/2P）：`u8 hasCard`；若 `1` 接 `3 × u8`（`0..99`） | 雙人密保卡驗證（CN） |

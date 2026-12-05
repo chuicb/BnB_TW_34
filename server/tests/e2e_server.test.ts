@@ -9600,4 +9600,339 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       p36Srv.stop();
     }
   });
+
+  test("53) Phase 37: 2P guild chat/items/gifts/market cancel, configurable uncataloged economy fallbacks & inspect-assets --maps", async () => {
+    const p37Srv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        dbPath: ":memory:",
+        assetsDir: "..",
+        economy: {
+          uncatalogedExtendPrice: 777,
+          uncatalogedExtendDays: 14,
+          uncatalogedSellLucci: 250,
+        },
+      }),
+    );
+
+    const openDuoWithTokens = async (u1: string, u2: string) => {
+      const lc = await TestClient.open(p37Srv.ports.loginTcp);
+      const auth = PacketWriter.withOpcode(2, 2);
+      auth.u8(2);
+      auth.encStr(u1, ENC_STR_KEY_USER);
+      auth.encStr("pw", ENC_STR_KEY_PASS);
+      auth.encStr(u2, ENC_STR_KEY_USER);
+      auth.encStr("pw", ENC_STR_KEY_PASS);
+      auth.raw(new Uint8Array(16));
+      auth.u32(0);
+      auth.u32(0x7f000001);
+      lc.send(auth);
+      const res = parseSc4LoginOk((await lc.waitOpcode(4)).reader);
+      expect(res.length).toBe(2);
+      lc.close();
+
+      const ch = await TestClient.open(p37Srv.ports.channelTcp);
+      const c6 = PacketWriter.withOpcode(6, 2);
+      c6.u8(2);
+      c6.str(u1);
+      c6.u32(res[0]!.authKey);
+      c6.str(u2);
+      c6.u32(res[1]!.authKey);
+      ch.send(c6);
+      await ch.waitOpcode(196);
+      await ch.waitOpcode(78);
+      return { ch, k1: res[0]!.authKey, k2: res[1]!.authKey };
+    };
+
+    try {
+      const duoA = await openDuoWithTokens("p37_a1", "p37_a2");
+      const duoB = await openDuoWithTokens("p37_b1", "p37_b2");
+      const soloAlpha = await loginAndEnterChannel(p37Srv, "p37_sa", "pw");
+      const soloBeta = await loginAndEnterChannel(p37Srv, "p37_sb", "pw");
+      const soloNone = await loginAndEnterChannel(p37Srv, "p37_sn", "pw");
+
+      const chA1 = p37Srv.db.getCharacterByNickname("p37_a1")!;
+      const chA2 = p37Srv.db.getCharacterByNickname("p37_a2")!;
+      const chB1 = p37Srv.db.getCharacterByNickname("p37_b1")!;
+      const chB2 = p37Srv.db.getCharacterByNickname("p37_b2")!;
+      const chSA = p37Srv.db.getCharacterByNickname("p37_sa")!;
+      const chSB = p37Srv.db.getCharacterByNickname("p37_sb")!;
+
+      // Create GuildAlpha with master = p37_a2 (2P on duoA; 1P p37_a1 stays guildless!)
+      // Add p37_b2 (2P on duoB) and p37_sa to GuildAlpha.
+      // Create GuildBeta with master = p37_b1 (1P on duoB) and member p37_sb.
+      const gAlpha = p37Srv.db.createGuild(chA2.id, "Alpha37", "", "", "A37")!;
+      expect(gAlpha).not.toBeNull();
+      p37Srv.db.addGuildMemberDirect(gAlpha.id, chB2.id);
+      p37Srv.db.addGuildMemberDirect(gAlpha.id, chSA.id);
+      const gBeta = p37Srv.db.createGuild(chB1.id, "Beta37", "", "", "B37")!;
+      expect(gBeta).not.toBeNull();
+      p37Srv.db.addGuildMemberDirect(gBeta.id, chSB.id);
+      for (const id of [chA2.id, chB1.id, chB2.id, chSA.id, chSB.id]) {
+        p37Srv.world.syncCharacterCache(id);
+      }
+
+      // (1) C->S 47 2P guild chat routing + anti-spoof
+      // 1a) duoA (1P guildless, 2P in GuildAlpha) sends guildId=0 -> resolves to 2P (p37_a2)
+      const gc1 = PacketWriter.withOpcode(47, 2);
+      gc1.u32(0);
+      gc1.u8(1);
+      gc1.str("hello from A2");
+      duoA.ch.send(gc1);
+      for (const cl of [duoA.ch, duoB.ch, soloAlpha.chClient]) {
+        const p17 = (await cl.waitOpcode(17)).reader;
+        expect(p17.str()).toBe("[公會] p37_a2 : hello from A2");
+        expect(p17.u32()).toBe(gAlpha.id);
+        expect(p17.u8()).toBe(0);
+      }
+      expect(await soloBeta.chClient.waitOpcode(17, 60).then(() => true, () => false)).toBe(false);
+
+      // 1b) duoB (1P in GuildBeta, 2P in GuildAlpha) sends guildId=gAlpha.id -> resolves to p37_b2!
+      const gc2 = PacketWriter.withOpcode(47, 2);
+      gc2.u32(gAlpha.id);
+      gc2.u8(1);
+      gc2.str("B2 alpha msg");
+      duoB.ch.send(gc2);
+      const p17b = (await soloAlpha.chClient.waitOpcode(17)).reader;
+      expect(p17b.str()).toBe("[公會] p37_b2 : B2 alpha msg");
+      expect(p17b.u32()).toBe(gAlpha.id);
+      await duoA.ch.waitOpcode(17);
+      await duoB.ch.waitOpcode(17);
+      expect(await soloBeta.chClient.waitOpcode(17, 60).then(() => true, () => false)).toBe(false);
+
+      // 1c) duoA tries to spoof GuildBeta (neither 1P nor 2P is a member) -> dropped
+      const gcSpoof = PacketWriter.withOpcode(47, 2);
+      gcSpoof.u32(gBeta.id);
+      gcSpoof.u8(1);
+      gcSpoof.str("spoof beta");
+      duoA.ch.send(gcSpoof);
+      expect(await soloBeta.chClient.waitOpcode(17, 60).then(() => true, () => false)).toBe(false);
+
+      // (2) C->S 377 (SC 353) & C->S 383 (SC 356): 2P guild master consumes own items & emits playerIdx=1
+      p37Srv.db.addInventoryItem(chA2.id, 3002, 1, 0); // guild_mark
+      p37Srv.db.addInventoryItem(chA2.id, 3004, 1, 0); // guild_limit
+      const beforeLimit = p37Srv.db.getGuildById(gAlpha.id)!.member_limit;
+
+      const useMark = PacketWriter.withOpcode(377, 2);
+      useMark.u32(3002);
+      useMark.u32(0x13579);
+      duoA.ch.send(useMark);
+      const r353 = (await duoA.ch.waitOpcode(353)).reader;
+      expect(r353.u8()).toBe(0);
+      expect(r353.u32()).toBe(3002);
+      expect(r353.u8()).toBe(1); // 2P playerIdx!
+      expect(p37Srv.db.getGuildById(gAlpha.id)!.mark).toBe(0x13579);
+      expect(p37Srv.db.getInventory(chA2.id).some((i) => i.item_id === 3002)).toBe(false);
+
+      const useLim = PacketWriter.withOpcode(383, 2);
+      useLim.u32(3004);
+      duoA.ch.send(useLim);
+      const r356 = (await duoA.ch.waitOpcode(356)).reader;
+      expect(r356.u8()).toBe(0);
+      expect(r356.u32()).toBe(3004);
+      expect(r356.u8()).toBe(1); // 2P playerIdx!
+      expect(p37Srv.db.getGuildById(gAlpha.id)!.member_limit).toBe(beforeLimit + 10);
+      expect(p37Srv.db.getInventory(chA2.id).some((i) => i.item_id === 3004)).toBe(false);
+
+      // Error code precedence preserved: 27 (master missing item), 25 (non-master member), 24 (not member)
+      const useMarkAgain = PacketWriter.withOpcode(377, 2);
+      useMarkAgain.u32(3002);
+      useMarkAgain.u32(0x99);
+      duoA.ch.send(useMarkAgain);
+      expect((await duoA.ch.waitOpcode(353)).reader.u8()).toBe(27);
+
+      const nonMasterMark = PacketWriter.withOpcode(377, 2);
+      nonMasterMark.u32(3002);
+      nonMasterMark.u32(0x99);
+      soloAlpha.chClient.send(nonMasterMark);
+      expect((await soloAlpha.chClient.waitOpcode(353)).reader.u8()).toBe(25);
+
+      const noGuildLim = PacketWriter.withOpcode(383, 2);
+      noGuildLim.u32(3004);
+      soloNone.chClient.send(noGuildLim);
+      expect((await soloNone.chClient.waitOpcode(356)).reader.u8()).toBe(24);
+
+      // (3) C->S 289 (claim) & C->S 291 (reject) for 2P pending gifts + cross-session protection
+      const gClaim = p37Srv.db.addGift(chA2.id, "p37_sa", 1001, 1, "for 2P claim");
+      const gReject = p37Srv.db.addGift(chA2.id, "p37_sa", 1001, 1, "for 2P reject");
+      const gOther = p37Srv.db.addGift(chSA.id, "p37_sb", 1001, 1, "for SA only");
+      const a1InvBefore = p37Srv.db.getInventory(chA1.id).length;
+      const a2InvBefore = p37Srv.db.getInventory(chA2.id).length;
+
+      const claimW = PacketWriter.withOpcode(289, 2);
+      claimW.u32(gClaim.id);
+      duoA.ch.send(claimW);
+      await duoA.ch.waitOpcode(196);
+      expect((await duoA.ch.waitOpcode(214)).reader.u32()).toBe(0);
+      expect(p37Srv.db.getInventory(chA1.id).length).toBe(a1InvBefore);
+      expect(p37Srv.db.getInventory(chA2.id).length).toBe(a2InvBefore + 1);
+
+      const rejW = PacketWriter.withOpcode(291, 2);
+      rejW.u32(gReject.id);
+      duoA.ch.send(rejW);
+      expect((await duoA.ch.waitOpcode(214)).reader.u32()).toBe(0);
+      expect(p37Srv.db.getUnclaimedGifts(chA2.id).length).toBe(0);
+      expect(p37Srv.db.getInventory(chA2.id).length).toBe(a2InvBefore + 1);
+
+      // Cross-session claim & reject attempts cannot touch soloAlpha's gift
+      const stealClaim = PacketWriter.withOpcode(289, 2);
+      stealClaim.u32(gOther.id);
+      duoA.ch.send(stealClaim);
+      expect((await duoA.ch.waitOpcode(214)).reader.u32()).toBe(0);
+      const stealRej = PacketWriter.withOpcode(291, 2);
+      stealRej.u32(gOther.id);
+      duoA.ch.send(stealRej);
+      expect((await duoA.ch.waitOpcode(214)).reader.u32()).toBe(0);
+      expect(p37Srv.db.getUnclaimedGifts(chSA.id).some((g) => g.id === gOther.id)).toBe(true);
+
+      // (4) C->S 330 (SC 285): 2P can cancel own UserMarket listing on shared duo Shop session
+      const a2Item = p37Srv.db.addInventoryItem(chA2.id, 1001, 1, 0);
+      const a2List = p37Srv.db.createMarketListing(chA2.id, a2Item.uid, 1234, 0, 0)!;
+      const saItem = p37Srv.db.addInventoryItem(chSA.id, 1001, 1, 0);
+      const saList = p37Srv.db.createMarketListing(chSA.id, saItem.uid, 2345, 0, 0)!;
+      expect(a2List).not.toBeNull();
+      expect(saList).not.toBeNull();
+
+      const duoShop = await TestClient.open(p37Srv.ports.shopTcp);
+      const s6 = PacketWriter.withOpcode(6, 2);
+      s6.u8(2);
+      s6.str("p37_a1");
+      s6.u32(duoA.k1);
+      s6.str("p37_a2");
+      s6.u32(duoA.k2);
+      duoShop.send(s6);
+      await duoShop.waitOpcode(196);
+
+      const can2P = PacketWriter.withOpcode(330, 2);
+      can2P.u32(a2List.id);
+      duoShop.send(can2P);
+      const r285ok = (await duoShop.waitOpcode(285)).reader;
+      expect(r285ok.u16()).toBe(0);
+      expect(r285ok.u32()).toBe(1001);
+      await duoShop.waitOpcode(196);
+
+      // Cannot cancel another session's listing
+      const canOther = PacketWriter.withOpcode(330, 2);
+      canOther.u32(saList.id);
+      duoShop.send(canOther);
+      const r285fail = (await duoShop.waitOpcode(285)).reader;
+      expect(r285fail.u16()).toBe(-21 & 0xffff);
+      expect(r285fail.u32()).toBe(0);
+      duoShop.close();
+
+      // (5) Configurable uncataloged fallbacks (CS 285: 777L/14d, CS 286: 250L)
+      const uncatExp0 = Date.now() + 2 * 86400_000;
+      const uncatInv = p37Srv.db.addInventoryItem(chSA.id, 999001, 1, uncatExp0);
+      const lucci0 = p37Srv.db.getCharacterById(chSA.id)!.lucci;
+
+      const extW = PacketWriter.withOpcode(285, 2);
+      extW.u32(uncatInv.uid);
+      soloAlpha.chClient.send(extW);
+      expect((await soloAlpha.chClient.waitOpcode(200)).reader.u8()).toBe(2);
+      expect(p37Srv.db.getCharacterById(chSA.id)!.lucci).toBe(lucci0 - 777);
+      const uncatAfterExt = p37Srv.db.getInventoryItem(chSA.id, uncatInv.uid)!;
+      expect(uncatAfterExt.expire_ms).toBe(uncatExp0 + 14 * 86400_000);
+
+      const sellW = PacketWriter.withOpcode(286, 2);
+      sellW.u32(999001);
+      sellW.u32(uncatInv.uid);
+      soloAlpha.chClient.send(sellW);
+      const r212 = (await soloAlpha.chClient.waitOpcode(212)).reader;
+      expect(r212.u8()).toBe(0);
+      expect(r212.str()).toBe("p37_sa");
+      expect(r212.u32()).toBe(999001);
+      expect(r212.u32()).toBe(uncatInv.uid);
+      expect(r212.u32()).toBe(250);
+      expect(p37Srv.db.getCharacterById(chSA.id)!.lucci).toBe(lucci0 - 777 + 250);
+
+      // (5b) Strict lockdown (uncatalogedExtendPrice=0, uncatalogedSellLucci=0) rejects safely
+      const strictSrv = await startBnbServer(
+        loadConfig({
+          bindHost: "127.0.0.1",
+          publicIp: "127.0.0.1",
+          loginPort: 0,
+          loginUdpPort: 0,
+          channelPort: 0,
+          shopPort: 0,
+          squarePort: 0,
+          udpRelayPort: 0,
+          dbPath: ":memory:",
+          assetsDir: "..",
+          economy: {
+            uncatalogedExtendPrice: 0,
+            uncatalogedSellLucci: 0,
+          },
+        }),
+      );
+      try {
+        const su = await loginAndEnterChannel(strictSrv, "p37_strict", "pw");
+        const sCh = strictSrv.db.getCharacterByNickname("p37_strict")!;
+        const sInv = strictSrv.db.addInventoryItem(sCh.id, 999002, 1, Date.now() + 86400_000);
+        const sLucci0 = strictSrv.db.getCharacterById(sCh.id)!.lucci;
+
+        const se = PacketWriter.withOpcode(285, 2);
+        se.u32(sInv.uid);
+        su.chClient.send(se);
+        expect((await su.chClient.waitOpcode(200)).reader.u8()).toBe(1);
+
+        const ss = PacketWriter.withOpcode(286, 2);
+        ss.u32(999002);
+        ss.u32(sInv.uid);
+        su.chClient.send(ss);
+        expect((await su.chClient.waitOpcode(212)).reader.u8()).toBe(1);
+        expect(strictSrv.db.getCharacterById(sCh.id)!.lucci).toBe(sLucci0);
+        expect(strictSrv.db.getInventoryItem(sCh.id, sInv.uid)).not.toBeNull();
+        su.chClient.close();
+      } finally {
+        strictSrv.stop();
+      }
+
+      // (6) External JSON validation & runInspectAssets --maps CLI output
+      const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+      const { tmpdir } = await import("node:os");
+      const { join } = await import("node:path");
+      const tmpDir = mkdtempSync(join(tmpdir(), "bnb-p37-"));
+      try {
+        const cfgPath = join(tmpDir, "econ.json");
+        writeFileSync(
+          cfgPath,
+          JSON.stringify({
+            economy: {
+              uncatalogedExtendPrice: 0,
+              uncatalogedExtendDays: 7,
+              uncatalogedSellLucci: 0,
+            },
+          }),
+        );
+        const chk = runCheckConfig(cfgPath);
+        expect(chk).toContain("uncatExt=0L/7d uncatSell=0L");
+      } finally {
+        rmSync(tmpDir, { recursive: true, force: true });
+      }
+
+      const mapAudit = await runInspectAssets("..", { verifyMaps: true });
+      expect(mapAudit.ok).toBe(true);
+      expect(mapAudit.output).toContain("ObjTables : CharTE=726");
+      expect(mapAudit.output).toContain("MapHeaders: 12/12 server maps CRC+header verified");
+      expect(mapAudit.output).toContain("Map/Camp01");
+      expect(mapAudit.output).toContain("teams=2x4 spawns=8");
+      expect(mapAudit.output).toContain("[WARN] Map #");
+
+      duoA.ch.close();
+      duoB.ch.close();
+      soloAlpha.chClient.close();
+      soloBeta.chClient.close();
+      soloNone.chClient.close();
+      await Bun.sleep(25);
+    } finally {
+      p37Srv.stop();
+    }
+  });
 });

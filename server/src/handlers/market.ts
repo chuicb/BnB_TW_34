@@ -103,10 +103,17 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
 
 /** C->S 330 (sub_5DB948: u32 listingId): Cancel own listing -> S->C 285 (sub_5E0AFE: u16 res, u32 itemId). */
 export function handleMarketCancel(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 4) return;
+  if (!session.isAuthenticated || r.remaining < 4) return;
   const listingOrItemId = r.u32();
-  const cancelled = world.db.cancelMarketListing(p.character.id, listingOrItemId);
+  // Listing IDs are unique per seller; check all local session players (1P/2P) cleanly.
+  let cancelled: { ok: boolean; itemId: number } = { ok: false, itemId: 0 };
+  for (const pl of session.players) {
+    const attempt = world.db.cancelMarketListing(pl.character.id, listingOrItemId);
+    if (attempt.ok) {
+      cancelled = attempt;
+      break;
+    }
+  }
   const w = PacketWriter.withOpcode(285, 3);
   w.u16(cancelled.ok ? 0 : -21 & 0xffff); // sub_5DFE6D: -21 = UMErrInvalidSellingItem
   w.u32(cancelled.ok ? cancelled.itemId : 0); // sub_5E0AFE: passed to sub_604DAE & sub_61C8CF

@@ -595,8 +595,12 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
     return;
   }
   const def = world.shopItemMap.get(inv.item_id);
-  const renewPrice = def ? def.price : 500;
-  const renewDays = def && def.days > 0 ? def.days : 30;
+  if (!def && world.config.economy.uncatalogedExtendPrice <= 0) {
+    sendBuyFail(session, 1);
+    return;
+  }
+  const renewPrice = def ? def.price : world.config.economy.uncatalogedExtendPrice;
+  const renewDays = def && def.days > 0 ? def.days : world.config.economy.uncatalogedExtendDays;
   const renewCurrency = def?.currency ?? "lucci";
   const newExp = Math.max(Date.now(), inv.expire_ms) + renewDays * 86400000;
 
@@ -649,13 +653,13 @@ export function handleSellItem(world: WorldState, session: ClientSession, r: Pac
     return;
   }
   const def = world.shopItemMap.get(inv.item_id);
-  if (def && def.sellBackLucci <= 0) {
-    // Reject non-resellable items (e.g. cash tickets/bundles) so they aren't destroyed for 0 Lucci.
+  const basePayout = def ? def.sellBackLucci : world.config.economy.uncatalogedSellLucci;
+  if (basePayout <= 0) {
+    // Reject non-resellable items (and uncataloged items when uncatalogedSellLucci=0) so they aren't destroyed for 0 Lucci.
     w.u8(1);
     session.send(w);
     return;
   }
-  const basePayout = def ? def.sellBackLucci : 100;
   const payout =
     def && def.quantity > 1
       ? Math.max(1, Math.floor((basePayout * Math.min(def.quantity, Math.max(1, inv.quantity))) / def.quantity))
@@ -839,11 +843,14 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
  * NOTE: Never send S->C 214(2, id, 0) here — sub_58991E treats field 1 as Lucci reward!
  */
 export function handleClaimGift(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 4) return;
+  if (!session.isAuthenticated || r.remaining < 4) return;
   const targetId = r.u32();
-  if (claimPendingGift(world, p.character.id, targetId)) {
-    sendFullInventory(world, session);
+  // Gift IDs are globally unique primary keys; check all local session players (1P/2P) safely.
+  for (const pl of session.players) {
+    if (claimPendingGift(world, pl.character.id, targetId)) {
+      sendFullInventory(world, session);
+      break;
+    }
   }
   const w = PacketWriter.withOpcode(214, 3);
   w.u32(0); // rewardKind 0 = no-op ack (avoids granting targetId as free Lucci!)
@@ -855,11 +862,12 @@ export function handleClaimGift(world: WorldState, session: ClientSession, r: Pa
  * Safely acknowledges with S->C 214(u32 0) without granting fake Lucci.
  */
 export function handleRejectGift(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p) return;
+  if (!session.isAuthenticated) return;
   const first = r.remaining >= 4 ? r.u32() : 0;
   if (r.remaining === 0 && first > 0) {
-    world.db.rejectGift(p.character.id, first);
+    for (const pl of session.players) {
+      if (world.db.rejectGift(pl.character.id, first)) break;
+    }
   } else if (r.remaining >= 4) {
     // CA.exe sub_585EFA (L352438): u32 playerIdx, u32 count, count * (u32 itemId, u32 f59, u32 f74)
     const count = Math.min(r.u32(), Math.floor(r.remaining / 12));
@@ -1121,37 +1129,71 @@ export function handleShopBanner(world: WorldState, session: ClientSession): voi
 }
 
 /**
+ * Resolve which authenticated player (1P or 2P) on `session` is eligible to use a guild-master
+ * consumable (`guild_mark` or `guild_limit`) matching `idOrItemId`.
+ * Returns exact CA.exe error code (`24` NotGuildMember, `25` NotGuildMaster, `27` UseInvalidItem)
+ * when no local player satisfies all requirements.
+ */
+function resolveGuildMasterItemUser(
+  world: WorldState,
+  session: ClientSession,
+  idOrItemId: number,
+  role: "guild_mark" | "guild_limit",
+):
+  | {
+      ok: true;
+      playerIdx: number;
+      charId: number;
+      guildId: number;
+      invUid: number;
+      itemId: number;
+    }
+  | { ok: false; err: 24 | 25 | 27 } {
+  let anyMember = false;
+  let anyMaster = false;
+  const now = Date.now();
+  for (let i = 0; i < session.players.length; i++) {
+    const pl = session.players[i]!;
+    pl.character = world.db.getCharacterById(pl.character.id) ?? pl.character;
+    if (pl.character.guild_id <= 0) continue;
+    anyMember = true;
+    const guild = world.db.getGuildById(pl.character.guild_id);
+    if (!guild || guild.master_id !== pl.character.id) continue;
+    anyMaster = true;
+    const inv = world.db.resolveInventoryItem(pl.character.id, idOrItemId);
+    if (inv && world.shopItemMap.get(inv.item_id)?.role === role && !isInventoryExpired(inv, now)) {
+      return {
+        ok: true,
+        playerIdx: i,
+        charId: pl.character.id,
+        guildId: guild.id,
+        invUid: inv.uid,
+        itemId: inv.item_id,
+      };
+    }
+  }
+  return { ok: false, err: anyMaster ? 27 : anyMember ? 25 : 24 };
+}
+
+/**
  * C->S 377 (L454071 + sub_60FFF4: u32 itemId, u32 markCode): Use guild mark item from inventory
  * -> S->C 353 (sub_596A60: u8 err [0=ok, 24=NotGuildMember, 25=NotGuildMaster, 27=UseInvalidItem],
  *    [if 0: u32 itemId (sub_606E15 compares *(entry+0)), u8 playerIdx (0=1P, 1=2P)]).
  */
 export function handleUseGuildMarkItem(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 4) return;
-  p.character = world.db.getCharacterById(p.character.id) ?? p.character;
+  if (!session.isAuthenticated || r.remaining < 4) return;
   const idOrItemId = r.u32();
   const markCode = r.remaining >= 4 ? r.u32() : 0;
   const w = PacketWriter.withOpcode(353, 3);
-  if (p.character.guild_id <= 0) {
-    w.u8(24); // NotGuildMember
-    session.send(w);
-    return;
-  }
-  const guild = world.db.getGuildById(p.character.guild_id);
-  if (!guild || guild.master_id !== p.character.id) {
-    w.u8(25); // NotGuildMaster
-    session.send(w);
-    return;
-  }
-  const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId);
-  if (!inv || world.shopItemMap.get(inv.item_id)?.role !== "guild_mark" || isInventoryExpired(inv)) {
-    w.u8(27); // UseInvalidItem
+  const resolved = resolveGuildMasterItemUser(world, session, idOrItemId, "guild_mark");
+  if (!resolved.ok) {
+    w.u8(resolved.err);
     session.send(w);
     return;
   }
   const updated = world.db.db.transaction((): boolean => {
-    if (!world.db.consumeOneInventoryItem(p.character.id, inv.uid)) return false;
-    world.db.updateGuildMark(p.character.guild_id, markCode);
+    if (!world.db.consumeOneInventoryItem(resolved.charId, resolved.invUid)) return false;
+    world.db.updateGuildMark(resolved.guildId, markCode);
     return true;
   })();
   if (!updated) {
@@ -1161,8 +1203,8 @@ export function handleUseGuildMarkItem(world: WorldState, session: ClientSession
   }
 
   w.u8(0); // ok -> sub_606E15 removes item_id from playerIdx inventory & pops "GuildMarkChanged"
-  w.u32(inv.item_id);
-  w.u8(0); // playerIdx (0 = 1P)
+  w.u32(resolved.itemId);
+  w.u8(resolved.playerIdx);
   session.send(w);
 }
 
@@ -1172,32 +1214,19 @@ export function handleUseGuildMarkItem(world: WorldState, session: ClientSession
  *    [if 0: u32 itemId (sub_606E15 compares *(entry+0)), u8 playerIdx (0=1P, 1=2P)]).
  */
 export function handleUseGuildLimitItem(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 4) return;
-  p.character = world.db.getCharacterById(p.character.id) ?? p.character;
+  if (!session.isAuthenticated || r.remaining < 4) return;
   const idOrItemId = r.u32();
   const w = PacketWriter.withOpcode(356, 3);
-  if (p.character.guild_id <= 0) {
-    w.u8(24); // NotGuildMember
-    session.send(w);
-    return;
-  }
-  const guild = world.db.getGuildById(p.character.guild_id);
-  if (!guild || guild.master_id !== p.character.id) {
-    w.u8(25); // NotGuildMaster
-    session.send(w);
-    return;
-  }
-  const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId);
-  if (!inv || world.shopItemMap.get(inv.item_id)?.role !== "guild_limit" || isInventoryExpired(inv)) {
-    w.u8(27); // UseInvalidItem
+  const resolved = resolveGuildMasterItemUser(world, session, idOrItemId, "guild_limit");
+  if (!resolved.ok) {
+    w.u8(resolved.err);
     session.send(w);
     return;
   }
   const expanded = world.db.db.transaction((): boolean => {
-    const newLimit = world.db.expandGuildMemberLimit(guild.id, 10, 100);
+    const newLimit = world.db.expandGuildMemberLimit(resolved.guildId, 10, 100);
     if (newLimit === null) return false;
-    return world.db.consumeOneInventoryItem(p.character.id, inv.uid);
+    return world.db.consumeOneInventoryItem(resolved.charId, resolved.invUid);
   })();
   if (!expanded) {
     w.u8(27); // UseInvalidItem (already at max member_limit or item missing)
@@ -1206,7 +1235,7 @@ export function handleUseGuildLimitItem(world: WorldState, session: ClientSessio
   }
 
   w.u8(0); // ok -> sub_606E15 removes item_id from playerIdx inventory & pops "GuildMemberLimitChanged"
-  w.u32(inv.item_id);
-  w.u8(0); // playerIdx (0 = 1P)
+  w.u32(resolved.itemId);
+  w.u8(resolved.playerIdx);
   session.send(w);
 }

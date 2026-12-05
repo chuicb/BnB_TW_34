@@ -61,14 +61,15 @@ Commands:
   prune-qmark                                        Delete previous-day rows from qmark_daily
   prune-expired-gifts                                Delete unclaimed expired gifts (expire_at <= now)
   check-config [path]                                Validate external JSON config & merged catalogs (no DB writes)
-  inspect-assets [assetsDir] [--json]                Audit TW v34 .idx/.idd(.zip) packs, CRCs & map cross-check`;
+  inspect-assets [assetsDir] [--json] [--maps] [--all-maps]
+                                                     Audit TW v34 .idx/.idd(.zip) packs, CRCs, ObjectTables & Map/* headers`;
 
 interface ParsedArgs {
   positional: string[];
   flags: Map<string, string>;
 }
 
-const BOOLEAN_FLAGS = new Set(["help", "json"]);
+const BOOLEAN_FLAGS = new Set(["help", "json", "maps", "all-maps"]);
 
 function parseFlags(argv: string[]): ParsedArgs {
   const positional: string[] = [];
@@ -128,7 +129,7 @@ export function runCheckConfig(configPath?: string): string {
     `maps          : ${merged.maps.length} (+${cfg.extraMaps.length} override/extra)`,
     `packages      : ${merged.packageMap.size} bundles / ${merged.packages.length} entries (+${cfg.extraPackages.length} override/extra)`,
     `quests        : ${merged.quests.length} (+${cfg.extraQuests.length} override/extra)`,
-    `economy       : starter=${cfg.economy.starterLucci}L/${cfg.economy.starterCash}C tax=${cfg.economy.marketTaxBps}bps giftExp=${cfg.economy.giftExpireDays}d exp=${cfg.economy.expRate}x lucci=${cfg.economy.lucciRate}x`,
+    `economy       : starter=${cfg.economy.starterLucci}L/${cfg.economy.starterCash}C tax=${cfg.economy.marketTaxBps}bps giftExp=${cfg.economy.giftExpireDays}d exp=${cfg.economy.expRate}x lucci=${cfg.economy.lucciRate}x uncatExt=${cfg.economy.uncatalogedExtendPrice}L/${cfg.economy.uncatalogedExtendDays}d uncatSell=${cfg.economy.uncatalogedSellLucci}L`,
   ];
   const fxIdxPath = join(cfg.assetsDir, "Fx.idx");
   if (existsSync(fxIdxPath)) {
@@ -150,7 +151,7 @@ export function runCheckConfig(configPath?: string): string {
 /** Read-only audit of TW v34 client pack archives (.idx/.idd/.idd.zip), Attr/* CRCs & map cross-check. */
 export async function runInspectAssets(
   assetsDir?: string,
-  options: { json?: boolean; configPath?: string } = {},
+  options: { json?: boolean; configPath?: string; verifyMaps?: boolean; verifyAllMaps?: boolean } = {},
 ): Promise<{ output: string; ok: boolean }> {
   const effectiveCfg = (options.configPath ?? process.env.BNB_CONFIG_FILE ?? "").trim();
   const cfg = loadConfig({
@@ -158,14 +159,18 @@ export async function runInspectAssets(
     ...(assetsDir ? { assetsDir } : {}),
   });
   const merged = mergeServerCatalogs(cfg);
-  const report = await inspectClientAssets(cfg.assetsDir, merged.maps);
+  const report = await inspectClientAssets(cfg.assetsDir, merged.maps, {
+    verifyMaps: options.verifyMaps,
+    verifyAllMaps: options.verifyAllMaps,
+  });
 
   if (options.json) {
     return { output: JSON.stringify(report, null, 2), ok: report.ok };
   }
 
+  const warnSuffix = report.warnings.length > 0 ? `, ${report.warnings.length} warning(s)` : "";
   const lines: string[] = [
-    `Client Assets Audit (${report.assetsDir}): ${report.ok ? "OK" : `FAILED (${report.errors.length} issue(s))`}`,
+    `Client Assets Audit (${report.assetsDir}): ${report.ok ? `OK${warnSuffix}` : `FAILED (${report.errors.length} issue(s)${warnSuffix})`}`,
   ];
   for (const p of report.packs) {
     if (!p.idxPresent) {
@@ -191,11 +196,43 @@ export async function runInspectAssets(
       `  AttrTables: bombers=${report.bomberCount ?? "?"}, ships=${report.shipCount ?? "?"}, dropItems=${report.dropItemCount ?? "?"}, mapGroups=[${groups}]`,
     );
   }
+  if (report.objectTables.length > 0) {
+    const ots = report.objectTables
+      .map((t) => `${t.pack}=${t.entryCount}(${t.directoryCount}d/${t.leafCount}l)`)
+      .join(", ");
+    lines.push(`  ObjTables : ${ots}`);
+  }
   if (report.mapCrossCheck) {
     const mc = report.mapCrossCheck;
     lines.push(
       `  MapCheck  : ${mc.checked} server maps checked (missingFiles=${mc.missingFiles.length}, missingThemes=${mc.missingThemes.length})`,
     );
+  }
+  if (report.mapBinaryChecks.length > 0) {
+    const okCount = report.mapBinaryChecks.filter((m) => m.crcOk && m.header !== null).length;
+    lines.push(`  MapHeaders: ${okCount}/${report.mapBinaryChecks.length} server maps CRC+header verified`);
+    for (const m of report.mapBinaryChecks) {
+      if (m.header) {
+        const h = m.header;
+        lines.push(
+          `    #${String(m.id).padEnd(2)} ${m.entryName.padEnd(16)} v${h.version} ${h.width}x${h.height} teams=${h.teamCount}x${h.perTeam} spawns=${h.spawnCount} cfgMax=${m.configuredMaxPlayers ?? "-"} hurry=${h.hurryUpMs}ms crc0=0x${h.mapCrc0.toString(16).padStart(8, "0")}`,
+        );
+      } else {
+        lines.push(`    #${String(m.id).padEnd(2)} ${m.entryName.padEnd(16)} FAILED: ${m.error ?? "unknown"}`);
+      }
+    }
+  }
+  if (report.allMapsSummary) {
+    const a = report.allMapsSummary;
+    const dims = Object.entries(a.dimensions)
+      .map(([k, v]) => `${k}:${v}`)
+      .join(", ");
+    lines.push(
+      `  AllMaps   : ${a.crcOk}/${a.total} CRC OK (crcFail=${a.crcFailed}, parseFail=${a.parseFailed}, spawns=${a.minSpawns}..${a.maxSpawns}, dims=[${dims}])`,
+    );
+  }
+  for (const warn of report.warnings) {
+    lines.push(`  [WARN] ${warn}`);
   }
   for (const err of report.errors) {
     lines.push(`  [ERROR] ${err}`);
@@ -216,6 +253,8 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
     const res = await runInspectAssets(positional[1], {
       json: flags.has("json"),
       configPath: flags.get("config"),
+      verifyMaps: flags.has("maps"),
+      verifyAllMaps: flags.has("all-maps"),
     });
     if (!res.ok) {
       throw new Error(res.output);
@@ -514,6 +553,8 @@ if (import.meta.main) {
       const res = await runInspectAssets(positional[1], {
         json: flags.has("json"),
         configPath: flags.get("config"),
+        verifyMaps: flags.has("maps"),
+        verifyAllMaps: flags.has("all-maps"),
       });
       console.log(res.output);
       if (!res.ok) process.exitCode = 1;

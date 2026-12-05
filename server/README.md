@@ -103,10 +103,14 @@ bun run admin -- reset-password bazzi newPass123
 bun run admin -- prune-expired-gifts
 bun run admin -- check-config config.example.json
 bun run admin -- inspect-assets ..
+bun run admin -- inspect-assets .. --maps
+bun run admin -- inspect-assets .. --all-maps
 bun run admin -- inspect-assets .. --json
 ```
 
-Pass `--db /path/to/bnb_tw34.db` (or set `BNB_DB_PATH`) to target a specific database file. Both `check-config` and `inspect-assets` run offline without creating or opening SQLite (`check-config` also cross-checks configured maps/themes when `Fx.idx` is present; `inspect-assets` streams directly from `Fx.idd.zip` when `Fx.idd` has not been extracted and verifies `sub_6F2400` CRC-32 checksums).
+Pass `--db /path/to/bnb_tw34.db` (or set `BNB_DB_PATH`) to target a specific database file. Both `check-config` and `inspect-assets` run offline without creating or opening SQLite (`check-config` also cross-checks configured maps/themes when `Fx.idx` is present; `inspect-assets` streams directly from `Fx.idd.zip` when `Fx.idd` has not been extracted, verifies `sub_6F2400` CRC-32 checksums and `ObjectTable` indices, and accepts `--maps` / `--all-maps` for single-pass `Map/*` binary header, team/spawn count, and advisory `maxPlayers` checks).
+
+Uncataloged `C→S 285` extend and `C→S 286` resell fallbacks can be customized via `economy.{uncatalogedExtendPrice,uncatalogedExtendDays,uncatalogedSellLucci}` in `BNB_CONFIG_FILE` or `BNB_UNCATALOGED_EXTEND_PRICE` (`500`, `0` = disallow), `BNB_UNCATALOGED_EXTEND_DAYS` (`30`), and `BNB_UNCATALOGED_SELL_LUCCI` (`100`, `0` = disallow).
 
 ## Real Windows `CA.exe` Launch Prerequisites
 

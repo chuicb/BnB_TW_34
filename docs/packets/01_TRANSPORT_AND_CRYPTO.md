@@ -404,5 +404,20 @@ u8   trailerFlag                // TW = 0
     - `Fx/Attr/BomberAttr`（`912 B`, `key=0x970E1760`）→ `CRC32 = 0x94D19963`（`16` 名角色：`C00..C10`, `N01..N05`）
     - `Fx/Attr/ItemAttr`（`8,569 B`, `key=0x1520FE8C`）→ `CRC32 = 0x26E0660C`（`dropRate=60`, `12` 騎寵/載具, `116` 戰場掉落道具）
     - `Fx/Attr/MapGroup`（`663 B`, `key=0x852BFEB5`）→ `CRC32 = 0xCD7F27E1`（`PraticeMapGroup(45)`, `LadderMapGroup(6)`, `ReBirthMapGroup(2)`）
-    - `CharTE/ObjectTable/CharTEObjectTable`（`204,713 B`, `key=0xAC831FD8`）→ `CRC32 = 0x4D163299`
-    - `EmoTE/ObjectTable/EmoTEObjectTable`（`478,753 B`, `key=0xEB61F278`）→ `CRC32 = 0xC86F4C4C`
+    - `Fx/ObjectTable/ObjectTable`（`474,425 B`, `key=0x0C96F898`）→ `CRC32 = 0xC540D5C8`（`1,944` 筆：`88` 目錄 / `1,856` 葉節點，`tableEndOffset = 61,294`）
+    - `CharTE/ObjectTable/CharTEObjectTable`（`204,713 B`, `key=0xAC831FD8`）→ `CRC32 = 0x4D163299`（`726` 筆，`tableEndOffset = 21,851`）
+    - `EmoTE/ObjectTable/EmoTEObjectTable`（`478,753 B`, `key=0xEB61F278`）→ `CRC32 = 0xC86F4C4C`（`1,668` 筆，`tableEndOffset = 45,779`）
+- **`ObjectTable` 目錄索引格式（`parseObjectTableIndex`）**：
+  - `u32 count`，後接 `count` 筆 `(u32 nameLen, cp950[nameLen] name, i32 offset)`；`offset == -1` 為目錄節點，`offset >= tableEndOffset` 指向後續物件定義區段。
+- **`Map/*` 二進位地圖檔頭格式（`sub_52CD14`, `CA.exe.c:266481..266540` / `L268335..268418`）**：
+  - 全 `Fx.idd.zip` 共 **570 / 570** 份 `Map/*` 通過 `sub_6F2400(entryKey, plain)` CRC-32 驗證（全為 `version = 1000`：`569` 份 `15×13` 對戰圖 + `1` 份 `49×37` `Map/Square01`）。
+  - 載入時 `sub_52CD14` 會額外計算無種子完整度雜湊 `mapCrc0 = sub_6F2400(0, plain)` 存入 `this+409502`。
+  - 標頭（`u32` LE，`ver >= 1000` 共 19 個 dword = 76 B；舊版 `ver < 1000` 省略前 3 個 dword 並正規化為 `ver=232, teamCount=8, perTeam=1`）：
+    - `hdr[0]=version`, `hdr[1]=teamCount`, `hdr[2]=perTeam`, `hdr[3]=width`, `hdr[4]=height`, `hdr[5]=spawnCount`
+    - `hdr[10]=extraTimerMs`, `hdr[11]=hurryUpMs`（常為 `60000`）, `hdr[12]=suddenDeathMs`（常為 `22000`）, `hdr[13..16]=flags[4]`
+    - 後接 `spawnCount` 組 `(u32 x, u32 y)` 出生點與 `u32 extraCount`。
+  - **12 張 `DEFAULT_MAPS` 實測出生點／隊伍配置**（可由 `adminCli inspect-assets .. --maps` 即時串流核驗；預設保留 `maxPlayers=8` 並輸出 4 筆 `[WARN]` 供營運依需求透過 `BNB_CONFIG_FILE` 覆寫）：
+    - `8` 出生點（`8×1`）：`Cemetery01`, `Cookie01`, `Factory01`, `Forest07`, `Ocean01`, `Patrit01`, `Patrit14`
+    - `8` 出生點（`2×4` 隊伍圖）：`Camp01`
+    - `6` 出生點（`8×1`）：`Mine01`, `Village10`
+    - `4` 出生點（`8×1`）：`Desert01`, `Ice01`

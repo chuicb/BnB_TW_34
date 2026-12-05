@@ -116,8 +116,7 @@ export function handleSpeechBubble(world: WorldState, session: ClientSession, r:
 
 /** C->S 47: Guild channel chat -> S->C 17 (sub_4D146C: str formatted, u32 guildId, u8 flag). */
 export function handleGuildChat(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 4) return;
+  if (!session.isAuthenticated || r.remaining < 4) return;
   const guildId = r.u32();
   const lineCount = r.remaining >= 1 ? r.u8() : 0;
   const lines: string[] = [];
@@ -125,13 +124,24 @@ export function handleGuildChat(world: WorldState, session: ClientSession, r: Pa
     const clean = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
     if (clean) lines.push(clean);
   }
-  const activeGuildId = p.character.guild_id;
-  if (activeGuildId <= 0 || (guildId !== 0 && guildId !== activeGuildId)) return;
+  if (lines.length === 0) return;
+
+  // Refresh local players' cached guild_id so 2P split-screen guild chat works cleanly
+  // (whether 1P is guildless or 1P and 2P belong to different guilds) without allowing spoofing.
+  for (const pl of session.players) {
+    pl.character = world.db.getCharacterById(pl.character.id) ?? pl.character;
+  }
+  const sender =
+    guildId !== 0
+      ? session.players.find((pl) => pl.character.guild_id === guildId)
+      : session.players.find((pl) => pl.character.guild_id > 0);
+  if (!sender || sender.character.guild_id <= 0) return;
+  const activeGuildId = sender.character.guild_id;
 
   const members = world.getGuildOnlineSessions(activeGuildId);
   for (const line of lines) {
     const w = PacketWriter.withOpcode(17, 3);
-    w.str(`[公會] ${p.character.nickname} : ${line}`);
+    w.str(`[公會] ${sender.character.nickname} : ${line}`);
     w.u32(activeGuildId);
     w.u8(0);
     for (const m of members) m.send(w);
