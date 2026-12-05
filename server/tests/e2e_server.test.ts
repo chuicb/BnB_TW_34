@@ -297,7 +297,7 @@ async function loginAndEnterChannel(
   // Verify exact bootstrap sequence (S->C 263 unlocks Shop; S->C 16 belongs in Shop C->S 37!)
   const p263 = await chClient.waitOpcode(263);
   expect(p263.reader.u8()).toBe(1);
-  expect(p263.reader.u32()).toBe(srv.world.emptyListStream.streamHash);
+  expect(p263.reader.u32()).toBe(srv.world.shopStockStream.streamHash);
   expect(p263.reader.remaining).toBe(0);
   const p19 = await chClient.waitOpcode(19);
   expect(parseSc19UserInfoMan(p19.reader)).toBe(1);
@@ -1150,7 +1150,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p16Shop.reader.u8()).toBe(0);
     expect(p16Shop.reader.u32()).toBe(0);
     expect(p16Shop.reader.u32()).toBe(srv.db.getCharacterById(bazziRow.id)!.lucci);
-    expect(p16Shop.reader.u32()).toBe(srv.world.emptyListStream.streamHash);
+    expect(p16Shop.reader.u32()).toBe(srv.world.shopStockStream.streamHash);
     expect(p16Shop.reader.u32()).toBe(srv.world.emptyListStream.streamHash);
     expect(p16Shop.reader.u32()).toBe(srv.world.emptyListStream.streamHash);
     expect(p16Shop.reader.str()).toBe("");
@@ -1263,7 +1263,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     cpn2.str("WELCOME2026");
     cpn2.str("");
     shopP1.send(cpn2);
-    expect((await shopP1.waitOpcode(205)).reader.u8()).toBe(3);
+    expect((await shopP1.waitOpcode(205)).reader.u8()).toBe(2); // TW sub_588A62 L354520: UsedCoupon
 
     // Save macro slot 0
     const mac = PacketWriter.withOpcode(278, 2);
@@ -4637,5 +4637,266 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     sh2.close();
     s1.chClient.close();
     s2.chClient.close();
+  });
+
+  test("36. Phase 20: real fxstock.ini SC 65 shelf + sub_60C05D 21-field semantics, SC 64 tab attrs, TW SC 205 sub_588A62 codes, CS 100 item_id trade, guild grade cache sync", async () => {
+    const { decodeSmartStream, SmartStreamReader } = await import("../src/codec/smartStream.ts");
+    const { DEFAULT_SHOP_ITEMS, encodeSingleShopItemStream } = await import("../src/data/catalogs.ts");
+
+    // 1) Decode SC 64 fxitem.ini (+56/+68 attrs required by sub_60B9BE for cat 10, 20, 34)
+    const fxItemMap = new Map<number, { cat: number; attr1: number; attr2: number }>();
+    const r64 = new SmartStreamReader(decodeSmartStream(srv.world.itemCatalogStream.encoded).raw);
+    const n64 = r64.u16();
+    expect(n64).toBe(DEFAULT_SHOP_ITEMS.length);
+    for (let i = 0; i < n64; i++) {
+      const id = r64.u32();
+      const cat = r64.u8();
+      r64.str(); // +32
+      const attr1 = r64.u32(); // +56
+      const attr2 = r64.u32(); // +68
+      r64.u32(); // +80
+      r64.str(); // +92
+      expect(r64.u16()).toBe(0); // +116 minLevel
+      r64.u8(); // +140
+      r64.u8(); // +168 marketable
+      fxItemMap.set(id, { cat, attr1, attr2 });
+    }
+    expect(r64.remaining).toBe(0);
+    expect(fxItemMap.get(2001)?.attr2).toBe(1); // cat 10 -> subTab 0
+    expect(fxItemMap.get(2002)?.attr2).toBe(1); // cat 10 -> subTab 0
+    expect(fxItemMap.get(4001)?.attr2).toBe(0); // cat 20 -> subTab 1
+    expect(fxItemMap.get(7001)?.attr1).toBe(0); // cat 34 -> subTab 3
+
+    // 2) Connect p20a & request live SC 65 via CS 280; simulate sub_60C05D + sub_60B8BE + sub_60B9BE + sub_617DFD bounds
+    const a = await loginAndEnterChannel(srv, "p20u1", "pw");
+    const b = await loginAndEnterChannel(srv, "p20u2", "pw");
+
+    a.chClient.send(PacketWriter.withOpcode(280, 2));
+    const p65 = await a.chClient.waitOpcode(65);
+    const r65 = new SmartStreamReader(decodeSmartStream(p65.reader.smartStream()).raw);
+    expect(p65.reader.remaining).toBe(0);
+
+    const shelfLimits = [8, 3, 5, 7, 7]; // sub_617DFD L474288..474308 for mainTab 0..4
+    const n65 = r65.u16();
+    expect(n65).toBe(DEFAULT_SHOP_ITEMS.length);
+    let visibleCash = 0;
+    let visibleLucci = 0;
+    for (let i = 0; i < n65; i++) {
+      const def = DEFAULT_SHOP_ITEMS[i]!;
+      const shopId = r65.u32(); // +8
+      const cat = r65.u8(); // +20
+      const name = r65.str(); // +32
+      expect(r65.u16()).toBe(0); // +80
+      expect(r65.u16()).toBe(0); // +92
+      const baseId = r65.u32(); // +104
+      const qty = r65.u32(); // +116
+      const desc = r65.str(); // +128
+      const salePrice = r65.u32(); // +152
+      const listPrice = r65.u32(); // +164
+      const levelLimit = r65.u16(); // +176
+      const levelCmpMode = r65.u8(); // +188
+      const dailyLimit = r65.u16(); // +200
+      const durationHours = r65.u16(); // +212
+      expect(r65.u16()).toBe(0); // +224
+      const sortOrder = r65.u32(); // +236
+      expect(r65.u8()).toBe(0); // +248
+      const currencyTab = r65.u8(); // +260 (0=Cash, 1=Lucci)
+      expect(r65.u32()).toBe(0); // +272
+      expect(r65.u16()).toBe(0); // +284
+      expect(r65.u32()).toBe(0); // +296
+
+      expect(shopId).toBe(def.itemId);
+      expect(cat).toBe(def.category);
+      expect(name).toBe(def.name);
+      expect(baseId).toBe(def.itemId);
+      expect(qty).toBe(Math.max(1, def.quantity));
+      expect(desc).toBe(def.desc);
+      expect(salePrice).toBe(def.price);
+      expect(listPrice).toBe(def.price); // matches salePrice -> no bogus blue "0" discount
+      expect(levelLimit).toBe(0); // unlocked for lv 1
+      expect(levelCmpMode).toBe(0); // minLevel (NOT currency!)
+      expect(dailyLimit).toBe(0);
+      expect(durationHours).toBe(def.days > 0 ? Math.min(0xffff, def.days * 24) : 0);
+      expect(sortOrder).toBe(i);
+      expect(currencyTab).toBe(def.currency === "lucci" ? 1 : 0);
+
+      // Exact sub_60B8BE mainTab + sub_60B9BE subTab check
+      const fx = fxItemMap.get(baseId)!;
+      expect(fx).toBeDefined();
+      if (cat === 13) continue; // mainTab 6 (package), skipped at L474422
+      let mainTab = -1;
+      let subTab = -1;
+      if (cat === 34) {
+        mainTab = 0;
+        subTab = fx.attr1 === 0 ? 3 : fx.attr1 === 1 ? 4 : -1;
+      } else if ([1, 9, 15, 17, 36, 37, 39].includes(cat)) {
+        mainTab = 1;
+        subTab = cat === 1 ? 1 : cat === 9 || cat === 36 ? 0 : 2;
+      } else if (cat === 20) {
+        mainTab = 3;
+        subTab = fx.attr2 <= 1 ? 1 : 5;
+      } else if (cat === 10) {
+        mainTab = 4;
+        subTab = fx.attr2 === 1 ? 0 : fx.attr2 === 4 ? 1 : fx.attr2 === 6 ? 2 : fx.attr2 === 7 ? 3 : -1;
+      }
+      expect(mainTab).toBeGreaterThanOrEqual(0);
+      expect(subTab).toBeGreaterThanOrEqual(0);
+      expect(subTab).toBeLessThan(shelfLimits[mainTab]!);
+      if (currencyTab === 0) visibleCash++;
+      else visibleLucci++;
+    }
+    expect(r65.remaining).toBe(0);
+    expect(visibleCash).toBeGreaterThan(0);
+    expect(visibleLucci).toBeGreaterThan(0);
+
+    // 3) encodeSingleShopItemStream (SC 255 / SC 258) parity check on a timed Lucci item (2001)
+    const timedDef = DEFAULT_SHOP_ITEMS.find((x) => x.itemId === 2001)!;
+    const rs = new SmartStreamReader(decodeSmartStream(encodeSingleShopItemStream(timedDef).encoded).raw);
+    expect(rs.u32()).toBe(2001);
+    expect(rs.u8()).toBe(timedDef.category);
+    rs.str(); rs.u16(); rs.u16();
+    expect(rs.u32()).toBe(2001);
+    rs.u32(); rs.str();
+    expect(rs.u32()).toBe(timedDef.price); // +152 salePrice
+    expect(rs.u32()).toBe(timedDef.price); // +164 listPrice
+    expect(rs.u16()).toBe(0); // +176 levelLimit
+    expect(rs.u8()).toBe(0); // +188 levelCmpMode
+    expect(rs.u16()).toBe(0); // +200 dailyLimit
+    expect(rs.u16()).toBe(timedDef.days * 24); // +212 durationHours
+    rs.u16(); rs.u32(); rs.u8();
+    expect(rs.u8()).toBe(1); // +260 currencyTab (1=Lucci)
+    rs.u32(); rs.u16(); rs.u32();
+    expect(rs.remaining).toBe(0);
+
+    // 4) SC 205 (CS 284 coupon redeem) exact TW sub_588A62 error codes
+    srv.db.db
+      .query("INSERT OR REPLACE INTO coupons (code, item_id, quantity, days, max_uses, used_count) VALUES (?, ?, ?, ?, ?, ?)")
+      .run("P20_ONEUSE", 4002, 1, 7, 1, 0);
+    const sendCpn = (cli: TestClient, code: string, target = "") => {
+      const w = PacketWriter.withOpcode(284, 2);
+      w.str(code);
+      w.str(target);
+      cli.send(w);
+    };
+    sendCpn(a.chClient, "P20_ONEUSE", "no_such_nick_p20");
+    expect((await a.chClient.waitOpcode(205)).reader.u8()).toBe(17); // NotRegisteredUser
+
+    sendCpn(a.chClient, "NO_SUCH_CODE_P20");
+    expect((await a.chClient.waitOpcode(205)).reader.u8()).toBe(6); // WrongCouponNo
+
+    sendCpn(a.chClient, "P20_ONEUSE");
+    expect((await a.chClient.waitOpcode(205)).reader.u8()).toBe(1); // success
+
+    // Different account redeeming exhausted coupon -> 5 (ExpiredCoupon)
+    sendCpn(b.chClient, "P20_ONEUSE");
+    expect((await b.chClient.waitOpcode(205)).reader.u8()).toBe(5); // ExpiredCoupon
+
+    // Same account redeeming multi-use coupon twice -> 2 (UsedCoupon)
+    srv.db.db
+      .query("INSERT OR REPLACE INTO coupons (code, item_id, quantity, days, max_uses, used_count) VALUES (?, ?, ?, ?, ?, ?)")
+      .run("P20_MULTI", 4003, 1, 0, 5, 0);
+    sendCpn(a.chClient, "P20_MULTI");
+    expect((await a.chClient.waitOpcode(205)).reader.u8()).toBe(1);
+    sendCpn(a.chClient, "P20_MULTI");
+    expect((await a.chClient.waitOpcode(205)).reader.u8()).toBe(2); // UsedCoupon
+
+    // 5) CS 100 CExchangeStage: real CA.exe item_id lookup + two distinct stacks + expire_ms preservation + lucci cache sync
+    const chA = srv.db.getCharacterByNickname("p20u1")!;
+    const chB = srv.db.getCharacterByNickname("p20u2")!;
+    srv.db.adjustLucci(chA.id, 5000);
+    srv.db.adjustLucci(chB.id, 5000);
+    const expFuture = Date.now() + 72 * 3_600_000;
+    const row1 = srv.db.addInventoryItem(chA.id, 4050, 1, expFuture);
+    const row2 = srv.db.addInventoryItem(chA.id, 4050, 1, expFuture);
+    expect(row1.uid).not.toBe(row2.uid);
+
+    // Create exchange room (CS 75: mode=7 / isExchange) or join regular room and execute CS 100 directly
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("p20ex"); mk.str(""); mk.u8(2); mk.u8(1); mk.u16(0); mk.u32(0);
+    a.chClient.send(mk);
+    const r82 = await a.chClient.waitOpcode(82);
+    expect(r82.reader.u8()).toBe(0);
+    const exRoomId = r82.reader.u16();
+    const exRoomKey = r82.reader.u32();
+
+    const jn = PacketWriter.withOpcode(76, 2);
+    jn.u16(exRoomId); jn.u32(exRoomKey); jn.u8(0); jn.u8(1); jn.u8(1);
+    b.chClient.send(jn);
+    await b.chClient.waitOpcode(83);
+
+    // A offers 2x item_id=4050 (NOT DB uid!) + 300 lucci
+    const offA = PacketWriter.withOpcode(100, 2);
+    offA.u8(3);
+    offA.u32(300);
+    offA.u8(2);
+    offA.u32(4050); offA.systemTime(new Date(expFuture));
+    offA.u32(4050); offA.systemTime(new Date(expFuture));
+    a.chClient.send(offA);
+    const p130a = await a.chClient.waitOpcode(130);
+    expect(p130a.reader.u8()).toBe(0);
+    expect(p130a.reader.u32()).toBe(300);
+    expect(p130a.reader.u8()).toBe(2); // BOTH stacks resolved by item_id without uid collision!
+    expect(p130a.reader.u32()).toBe(4050);
+    p130a.reader.raw(16);
+    expect(p130a.reader.u32()).toBe(4050);
+    p130a.reader.raw(16);
+    await b.chClient.waitOpcode(130);
+
+    const offB = PacketWriter.withOpcode(100, 2);
+    offB.u8(3); offB.u32(100); offB.u8(0);
+    b.chClient.send(offB);
+    await a.chClient.waitOpcode(130);
+    await b.chClient.waitOpcode(130);
+
+    const cfmA = PacketWriter.withOpcode(100, 2); cfmA.u8(4);
+    a.chClient.send(cfmA);
+    await a.chClient.waitOpcode(129);
+    await b.chClient.waitOpcode(129);
+
+    const cfmB = PacketWriter.withOpcode(100, 2); cfmB.u8(4);
+    b.chClient.send(cfmB);
+    const doneA = await a.chClient.waitOpcode(129);
+    expect(doneA.reader.u8()).toBe(10);
+    await b.chClient.waitOpcode(129);
+
+    // Both stacks transferred from A to B with expire_ms preserved!
+    expect(srv.db.getInventory(chA.id).filter((x) => x.item_id === 4050).length).toBe(0);
+    const bItems = srv.db.getInventory(chB.id).filter((x) => x.item_id === 4050);
+    expect(bItems.length).toBe(2);
+    expect(Math.abs(bItems[0]!.expire_ms - expFuture)).toBeLessThan(1000);
+    expect(Math.abs(bItems[1]!.expire_ms - expFuture)).toBeLessThan(1000);
+    // Cached character.lucci updated on live sessions
+    const sessA = srv.world.findOnlineOnService(chA.id, "channel")!;
+    const sessB = srv.world.findOnlineOnService(chB.id, "channel")!;
+    expect(sessA.primary!.character.lucci).toBe(srv.db.getCharacterById(chA.id)!.lucci);
+    expect(sessB.primary!.character.lucci).toBe(srv.db.getCharacterById(chB.id)!.lucci);
+
+    // 6) Guild grade change (CS 339 action=2) refreshes cached character across ALL services (channel + shop)
+    const g = srv.db.createGuild(chA.id, "P20Guild", "intro", "notice", "P20")!;
+    srv.db.db.query("UPDATE characters SET guild_id = ?, guild_grade = 4 WHERE id = ?").run(g.id, chB.id);
+    sessA.primary!.character = srv.db.getCharacterById(chA.id)!;
+    sessB.primary!.character = srv.db.getCharacterById(chB.id)!;
+    const shB = await TestClient.open(srv.ports.shopTcp);
+    const authB = PacketWriter.withOpcode(37, 2);
+    authB.u8(1); authB.u8(1); authB.str("p20u2"); authB.u32(b.authKey); authB.u8(0);
+    authB.u32(srv.world.itemCatalogStream.streamHash);
+    shB.send(authB);
+    await shB.waitOpcode(16);
+
+    const promote = PacketWriter.withOpcode(339, 2);
+    promote.u8(2); // action 2 = change member grade
+    promote.u32(g.id);
+    promote.str("p20u2");
+    promote.u16(2); // clientGrade 2 = submaster -> DB guild_grade 2
+    a.chClient.send(promote);
+    await a.chClient.waitOpcode(300);
+
+    const shopSessB = srv.world.findOnlineOnService(chB.id, "shop")!;
+    expect(sessB.primary!.character.guild_grade).toBe(2);
+    expect(shopSessB.primary!.character.guild_grade).toBe(2);
+
+    shB.close();
+    a.chClient.close();
+    b.chClient.close();
   });
 });

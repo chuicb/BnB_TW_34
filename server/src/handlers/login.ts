@@ -514,7 +514,7 @@ export function sendChannelBootstrap(world: WorldState, session: ClientSession):
   // (S->C 16 enters stage 14 CShopStageNew and belongs in handleShopMarketAuth, NOT channel bootstrap!)
   const p263 = PacketWriter.withOpcode(263, 3);
   p263.u8(1); // shopAvailable = 1
-  p263.u32(world.emptyListStream.streamHash); // fxstockVer
+  p263.u32(world.shopStockStream.streamHash); // fxstockVer
   session.send(p263);
 
   // 2. S->C 19: CUserInfoMan::Parse (sub_676FA7) — cnt * (17 fields) + SINGLE trailing HasFlag(46) u32!
@@ -683,9 +683,9 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
     sendItemCatalog(world, session);
   }
 
-  // S->C 65 & 66: category / promo streams
+  // S->C 65 (fxstock.ini shop shelf) & S->C 66 (packagemap.ini)
   const p65 = PacketWriter.withOpcode(65, 3);
-  p65.smartStream(world.emptyListStream.encoded);
+  p65.smartStream(world.shopStockStream.encoded);
   session.send(p65);
 
   const p66 = PacketWriter.withOpcode(66, 3);
@@ -721,7 +721,7 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
   p16.u8(0); // flag (sub_676A06)
   p16.u32(0); // (sub_676A1C)
   p16.u32(primaryChar.lucci); // lucci (sub_676CD1 — NOT cash_balance!)
-  p16.u32(world.emptyListStream.streamHash); // fxstock.ini hash (sub_618615 -> S->C 65)
+  p16.u32(world.shopStockStream.streamHash); // fxstock.ini hash (sub_618615 -> S->C 65)
   p16.u32(world.emptyListStream.streamHash); // stringtable.ini hash (sub_61875C -> S->C 201)
   p16.u32(world.emptyListStream.streamHash); // packagemap.ini hash (sub_6186BD -> S->C 66)
   p16.str(""); // charge-cash base URL (dword_91D2C0)

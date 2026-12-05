@@ -606,14 +606,25 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
     const clientGrade = r.u16();
     if (clientGrade === 3 && p.character.guild_grade === 1) {
       if (world.db.transferGuildMaster(guildId, p.character.id, name)) {
-        p.character = world.db.getCharacterById(p.character.id)!;
-        const target = world.findOnlineByNickname(name, "channel");
-        if (target?.primary) target.primary.character = world.db.getCharacterById(target.primary.character.id)!;
+        const freshSelf = world.db.getCharacterById(p.character.id)!;
+        const freshTarget = world.db.getCharacterByNickname(name);
+        for (const s of world.sessions) {
+          for (const pl of s.players) {
+            if (pl.character.id === freshSelf.id) pl.character = freshSelf;
+            else if (freshTarget && pl.character.id === freshTarget.id) pl.character = freshTarget;
+          }
+        }
       }
     } else if (clientGrade < 3) {
       world.db.setGuildMemberGrade(guildId, name, fromClientGuildGrade(clientGrade));
-      const target = world.findOnlineByNickname(name, "channel");
-      if (target?.primary) target.primary.character = world.db.getCharacterById(target.primary.character.id)!;
+      const freshTarget = world.db.getCharacterByNickname(name);
+      if (freshTarget) {
+        for (const s of world.sessions) {
+          for (const pl of s.players) {
+            if (pl.character.id === freshTarget.id) pl.character = freshTarget;
+          }
+        }
+      }
     }
   } else if (action === 3) {
     const removed = world.db.removeGuildMember(guildId, r.str().trim());

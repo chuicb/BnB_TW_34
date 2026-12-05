@@ -527,8 +527,10 @@ export function encodeItemCatalogStream(items: ShopItemDef[] = DEFAULT_SHOP_ITEM
     s.u32(it.itemId); // +8: itemId
     s.u8(it.category); // +20: itemType/category
     s.str(it.name); // +32: resource/asset name (sub_61BEE2)
-    s.u32(it.price); // +56: attr1
-    s.u32(it.days); // +68: attr2
+    // +56 (attr1): sub_60B9BE L463091 checks ==0 (subTab 3) or ==1 (subTab 4) for cat 34; do NOT write it.price!
+    s.u32(0);
+    // +68 (attr2): sub_60B9BE L463055 checks 1|4|6|7 for cat 10 (subTab 0..3) and L463012 checks 0..1 for cat 20 (subTab 1)
+    s.u32(it.category === 10 ? 1 : 0);
     s.u32(it.quantity); // +80: attr3
     s.str(it.name); // +92: display name printed as "[%s]" in SC 205/284/289/290 & Market UI!
     s.u16(0); // +116: minLevel (L478574 compares > playerLevel — do NOT write it.days!)
@@ -539,7 +541,7 @@ export function encodeItemCatalogStream(items: ShopItemDef[] = DEFAULT_SHOP_ITEM
   return s.finish(true);
 }
 
-/** Build empty S->C 65 / 66 shop category SmartStream (u16 count = 0). */
+/** Build empty S->C 66 / 201 SmartStream (u16 count = 0). */
 export function encodeEmptyListStream(): EncodedSmartStream {
   const s = new SmartStreamWriter(16);
   s.u16(0);
@@ -547,32 +549,59 @@ export function encodeEmptyListStream(): EncodedSmartStream {
 }
 
 /**
+ * Write the exact 21 unconditional ShopItem fields matching CA.exe sub_60C05D
+ * (ShopItem::Deserialize, L463217..463307), validated by sub_60C3AB -> sub_60B8BE + sub_60B9BE:
+ *   - +152 u32: actual sale price (checked vs Cash/Lucci at L342691/L342696, price/2 resell at L468551)
+ *   - +164 u32: list/original price (equal to +152 so L345413 omits fake blue "0" discount strike-through)
+ *   - +176 u16: levelLimit (L466151/L466185; 0 = unlocked for all levels)
+ *   - +188 u8 : levelCmpMode (0 = minLevel, 1 = maxLevel — NOT currency!)
+ *   - +200 u16: dailyBuyLimit (L470940 ExceedTodayLimit; 0 = unlimited)
+ *   - +212 u16: durationHours (L465996/L468549: 0 = permanent, >8760 = >1yr, else days * 24)
+ *   - +236 u32: sortOrder (copied to +356; ascending comparator L465881; <=-1000 triggers hot/new tab)
+ *   - +260 u8 : currencyTab (0 = Cash shelf[0], 1 = Lucci shelf[1]; sub_617DFD L474276 allocates size 2)
+ */
+function writeShopItemFields(s: SmartStreamWriter, it: ShopItemDef, sortOrder: number): void {
+  const durationHours = it.days > 0 ? Math.min(0xffff, it.days * 24) : 0;
+  s.u32(it.itemId); // +8: shopItemId
+  s.u8(it.category); // +20: category (validated by sub_60B8BE + sub_60B9BE)
+  s.str(it.name); // +32: display name
+  s.u16(0); // +80
+  s.u16(0); // +92
+  s.u32(it.itemId); // +104: base itemId (looked up in CUserItemMan dword_8D1930)
+  s.u32(Math.max(1, it.quantity)); // +116: stack count (L466003)
+  s.str(it.desc); // +128: description
+  s.u32(it.price); // +152: sale price (Cash when +260==0, Lucci when +260==1)
+  s.u32(it.price); // +164: original/list price (matches +152 -> normal color)
+  s.u16(0); // +176: levelLimit (0 = none)
+  s.u8(0); // +188: levelCmpMode (0 = minLevel; 1 = maxLevel)
+  s.u16(0); // +200: dailyBuyLimit (0 = unlimited)
+  s.u16(durationHours); // +212: durationHours (0 = permanent, days*24 = timed)
+  s.u16(0); // +224
+  s.u32(sortOrder); // +236 (copied to +356): ascending shelf sortOrder
+  s.u8(0); // +248 (101 with price==0 = free event tab sub_57913F)
+  s.u8(it.currency === "lucci" ? 1 : 0); // +260: shelf currency tab (0=Cash, 1=Lucci)
+  s.u32(0); // +272: special flag (L466064)
+  s.u16(0); // +284
+  s.u32(0); // +296: shopFlags (0 = normal; &4/&8/&0x20 = hidden tab 6)
+}
+
+/** Build S->C 65 fxstock.ini shop shelf SmartStream matching CA.exe sub_6182B2 (u16 count + count * ShopItem). */
+export function encodeShopStockStream(items: ShopItemDef[] = DEFAULT_SHOP_ITEMS): EncodedSmartStream {
+  const s = new SmartStreamWriter(2048);
+  s.u16(items.length);
+  for (let i = 0; i < items.length; i++) {
+    writeShopItemFields(s, items[i]!, i);
+  }
+  return s.finish(true);
+}
+
+/**
  * Build single-ShopItem SmartStream matching CA.exe sub_60C05D (ShopItem::Deserialize),
- * consumed by S->C 255 (sub_58739C -> sub_610661 -> sub_60C3AB -> sub_60C05D).
+ * consumed by S->C 255 (sub_58739C -> sub_610661 -> sub_60C3AB -> sub_60C05D) and S->C 258 (sub_646B0D).
  * Exact 21 unconditional fields (50 fixed bytes + 2 strings, TW v34).
  */
 export function encodeSingleShopItemStream(it: ShopItemDef): EncodedSmartStream {
   const s = new SmartStreamWriter(160);
-  s.u32(it.itemId); // +8: shopItemId
-  s.u8(it.category); // +20: category
-  s.str(it.name); // +32: name
-  s.u16(0); // +80
-  s.u16(0); // +92
-  s.u32(it.itemId); // +104: base itemId (looked up in CUserItemMan dword_8D1930)
-  s.u32(it.days > 0 ? it.days : it.quantity); // +116
-  s.str(it.desc); // +128: description
-  s.u32(0); // +152
-  s.u32(0); // +164
-  s.u16(Math.min(0xffff, it.days)); // +176: days
-  s.u8(it.currency === "cash" ? 1 : 0); // +188: currency
-  s.u16(Math.min(0xffff, Math.max(1, it.quantity))); // +200: quantity
-  s.u16(0); // +212: minLevel
-  s.u16(0); // +224: maxLevel
-  s.u32(it.price); // +236 (copied to +356): price
-  s.u8(0); // +248
-  s.u8(0); // +260
-  s.u32(0); // +272
-  s.u16(0); // +284
-  s.u32(0); // +296
+  writeShopItemFields(s, it, 0);
   return s.finish(false);
 }

@@ -257,7 +257,7 @@ export function handleBatchUpdateItemText(world: WorldState, session: ClientSess
 export function handleRequestFxStock(world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated) return;
   const p65 = PacketWriter.withOpcode(65, 3);
-  p65.smartStream(world.emptyListStream.encoded);
+  p65.smartStream(world.shopStockStream.encoded);
   session.send(p65);
 }
 
@@ -355,7 +355,12 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
   }
 }
 
-/** C->S 284: Redeem coupon code -> S->C 205 (sub_58A45C: u8 1 = success!). */
+/**
+ * C->S 284: Redeem coupon code -> S->C 205 (sub_58A45C + TW sub_588A62):
+ *   - TW IsNation(8): code == 1 is success; errors route to sub_588A62:
+ *     2=UsedCoupon, 3=InvalidForAWhileCoupon, 4=NotYetCoupon, 5=ExpiredCoupon,
+ *     6/9/14=WrongCouponNo, 17=NotRegisteredUser, 19=CantPresentExceed(+u16), 20=CouponSNIsNotExist.
+ */
 export function handleRedeemCoupon(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
@@ -364,15 +369,16 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
   const target = targetName ? world.db.getCharacterByNickname(targetName) : p.character;
   const w = PacketWriter.withOpcode(205, 3);
   if (!target) {
-    w.u8(4); // invalid target
+    w.u8(17); // TW sub_588A62 L354897: NotRegisteredUser (4 was NotYetCoupon!)
     session.send(w);
     return;
   }
 
   const res = world.db.redeemCoupon(p.account.id, target.id, code);
   if (!res.ok) {
-    // sub_58A45C: non-1 codes display error dialogs (2=invalid, 3=already used, 15=expired)
-    w.u8(res.errCode === 1 ? 2 : res.errCode);
+    // Map DB errCode (1=not found, 2=exhausted/expired, 3=already redeemed) -> TW sub_588A62 dialog code
+    const twCode = res.errCode === 1 ? 6 : res.errCode === 2 ? 5 : res.errCode === 3 ? 2 : 99;
+    w.u8(twCode);
     session.send(w);
     return;
   }

@@ -964,12 +964,19 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
   if (action === 3) {
     const lucci = r.u32();
     const count = r.u8();
+    // CA.exe sub_5C8912 + sub_64E4AD sends item_id (NOT SQLite uid); support uid first for legacy tests,
+    // then fall back to an unpicked owned inventory row matching item_id so duplicate stacks never collide.
+    const owned = world.db.getInventory(mySlot.charId);
+    const pickedUids = new Set<number>();
     const items: Array<{ itemUid: number; itemId: number; expireDate: Date | null }> = [];
     for (let i = 0; i < count; i++) {
-      const itemUid = r.u32();
+      if (r.remaining < 20) break;
+      const rawId = r.u32();
       r.raw(16); // SYSTEMTIME
-      const inv = world.db.getInventoryItem(mySlot.charId, itemUid);
+      const byUid = owned.find((row) => row.uid === rawId && !pickedUids.has(row.uid));
+      const inv = byUid ?? owned.find((row) => row.item_id === rawId && !pickedUids.has(row.uid));
       if (inv) {
+        pickedUids.add(inv.uid);
         items.push({
           itemUid: inv.uid,
           itemId: inv.item_id,
@@ -1001,16 +1008,24 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
           world.db.adjustLucci(chB.id, offA.lucci - offB.lucci);
           for (const it of offA.items) {
             if (world.db.deleteInventoryItem(chA.id, it.itemUid)) {
-              world.db.addInventoryItem(chB.id, it.itemId, 1);
+              world.db.addInventoryItem(chB.id, it.itemId, 1, it.expireDate ? it.expireDate.getTime() : 0);
             }
           }
           for (const it of offB.items) {
             if (world.db.deleteInventoryItem(chB.id, it.itemUid)) {
-              world.db.addInventoryItem(chA.id, it.itemId, 1);
+              world.db.addInventoryItem(chA.id, it.itemId, 1, it.expireDate ? it.expireDate.getTime() : 0);
             }
           }
         });
         tx();
+        const freshA = world.db.getCharacterById(chA.id)!;
+        const freshB = world.db.getCharacterById(chB.id)!;
+        for (const s of world.sessions) {
+          for (const pl of s.players) {
+            if (pl.character.id === chA.id) pl.character = freshA;
+            else if (pl.character.id === chB.id) pl.character = freshB;
+          }
+        }
         // S->C 129 case 10 (sub_5C6916): u8 10 + slot-ordered StockContainer[] (slot 0 received, slot 1 received)
         const s0Offer = mySlot.slotIdx === 0 ? offB : offA;
         const s1Offer = mySlot.slotIdx === 0 ? offA : offB;

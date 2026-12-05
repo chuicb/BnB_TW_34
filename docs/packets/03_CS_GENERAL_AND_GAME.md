@@ -318,7 +318,7 @@
   - 若 `action == 3`（提交交易清單，見 `sub_5C8912` + `sub_64E4AD`）：
     - `u32 lucciAmount`
     - `u8 itemCount`
-    - `itemCount × (u32 itemUniqueId, SYSTEMTIME expireTime [16 B])`
+    - `itemCount × (u32 itemId, SYSTEMTIME expireTime [16 B])`（`CStockInfo +8` 為商品 `item_id`，**非**伺服器 DB `uid`）
 
 ### `101` (`0x0065`) — 交易室搜尋／確認對象
 - `sub_5C42F1` (`L401140`): `str targetName`
