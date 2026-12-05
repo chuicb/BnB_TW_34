@@ -1,0 +1,917 @@
+/**
+ * Phase 2: Room lifecycle, CPrepareStage*, CChattingStage, and CExchangeStage handlers.
+ *
+ * Every S->C opcode & field verified directly against CA.exe.c (TW v34):
+ *   S->C  82  (sub_4E52D1 -> 4F2EA6): u8 0, u16 roomId, u32 roomKey, u8 hostSlot, u8 gameMode, u8 roomOption -> stage 12
+ *   S->C  83  (sub_4E5BAD -> 4F2C4B): u8 0, u8 roomOption -> stage 12 (fail: u8 errCode)
+ *   S->C  84  (sub_4E62D9 -> 4F2C2E): u8 0, u16 roomId, u32 roomKey, u8 mode, u8 slot -> stage 12 (fail: u8 2)
+ *   S->C  87  (sub_4E37F7 + 4E3583): RoomListEntry_Battle add/update
+ *   S->C  88  (sub_4E3FA0 -> 4E3B2F): u16 roomId, u32 roomKey (room delete)
+ *   S->C  90  (sub_4E693D -> 4F2C80): u8 0, u16 roomId, u32 roomKey -> stage 18 (practice)
+ *   S->C  94  (sub_501DBA): str title, bool hasPwd
+ *   S->C 103  CSetPlayerOnPreparePacket broadcast
+ *   S->C 104  (sub_4D9BB1): u8 slotIdx, u32 authKey, u8 reason
+ *   S->C 107  (sub_4FBE7D): u8 ((slot<<4)|team), u8 extra, u8 swapPacked (0xFF = none)
+ *   S->C 108  (sub_4FA757): u8 slotIdx, u8 charId, u8 reserved
+ *   S->C 109  (sub_4F9108): u8 ((slot<<4)|readyBit)
+ *   S->C 110  AI / slot state / practice level
+ *   S->C 111  (sub_4FA2E6): u16 mapCode, u32 mapId
+ *   S->C 112  (sub_4FBB93): u16 slotIdx, u8 reason (kick)
+ *   S->C 115  (sub_5015A8): start game -> stage 13 (CGameStage)
+ *   S->C 117  (sub_4F9BD3): u8 slot, u8 cat, u8 flag, u8 actionId, u16 itemId, u8 opt (emoticon)
+ *   S->C 123  CChattingStage display items update (C->S 99)
+ *   S->C 129/130/132 CExchangeStage offer / confirm / cancel (NOT 249..251!)
+ *   S->C 136  Host slot transfer notification (NOT 113!)
+ */
+
+import { type PacketReader, PacketWriter } from "../codec/packet.ts";
+import {
+  isExchangeChannel,
+  isTenSlotChannel,
+  makeSlotState3,
+  writeRoomListEntryBattle,
+  writeSetPlayerOnPrepare,
+  writeSlotAccessory,
+  writeStockContainer,
+  writeUserSummary,
+} from "../codec/structs.ts";
+import type { ClientSession } from "../net/session.ts";
+import type { GameRoom, RoomSlot, WorldState } from "../state/world.ts";
+import { sendRoomListPage } from "./lobby.ts";
+
+type EnterReplyKind = "create" | "join" | "quick" | "practice";
+
+/** Broadcast S->C 87 (RoomListEntry_Battle) to all lobby users in the channel. */
+export function broadcastRoomUpdate(world: WorldState, room: GameRoom): void {
+  const w = PacketWriter.withOpcode(87, 3);
+  writeRoomListEntryBattle(w, {
+    roomId: room.roomId,
+    roomKey: room.roomKey,
+    title: room.title,
+    gameMode: room.gameMode,
+    hasPassword: room.password.length > 0,
+    isPlaying: room.isPlaying,
+    mapCode: room.mapCode,
+    curPlayers: world.countRoomPlayers(room),
+    maxPlayers: room.maxPlayers,
+    roomOption: room.roomOption,
+    mapId: room.mapId,
+  });
+  for (const s of world.getLobbySessions(room.channelId)) {
+    s.send(w);
+  }
+}
+
+/** S->C 88 (sub_4E3FA0 -> sub_4E3B2F: u16 roomId, u32 roomKey). */
+export function broadcastRoomDelete(world: WorldState, channelId: number, roomId: number, roomKey: number): void {
+  const w = PacketWriter.withOpcode(88, 3);
+  w.u16(roomId);
+  w.u32(roomKey);
+  for (const s of world.getLobbySessions(channelId)) {
+    s.send(w);
+  }
+}
+
+export function broadcastRoomListDeltaOrFull(world: WorldState, session: ClientSession): void {
+  sendRoomListPage(world, session, 0);
+}
+
+/** C->S 75: Create room -> S->C 82 (u8 0 + room info, or u8 errCode). */
+export function handleCreateRoom(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated) return;
+  leaveCurrentRoom(world, session);
+
+  let title = "";
+  let password = "";
+  let gameMode = 0;
+  let roomOption = 0;
+  let mapId = 1;
+  const charIds: number[] = [];
+
+  if (isExchangeChannel(session.channelType)) {
+    const subFlag = r.u8();
+    title = r.str();
+    if (subFlag !== 0) password = r.str();
+    const pCnt = Math.min(2, Math.max(1, r.u8()));
+    for (let i = 0; i < pCnt; i++) charIds.push(r.u8());
+    if (r.remaining >= 1) roomOption = r.u8();
+  } else {
+    title = r.str();
+    password = r.str();
+    gameMode = r.u8();
+    const pCnt = Math.min(2, Math.max(1, r.u8()));
+    for (let i = 0; i < pCnt; i++) charIds.push(r.u8());
+    if (r.remaining === 5) {
+      roomOption = r.u8();
+      mapId = r.u32();
+    } else if (r.remaining >= 4) {
+      mapId = r.u32();
+    }
+  }
+
+  const kind: GameRoom["kind"] = isExchangeChannel(session.channelType)
+    ? "chatting"
+    : gameMode === 15
+      ? "practice"
+      : "battle";
+
+  const room = world.createRoom({
+    channelId: session.channelId,
+    channelType: session.channelType,
+    kind,
+    title,
+    password,
+    gameMode,
+    roomOption,
+    mapId,
+  });
+
+  if (!room) {
+    const err = PacketWriter.withOpcode(82, 3);
+    err.u8(1); // channel room cap reached
+    session.send(err);
+    return;
+  }
+
+  placeSessionIntoRoom(world, session, room, charIds, true, "create");
+}
+
+/** C->S 80: Create practice / tutorial room -> S->C 90 (sub_4E693D -> 4F2C80 -> stage 18). */
+export function handleCreatePracticeRoom(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated) return;
+  leaveCurrentRoom(world, session);
+  const pCnt = Math.min(2, Math.max(1, r.u8()));
+  const charIds: number[] = [];
+  for (let i = 0; i < pCnt; i++) charIds.push(r.u8());
+  const mapId = r.remaining >= 4 ? r.u32() : 1;
+
+  const room = world.createRoom({
+    channelId: session.channelId,
+    channelType: session.channelType,
+    kind: "practice",
+    title: `${session.primary!.character.nickname} 的練習房`,
+    password: "",
+    gameMode: 15,
+    roomOption: 0,
+    mapId,
+    maxPlayers: 8,
+  });
+  if (!room) {
+    const err = PacketWriter.withOpcode(90, 3);
+    err.u8(1);
+    session.send(err);
+    return;
+  }
+
+  placeSessionIntoRoom(world, session, room, charIds, true, "practice");
+}
+
+/** C->S 76: Join room -> S->C 83 (sub_4E5BAD -> 4F2C4B: u8 0, u8 roomOption; fail: 1=WrongPwd, 2=CantJoin). */
+export function handleJoinRoom(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated) return;
+  const roomId = r.u16();
+  const roomKey = r.u32();
+  let password = "";
+  const charIds: number[] = [];
+
+  if (isExchangeChannel(session.channelType) && r.remaining >= 1) {
+    const mode = r.u8();
+    if (mode !== 0) password = r.str();
+  } else {
+    const mark = r.offset;
+    const maybePwd = tryReadPasswordJoin(r);
+    if (maybePwd) {
+      password = maybePwd.password;
+      charIds.push(...maybePwd.charIds);
+    } else {
+      r.seek(mark);
+      r.u8(); // 0 = invited
+      const pCnt = Math.min(2, Math.max(1, r.u8()));
+      for (let i = 0; i < pCnt; i++) charIds.push(r.u8());
+    }
+  }
+
+  if (charIds.length === 0 && r.remaining >= 1) {
+    const pCnt = Math.min(2, Math.max(1, r.u8()));
+    for (let i = 0; i < pCnt && r.remaining >= 1; i++) charIds.push(r.u8());
+  }
+
+  const room = world.getRoom(session.channelId, roomId);
+  if (!room || (roomKey !== 0 && room.roomKey !== roomKey)) {
+    sendJoinFail(session, 2); // CantJoinRoom
+    return;
+  }
+  if (room.isPlaying) {
+    sendJoinFail(session, 2); // CantJoinRoom
+    return;
+  }
+  if (room.password.length > 0 && room.password !== password) {
+    sendJoinFail(session, 1); // WrongPassword (sub_4E5BAD)
+    return;
+  }
+
+  const openSlots = room.slots.filter((s) => s.slotIdx < room.maxPlayers && s.state === "open");
+  if (openSlots.length < session.players.length) {
+    sendJoinFail(session, 2); // CantJoinRoom (full)
+    return;
+  }
+
+  leaveCurrentRoom(world, session);
+  placeSessionIntoRoom(world, session, room, charIds, false, "join");
+}
+
+function tryReadPasswordJoin(r: PacketReader): { password: string; charIds: number[] } | null {
+  try {
+    const password = r.str();
+    const pCnt = r.u8();
+    if (pCnt < 1 || pCnt > 2 || r.remaining !== pCnt) return null;
+    const charIds: number[] = [];
+    for (let i = 0; i < pCnt; i++) charIds.push(r.u8());
+    return { password, charIds };
+  } catch {
+    return null;
+  }
+}
+
+/** C->S 77: Quick join -> S->C 84 (sub_4E62D9 -> 4F2C2E: u8 0, u16 id, u32 key, u8 mode, u8 slot; fail: u8 2). */
+export function handleQuickJoin(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated) return;
+  const pCnt = r.remaining >= 1 ? Math.min(2, Math.max(1, r.u8())) : 1;
+  const charIds: number[] = [];
+  for (let i = 0; i < pCnt && r.remaining >= 1; i++) charIds.push(r.u8());
+  const preferredMode = r.remaining >= 1 ? r.u8() : 0xff;
+
+  const rooms = [...world.getChannelRooms(session.channelId).values()];
+  const candidate = rooms.find(
+    (rm) =>
+      !rm.isPlaying &&
+      rm.password.length === 0 &&
+      (preferredMode === 0xff || rm.gameMode === preferredMode) &&
+      rm.slots.filter((s) => s.slotIdx < rm.maxPlayers && s.state === "open").length >= session.players.length,
+  );
+
+  if (!candidate) {
+    const fail = PacketWriter.withOpcode(84, 3);
+    fail.u8(2); // CantFindEmptyRoom
+    session.send(fail);
+    return;
+  }
+
+  leaveCurrentRoom(world, session);
+  placeSessionIntoRoom(world, session, candidate, charIds, false, "quick");
+}
+
+/** C->S 81: Return from shop/market to previous room if still open. */
+export function handleReturnToRoom(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const prevId = r.u16();
+  const prevKey = r.u32();
+  const room = world.getRoom(session.channelId, prevId);
+  if (room && room.roomKey === prevKey && !room.isPlaying) {
+    const open = room.slots.filter((s) => s.slotIdx < room.maxPlayers && s.state === "open");
+    if (open.length >= session.players.length) {
+      placeSessionIntoRoom(world, session, room, [], false, "join");
+      return;
+    }
+  }
+  sendRoomListPage(world, session, 0);
+}
+
+function sendJoinFail(session: ClientSession, code: number): void {
+  const w = PacketWriter.withOpcode(83, 3);
+  w.u8(code);
+  session.send(w);
+}
+
+function placeSessionIntoRoom(
+  world: WorldState,
+  session: ClientSession,
+  room: GameRoom,
+  charIds: number[],
+  isCreator: boolean,
+  replyKind: EnterReplyKind,
+): void {
+  const assigned: RoomSlot[] = [];
+  for (let pIdx = 0; pIdx < session.players.length; pIdx++) {
+    const player = session.players[pIdx]!;
+    const slot = room.slots.find((s) => s.slotIdx < room.maxPlayers && s.state === "open");
+    if (!slot) break;
+    const chosenChar = charIds[pIdx] ?? player.character.char_id;
+    slot.state = "player";
+    slot.session = session;
+    slot.playerIdx = pIdx;
+    slot.authKey = player.authKey;
+    slot.charId = player.character.id;
+    slot.selectedChar = chosenChar;
+    slot.teamId = slot.slotIdx % 2;
+    slot.ready = false;
+    slot.alive = true;
+    slot.trapped = false;
+    slot.kills = 0;
+    slot.loaded = false;
+    slot.endAcked = false;
+    assigned.push(slot);
+  }
+  if (assigned.length === 0) return;
+
+  if (isCreator) {
+    room.hostSlot = assigned[0]!.slotIdx;
+  }
+
+  session.roomId = room.roomId;
+  session.slotIdx = assigned[0]!.slotIdx;
+  session.stage =
+    room.kind === "exchange" ? "exchange" : room.kind === "chatting" ? "chatting" : "prepare";
+
+  // 1. Emit the exact CA.exe CNormalLobbyStrategy reply opcode (all start with u8 0 = success!)
+  if (replyKind === "practice") {
+    // S->C 90 (sub_4E693D -> 4F2C80): u8 0, u16 roomId, u32 roomKey -> stage 18
+    const p90 = PacketWriter.withOpcode(90, 3);
+    p90.u8(0);
+    p90.u16(room.roomId);
+    p90.u32(room.roomKey);
+    session.send(p90);
+  } else if (replyKind === "join") {
+    // S->C 83 (sub_4E5BAD -> 4F2C4B): u8 0, u8 roomOption -> stage 12
+    const p83 = PacketWriter.withOpcode(83, 3);
+    p83.u8(0);
+    p83.u8(room.roomOption);
+    session.send(p83);
+  } else if (replyKind === "quick") {
+    // S->C 84 (sub_4E62D9 -> 4F2C2E): u8 0, u16 roomId, u32 roomKey, u8 gameMode, u8 hostSlot -> stage 12
+    const p84 = PacketWriter.withOpcode(84, 3);
+    p84.u8(0);
+    p84.u16(room.roomId);
+    p84.u32(room.roomKey);
+    p84.u8(room.gameMode);
+    p84.u8(room.hostSlot);
+    session.send(p84);
+  } else {
+    // S->C 82 (sub_4E52D1 -> 4F2EA6): u8 0, u16 roomId, u32 roomKey, u8 hostSlot, u8 gameMode, u8 roomOption -> stage 12
+    const p82 = PacketWriter.withOpcode(82, 3);
+    p82.u8(0);
+    p82.u16(room.roomId);
+    p82.u32(room.roomKey);
+    p82.u8(room.hostSlot);
+    p82.u8(room.gameMode);
+    p82.u8(room.roomOption);
+    session.send(p82);
+  }
+
+  // 2. Send room map info (S->C 111: u16 mapCode, u32 mapId)
+  const p111 = PacketWriter.withOpcode(111, 3);
+  p111.u16(room.mapCode);
+  p111.u32(room.mapId);
+  session.send(p111);
+
+  // 3. Send existing occupied slots to the joiner
+  for (const sl of room.slots) {
+    if (sl.state === "player" && !assigned.includes(sl)) {
+      session.send(buildSetPlayerOnPreparePacket(world, room, sl));
+    }
+  }
+
+  // 4. Broadcast the newly assigned slot(s) to everyone in the room (including joiner!)
+  for (const sl of assigned) {
+    const pkt = buildSetPlayerOnPreparePacket(world, room, sl);
+    for (const member of world.getRoomSessions(room)) {
+      member.send(pkt);
+    }
+  }
+
+  broadcastRoomUpdate(world, room);
+}
+
+export function buildSetPlayerOnPreparePacket(world: WorldState, room: GameRoom, sl: RoomSlot): PacketWriter {
+  const ch = world.db.getCharacterById(sl.charId)!;
+  const w = PacketWriter.withOpcode(103, 3);
+  writeSetPlayerOnPrepare(w, {
+    slotIdx: sl.slotIdx,
+    authKey: sl.authKey,
+    teamId: sl.teamId,
+    charId: sl.selectedChar,
+    ready: sl.ready,
+    character: ch,
+    guildName: world.db.getGuildName(ch.guild_id),
+    channelType: room.channelType,
+  });
+  return w;
+}
+
+/** C->S 78: Leave current room back to lobby. */
+export function handleLeaveRoom(world: WorldState, session: ClientSession): void {
+  leaveCurrentRoom(world, session);
+  session.stage = "lobby";
+  sendRoomListPage(world, session, 0);
+}
+
+export function leaveCurrentRoom(world: WorldState, session: ClientSession, reason = 0): void {
+  if (session.roomId === null) return;
+  const room = world.getRoom(session.channelId, session.roomId);
+  const oldRoomId = session.roomId;
+  session.roomId = null;
+  session.slotIdx = -1;
+  if (!room) return;
+
+  const freedSlots: Array<{ slotIdx: number; authKey: number }> = [];
+  for (const sl of room.slots) {
+    if (sl.session === session) {
+      freedSlots.push({ slotIdx: sl.slotIdx, authKey: sl.authKey });
+      sl.state = sl.slotIdx < room.maxPlayers ? "open" : "closed";
+      sl.session = null;
+      sl.authKey = 0;
+      sl.charId = 0;
+      sl.ready = false;
+      sl.alive = false;
+      sl.loaded = false;
+      sl.exchangeOffer = undefined;
+    }
+  }
+
+  if (world.deleteRoomIfEmpty(room)) {
+    broadcastRoomDelete(world, room.channelId, oldRoomId, room.roomKey);
+    return;
+  }
+
+  // Reassign host if previous host left
+  let hostChanged = false;
+  if (freedSlots.some((f) => f.slotIdx === room.hostSlot)) {
+    const nextHost = room.slots.find((s) => s.state === "player");
+    if (nextHost) {
+      room.hostSlot = nextHost.slotIdx;
+      nextHost.ready = false;
+      hostChanged = true;
+    }
+  }
+
+  // S->C 104 (sub_4D9BB1): u8 slotIdx, u32 authKey, u8 reason
+  for (const f of freedSlots) {
+    const p104 = PacketWriter.withOpcode(104, 3);
+    p104.u8(f.slotIdx);
+    p104.u32(f.authKey);
+    p104.u8(reason);
+    for (const s of world.getRoomSessions(room)) s.send(p104);
+  }
+
+  if (hostChanged) {
+    const p136 = PacketWriter.withOpcode(136, 3);
+    p136.u8(room.hostSlot);
+    for (const s of world.getRoomSessions(room)) s.send(p136);
+  }
+
+  broadcastRoomUpdate(world, room);
+}
+
+/** C->S 83: Host updates room title & password -> S->C 94 (sub_501DBA -> 4FE0FE / 4FDF83). */
+export function handleUpdateRoomTitle(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getHostRoom(world, session);
+  if (!room) return;
+  room.title = r.str().trim().slice(0, 40) || room.title;
+  room.password = r.str().slice(0, 16);
+  if (r.remaining >= 1) room.roomOption = r.u8();
+  if (r.remaining >= 1) room.gameMode = r.u8();
+  const isNormal =
+    (room.channelType >= 43 && room.channelType <= 71) ||
+    room.channelType === 80 ||
+    room.channelType === 81;
+  const w = PacketWriter.withOpcode(94, 3);
+  w.str(room.title);
+  w.str(room.password);
+  if (isNormal) {
+    // sub_4FE0FE: str title, str pwd, u8 opt1, u8 opt2
+    w.u8(room.roomOption);
+    w.u8(room.gameMode);
+  }
+  for (const s of world.getRoomSessions(room)) s.send(w);
+  broadcastRoomUpdate(world, room);
+}
+
+/** C->S 85: Toggle ready -> S->C 109 (sub_4F9108: u8 ((slot<<4)|readyBit)). */
+export function handleToggleReady(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.roomId === null) return;
+  const room = world.getRoom(session.channelId, session.roomId);
+  if (!room || room.isPlaying) return;
+  const isReady = r.u8() !== 0;
+
+  for (const sl of room.slots) {
+    if (sl.session === session) {
+      sl.ready = isReady;
+      const w = PacketWriter.withOpcode(109, 3);
+      w.u8(((sl.slotIdx & 0x0f) << 4) | (sl.ready ? 1 : 0));
+      for (const s of world.getRoomSessions(room)) s.send(w);
+    }
+  }
+}
+
+/** C->S 86: Host changes selected map -> S->C 111 (sub_4FA2E6: u16 mapCode, u32 mapId). */
+export function handleSelectMap(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getHostRoom(world, session);
+  if (!room || room.isPlaying) return;
+  const mapCode = r.u16();
+  const mapId = r.remaining >= 4 ? r.u32() : mapCode;
+  room.mapCode = mapCode;
+  room.mapId = mapId;
+
+  const w = PacketWriter.withOpcode(111, 3);
+  w.u16(room.mapCode);
+  w.u32(room.mapId);
+  for (const s of world.getRoomSessions(room)) s.send(w);
+  broadcastRoomUpdate(world, room);
+}
+
+/** C->S 87: Switch team/color -> S->C 107 (sub_4FBE7D). */
+export function handleChangeTeam(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.roomId === null) return;
+  const room = world.getRoom(session.channelId, session.roomId);
+  if (!room || room.isPlaying) return;
+  const packed = r.u8();
+  const playerIdx = (packed >> 4) & 0x0f;
+  const teamId = packed & 0x0f;
+
+  const slot = room.slots.find((s) => s.session === session && s.playerIdx === playerIdx);
+  if (!slot) return;
+  slot.teamId = teamId;
+
+  const w = PacketWriter.withOpcode(107, 3);
+  w.u8(((slot.slotIdx & 0x0f) << 4) | (teamId & 0x0f));
+  w.u8(0);
+  w.u8(0xff); // 0xFF = no second swapped slot
+  for (const s of world.getRoomSessions(room)) s.send(w);
+}
+
+/** C->S 88: Change character in prepare room -> S->C 108 (sub_4FA757). */
+export function handleChangeCharacter(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.roomId === null) return;
+  const room = world.getRoom(session.channelId, session.roomId);
+  if (!room || room.isPlaying) return;
+  const playerIdx = r.u8();
+  const charId = r.u8() & 0x3f;
+
+  const slot = room.slots.find((s) => s.session === session && s.playerIdx === playerIdx);
+  if (!slot) return;
+  slot.selectedChar = charId;
+  world.db.updateCharacterCharId(slot.charId, charId);
+
+  const w = PacketWriter.withOpcode(108, 3);
+  w.u8(slot.slotIdx);
+  w.u8(charId);
+  w.u8(0);
+  for (const s of world.getRoomSessions(room)) s.send(w);
+}
+
+/** C->S 89: Host sets AI bot slot -> S->C 110. */
+export function handleSetAiSlot(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getHostRoom(world, session);
+  if (!room || room.isPlaying) return;
+  r.u8(); // hostSlot
+  const targetSlot = r.u8();
+  const charOrAction = r.u8();
+  const teamOrDiff = r.u8();
+  const sl = room.slots[targetSlot];
+  if (!sl || sl.state === "player") return;
+
+  if (charOrAction === 0xff) {
+    sl.state = "open";
+  } else {
+    sl.state = "ai";
+    sl.selectedChar = charOrAction & 0x3f;
+    sl.teamId = teamOrDiff & 0x0f;
+    sl.aiDifficulty = Math.max(1, (teamOrDiff >> 4) & 0x0f);
+    sl.ready = true;
+  }
+
+  const w = PacketWriter.withOpcode(110, 3);
+  w.u8(targetSlot);
+  w.u8(sl.state === "ai" ? 1 : 0);
+  w.u8(sl.selectedChar);
+  w.u8(sl.teamId);
+  for (const s of world.getRoomSessions(room)) s.send(w);
+}
+
+/** C->S 90: Host opens/closes/locks slot -> S->C 105 / 110. */
+export function handleSetSlotState(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getHostRoom(world, session);
+  if (!room || room.isPlaying) return;
+  const packed = r.u8();
+  const slotIdx = (packed >> 4) & 0x0f;
+  const stateVal = packed & 0x0f;
+  const sl = room.slots[slotIdx];
+  if (!sl || sl.state === "player") return;
+
+  sl.state = stateVal === 0 ? "open" : "closed";
+  const w = PacketWriter.withOpcode(105, 3);
+  w.u8(packed);
+  for (const s of world.getRoomSessions(room)) s.send(w);
+  broadcastRoomUpdate(world, room);
+}
+
+/** C->S 91: Host kicks player -> S->C 112 (sub_502AE6: u32 targetAuthKey, str targetName) + remove slot. */
+export function handleKickPlayer(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getHostRoom(world, session);
+  if (!room || room.isPlaying) return;
+  const targetAuthKey = r.u32();
+  if (r.remaining >= 1) r.u8(); // optional reason
+
+  const targetSlot = room.slots.find((s) => s.state === "player" && s.authKey === targetAuthKey);
+  if (!targetSlot?.session || targetSlot.session === session) return;
+
+  const kickedSession = targetSlot.session;
+  const targetName =
+    kickedSession.players[targetSlot.playerIdx]?.character.nickname ??
+    kickedSession.primary?.character.nickname ??
+    "";
+  const w = PacketWriter.withOpcode(112, 3);
+  w.u32(targetSlot.authKey);
+  w.str(targetName);
+  for (const s of world.getRoomSessions(room)) s.send(w);
+
+  leaveCurrentRoom(world, kickedSession, 1);
+  kickedSession.stage = "lobby";
+}
+
+/** C->S 92: Reply to host transfer / kick vote. */
+export function handleVoteReply(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.roomId === null) return;
+  const room = world.getRoom(session.channelId, session.roomId);
+  if (!room?.kickVote || !session.primary) return;
+  const targetKey = r.u32();
+  const accept = r.u8() !== 0;
+  if (room.kickVote.targetAuthKey !== targetKey) return;
+  if (room.kickVote.voters.has(session.primary.authKey)) return;
+  room.kickVote.voters.add(session.primary.authKey);
+  if (accept) room.kickVote.yes++;
+  else room.kickVote.no++;
+}
+
+/** C->S 94: Host delegates host to target nickname -> S->C 136 (NOT 113!). */
+export function handleDelegateHost(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getHostRoom(world, session);
+  if (!room) return;
+  const targetName = r.str().trim().toLowerCase();
+  const targetSlot = room.slots.find((sl) => {
+    if (sl.state !== "player") return false;
+    const ch = world.db.getCharacterById(sl.charId);
+    return ch?.nickname.toLowerCase() === targetName;
+  });
+  if (!targetSlot) return;
+  room.hostSlot = targetSlot.slotIdx;
+  const w = PacketWriter.withOpcode(136, 3);
+  w.u8(room.hostSlot);
+  for (const s of world.getRoomSessions(room)) s.send(w);
+}
+
+/** C->S 95: Emoticon / motion in room -> S->C 117 (sub_4F9BD3, NOT 114!). */
+export function handleRoomEmoticon(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.roomId === null) return;
+  const room = world.getRoom(session.channelId, session.roomId);
+  if (!room) return;
+  const slotIdx = r.u8();
+  const category = r.u8();
+  const actionId = r.u8();
+  const itemId = r.remaining >= 2 ? r.u16() : 0;
+
+  // sub_4F9BD3: u8 slot, u8 cat, u8 flag, u8 actionId, u16 itemId, u8 opt
+  const w = PacketWriter.withOpcode(117, 3);
+  w.u8(slotIdx);
+  w.u8(category);
+  w.u8(0);
+  w.u8(actionId);
+  w.u16(itemId);
+  w.u8(0);
+  for (const s of world.getRoomSessions(room)) s.send(w);
+}
+
+/** C->S 96: Practice mode NPC difficulty / level -> S->C 109 (practice variant: u8 slot, u16 lv). */
+export function handlePracticeLevel(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getHostRoom(world, session);
+  if (!room || room.isPlaying) return;
+  const slotIdx = r.remaining >= 1 ? r.u8() : 0;
+  const level = r.remaining >= 2 ? r.u16() : 1;
+  const sl = room.slots[slotIdx];
+  if (sl) sl.aiDifficulty = level;
+  const w = PacketWriter.withOpcode(109, 3);
+  w.u8(slotIdx);
+  w.u16(level);
+  for (const s of world.getRoomSessions(room)) s.send(w);
+}
+
+/** C->S 98: Room sub-option / game mode toggle -> S->C 118 relay. */
+export function handleRoomOptionToggle(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getHostRoom(world, session);
+  if (!room || room.isPlaying) return;
+  const opt = r.remaining >= 1 ? r.u8() : 0;
+  room.roomOption = opt;
+  const w = PacketWriter.withOpcode(118, 3);
+  w.u8(opt);
+  for (const s of world.getRoomSessions(room)) s.send(w);
+  broadcastRoomUpdate(world, room);
+}
+
+/**
+ * C->S 99 (sub_4D4213): CChattingStage display items: u8 slotIdx, u16 cnt, cnt*(u32 a, u32 b, u32 c)
+ * -> S->C 123 (sub_4D533A + sub_4D52DC): same layout (NOTE: slotIdx is already the first byte!).
+ */
+export function handleChattingRoomDisplay(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.roomId === null || r.remaining < 3) return;
+  const room = world.getRoom(session.channelId, session.roomId);
+  if (!room) return;
+  const slotIdx = r.u8();
+  const cnt = Math.min(r.u16(), Math.floor(r.remaining / 12));
+  const w = PacketWriter.withOpcode(123, 3);
+  w.u8(slotIdx);
+  w.u16(cnt);
+  for (let i = 0; i < cnt; i++) {
+    w.u32(r.u32());
+    w.u32(r.u32());
+    w.u32(r.u32());
+  }
+  for (const s of world.getRoomSessions(room)) s.send(w);
+}
+
+/**
+ * C->S 101 (sub_5C42F1): CExchangeStage SSN / identity confirm (`str input`)
+ * -> S->C 132 (sub_5C4352): `u8 ok` (non-0 = ok; 0 = SSNMismatched!).
+ */
+export function handleExchangeTargetConfirm(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.roomId === null) return;
+  const room = world.getRoom(session.channelId, session.roomId);
+  if (!room) return;
+  if (r.remaining >= 2) r.str(); // SSN / target confirmation input
+  const w = PacketWriter.withOpcode(132, 3);
+  w.u8(1); // 1 = ok (0 = SSNMismatched)
+  session.send(w);
+}
+
+/** C->S 103: Room observer / extra seat ack -> S->C 134 relay. */
+export function handleRoomMiscAction(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.roomId === null) return;
+  const room = world.getRoom(session.channelId, session.roomId);
+  if (!room) return;
+  const rest = r.raw(r.remaining);
+  const w = PacketWriter.withOpcode(134, 3);
+  w.u8(Math.max(0, session.slotIdx));
+  w.raw(rest);
+  for (const s of world.getRoomSessions(room)) s.send(w);
+}
+
+/** C->S 93: Host starts game -> S->C 115 (sub_5015A8 -> stage 13 CGameStage). */
+export function handleStartGame(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getHostRoom(world, session);
+  if (!room || room.isPlaying) return;
+
+  const resolvedMapId = r.remaining >= 4 ? r.u32() : room.mapId;
+  if (r.remaining >= 4) r.u32(); // mapFlags
+  if (r.remaining >= 1) r.u8(); // 0
+  const selectedMapId = r.remaining >= 4 ? r.u32() : resolvedMapId;
+  room.mapId = resolvedMapId || selectedMapId || room.mapId;
+
+  room.isPlaying = true;
+  room.roundId = world.nextRoundNumber();
+  room.randSeed = (Math.random() * 0xffffffff) >>> 0;
+  room.mapSeq = (room.mapSeq + 1) & 0xffff;
+  room.matchStartedAt = Date.now();
+  room.bombs.clear();
+  room.syncObjects.clear();
+  room.nextBombId = 1;
+
+  for (const sl of room.slots) {
+    sl.alive = sl.state === "player" || sl.state === "ai";
+    sl.trapped = false;
+    sl.kills = 0;
+    sl.loaded = sl.state !== "player";
+    sl.endAcked = sl.state !== "player";
+    sl.lives = 1;
+  }
+
+  // S->C 115 (sub_5015A8) exact TW v34 layout!
+  const w = PacketWriter.withOpcode(115, 3);
+  if (isTenSlotChannel(room.channelType)) {
+    for (let i = 0; i < 10; i++) {
+      const sl = room.slots[i]!;
+      if (sl.state !== "player") {
+        w.u8(1); // empty / non-player slot
+        w.raw(makeSlotState3(sl.state === "ai", sl.selectedChar, sl.teamId, sl.ready));
+      } else {
+        const ch = world.db.getCharacterById(sl.charId)!;
+        w.u8(0); // occupied player
+        w.u32(sl.authKey);
+        writeUserSummary(w, ch, world.db.getGuildName(ch.guild_id), room.channelType);
+        w.raw(makeSlotState3(true, sl.selectedChar, sl.teamId, true));
+        w.u8(sl.teamId);
+        // HasFlag(13) TW=True
+        w.str(ch.custom_title);
+        w.u32(ch.title_style);
+        writeSlotAccessory(w);
+      }
+    }
+  }
+  w.u32(room.mapId);
+  w.u16(room.mapSeq);
+  w.str("");
+  w.u32(room.randSeed);
+  w.u8(room.gameMode);
+  w.u8(0);
+  w.u8(0); // spawn override count = 0
+  w.u8(0); // special start flag
+
+  for (const s of world.getRoomSessions(room)) {
+    s.stage = "game";
+    s.send(w);
+  }
+  broadcastRoomUpdate(world, room);
+}
+
+/** C->S 151: Re-sync room prepare state. */
+export function handleResyncRoom(world: WorldState, session: ClientSession): void {
+  if (session.roomId === null) return;
+  const room = world.getRoom(session.channelId, session.roomId);
+  if (!room) return;
+  for (const sl of room.slots) {
+    if (sl.state === "player") {
+      session.send(buildSetPlayerOnPreparePacket(world, room, sl));
+    }
+  }
+}
+
+/** C->S 100: CExchangeStage offer / lock / confirm / cancel -> S->C 129 / 130 (NOT 249..251!). */
+export function handleExchangeAction(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.roomId === null) return;
+  const room = world.getRoom(session.channelId, session.roomId);
+  if (!room) return;
+  const mySlot = room.slots[session.slotIdx];
+  if (!mySlot) return;
+
+  const action = r.u8();
+  const otherSlot = room.slots.find((s) => s.state === "player" && s.slotIdx !== mySlot.slotIdx);
+
+  if (action === 3) {
+    const lucci = r.u32();
+    const count = r.u8();
+    const items: Array<{ itemUid: number; itemId: number; expireDate: Date | null }> = [];
+    for (let i = 0; i < count; i++) {
+      const itemUid = r.u32();
+      r.raw(16); // SYSTEMTIME
+      const inv = world.db.getInventoryItem(mySlot.charId, itemUid);
+      if (inv) {
+        items.push({
+          itemUid: inv.uid,
+          itemId: inv.item_id,
+          expireDate: inv.expire_ms > 0 ? new Date(inv.expire_ms) : null,
+        });
+      }
+    }
+    mySlot.exchangeOffer = { lucci, items, locked: true, confirmed: false };
+
+    const upd = PacketWriter.withOpcode(129, 3);
+    upd.u8(mySlot.slotIdx);
+    writeStockContainer(upd, lucci, items);
+    for (const s of world.getRoomSessions(room)) s.send(upd);
+    return;
+  }
+
+  if (action === 4 && mySlot.exchangeOffer) {
+    mySlot.exchangeOffer.confirmed = true;
+    if (otherSlot?.exchangeOffer?.confirmed) {
+      const chA = world.db.getCharacterById(mySlot.charId);
+      const chB = world.db.getCharacterById(otherSlot.charId);
+      const offA = mySlot.exchangeOffer;
+      const offB = otherSlot.exchangeOffer;
+      if (chA && chB && chA.lucci >= offA.lucci && chB.lucci >= offB.lucci) {
+        const tx = world.db.db.transaction(() => {
+          world.db.adjustLucci(chA.id, offB.lucci - offA.lucci);
+          world.db.adjustLucci(chB.id, offA.lucci - offB.lucci);
+          for (const it of offA.items) {
+            if (world.db.deleteInventoryItem(chA.id, it.itemUid)) {
+              world.db.addInventoryItem(chB.id, it.itemId, 1);
+            }
+          }
+          for (const it of offB.items) {
+            if (world.db.deleteInventoryItem(chB.id, it.itemUid)) {
+              world.db.addInventoryItem(chA.id, it.itemId, 1);
+            }
+          }
+        });
+        tx();
+        const done = PacketWriter.withOpcode(130, 3);
+        done.u8(0); // trade complete
+        for (const s of world.getRoomSessions(room)) s.send(done);
+        mySlot.exchangeOffer = undefined;
+        otherSlot.exchangeOffer = undefined;
+      }
+    }
+    return;
+  }
+
+  // Cancel / unlock
+  mySlot.exchangeOffer = undefined;
+  const cancel = PacketWriter.withOpcode(130, 3);
+  cancel.u8(1); // cancelled
+  cancel.u8(mySlot.slotIdx);
+  for (const s of world.getRoomSessions(room)) s.send(cancel);
+}
+
+function getHostRoom(world: WorldState, session: ClientSession): GameRoom | null {
+  if (session.roomId === null) return null;
+  const room = world.getRoom(session.channelId, session.roomId);
+  if (!room || room.hostSlot !== session.slotIdx) return null;
+  return room;
+}

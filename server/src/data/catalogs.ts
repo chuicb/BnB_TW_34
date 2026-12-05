@@ -1,0 +1,510 @@
+/**
+ * Static game catalogs serialized into exact CA.exe SmartStream wire format:
+ * - Server / Channel list (S->C 10, sub_65CCC7)
+ * - Map catalog (S->C 206, sub_50BBA1 — streamHash verified by S->C 208!)
+ * - Shop / Item catalog (S->C 64, sub_61D6AF + sub_61C007)
+ */
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { type EncodedSmartStream, SmartStreamWriter, decodeSsdFile } from "../codec/smartStream.ts";
+import type { ChannelDef } from "../config.ts";
+
+export interface ClientSsdAsset {
+  fileName: string;
+  encoded: Uint8Array;
+  fileAdler32: number;
+  streamHash: number;
+}
+
+export interface ClientSsdBundle {
+  csysstr?: ClientSsdAsset;
+  filterstr?: ClientSsdAsset;
+  fxdynimginfo?: ClientSsdAsset;
+}
+
+/**
+ * Load optional client .ssd tables for C->S 0 dynamic resource sync
+ * (S->C 2 csysstr.ssd, S->C 1 filterstr.ssd, S->C 51 fxdynimginfo.ssd).
+ */
+export function loadClientSsdAssets(dir: string): ClientSsdBundle {
+  const out: ClientSsdBundle = {};
+  if (!dir) return out;
+  const loadOne = (fileName: string): ClientSsdAsset | undefined => {
+    const p = join(dir, fileName);
+    if (!existsSync(p)) return undefined;
+    try {
+      const dec = decodeSsdFile(new Uint8Array(readFileSync(p)));
+      return { fileName, encoded: dec.encoded, fileAdler32: dec.fileAdler32, streamHash: dec.streamHash };
+    } catch {
+      return undefined;
+    }
+  };
+  out.csysstr = loadOne("csysstr.ssd");
+  out.filterstr = loadOne("filterstr.ssd");
+  out.fxdynimginfo = loadOne("fxdynimginfo.ssd");
+  return out;
+}
+
+export interface MapDef {
+  id: number;
+  code: number;
+  themeType: number;
+  name: string;
+  desc: string;
+  fileName: string;
+  themeFile: string;
+  rgbColor: number;
+  modeFlags: number;
+  minPlayers: number;
+  maxPlayers: number;
+}
+
+export interface ShopItemDef {
+  itemId: number;
+  category: number;
+  name: string;
+  desc: string;
+  price: number;
+  /** 0 = Lucci, 1 = Cash (Gash/Point) */
+  currency: "lucci" | "cash";
+  quantity: number;
+  days: number;
+  marketable: boolean;
+  sellBackLucci: number;
+}
+
+/** Authentic TW v34 map themes matching keys & descriptions in csysstr.ssd. */
+export const DEFAULT_MAPS: MapDef[] = [
+  {
+    id: 1,
+    code: 1,
+    themeType: 0,
+    name: "村莊 10",
+    desc: "各式商店及小屋林立的村莊，是一個可愛的小村莊，請在這裡享受遊戲吧！",
+    fileName: "Village10",
+    themeFile: "Village",
+    rgbColor: 0x3399ff,
+    modeFlags: 0,
+    minPlayers: 1,
+    maxPlayers: 8,
+  },
+  {
+    id: 2,
+    code: 2,
+    themeType: 1,
+    name: "海盜 14",
+    desc: "海盜船長所建造的海盜船，屋子裡充滿了很多的寶物",
+    fileName: "Patrit14",
+    themeFile: "Patrit",
+    rgbColor: 0x2266aa,
+    modeFlags: 0,
+    minPlayers: 1,
+    maxPlayers: 8,
+  },
+  {
+    id: 3,
+    code: 3,
+    themeType: 1,
+    name: "海盜 01",
+    desc: "海盜船長所建造的海盜船，屋子裡充滿了很多的寶物",
+    fileName: "Patrit01",
+    themeFile: "Patrit",
+    rgbColor: 0x2277bb,
+    modeFlags: 0,
+    minPlayers: 1,
+    maxPlayers: 8,
+  },
+  {
+    id: 4,
+    code: 4,
+    themeType: 2,
+    name: "森林 07",
+    desc: "這裡是位於爆爆村西邊一大片繁茂的森林，有美麗的花朵及翠綠的樹木。",
+    fileName: "Forest07",
+    themeFile: "Forest",
+    rgbColor: 0x228833,
+    modeFlags: 0,
+    minPlayers: 1,
+    maxPlayers: 8,
+  },
+  {
+    id: 5,
+    code: 5,
+    themeType: 3,
+    name: "工廠 01",
+    desc: "製作各種水球的工廠喔！經過水溝時會突然跳出水柱，要小心唷！",
+    fileName: "Factory01",
+    themeFile: "Factory",
+    rgbColor: 0x778899,
+    modeFlags: 0,
+    minPlayers: 1,
+    maxPlayers: 8,
+  },
+  {
+    id: 6,
+    code: 6,
+    themeType: 4,
+    name: "礦山 01",
+    desc: "位於爆爆村東方，可以挖掘寶石的地方",
+    fileName: "Mine01",
+    themeFile: "Mine",
+    rgbColor: 0x886644,
+    modeFlags: 0,
+    minPlayers: 1,
+    maxPlayers: 8,
+  },
+  {
+    id: 7,
+    code: 7,
+    themeType: 5,
+    name: "冰原 01",
+    desc: "位於爆爆村上方，是個冰天雪地，沒什麼人敢接近的地方！",
+    fileName: "Ice01",
+    themeFile: "Ice",
+    rgbColor: 0x66ccff,
+    modeFlags: 0,
+    minPlayers: 1,
+    maxPlayers: 8,
+  },
+  {
+    id: 8,
+    code: 8,
+    themeType: 6,
+    name: "海洋 01",
+    desc: "爆爆村南方的熱帶海洋，是個消暑的好去處",
+    fileName: "Ocean01",
+    themeFile: "Ocean",
+    rgbColor: 0x0099cc,
+    modeFlags: 0,
+    minPlayers: 1,
+    maxPlayers: 8,
+  },
+  {
+    id: 9,
+    code: 9,
+    themeType: 7,
+    name: "沙漠 01",
+    desc: "這裡是靠近小鎮的一個沙漠地圖，來好好的享受涼爽的綠洲和酷熱的沙漠囉.",
+    fileName: "Desert01",
+    themeFile: "Desert",
+    rgbColor: 0xddaa55,
+    modeFlags: 0,
+    minPlayers: 1,
+    maxPlayers: 8,
+  },
+  {
+    id: 10,
+    code: 10,
+    themeType: 8,
+    name: "營地 01",
+    desc: "在野戰營地丟水球時要特別小心，一旦水球碰到尖銳的物品可是會立刻爆炸的啊~~",
+    fileName: "Camp01",
+    themeFile: "Camp",
+    rgbColor: 0x558844,
+    modeFlags: 0,
+    minPlayers: 1,
+    maxPlayers: 8,
+  },
+  {
+    id: 11,
+    code: 11,
+    themeType: 9,
+    name: "墓仔埔 01",
+    desc: "有幽靈出沒的墓仔埔，在這陰森的墓仔埔要多加小心，千萬不要被幽靈碰到啊",
+    fileName: "Cemetery01",
+    themeFile: "Cemetery",
+    rgbColor: 0x554477,
+    modeFlags: 0,
+    minPlayers: 1,
+    maxPlayers: 8,
+  },
+  {
+    id: 12,
+    code: 12,
+    themeType: 10,
+    name: "蛋糕店 01",
+    desc: "聽說繁榮村莊附近新開幾家的糕點店唷!裡面有一堆很好吃的餅乾和蛋糕!!",
+    fileName: "Cookie01",
+    themeFile: "Cookie",
+    rgbColor: 0xff88aa,
+    modeFlags: 0,
+    minPlayers: 1,
+    maxPlayers: 8,
+  },
+];
+
+export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
+  {
+    itemId: 1001,
+    category: 1,
+    name: "針 (10個)",
+    desc: "被水球包住時可立即戳破脫困",
+    price: 500,
+    currency: "lucci",
+    quantity: 10,
+    days: 0,
+    marketable: true,
+    sellBackLucci: 150,
+  },
+  {
+    itemId: 1002,
+    category: 1,
+    name: "盾牌 (10個)",
+    desc: "短時間內抵擋水柱攻擊",
+    price: 800,
+    currency: "lucci",
+    quantity: 10,
+    days: 0,
+    marketable: true,
+    sellBackLucci: 250,
+  },
+  {
+    itemId: 1003,
+    category: 1,
+    name: "飛鏢 (10個)",
+    desc: "朝前方直線射出引爆水球",
+    price: 600,
+    currency: "lucci",
+    quantity: 10,
+    days: 0,
+    marketable: true,
+    sellBackLucci: 180,
+  },
+  {
+    itemId: 2001,
+    category: 10,
+    name: "經典水球",
+    desc: "藍色經典造型水球",
+    price: 2000,
+    currency: "lucci",
+    quantity: 1,
+    days: 30,
+    marketable: true,
+    sellBackLucci: 500,
+  },
+  {
+    itemId: 2002,
+    category: 10,
+    name: "黃金皇冠水球",
+    desc: "閃耀金色光芒的限定水球",
+    price: 120,
+    currency: "cash",
+    quantity: 1,
+    days: 30,
+    marketable: true,
+    sellBackLucci: 1000,
+  },
+  {
+    itemId: 3001,
+    category: 36,
+    name: "自訂稱號券",
+    desc: "可自訂專屬角色稱號",
+    price: 100,
+    currency: "cash",
+    quantity: 1,
+    days: 30,
+    marketable: false,
+    sellBackLucci: 0,
+  },
+  {
+    itemId: 3002,
+    category: 39,
+    name: "公會徽章編輯券",
+    desc: "變更所屬公會徽章樣式",
+    price: 150,
+    currency: "cash",
+    quantity: 1,
+    days: 0,
+    marketable: false,
+    sellBackLucci: 0,
+  },
+  {
+    itemId: 4001,
+    category: 20,
+    name: "幸運轉蛋券",
+    desc: "開啟可隨機獲得稀有道具",
+    price: 50,
+    currency: "cash",
+    quantity: 1,
+    days: 0,
+    marketable: true,
+    sellBackLucci: 200,
+  },
+  // Additional TW v34 shop items covering CA.exe sub_619D29 item categories (9,13,15,17,34,37)
+  {
+    itemId: 1004,
+    category: 15,
+    name: "超級香蕉 (10個)",
+    desc: "在地上放置香蕉皮使對手滑倒",
+    price: 700,
+    currency: "lucci",
+    quantity: 10,
+    days: 0,
+    marketable: true,
+    sellBackLucci: 200,
+  },
+  {
+    itemId: 1005,
+    category: 15,
+    name: "定時彈簧 (10個)",
+    desc: "踩到時可快速彈跳越過障礙物",
+    price: 900,
+    currency: "lucci",
+    quantity: 10,
+    days: 0,
+    marketable: true,
+    sellBackLucci: 260,
+  },
+  {
+    itemId: 2003,
+    category: 1,
+    name: "愛心水球",
+    desc: "粉紅愛心造型水球，散發浪漫水花",
+    price: 2500,
+    currency: "lucci",
+    quantity: 1,
+    days: 30,
+    marketable: true,
+    sellBackLucci: 600,
+  },
+  {
+    itemId: 5001,
+    category: 9,
+    name: "海盜船長帽",
+    desc: "帕特里特海盜船長同款造型帽",
+    price: 3500,
+    currency: "lucci",
+    quantity: 1,
+    days: 30,
+    marketable: true,
+    sellBackLucci: 800,
+  },
+  {
+    itemId: 5002,
+    category: 13,
+    name: "繁榮村莊旗幟",
+    desc: "插在角色背後的經典村莊裝飾旗",
+    price: 1800,
+    currency: "lucci",
+    quantity: 1,
+    days: 30,
+    marketable: true,
+    sellBackLucci: 450,
+  },
+  {
+    itemId: 6001,
+    category: 17,
+    name: "烏龜座騎 (30日)",
+    desc: "可愛烏龜夥伴，提供額外防護",
+    price: 180,
+    currency: "cash",
+    quantity: 1,
+    days: 30,
+    marketable: true,
+    sellBackLucci: 1200,
+  },
+  {
+    itemId: 7001,
+    category: 34,
+    name: "彩虹名牌背景",
+    desc: "讓等待室角色名牌綻放彩虹光芒",
+    price: 3000,
+    currency: "lucci",
+    quantity: 1,
+    days: 30,
+    marketable: true,
+    sellBackLucci: 700,
+  },
+  {
+    itemId: 3003,
+    category: 37,
+    name: "更名卡",
+    desc: "每一張更名卡只能更改暱稱一次",
+    price: 150,
+    currency: "cash",
+    quantity: 1,
+    days: 0,
+    marketable: false,
+    sellBackLucci: 0,
+  },
+];
+
+export const SHOP_ITEM_MAP = new Map<number, ShopItemDef>(DEFAULT_SHOP_ITEMS.map((i) => [i.itemId, i]));
+export const MAP_DEF_MAP = new Map<number, MapDef>(DEFAULT_MAPS.map((m) => [m.id, m]));
+
+/** Build S->C 10 channel list SmartStream matching CA.exe sub_65CCC7. */
+export function encodeChannelListStream(channels: ChannelDef[]): EncodedSmartStream {
+  const s = new SmartStreamWriter(512);
+  s.u16(channels.length);
+  for (let i = 0; i < channels.length; i++) {
+    const ch = channels[i]!;
+    s.str(ch.name);
+    s.u16(ch.id);
+    s.u8(ch.serverGroup);
+    s.u8(ch.channelType);
+    s.u16(ch.maxUsers);
+    s.u8(0); // subTypeA
+    s.u8(i % 5); // subIdx (avoid /5==1 && chType==10 remap)
+    s.u8(0); // flag1
+    s.u8(0); // flag2
+    s.u16(ch.minLevel);
+    s.u16(ch.maxLevel);
+    s.u8(0); // flag3
+    s.u8(0); // flag4
+  }
+  return s.finish(true);
+}
+
+/** Build S->C 206 map table SmartStream matching CA.exe sub_50BBA1. */
+export function encodeMapListStream(maps: MapDef[] = DEFAULT_MAPS): EncodedSmartStream {
+  const s = new SmartStreamWriter(1024);
+  s.u16(maps.length);
+  for (const m of maps) {
+    s.u32(m.id);
+    s.u8(m.themeType);
+    s.str(m.name);
+    s.str(m.desc);
+    s.u8(0);
+    s.u8(0);
+    s.str(m.fileName);
+    s.str(m.themeFile);
+    s.u8(0);
+    s.u8(0);
+    s.u32(m.rgbColor);
+    s.u8(m.modeFlags);
+    s.u8(m.minPlayers);
+    s.u8(m.maxPlayers);
+    s.u32(0);
+    s.u8(0);
+    s.u32(0);
+  }
+  return s.finish(true);
+}
+
+/** Build S->C 64 shop item catalog SmartStream matching CA.exe sub_61D6AF + sub_61C007. */
+export function encodeItemCatalogStream(items: ShopItemDef[] = DEFAULT_SHOP_ITEMS): EncodedSmartStream {
+  const s = new SmartStreamWriter(1024);
+  s.u16(items.length);
+  for (const it of items) {
+    s.u32(it.itemId);
+    s.u8(it.category);
+    s.str(it.name);
+    s.u32(it.price);
+    s.u32(it.days);
+    s.u32(it.quantity);
+    s.str(it.desc);
+    s.u16(it.days > 0 ? it.days : it.quantity);
+    s.u8(it.currency === "cash" ? 1 : 0);
+    // HasFlag(23) TW=True: marketable flag
+    s.u8(it.marketable ? 1 : 0);
+  }
+  return s.finish(true);
+}
+
+/** Build empty S->C 65 / 66 shop category SmartStream (u16 count = 0). */
+export function encodeEmptyListStream(): EncodedSmartStream {
+  const s = new SmartStreamWriter(16);
+  s.u16(0);
+  return s.finish(false);
+}

@@ -1,0 +1,372 @@
+/**
+ * Common cross-stage handlers: heartbeat ping, chat, whisper, megaphone,
+ * player profile lookup (PUserInfoResult S->C 73), /find (S->C 74), quests (43/44 -> S->C 248),
+ * player reports (105), status, GM slash commands.
+ *
+ * All emitted S->C opcodes & field layouts audited directly against CA.exe.c (TW v34).
+ */
+
+import { type PacketReader, PacketWriter } from "../codec/packet.ts";
+import { writeUserInfoResult } from "../codec/structs.ts";
+import type { ClientSession } from "../net/session.ts";
+import type { WorldState } from "../state/world.ts";
+
+/** C->S 13: Ping / keep-alive -> S->C 18 (sub_4E1393: u32 serverTimeMs, u32 clientEchoMs). */
+export function handlePing(session: ClientSession, r: PacketReader): void {
+  const clientTimeMs = r.remaining >= 4 ? r.u32() : 0;
+  session.lastPingAt = Date.now();
+  const w = PacketWriter.withOpcode(18, 3);
+  w.u32(session.lastPingAt >>> 0); // v10 = serverTimeMs -> sub_62EF15
+  w.u32(clientTimeMs); // v50 = clientEchoMs -> vtable[+196]
+  session.send(w);
+}
+
+/** C->S 16: Public chat (lobby / room / square / shop) -> S->C 20 (sub_4D1115). */
+export function handlePublicChat(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  const lineCount = Math.min(4, Math.max(0, r.u8()));
+  const lines: string[] = [];
+  for (let i = 0; i < lineCount; i++) {
+    lines.push(r.str().slice(0, 200));
+  }
+  if (lines.length === 0) return;
+
+  const recipients = getChatScopeRecipients(world, session);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const formatted = `${p.character.nickname} : ${trimmed}`;
+    const w = PacketWriter.withOpcode(20, 3);
+    w.str(formatted);
+    w.u8(0); // 0 = normal color, 1 = GM/highlight
+    for (const dst of recipients) dst.send(w);
+  }
+}
+
+/** C->S 97: Team chat in prepare/game room -> S->C 20. */
+export function handleTeamChat(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p || session.roomId === null) return;
+  const room = world.getRoom(session.channelId, session.roomId);
+  if (!room) return;
+  const msg = r.str().trim().slice(0, 200);
+  if (!msg) return;
+
+  const mySlot = room.slots[session.slotIdx];
+  const myTeam = mySlot?.teamId ?? 0;
+  const w = PacketWriter.withOpcode(20, 3);
+  w.str(`[隊伍] ${p.character.nickname} : ${msg}`);
+  w.u8(0);
+  for (const sl of room.slots) {
+    if (sl.state === "player" && sl.session && sl.teamId === myTeam) {
+      sl.session.send(w);
+    }
+  }
+}
+
+/** C->S 20: Whisper -> S->C 22 (single str "[sender>>] msg") + S->C 23 (u8 ok, [if 0: str]). */
+export function handleWhisper(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  const targetName = r.str().trim();
+  const message = r.str().slice(0, 200);
+
+  const target = world.findOnlineByNickname(targetName, "channel");
+  if (!target) {
+    const fail = PacketWriter.withOpcode(23, 3);
+    fail.u8(0); // failed / offline
+    fail.str(targetName);
+    session.send(fail);
+    return;
+  }
+
+  // S->C 22: single formatted string
+  const incoming = PacketWriter.withOpcode(22, 3);
+  incoming.str(`[${p.character.nickname}] ${message}`);
+  target.send(incoming);
+
+  // S->C 23: u8 1 = delivered
+  const echo = PacketWriter.withOpcode(23, 3);
+  echo.u8(1);
+  session.send(echo);
+}
+
+/** C->S 22: Overhead speech bubble / status phrase -> S->C 25 (sub_4CB8F4: str nameOrText, u8 flag). */
+export function handleSpeechBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated) return;
+  const slotIdx = r.u8();
+  const text = r.str().slice(0, 120);
+  const w = PacketWriter.withOpcode(25, 3);
+  w.str(text);
+  w.u8(slotIdx);
+  for (const dst of getChatScopeRecipients(world, session)) {
+    dst.send(w);
+  }
+}
+
+/** C->S 47: Guild channel chat -> S->C 17 (sub_4D146C: str formatted, u32 guildId, u8 flag). */
+export function handleGuildChat(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  const guildId = r.u32();
+  const lineCount = r.u8();
+  const lines: string[] = [];
+  for (let i = 0; i < Math.min(4, lineCount); i++) {
+    lines.push(r.str().slice(0, 200));
+  }
+  const activeGuildId = p.character.guild_id;
+  if (activeGuildId <= 0 || (guildId !== 0 && guildId !== activeGuildId)) return;
+
+  const members = world.getGuildOnlineSessions(activeGuildId);
+  for (const line of lines) {
+    const w = PacketWriter.withOpcode(17, 3);
+    w.str(`[公會] ${p.character.nickname} : ${line}`);
+    w.u32(activeGuildId);
+    w.u8(0);
+    for (const m of members) m.send(w);
+  }
+}
+
+/** C->S 72: Global megaphone broadcast -> S->C 80 (u8 megaType, u8 lineCnt, lineCnt * str). */
+export function handleMegaphone(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  const playerIdx = r.u8();
+  const megaType = r.u8();
+  const lineCount = Math.min(3, r.u8());
+  const lines: string[] = [];
+  for (let i = 0; i < lineCount; i++) lines.push(r.str().slice(0, 160));
+  const sender = session.players[playerIdx] ?? p;
+
+  const formatted = lines.map((l, idx) => (idx === 0 ? `${sender.character.nickname} : ${l}` : l));
+  const w = PacketWriter.withOpcode(80, 3);
+  w.u8(megaType);
+  w.u8(formatted.length);
+  for (const line of formatted) w.str(line);
+  for (const dst of world.sessions) {
+    if (dst.isAuthenticated && dst.service !== "login") {
+      dst.send(w);
+    }
+  }
+}
+
+/** C->S 66: Lookup detailed player profile -> S->C 73 (PUserInfoResult, TW v34 exact). */
+export function handleUserInfoQuery(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const targetName = r.str().trim();
+  const isSelf = r.remaining >= 1 ? r.u8() !== 0 : false;
+  const playerIdx = r.remaining >= 1 ? r.u8() : 0;
+
+  const ch = world.db.getCharacterByNickname(targetName);
+  const w = PacketWriter.withOpcode(73, 3);
+  if (!ch) {
+    writeUserInfoResult(w, { found: false });
+    session.send(w);
+    return;
+  }
+
+  const onlineSess = world.findOnlineByCharId(ch.id, "channel");
+  const channelDef = onlineSess ? world.getChannel(onlineSess.channelId) : undefined;
+  const room =
+    onlineSess && onlineSess.roomId !== null ? world.getRoom(onlineSess.channelId, onlineSess.roomId) : undefined;
+
+  writeUserInfoResult(w, {
+    found: true,
+    isSelf,
+    playerIdx,
+    character: ch,
+    online: Boolean(onlineSess),
+    channelId: channelDef?.id ?? 0,
+    channelName: channelDef?.name ?? "",
+    roomId: room?.roomId ?? 0,
+    roomTitle: room?.title ?? "",
+    couple: world.db.getCouple(ch.id),
+    guild: ch.guild_id > 0 ? world.db.getGuildById(ch.guild_id) : null,
+  });
+  session.send(w);
+}
+
+/** C->S 68: Lookup player location (/find) -> S->C 74 (sub_4CDD43). */
+export function handleFindPlayer(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const targetName = r.str().trim();
+  const ch = world.db.getCharacterByNickname(targetName);
+  const w = PacketWriter.withOpcode(74, 3);
+  if (!ch) {
+    // sub_4CDD43 else branch: NotRegisteredId (no trailing bytes)
+    w.u8(0);
+    session.send(w);
+    return;
+  }
+  const chSess = world.findOnlineByCharId(ch.id, "channel");
+  const sqSess = chSess ? undefined : world.findOnlineByCharId(ch.id, "square");
+  const shSess = chSess || sqSess ? undefined : world.findOnlineByCharId(ch.id, "shop");
+  const onlineSess = chSess ?? sqSess ?? shSess;
+  if (!onlineSess) {
+    w.u8(0);
+    session.send(w);
+    return;
+  }
+  const channelDef = world.getChannel(onlineSess.channelId);
+  const room =
+    chSess && chSess.roomId !== null ? world.getRoom(chSess.channelId, chSess.roomId) : undefined;
+  // sub_4CDD43 L88-96: str name, u8 state (1=ch/room, 10=square, 11=shop), u32 chId, str chName, u16 roomId, str roomTitle, u8 extra
+  const state = sqSess ? 10 : shSess ? 11 : 1;
+  w.u8(1);
+  w.str(ch.nickname);
+  w.u8(state);
+  w.u32(channelDef?.id ?? 0);
+  w.str(channelDef?.name ?? "");
+  w.u16(room?.roomId ?? 0);
+  w.str(room?.title ?? "");
+  w.u8(0);
+  session.send(w);
+}
+
+/** C->S 65: Save MyInfo profile. */
+export function handleSaveProfile(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const playerIdx = r.u8();
+  const p = session.players[playerIdx] ?? session.primary;
+  if (!p) return;
+  r.str(); // name (read-only)
+  r.str(); // field2
+  const gender = r.u8();
+  const region = r.str().slice(0, 32);
+  r.u8(); // flag
+  const email = r.str().slice(0, 64);
+  const intro = r.str().slice(0, 200);
+  world.db.updateCharacterProfile(p.character.id, { gender, region, email, intro });
+  p.character = world.db.getCharacterById(p.character.id)!;
+  sendSystemNotice(session, "個人資料已儲存");
+}
+
+/** C->S 71: Update player busy/invite flag. */
+export function handleUpdateStatusFlag(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  const flag = r.u8();
+  world.db.db.query("UPDATE characters SET status_flag = ? WHERE id = ?").run(flag, p.character.id);
+  p.character.status_flag = flag;
+}
+
+/** C->S 73: Sync selected character ID(s). */
+export function handleSyncSelectedChar(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const count = r.u8();
+  for (let i = 0; i < count; i++) {
+    const cid = r.u8();
+    const p = session.players[i];
+    if (p) {
+      world.db.updateCharacterCharId(p.character.id, cid);
+      p.character.char_id = cid;
+    }
+  }
+}
+
+/** C->S 43: Quest accept / advance -> S->C 248 (sub_5A45D7: u8 playerIdx, u32 questId, u8 completed). */
+export function handleQuestAdvance(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  const playerIdx = r.remaining >= 1 ? r.u8() : 0;
+  const questId = r.remaining >= 4 ? r.u32() : 0;
+  const step = r.remaining >= 1 ? r.u8() : 1;
+  const target = session.players[playerIdx] ?? p;
+  world.db.advanceQuest(target.character.id, questId, step, false);
+
+  const w = PacketWriter.withOpcode(248, 3);
+  w.u8(playerIdx);
+  w.u32(questId);
+  w.u8(0); // in progress
+  session.send(w);
+}
+
+/** C->S 44: Quest complete / claim reward -> S->C 248 (completed = 1) + Lucci bonus. */
+export function handleQuestComplete(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  const playerIdx = r.remaining >= 1 ? r.u8() : 0;
+  const questId = r.remaining >= 4 ? r.u32() : 0;
+  const target = session.players[playerIdx] ?? p;
+
+  const existing = world.db.getQuest(target.character.id, questId);
+  if (!existing || existing.completed === 0) {
+    world.db.advanceQuest(target.character.id, questId, 99, true);
+    target.character.lucci = world.db.adjustLucci(target.character.id, 300);
+  }
+
+  const w = PacketWriter.withOpcode(248, 3);
+  w.u8(playerIdx);
+  w.u32(questId);
+  w.u8(1); // hasData = 1 -> sub_64AC4E: u32 cnt, cnt * (u32 questId, u8 isActive)
+  w.u32(1);
+  w.u32(questId);
+  w.u8(0); // completed (inactive; no 6*u32 progress array)
+  session.send(w);
+}
+
+/** C->S 105: Report abusive player -> persist in SQLite `reports` table. */
+export function handleReportPlayer(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  const targetName = r.remaining >= 2 ? r.str().trim().slice(0, 32) : "";
+  const reasonCode = r.remaining >= 1 ? r.u8() : 0;
+  const subCode = r.remaining >= 1 ? r.u8() : 0;
+  const description = r.remaining >= 2 ? r.str().slice(0, 400) : "";
+  world.db.addReport(p.character.id, targetName, reasonCode, subCode, description);
+  sendSystemNotice(session, `已收到檢舉回報 (${targetName || "未知"})`);
+}
+
+/** C->S 106: Request server timestamp -> S->C 18 (serverTimeMs, clientEchoMs=0). */
+export function handleRequestServerTime(session: ClientSession): void {
+  const w = PacketWriter.withOpcode(18, 3);
+  w.u32(Date.now() >>> 0);
+  w.u32(0);
+  session.send(w);
+}
+
+/** C->S 364: Slash / GM command. */
+export function handleSlashCommand(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  const cmd = r.str().trim().toLowerCase();
+  const args = r.str().trim();
+
+  if (cmd === "/lucci" && args) {
+    const amt = Math.max(0, Math.min(9_999_999, Number.parseInt(args, 10) || 0));
+    if (amt > 0) {
+      const bal = world.db.adjustLucci(p.character.id, amt);
+      p.character.lucci = bal;
+      sendSystemNotice(session, `已增加 ${amt} 魯幣，目前餘額 ${bal}`);
+    }
+  } else if (cmd === "/cash" && args) {
+    const amt = Math.max(0, Math.min(9_999_999, Number.parseInt(args, 10) || 0));
+    if (amt > 0) {
+      const bal = world.db.adjustCash(p.account.id, amt);
+      p.account.cash_balance = bal;
+      sendSystemNotice(session, `已增加 ${amt} 點數，目前餘額 ${bal}`);
+    }
+  } else if (cmd === "/notice" && args) {
+    for (const s of world.sessions) {
+      if (s.isAuthenticated) sendSystemNotice(s, `[公告] ${args}`, 1);
+    }
+  } else {
+    sendSystemNotice(session, `指令已接收: ${cmd}`);
+  }
+}
+
+/** S->C 21: System notice (u8 noticeType before str, matching CChatStage::21!). */
+export function sendSystemNotice(session: ClientSession, text: string, noticeType = 0): void {
+  const w = PacketWriter.withOpcode(21, 3);
+  w.u8(noticeType);
+  w.str(text);
+  session.send(w);
+}
+
+function getChatScopeRecipients(world: WorldState, session: ClientSession): ClientSession[] {
+  if (session.service === "square") {
+    return [...world.squarePlayers.values()].map((p) => p.session);
+  }
+  if (session.roomId !== null) {
+    const room = world.getRoom(session.channelId, session.roomId);
+    if (room) return world.getRoomSessions(room);
+  }
+  return world.getLobbySessions(session.channelId);
+}

@@ -1,0 +1,130 @@
+/**
+ * Central configuration for the BnB TW v34 server.
+ */
+
+export const PROTOCOL_VERSION = 34; // TW v34 (verified in CA.exe sub_62EE5B)
+export const NATION_TW = 8;
+
+export const ENC_KEY_ACCOUNT = 0x11223344;
+export const ENC_KEY_PASSWORD = 0x44332211;
+export const ENC_STR_KEY_USER = ENC_KEY_ACCOUNT;
+export const ENC_STR_KEY_PASS = ENC_KEY_PASSWORD;
+
+export interface ChannelDef {
+  id: number;
+  name: string;
+  /** Server group index in select-server UI. */
+  serverGroup: number;
+  /** Channel type read by sub_62132B() (e.g. 43 = standard battle, 128 = exchange/chat). */
+  channelType: number;
+  maxUsers: number;
+  minLevel: number;
+  maxLevel: number;
+  /** Port hosting this channel TCP endpoint. */
+  port: number;
+  /** True when entering this channel routes directly to CSquareStage (stage 20). */
+  isSquare?: boolean;
+}
+
+export interface ServerConfig {
+  bindHost: string;
+  /** Public IPv4 announced to clients in S->C 7 / S->C 278 / S->C 350 / S->C 137 (e.g. "127.0.0.1"). */
+  publicIp: string;
+  loginPort: number;
+  /** Login UDP probe listens on loginPort + 1 (3839 by default). */
+  loginUdpPort: number;
+  channelPort: number;
+  shopPort: number;
+  squarePort: number;
+  udpRelayPort: number;
+  dbPath: string;
+  /** Optional directory containing client .ssd files (csysstr.ssd, filterstr.ssd, fxdynimginfo.ssd) for C->S 0 diff sync. */
+  assetsDir: string;
+  /** Auto-create accounts on first login if unknown (handy for private/dev servers). */
+  autoRegister: boolean;
+  motd: string;
+  verbose: boolean;
+  channels: ChannelDef[];
+}
+
+export function ipv4ToHostU32(ip: string): number {
+  const parts = ip.split(".").map((p) => Number.parseInt(p, 10));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    throw new Error(`Invalid IPv4 address: ${ip}`);
+  }
+  return (((parts[0]! << 24) | (parts[1]! << 16) | (parts[2]! << 8) | parts[3]!) >>> 0);
+}
+
+export function ipv4ToNetBytes(ip: string): Uint8Array {
+  const parts = ip.split(".").map((p) => Number.parseInt(p, 10));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    throw new Error(`Invalid IPv4 address: ${ip}`);
+  }
+  return new Uint8Array(parts);
+}
+
+export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
+  const loginPort = overrides.loginPort ?? Number(process.env.BNB_LOGIN_PORT ?? 3838);
+  const channelPort = overrides.channelPort ?? Number(process.env.BNB_CHANNEL_PORT ?? 3840);
+  const shopPort = overrides.shopPort ?? Number(process.env.BNB_SHOP_PORT ?? 3841);
+  const squarePort = overrides.squarePort ?? Number(process.env.BNB_SQUARE_PORT ?? 3842);
+  const udpRelayPort = overrides.udpRelayPort ?? Number(process.env.BNB_UDP_RELAY_PORT ?? 3850);
+
+  return {
+    bindHost: overrides.bindHost ?? process.env.BNB_BIND_HOST ?? "0.0.0.0",
+    publicIp: overrides.publicIp ?? process.env.BNB_PUBLIC_IP ?? process.env.BNB_PUBLIC_HOST ?? "127.0.0.1",
+    loginPort,
+    loginUdpPort: overrides.loginUdpPort ?? loginPort + 1,
+    channelPort,
+    shopPort,
+    squarePort,
+    udpRelayPort,
+    dbPath: overrides.dbPath ?? process.env.BNB_DB_PATH ?? "data/bnb_tw34.db",
+    assetsDir: overrides.assetsDir ?? process.env.BNB_ASSETS_DIR ?? "..",
+    autoRegister: overrides.autoRegister ?? (process.env.BNB_AUTO_REGISTER ?? "true") !== "false",
+    motd: overrides.motd ?? process.env.BNB_MOTD ?? "歡迎來到爆爆王 TW v34 伺服器！",
+    verbose: overrides.verbose ?? process.env.BNB_VERBOSE === "true",
+    channels: overrides.channels ?? [
+      {
+        id: 1,
+        name: "自由頻道 1",
+        serverGroup: 0,
+        channelType: 43,
+        maxUsers: 500,
+        minLevel: 0,
+        maxLevel: 999,
+        port: channelPort,
+      },
+      {
+        id: 2,
+        name: "自由頻道 2",
+        serverGroup: 0,
+        channelType: 44,
+        maxUsers: 500,
+        minLevel: 0,
+        maxLevel: 999,
+        port: channelPort,
+      },
+      {
+        id: 3,
+        name: "新手頻道 1",
+        serverGroup: 0,
+        channelType: 45,
+        maxUsers: 300,
+        minLevel: 0,
+        maxLevel: 50,
+        port: channelPort,
+      },
+      {
+        id: 4,
+        name: "交易聊天頻道",
+        serverGroup: 0,
+        channelType: 128,
+        maxUsers: 300,
+        minLevel: 0,
+        maxLevel: 999,
+        port: channelPort,
+      },
+    ],
+  };
+}

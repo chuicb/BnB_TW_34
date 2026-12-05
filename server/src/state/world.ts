@@ -1,0 +1,376 @@
+/**
+ * Shared in-memory runtime world state across Login, Channel/Game, Shop/Market, and Square services.
+ */
+
+import type { EncodedSmartStream } from "../codec/smartStream.ts";
+import type { ChannelDef, ServerConfig } from "../config.ts";
+import {
+  type ClientSsdBundle,
+  DEFAULT_MAPS,
+  DEFAULT_SHOP_ITEMS,
+  encodeChannelListStream,
+  encodeEmptyListStream,
+  encodeItemCatalogStream,
+  encodeMapListStream,
+  loadClientSsdAssets,
+} from "../data/catalogs.ts";
+import type { GameDatabase } from "../db/database.ts";
+import type { ClientSession, ExchangeOffer } from "../net/session.ts";
+
+export interface AuthTokenEntry {
+  authKey: number;
+  accountId: number;
+  charId: number;
+  username: string;
+  nickname: string;
+  targetChannelId: number;
+  targetChannelType: number;
+  issuedAt: number;
+}
+
+export interface RoomSlot {
+  slotIdx: number;
+  state: "open" | "closed" | "player" | "ai";
+  session: ClientSession | null;
+  playerIdx: number;
+  authKey: number;
+  charId: number;
+  selectedChar: number;
+  teamId: number;
+  ready: boolean;
+  aiDifficulty: number;
+  /** Exchange offer when room is an exchange room. */
+  exchangeOffer?: ExchangeOffer;
+  /** Live match counters. */
+  alive: boolean;
+  trapped: boolean;
+  kills: number;
+  loaded: boolean;
+  endAcked: boolean;
+  lives: number;
+}
+
+export interface RoomBomb {
+  bombId: number;
+  ownerSlot: number;
+  x: number;
+  y: number;
+  style: number;
+  flags: number;
+  placedAt: number;
+}
+
+export interface NetSyncObject {
+  objId: number;
+  ownerSlot: number;
+  classType: number;
+  initData: Uint8Array;
+}
+
+export interface GameRoom {
+  roomId: number;
+  roomKey: number;
+  channelId: number;
+  channelType: number;
+  kind: "battle" | "practice" | "chatting" | "exchange";
+  title: string;
+  password: string;
+  gameMode: number;
+  roomOption: number;
+  mapId: number;
+  mapCode: number;
+  maxPlayers: number;
+  hostSlot: number;
+  isPlaying: boolean;
+  /** Match state */
+  roundId: number;
+  randSeed: number;
+  mapSeq: number;
+  matchStartedAt: number;
+  timeLimitSec: number;
+  nextBombId: number;
+  bombs: Map<number, RoomBomb>;
+  syncObjects: Map<number, NetSyncObject>;
+  /** Slots 0..9 (0..7 standard players, 8..9 extended slots) */
+  slots: RoomSlot[];
+  /** Pending kick vote */
+  kickVote?: { targetAuthKey: number; yes: number; no: number; voters: Set<number> };
+}
+
+export interface SquarePlayerState {
+  slotIdx: number;
+  session: ClientSession;
+  authKey: number;
+  charId: number;
+  selectedChar: number;
+  teamOrColor: number;
+  x: number;
+  y: number;
+  dir: number;
+  state: number;
+}
+
+export interface DominoState {
+  id: number;
+  x: number;
+  y: number;
+  mode: number;
+  tiles: number[];
+}
+
+export class WorldState {
+  public readonly config: ServerConfig;
+  public readonly db: GameDatabase;
+
+  /** Pre-built cached SmartStreams ready to send on wire. */
+  public readonly channelListStream: EncodedSmartStream;
+  public readonly mapListStream: EncodedSmartStream;
+  public readonly itemCatalogStream: EncodedSmartStream;
+  public readonly emptyListStream: EncodedSmartStream;
+  /** Optional real client .ssd tables for C->S 0 dynamic resource sync. */
+  public readonly ssdAssets: ClientSsdBundle;
+
+  /** Active TCP sessions across all listeners. */
+  public readonly sessions = new Set<ClientSession>();
+  /** Auth tokens issued at login for cross-server handoff (C->S 6 / C->S 37). */
+  public readonly authTokens = new Map<number, AuthTokenEntry>();
+
+  /** Rooms indexed by channelId -> (roomId -> GameRoom). */
+  public readonly roomsByChannel = new Map<number, Map<number, GameRoom>>();
+
+  /** Square (Secret Garden) connected players by slotIdx. */
+  public readonly squarePlayers = new Map<number, SquarePlayerState>();
+  public readonly squareDominoes = new Map<number, DominoState>();
+  public squareGlobalState = 0;
+
+  private nextAuthKey = 0x100001;
+  private nextRoomKey = 0x500001;
+  private nextRoundId = 1;
+  private nextSquareSlot = 1;
+
+  constructor(config: ServerConfig, db: GameDatabase) {
+    this.config = config;
+    this.db = db;
+    this.channelListStream = encodeChannelListStream(config.channels);
+    this.mapListStream = encodeMapListStream(DEFAULT_MAPS);
+    this.itemCatalogStream = encodeItemCatalogStream(DEFAULT_SHOP_ITEMS);
+    this.emptyListStream = encodeEmptyListStream();
+    this.ssdAssets = loadClientSsdAssets(config.assetsDir);
+    for (const ch of config.channels) {
+      this.roomsByChannel.set(ch.id, new Map());
+    }
+  }
+
+  public getChannel(channelId: number): ChannelDef | undefined {
+    return this.config.channels.find((c) => c.id === channelId);
+  }
+
+  public allocateAuthKey(): number {
+    return this.nextAuthKey++;
+  }
+
+  public issueAuthToken(entry: Omit<AuthTokenEntry, "authKey" | "issuedAt">): AuthTokenEntry {
+    const token: AuthTokenEntry = {
+      ...entry,
+      authKey: this.allocateAuthKey(),
+      issuedAt: Date.now(),
+    };
+    this.authTokens.set(token.authKey, token);
+    return token;
+  }
+
+  public findOnlineByAccountId(accountId: number, service?: ClientSession["service"]): ClientSession | undefined {
+    for (const s of this.sessions) {
+      if (service && s.service !== service) continue;
+      if (s.players.some((p) => p.account.id === accountId)) return s;
+    }
+    return undefined;
+  }
+
+  public findOnlineByCharId(charId: number, preferredService?: ClientSession["service"]): ClientSession | undefined {
+    let fallback: ClientSession | undefined;
+    for (const s of this.sessions) {
+      if (s.players.some((p) => p.character.id === charId)) {
+        if (!preferredService || s.service === preferredService) return s;
+        fallback = s;
+      }
+    }
+    return fallback;
+  }
+
+  public findOnlineByNickname(nickname: string, preferredService?: ClientSession["service"]): ClientSession | undefined {
+    const lower = nickname.toLowerCase();
+    let fallback: ClientSession | undefined;
+    for (const s of this.sessions) {
+      if (s.players.some((p) => p.character.nickname.toLowerCase() === lower)) {
+        if (!preferredService || s.service === preferredService) return s;
+        fallback = s;
+      }
+    }
+    return fallback;
+  }
+
+  public countChannelUsers(channelId: number): number {
+    let count = 0;
+    for (const s of this.sessions) {
+      if (s.service === "channel" && s.isAuthenticated && s.channelId === channelId) {
+        count += s.players.length;
+      }
+    }
+    return count;
+  }
+
+  public getLobbySessions(channelId: number): ClientSession[] {
+    const out: ClientSession[] = [];
+    for (const s of this.sessions) {
+      if (s.service === "channel" && s.isAuthenticated && s.channelId === channelId && s.roomId === null) {
+        out.push(s);
+      }
+    }
+    return out;
+  }
+
+  public getChannelSessions(channelId: number): ClientSession[] {
+    const out: ClientSession[] = [];
+    for (const s of this.sessions) {
+      if (s.service === "channel" && s.isAuthenticated && s.channelId === channelId) {
+        out.push(s);
+      }
+    }
+    return out;
+  }
+
+  public getGuildOnlineSessions(guildId: number): ClientSession[] {
+    if (guildId <= 0) return [];
+    const out: ClientSession[] = [];
+    for (const s of this.sessions) {
+      if (s.isAuthenticated && s.players.some((p) => p.character.guild_id === guildId)) {
+        out.push(s);
+      }
+    }
+    return out;
+  }
+
+  public getChannelRooms(channelId: number): Map<number, GameRoom> {
+    let map = this.roomsByChannel.get(channelId);
+    if (!map) {
+      map = new Map();
+      this.roomsByChannel.set(channelId, map);
+    }
+    return map;
+  }
+
+  public getRoom(channelId: number, roomId: number): GameRoom | undefined {
+    return this.getChannelRooms(channelId).get(roomId);
+  }
+
+  public createRoom(opts: {
+    channelId: number;
+    channelType: number;
+    kind: GameRoom["kind"];
+    title: string;
+    password: string;
+    gameMode: number;
+    roomOption: number;
+    mapId: number;
+    maxPlayers?: number;
+  }): GameRoom | null {
+    const rooms = this.getChannelRooms(opts.channelId);
+    let roomId = -1;
+    for (let id = 1; id <= 255; id++) {
+      if (!rooms.has(id)) {
+        roomId = id;
+        break;
+      }
+    }
+    if (roomId < 0) return null;
+
+    const maxPlayers = opts.maxPlayers ?? (opts.kind === "exchange" ? 2 : 8);
+    const slots: RoomSlot[] = [];
+    for (let i = 0; i < 10; i++) {
+      slots.push({
+        slotIdx: i,
+        state: i < maxPlayers ? "open" : "closed",
+        session: null,
+        playerIdx: 0,
+        authKey: 0,
+        charId: 0,
+        selectedChar: 0,
+        teamId: i % 2,
+        ready: false,
+        aiDifficulty: 1,
+        alive: false,
+        trapped: false,
+        kills: 0,
+        loaded: false,
+        endAcked: false,
+        lives: 1,
+      });
+    }
+
+    const room: GameRoom = {
+      roomId,
+      roomKey: this.nextRoomKey++,
+      channelId: opts.channelId,
+      channelType: opts.channelType,
+      kind: opts.kind,
+      title: opts.title.trim() || `爆爆王房間 #${roomId}`,
+      password: opts.password,
+      gameMode: opts.gameMode,
+      roomOption: opts.roomOption,
+      mapId: opts.mapId || 1,
+      mapCode: (opts.mapId || 1) & 0xffff,
+      maxPlayers,
+      hostSlot: 0,
+      isPlaying: false,
+      roundId: 0,
+      randSeed: 0,
+      mapSeq: 0,
+      matchStartedAt: 0,
+      timeLimitSec: 180,
+      nextBombId: 1,
+      bombs: new Map(),
+      syncObjects: new Map(),
+      slots,
+    };
+    rooms.set(roomId, room);
+    return room;
+  }
+
+  public nextRoundNumber(): number {
+    return this.nextRoundId++;
+  }
+
+  public countRoomPlayers(room: GameRoom): number {
+    let n = 0;
+    for (let i = 0; i < room.maxPlayers; i++) {
+      if (room.slots[i]?.state === "player") n++;
+    }
+    return n;
+  }
+
+  public getRoomSessions(room: GameRoom): ClientSession[] {
+    const seen = new Set<ClientSession>();
+    for (const sl of room.slots) {
+      if (sl.state === "player" && sl.session && !sl.session.closed) {
+        seen.add(sl.session);
+      }
+    }
+    return [...seen];
+  }
+
+  public deleteRoomIfEmpty(room: GameRoom): boolean {
+    if (this.countRoomPlayers(room) > 0) return false;
+    this.getChannelRooms(room.channelId).delete(room.roomId);
+    return true;
+  }
+
+  public allocateSquareSlot(): number {
+    for (let attempt = 0; attempt < 4096; attempt++) {
+      const slot = this.nextSquareSlot;
+      this.nextSquareSlot = this.nextSquareSlot >= 4000 ? 1 : this.nextSquareSlot + 1;
+      if (!this.squarePlayers.has(slot)) return slot;
+    }
+    return -1;
+  }
+}

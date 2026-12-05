@@ -1,0 +1,653 @@
+/**
+ * Phase 4: Social systems — Memo (300..303, 393), Couple (306..309), and Guild (335..357).
+ *
+ * Every emitted S->C opcode & field audited directly against CA.exe.c (TW v34):
+ *   Memo:
+ *     S->C 242 (sub_49C1ED): send memo result (NOT 228!)
+ *     S->C 243 (sub_49CDCF): u8 15, u8 cnt, cnt*(u32 id, str from, str body, 4*u16 date, u8 read) (NOT 230!)
+ *     S->C 244 / 245:        delete memo result (NOT 231!)
+ *     S->C 246 (sub_66C92C): u8 hasUnread (NOT 229!)
+ *   Couple:
+ *     S->C 250 (sub_63FA88): couple list / summary (C->S 306)
+ *     S->C 251 (sub_63DD3F): u8 targetIdx, str fromName, str msg, u8 ringType (NOT 242!)
+ *     S->C 252 (sub_63FD1D): u8 result, u8 playerIdx, str nameA, str nameB, u8 flag (NOT 243!)
+ *     S->C 254 (sub_63FCE9): u8 result (NOT 244!)
+ *   Guild:
+ *     S->C 292 (sub_5AC6F9): u16 cnt, cnt * GuildBrief, u32 totalCount (total AT END!)
+ *     S->C 293 (sub_5AC8D6): u16 cnt, cnt * GuildBrief (no trailing total!)
+ *     S->C 294 (sub_5B735C): u32 total, u16 cnt, cnt * (u32 id, str author, str titleOrBody, str date)
+ *     S->C 295 (sub_5BDDF3): u32 myGrade, u8 hasGuild, [if!=0: 16-field GuildStageInfo] (C->S 335)
+ *     S->C 296 (sub_5AEFAE): u8 1=MakeGuildSuccess (str name, u32 guildId), 0=fail (NOT 300!)
+ *     S->C 297 (sub_5BB9A0): u16 cnt, cnt * GuildMember (search guild members, NOT 302!)
+ *     S->C 298 (sub_4DFC86): u8 code (0=CannotJoin,1=joined,2=canceled,3=left), u8 pIdx, str name, [if 1: u32, u32]
+ *     S->C 299 (sub_5BC339): u32 ok (1=ok, 0=fail) (apply / disband result)
+ *     S->C 300 (sub_5B1317): member manage result (u8 status, u8 action, u8 extra) (NOT 296!)
+ *     S->C 301 (sub_5BB834): u16 cnt, cnt * GuildMember (C->S 345)
+ *     S->C 302 (sub_5B591F): u16 cnt, cnt * GuildMember (C->S 346 admin member list)
+ *     S->C 303 (sub_5B57E1): u16 cnt, cnt * (str nick, u32 level, str msg, str date)
+ *     S->C 304 (sub_5AE71D): u8 1=IsExistGuild (taken), 0=available
+ *     S->C 306 (5B78E7/5C0586): 12-field GuildDetail directly (NO leading u8!) (C->S 348 / 350)
+ *     S->C 309 (sub_5BC7C1): u8 sub, u8 ok (1=ok) (C->S 352 guild settings updated)
+ *     S->C 310 (sub_5BFE59): self guild summary (str name, str masterName, u32 guildId) (C->S 355)
+ *     S->C 312 (sub_5BD11B): u8 ok (1=ok), [if!=0: u8 action, u32 memCnt] (C->S 338 board CRUD)
+ *     S->C 314 (sub_5BE9D6): pending request count (C->S 356, NOT 311!)
+ *     S->C 315:              guild invite / reply result (C->S 353/354/357)
+ */
+
+import { type PacketReader, PacketWriter } from "../codec/packet.ts";
+import {
+  formatDateStr,
+  toClientGuildGrade,
+  writeGuildBrief,
+  writeGuildDetail,
+  writeGuildMember,
+  writeGuildStageInfo,
+} from "../codec/structs.ts";
+import type { ClientSession } from "../net/session.ts";
+import type { WorldState } from "../state/world.ts";
+
+// ======================== MEMO SYSTEM ========================
+
+/** C->S 300: Send memo -> S->C 242 (sub_49C1ED) + S->C 246 unread notify. */
+export function handleSendMemo(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  r.str(); // senderName (always authenticate from session!)
+  const receiverName = r.str().trim();
+  const body = r.str().slice(0, 300);
+
+  const receiver = world.db.getCharacterByNickname(receiverName);
+  const w = PacketWriter.withOpcode(242, 3);
+  // sub_49C1ED L61: codes start at 10 (10=MessageSuccess, 11=WrongIDForSMS, 12=CannotSendMsgMySelf, 13=WrongLengthSMS, 14=BoxFull, 17=NoLucci)
+  if (!receiver) {
+    w.u8(11); // WrongIDForSMS
+    session.send(w);
+    return;
+  }
+  if (receiver.id === p.character.id) {
+    w.u8(12); // CannotSendMsgMySelf
+    session.send(w);
+    return;
+  }
+
+  world.db.addMemo(receiver.id, p.character.nickname, body);
+  w.u8(10); // MessageSuccess / MessageSuccessCouple
+  session.send(w);
+
+  const online = world.findOnlineByCharId(receiver.id, "channel");
+  if (online) {
+    const notify = PacketWriter.withOpcode(246, 3);
+    notify.u8(Math.min(255, world.db.countUnreadMemos(receiver.id)));
+    online.send(notify);
+  }
+}
+
+/** C->S 301: List memos or check unread count -> S->C 246 / S->C 243 (sub_49CDCF). */
+export function handleListMemos(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  r.str(); // userName
+  const isAutoCheck = r.remaining >= 1 ? r.u8() !== 0 : false;
+  if (isAutoCheck) {
+    const w = PacketWriter.withOpcode(246, 3);
+    w.u8(Math.min(255, world.db.countUnreadMemos(p.character.id)));
+    session.send(w);
+    return;
+  }
+
+  // sub_49CDCF: u8 15 (inbox tag), u8 count, count*(u32 id, str from, str body, 4*u16 Y/M/D/H, u8 read)
+  const memos = world.db.getMemos(p.character.id).slice(0, 255);
+  const w = PacketWriter.withOpcode(243, 3);
+  w.u8(15);
+  w.u8(memos.length);
+  for (const m of memos) {
+    const d = new Date(m.created_at);
+    w.u32(m.id);
+    w.str(m.from_name);
+    w.str(m.body);
+    w.u16(d.getUTCFullYear());
+    w.u16(d.getUTCMonth() + 1);
+    w.u16(d.getUTCDate());
+    w.u16(d.getUTCHours());
+    w.u8(m.is_read);
+  }
+  session.send(w);
+}
+
+/** C->S 302: Delete single memo -> S->C 244 (sub_497DFC: u8 result only). */
+export function handleDeleteMemo(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  r.str();
+  const memoId = r.u32();
+  const ok = world.db.deleteMemo(p.character.id, memoId);
+  const w = PacketWriter.withOpcode(244, 3);
+  w.u8(ok ? 0 : 1);
+  session.send(w);
+}
+
+/** C->S 303: Delete all memos -> S->C 245. */
+export function handleDeleteAllMemos(world: WorldState, session: ClientSession): void {
+  const p = session.primary;
+  if (!p) return;
+  world.db.deleteAllMemos(p.character.id);
+  const w = PacketWriter.withOpcode(245, 3);
+  w.u8(0);
+  session.send(w);
+}
+
+/** C->S 393: Mark memo read -> update DB + refresh unread S->C 246. */
+export function handleMarkMemoRead(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  r.str();
+  const memoId = r.u32();
+  world.db.markMemoRead(p.character.id, memoId);
+}
+
+// ======================== COUPLE SYSTEM ========================
+
+/** C->S 306: Query couple status / list -> S->C 250 (sub_63FA88: u8 cnt, cnt*(u8 has, [u8 lv, str name], u16 annivDays)). */
+export function handleCoupleQuery(world: WorldState, session: ClientSession): void {
+  const w = PacketWriter.withOpcode(250, 3);
+  w.u8(session.players.length);
+  for (const p of session.players) {
+    const c = world.db.getCouple(p.character.id);
+    if (c) {
+      w.u8(1); // has couple
+      w.u8(c.ring_level);
+      w.str(c.partner_name);
+    } else {
+      w.u8(0);
+    }
+    w.u16(0); // anniversaryDays (sub_63FA88 L52; if != 0 reads str congratsMsg)
+  }
+  session.send(w);
+}
+
+/** C->S 307: Propose couple -> S->C 251 (sub_63DD3F) to target, or S->C 252 fail to sender. */
+export function handleCouplePropose(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const playerIdx = r.u8();
+  const targetName = r.str().trim();
+  const message = r.str().slice(0, 120);
+  const ringType = r.remaining >= 1 ? r.u8() : 1;
+  const p = session.players[playerIdx] ?? session.primary;
+  if (!p) return;
+
+  const target = world.findOnlineByNickname(targetName, "channel");
+  if (!target?.primary || target === session) {
+    const fail = PacketWriter.withOpcode(252, 3);
+    fail.u8(1); // offline
+    fail.u8(playerIdx);
+    fail.str(p.character.nickname);
+    fail.str(targetName);
+    fail.u8(0);
+    session.send(fail);
+    return;
+  }
+  if (world.db.getCouple(p.character.id) || world.db.getCouple(target.primary.character.id)) {
+    const fail = PacketWriter.withOpcode(252, 3);
+    fail.u8(2); // already coupled
+    fail.u8(playerIdx);
+    fail.str(p.character.nickname);
+    fail.str(targetName);
+    fail.u8(0);
+    session.send(fail);
+    return;
+  }
+
+  target.pendingProposal = {
+    fromCharId: p.character.id,
+    fromName: p.character.nickname,
+    message,
+  };
+  // sub_63DD3F: u8 targetPlayerIdx, str fromName, str msg, u8 ringType
+  const ask = PacketWriter.withOpcode(251, 3);
+  ask.u8(0);
+  ask.str(p.character.nickname);
+  ask.str(message);
+  ask.u8(ringType);
+  target.send(ask);
+}
+
+/** C->S 308: Reply to couple proposal -> S->C 252 (sub_63FD1D) to both. */
+export function handleCoupleReply(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const playerIdx = r.u8();
+  const accept = r.u8() !== 0;
+  const p = session.players[playerIdx] ?? session.primary;
+  const prop = session.pendingProposal;
+  session.pendingProposal = null;
+  if (!p || !prop) return;
+
+  const proposer = world.findOnlineByCharId(prop.fromCharId, "channel");
+  if (accept && world.db.createCouple(prop.fromCharId, p.character.id)) {
+    const okSelf = PacketWriter.withOpcode(252, 3);
+    okSelf.u8(0); // ok
+    okSelf.u8(playerIdx);
+    okSelf.str(prop.fromName);
+    okSelf.str(p.character.nickname);
+    okSelf.u8(1);
+    session.send(okSelf);
+
+    if (proposer) {
+      const okOther = PacketWriter.withOpcode(252, 3);
+      okOther.u8(0);
+      okOther.u8(0);
+      okOther.str(prop.fromName);
+      okOther.str(p.character.nickname);
+      okOther.u8(1);
+      proposer.send(okOther);
+    }
+  } else if (proposer) {
+    const rej = PacketWriter.withOpcode(252, 3);
+    rej.u8(3); // rejected
+    rej.u8(0);
+    rej.str(prop.fromName);
+    rej.str(p.character.nickname);
+    rej.u8(0);
+    proposer.send(rej);
+  }
+}
+
+/** C->S 309: Break couple -> S->C 254 (sub_63FCE9: u8 result). */
+export function handleCoupleBreak(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const playerIdx = r.u8();
+  const p = session.players[playerIdx] ?? session.primary;
+  if (!p) return;
+  const partnerId = world.db.breakCouple(p.character.id);
+  const w = PacketWriter.withOpcode(254, 3);
+  w.u8(partnerId !== null ? 0 : 1);
+  session.send(w);
+  if (partnerId !== null) {
+    const partner = world.findOnlineByCharId(partnerId, "channel");
+    if (partner) partner.send(w);
+  }
+}
+
+// ======================== GUILD SYSTEM ========================
+
+/** C->S 349: Check guild name duplicate -> S->C 304 (sub_5AE71D: 1=IsExistGuild, 0=available). */
+export function handleGuildCheckName(world: WorldState, session: ClientSession, r: PacketReader): void {
+  r.str(); // userName
+  const guildName = r.str().trim();
+  const taken = guildName.length < 2 || world.db.isGuildNameTaken(guildName);
+  const w = PacketWriter.withOpcode(304, 3);
+  w.u8(taken ? 1 : 0);
+  session.send(w);
+}
+
+/** C->S 342: Create guild -> S->C 296 (sub_5AEFAE: u8 1=MakeGuildSuccess + str name + u32 guildId; 0=fail). */
+export function handleGuildCreate(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  r.str(); // userName
+  const guildName = r.str().trim().slice(0, 24);
+  const intro = r.str().slice(0, 200);
+  const notice = r.str().slice(0, 200);
+  const tag = r.remaining >= 2 ? r.str().slice(0, 12) : "";
+
+  const created = world.db.createGuild(p.character.id, guildName, intro, notice, tag);
+  const w = PacketWriter.withOpcode(296, 3);
+  if (!created) {
+    w.u8(0); // fail
+    session.send(w);
+    return;
+  }
+  p.character = world.db.getCharacterById(p.character.id)!;
+  // sub_5AEFAE: if (R_u8 != 0) { R_strNew(name); R_u32(guildId); MakeGuildSuccess }
+  w.u8(1);
+  w.str(created.name);
+  w.u32(created.id);
+  session.send(w);
+}
+
+/** C->S 335: Query guild info for Guild Stage -> S->C 295 (sub_5BDDF3: u32 myGrade, u8 hasGuild, [16 fields]). */
+export function handleGuildBasicInfo(world: WorldState, session: ClientSession, guildId: number): void {
+  const g = guildId > 0 ? world.db.getGuildById(guildId) : null;
+  const p = session.primary;
+  const myGrade = p && g && p.character.guild_id === g.id ? toClientGuildGrade(p.character.guild_grade) : 0;
+  const w = PacketWriter.withOpcode(295, 3);
+  w.u32(myGrade);
+  if (!g) {
+    w.u8(0);
+    session.send(w);
+    return;
+  }
+  w.u8(1);
+  writeGuildStageInfo(w, g, myGrade);
+  session.send(w);
+}
+
+/** C->S 348 / 350: Query guild detail card -> S->C 306 (sub_5B78E7 / sub_5C0586: 12-field GuildDetail, NO leading u8). */
+export function handleGuildInfo(world: WorldState, session: ClientSession, guildId: number): void {
+  const g = guildId > 0 ? world.db.getGuildById(guildId) : null;
+  if (!g) return;
+  const w = PacketWriter.withOpcode(306, 3);
+  writeGuildDetail(w, g);
+  session.send(w);
+}
+
+/** C->S 355: Self guild quick summary -> S->C 310 (sub_5BFE59: str guildName, str masterName, u32 guildId). */
+export function handleGuildSelfSummary(world: WorldState, session: ClientSession): void {
+  const gid = session.primary?.character.guild_id ?? 0;
+  const g = gid > 0 ? world.db.getGuildById(gid) : null;
+  const w = PacketWriter.withOpcode(310, 3);
+  w.str(g?.name ?? "");
+  w.str(g?.master_name ?? "");
+  w.u32(g?.id ?? 0);
+  session.send(w);
+}
+
+/** C->S 336: Browse guild list -> S->C 292 (sub_5AC6F9: u16 cnt, cnt*GuildBrief, u32 totalCount AT END!). */
+export function handleGuildList(world: WorldState, session: ClientSession, r: PacketReader): void {
+  r.str(); // userName
+  const page = r.u32();
+  const { items, total } = world.db.listGuilds(page, 10);
+  const w = PacketWriter.withOpcode(292, 3);
+  w.u16(items.length);
+  for (let i = 0; i < items.length; i++) {
+    writeGuildBrief(w, items[i]!, page * 10 + i + 1);
+  }
+  w.u32(total); // sub_5AC6F9 reads totalCount AFTER the GuildBrief loop!
+  session.send(w);
+}
+
+/** C->S 343: Search guilds by name -> S->C 293 (sub_5AC8D6: u16 cnt, cnt*GuildBrief, NO trailing total!). */
+export function handleGuildSearch(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const first = r.str();
+  const keyword = r.remaining >= 2 ? r.str().trim() : first.trim();
+  const items = world.db.searchGuilds(keyword);
+  const w = PacketWriter.withOpcode(293, 3);
+  w.u16(items.length);
+  for (let i = 0; i < items.length; i++) {
+    writeGuildBrief(w, items[i]!, i + 1);
+  }
+  session.send(w);
+}
+
+/** C->S 345 -> S->C 301 (sub_5BB834) / C->S 346 -> S->C 302 (sub_5B591F): List guild members. */
+export function handleGuildMembers(
+  world: WorldState,
+  session: ClientSession,
+  r: PacketReader,
+  replyOpcode: 301 | 302 = 301,
+): void {
+  const guildId = r.u32();
+  const page = r.u32();
+  const pageSize = Math.min(20, Math.max(1, r.u32()));
+  const members = world.db.getGuildMembers(guildId, page, pageSize);
+  const w = PacketWriter.withOpcode(replyOpcode, 3);
+  w.u16(members.length);
+  for (const m of members) {
+    writeGuildMember(w, m, Boolean(world.findOnlineByCharId(m.id, "channel")));
+  }
+  session.send(w);
+}
+
+/** C->S 344: Search guild members -> S->C 297 (sub_5BB9A0, NOT 302!). */
+export function handleGuildSearchMembers(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const guildId = r.u32();
+  const keyword = r.str().trim();
+  const members = world.db.searchGuildMembers(guildId, keyword);
+  const w = PacketWriter.withOpcode(297, 3);
+  w.u16(members.length);
+  for (const m of members) {
+    writeGuildMember(w, m, Boolean(world.findOnlineByCharId(m.id, "channel")));
+  }
+  session.send(w);
+}
+
+/** C->S 337: Guild board / notices -> S->C 294 (sub_5B735C: u32 total, u16 cnt, cnt*(u32, str author, str titleOrBody, str date)). */
+export function handleGuildBoardList(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const guildId = r.u32();
+  const page = r.u16();
+  const { items, total } = world.db.getGuildPosts(guildId, page, 10);
+  const w = PacketWriter.withOpcode(294, 3);
+  w.u32(total);
+  w.u16(items.length);
+  for (const post of items) {
+    w.u32(post.id);
+    w.str(post.author_name);
+    w.str(post.title ? `[${post.title}] ${post.body}` : post.body);
+    w.str(formatDateStr(post.created_at));
+  }
+  session.send(w);
+}
+
+/** C->S 338: Guild board CRUD -> S->C 312 (sub_5BD11B: u8 ok, [if!=0: u8 action, u32 memberCount]). */
+export function handleGuildBoardAction(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  const action = r.u8();
+  const guildId = r.u32();
+  if (p.character.guild_id !== guildId) return;
+
+  if (action === 0) {
+    world.db.addGuildPost(guildId, false, p.character.nickname, "", r.str().slice(0, 300));
+  } else if (action === 1 || action === 3) {
+    world.db.deleteGuildPost(guildId, r.u32());
+  } else if (action === 2) {
+    const title = r.str().slice(0, 60);
+    const body = r.str().slice(0, 400);
+    world.db.addGuildPost(guildId, true, p.character.nickname, title, body);
+  } else if (action === 4) {
+    const postId = r.u32();
+    const title = r.str().slice(0, 60);
+    const body = r.str().slice(0, 400);
+    world.db.editGuildPost(guildId, postId, title, body);
+  }
+  const g = world.db.getGuildById(guildId);
+  const w = PacketWriter.withOpcode(312, 3);
+  w.u8(1); // ok != 0
+  w.u8(action);
+  w.u32(g?.member_count ?? 1);
+  session.send(w);
+}
+
+/** C->S 339: Guild member management (approve/reject/grade/kick) -> S->C 300 (sub_5B1317, NOT 296!). */
+export function handleGuildMemberAction(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  const action = r.u8();
+  const guildId = r.u32();
+  if (p.character.guild_id !== guildId || p.character.guild_grade > 2) return;
+  const g = world.db.getGuildById(guildId);
+
+  if (action === 0) {
+    const cnt = r.u16();
+    for (let i = 0; i < cnt; i++) {
+      const approved = world.db.approveGuildRequest(guildId, r.str().trim());
+      if (approved) {
+        const s = world.findOnlineByCharId(approved.id, "channel");
+        if (s?.primary) {
+          s.primary.character = approved;
+          if (g) {
+            // S->C 298 (sub_4DFC86): code 1 = joined guild + u32 guildId, u32 mark
+            const n = PacketWriter.withOpcode(298, 3);
+            n.u8(1);
+            n.u8(0);
+            n.str(g.name);
+            n.u32(g.id);
+            n.u32(g.mark);
+            s.send(n);
+          }
+        }
+      }
+    }
+  } else if (action === 1) {
+    const cnt = r.u16();
+    for (let i = 0; i < cnt; i++) world.db.rejectGuildRequest(guildId, r.str().trim());
+  } else if (action === 2) {
+    const name = r.str().trim();
+    const grade = r.u16();
+    world.db.setGuildMemberGrade(guildId, name, grade);
+  } else if (action === 3) {
+    const removed = world.db.removeGuildMember(guildId, r.str().trim());
+    if (removed) {
+      const s = world.findOnlineByCharId(removed.id, "channel");
+      if (s?.primary) {
+        s.primary.character = world.db.getCharacterById(removed.id)!;
+        s.sendEmpty(316); // UserBannedGuild
+      }
+    }
+  }
+
+  // sub_5B1317: u8 status, u8 action, u8 extra
+  const w = PacketWriter.withOpcode(300, 3);
+  w.u8(0);
+  w.u8(action);
+  w.u8(0);
+  session.send(w);
+}
+
+/** C->S 340: Leave guild / cancel join request -> S->C 298 (sub_4DFC86: u8 code, u8 pIdx, str guildName). */
+export function handleGuildLeave(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  r.str();
+  const guildId = r.u32();
+  const g = world.db.getGuildById(guildId);
+  let code = 2; // canceled join request
+  if (p.character.guild_id === guildId) {
+    code = 3; // left / disbanded
+    if (p.character.guild_grade === 1) {
+      world.db.disbandGuild(guildId);
+    } else {
+      world.db.removeGuildMember(guildId, p.character.nickname);
+    }
+    p.character = world.db.getCharacterById(p.character.id)!;
+  } else {
+    world.db.rejectGuildRequest(guildId, p.character.nickname);
+  }
+  const w = PacketWriter.withOpcode(298, 3);
+  w.u8(code);
+  w.u8(0);
+  w.str(g?.name ?? "");
+  session.send(w);
+}
+
+/** C->S 341: Apply to join guild (or disband if master) -> S->C 299 (sub_5BC339: u32 ok, 1=ok, 0=fail). */
+export function handleGuildApplyOrDisband(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  r.str();
+  const guildId = r.u32();
+  const g = world.db.getGuildById(guildId);
+  const w = PacketWriter.withOpcode(299, 3);
+  if (!g) {
+    w.u32(0);
+    session.send(w);
+    return;
+  }
+  if (p.character.guild_id === guildId && p.character.guild_grade === 1) {
+    world.db.disbandGuild(guildId);
+    p.character = world.db.getCharacterById(p.character.id)!;
+    w.u32(1);
+    session.send(w);
+    return;
+  }
+  if (p.character.guild_id > 0) {
+    w.u32(0);
+    session.send(w);
+    return;
+  }
+  world.db.addGuildRequest(guildId, p.character.id);
+  w.u32(1);
+  session.send(w);
+}
+
+/** C->S 347: List pending join requests -> S->C 303 (sub_5B57E1: u16 cnt, cnt*(str nick, u32 lv, str msg, str date)). */
+export function handleGuildRequestList(world: WorldState, session: ClientSession, r: PacketReader): void {
+  r.str();
+  const guildId = r.u32();
+  const reqs = world.db.getGuildRequests(guildId);
+  const w = PacketWriter.withOpcode(303, 3);
+  w.u16(reqs.length);
+  for (const rq of reqs) {
+    w.str(rq.nickname);
+    w.u32(rq.level);
+    w.str(rq.message);
+    w.str(formatDateStr(rq.created_at));
+  }
+  session.send(w);
+}
+
+/** C->S 352: Update guild settings -> S->C 309 (sub_5BC7C1: u8 sub, u8 ok [1=ok]). */
+export function handleGuildUpdateSettings(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p) return;
+  const guildId = r.u32();
+  if (p.character.guild_id !== guildId || p.character.guild_grade > 2) return;
+  const joinMode = r.u8();
+  const intro = r.str().slice(0, 200);
+  const minLevel = r.u32();
+  const notice = r.str().slice(0, 200);
+  world.db.updateGuildSettings(guildId, joinMode, intro, minLevel, notice);
+  const w = PacketWriter.withOpcode(309, 3);
+  w.u8(0);
+  w.u8(1); // sub_5BC7C1 checks if (R_u8(a2) != 0)
+  session.send(w);
+}
+
+/**
+ * C->S 353 / 354: Guild invite player -> S->C 311 (sub_4E0571) to target,
+ * or S->C 315 (sub_4E092D: u8 2, str targetName) to inviter if target is in Square.
+ */
+export function handleGuildInvite(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p || p.character.guild_id <= 0) return;
+  const targetName = r.remaining >= 2 ? r.str().trim() : "";
+  const g = world.db.getGuildById(p.character.guild_id);
+  if (!g || !targetName) return;
+
+  const target = world.findOnlineByNickname(targetName, "channel");
+  if (target) {
+    // sub_4E0571: str inviterName, str guildName, u32 guildId, u32 guildMark, str targetName
+    const ask = PacketWriter.withOpcode(311, 3);
+    ask.str(p.character.nickname);
+    ask.str(g.name);
+    ask.u32(g.id);
+    ask.u32(g.mark);
+    ask.str(targetName);
+    target.send(ask);
+    return;
+  }
+
+  // If target is in Square, return RefuseGuildInviteBySquare (reason=2)
+  const sqTarget = world.findOnlineByNickname(targetName, "square");
+  if (sqTarget) {
+    const ref = PacketWriter.withOpcode(315, 3);
+    ref.u8(2);
+    ref.str(targetName);
+    session.send(ref);
+  }
+}
+
+/** C->S 356: Pending join request count -> S->C 314 (NOT 311!). */
+export function handleGuildPendingCount(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const guildId = r.u32();
+  const count = world.db.getGuildRequests(guildId).length;
+  const w = PacketWriter.withOpcode(314, 3);
+  w.u32(count);
+  session.send(w);
+}
+
+/**
+ * C->S 357: Decline / refuse guild invite (sub_4E0571: u8 reason, str targetName, str inviterName)
+ *   reason: 1=RefuseGuildInvite, 2=RefuseGuildInviteBySquare, 3=RefuseGuildInviteByOption.
+ * -> S->C 315 (sub_4E092D: u8 reason, str targetName) to inviter.
+ * Note: accepting in sub_4E0571 opens CGuildInfoDlg and sends standard C->S 341 join request.
+ */
+export function handleGuildInviteReply(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p || r.remaining < 1) return;
+  const reason = r.u8();
+  const targetName = r.remaining >= 2 ? r.str().trim() : p.character.nickname;
+  const inviterName = r.remaining >= 2 ? r.str().trim() : "";
+
+  const ref = PacketWriter.withOpcode(315, 3);
+  ref.u8(reason);
+  ref.str(targetName || p.character.nickname);
+  const inviter = inviterName ? world.findOnlineByNickname(inviterName, "channel") : undefined;
+  (inviter ?? session).send(ref);
+}

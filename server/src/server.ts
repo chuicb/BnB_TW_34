@@ -1,0 +1,149 @@
+/**
+ * Full BnB TW v34 Server Suite orchestrator.
+ *
+ * Launches all 6 listeners in a single lightweight Bun process:
+ *   1. Login TCP         (:3838)
+ *   2. Login UDP Probe   (:3839)
+ *   3. Channel/Game TCP  (:3840)
+ *   4. Shop/Market TCP   (:3841)
+ *   5. Square TCP        (:3842)
+ *   6. P2P UDP Relay     (:3850)
+ */
+
+import type { TCPSocketListener } from "bun";
+import type { ServerConfig } from "./config.ts";
+import { GameDatabase } from "./db/database.ts";
+import { leaveCurrentRoom } from "./handlers/room.ts";
+import { dispatchClientPacket } from "./handlers/router.ts";
+import { leaveSquare } from "./handlers/square.ts";
+import { ClientSession, type ServiceKind, type SessionSocketData } from "./net/session.ts";
+import { startLoginUdpProbe, startUdpRelay, type UdpHandle } from "./net/udp.ts";
+import { WorldState } from "./state/world.ts";
+
+export interface RunningServer {
+  config: ServerConfig;
+  db: GameDatabase;
+  world: WorldState;
+  ports: {
+    loginTcp: number;
+    loginUdp: number;
+    channelTcp: number;
+    shopTcp: number;
+    squareTcp: number;
+    udpRelay: number;
+  };
+  stop(): void;
+}
+
+export async function startBnbServer(config: ServerConfig): Promise<RunningServer> {
+  const db = new GameDatabase(config.dbPath);
+  const world = new WorldState(config, db);
+
+  const listeners: Array<TCPSocketListener<SessionSocketData>> = [];
+
+  const listenTcp = (service: ServiceKind, port: number): TCPSocketListener<SessionSocketData> => {
+    const listener = Bun.listen<SessionSocketData>({
+      hostname: config.bindHost,
+      port,
+      socket: {
+        open(socket) {
+          // initKey MUST be in 0..15 (CA.exe verifies `key < 16` in CPacketSocket!)
+          const initKey = (Math.random() * 16) | 0;
+          const newSessionKey = ((Math.random() * 0x7fffffff) | 1) >>> 0;
+          const session = new ClientSession(service, socket, initKey);
+          socket.data = { session };
+          world.sessions.add(session);
+          session.sendConnect(newSessionKey, service === "login" ? config.motd : "");
+          if (config.verbose) {
+            console.log(`[${service}#${session.id}] connected from ${session.remoteAddress}`);
+          }
+        },
+        data(socket, chunk) {
+          const session = socket.data?.session;
+          if (!session || session.closed) return;
+          const bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+          let payloads: Uint8Array[];
+          try {
+            payloads = session.codec.pushClientBytes(bytes);
+          } catch (err) {
+            if (config.verbose) {
+              console.warn(`[${service}#${session.id}] framing error:`, err);
+            }
+            session.close();
+            return;
+          }
+          for (const payload of payloads) {
+            void dispatchClientPacket(world, session, payload).catch((err) => {
+              console.error(`[${service}#${session.id}] handler error:`, err);
+            });
+          }
+        },
+        close(socket) {
+          cleanupSession(world, socket.data?.session);
+        },
+        error(socket, err) {
+          if (config.verbose) {
+            console.warn(`[${service}#${socket.data?.session?.id}] socket error:`, err.message);
+          }
+          cleanupSession(world, socket.data?.session);
+        },
+      },
+    });
+    listeners.push(listener);
+    return listener;
+  };
+
+  const loginTcp = listenTcp("login", config.loginPort);
+  const channelTcp = listenTcp("channel", config.channelPort);
+  const shopTcp = listenTcp("shop", config.shopPort);
+  const squareTcp = listenTcp("square", config.squarePort);
+
+  const loginUdp: UdpHandle = await startLoginUdpProbe(config.bindHost, config.loginUdpPort);
+  const udpRelay: UdpHandle = await startUdpRelay(config.bindHost, config.udpRelayPort);
+
+  // Sync actual bound ports (supports ephemeral port 0 in tests!)
+  config.loginPort = loginTcp.port;
+  config.loginUdpPort = loginUdp.port;
+  config.channelPort = channelTcp.port;
+  config.shopPort = shopTcp.port;
+  config.squarePort = squareTcp.port;
+  config.udpRelayPort = udpRelay.port;
+
+  return {
+    config,
+    db,
+    world,
+    ports: {
+      loginTcp: loginTcp.port,
+      loginUdp: loginUdp.port,
+      channelTcp: channelTcp.port,
+      shopTcp: shopTcp.port,
+      squareTcp: squareTcp.port,
+      udpRelay: udpRelay.port,
+    },
+    stop() {
+      for (const s of [...world.sessions]) {
+        cleanupSession(world, s);
+        s.close();
+      }
+      for (const l of listeners) l.stop(true);
+      loginUdp.close();
+      udpRelay.close();
+      db.close();
+    },
+  };
+}
+
+function cleanupSession(world: WorldState, session: ClientSession | undefined): void {
+  if (!session) return;
+  if (!world.sessions.delete(session)) return;
+  session.closed = true;
+  if (session.service === "channel") {
+    leaveCurrentRoom(world, session);
+  } else if (session.service === "square") {
+    leaveSquare(world, session);
+  }
+  if (world.config.verbose) {
+    console.log(`[${session.service}#${session.id}] disconnected`);
+  }
+}

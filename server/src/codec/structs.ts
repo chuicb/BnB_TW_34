@@ -1,0 +1,549 @@
+/**
+ * Bit-exact shared packet structure serializers matching CA.exe TW v34.
+ *
+ * All TW v34 feature flags are hardcoded per CNewConfig (sub_6553C1):
+ *   Enabled:  HasFlag(8, 13, 17, 23, 30, 36, 46, 64), IsNation(8)
+ *   Disabled: HasFlag(4, 5, 11, 18, 25, 32, 34, 37, 50, 56, 58), IsNation(1, 2, 4)
+ */
+
+import { PROTOCOL_VERSION } from "../config.ts";
+import type {
+  CharacterRow,
+  CoupleRow,
+  GuildRow,
+  InventoryRow,
+  MarketListingRow,
+} from "../db/database.ts";
+import { PacketWriter } from "./packet.ts";
+
+/** Returns true for channels 43..71, 80, 81 (sub_62136D || sub_6214C9 || sub_6214D7). */
+export function isTenSlotChannel(channelType: number): boolean {
+  return (channelType >= 43 && channelType <= 71) || channelType === 80 || channelType === 81;
+}
+
+/** Returns true for ladder channels 120, 121 (sub_6214E5). */
+export function isLadderChannel(channelType: number): boolean {
+  return channelType === 120 || channelType === 121;
+}
+
+/** Returns true for exchange/chatting lobby channel 128 (sub_621479). */
+export function isExchangeChannel(channelType: number): boolean {
+  return channelType === 128;
+}
+
+/**
+ * Build the Mode 0 S->C Connect packet payload (sub_66163D).
+ * Verified directly against Test Vector TV1 (23 bytes total on wire).
+ */
+export function buildConnectPayload(opts: {
+  newSessionKey: number;
+  isLoginServer: boolean;
+  serverMsg?: string;
+  url?: string;
+  dynImgVer?: number;
+  patchFlag?: boolean;
+  ver1?: number;
+  ver2?: number;
+}): Uint8Array {
+  const w = new PacketWriter(0, 64);
+  w.u8(0x00); // opcode 0x00 (Connect)
+  w.i16(opts.ver1 ?? 0);
+  w.i16(opts.ver2 ?? PROTOCOL_VERSION);
+  w.u32(opts.newSessionKey);
+  w.str(opts.serverMsg ?? "");
+  w.u8(opts.isLoginServer ? 1 : 0);
+  if (opts.isLoginServer) {
+    w.u8(0); // reserved
+    w.str(opts.url ?? "");
+    w.u32(opts.dynImgVer ?? 0);
+    // IsNation(4) CN 3x u8 omitted for TW v34
+    w.u8(opts.patchFlag ? 1 : 0);
+    // HasFlag(4) u16 omitted for TW v34
+  }
+  return w.toBytes();
+}
+
+/** UserSummary (sub_4C42FB / sub_4C4D20). */
+export function writeUserSummary(
+  w: PacketWriter,
+  ch: CharacterRow,
+  guildName: string,
+  channelType: number,
+  extra?: { flag1?: number; vipFlag?: number; ladderExtra?: number },
+): void {
+  w.str(ch.nickname);
+  w.u8(ch.gender);
+  w.u8(extra?.flag1 ?? 0);
+  w.u32(ch.exp);
+  w.u16(ch.level);
+  w.u32(ch.wins);
+  w.u32(ch.losses);
+  w.u32(ch.draws);
+  w.u32(ch.points);
+  w.u8(extra?.vipFlag ?? 0);
+  // HasFlag(30) TW=True: guildId + guildName
+  w.u32(ch.guild_id);
+  w.str(guildName);
+  w.u16(ch.emblem_a);
+  w.u16(ch.emblem_b);
+  w.u16(ch.emblem_c);
+  if (isLadderChannel(channelType)) {
+    w.u16(extra?.ladderExtra ?? 0);
+  }
+}
+
+export interface SlotAccessoryData {
+  shorts?: Array<{ key: number; value: number }>;
+  equips?: Array<{ itemId: number; paramA: number; paramB: number }>;
+  flagA?: number;
+  flagB?: number;
+  extraDword?: number;
+  accessories?: Array<{ itemId: number; paramA: number; paramB: number }>;
+}
+
+/** CSlotAccessoryPacket (0x0043801F). */
+export function writeSlotAccessory(w: PacketWriter, acc: SlotAccessoryData = {}): void {
+  const shorts = acc.shorts ?? [];
+  const equips = acc.equips ?? [];
+  const accessories = acc.accessories ?? [];
+
+  w.u16(0); // unknownHeader (discarded)
+  w.u8(shorts.length);
+  for (const s of shorts) {
+    w.u8(s.key);
+    w.u16(s.value);
+  }
+  w.u8(equips.length);
+  for (const e of equips) {
+    w.u32(e.itemId);
+    w.u32(e.paramA);
+    w.u32(e.paramB);
+  }
+  w.u8(acc.flagA ?? 0);
+  w.u8(acc.flagB ?? 0);
+  w.u32(acc.extraDword ?? 0);
+  w.u8(accessories.length);
+  for (const a of accessories) {
+    w.u32(a.itemId);
+    w.u32(a.paramA);
+    w.u32(a.paramB);
+  }
+}
+
+/** Pack 3-byte room slot state array matching CA.exe slot bitfields. */
+export function makeSlotState3(occupied: boolean, charId: number, teamId: number, ready: boolean): Uint8Array {
+  const b0 = (occupied ? 1 : 0) | (ready ? 0x04 : 0);
+  const b1 = charId & 0x3f;
+  const b2 = teamId & 0x1f;
+  return new Uint8Array([b0, b1, b2]);
+}
+
+/** CSetPlayerPacket (0x00437ED2). */
+export function writeSetPlayer(
+  w: PacketWriter,
+  opts: {
+    slotIdx: number;
+    authKey: number;
+    isAIOrSub?: number;
+    extraByte?: number;
+    teamId: number;
+    charId: number;
+    ready: boolean;
+    character: CharacterRow;
+    guildName: string;
+    channelType: number;
+    userFlags?: number;
+  },
+): void {
+  const isSub = opts.isAIOrSub ?? 0;
+  w.u8(opts.slotIdx);
+  w.u32(opts.authKey);
+  w.u8(isSub);
+  w.u8(opts.teamId);
+  w.u8(opts.charId);
+  w.u8(0); // reserved
+  if (isSub !== 0) {
+    w.u8(opts.extraByte ?? 0xff);
+  }
+  w.raw(makeSlotState3(true, opts.charId, opts.teamId, opts.ready));
+  writeUserSummary(w, opts.character, opts.guildName, opts.channelType);
+  w.u32(opts.userFlags ?? 0);
+  w.u8(opts.ready ? 1 : 0);
+  // HasFlag(13) TW=True: customTitle + titleStyle
+  w.str(opts.character.custom_title);
+  w.u32(opts.character.title_style);
+}
+
+/** CSetPlayerOnPreparePacket (0x00438259) = CSetPlayerPacket + CSlotAccessoryPacket. */
+export function writeSetPlayerOnPrepare(
+  w: PacketWriter,
+  opts: Parameters<typeof writeSetPlayer>[1] & { accessory?: SlotAccessoryData },
+): void {
+  writeSetPlayer(w, opts);
+  writeSlotAccessory(w, opts.accessory);
+}
+
+/** InventoryItem (sub_6190FB) — uses OLE Automation DATE float64! */
+export function writeInventoryItem(w: PacketWriter, item: InventoryRow): void {
+  w.u32(item.item_id);
+  w.u8(item.equip_slot);
+  w.u32(item.quantity);
+  w.str(item.custom_text);
+  w.oleDate(item.expire_ms);
+  w.u32(item.uid);
+  w.u8(item.flags);
+}
+
+/** StockContainer (sub_5C91A7 + CStockInfo 0x0064E44D). */
+export function writeStockContainer(
+  w: PacketWriter,
+  lucci: number,
+  items: Array<{ itemId: number; expireDate?: Date | null }>,
+): void {
+  w.u32(lucci);
+  w.u8(items.length);
+  for (const it of items) {
+    w.u32(it.itemId);
+    w.systemTime(it.expireDate ?? null);
+  }
+}
+
+/** RoomListEntry_Battle (sub_4E37F7 + sub_4E3583). */
+export function writeRoomListEntryBattle(
+  w: PacketWriter,
+  r: {
+    roomId: number;
+    roomKey: number;
+    title: string;
+    gameMode: number;
+    hasPassword: boolean;
+    isPlaying: boolean;
+    mapCode: number;
+    curPlayers: number;
+    maxPlayers: number;
+    statusFlag?: number;
+    roomOption?: number;
+    mapId: number;
+    extraFlag?: number;
+  },
+): void {
+  w.u16(r.roomId);
+  w.u32(r.roomKey);
+  w.str(r.title);
+  w.u8(r.gameMode);
+  w.bool(r.hasPassword);
+  w.bool(r.isPlaying);
+  w.u16(r.mapCode);
+  w.u8(r.curPlayers);
+  w.u8(r.maxPlayers);
+  w.u8(r.statusFlag ?? 0);
+  w.u8(r.roomOption ?? 0);
+  w.u32(r.mapId);
+  w.u8(r.extraFlag ?? 0);
+}
+
+export interface PlayerResultEntry {
+  kind: 0 | 1 | 2;
+  authKey?: number;
+  teamId?: number;
+  isWinner?: boolean;
+  rank?: number;
+  kills?: number;
+  totalExp?: number;
+  leveledUp?: boolean;
+  totalLucci?: number;
+  gainedExp?: number;
+  bonusExp?: number;
+  gainedLucci?: number;
+  bonusFlags?: number;
+  guildBonus?: number;
+  tailByte?: number;
+}
+
+/** GameResultData standard mode (S->C 151: sub_442C83 + sub_444D0B + sub_444A19 + sub_442C4E). */
+export function writeGameResultStandard(
+  w: PacketWriter,
+  header: { winTeam: number; isDraw: boolean; f1?: number; f3?: number; f4?: number },
+  slots: PlayerResultEntry[],
+): void {
+  w.u8(header.winTeam);
+  w.u8(header.f1 ?? 0);
+  w.u8(header.isDraw ? 1 : 0);
+  w.u8(header.f3 ?? 0);
+  w.u8(header.f4 ?? 0);
+
+  for (let i = 0; i < 8; i++) {
+    const s = slots[i] ?? { kind: 0 };
+    w.u8(s.kind);
+    if (s.kind === 2) {
+      w.u8(s.teamId ?? 0);
+      w.bool(s.isWinner ?? false);
+      w.u8(s.rank ?? i + 1);
+      w.u16(s.kills ?? 0);
+    } else if (s.kind === 1) {
+      w.u32(s.authKey ?? 0);
+      w.u8(s.teamId ?? 0);
+      w.bool(s.isWinner ?? false);
+      w.u8(s.rank ?? i + 1);
+      w.u8(s.kills ?? 0);
+      w.u32(s.totalExp ?? 0);
+      w.bool(s.leveledUp ?? false);
+      w.u32(s.totalLucci ?? 0);
+      w.u16(Math.min(999, s.gainedExp ?? 0));
+      w.u16(Math.min(999, s.bonusExp ?? 0));
+      w.u16(s.gainedLucci ?? 0);
+      w.u8(s.bonusFlags ?? 0);
+      // HasFlag(8) TW=True: u8 emblemFlag, followed by unconditional u16, u16, u32
+      w.u8(0);
+      w.u16(0);
+      w.u16(0);
+      w.u32(0);
+      // HasFlag(30) TW=True: u8 guildBonus
+      w.u8(s.guildBonus ?? 0);
+      // HasFlag(58) TW=False: omitted
+    }
+  }
+
+  // sub_442C4E tail: 1 x u8 for each slot with kind == 1
+  for (let i = 0; i < 8; i++) {
+    const s = slots[i];
+    if (s && s.kind === 1) {
+      w.u8(s.tailByte ?? 0);
+    }
+  }
+}
+
+/** PUserInfoResult (S->C 73, CTypedPacket, 0x004374A5) — TW v34 exact (NO CN field!). */
+export function writeUserInfoResult(
+  w: PacketWriter,
+  info:
+    | { found: false }
+    | {
+        found: true;
+        isSelf: boolean;
+        playerIdx?: number;
+        character: CharacterRow;
+        online: boolean;
+        channelId: number;
+        channelName: string;
+        roomId: number;
+        roomTitle: string;
+        couple: CoupleRow | null;
+        guild: GuildRow | null;
+      },
+): void {
+  if (!info.found) {
+    w.u32(0);
+    return;
+  }
+  const c = info.character;
+  w.u32(1); // found
+  w.u32(info.isSelf ? 1 : 0);
+  if (info.isSelf) {
+    w.u8(info.playerIdx ?? 0);
+  }
+  w.str(c.nickname);
+  w.u8(c.gender);
+  w.str(c.custom_title);
+  w.str("");
+  w.u8(0);
+  // IsNation(4) CN str omitted for TW v34!
+  w.u32(c.exp);
+  w.u32(c.wins);
+  w.u32(c.losses);
+  w.u32(c.level);
+  w.u32(c.draws);
+  w.u32(c.kills);
+  w.u8(info.online ? 1 : 0);
+  w.u32(info.channelId);
+  w.str(info.channelName);
+  w.u16(info.roomId);
+  w.str(info.roomTitle);
+  w.u32(0);
+  w.u32(c.points);
+  w.u8(0);
+  for (let i = 0; i < 7; i++) w.u32(0);
+  // HasFlag(8) TW=True: 10 x (u32, u8, u32)
+  for (let i = 0; i < 10; i++) {
+    w.u32(0);
+    w.u8(0);
+    w.u32(0);
+  }
+  w.u32(0);
+  w.u32(0);
+  w.str(c.region);
+  w.u16(0);
+  w.str(c.intro);
+  w.str(c.email);
+  w.str("");
+  w.u32(0);
+  w.u32(0);
+  w.u32(0);
+  w.u32(0);
+  w.u8(0);
+  if (info.couple) {
+    w.u32(1);
+    w.u32(info.couple.ring_level);
+    w.u32(info.couple.points);
+    w.u32(0);
+    w.u32(0);
+  } else {
+    w.u32(0);
+  }
+  w.u32(0);
+  w.u32(0);
+  w.u8(0);
+  w.str(info.couple?.partner_name ?? "");
+  w.u32(0);
+  w.str(info.guild?.name ?? "");
+  w.str(info.guild ? (c.guild_grade === 1 ? "會長" : "成員") : "");
+  // HasFlag(30) TW=True: guildId + guildMark
+  w.u32(info.guild?.id ?? 0);
+  w.u32(info.guild?.mark ?? 0);
+}
+
+/** SlotAppearanceCompact (sub_4BA9D3, S->C 220/221). */
+export function writeSlotAppearanceCompact(w: PacketWriter, charId: number, itemIds: number[] = []): void {
+  w.u8(0); // baseCount
+  w.u16(charId);
+  w.u8(0);
+  w.u16(itemIds.length);
+  for (const id of itemIds) w.u32(id);
+  w.u16(0);
+}
+
+/** GuildBrief (S->C 292/293). */
+export function writeGuildBrief(w: PacketWriter, g: GuildRow, rank = 1): void {
+  w.u32(g.id);
+  w.str(g.name);
+  w.str(g.master_name);
+  w.u8(g.join_mode);
+  w.u16(g.member_count);
+  w.u32(g.mark);
+  w.str(g.intro);
+  w.u32(g.points);
+  w.u32(rank);
+  w.u16(g.min_level);
+}
+
+/** Map DB guild_grade (1=master, 2=officer, 3=member) to CA.exe sub_5BDDF3 grade (3=master, 2=officer, 1=member). */
+export function toClientGuildGrade(dbGrade: number): number {
+  if (dbGrade === 1) return 3;
+  if (dbGrade === 2) return 2;
+  if (dbGrade > 0) return 1;
+  return 0;
+}
+
+/** GuildStageInfo (S->C 295, sub_5BDDF3, 16 fields when hasGuild != 0). */
+export function writeGuildStageInfo(
+  w: PacketWriter,
+  g: GuildRow,
+  myClientGrade: number,
+  rank = 1,
+): void {
+  w.u32(g.id);
+  w.str(g.name);
+  w.str(g.master_name);
+  w.u8(g.join_mode);
+  w.str(g.intro);
+  w.u32(g.mark);
+  w.u16(g.member_count);
+  w.str(g.notice);
+  w.u32(g.points);
+  w.u8(0); // status/emblem flag
+  w.u16(g.min_level);
+  w.u32(rank); // rank / wins
+  w.u32(0); // secondary stat / losses
+  w.u32(myClientGrade); // checked == 3 for guild master admin controls (sub_5BDDF3 L55-67)
+  w.str(formatDateStr(g.created_at));
+  w.u32(0); // extra flag
+}
+
+/** GuildDetail (S->C 306, sub_5B78E7 / sub_5C0586, 12 fields directly — no leading u8). */
+export function writeGuildDetail(w: PacketWriter, g: GuildRow, rank = 1): void {
+  w.u32(g.id);
+  w.str(g.name);
+  w.str(g.master_name);
+  w.str(g.intro);
+  w.u8(g.join_mode);
+  w.u32(g.mark);
+  w.u16(g.member_count);
+  w.str(g.notice);
+  w.u32(g.points);
+  w.u16(g.min_level);
+  w.u32(rank);
+  w.u32(Math.floor(g.created_at / 1000));
+}
+
+/** GuildMember (S->C 297/301/302). */
+export function writeGuildMember(w: PacketWriter, m: CharacterRow, online: boolean): void {
+  w.str(m.nickname);
+  w.u32(m.level);
+  w.str(m.guild_grade === 1 ? "會長" : m.guild_grade === 2 ? "副會長" : "成員");
+  w.u32(m.points);
+  w.bool(online);
+  w.str("");
+}
+
+/** MarketItem (S->C 283/286). */
+export function writeMarketItem(w: PacketWriter, l: MarketListingRow): void {
+  const remainHours = Math.max(1, Math.ceil((l.expires_at - Date.now()) / 3600000));
+  w.u32(l.id);
+  w.u32(l.item_id);
+  w.str(l.seller_name);
+  w.u32(l.price);
+  w.u16(Math.min(0xffff, remainHours));
+}
+
+/** SquarePlayer (sub_5F08A0 -> sub_5EF80B, S->C 328/330). */
+export function writeSquarePlayer(
+  w: PacketWriter,
+  p: {
+    slotIdx: number;
+    authKey: number;
+    character: CharacterRow;
+    guildName: string;
+    channelType: number;
+    charId: number;
+    teamOrColor: number;
+    x: number;
+    y: number;
+    dir: number;
+    petOrRideId?: number;
+    accessory?: SlotAccessoryData;
+  },
+): void {
+  w.u16(p.slotIdx);
+  w.u32(p.authKey);
+  writeUserSummary(w, p.character, p.guildName, p.channelType);
+  // HasFlag(13) TW=True
+  w.str(p.character.custom_title);
+  w.u32(p.character.title_style);
+  w.u8(p.charId);
+  w.u8(p.teamOrColor);
+  w.u16(p.x);
+  w.u16(p.y);
+  w.u8(p.dir);
+  const pet = p.petOrRideId ?? 0;
+  w.u16(pet > 0 ? 1 : 0);
+  if (pet > 0) w.u32(pet);
+  writeSlotAccessory(w, p.accessory);
+  // IsNation(1) KR str omitted for TW v34
+}
+
+/** PTimebombServer (S->C 186, CTypedPacket, 0x0043852F). */
+export function writeTimebombServer(w: PacketWriter, subType: number, param?: number): void {
+  w.u32(subType);
+  if (subType === 2 || subType === 3) {
+    w.u32(param ?? 0);
+  }
+}
+
+/** Format timestamp as simple TW date string for Guild board/requests. */
+export function formatDateStr(ms: number): string {
+  const d = new Date(ms);
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}

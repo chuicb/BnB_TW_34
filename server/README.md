@@ -1,0 +1,67 @@
+# BnB TW v34 Server (`TypeScript 7.1 + Bun 1.4.5 + SQLite`)
+
+Clean-room server implementation matching the `CA.exe` (爆爆王 / Crazy Arcade TW v34) wire protocol documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
+
+## Features
+
+- **Exact TW v34 Crypto & Framing (`src/crypto/`)**:
+  - Plaintext-feedback XOR-CBC (`0x53351d9c` / `0x63caace3`)
+  - Exact 4,096 B `S_ENC` / `S_DEC` S-box tables (`0x008CE480` / `0x008CF480`)
+  - MSB-first CRC-32 (`0x04C11DB7`), CRC-8 (`0x07`), and Adler-32 (`init=0`)
+  - Lead-byte framing (`SC=102`, `CS=192`, `initSeq=40`, `seqStep=3`, `keySalt=231`, `initKey ∈ 0..15`), Mode 0 `Connect` + Mode 2/3 payloads
+- **Exact Serialization & `SmartStream` (`src/codec/`)**:
+  - Big-Endian integer XOR masks (`0x5A`, `0xA569`, `0x96CA5395`, `0x0000000071B18589n`)
+  - Greedy raw-byte transform (`sub_7203F0`), `encStr` (`0x11223344` / `0x44332211`), CP950/Big5 strings via `iconv-lite`
+  - OLE Automation `DATE` (`float64_LE`) for `InventoryItem` & Windows `SYSTEMTIME` (16 B)
+  - `SmartStream` (`0x18` header, zlib-9 auto-compression, `adler32(init=0)` hash) + `ssi1` `.ssd` reader/writer
+- **All 6 Network Services (`src/server.ts`, `src/net/udp.ts`)**:
+  - Login TCP (`:3838`) & Login UDP Probe (`:3839`, `03 00 05 a6` → `03 00 02 b3`)
+  - Channel / Lobby / Prepare / Battle TCP (`:3840`) — incl. 1P/2P login (`S→C 4` 20-field layout), `S→C 208`→`206` map hash sync, rooms (`S→C 82/83/84/85/87/88/90/94/104/107..112/115/117/136`), AI slots, practice rooms, chatting & atomic exchange rooms (`S→C 129/130`), bombs/blocks/items/bubble/death (`S→C 140..145,147,149,172,174,180`), Timebomb (`S→C 186`), StageClear/Boss/Monster/Paint/AI battle relays (`S→C 148,152..154,157,160,167,169,171,173,181..184,270,272,278,279`), authoritative match settlement (`S→C 151`), end-round confirm (`S→C 185`), and return to room (`S→C 156`)
+  - Shop / UserMarket TCP (`:3841`) — session auth (`S→C 64/65/66/196/198/199/202`), purchase/extend (`S→C 200` `BuyResult`), delete (`S→C 203`), sell-back (`S→C 212`), rename ticket (`S→C 213`), target MyInfo/wardrobe (`S→C 222/221`), shopping basket (`C→S 315..318` → `S→C 257/258/259`), equipment save (`S→C 197`), 8 quick-voice macros (`S→C 198`), gifts (`S→C 238/204/214`), coupons (`WELCOME2026`, `S→C 205`), gachapon (`S→C 255` 4-slot), friend list (`S→C 240`), guild mark (`S→C 353`), auction browse/list/cancel/search/buy/claim (`S→C 281..288, 291`)
+  - Square (Secret Garden) TCP (`:3842`) — enter/snapshot/join/leave (`S→C 327/328/330/331`), batch movement (`S→C 332`), emoticons/state (`S→C 333/334`), bombs/items/interact (`S→C 339..341,347`), PK invites & match start (`S→C 350..352`)
+  - P2P UDP Relay (`:3850`) — 8-byte `[headerA][headerB]` room relay + `type=4` keep-alive
+- **Social, Quests & Moderation (`src/handlers/social.ts`, `src/handlers/common.ts`)**:
+  - Public/team/guild chat (`S→C 20/17`), whisper (`S→C 22/23`), speech bubbles (`S→C 25`), megaphone (`S→C 80`), `PUserInfoResult` (`S→C 73`), `/find` (`S→C 74`), direct invites (`S→C 76`)
+  - Quests (`C→S 43/44` → `S→C 248`), player reports (`C→S 105`), password change (`C→S 36` → `S→C 37`)
+  - Memos (`S→C 242..246`), Couple (`S→C 250..254`), Guild (`S→C 292..316` incl. 16-field `295`, direct 12-field `306`, `298/299/301/302/303/304/309/310/311/312/314/315/316`)
+- **Authentic TW v34 Catalog & Protocol Coverage**:
+  - **228 C→S TCP opcodes** routed (**100% of active TW v34 ops**; the only 7 omitted from `CA.exe` are non-TW/disabled: `264`, `312`, `365`, `378`, `385..387`) across **16 SQLite tables** (`bun:sqlite` WAL + Argon2id passwords via `Bun.password`)
+  - 12 maps across 11 authentic TW v34 map themes & CP950 descriptions extracted from `csysstr.ssd` (`Village`, `Patrit`, `Forest`, `Factory`, `Mine`, `Ice`, `Ocean`, `Desert`, `Camp`, `Cemetery`, `Cookie`) + 16 shop items across `CA.exe` item categories (`1, 9, 10, 13, 15, 17, 20, 34, 36, 37, 39`)
+  - Dynamic `C→S 0` `.ssd` diff-sync (`S→C 2` `csysstr.ssd`, `S→C 1` `filterstr.ssd`, `S→C 51` `fxdynimginfo.ssd`) when a client reports a mismatched non-zero hash
+  - Pre-generated `data/multisvr.local.ssd` (`127.0.0.1:3838`, `25 B`, Adler-32 `0x0a8101b1`) ready for local testing without modifying root `multisvr.ssd`
+
+## Quick Start
+
+```bash
+cd server
+bun install
+bun run typecheck   # TypeScript 7.1 strict check
+bun test            # Unit + end-to-end simulated client tests
+bun run start       # Launch all 6 services
+```
+
+## Generating a Local `multisvr.ssd`
+
+Original client files in the repo root are untouched. Generate a local copy targeting your server:
+
+```bash
+bun run make-multisvr -- --inspect ../multisvr.ssd
+bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.ssd
+```
+
+## Environment Variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `BNB_BIND_HOST` | `0.0.0.0` | Listen interface |
+| `BNB_PUBLIC_IP` | `127.0.0.1` | IPv4 advertised in `S→C 7`, `137`, `373` (host-order `u32`) |
+| `BNB_LOGIN_PORT` | `3838` | Login TCP port (`loginUdpPort` defaults to `loginPort + 1`) |
+| `BNB_CHANNEL_PORT` | `3840` | Channel / Lobby / Room / Game TCP port |
+| `BNB_SHOP_PORT` | `3841` | Shop & UserMarket TCP port |
+| `BNB_SQUARE_PORT` | `3842` | Square TCP port |
+| `BNB_UDP_RELAY_PORT` | `3850` | UDP P2P relay port |
+| `BNB_DB_PATH` | `data/bnb_tw34.db` | SQLite database file path |
+| `BNB_ASSETS_DIR` | `..` | Directory of client `.ssd` files for `C→S 0` dynamic diff-sync (set empty to disable) |
+| `BNB_AUTO_REGISTER` | `true` | Auto-create account on first login (`false` to require registration) |
+| `BNB_MOTD` | `歡迎來到爆爆王 TW v34 伺服器！` | Welcome banner |
+| `BNB_VERBOSE` | `false` | Log connections and unhandled opcodes |

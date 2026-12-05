@@ -1,0 +1,352 @@
+/**
+ * Phase 4: Square (Secret Garden, CSquareStage, port 3842) handlers.
+ *
+ * Every emitted S->C opcode & layout audited directly against CA.exe.c (TW v34):
+ *   S->C 327 (sub_5EACED): str mapName, str bgmName, u32 globalState (map enter)
+ *   S->C 328 (sub_5F08BF): u16 cnt, cnt * SquarePlayer (full player list snapshot!)
+ *   S->C 330 (sub_5F0878): SquarePlayer (single player join broadcast — swapped vs 328!)
+ *   S->C 331 (sub_5EAE0D): u16 slotIdx (single player leave broadcast!)
+ *   S->C 332 (sub_5E9763): u16 cnt, cnt * raw(8) (batch movement sync!)
+ *   S->C 333 (sub_5E9803): u16 slotIdx, u8 actionId, u16 itemId, u8 hasExtra
+ *   S->C 334 (sub_5EB1A0): u16 slotIdx, u8 state
+ *   S->C 339 (sub_5E8705): u16 cnt, cnt * (u16 objId, u8 flag, [if flag==0: u32 bombId])
+ *   S->C 340 (sub_5E8DB5): u16 slot, u32 cliId, u32 srvId, u32 tickMs, u8 x, u8 y, u8 style, u8 flags, [if &0x20: 3*u8], u16 seq, u16 0, u8 0
+ *   S->C 341 (sub_5E98A9): u16 slot, u8 x, u8 y, u8 objId, u8 itemId, [if type 97|99: u8, u8, u32]
+ *   S->C 347 (sub_5E8B8B): u16 slot, u32 itemUid, u8 flag
+ *   S->C 350 (sub_5EF20B): u16 challengerSlot (PK challenge invite)
+ *   S->C 351 (sub_5EEA6F): u16 responderSlot, u8 code (0=accept, 1=invalidRes, 2=invalidReq, 3=reject, 4=ignore)
+ *   S->C 352 (sub_5EC6B5): u16 roomId, u32 roomKey (PK match start / redirect)
+ */
+
+let nextSquareBombId = 1;
+const squareStartMs = Date.now();
+
+import { type PacketReader, PacketWriter } from "../codec/packet.ts";
+import { writeSquarePlayer } from "../codec/structs.ts";
+import type { ClientSession } from "../net/session.ts";
+import type { SquarePlayerState, WorldState } from "../state/world.ts";
+
+/** Enter Square after C->S 6 session auth on port 3842. */
+export function sendSquareBootstrap(world: WorldState, session: ClientSession): void {
+  const p = session.primary;
+  if (!p) return;
+
+  const slotIdx = world.allocateSquareSlot();
+  if (slotIdx < 0) {
+    session.close();
+    return;
+  }
+
+  const sp: SquarePlayerState = {
+    slotIdx,
+    session,
+    authKey: p.authKey,
+    charId: p.character.id,
+    selectedChar: p.character.char_id,
+    teamOrColor: slotIdx % 8,
+    x: 320,
+    y: 240,
+    dir: 0,
+    state: 0,
+  };
+  world.squarePlayers.set(slotIdx, sp);
+  session.squareSlot = slotIdx;
+  session.stage = "square";
+
+  // S->C 327 (sub_5EACED): str mapName, str bgmName, u32 globalState
+  const p327 = PacketWriter.withOpcode(327, 3);
+  p327.str("square_01");
+  p327.str("bgm_square");
+  p327.u32(world.squareGlobalState);
+  session.send(p327);
+
+  // Notify existing square players about the new player via S->C 330 (sub_5F0878)
+  const joinPkt = buildSquarePlayerPacket(world, 330, sp);
+  for (const other of world.squarePlayers.values()) {
+    if (other.slotIdx !== slotIdx) other.session.send(joinPkt);
+  }
+}
+
+/** C->S 366: Full snapshot of players currently in Square -> S->C 328 (sub_5F08BF: u16 cnt, SquarePlayer[]). */
+export function handleSquareSyncRequest(world: WorldState, session: ClientSession): void {
+  const players = [...world.squarePlayers.values()];
+  const w = PacketWriter.withOpcode(328, 3);
+  w.u16(players.length);
+  for (const sp of players) {
+    const ch = world.db.getCharacterById(sp.charId);
+    if (!ch) continue;
+    writeSquarePlayer(w, {
+      slotIdx: sp.slotIdx,
+      authKey: sp.authKey,
+      character: ch,
+      guildName: world.db.getGuildName(ch.guild_id),
+      channelType: session.channelType,
+      charId: sp.selectedChar,
+      teamOrColor: sp.teamOrColor,
+      x: sp.x,
+      y: sp.y,
+      dir: sp.dir,
+    });
+  }
+  session.send(w);
+}
+
+/** C->S 368 / socket disconnect: remove player from Square and broadcast S->C 331 (sub_5EAE0D). */
+export function leaveSquare(world: WorldState, session: ClientSession): void {
+  if (session.squareSlot < 0) return;
+  const slotIdx = session.squareSlot;
+  session.squareSlot = -1;
+  world.squarePlayers.delete(slotIdx);
+
+  const w = PacketWriter.withOpcode(331, 3);
+  w.u16(slotIdx);
+  broadcastSquare(world, w);
+}
+
+/** C->S 372: Square movement sync (raw 8B) -> S->C 332 (sub_5E9763: u16 cnt=1, raw(8)). */
+export function handleSquareMove(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const sp = world.squarePlayers.get(session.squareSlot);
+  if (!sp || r.remaining < 8) return;
+  const raw8 = r.raw(8);
+  const dv = new DataView(raw8.buffer, raw8.byteOffset, 8);
+  const w0 = dv.getUint32(0, true);
+  const w1 = dv.getUint32(4, true);
+  sp.x = (w0 >>> 16) & 0xffff;
+  sp.y = w1 & 0xffff;
+  sp.dir = (w1 >>> 16) & 0xff;
+
+  const w = PacketWriter.withOpcode(332, 3);
+  w.u16(1); // batch count = 1
+  w.raw(raw8);
+  broadcastSquare(world, w, session);
+}
+
+/**
+ * C->S 369 (CSquareMsgCache::sub_5E8199): u16 slotIdx, u32 clientBombId, u8 tileX, u8 tileY, u8 bombStyle, u8 flagsAndPower
+ * -> S->C 340 (sub_5E8DB5): u16 slot, u32 clientBombId, u32 serverBombId, u32 serverTickMs,
+ *    u8 x, u8 y, u8 style, u8 flags, [if (flags & 0x20): u8 srcX, u8 srcY, u8 dir], u16 seq, u16 0, u8 extraKind(0).
+ */
+export function handleSquareBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.squareSlot < 0 || r.remaining < 10) return;
+  const slotIdx = r.u16();
+  const clientBombId = r.u32();
+  const tileX = r.u8();
+  const tileY = r.u8();
+  const bombStyle = r.u8();
+  const flagsAndPower = r.u8();
+  const hasThrow = (flagsAndPower & 0x20) !== 0;
+  const srcX = hasThrow && r.remaining >= 1 ? r.u8() : tileX;
+  const srcY = hasThrow && r.remaining >= 1 ? r.u8() : tileY;
+  const dir = hasThrow && r.remaining >= 1 ? r.u8() : 0;
+
+  const serverBombId = nextSquareBombId++ >>> 0;
+  const serverTickMs = (Date.now() - squareStartMs) >>> 0;
+
+  const w = PacketWriter.withOpcode(340, 3);
+  w.u16(slotIdx);
+  w.u32(clientBombId);
+  w.u32(serverBombId);
+  w.u32(serverTickMs);
+  w.u8(tileX);
+  w.u8(tileY);
+  w.u8(bombStyle);
+  w.u8(flagsAndPower);
+  if (hasThrow) {
+    w.u8(srcX);
+    w.u8(srcY);
+    w.u8(dir);
+  }
+  w.u16(serverBombId & 0xffff);
+  w.u16(0);
+  w.u8(0); // extraKind = 0 (none)
+  broadcastSquare(world, w);
+}
+
+/**
+ * C->S 370 (CSquareMsgCache::sub_5E825D): u16 slotIdx, u8 tileX, u8 tileY, u8 itemObjId, u8 itemId
+ * -> S->C 341 (sub_5E98A9): same 6 bytes (+ optional u8, u8, u32 if item type is 97 or 99).
+ */
+export function handleSquarePickItem(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.squareSlot < 0 || r.remaining < 6) return;
+  const slotIdx = r.u16();
+  const tileX = r.u8();
+  const tileY = r.u8();
+  const itemObjId = r.u8();
+  const itemId = r.u8();
+  const w = PacketWriter.withOpcode(341, 3);
+  w.u16(slotIdx);
+  w.u8(tileX);
+  w.u8(tileY);
+  w.u8(itemObjId);
+  w.u8(itemId);
+  if (r.remaining >= 6) {
+    w.u8(r.u8());
+    w.u8(r.u8());
+    w.u32(r.u32());
+  }
+  broadcastSquare(world, w);
+}
+
+/** C->S 371: Square speech bubble -> S->C 25 (sub_4CB8F4: str text, u8 flag). */
+export function handleSquareBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.squareSlot < 0) return;
+  const slotIdx = r.u8();
+  const text = r.str().slice(0, 120);
+  const w = PacketWriter.withOpcode(25, 3);
+  w.str(text);
+  w.u8(slotIdx);
+  broadcastSquare(world, w);
+}
+
+/** C->S 373: Square emoticon / action -> S->C 333 (sub_5E9803: u16 slot, u8 action, u16 item, u8 0). */
+export function handleSquareEmoticon(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.squareSlot < 0) return;
+  const slotIdx = r.u16();
+  const actionId = r.u8();
+  const itemId = r.remaining >= 2 ? r.u16() : 0;
+  const w = PacketWriter.withOpcode(333, 3);
+  w.u16(slotIdx);
+  w.u8(actionId);
+  w.u16(itemId);
+  w.u8(0); // no extra byte
+  broadcastSquare(world, w);
+}
+
+/** C->S 374 / 392: Square state sync -> S->C 334 (sub_5EB1A0: u16 slot, u8 state). */
+export function handleSquareState(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const sp = world.squarePlayers.get(session.squareSlot);
+  if (!sp) return;
+  const slotIdx = r.u16();
+  const state = r.u8();
+  sp.state = state;
+  const w = PacketWriter.withOpcode(334, 3);
+  w.u16(slotIdx);
+  w.u8(state);
+  broadcastSquare(world, w);
+}
+
+/** C->S 375: Square tile/bomb detonate sync -> S->C 339 (sub_5E8705: u16 cnt, cnt*(u16 objId, u8 flag, [if 0: u32 bombId])). */
+export function handleSquareTileInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.squareSlot < 0) return;
+  const objId = r.remaining >= 2 ? r.u16() : 0;
+  const flag = r.remaining >= 1 ? r.u8() : 1;
+  const bombId = r.remaining >= 4 ? r.u32() : 0;
+  const w = PacketWriter.withOpcode(339, 3);
+  w.u16(1);
+  w.u16(objId);
+  w.u8(flag);
+  if (flag === 0) w.u32(bombId);
+  broadcastSquare(world, w);
+}
+
+/** C->S 376: Square item use (u16 slot, u32 itemUid, u8 x, u8 y) -> S->C 347 (sub_5E8B8B: u16 slot, u32 itemUid, u8 flag). */
+export function handleSquareExtraInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.squareSlot < 0) return;
+  const slotIdx = r.remaining >= 2 ? r.u16() : session.squareSlot;
+  const itemUid = r.remaining >= 4 ? r.u32() : 0;
+  const flag = r.remaining >= 1 ? r.u8() : 0;
+  const w = PacketWriter.withOpcode(347, 3);
+  w.u16(slotIdx);
+  w.u32(itemUid);
+  w.u8(flag);
+  broadcastSquare(world, w);
+}
+
+/** C->S 379: Square mini-game / PK challenge invite -> S->C 350 (sub_5EF20B: u16 challengerSlot). */
+export function handleSquareChallenge(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const mySlot = r.u16();
+  const targetSlot = r.u16();
+  const target = world.squarePlayers.get(targetSlot);
+  if (!target) return;
+  const w = PacketWriter.withOpcode(350, 3);
+  w.u16(mySlot);
+  target.session.send(w);
+}
+
+/**
+ * C->S 380: Square PK challenge reply (sub_5EF20B: u16 mySlot, u16 challengerSlot, u8 code)
+ *   code: 0=ACCEPT, 2=InvalidReqUser, 3=REJECT, 4=IGNORE (client passes code straight through).
+ * -> S->C 351 (sub_5EEA6F: u16 responderSlot, u8 code; 0=ok, 1=InvalidResUser, 3=Reject, 4=Ignore)
+ *    + if code === 0, S->C 352 (sub_5EC6B5: u16 roomId, u32 roomKey).
+ */
+export function handleSquareChallengeReply(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const mySlot = r.u16();
+  const targetSlot = r.u16();
+  const code = r.u8();
+  const target = world.squarePlayers.get(targetSlot);
+  const outCode = target ? code : 1; // 1 = PlayWithInvalidResUser
+
+  const w = PacketWriter.withOpcode(351, 3);
+  w.u16(mySlot);
+  w.u8(outCode);
+  session.send(w);
+  target?.session.send(w);
+
+  if (code === 0 && target) {
+    const pkRoom = world.createRoom({
+      channelId: world.config.channels[0]?.id ?? 1,
+      channelType: world.config.channels[0]?.channelType ?? 43,
+      kind: "battle",
+      title: "廣場 PK 對決",
+      password: "",
+      gameMode: 0,
+      roomOption: 0,
+      mapId: 1,
+    });
+    if (pkRoom) {
+      const go = PacketWriter.withOpcode(352, 3);
+      go.u16(pkRoom.roomId);
+      go.u32(pkRoom.roomKey);
+      session.send(go);
+      target.session.send(go);
+    }
+  }
+}
+
+/** C->S 390 / 391: Create/quick-join PK battle room directly from Square -> S->C 352. */
+export function handleSquareRoomShortcut(world: WorldState, session: ClientSession): void {
+  const ch = world.config.channels[0];
+  if (!ch) return;
+  const existing = [...world.getChannelRooms(ch.id).values()].find((rm) => !rm.isPlaying && !rm.password);
+  const rm =
+    existing ??
+    world.createRoom({
+      channelId: ch.id,
+      channelType: ch.channelType,
+      kind: "battle",
+      title: `${session.primary?.character.nickname ?? "玩家"} 的房間`,
+      password: "",
+      gameMode: 0,
+      roomOption: 0,
+      mapId: 1,
+    });
+  if (!rm) return;
+  const go = PacketWriter.withOpcode(352, 3);
+  go.u16(rm.roomId);
+  go.u32(rm.roomKey);
+  session.send(go);
+}
+
+function buildSquarePlayerPacket(world: WorldState, opcode: number, sp: SquarePlayerState): PacketWriter {
+  const ch = world.db.getCharacterById(sp.charId)!;
+  const w = PacketWriter.withOpcode(opcode, 3);
+  writeSquarePlayer(w, {
+    slotIdx: sp.slotIdx,
+    authKey: sp.authKey,
+    character: ch,
+    guildName: world.db.getGuildName(ch.guild_id),
+    channelType: sp.session.channelType,
+    charId: sp.selectedChar,
+    teamOrColor: sp.teamOrColor,
+    x: sp.x,
+    y: sp.y,
+    dir: sp.dir,
+  });
+  return w;
+}
+
+function broadcastSquare(world: WorldState, w: PacketWriter, exclude?: ClientSession): void {
+  for (const sp of world.squarePlayers.values()) {
+    if (sp.session !== exclude) sp.session.send(w);
+  }
+}

@@ -1,0 +1,181 @@
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS accounts (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT NOT NULL,
+  cash_balance  INTEGER NOT NULL DEFAULT 10000,
+  ban_until     INTEGER,
+  created_at    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS characters (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id    INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  slot_index    INTEGER NOT NULL DEFAULT 0,
+  nickname      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  gender        INTEGER NOT NULL DEFAULT 0,
+  char_id       INTEGER NOT NULL DEFAULT 0,
+  level         INTEGER NOT NULL DEFAULT 1,
+  exp           INTEGER NOT NULL DEFAULT 0,
+  lucci         INTEGER NOT NULL DEFAULT 50000,
+  wins          INTEGER NOT NULL DEFAULT 0,
+  losses        INTEGER NOT NULL DEFAULT 0,
+  draws         INTEGER NOT NULL DEFAULT 0,
+  kills         INTEGER NOT NULL DEFAULT 0,
+  points        INTEGER NOT NULL DEFAULT 0,
+  region        TEXT NOT NULL DEFAULT '台灣',
+  email         TEXT NOT NULL DEFAULT '',
+  custom_title  TEXT NOT NULL DEFAULT '',
+  title_style   INTEGER NOT NULL DEFAULT 0,
+  intro         TEXT NOT NULL DEFAULT '',
+  guild_id      INTEGER NOT NULL DEFAULT 0,
+  guild_grade   INTEGER NOT NULL DEFAULT 0,
+  emblem_a      INTEGER NOT NULL DEFAULT 0,
+  emblem_b      INTEGER NOT NULL DEFAULT 0,
+  emblem_c      INTEGER NOT NULL DEFAULT 0,
+  status_flag   INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(account_id, slot_index)
+);
+
+CREATE TABLE IF NOT EXISTS inventory (
+  uid           INTEGER PRIMARY KEY AUTOINCREMENT,
+  char_id       INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  item_id       INTEGER NOT NULL,
+  equip_slot    INTEGER NOT NULL DEFAULT 0,
+  quantity      INTEGER NOT NULL DEFAULT 1,
+  custom_text   TEXT NOT NULL DEFAULT '',
+  expire_ms     INTEGER NOT NULL DEFAULT 0,
+  flags         INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS macros (
+  char_id       INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  slot_idx      INTEGER NOT NULL CHECK(slot_idx BETWEEN 0 AND 7),
+  item_id       INTEGER NOT NULL DEFAULT 0,
+  text          TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(char_id, slot_idx)
+);
+
+CREATE TABLE IF NOT EXISTS gifts (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  to_char_id    INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  sender_name   TEXT NOT NULL,
+  gift_type     INTEGER NOT NULL DEFAULT 200,
+  item_id       INTEGER NOT NULL,
+  qty_or_days   INTEGER NOT NULL DEFAULT 1,
+  message       TEXT NOT NULL DEFAULT '',
+  claimed       INTEGER NOT NULL DEFAULT 0,
+  created_at    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS memos (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  to_char_id    INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  from_name     TEXT NOT NULL,
+  body          TEXT NOT NULL,
+  is_read       INTEGER NOT NULL DEFAULT 0,
+  created_at    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS couples (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  char_a_id     INTEGER NOT NULL UNIQUE REFERENCES characters(id) ON DELETE CASCADE,
+  char_b_id     INTEGER NOT NULL UNIQUE REFERENCES characters(id) ON DELETE CASCADE,
+  ring_level    INTEGER NOT NULL DEFAULT 1,
+  points        INTEGER NOT NULL DEFAULT 0,
+  created_at    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS guilds (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  name          TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  master_id     INTEGER NOT NULL REFERENCES characters(id),
+  join_mode     INTEGER NOT NULL DEFAULT 0,
+  min_level     INTEGER NOT NULL DEFAULT 1,
+  mark          INTEGER NOT NULL DEFAULT 0,
+  tag           TEXT NOT NULL DEFAULT '',
+  intro         TEXT NOT NULL DEFAULT '',
+  notice        TEXT NOT NULL DEFAULT '',
+  points        INTEGER NOT NULL DEFAULT 0,
+  created_at    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS guild_posts (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  guild_id      INTEGER NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  is_notice     INTEGER NOT NULL DEFAULT 0,
+  author_name   TEXT NOT NULL,
+  title         TEXT NOT NULL DEFAULT '',
+  body          TEXT NOT NULL,
+  created_at    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS guild_requests (
+  guild_id      INTEGER NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  char_id       INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  message       TEXT NOT NULL DEFAULT '',
+  created_at    INTEGER NOT NULL,
+  PRIMARY KEY(guild_id, char_id)
+);
+
+CREATE TABLE IF NOT EXISTS market_listings (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  seller_id     INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  item_id       INTEGER NOT NULL,
+  main_cat      INTEGER NOT NULL DEFAULT 0,
+  sub_cat       INTEGER NOT NULL DEFAULT 0,
+  price         INTEGER NOT NULL,
+  quantity      INTEGER NOT NULL DEFAULT 1,
+  status        INTEGER NOT NULL DEFAULT 0,
+  expires_at    INTEGER NOT NULL,
+  created_at    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS coupons (
+  code          TEXT PRIMARY KEY COLLATE NOCASE,
+  item_id       INTEGER NOT NULL,
+  quantity      INTEGER NOT NULL DEFAULT 1,
+  days          INTEGER NOT NULL DEFAULT 0,
+  max_uses      INTEGER NOT NULL DEFAULT 1000,
+  used_count    INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS coupon_redemptions (
+  code          TEXT NOT NULL REFERENCES coupons(code) ON DELETE CASCADE,
+  account_id    INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  redeemed_at   INTEGER NOT NULL,
+  PRIMARY KEY(code, account_id)
+);
+
+CREATE TABLE IF NOT EXISTS quests (
+  char_id       INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  quest_id      INTEGER NOT NULL,
+  step          INTEGER NOT NULL DEFAULT 0,
+  progress      INTEGER NOT NULL DEFAULT 0,
+  completed     INTEGER NOT NULL DEFAULT 0,
+  updated_at    INTEGER NOT NULL,
+  PRIMARY KEY(char_id, quest_id)
+);
+
+CREATE TABLE IF NOT EXISTS reports (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  reporter_id   INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  target_name   TEXT NOT NULL,
+  reason_code   INTEGER NOT NULL,
+  sub_code      INTEGER NOT NULL,
+  description   TEXT NOT NULL,
+  created_at    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS basket_items (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  char_id       INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  item_id       INTEGER NOT NULL,
+  param_a       INTEGER NOT NULL DEFAULT 0,
+  param_b       INTEGER NOT NULL DEFAULT 0,
+  label         TEXT NOT NULL DEFAULT '',
+  created_at    INTEGER NOT NULL
+);
+

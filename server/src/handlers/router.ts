@@ -1,0 +1,651 @@
+/**
+ * Unified C->S Mode 2 opcode dispatcher across Login, Channel/Game, Shop/Market, and Square sockets.
+ * Covers all active TW v34 gameplay, lobby, room, battle mode, quest, shop, social, market, and square opcodes.
+ */
+
+import { PacketReader } from "../codec/packet.ts";
+import type { ClientSession } from "../net/session.ts";
+import type { WorldState } from "../state/world.ts";
+import * as common from "./common.ts";
+import * as game from "./game.ts";
+import * as lobby from "./lobby.ts";
+import * as login from "./login.ts";
+import * as market from "./market.ts";
+import * as room from "./room.ts";
+import * as shop from "./shop.ts";
+import * as social from "./social.ts";
+import * as square from "./square.ts";
+
+export async function dispatchClientPacket(
+  world: WorldState,
+  session: ClientSession,
+  payload: Uint8Array,
+): Promise<void> {
+  if (payload.length < 2) return;
+  const r = new PacketReader(payload, 2);
+  const opcode = r.u16();
+
+  switch (opcode) {
+    // ---- General / Login / Handoff (0..47) ----
+    case 0:
+      login.handleVersionSync(world, session, r);
+      return;
+    case 2:
+      await login.handleLoginAuth(world, session, r, true);
+      return;
+    case 3:
+      login.handleCheckDuplicate(world, session, r);
+      return;
+    case 4:
+      await login.handleRegister(world, session, r);
+      return;
+    case 5:
+      login.handleSelectChannel(world, session, r);
+      return;
+    case 6:
+      login.handleSessionAuth(world, session, r);
+      return;
+    case 7:
+    case 8:
+    case 11:
+    case 32:
+    case 33:
+    case 39:
+    case 45:
+    case 46:
+    case 358:
+    case 359:
+    case 363:
+    case 384:
+    case 394:
+      // Diagnostics, crash logs, HW spec, region/PC-bang acks, security/telemetry heartbeats
+      return;
+    case 9:
+      login.handleRequestServerList(world, session, r);
+      return;
+    case 10:
+      login.sendChannelUserCounts(world, session);
+      return;
+    case 12:
+      login.handleLeaveChannel(world, session);
+      return;
+    case 13:
+      common.handlePing(session, r);
+      return;
+    case 16:
+      common.handlePublicChat(world, session, r);
+      return;
+    case 20:
+      common.handleWhisper(world, session, r);
+      return;
+    case 21:
+      lobby.handleRoomInvite(world, session, r);
+      return;
+    case 22:
+      common.handleSpeechBubble(world, session, r);
+      return;
+    case 29:
+      login.handleSecondaryAuth(session, r);
+      return;
+    case 31:
+      await login.handleLoginAuth(world, session, r, false);
+      return;
+    case 34:
+      login.handleExtCheckDuplicate(world, session, r);
+      return;
+    case 35:
+      await login.handleExtRegister(world, session, r);
+      return;
+    case 36:
+      await login.handleChangePassword(world, session, r);
+      return;
+    case 37:
+      login.handleShopMarketAuth(world, session, r);
+      return;
+    case 43:
+      common.handleQuestAdvance(world, session, r);
+      return;
+    case 44:
+      common.handleQuestComplete(world, session, r);
+      return;
+    case 47:
+      common.handleGuildChat(world, session, r);
+      return;
+
+    // ---- Lobby & Profile (64..82) ----
+    case 64:
+      lobby.handleRoomListPage(world, session, r);
+      return;
+    case 65:
+      common.handleSaveProfile(world, session, r);
+      return;
+    case 66:
+      common.handleUserInfoQuery(world, session, r);
+      return;
+    case 67:
+      lobby.handleRoomDetail(world, session, r);
+      return;
+    case 68:
+      common.handleFindPlayer(world, session, r);
+      return;
+    case 70:
+      lobby.handleDirectInvite(world, session, r);
+      return;
+    case 71:
+      common.handleUpdateStatusFlag(world, session, r);
+      return;
+    case 72:
+      common.handleMegaphone(world, session, r);
+      return;
+    case 73:
+      common.handleSyncSelectedChar(world, session, r);
+      return;
+    case 74:
+      lobby.handleLobbyRefresh(world, session);
+      return;
+    case 75:
+      room.handleCreateRoom(world, session, r);
+      return;
+    case 76:
+      room.handleJoinRoom(world, session, r);
+      return;
+    case 77:
+      room.handleQuickJoin(world, session, r);
+      return;
+    case 78:
+      room.handleLeaveRoom(world, session);
+      return;
+    case 79:
+      lobby.handleWaitingUserList(world, session, r);
+      return;
+    case 80:
+      room.handleCreatePracticeRoom(world, session, r);
+      return;
+    case 81:
+      room.handleReturnToRoom(world, session, r);
+      return;
+    case 82:
+      login.handleChannelInitReady(world, session);
+      return;
+
+    // ---- Prepare Room / Chatting / Exchange (83..106) ----
+    case 83:
+      room.handleUpdateRoomTitle(world, session, r);
+      return;
+    case 85:
+      room.handleToggleReady(world, session, r);
+      return;
+    case 86:
+      room.handleSelectMap(world, session, r);
+      return;
+    case 87:
+      room.handleChangeTeam(world, session, r);
+      return;
+    case 88:
+      room.handleChangeCharacter(world, session, r);
+      return;
+    case 89:
+      room.handleSetAiSlot(world, session, r);
+      return;
+    case 90:
+      room.handleSetSlotState(world, session, r);
+      return;
+    case 91:
+      room.handleKickPlayer(world, session, r);
+      return;
+    case 92:
+      room.handleVoteReply(world, session, r);
+      return;
+    case 93:
+      room.handleStartGame(world, session, r);
+      return;
+    case 94:
+      room.handleDelegateHost(world, session, r);
+      return;
+    case 95:
+      room.handleRoomEmoticon(world, session, r);
+      return;
+    case 96:
+      room.handlePracticeLevel(world, session, r);
+      return;
+    case 97:
+      common.handleTeamChat(world, session, r);
+      return;
+    case 98:
+      room.handleRoomOptionToggle(world, session, r);
+      return;
+    case 99:
+      room.handleChattingRoomDisplay(world, session, r);
+      return;
+    case 100:
+      room.handleExchangeAction(world, session, r);
+      return;
+    case 101:
+      room.handleExchangeTargetConfirm(world, session, r);
+      return;
+    case 103:
+      room.handleRoomMiscAction(world, session, r);
+      return;
+    case 104:
+      lobby.handleRoomInviteReply(world, session, r);
+      return;
+    case 105:
+      common.handleReportPlayer(world, session, r);
+      return;
+    case 106:
+      common.handleRequestServerTime(session);
+      return;
+
+    // ---- Active Battle & Mode Components (107..159) ----
+    case 107:
+      game.handlePlaceBomb(world, session, r);
+      return;
+    case 108:
+      game.handleKickBomb(world, session, r);
+      return;
+    case 109:
+      game.handleExplodeBomb(world, session, r);
+      return;
+    case 110:
+      game.handlePushBlock(world, session, r);
+      return;
+    case 111:
+      game.handlePickItem(world, session, r);
+      return;
+    case 112:
+      game.handleDestroyItem(world, session, r);
+      return;
+    case 113:
+      game.handlePlayerBattleEvent(world, session, r);
+      return;
+    case 114:
+      game.handleBattleRawRelay(world, session, r, 153); // StageClear item/gate
+      return;
+    case 115:
+      game.handleBattleRawRelay(world, session, r, 152, true); // NPC spawn/action
+      return;
+    case 116:
+      game.handleBattleRawRelay(world, session, r, 154); // NPC hit/damage
+      return;
+    case 117:
+    case 118:
+      game.handleBattleRawRelay(world, session, r, 160); // Boss attack/phase
+      return;
+    case 119:
+    case 120:
+      game.handleBattleRawRelay(world, session, r, 169); // Map object / AI action
+      return;
+    case 121:
+      game.handleBattleRawRelay(world, session, r, 148); // Interactive tile / bush / portal
+      return;
+    case 122:
+      game.handleBattleRawRelay(world, session, r, 167); // Destructible block damage
+      return;
+    case 123:
+      game.handleGameBubble(world, session, r);
+      return;
+    case 124:
+      game.handleThrowDart(world, session, r);
+      return;
+    case 126:
+    case 129:
+      game.handleBattleRawRelay(world, session, r, 157); // Teleport / combo sync
+      return;
+    case 127:
+    case 128:
+      game.handleBattleRawRelay(world, session, r, 160); // Monster wave / boss skill
+      return;
+    case 130:
+      game.handleMapLoaded(world, session);
+      return;
+    case 131:
+      if (r.remaining > 0) {
+        game.handleBattleRawRelay(world, session, r, 171); // StageClear wave sync
+      } else {
+        game.handleMapLoaded(world, session);
+      }
+      return;
+    case 132:
+      game.handleDropItems(world, session, r);
+      return;
+    case 133:
+      game.handleBattleRawRelay(world, session, r, 173); // Bonus reward brick
+      return;
+    case 134:
+      game.handlePickLucciBrick(world, session, r);
+      return;
+    case 135:
+      game.handleSlideBomb(world, session, r);
+      return;
+    case 138:
+      game.handleNetSyncEvent(world, session, r);
+      return;
+    case 139:
+    case 140:
+      game.handleBattleRawRelay(world, session, r, 181); // Paint / Bula tile capture
+      return;
+    case 141:
+      game.handleBattleRawRelay(world, session, r, 182); // Paint / mode score timer
+      return;
+    case 142:
+    case 143:
+      game.handleBattleRawRelay(world, session, r, 183); // Slot item sync / named item
+      return;
+    case 144:
+      game.handleBattleRawRelay(world, session, r, 184); // Special mode interact
+      return;
+    case 145:
+      game.handleRespawn(world, session, r);
+      return;
+    case 146:
+      game.handleMatchEndAck(world, session);
+      return;
+    case 147:
+      game.handleTimebombEvent(world, session, r);
+      return;
+    case 151:
+      room.handleResyncRoom(world, session);
+      return;
+    case 154:
+      game.handleBattleSyncGeneric(world, session, r);
+      return;
+    case 155:
+      game.handleBattleRawRelay(world, session, r, 270); // Script bomb
+      return;
+    case 156:
+      game.handleBattleRawRelay(world, session, r, 272); // AI battle quick voice
+      return;
+    case 158:
+    case 159:
+      game.handleBattleRawRelay(world, session, r, 279); // AI battle special item
+      return;
+    case 136:
+    case 137:
+    case 148:
+    case 149:
+    case 150:
+    case 157:
+      // Battle FPS stats, NAT reports, sync checks
+      return;
+
+    // ---- Shop, Inventory, Gifts, Coupons, Gacha, MyPage, Basket (258..326) ----
+    case 258:
+      shop.handleShopBanner(world, session);
+      return;
+    case 272:
+      shop.handleQueryBalance(world, session);
+      return;
+    case 273:
+      shop.handleBuyShopItem(world, session, r);
+      return;
+    case 274:
+      shop.handleDeleteItem(world, session, r);
+      return;
+    case 275:
+      shop.handleShopItemCheck(session, r);
+      return;
+    case 277:
+      shop.handleSaveEquipment(world, session, r);
+      return;
+    case 278:
+      shop.handleSetMacro(world, session, r);
+      return;
+    case 279:
+      shop.handleBatchUpdateItemText(world, session, r);
+      return;
+    case 280:
+      shop.handleRequestInventory(world, session);
+      return;
+    case 281:
+      shop.handleRequestShopCatalog(world, session);
+      return;
+    case 282:
+      shop.handleRequestMacros(world, session);
+      return;
+    case 283:
+      shop.handleSendGift(world, session, r);
+      return;
+    case 284:
+      shop.handleRedeemCoupon(world, session, r);
+      return;
+    case 285:
+      shop.handleExtendItem(world, session, r);
+      return;
+    case 286:
+      shop.handleSellItem(world, session, r);
+      return;
+    case 287:
+      shop.handleRenameCharacter(world, session, r);
+      return;
+    case 288:
+      shop.handleListGifts(world, session);
+      return;
+    case 289:
+      shop.handleClaimGift(world, session, r);
+      return;
+    case 291:
+      shop.handleRejectGift(world, session, r);
+      return;
+    case 292:
+      shop.handleQueryTargetIntro(world, session, r);
+      return;
+    case 293:
+      shop.handleQueryTargetWardrobe(world, session, r);
+      return;
+    case 295:
+      shop.handleUpdateIntro(world, session, r);
+      return;
+    case 296:
+    case 297:
+    case 298:
+    case 299:
+    case 304:
+    case 305:
+      shop.handleMyPageAck(session, 224);
+      return;
+    case 300:
+      social.handleSendMemo(world, session, r);
+      return;
+    case 301:
+      social.handleListMemos(world, session, r);
+      return;
+    case 302:
+      social.handleDeleteMemo(world, session, r);
+      return;
+    case 303:
+      social.handleDeleteAllMemos(world, session);
+      return;
+    case 306:
+      social.handleCoupleQuery(world, session);
+      return;
+    case 307:
+      social.handleCouplePropose(world, session, r);
+      return;
+    case 308:
+      social.handleCoupleReply(world, session, r);
+      return;
+    case 309:
+      social.handleCoupleBreak(world, session, r);
+      return;
+    case 310:
+      shop.handleGachaponSpin(world, session, r);
+      return;
+    case 311:
+    case 313:
+    case 314:
+    case 315:
+    case 316:
+    case 317:
+    case 318:
+    case 320:
+    case 325:
+      shop.handleShopExtQuery(world, session, opcode, r);
+      return;
+    case 319:
+    case 326:
+      lobby.handleRequestShopRedirect(world, session, r);
+      return;
+    case 321:
+    case 327:
+      market.handleMarketEnter(world, session);
+      return;
+    case 324:
+      session.stage = "lobby";
+      return;
+
+    // ---- UserMarket (328..333) ----
+    case 328:
+      market.handleMarketBrowse(world, session, r);
+      return;
+    case 329:
+      market.handleMarketList(world, session, r);
+      return;
+    case 330:
+      market.handleMarketCancel(world, session, r);
+      return;
+    case 331:
+      market.handleMarketSearch(world, session, r);
+      return;
+    case 332:
+      market.handleMarketClaim(world, session, r);
+      return;
+    case 333:
+      market.handleMarketBuy(world, session, r);
+      return;
+
+    // ---- Guild (335..357) ----
+    case 335: {
+      r.u8(); // playerIdx
+      social.handleGuildBasicInfo(world, session, r.u32());
+      return;
+    }
+    case 336:
+      social.handleGuildList(world, session, r);
+      return;
+    case 337:
+      social.handleGuildBoardList(world, session, r);
+      return;
+    case 338:
+      social.handleGuildBoardAction(world, session, r);
+      return;
+    case 339:
+      social.handleGuildMemberAction(world, session, r);
+      return;
+    case 340:
+      social.handleGuildLeave(world, session, r);
+      return;
+    case 341:
+      social.handleGuildApplyOrDisband(world, session, r);
+      return;
+    case 342:
+      social.handleGuildCreate(world, session, r);
+      return;
+    case 343:
+      social.handleGuildSearch(world, session, r);
+      return;
+    case 344:
+      social.handleGuildSearchMembers(world, session, r);
+      return;
+    case 345:
+      social.handleGuildMembers(world, session, r, 301);
+      return;
+    case 346:
+      social.handleGuildMembers(world, session, r, 302);
+      return;
+    case 347:
+      social.handleGuildRequestList(world, session, r);
+      return;
+    case 348:
+    case 350: {
+      r.str();
+      social.handleGuildInfo(world, session, r.u32());
+      return;
+    }
+    case 349:
+      social.handleGuildCheckName(world, session, r);
+      return;
+    case 352:
+      social.handleGuildUpdateSettings(world, session, r);
+      return;
+    case 353:
+    case 354:
+      social.handleGuildInvite(world, session, r);
+      return;
+    case 355:
+      social.handleGuildSelfSummary(world, session);
+      return;
+    case 356:
+      social.handleGuildPendingCount(world, session, r);
+      return;
+    case 357:
+      social.handleGuildInviteReply(world, session, r);
+      return;
+
+    // ---- GM / Square / Misc (364..394) ----
+    case 364:
+      common.handleSlashCommand(world, session, r);
+      return;
+    case 366:
+      square.handleSquareSyncRequest(world, session);
+      return;
+    case 367:
+      return;
+    case 368:
+      square.leaveSquare(world, session);
+      return;
+    case 369:
+      square.handleSquareBomb(world, session, r);
+      return;
+    case 370:
+      square.handleSquarePickItem(world, session, r);
+      return;
+    case 371:
+      square.handleSquareBubble(world, session, r);
+      return;
+    case 372:
+      square.handleSquareMove(world, session, r);
+      return;
+    case 373:
+      square.handleSquareEmoticon(world, session, r);
+      return;
+    case 374:
+    case 392:
+      square.handleSquareState(world, session, r);
+      return;
+    case 375:
+      square.handleSquareTileInteract(world, session, r);
+      return;
+    case 376:
+      square.handleSquareExtraInteract(world, session, r);
+      return;
+    case 377:
+    case 382:
+    case 383:
+      shop.handleUseGuildMarkItem(world, session, r);
+      return;
+    case 379:
+      square.handleSquareChallenge(world, session, r);
+      return;
+    case 380:
+      square.handleSquareChallengeReply(world, session, r);
+      return;
+    case 388:
+      lobby.handleRequestSquareRedirect(world, session);
+      return;
+    case 389:
+      lobby.handleReturnFromSquare(world, session);
+      return;
+    case 390:
+    case 391:
+      square.handleSquareRoomShortcut(world, session);
+      return;
+    case 393:
+      social.handleMarkMemoRead(world, session, r);
+      return;
+
+    default:
+      if (world.config.verbose) {
+        console.log(`[${session.service}#${session.id}] unhandled C->S opcode ${opcode} (${payload.length} B)`);
+      }
+  }
+}
