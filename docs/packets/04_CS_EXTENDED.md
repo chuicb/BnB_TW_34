@@ -127,7 +127,7 @@
 | `364` | `0x016C` | `TCP` | `488713`, `4D2F23`, `585EFA` | `str cmd`（如 `"/kickoff"`, `"/sc"`）, `str args` | 斜線指令／GM 指令 |
 | `365` | `0x016D` | `TCP` | `sub_4DB48D` | *(empty)* | 登入後查詢天梯限制（**`HasFlag(25)` TW=停用**） |
 | `366` | `0x016E` | `TCP` | `CSquareStage::sub_5EE8B4` | *(empty)* | 進入廣場完成／請求初始同步 |
-| `367` | `0x016F` | `TCP` | `sub_5F08BF` | *(empty)* | 廣場地圖載入完成 |
+| `367` | `0x016F` | `TCP` | `sub_5F08BF` | *(empty)* | 廣場地圖載入完成（伺服器回送冪等 **`S→C 343`** 骨牌快照以清除 `DominoNotInit`） |
 | `368` | `0x0170` | `TCP` | `5E9BA6` (4 sites), `62F4B5` | *(empty)* | 離開廣場 |
 | `369` | `0x0171` | `TCP_BUF` | `CSquareMsgCache::sub_5E8199` | `u16 slotIdx`, `u32 bombClientId`, `u8 tileX`, `u8 tileY`, `u8 bombStyle`, `u8 flagsAndPower` (`power \| 0x80? \| 0x40?`) | **廣場放置水球** |
 | `370` | `0x0172` | `TCP_BUF` | `CSquareMsgCache::sub_5E825D` | `u16 slotIdx`, `u8 tileX`, `u8 tileY`, `u8 itemId`, `u8 subFlag` | **廣場撿取道具** |
@@ -136,7 +136,7 @@
 | `373` | `0x0175` | `TCP` | `5EA44F`, `5EA5F6` | `u16 slotIdx`, `u8 actionId`, `u16 itemId` | 廣場播放表情動作 |
 | `374` | `0x0176` | `TCP` | `sub_5E9547` | `u16 slotIdx`, `u8 state` | 廣場角色狀態變更 |
 | `375` | `0x0177` | `TCP` | `sub_5EBB42` (`L433216`) | `u16 slotIdx`, `u8 tileX`, `u8 tileY` | **廣場放置骨牌**（檢查 `sub_5F5E73` / `DominoNotInit` / `DominoDisablePos`；回 **`S→C 346`** `sub_5E87C8`） |
-| `376` | `0x0178` | `TCP` | `CGOSquareBomber::sub_5E632C` (`L428445`) | `u16 slotIdx`, `u32 dominoId`, `u8 tileX`, `u8 tileY` | **廣場骨牌互動／移除**（回 **`S→C 347`** `sub_5E8B8B`） |
+| `376` | `0x0178` | `TCP` | `CGOSquareBomber::sub_5E632C` (`L428445`) | `u16 slotIdx`, `u32 dominoId`, `u8 tileX`, `u8 tileY` | **廣場延伸骨牌**（依 `dword_8C81BC` 轉換 `(dx,dy)→dir∈0..3`；回 **`S→C 347`** `sub_5E8B8B`，非法／反轉／已點燃／滿格回 `S→C 345`） |
 | `377` | `0x0179` | `TCP` | `60278F`, `602B74` + `60FFF4` (`L454071`) | `u32 itemUid`, `u32 guildMarkCode` | 背包使用**公會徽章**道具（`type == 0`，回覆 `S→C 353`） |
 | `378` | `0x017A` | `TCP` | `sub_5EE11E` | `u16 targetSlot` | 廣場互動（**`IsNation(1)` KR 專用**，TW 僅送出？註：`if (IsNation(1))` 才送） |
 | `379` | `0x017B` | `TCP` | `sub_5EBA2C` | `u16 mySlot`, `u16 targetSlot` | 廣場向玩家發起互動／小遊戲 |

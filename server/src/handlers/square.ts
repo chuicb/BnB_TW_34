@@ -12,7 +12,11 @@
  *   S->C 339 (sub_5E8705): u16 cnt, cnt * (u16 objId, u8 flag, [if flag==0: u32 bombId])
  *   S->C 340 (sub_5E8DB5): u16 slot, u32 cliId, u32 srvId, u32 tickMs, u8 x, u8 y, u8 style, u8 flags, [if &0x20: 3*u8], u16 seq, u16 0, u8 0
  *   S->C 341 (sub_5E98A9): u16 slot, u8 x, u8 y, u8 objId, u8 itemId, [if type 97|99: u8, u8, u32]
- *   S->C 347 (sub_5E8B8B): u16 slot, u32 itemUid, u8 flag
+ *   S->C 343 (sub_5E9DC0): u16 chainCnt, chainCnt * (u32 id, u8 x, u8 y, u16 linkCnt, linkCnt*u8 dir, u8 state [, if 2: u32 tick]) — clears DominoNotInit!
+ *   S->C 344 (sub_5EB304): u8 code (0=ok, 1=DominoInvalid, 3=DominoAlreadyIgnite, 4=DominoFull) — start chain error
+ *   S->C 345 (sub_5EB4DE): u8 code (0=ok, 1=DominoInvalid, 3=DominoAlreadyIgnite, 4=DominoFull) — extend chain error
+ *   S->C 346 (sub_5E87C8): u32 dominoId, u8 startX, u8 startY (new domino chain)
+ *   S->C 347 (sub_5E8B8B): u16 slot, u32 dominoId, u8 dir (0..3 per dword_8C81BC: 0=left, 1=up, 2=right, 3=down)
  *   S->C 350 (sub_5EF20B): u16 challengerSlot (PK challenge invite)
  *   S->C 351 (sub_5EEA6F): u16 responderSlot, u8 code (0=accept, 1=invalidRes, 2=invalidReq, 3=reject, 4=ignore)
  *   S->C 352 (sub_5EC6B5): u16 roomId, u32 roomKey (PK match start / redirect)
@@ -89,6 +93,37 @@ export function handleSquareSyncRequest(world: WorldState, session: ClientSessio
     });
   }
   session.send(w);
+  // Immediately initialize CDominoManager (`*(this+2) = 1` via sub_5F5A20) so clients never hit DominoNotInit
+  sendSquareDominoSnapshot(world, session);
+}
+
+/**
+ * C->S 367 (sent at the end of CSquareStage::sub_5F08BF after S->C 328): Square map ready ack.
+ * Re-sends the idempotent S->C 343 domino board snapshot (sub_5E9DC0) without triggering any client reply.
+ */
+export function handleSquareReady(world: WorldState, session: ClientSession): void {
+  if (session.squareSlot < 0) return;
+  sendSquareDominoSnapshot(world, session);
+}
+
+/**
+ * Emit S->C 343 (sub_5E9DC0 -> CDominoManager::sub_5F5A20) full domino board snapshot.
+ * Layout: u16 chainCnt, per chain: u32 id, u8 startX, u8 startY, u16 linkCnt, linkCnt*u8 dir, u8 state [if 2: u32 igniteTick].
+ */
+export function sendSquareDominoSnapshot(world: WorldState, session: ClientSession): void {
+  const chains = [...world.squareDominoes.values()];
+  const w = PacketWriter.withOpcode(343, 3);
+  w.u16(chains.length);
+  for (const ch of chains) {
+    w.u32(ch.id >>> 0);
+    w.u8(ch.startX & 0xff);
+    w.u8(ch.startY & 0xff);
+    w.u16(ch.dirs.length);
+    for (const d of ch.dirs) w.u8(d & 0xff);
+    w.u8(ch.state & 0xff);
+    if (ch.state === 2) w.u32(ch.igniteTick >>> 0);
+  }
+  session.send(w);
 }
 
 /** C->S 368 / socket disconnect: remove player from Square and broadcast S->C 331 (sub_5EAE0D). */
@@ -97,6 +132,10 @@ export function leaveSquare(world: WorldState, session: ClientSession): void {
   const slotIdx = session.squareSlot;
   session.squareSlot = -1;
   world.squarePlayers.delete(slotIdx);
+
+  if (world.squarePlayers.size === 0) {
+    world.squareDominoes.clear();
+  }
 
   const w = PacketWriter.withOpcode(331, 3);
   w.u16(slotIdx);
@@ -226,18 +265,55 @@ export function handleSquareState(world: WorldState, session: ClientSession, r: 
 }
 
 let nextSquareDominoId = 1;
+const MAX_DOMINO_CHAINS = 64;
+const MAX_DOMINO_LINKS = 256;
 
 /**
- * C->S 375 (sub_5EBB42, L433216): Square domino placement (`u16 slotIdx, u8 tileX, u8 tileY`)
- * -> S->C 346 (sub_5E87C8 -> sub_5F6947 on CDominoManager `this+15724`: `u32 dominoId, u8 tileX, u8 tileY`).
- * (Previously mispaired with S->C 339 which treated `tileX` as tile-block flag and dropped `tileY`!)
+ * Convert adjacent tile delta `(dx, dy)` to CDominoManager `dir` (0..3),
+ * matching CA.exe `dword_8C81BC` / `dword_8C81C0`:
+ *   dir 0: (-1, 0), dir 1: (0, -1), dir 2: (+1, 0), dir 3: (0, +1).
+ */
+function deltaToDominoDir(dx: number, dy: number): number {
+  if (dx === -1 && dy === 0) return 0;
+  if (dx === 0 && dy === -1) return 1;
+  if (dx === 1 && dy === 0) return 2;
+  if (dx === 0 && dy === 1) return 3;
+  return -1;
+}
+
+/** Send S->C 344 (start) or S->C 345 (extend) domino error code (1=Invalid, 3=AlreadyIgnite, 4=Full). */
+function sendDominoError(session: ClientSession, opcode: 344 | 345, code: 1 | 3 | 4): void {
+  const err = PacketWriter.withOpcode(opcode, 3);
+  err.u8(code);
+  session.send(err);
+}
+
+/**
+ * C->S 375 (sub_5EBB42, L433216): Square domino chain start (`u16 slotIdx, u8 tileX, u8 tileY`)
+ * -> S->C 346 (sub_5E87C8 -> sub_5F6947 on CDominoManager `this+15724`: `u32 dominoId, u8 tileX, u8 tileY`),
+ * or S->C 344(4) (`DominoFull`) when the board reaches MAX_DOMINO_CHAINS.
  */
 export function handleSquareTileInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (session.squareSlot < 0) return;
   if (r.remaining >= 2) r.u16(); // slotIdx / objId
   const tileX = r.remaining >= 1 ? r.u8() : 0;
   const tileY = r.remaining >= 1 ? r.u8() : 0;
+  if (world.squareDominoes.size >= MAX_DOMINO_CHAINS) {
+    sendDominoError(session, 344, 4);
+    return;
+  }
   const dominoId = nextSquareDominoId++ >>> 0 || (nextSquareDominoId = 2, 1);
+  world.squareDominoes.set(dominoId, {
+    id: dominoId,
+    startX: tileX,
+    startY: tileY,
+    headX: tileX,
+    headY: tileY,
+    lastDir: -2,
+    dirs: [],
+    state: 0,
+    igniteTick: 0,
+  });
   const w = PacketWriter.withOpcode(346, 3);
   w.u32(dominoId);
   w.u8(tileX);
@@ -260,19 +336,47 @@ export function handleSquareMiscSync(_world: WorldState, session: ClientSession,
 }
 
 /**
- * C->S 376 (sub_5E632C, L428445): Square domino remove/interact (`u16 slot, u32 dominoId, u8 tileX, u8 tileY`)
- * -> S->C 347 (sub_5E8B8B -> sub_5F637F: `u16 slot, u32 dominoId, u8 flag`).
+ * C->S 376 (sub_5E632C, L428445): Square domino extend (`u16 slot, u32 dominoId, u8 tileX, u8 tileY`)
+ * -> S->C 347 (sub_5E8B8B -> sub_5F637F: `u16 slot, u32 dominoId, u8 dir`).
+ * When `dominoId` is a tracked chain, maps `(tileX - headX, tileY - headY)` via `dword_8C81BC` (0..3),
+ * rejects reverse (`|dir - prev| == 2` per sub_5F59E6) / non-adjacent moves with S->C 345(1) (`DominoInvalid`),
+ * ignited chains with S->C 345(3), and full chains with S->C 345(4).
+ * Falls back to raw `tileX` byte when `dominoId` is not tracked (stateless probe compatibility).
  */
 export function handleSquareExtraInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (session.squareSlot < 0) return;
   const slotIdx = r.remaining >= 2 ? r.u16() : session.squareSlot;
-  const itemUid = r.remaining >= 4 ? r.u32() : 0;
-  const flag = r.remaining >= 1 ? r.u8() : 0;
-  if (r.remaining >= 1) r.u8(); // tileY
+  const dominoId = r.remaining >= 4 ? r.u32() : 0;
+  const tileX = r.remaining >= 1 ? r.u8() : 0;
+  const tileY = r.remaining >= 1 ? r.u8() : 0;
+
+  const chain = world.squareDominoes.get(dominoId);
+  let outDir = tileX;
+  if (chain) {
+    if (chain.state === 2) {
+      sendDominoError(session, 345, 3);
+      return;
+    }
+    if (chain.dirs.length >= MAX_DOMINO_LINKS) {
+      sendDominoError(session, 345, 4);
+      return;
+    }
+    const dir = deltaToDominoDir(tileX - chain.headX, tileY - chain.headY);
+    if (dir < 0 || (chain.lastDir >= 0 && Math.abs(dir - chain.lastDir) === 2)) {
+      sendDominoError(session, 345, 1);
+      return;
+    }
+    chain.dirs.push(dir);
+    chain.lastDir = dir;
+    chain.headX = tileX;
+    chain.headY = tileY;
+    outDir = dir;
+  }
+
   const w = PacketWriter.withOpcode(347, 3);
   w.u16(slotIdx);
-  w.u32(itemUid);
-  w.u8(flag);
+  w.u32(dominoId);
+  w.u8(outDir & 0xff);
   broadcastSquare(world, w);
 }
 

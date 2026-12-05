@@ -46,7 +46,8 @@
 - **變體 B**（`sub_4B334B`, `L160121`，註冊畫面）：`str name`
 
 ### `4` (`0x0004`) — 建立角色／註冊帳號
-- **變體 A**（`sub_4B1CAE`, `L159101`，角色建立 / CN 支援 2 筆）：
+- **變體 A**（`sub_4B1CAE`, `L159101`/`L159158`，角色建立）：
+  - **TW / 一般**：`u8 mode` (`0`/`1`/`2`), `str nick1`, `u8 gender1`, *`[if mode==2: str nick2, u8 gender2]`*
   - *`[if IsNation(4) CN, TW=停用]`* 且雙人：`u8 2`, `str nick1`, `str id1`, `u8 gender1`, `str nick2`, `str id2`, `u8 gender2`（單人同理）
 - **變體 B**（`sub_4B35B1`, `L160251`，帳號註冊）：
   - `str id`, `str pwd`, `str field3`, `str field4`, `str field5`, `u8 gender`（`*(this+159) != 4`）
@@ -491,7 +492,7 @@
 - `sub_53B635`, `sub_5406F8`, `sub_548A16`: `u8 slotIdx`
 
 ### `146` (`0x0092`) — 單局結束確認（回到準備室）
-- `sub_5167AB` (`L246388`): `u8 1`
+- `sub_5167AB` (`L246388`): `u8 1`（**全 binary 唯一呼叫點！** 由伺服器主動發送 `S→C 185` 觸發；伺服器收到 `C→S 146` **絕不可**回送 `S→C 185`，否則造成指數級 $2^N$ 無限迴圈風暴；待全員回報後送 `S→C 156`）
 
 ### `147` (`0x0093`) — 定時炸彈模式事件（`CTimebomb*`，對應 `PTimebombClient`）
 - `sub_544AA7`: `u8 1`（等待 20 秒逾時未決定）

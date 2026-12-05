@@ -95,6 +95,8 @@ export interface GameRoom {
   slots: RoomSlot[];
   /** Pending kick vote */
   kickVote?: { targetAuthKey: number; yes: number; no: number; voters: Set<number> };
+  /** One-shot post-match S->C 185 probe timer (cleared on C->S 146 completion or room close). */
+  matchReturnTimer?: ReturnType<typeof setTimeout>;
 }
 
 export interface SquarePlayerState {
@@ -110,12 +112,23 @@ export interface SquarePlayerState {
   state: number;
 }
 
+/**
+ * Persistent Square Domino chain state matching CDominoManager (`SC 343` sub_5E9DC0, `SC 346` sub_5F6947, `SC 347` sub_5F637F).
+ * Direction table from CA.exe `dword_8C81BC` (8 x int32):
+ *   0 = (-1, 0) left, 1 = (0, -1) up, 2 = (+1, 0) right, 3 = (0, +1) down.
+ */
 export interface DominoState {
   id: number;
-  x: number;
-  y: number;
-  mode: number;
-  tiles: number[];
+  startX: number;
+  startY: number;
+  headX: number;
+  headY: number;
+  /** Last appended dir (0..3), or -2 when no links appended yet. */
+  lastDir: number;
+  dirs: number[];
+  /** 0 = idle/building, 2 = toppling/ignited (emits trailing u32 igniteTick in SC 343). */
+  state: number;
+  igniteTick: number;
 }
 
 export class WorldState {
@@ -364,6 +377,10 @@ export class WorldState {
 
   public deleteRoomIfEmpty(room: GameRoom): boolean {
     if (this.countRoomPlayers(room) > 0) return false;
+    if (room.matchReturnTimer) {
+      clearTimeout(room.matchReturnTimer);
+      room.matchReturnTimer = undefined;
+    }
     this.getChannelRooms(room.channelId).delete(room.roomId);
     return true;
   }

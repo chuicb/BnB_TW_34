@@ -14,10 +14,10 @@
  *   C->S 123  Speech bubble    -> S->C  25
  *   C->S 124  Throw dart       -> S->C 149 (sub_5198E5)
  *   C->S 132  Host drop items  -> S->C 172 (sub_52463F)
- *   C->S 138  CNetSyncMan evt  -> S->C 180 (sub_5FD97C)
+ *   C->S 138  CNetSyncMan evt  -> S->C 180 (sub_5FD97C -> sub_5FCBA1 destroy CSyncGameObject)
  *   C->S 139..144              -> Paint / Bula / Slot item sync / Special interact
  *   C->S 145  Respawn request  -> S->C 155
- *   C->S 146  End round ack    -> S->C 185 (confirm) + S->C 156 (sub_51F7AE -> return to stage 12 / 18!)
+ *   C->S 146  End round ack    -> S->C 156 once all ack (NEVER echo S->C 185: sub_5167AB replies CS 146(1)!)
  *   C->S 147  Timebomb event   -> S->C 186 (PTimebombServer, 0x0043852F)
  *   C->S 154..156, 159         -> AI battle sync (S->C 278), Script bomb (270), Voice (272), Special (279)
  */
@@ -236,12 +236,38 @@ export function handlePickItem(world: WorldState, session: ClientSession, r: Pac
   const objIdx = r.u8();
   const itemId = r.u8();
 
+  // Real CA.exe C->S 111 (L242258) writes trailing (u32 p1, u32 p2, u32 p3, str tag);
+  // S->C 144 (sub_519D37) reads trailing (u8 rewardSlot, u8 rewardParam, u32 rewardVal) when itemKind is 97|99.
+  let extraReward: { slot: number; param: number; val: number } | null = null;
+  if (r.remaining >= 12) {
+    const p1 = r.u32();
+    const p2 = r.u32();
+    const p3 = r.u32();
+    if (r.remaining >= 2) {
+      try {
+        r.str();
+      } catch {
+        // Ignore truncated optional item tag
+      }
+    }
+    if (p1 !== 0 || p2 !== 0 || p3 !== 0) {
+      extraReward = { slot: p1 & 0xff, param: p2 & 0xff, val: p3 >>> 0 };
+    }
+  } else if (r.remaining === 6) {
+    extraReward = { slot: r.u8(), param: r.u8(), val: r.u32() };
+  }
+
   const w = PacketWriter.withOpcode(144, 3);
   w.u8(slotIdx);
   w.u8(tileY);
   w.u8(tileX);
   w.u8(objIdx);
   w.u8(itemId);
+  if (extraReward) {
+    w.u8(extraReward.slot);
+    w.u8(extraReward.param);
+    w.u32(extraReward.val);
+  }
   broadcastRoom(world, room, w);
 }
 
@@ -575,19 +601,122 @@ export function handleNpcAttack(world: WorldState, session: ClientSession, r: Pa
 }
 
 /**
- * C->S 117/118/119/120: Map script / NPC / Boss AI event
- * -> S->C 180 (CNetSyncMan::sub_5FD97C: u16 objId, u32 eventVal, 6 B exact).
+ * C->S 117 (CGONpcObject / CGONpcBasicMon, 7 call sites in CA.exe.c):
+ *   (u16 objId, u16 subCmd, ...payload):
+ *     0: str chat (L94351)        | 1: u8 (L308449)            | 2: u32, 3*u16 (L307325)
+ *     9: 2*u16 (L308485)          | 11: u8 0, u8 (L308528)     | 12: u16 (L308567)
+ *     bare: (u16, u16) (L304396)
+ * IMPORTANT: Must NOT emit S->C 180 (`CNetSyncMan::sub_5FCBA1`), which removes & destroys `objId`!
+ * Only C->S 138 (`L448168`: u16 objId, u32 reason) maps to S->C 180.
  */
-export function handleNpcScriptAction(world: WorldState, session: ClientSession, r: PacketReader): void {
+export function handleNpcScriptEvent(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || r.remaining < 4) return;
+  r.u16(); // objId
+  const subCmd = r.u16();
+  switch (subCmd) {
+    case 0:
+      if (r.remaining >= 2) {
+        try {
+          r.str();
+        } catch {
+          // ignore truncated NPC text
+        }
+      }
+      break;
+    case 1:
+    case 14:
+    case 16:
+      if (r.remaining >= 1) r.u8();
+      break;
+    case 2:
+      if (r.remaining >= 6) {
+        r.u32();
+        const subType = r.u16();
+        if (subType === 6 && r.remaining >= 4) {
+          r.u16();
+          r.u16();
+        } else if (r.remaining >= 4) {
+          r.u16();
+          r.u16();
+        }
+      }
+      break;
+    case 8:
+    case 9:
+    case 10:
+      if (r.remaining >= 4) {
+        r.u16();
+        r.u16();
+      }
+      break;
+    case 11:
+      if (r.remaining >= 2) {
+        r.u8();
+        r.u8();
+      }
+      break;
+    case 12:
+      if (r.remaining >= 2) r.u16();
+      break;
+    default:
+      break;
+  }
+}
+
+/**
+ * C->S 118 (sub_5169B1 / 516A31 / 516ABB / 516B45 / 554DB5, monster/boss attack variants):
+ *   (u16 objId, u8 subCmd, ...):
+ *     1 (sub_5169B1): 4*u8
+ *     2 (sub_516ABB): 3*u8
+ *     3 (sub_516B45): u8 flags|0x20, 3*u8, u16 fuseMs(2000), 2*u8
+ *     4 (sub_516A31): 3*u8
+ *     6 (sub_554DB5): u8 1, u8 x, u8 y (missile)
+ * Does NOT emit S->C 180 (which destroys the live CSyncGameObject via sub_5FCBA1).
+ */
+export function handleMonsterAction(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const room = getPlayingRoom(world, session);
+  if (!room || r.remaining < 3) return;
+  r.u16(); // objId
+  const subCmd = r.u8();
+  if (subCmd === 1 && r.remaining >= 4) {
+    r.raw(4);
+  } else if ((subCmd === 2 || subCmd === 4 || subCmd === 6) && r.remaining >= 3) {
+    r.raw(3);
+  } else if (subCmd === 3 && r.remaining >= 8) {
+    r.raw(4);
+    r.u16();
+    r.raw(2);
+  }
+}
+
+/**
+ * C->S 120 (CGORabbit / Boss AI, 5 sites: sub_55CC9E/55CB9E/55CBF7/55C9ED/55CB3B):
+ *   u16 subType + payload (0: u16, 2*u32, 2*u16 | 1: u32, 2*u16 | 2: u16 | 3: u16, u32, 2*u16 | 4: u32, 2*u16).
+ * Does NOT emit S->C 180 (which destroys the live CSyncGameObject via sub_5FCBA1).
+ */
+export function handleRabbitScriptEvent(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || r.remaining < 2) return;
-  const objId = r.u16();
-  const actionVal =
-    r.remaining >= 4 ? r.u32() : r.remaining >= 2 ? r.u16() : r.remaining >= 1 ? r.u8() : 0;
-  const w = PacketWriter.withOpcode(180, 3);
-  w.u16(objId);
-  w.u32(actionVal >>> 0);
-  broadcastRoom(world, room, w);
+  const subType = r.u16();
+  if (subType === 0 && r.remaining >= 14) {
+    r.u16();
+    r.u32();
+    r.u32();
+    r.u16();
+    r.u16();
+  } else if ((subType === 1 || subType === 4) && r.remaining >= 8) {
+    r.u32();
+    r.u16();
+    r.u16();
+  } else if (subType === 2 && r.remaining >= 2) {
+    r.u16();
+  } else if (subType === 3 && r.remaining >= 10) {
+    r.u16();
+    r.u32();
+    r.u16();
+    r.u16();
+  }
 }
 
 /**
@@ -995,26 +1124,45 @@ export function checkAndSettleMatch(world: WorldState, room: GameRoom): boolean 
   const res = PacketWriter.withOpcode(151, 3);
   writeGameResultStandard(res, { winTeam: isDraw ? 0 : winTeam, isDraw }, entries);
   broadcastRoom(world, room, res);
+
+  // Schedule a single post-match S->C 185 probe (sub_5167AB -> client replies ONCE with C->S 146(u8 1))
+  // so real CA.exe clients automatically transition past the result screen into S->C 156 waiting room.
+  if (room.matchReturnTimer) {
+    clearTimeout(room.matchReturnTimer);
+  }
+  room.matchReturnTimer = setTimeout(() => {
+    room.matchReturnTimer = undefined;
+    if (!room.isPlaying) return;
+    const probe = PacketWriter.withOpcode(185, 3);
+    broadcastRoom(world, room, probe);
+  }, 6000);
+  room.matchReturnTimer.unref?.();
   return true;
 }
 
-/** C->S 146: Player acknowledges match result -> S->C 185 (confirm) + S->C 156 (sub_51F7AE -> stage 12/18!). */
-export function handleMatchEndAck(world: WorldState, session: ClientSession): void {
+/**
+ * C->S 146 (sent solely by CGameStage::sub_5167AB on receipt of S->C 185, carrying `u8 1`):
+ * Player acknowledges match end -> when all players ack, emit S->C 156 (sub_51F7AE -> stage 12/18).
+ * CRITICAL: NEVER broadcast S->C 185 from here — sub_5167AB unconditionally sends C->S 146(u8 1),
+ * so echoing S->C 185 causes an exponential 2^N infinite TCP packet storm!
+ */
+export function handleMatchEndAck(world: WorldState, session: ClientSession, r?: PacketReader): void {
+  if (r && r.remaining >= 1) r.u8(); // CA.exe sub_5167AB writes u8(1)
   if (session.roomId === null) return;
   const room = world.getRoom(session.channelId, session.roomId);
-  if (!room) return;
+  if (!room || !room.isPlaying) return;
 
   for (const sl of room.slots) {
     if (sl.session === session) sl.endAcked = true;
   }
 
-  // Acknowledge via S->C 185 (sub_5167AB: empty)
-  const ack = PacketWriter.withOpcode(185, 3);
-  broadcastRoom(world, room, ack);
-
   const allAcked = room.slots.every((sl) => sl.state !== "player" || sl.endAcked);
   if (!allAcked) return;
 
+  if (room.matchReturnTimer) {
+    clearTimeout(room.matchReturnTimer);
+    room.matchReturnTimer = undefined;
+  }
   room.isPlaying = false;
   for (const sl of room.slots) {
     if (sl.state === "player") {

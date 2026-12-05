@@ -882,11 +882,13 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(bazziRow.exp).toBe(145);
     expect(daoRow.losses).toBe(1);
 
-    // Both ack match end (C->S 146 -> S->C 185 empty + S->C 156 back to prepare stage!)
-    p1.chClient.send(PacketWriter.withOpcode(146, 2));
-    p2.chClient.send(PacketWriter.withOpcode(146, 2));
-    const p185 = await p1.chClient.waitOpcode(185);
-    expect(p185.reader.remaining).toBe(0);
+    // Both ack match end (C->S 146(u8 1) -> S->C 156 back to prepare stage; NEVER echo S->C 185 to avoid 2^N loop!)
+    const ack1 = PacketWriter.withOpcode(146, 2);
+    ack1.u8(1);
+    const ack2 = PacketWriter.withOpcode(146, 2);
+    ack2.u8(1);
+    p1.chClient.send(ack1);
+    p2.chClient.send(ack2);
     const p156 = await p1.chClient.waitOpcode(156);
     expect(p156.reader.u8()).toBe(0);
     await p2.chClient.waitOpcode(156);
@@ -1876,14 +1878,17 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p152.reader.u16()).toBe(50);
     expect(p152.reader.remaining).toBe(0);
 
-    // 4) C->S 117 (NPC script action) -> S->C 180 (CNetSyncMan: u16, u32)
+    // 4) C->S 117/118/120 (NPC/monster/rabbit actions) parsed cleanly WITHOUT emitting destructive S->C 180
+    //    (sub_5FCBA1 deletes live CSyncGameObject — only C->S 138 maps to S->C 180!)
     const sc117 = PacketWriter.withOpcode(117, 2);
-    sc117.u16(51); sc117.u16(7);
+    sc117.u16(51); sc117.u16(1); sc117.u8(3);
     h.chClient.send(sc117);
-    const p180 = await m.chClient.waitOpcode(180);
-    expect(p180.reader.u16()).toBe(51);
-    expect(p180.reader.u32()).toBe(7);
-    expect(p180.reader.remaining).toBe(0);
+    const sc118 = PacketWriter.withOpcode(118, 2);
+    sc118.u16(51); sc118.u8(1); sc118.u8(1); sc118.u8(2); sc118.u8(3); sc118.u8(4);
+    h.chClient.send(sc118);
+    const sc120 = PacketWriter.withOpcode(120, 2);
+    sc120.u16(2); sc120.u16(51);
+    h.chClient.send(sc120);
 
     // 5) C->S 121 (interactive tile) -> S->C 148 (sub_5177BC: u8 0, u16, u16, u8, u16)
     const sc121 = PacketWriter.withOpcode(121, 2);
@@ -3465,5 +3470,227 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
 
     u.chClient.close();
     u2.chClient.close();
+  });
+
+  test("31. Phase 15 audit: Square Domino SC 343 snapshot + dword_8C81BC dir + SC 344/345 errors, CS 146 no-SC 185 loop, CS 117/118/120 no-SC 180 destroy, CS 111 special tail", async () => {
+    // ---- A) Square Domino board persistence, SC 343 snapshot, dword_8C81BC (dx,dy)->dir, SC 344/345 errors ----
+    const s1Login = await loginAndEnterChannel(srv, "p15sq1", "pw", 1);
+    const s2Login = await loginAndEnterChannel(srv, "p15sq2", "pw", 1);
+    const sqAuth = (name: string, key: number) => {
+      const w = PacketWriter.withOpcode(6, 2);
+      w.u8(1);
+      w.str(name);
+      w.u32(key);
+      return w;
+    };
+
+    const sq1 = await TestClient.open(srv.ports.squareTcp);
+    sq1.send(sqAuth("p15sq1", s1Login.authKey));
+    await sq1.waitOpcode(327);
+
+    // CS 366 emits SC 328 followed immediately by SC 343 (clears DominoNotInit via sub_5F5A20)
+    sq1.send(PacketWriter.withOpcode(366, 2));
+    const init328 = await sq1.waitOpcode(328);
+    expect(init328.reader.u16()).toBeGreaterThanOrEqual(1);
+    const slot1 = init328.reader.u16();
+    const init343 = await sq1.waitOpcode(343);
+    expect(init343.reader.u16()).toBe(0); // empty board
+    expect(init343.reader.remaining).toBe(0);
+
+    // Start chain at (10, 10) via CS 375 -> SC 346
+    const startPkt = PacketWriter.withOpcode(375, 2);
+    startPkt.u16(slot1);
+    startPkt.u8(10);
+    startPkt.u8(10);
+    sq1.send(startPkt);
+    const p346 = await sq1.waitOpcode(346);
+    const chainId = p346.reader.u32();
+    expect(p346.reader.u8()).toBe(10);
+    expect(p346.reader.u8()).toBe(10);
+    expect(p346.reader.remaining).toBe(0);
+
+    // Walk all 4 dword_8C81BC directions without reversing: right(2)->down(3)->left(0)->up(1)
+    const steps: Array<[number, number, number]> = [
+      [11, 10, 2], // dx=+1, dy=0  -> dir 2
+      [11, 11, 3], // dx=0,  dy=+1 -> dir 3
+      [10, 11, 0], // dx=-1, dy=0  -> dir 0
+      [10, 10, 1], // dx=0,  dy=-1 -> dir 1
+    ];
+    for (const [tx, ty, expectedDir] of steps) {
+      const ext = PacketWriter.withOpcode(376, 2);
+      ext.u16(slot1);
+      ext.u32(chainId);
+      ext.u8(tx);
+      ext.u8(ty);
+      sq1.send(ext);
+      const p347 = await sq1.waitOpcode(347);
+      expect(p347.reader.u16()).toBe(slot1);
+      expect(p347.reader.u32()).toBe(chainId);
+      expect(p347.reader.u8()).toBe(expectedDir);
+      expect(p347.reader.remaining).toBe(0);
+    }
+
+    // Reverse move (from dir 1 up -> dir 3 down, |3-1|==2) -> SC 345(1) DominoInvalid
+    const rev = PacketWriter.withOpcode(376, 2);
+    rev.u16(slot1); rev.u32(chainId); rev.u8(10); rev.u8(11);
+    sq1.send(rev);
+    const errRev = await sq1.waitOpcode(345);
+    expect(errRev.reader.u8()).toBe(1);
+    expect(errRev.reader.remaining).toBe(0);
+
+    // Non-adjacent diagonal move -> SC 345(1) DominoInvalid
+    const diag = PacketWriter.withOpcode(376, 2);
+    diag.u16(slot1); diag.u32(chainId); diag.u8(15); diag.u8(15);
+    sq1.send(diag);
+    const errDiag = await sq1.waitOpcode(345);
+    expect(errDiag.reader.u8()).toBe(1);
+    expect(errDiag.reader.remaining).toBe(0);
+
+    // Late joiner sq2 receives full chain in SC 343 on CS 366 AND on CS 367 ready ack!
+    const sq2 = await TestClient.open(srv.ports.squareTcp);
+    sq2.send(sqAuth("p15sq2", s2Login.authKey));
+    await sq2.waitOpcode(327);
+    sq2.send(PacketWriter.withOpcode(366, 2));
+    await sq2.waitOpcode(328);
+    const snap343 = await sq2.waitOpcode(343);
+    expect(snap343.reader.u16()).toBe(1);
+    expect(snap343.reader.u32()).toBe(chainId);
+    expect(snap343.reader.u8()).toBe(10);
+    expect(snap343.reader.u8()).toBe(10);
+    expect(snap343.reader.u16()).toBe(4);
+    expect([
+      snap343.reader.u8(),
+      snap343.reader.u8(),
+      snap343.reader.u8(),
+      snap343.reader.u8(),
+    ]).toEqual([2, 3, 0, 1]);
+    expect(snap343.reader.u8()).toBe(0); // state=idle (no trailing u32)
+    expect(snap343.reader.remaining).toBe(0);
+
+    // Mark chain state=2 (toppling) in WorldState and verify CS 367 snapshot emits trailing u32 tick + CS 376 returns SC 345(3)
+    const chainObj = srv.world.squareDominoes.get(chainId)!;
+    chainObj.state = 2;
+    chainObj.igniteTick = 0x12345678;
+    sq2.send(PacketWriter.withOpcode(367, 2));
+    const snapIgn = await sq2.waitOpcode(343);
+    expect(snapIgn.reader.u16()).toBe(1);
+    expect(snapIgn.reader.u32()).toBe(chainId);
+    snapIgn.reader.u8(); snapIgn.reader.u8();
+    expect(snapIgn.reader.u16()).toBe(4);
+    snapIgn.reader.raw(4);
+    expect(snapIgn.reader.u8()).toBe(2);
+    expect(snapIgn.reader.u32()).toBe(0x12345678);
+    expect(snapIgn.reader.remaining).toBe(0);
+
+    const extIgn = PacketWriter.withOpcode(376, 2);
+    extIgn.u16(slot1); extIgn.u32(chainId); extIgn.u8(10); extIgn.u8(9);
+    sq1.send(extIgn);
+    expect((await sq1.waitOpcode(345)).reader.u8()).toBe(3); // DominoAlreadyIgnite
+
+    // Leave Square -> when empty, dominoes map resets cleanly
+    sq1.send(PacketWriter.withOpcode(368, 2));
+    sq2.send(PacketWriter.withOpcode(368, 2));
+    await sq2.waitOpcode(331);
+    sq1.close();
+    sq2.close();
+    await new Promise((res) => setTimeout(res, 25));
+    expect(srv.world.squareDominoes.size).toBe(0);
+
+    // ---- B) Battle: CS 111 special item tail, CS 117/118/120 no-SC 180 destroy, CS 146 no-SC 185 loop ----
+    const cr = PacketWriter.withOpcode(75, 2);
+    cr.str("P15Battle"); cr.str(""); cr.u8(1); cr.u8(1); cr.u8(0); cr.u8(0); cr.u32(1);
+    s1Login.chClient.send(cr);
+    const p82 = await s1Login.chClient.waitOpcode(82);
+    expect(p82.reader.u8()).toBe(0);
+    const rid = p82.reader.u16();
+    const rkey = p82.reader.u32();
+
+    const jr = PacketWriter.withOpcode(76, 2);
+    jr.u16(rid); jr.u32(rkey); jr.str(""); jr.u8(1); jr.u8(0);
+    s2Login.chClient.send(jr);
+    expect((await s2Login.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+    const rd = PacketWriter.withOpcode(85, 2); rd.u8(1);
+    s2Login.chClient.send(rd);
+    await s1Login.chClient.waitOpcode(105);
+    s1Login.chClient.send(PacketWriter.withOpcode(93, 2));
+    await s1Login.chClient.waitOpcode(115);
+    await s2Login.chClient.waitOpcode(115);
+    s1Login.chClient.send(PacketWriter.withOpcode(130, 2));
+    s2Login.chClient.send(PacketWriter.withOpcode(130, 2));
+    await s1Login.chClient.waitOpcode(137);
+    await s2Login.chClient.waitOpcode(137);
+
+    // 1) CS 111 full CA.exe format (5*u8 + 3*u32 + str): normal (0,0,0) -> 5B SC 144; coin/event -> 11B SC 144
+    const pickNorm = PacketWriter.withOpcode(111, 2);
+    pickNorm.u8(0); pickNorm.u8(3); pickNorm.u8(4); pickNorm.u8(9); pickNorm.u8(1);
+    pickNorm.u32(0); pickNorm.u32(0); pickNorm.u32(0); pickNorm.str("balloon");
+    s1Login.chClient.send(pickNorm);
+    const s144a = await s2Login.chClient.waitOpcode(144);
+    expect([s144a.reader.u8(), s144a.reader.u8(), s144a.reader.u8(), s144a.reader.u8(), s144a.reader.u8()]).toEqual([0, 3, 4, 9, 1]);
+    expect(s144a.reader.remaining).toBe(0);
+
+    const pickCoin = PacketWriter.withOpcode(111, 2);
+    pickCoin.u8(0); pickCoin.u8(5); pickCoin.u8(6); pickCoin.u8(10); pickCoin.u8(97);
+    pickCoin.u32(2); pickCoin.u32(1); pickCoin.u32(500); pickCoin.str("lucci");
+    s1Login.chClient.send(pickCoin);
+    const s144b = await s2Login.chClient.waitOpcode(144);
+    expect([s144b.reader.u8(), s144b.reader.u8(), s144b.reader.u8(), s144b.reader.u8(), s144b.reader.u8()]).toEqual([0, 5, 6, 10, 97]);
+    expect(s144b.reader.u8()).toBe(2);
+    expect(s144b.reader.u8()).toBe(1);
+    expect(s144b.reader.u32()).toBe(500);
+    expect(s144b.reader.remaining).toBe(0);
+
+    // 2) CS 117 (all variants), CS 118 (subCmd 1..4, 6), CS 120 (subType 0..4) MUST NOT emit SC 180;
+    //    only CS 138 emits SC 180 (verified by sentinel CS 138 arriving FIRST with exact id 777!)
+    const c117_0 = PacketWriter.withOpcode(117, 2); c117_0.u16(100); c117_0.u16(0); c117_0.str("hi");
+    const c117_2 = PacketWriter.withOpcode(117, 2); c117_2.u16(101); c117_2.u16(2); c117_2.u32(9); c117_2.u16(6); c117_2.u16(1); c117_2.u16(2);
+    const c117_9 = PacketWriter.withOpcode(117, 2); c117_9.u16(102); c117_9.u16(9); c117_9.u16(3); c117_9.u16(4);
+    const c117_11 = PacketWriter.withOpcode(117, 2); c117_11.u16(103); c117_11.u16(11); c117_11.u8(0); c117_11.u8(5);
+    const c118_3 = PacketWriter.withOpcode(118, 2); c118_3.u16(104); c118_3.u8(3); c118_3.u8(0x21); c118_3.u8(1); c118_3.u8(2); c118_3.u8(0); c118_3.u16(2000); c118_3.u8(5); c118_3.u8(6);
+    const c118_6 = PacketWriter.withOpcode(118, 2); c118_6.u16(105); c118_6.u8(6); c118_6.u8(1); c118_6.u8(7); c118_6.u8(8);
+    const c120_3 = PacketWriter.withOpcode(120, 2); c120_3.u16(3); c120_3.u16(106); c120_3.u32(42); c120_3.u16(2); c120_3.u16(3);
+    const c138 = PacketWriter.withOpcode(138, 2); c138.u16(777); c138.u32(0xdead);
+    for (const pkt of [c117_0, c117_2, c117_9, c117_11, c118_3, c118_6, c120_3, c138]) {
+      s1Login.chClient.send(pkt);
+    }
+    const only180 = await s2Login.chClient.waitOpcode(180);
+    expect(only180.reader.u16()).toBe(777); // proves none of CS 117/118/120 emitted SC 180!
+    expect(only180.reader.u32()).toBe(0xdead);
+
+    // 3) Match finish + CS 146(u8 1): MUST return SC 156 and NEVER echo SC 185 (infinite loop fix!)
+    const kill = PacketWriter.withOpcode(113, 2);
+    kill.u8((4 << 4) | 1); kill.u16(40); kill.u16(40); kill.u8(0); kill.u8(0);
+    s1Login.chClient.send(kill);
+    await s1Login.chClient.waitOpcode(151);
+    await s2Login.chClient.waitOpcode(151);
+
+    // Verify one-shot return timer was armed in GameRoom and gets cleared on CS 146 completion
+    const roomObj = srv.world.getRoom(1, rid)!;
+    expect(roomObj.matchReturnTimer).toBeDefined();
+
+    const a1 = PacketWriter.withOpcode(146, 2); a1.u8(1);
+    const a2 = PacketWriter.withOpcode(146, 2); a2.u8(1);
+    s1Login.chClient.send(a1);
+    s2Login.chClient.send(a2);
+    const got156a = await s1Login.chClient.waitOpcode(156);
+    expect(got156a.reader.u8()).toBe(0);
+    await s2Login.chClient.waitOpcode(156);
+    expect(roomObj.matchReturnTimer).toBeUndefined();
+    expect(roomObj.isPlaying).toBe(false);
+
+    // Confirm NO SC 185 was echoed into either client's queue (even after sending duplicate late CS 146!)
+    s1Login.chClient.send(PacketWriter.withOpcode(146, 2));
+    let saw185 = false;
+    try {
+      await s1Login.chClient.waitOpcode(185, 60);
+      saw185 = true;
+    } catch {
+      saw185 = false;
+    }
+    expect(saw185).toBe(false);
+
+    s1Login.chClient.close();
+    s2Login.chClient.close();
   });
 });

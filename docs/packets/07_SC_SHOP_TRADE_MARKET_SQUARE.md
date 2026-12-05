@@ -145,10 +145,10 @@
 | `340` | `0x0154` | `sub_5E8DB5` | 同 S→C `140`（但開頭為 `u16 slot`，無 `u16 mapSeq`） | **廣場放置水球**（對應 `C→S 369`） |
 | `341` | `0x0155` | `sub_5E98A9` | `u16 slot, u8 x, u8 y, u8 flag, u8 itemId, [if type∈{97,99}: u8,u8,u32]` | **廣場撿取道具**（對應 `C→S 370`） |
 | `342` | `0x0156` | `sub_5F09D7` | `u8 flag, u32 key, u8 cnt, cnt × (u8 x, u8 y, u8 itemId, u8 sub)` | 廣場掉落道具生成 |
-| `343` | `0x0157` | `sub_5E9DC0` | `u16 cnt, cnt × (u32 id, u8 a, u8 b, u16 subCnt, subCnt×u8, u8 mode, [if mode==2: u32])` | **骨牌（Domino）狀態清單** |
-| `344, 345` | `0x158,0x159` | `5EB304` / `5EB4DE` | `u8 errCode`（`DominoInvalid` / `DominoAlreadyIgnite`） | 骨牌放置／點燃錯誤 |
-| `346` | `0x015A` | `sub_5E87C8` → `sub_5F6947` | `u32 dominoId, u8 tileX, u8 tileY` | **廣場新增骨牌**（對應 **`C→S 375`** `sub_5EBB42`） |
-| `347` | `0x015B` | `sub_5E8B8B` | `u16 slot, u32 itemId, u8 flag` | 廣場使用道具廣播 |
+| `343` | `0x0157` | `sub_5E9DC0` → `sub_5F5A20` | `u16 cnt, cnt × (u32 id, u8 startX, u8 startY, u16 linkCnt, linkCnt×u8 dir, u8 state, [if state==2: u32 igniteTick])` | **骨牌（Domino）完整快照**（設 `*(CDominoManager+2)=1` 清除 `DominoNotInit`；`dir` 見 `347`） |
+| `344, 345` | `0x158,0x159` | `5EB304` / `5EB4DE` | `u8 errCode`（`0`=ok, `1`=`DominoInvalid`, `3`=`DominoAlreadyIgnite`, `4`=`DominoFull`） | 骨牌起點（`344`）／延伸（`345`）錯誤 |
+| `346` | `0x015A` | `sub_5E87C8` → `sub_5F6947` | `u32 dominoId, u8 startX, u8 startY` | **廣場新增骨牌起點**（對應 **`C→S 375`** `sub_5EBB42`） |
+| `347` | `0x015B` | `sub_5E8B8B` → `sub_5F637F` | `u16 slot, u32 dominoId, u8 dir`（`dword_8C81BC`: `0=(-1,0)` 左, `1=(0,-1)` 上, `2=(+1,0)` 右, `3=(0,+1)` 下；禁止 `\|dir-prev\|==2`） | **廣場延伸骨牌**（對應 **`C→S 376`** `sub_5E632C`） |
 | `348` | `0x015C` | `sub_5EF600` | `u16 cnt, cnt × (u32 a, u32 b, u16 slotCnt, slotCnt×u16, u8 completedFlag)` | 骨牌連鎖／任務完成通知 |
 | `349` | `0x015D` | `sub_5EDE68` | *`[IsNation(1) KR 專用]`* `u16 slot, str text` | KR 廣場訊息 |
 | `350` | `0x015E` | `sub_5EF20B` | `u16 challengerSlot` | 收到 PK 對戰申請（`PlayWithYou`） |

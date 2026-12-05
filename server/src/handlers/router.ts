@@ -268,10 +268,16 @@ export async function dispatchClientPacket(
       game.handleNpcAttack(world, session, r); // -> S->C 152 (2 B)
       return;
     case 117:
+      game.handleNpcScriptEvent(world, session, r); // 7 structured subCmds (no destructive S->C 180)
+      return;
     case 118:
+      game.handleMonsterAction(world, session, r); // 4 structured subCmds (no destructive S->C 180)
+      return;
     case 119:
+      // Unused in TW v34
+      return;
     case 120:
-      game.handleNpcScriptAction(world, session, r); // -> S->C 180 (6 B)
+      game.handleRabbitScriptEvent(world, session, r); // CGORabbit (no destructive S->C 180)
       return;
     case 121:
       game.handleInteractiveTile(world, session, r); // -> S->C 148 (1 or 8 B)
@@ -344,7 +350,7 @@ export async function dispatchClientPacket(
       game.handleRespawn(world, session, r);
       return;
     case 146:
-      game.handleMatchEndAck(world, session);
+      game.handleMatchEndAck(world, session, r);
       return;
     case 147:
       game.handleTimebombEvent(world, session, r);
@@ -599,6 +605,7 @@ export async function dispatchClientPacket(
       square.handleSquareSyncRequest(world, session);
       return;
     case 367:
+      square.handleSquareReady(world, session);
       return;
     case 368:
       square.leaveSquare(world, session);

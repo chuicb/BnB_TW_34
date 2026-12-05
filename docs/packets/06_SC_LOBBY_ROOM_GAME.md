@@ -149,7 +149,7 @@ u8  hasExtraModeData;
 | `177` | `0x00B1` | `sub_516BF6` | `u16 val` | 倒數／提示事件 |
 | `183` | `0x00B7` | `sub_517F13` | `u8 slot, u8 p1, u8 p2, u8 p3` | 玩家特殊互動廣播（對應 `C→S 143`） |
 | `184` | `0x00B8` | `sub_51BC2E` | `u8 a, u8 b, u8 c, u8 d` | 地圖格子／道具狀態更新 |
-| `185` | `0x00B9` | `sub_5167AB` | *(empty)* | 詢問單局結束確認（自動回 `C→S 146` `u8 1`） |
+| `185` | `0x00B9` | `sub_5167AB` | *(empty)* | **伺服器主動**詢問單局結束確認（`CA.exe` 無條件回送 `C→S 146(u8 1)` — **絕不可**作為 `C→S 146` 的 ACK 回播！） |
 | `187` | `0x00BB` | `sub_51D9E4` | `u8 flag` | 遊戲旗標 |
 | `193` | `0x00C1` | `sub_51D45C` | *(empty)* | 網路不穩斷線（`BadNetwork`，退回大廳） |
 | `270` | `0x010E` | `sub_518045` | `u8 type, u8 tileX, u8 tileY`（若 `type==9` 續讀 `5×u8, u32`；無 `u16 objId`） | 腳本水球／特殊物件生成（對應 `C→S 155`） |
@@ -167,7 +167,7 @@ u8  hasExtraModeData;
 ### 4.1 `CNetSyncMan::sub_5FD97C`（`dword_9195CC`，同步物件生命週期）
 - **`178` (`0x00B2`) 生成物件**：`u16 objId, u8 ownerSlot, u16 classType, raw(24) initData`（上限 50 個物件）
 - **`179` (`0x00B3`) 銷毀物件**：`u16 objId, u8 reason`
-- **`180` (`0x00B4`) 物件事件**：`u16 objId, u32 eventVal`（對應 `C→S 138`）
+- **`180` (`0x00B4`) 移除並銷毀同步物件（`sub_5FCBA1`）**：`u16 objId, u32 reason`（僅對應 **`C→S 138`** `L448168`；會呼叫 `sub_5FBDAB` 與 `vtable[+156]` 解構，**不可**用於 `C→S 117/118/120` 活體 NPC／怪物動作！）
 
 ### 4.2 模式 `CComponent` 子分派器（`vtable[+36]`）
 
