@@ -5,7 +5,7 @@
  *   C->S 130  Loading complete -> S->C 137 (sub_51DE10: seconds + host-order UDP relay IP + 10 peer slots!)
  *   C->S 107  Place bomb       -> S->C 140 (sub_5186CA)
  *   C->S 108  Kick/throw bomb  -> S->C 142 (sub_519BF3)
- *   C->S 109  Explode bomb     -> S->C 141 (sub_518882)
+ *   C->S 109  Explode bomb     -> S->C 139 (sub_51791E)
  *   C->S 110  Push block       -> S->C 143 (sub_5188E5)
  *   C->S 111  Pick item        -> S->C 144 (sub_519D37)
  *   C->S 112  Destroy item     -> S->C 145 (sub_518971)
@@ -34,6 +34,7 @@ import {
   writeUserSummary,
 } from "../codec/structs.ts";
 import { ipv4ToHostU32 } from "../config.ts";
+import { isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { GameRoom, WorldState } from "../state/world.ts";
 import { broadcastRoomUpdate } from "./room.ts";
@@ -1308,13 +1309,15 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
   const w = PacketWriter.withOpcode(156, 3);
   w.u8(room.roomOption);
   if (isTenSlotChannel(room.channelType)) {
+    const now = Date.now();
     for (let i = 0; i < 3; i++) {
       const sl = room.slots[i]!;
-      if (sl.state !== "player") {
+      const ch = sl.state === "player" ? world.db.getCharacterById(sl.charId) : null;
+      if (!ch) {
         w.u8(1);
         w.raw(makeSlotState3(sl.state === "closed", sl.selectedChar, sl.teamId, false));
       } else {
-        const ch = world.db.getCharacterById(sl.charId)!;
+        const inv = world.db.getInventory(sl.charId).filter((row) => !isInventoryExpired(row, now));
         w.u8(0);
         w.u32(sl.authKey);
         writeUserSummary(w, ch, world.db.getGuildName(ch.guild_id), room.channelType);
@@ -1323,7 +1326,7 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
         // HasFlag(13) TW=True
         w.str(ch.custom_title);
         w.u32(ch.title_style);
-        writeSlotAccessory(w, buildSlotAccessoryFromInventory(world.db.getInventory(sl.charId)));
+        writeSlotAccessory(w, buildSlotAccessoryFromInventory(inv));
       }
     }
   }

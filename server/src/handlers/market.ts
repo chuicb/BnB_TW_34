@@ -143,7 +143,7 @@ export function handleMarketClaim(world: WorldState, session: ClientSession, r: 
   if (!p) return;
   const { claimed, remaining } = world.db.claimMarketProceeds(p.character.id, amountOrListingId);
   world.syncCharacterCache(p.character.id);
-  const ch = world.db.getCharacterById(p.character.id)!;
+  const ch = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = ch;
 
   const w = PacketWriter.withOpcode(287, 3);

@@ -77,6 +77,7 @@ export function handleWhisper(world: WorldState, session: ClientSession, r: Pack
   const p = session.primary;
   if (!p || r.remaining < 4) return;
   const targetName = r.str().trim();
+  if (r.remaining < 2) return;
   const message = r.str().slice(0, 200);
 
   const target =
@@ -277,7 +278,7 @@ export function handleSaveProfile(world: WorldState, session: ClientSession, r: 
   if (r.remaining < 2) return;
   const intro = r.str().slice(0, 200);
   world.db.updateCharacterProfile(p.character.id, { gender, region, email, intro });
-  p.character = world.db.getCharacterById(p.character.id)!;
+  p.character = world.db.getCharacterById(p.character.id) ?? p.character;
   sendSystemNotice(session, "個人資料已儲存");
 }
 
@@ -340,12 +341,19 @@ export function handleQuestComplete(world: WorldState, session: ClientSession, r
   const target = session.players[playerIdx] ?? p;
 
   const questDef = QUEST_MAP.get(questId);
-  const existing = questDef ? world.db.getQuest(target.character.id, questId) : null;
-  // Only reward server-whitelisted quests once per character.
-  if (questDef && (!existing || existing.completed === 0)) {
-    world.db.advanceQuest(target.character.id, questId, 99, true);
-    if (questDef.rewardLucci > 0) {
-      target.character.lucci = world.db.adjustLucci(target.character.id, questDef.rewardLucci);
+  // Only reward server-whitelisted quests once per character (atomic DB transaction).
+  if (questDef) {
+    const rewardedLucci = world.db.db.transaction((): number | null => {
+      const existing = world.db.getQuest(target.character.id, questId);
+      if (existing && existing.completed !== 0) return null;
+      world.db.advanceQuest(target.character.id, questId, 99, true);
+      if (questDef.rewardLucci > 0) {
+        return world.db.adjustLucci(target.character.id, questDef.rewardLucci);
+      }
+      return null;
+    })();
+    if (rewardedLucci !== null) {
+      target.character.lucci = rewardedLucci;
       world.syncCharacterCache(target.character.id);
     }
   }

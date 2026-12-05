@@ -94,8 +94,10 @@ export function sendSquareBootstrap(world: WorldState, session: ClientSession): 
 
   // Notify existing square players about the new player via S->C 330 (sub_5F0878)
   const joinPkt = buildSquarePlayerPacket(world, 330, sp);
-  for (const other of world.squarePlayers.values()) {
-    if (other.slotIdx !== slotIdx) other.session.send(joinPkt);
+  if (joinPkt) {
+    for (const other of world.squarePlayers.values()) {
+      if (other.slotIdx !== slotIdx) other.session.send(joinPkt);
+    }
   }
 }
 
@@ -486,6 +488,10 @@ export function handleSquareChallenge(world: WorldState, session: ClientSession,
   const target = world.squarePlayers.get(targetSlot);
   if (!target) return;
   target.session.pendingPkChallenges.add(mySlot);
+  if (target.session.pendingPkChallenges.size > 32) {
+    const oldest = target.session.pendingPkChallenges.values().next().value;
+    if (oldest !== undefined) target.session.pendingPkChallenges.delete(oldest);
+  }
   const w = PacketWriter.withOpcode(350, 3);
   w.u16(mySlot);
   target.session.send(w);
@@ -597,8 +603,9 @@ export function handleSquareRoomShortcut(world: WorldState, session: ClientSessi
   session.send(go);
 }
 
-function buildSquarePlayerPacket(world: WorldState, opcode: number, sp: SquarePlayerState): PacketWriter {
-  const ch = world.db.getCharacterById(sp.charId)!;
+function buildSquarePlayerPacket(world: WorldState, opcode: number, sp: SquarePlayerState): PacketWriter | null {
+  const ch = world.db.getCharacterById(sp.charId);
+  if (!ch) return null;
   const now = Date.now();
   const inv = world.db.getInventory(sp.charId).filter((row) => !isInventoryExpired(row, now));
   const w = PacketWriter.withOpcode(opcode, 3);

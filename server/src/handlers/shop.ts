@@ -80,8 +80,9 @@ const QMARK_COOLDOWN_MS = 5_000;
 export function handleQueryBalance(world: WorldState, session: ClientSession): void {
   const p = session.primary;
   if (!p) return;
-  const acc = world.db.getAccountById(p.account.id)!;
-  const ch = world.db.getCharacterById(p.character.id)!;
+  const acc = world.db.getAccountById(p.account.id);
+  const ch = world.db.getCharacterById(p.character.id);
+  if (!acc || !ch) return;
   p.account = acc;
   p.character = ch;
 
@@ -115,8 +116,12 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
     guildMark = r.u32();
   }
 
-  const acc = world.db.getAccountById(p.account.id)!;
-  const ch = world.db.getCharacterById(p.character.id)!;
+  const acc = world.db.getAccountById(p.account.id);
+  const ch = world.db.getCharacterById(p.character.id);
+  if (!acc || !ch) {
+    sendBuyFail(session, 1);
+    return;
+  }
 
   // Guild mark items (category 39) require being the master of a guild.
   if (def.category === 39 && (ch.guild_id <= 0 || ch.guild_grade !== 1)) {
@@ -133,8 +138,9 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
   let replyExpireMs = expireMs;
 
   const purchaseOk = world.db.db.transaction((): boolean => {
-    const freshAcc = world.db.getAccountById(acc.id)!;
-    const freshCh = world.db.getCharacterById(ch.id)!;
+    const freshAcc = world.db.getAccountById(acc.id);
+    const freshCh = world.db.getCharacterById(ch.id);
+    if (!freshAcc || !freshCh) return false;
     if (def.currency === "cash") {
       if (freshAcc.cash_balance < def.price) return false;
       world.db.adjustCash(freshAcc.id, -def.price);
@@ -357,6 +363,7 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
   if (!p || r.remaining < 8) return;
   const shopItemId = r.u32();
   const targetName = r.str().trim();
+  if (r.remaining < 2) return;
   const giftMsg = r.str().slice(0, 120);
 
   const def = SHOP_ITEM_MAP.get(shopItemId);
@@ -370,16 +377,17 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
     session.send(w);
     return;
   }
-  if (!def) {
-    w.u8(1); // sub_612C03 case 1: ErrorBuying
+  if (!def || world.db.getUnclaimedGifts(target.id).length >= 255) {
+    w.u8(1); // sub_612C03 case 1: ErrorBuying (invalid item or receiver gift box full)
     session.send(w);
     return;
   }
 
   const qtyOrDays = def.days > 0 ? def.days : def.quantity;
   const gift = world.db.db.transaction(() => {
-    const acc = world.db.getAccountById(p.account.id)!;
-    const ch = world.db.getCharacterById(p.character.id)!;
+    const acc = world.db.getAccountById(p.account.id);
+    const ch = world.db.getCharacterById(p.character.id);
+    if (!acc || !ch) return null;
     if (def.currency === "cash") {
       if (acc.cash_balance < def.price) return null;
       world.db.adjustCash(acc.id, -def.price);
@@ -508,8 +516,9 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
   const newExp = Math.max(Date.now(), inv.expire_ms) + renewDays * 86400000;
 
   const ok = world.db.db.transaction((): boolean => {
-    const freshAcc = world.db.getAccountById(p.account.id)!;
-    const freshCh = world.db.getCharacterById(p.character.id)!;
+    const freshAcc = world.db.getAccountById(p.account.id);
+    const freshCh = world.db.getCharacterById(p.character.id);
+    if (!freshAcc || !freshCh) return false;
     if (renewCurrency === "cash") {
       if (freshAcc.cash_balance < renewPrice) return false;
       world.db.adjustCash(freshAcc.id, -renewPrice);
@@ -871,8 +880,8 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
     } else if (ticket && isInventoryExpired(ticket, now)) {
       return null;
     } else {
-      const acc = world.db.getAccountById(p.account.id)!;
-      if (acc.cash_balance < 50) return null;
+      const acc = world.db.getAccountById(p.account.id);
+      if (!acc || acc.cash_balance < 50) return null;
       world.db.adjustCash(acc.id, -50);
     }
     return world.db.addInventoryItem(p.character.id, picked.itemId, picked.quantity, expireMs);

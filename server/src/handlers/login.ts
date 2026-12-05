@@ -27,6 +27,8 @@ import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { toClientGuildGrade, TW_TZ_OFFSET_MS, writeInventoryItem, writeUserSummary } from "../codec/structs.ts";
 import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER, ipv4ToHostU32 } from "../config.ts";
 import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
+import { SHOP_ITEM_MAP } from "../data/catalogs.ts";
+import { isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { sendSystemNotice } from "./common.ts";
@@ -99,6 +101,19 @@ export function handleVersionSync(world: WorldState, session: ClientSession, r: 
 /** Shared login credential processor for C->S 2 and C->S 31. */
 const LOGIN_FAIL_WINDOW_MS = 60_000;
 const MAX_LOGIN_FAILS_PER_IP = 30;
+const MAX_REGISTERS_PER_IP = 20;
+
+function allowRegisterForIp(world: WorldState, ip: string, now: number): boolean {
+  const prev = world.registerAttemptsByIp.get(ip) ?? [];
+  const recent = prev.filter((ts) => now - ts < LOGIN_FAIL_WINDOW_MS);
+  if (recent.length >= MAX_REGISTERS_PER_IP) {
+    world.registerAttemptsByIp.set(ip, recent);
+    return false;
+  }
+  recent.push(now);
+  world.registerAttemptsByIp.set(ip, recent);
+  return true;
+}
 
 function isLoginRateLimited(world: WorldState, ip: string, now: number): boolean {
   const arr = world.loginFailuresByIp.get(ip);
@@ -131,6 +146,7 @@ export async function handleLoginAuth(
   for (let i = 0; i < playerCount; i++) {
     if (r.remaining < 4) return;
     const username = r.encStr(ENC_STR_KEY_USER).trim();
+    if (r.remaining < 2) return;
     const password = r.encStr(ENC_STR_KEY_PASS);
     creds.push({ username, password });
   }
@@ -324,28 +340,38 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
             session.send(w);
             return;
           }
-          if (session.primary) {
-            // Authenticated rename via C->S 4 requires and consumes Rename Card (item_id 3003) per player.
-            const card1 = world.db.getInventoryByItemId(session.primary.character.id, 3003);
-            const card2 =
-              mode === 2 && session.players[1]
-                ? world.db.getInventoryByItemId(session.players[1].character.id, 3003)
-                : null;
-            if (!card1 || (mode === 2 && session.players[1] && !card2)) {
-              w.u8(1);
-              session.send(w);
-              return;
-            }
+          const primary = session.primary;
+          const secondary = mode === 2 ? session.players[1] : undefined;
+          if (primary) {
+            // Authenticated rename via C->S 4 requires and consumes an unexpired Rename Card per player atomically.
+            const now = Date.now();
             const renamed = world.db.db.transaction(() => {
-              if (!world.db.renameCharacter(session.primary!.character.id, n1)) return false;
-              if (!world.db.consumeOneInventoryItem(session.primary!.character.id, card1.uid)) {
+              const card1 = world.db.getInventoryByItemId(primary.character.id, 3003);
+              if (
+                !card1 ||
+                SHOP_ITEM_MAP.get(card1.item_id)?.role !== "rename_card" ||
+                isInventoryExpired(card1, now)
+              ) {
+                return false;
+              }
+              const card2 = secondary ? world.db.getInventoryByItemId(secondary.character.id, 3003) : null;
+              if (
+                secondary &&
+                (!card2 ||
+                  SHOP_ITEM_MAP.get(card2.item_id)?.role !== "rename_card" ||
+                  isInventoryExpired(card2, now))
+              ) {
+                return false;
+              }
+              if (!world.db.renameCharacter(primary.character.id, n1)) return false;
+              if (!world.db.consumeOneInventoryItem(primary.character.id, card1.uid)) {
                 throw new Error("1P rename card vanished");
               }
-              if (mode === 2 && session.players[1] && card2) {
-                if (!world.db.renameCharacter(session.players[1].character.id, n2)) {
+              if (secondary && card2) {
+                if (!world.db.renameCharacter(secondary.character.id, n2)) {
                   throw new Error("2P rename conflict");
                 }
-                if (!world.db.consumeOneInventoryItem(session.players[1].character.id, card2.uid)) {
+                if (!world.db.consumeOneInventoryItem(secondary.character.id, card2.uid)) {
                   throw new Error("2P rename card vanished");
                 }
               }
@@ -362,12 +388,26 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
               session.send(w);
               return;
             }
-            world.syncCharacterCache(session.primary.character.id);
-            if (mode === 2 && session.players[1]) world.syncCharacterCache(session.players[1].character.id);
+            world.syncCharacterCache(primary.character.id);
+            if (secondary) world.syncCharacterCache(secondary.character.id);
           } else {
+            const clientIp = session.remoteAddress || "unknown";
+            if (!allowRegisterForIp(world, clientIp, Date.now())) {
+              w.u8(1);
+              session.send(w);
+              return;
+            }
             // Beanfun TW nickname creation without password uses an unguessable CSPRNG password (never pwd === user).
-            await world.db.createAccount(n1, crypto.randomUUID(), n1, g1);
-            if (mode === 2) await world.db.createAccount(n2, crypto.randomUUID(), n2, g2);
+            try {
+              await world.db.createAccount(n1, crypto.randomUUID(), n1, g1);
+              if (mode === 2) await world.db.createAccount(n2, crypto.randomUUID(), n2, g2);
+            } catch {
+              if (!session.closed) {
+                w.u8(1);
+                session.send(w);
+              }
+              return;
+            }
             if (session.closed) return;
           }
           w.u8(0);
@@ -381,13 +421,16 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
     r.offset = start;
   }
 
+  if (r.remaining < 4) return;
   const id = r.str().trim();
+  if (r.remaining < 2) return;
   const pwd = r.str();
   if (r.remaining >= 2) r.str();
   if (r.remaining >= 2) r.str();
   if (r.remaining >= 2) r.str();
   const gender = r.remaining >= 1 ? r.u8() : 0;
 
+  const clientIp = session.remoteAddress || "unknown";
   if (
     !id ||
     !pwd ||
@@ -395,14 +438,24 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
     pwd.length > 128 ||
     /[\x00-\x1f\x7f]/.test(id) ||
     world.db.findAccountByUsername(id) !== null ||
-    world.db.isNicknameTaken(id)
+    world.db.isNicknameTaken(id) ||
+    !allowRegisterForIp(world, clientIp, Date.now())
   ) {
     const w = PacketWriter.withOpcode(6, 3);
     w.u8(1);
     session.send(w);
     return;
   }
-  await world.db.createAccount(id, pwd, id, gender);
+  try {
+    await world.db.createAccount(id, pwd, id, gender);
+  } catch {
+    if (!session.closed) {
+      const w = PacketWriter.withOpcode(6, 3);
+      w.u8(1);
+      session.send(w);
+    }
+    return;
+  }
   if (session.closed) return;
   const w = PacketWriter.withOpcode(6, 3);
   w.u8(0);
@@ -433,10 +486,12 @@ export function handleExtCheckDuplicate(world: WorldState, session: ClientSessio
 export async function handleExtRegister(world: WorldState, session: ClientSession, r: PacketReader): Promise<void> {
   if (r.remaining < 4) return;
   const id = r.str().trim();
+  if (r.remaining < 2) return;
   const pwd = r.str();
   for (let i = 0; i < 3 && r.remaining >= 2; i++) r.str();
   const gender = r.remaining >= 1 ? r.u8() : 0;
   for (let i = 0; i < 2 && r.remaining >= 2; i++) r.str(); // trailing optional strings at L163788
+  const clientIp = session.remoteAddress || "unknown";
   if (
     !id ||
     !pwd ||
@@ -444,14 +499,24 @@ export async function handleExtRegister(world: WorldState, session: ClientSessio
     pwd.length > 128 ||
     /[\x00-\x1f\x7f]/.test(id) ||
     world.db.findAccountByUsername(id) !== null ||
-    world.db.isNicknameTaken(id)
+    world.db.isNicknameTaken(id) ||
+    !allowRegisterForIp(world, clientIp, Date.now())
   ) {
     const w = PacketWriter.withOpcode(36, 3);
     w.u8(1);
     session.send(w);
     return;
   }
-  await world.db.createAccount(id, pwd, id, gender);
+  try {
+    await world.db.createAccount(id, pwd, id, gender);
+  } catch {
+    if (!session.closed) {
+      const w = PacketWriter.withOpcode(36, 3);
+      w.u8(1);
+      session.send(w);
+    }
+    return;
+  }
   if (session.closed) return;
   const w = PacketWriter.withOpcode(36, 3);
   w.u8(0);
@@ -467,6 +532,7 @@ export async function handleChangePassword(
   const p = session.primary;
   if (!p || r.remaining < 4) return;
   const oldPwd = r.str();
+  if (r.remaining < 2) return;
   const newPwd = r.str();
   if (r.remaining >= 1) r.u8(); // L164202: *(this + 1812) == 4
   const ok =
@@ -597,7 +663,9 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
   if (!parsed) {
     r.seek(startPos);
     for (let i = 0; i < count; i++) {
+      if (r.remaining < 6) return;
       const userId = r.str();
+      if (r.remaining < 4) return;
       const authKey = r.u32();
       entries.push({ userId, authKey });
     }
@@ -865,6 +933,12 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
       return;
     }
     const userId = r.str();
+    if (r.remaining < 4) {
+      const deny = PacketWriter.withOpcode(14, 3);
+      deny.u8(2);
+      session.send(deny);
+      return;
+    }
     const authKey = r.u32();
     const tok = world.getValidAuthToken(authKey, now);
     if (!tok) {

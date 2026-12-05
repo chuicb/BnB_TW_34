@@ -88,7 +88,16 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
           for (const payload of payloads) {
             session.enqueueDispatch(
               () => dispatchClientPacket(world, session, payload),
-              (err) => console.error(`[${service}#${session.id}] handler error:`, err),
+              (err) => {
+                // Malformed length prefixes in client packets raise RangeError; suppress noisy stack floods unless verbose.
+                if (err instanceof RangeError) {
+                  if (config.verbose) {
+                    console.warn(`[${service}#${session.id}] malformed packet:`, err.message);
+                  }
+                  return;
+                }
+                console.error(`[${service}#${session.id}] handler error:`, err);
+              },
             );
           }
         },

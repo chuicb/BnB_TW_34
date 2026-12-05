@@ -381,6 +381,7 @@ export function handleCoupleBreak(world: WorldState, session: ClientSession, r: 
 export function handleGuildCheckName(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 4) return;
   r.str(); // userName
+  if (r.remaining < 2) return;
   const guildName = r.str().trim();
   const taken =
     guildName.length < 2 ||
@@ -397,8 +398,11 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
   const p = session.primary;
   if (!p || r.remaining < 8) return;
   r.str(); // userName
+  if (r.remaining < 6) return;
   const guildName = r.str().trim().slice(0, 24);
+  if (r.remaining < 4) return;
   const intro = r.str().slice(0, 200);
+  if (r.remaining < 2) return;
   const notice = r.str().slice(0, 200);
   const tag = r.remaining >= 2 ? r.str().slice(0, 12) : "";
   const optMark = r.remaining >= 4 ? r.u32() : 0;
@@ -913,9 +917,15 @@ export function handleGuildUpdateSettings(world: WorldState, session: ClientSess
     session.send(fail);
     return;
   }
-  const joinMode = r.u8();
+  const joinMode = Math.min(2, r.u8());
   const intro = r.str().slice(0, 200);
-  const minLevel = r.u32();
+  if (r.remaining < 6) {
+    const fail = PacketWriter.withOpcode(312, 3);
+    fail.u8(0);
+    session.send(fail);
+    return;
+  }
+  const minLevel = Math.min(999, r.u32());
   const notice = r.str().slice(0, 200);
   world.db.updateGuildSettings(guildId, joinMode, intro, minLevel, notice);
   const w = PacketWriter.withOpcode(312, 3);
@@ -945,7 +955,14 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
     r.u32();
   }
   const g = world.db.getGuildById(fresh.guild_id);
-  if (!g || !targetName || targetName === fresh.nickname || g.member_count >= g.member_limit) return;
+  if (
+    !g ||
+    !targetName ||
+    targetName.toLowerCase() === fresh.nickname.toLowerCase() ||
+    g.member_count >= g.member_limit
+  ) {
+    return;
+  }
   const targetChar = world.db.getCharacterByNickname(targetName);
   if (!targetChar || targetChar.guild_id > 0) return;
 

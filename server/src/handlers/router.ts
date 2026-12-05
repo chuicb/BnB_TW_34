@@ -582,6 +582,7 @@ export async function dispatchClientPacket(
 
     // ---- Guild (335..357) ----
     case 335: {
+      if (r.remaining < 5) return;
       r.u8(); // playerIdx
       social.handleGuildBasicInfo(world, session, r.u32());
       return;
@@ -626,7 +627,9 @@ export async function dispatchClientPacket(
       social.handleGuildNoticeList(world, session, r);
       return;
     case 350: {
+      if (r.remaining < 6) return;
       r.str();
+      if (r.remaining < 4) return;
       social.handleGuildInfo(world, session, r.u32());
       return;
     }

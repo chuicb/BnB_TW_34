@@ -196,7 +196,8 @@ export function handleCreateRoom(world: WorldState, session: ClientSession, r: P
 
 /** C->S 80: Create practice / tutorial room -> S->C 90 (sub_4E693D -> 4F2C80 -> stage 18). */
 export function handleCreatePracticeRoom(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated || r.remaining < 1) return;
+  const primary = session.primary;
+  if (!primary || r.remaining < 1) return;
   const pCnt = Math.min(2, Math.max(1, r.u8()));
   if (r.remaining < pCnt) return;
   const charIds: number[] = [];
@@ -208,7 +209,7 @@ export function handleCreatePracticeRoom(world: WorldState, session: ClientSessi
     channelId: session.channelId,
     channelType: session.channelType,
     kind: "practice",
-    title: `${session.primary!.character.nickname} 的練習房`,
+    title: `${primary.character.nickname} 的練習房`,
     password: "",
     gameMode: 15,
     roomOption: 0,
@@ -562,6 +563,10 @@ export function leaveCurrentRoom(world: WorldState, session: ClientSession, reas
       sl.ready = false;
       sl.alive = false;
       sl.loaded = false;
+      sl.exchangeOffer = undefined;
+    } else if (room.kind === "exchange" && sl.exchangeOffer) {
+      // Clear partner's offer & confirmation when anyone departs an exchange room
+      // so a third party joining the open slot can never instant-confirm a stale offer.
       sl.exchangeOffer = undefined;
     }
   }
@@ -956,6 +961,7 @@ export function handleRoomMiscAction(world: WorldState, session: ClientSession, 
   const optionVal = r.u8();
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
+  world.db.updateCharacterStatusFlag(p.character.id, optionVal);
   p.character.status_flag = optionVal;
   world.db.updateCharacterStatusFlag(p.character.id, optionVal);
 }
@@ -1003,13 +1009,15 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
   // S->C 115 (sub_5015A8) exact TW v34 layout!
   const w = PacketWriter.withOpcode(115, 3);
   if (isTenSlotChannel(room.channelType)) {
+    const now = Date.now();
     for (let i = 0; i < 10; i++) {
       const sl = room.slots[i]!;
-      if (sl.state !== "player") {
+      const ch = sl.state === "player" ? world.db.getCharacterById(sl.charId) : null;
+      if (!ch) {
         w.u8(1); // empty / non-player slot
         w.raw(makeSlotState3(sl.state === "closed", sl.selectedChar, sl.teamId, sl.ready));
       } else {
-        const ch = world.db.getCharacterById(sl.charId)!;
+        const inv = world.db.getInventory(sl.charId).filter((row) => !isInventoryExpired(row, now));
         w.u8(0); // occupied player
         w.u32(sl.authKey);
         writeUserSummary(w, ch, world.db.getGuildName(ch.guild_id), room.channelType);
@@ -1018,7 +1026,7 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
         // HasFlag(13) TW=True
         w.str(ch.custom_title);
         w.u32(ch.title_style);
-        writeSlotAccessory(w, buildSlotAccessoryFromInventory(world.db.getInventory(sl.charId)));
+        writeSlotAccessory(w, buildSlotAccessoryFromInventory(inv));
       }
     }
   }
@@ -1067,7 +1075,7 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
     if (!myChar) return;
     const rawLucci = r.u32();
     const lucci = Math.min(rawLucci, myChar.lucci);
-    const count = r.u8();
+    const count = Math.min(r.u8(), 20);
     // CA.exe sub_5C8912 + sub_64E4AD sends item_id (NOT SQLite uid); match item_id first, then uid
     // so long-running DB uids (>= 1001) never collide with item_ids; skip already-picked rows.
     const now = Date.now();
@@ -1082,7 +1090,7 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
       const inv = byItemId ?? owned.find((row) => row.uid === rawId && !pickedUids.has(row.uid));
       if (!inv) continue;
       const def = SHOP_ITEM_MAP.get(inv.item_id);
-      if (def && !def.marketable) continue;
+      if (!def || !def.marketable) continue;
       if (inv.expire_ms > 0 && inv.expire_ms <= now) continue;
       pickedUids.add(inv.uid);
       items.push({

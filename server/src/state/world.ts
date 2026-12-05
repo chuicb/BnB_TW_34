@@ -186,6 +186,8 @@ export class WorldState {
   public readonly couponAttemptsByAccount = new Map<number, number[]>();
   /** Per-IP failed login attempt timestamps (sliding window against password stuffing). */
   public readonly loginFailuresByIp = new Map<string, number[]>();
+  /** Per-IP unauthenticated account registration timestamps (sliding window against account flood). */
+  public readonly registerAttemptsByIp = new Map<string, number[]>();
   /** Square PK / shortcut room reservations: "roomId:roomKey" -> { channelId, allowedCharIds (empty = open) }. */
   public readonly squareReservedRooms = new Map<
     string,
@@ -388,6 +390,11 @@ export class WorldState {
       const kept = arr.filter((ts) => ts >= loginCutoff);
       if (kept.length === 0) this.loginFailuresByIp.delete(ip);
       else if (kept.length !== arr.length) this.loginFailuresByIp.set(ip, kept);
+    }
+    for (const [ip, arr] of this.registerAttemptsByIp) {
+      const kept = arr.filter((ts) => ts >= loginCutoff);
+      if (kept.length === 0) this.registerAttemptsByIp.delete(ip);
+      else if (kept.length !== arr.length) this.registerAttemptsByIp.set(ip, kept);
     }
   }
 
