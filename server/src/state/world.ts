@@ -8,11 +8,14 @@ import {
   type ClientSsdBundle,
   DEFAULT_MAPS,
   DEFAULT_SHOP_ITEMS,
+  DEFAULT_SHOP_PACKAGES,
   encodeChannelListStream,
   encodeEmptyListStream,
   encodeItemCatalogStream,
   encodeMapListStream,
+  encodePackageMapStream,
   encodeShopStockStream,
+  encodeShopStringTableStream,
   loadClientSsdAssets,
 } from "../data/catalogs.ts";
 import type { GameDatabase } from "../db/database.ts";
@@ -141,6 +144,8 @@ export class WorldState {
   public readonly mapListStream: EncodedSmartStream;
   public readonly itemCatalogStream: EncodedSmartStream;
   public readonly shopStockStream: EncodedSmartStream;
+  public readonly packageMapStream: EncodedSmartStream;
+  public readonly shopStringTableStream: EncodedSmartStream;
   public readonly emptyListStream: EncodedSmartStream;
   /** Optional real client .ssd tables for C->S 0 dynamic resource sync. */
   public readonly ssdAssets: ClientSsdBundle;
@@ -170,6 +175,8 @@ export class WorldState {
     this.mapListStream = encodeMapListStream(DEFAULT_MAPS);
     this.itemCatalogStream = encodeItemCatalogStream(DEFAULT_SHOP_ITEMS);
     this.shopStockStream = encodeShopStockStream(DEFAULT_SHOP_ITEMS);
+    this.packageMapStream = encodePackageMapStream(DEFAULT_SHOP_PACKAGES);
+    this.shopStringTableStream = encodeShopStringTableStream(DEFAULT_SHOP_ITEMS);
     this.emptyListStream = encodeEmptyListStream();
     this.ssdAssets = loadClientSsdAssets(config.assetsDir, {
       host: config.publicIp,

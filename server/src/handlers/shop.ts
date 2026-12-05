@@ -31,7 +31,12 @@
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { writeSlotAppearanceCompact } from "../codec/structs.ts";
-import { DEFAULT_SHOP_ITEMS, SHOP_ITEM_MAP, encodeSingleShopItemStream } from "../data/catalogs.ts";
+import {
+  DEFAULT_SHOP_ITEMS,
+  SHOP_ITEM_MAP,
+  SHOP_PACKAGE_MAP,
+  encodeSingleShopItemStream,
+} from "../data/catalogs.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { sendFullInventory, sendFullMacros, sendItemCatalog } from "./login.ts";
@@ -94,7 +99,26 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
 
   const days = periodOrOpt > 0 && def.days > 0 ? periodOrOpt : def.days;
   const expireMs = days > 0 ? Date.now() + days * 86400000 : 0;
-  const created = world.db.addInventoryItem(ch.id, def.itemId, def.quantity, expireMs, customTitle);
+  const pkgEntries = SHOP_PACKAGE_MAP.get(def.itemId);
+  let replyExpireMs = expireMs;
+  if (pkgEntries && pkgEntries.length > 0) {
+    // Expand package contents atomically matching S->C 66 packagemap.ini (sub_60FDFE L467932)
+    world.db.db.transaction(() => {
+      for (const entry of pkgEntries) {
+        const child = SHOP_ITEM_MAP.get(entry.childItemId);
+        const childQty = Math.max(1, child?.quantity ?? 1);
+        const childDays = child?.days ?? 0;
+        const childExp = childDays > 0 ? Date.now() + childDays * 86400000 : 0;
+        for (let i = 0; i < Math.max(1, entry.repeatCount); i++) {
+          world.db.addInventoryItem(ch.id, entry.childItemId, childQty, childExp);
+        }
+        if (childExp > replyExpireMs) replyExpireMs = childExp;
+      }
+    })();
+  } else {
+    const created = world.db.addInventoryItem(ch.id, def.itemId, def.quantity, expireMs, customTitle);
+    replyExpireMs = created.expire_ms;
+  }
 
   if (def.category === 36 && customTitle) {
     world.db.updateCharacterProfile(ch.id, { customTitle });
@@ -104,14 +128,18 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
     world.db.updateGuildMark(ch.guild_id, guildMark);
   }
 
-  p.account = acc;
-  p.character = ch;
+  for (const s of world.sessions) {
+    for (const pl of s.players) {
+      if (pl.account.id === acc.id) pl.account = acc;
+      if (pl.character.id === ch.id) pl.character = ch;
+    }
+  }
 
   // S->C 200 (sub_587D68 / 59998F / 642AAA -> sub_612C03): direct BuyResult!
   // All three client handlers rewind cursor (a2[7]=0; R_u16) to re-read opcode 200 — NO leading playerIdx/itemId.
   const w = PacketWriter.withOpcode(200, 3);
   w.u8(0); // sub_612C03 status == 0 -> success (new item)
-  w.oleDate(created.expire_ms);
+  w.oleDate(replyExpireMs);
   session.send(w);
 
   sendFullInventory(world, session);
@@ -275,7 +303,7 @@ export function handleRequestChargeUrl(_world: WorldState, session: ClientSessio
 export function handleRequestStringTable(world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated) return;
   const p201 = PacketWriter.withOpcode(201, 3);
-  p201.smartStream(world.emptyListStream.encoded);
+  p201.smartStream(world.shopStringTableStream.encoded);
   session.send(p201);
 }
 
@@ -317,14 +345,20 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
       session.send(w);
       return;
     }
-    world.db.adjustCash(acc.id, -def.price);
+    acc.cash_balance = world.db.adjustCash(acc.id, -def.price);
   } else {
     if (ch.lucci < def.price) {
       w.u8(5);
       session.send(w);
       return;
     }
-    world.db.adjustLucci(ch.id, -def.price);
+    ch.lucci = world.db.adjustLucci(ch.id, -def.price);
+  }
+  for (const s of world.sessions) {
+    for (const pl of s.players) {
+      if (pl.account.id === acc.id) pl.account = acc;
+      if (pl.character.id === ch.id) pl.character = ch;
+    }
   }
 
   const qtyOrDays = def.days > 0 ? def.days : def.quantity;
@@ -411,8 +445,11 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
   }
   const p = session.primary;
   if (!p) return;
-  const itemUid = r.remaining >= 4 ? r.u32() : 0;
-  const inv = world.db.getInventoryItem(p.character.id, itemUid);
+  const rawId = r.remaining >= 4 ? r.u32() : 0;
+  const inv =
+    world.db.getInventoryItem(p.character.id, rawId) ??
+    world.db.getInventory(p.character.id).find((row) => row.item_id === rawId) ??
+    null;
   if (!inv) {
     sendBuyFail(session, 1);
     return;
@@ -773,10 +810,10 @@ export function handleShopExtQuery(
   }
 }
 
-/** C->S 258: Request shop event / notice banner -> S->C 66 empty stream. */
+/** C->S 258 (sub_6186BD L474697): Request packagemap.ini SmartStream -> S->C 66 (direct SmartStream). */
 export function handleShopBanner(world: WorldState, session: ClientSession): void {
   const p66 = PacketWriter.withOpcode(66, 3);
-  p66.smartStream(world.emptyListStream.encoded);
+  p66.smartStream(world.packageMapStream.encoded);
   session.send(p66);
 }
 

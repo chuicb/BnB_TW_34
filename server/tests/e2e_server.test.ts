@@ -1151,8 +1151,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p16Shop.reader.u32()).toBe(0);
     expect(p16Shop.reader.u32()).toBe(srv.db.getCharacterById(bazziRow.id)!.lucci);
     expect(p16Shop.reader.u32()).toBe(srv.world.shopStockStream.streamHash);
-    expect(p16Shop.reader.u32()).toBe(srv.world.emptyListStream.streamHash);
-    expect(p16Shop.reader.u32()).toBe(srv.world.emptyListStream.streamHash);
+    expect(p16Shop.reader.u32()).toBe(srv.world.shopStringTableStream.streamHash);
+    expect(p16Shop.reader.u32()).toBe(srv.world.packageMapStream.streamHash);
     expect(p16Shop.reader.str()).toBe("");
     expect(p16Shop.reader.u32()).toBe(0);
     expect(p16Shop.reader.remaining).toBe(0);
@@ -2517,9 +2517,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(srv.world.ssdAssets.multisvr).toBeDefined();
     expect(srv.world.ssdAssets.filterstr?.fileAdler32).toBe(0x76064a25);
 
-    // Check 16 authentic TW v34 shop items decode cleanly
+    // Check 17 authentic TW v34 shop items (incl. 8001 Starter Bundle) decode cleanly
     const itemRaw = decodeSmartStream(srv.world.itemCatalogStream.encoded).raw;
-    expect(new SmartStreamReader(itemRaw).u16()).toBe(16);
+    expect(new SmartStreamReader(itemRaw).u16()).toBe(17);
 
     const c = await TestClient.open(srv.ports.loginTcp);
     const sync = PacketWriter.withOpcode(0, 2);
@@ -4732,6 +4732,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       } else if ([1, 9, 15, 17, 36, 37, 39].includes(cat)) {
         mainTab = 1;
         subTab = cat === 1 ? 1 : cat === 9 || cat === 36 ? 0 : 2;
+      } else if (cat === 11) {
+        mainTab = 2;
+        subTab = 1; // sub_60B9BE L462934 -> LABEL_23 (< 5)
       } else if (cat === 20) {
         mainTab = 3;
         subTab = fx.attr2 <= 1 ? 1 : 5;
@@ -4898,5 +4901,124 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     shB.close();
     a.chClient.close();
     b.chClient.close();
+  });
+
+  test("37. Phase 21: non-zero packagemap.ini (SC 66 / CS 258) & stringtable.ini (SC 201 / CS 282), proactive SC 201, package 8001 buy expansion, CS 285 item_id extend, cross-service balance cache sync", async () => {
+    const { decodeSmartStream, SmartStreamReader } = await import("../src/codec/smartStream.ts");
+    const { DEFAULT_SHOP_ITEMS, DEFAULT_SHOP_PACKAGES, SHOP_ITEM_MAP } = await import("../src/data/catalogs.ts");
+
+    // 1) All 3 Shop SmartStreams have non-zero Adler-32 (seed=0) hashes so CA.exe hits on-disk ssi1 cache
+    expect(srv.world.shopStockStream.streamHash).not.toBe(0);
+    expect(srv.world.packageMapStream.streamHash).not.toBe(0);
+    expect(srv.world.shopStringTableStream.streamHash).not.toBe(0);
+
+    // 2) Login p21u1 & p21u2, connect p21u1 to Shop (:3841) and confirm proactive SC 65, SC 66, SC 201 before SC 16
+    const u1 = await loginAndEnterChannel(srv, "p21u1", "pw");
+    const u2 = await loginAndEnterChannel(srv, "p21u2", "pw");
+    const ch1 = srv.db.getCharacterByNickname("p21u1")!;
+    srv.db.adjustLucci(ch1.id, 10000);
+    srv.db.adjustCash(ch1.account_id, 500);
+
+    const sh1 = await TestClient.open(srv.ports.shopTcp);
+    const auth = PacketWriter.withOpcode(37, 2);
+    auth.u8(1); auth.u8(1); auth.str("p21u1"); auth.u32(u1.authKey); auth.u8(0);
+    auth.u32(srv.world.itemCatalogStream.streamHash);
+    sh1.send(auth);
+
+    const p65 = await sh1.waitOpcode(65);
+    decodeSmartStream(p65.reader.smartStream());
+    const p66 = await sh1.waitOpcode(66);
+    const r66 = new SmartStreamReader(decodeSmartStream(p66.reader.smartStream()).raw);
+    expect(p66.reader.remaining).toBe(0);
+    const pkgCnt = r66.u16();
+    expect(pkgCnt).toBe(DEFAULT_SHOP_PACKAGES.length);
+    for (const expected of DEFAULT_SHOP_PACKAGES) {
+      expect(r66.u32()).toBe(expected.packageItemId);
+      const childId = r66.u32();
+      expect(childId).toBe(expected.childItemId);
+      expect(SHOP_ITEM_MAP.has(childId)).toBe(true); // resolvable by sub_60E931
+      expect(r66.u32()).toBe(expected.repeatCount);
+      expect(r66.u32()).toBe(expected.flags ?? 0);
+    }
+    expect(r66.remaining).toBe(0);
+
+    const p201 = await sh1.waitOpcode(201);
+    const r201 = new SmartStreamReader(decodeSmartStream(p201.reader.smartStream()).raw);
+    expect(p201.reader.remaining).toBe(0);
+    const strCnt = r201.u16();
+    expect(strCnt).toBe(DEFAULT_SHOP_ITEMS.length);
+    for (const def of DEFAULT_SHOP_ITEMS) {
+      expect(r201.u32()).toBe(def.itemId);
+      expect(r201.str()).toBe(def.name);
+    }
+    expect(r201.remaining).toBe(0);
+
+    const p16 = await sh1.waitOpcode(16);
+    p16.reader.u8(); p16.reader.u8(); p16.reader.u32(); p16.reader.u32();
+    expect(p16.reader.u32()).toBe(srv.world.shopStockStream.streamHash);
+    expect(p16.reader.u32()).toBe(srv.world.shopStringTableStream.streamHash);
+    expect(p16.reader.u32()).toBe(srv.world.packageMapStream.streamHash);
+
+    // 3) Explicit on-demand CS 258 (sub_6186BD) -> SC 66 & CS 282 (sub_61875C) -> SC 201
+    sh1.send(PacketWriter.withOpcode(258, 2));
+    const req66 = await sh1.waitOpcode(66);
+    expect(new SmartStreamReader(decodeSmartStream(req66.reader.smartStream()).raw).u16()).toBe(
+      DEFAULT_SHOP_PACKAGES.length,
+    );
+    sh1.send(PacketWriter.withOpcode(282, 2));
+    const req201 = await sh1.waitOpcode(201);
+    expect(new SmartStreamReader(decodeSmartStream(req201.reader.smartStream()).raw).u16()).toBe(
+      DEFAULT_SHOP_ITEMS.length,
+    );
+
+    // 4) Buying package 8001 (category 11) via CS 273 atomically expands child items 1001 & 1002 + syncs channel session lucci
+    const before1001 = srv.db.getInventory(ch1.id).filter((r) => r.item_id === 1001).reduce((s, r) => s + r.quantity, 0);
+    const before1002 = srv.db.getInventory(ch1.id).filter((r) => r.item_id === 1002).reduce((s, r) => s + r.quantity, 0);
+    const beforeLucci = srv.db.getCharacterById(ch1.id)!.lucci;
+    const buyPkg = PacketWriter.withOpcode(273, 2);
+    buyPkg.u32(8001);
+    buyPkg.u32(0);
+    sh1.send(buyPkg);
+    const p200 = await sh1.waitOpcode(200);
+    expect(p200.reader.u8()).toBe(0);
+    p200.reader.raw(8);
+    expect(p200.reader.remaining).toBe(0);
+
+    const after1001 = srv.db.getInventory(ch1.id).filter((r) => r.item_id === 1001).reduce((s, r) => s + r.quantity, 0);
+    const after1002 = srv.db.getInventory(ch1.id).filter((r) => r.item_id === 1002).reduce((s, r) => s + r.quantity, 0);
+    expect(after1001).toBe(before1001 + SHOP_ITEM_MAP.get(1001)!.quantity);
+    expect(after1002).toBe(before1002 + SHOP_ITEM_MAP.get(1002)!.quantity);
+    expect(srv.db.getInventory(ch1.id).some((r) => r.item_id === 8001)).toBe(false);
+    const chSess1 = srv.world.findOnlineOnService(ch1.id, "channel")!;
+    expect(chSess1.primary!.character.lucci).toBe(beforeLucci - 1200);
+
+    // 5) CS 283 gift updates cached cash/lucci on BOTH shop and channel sessions
+    const lucciPreGift = chSess1.primary!.character.lucci;
+    const giftPkt = PacketWriter.withOpcode(283, 2);
+    giftPkt.u32(1001);
+    giftPkt.str("p21u2");
+    giftPkt.str("送你針！");
+    sh1.send(giftPkt);
+    const p238 = await sh1.waitOpcode(238);
+    expect(p238.reader.str()).toBe("p21u2");
+    expect(p238.reader.u32()).toBe(1001);
+    p238.reader.raw(8);
+    expect(p238.reader.u8()).toBe(0);
+    expect(chSess1.primary!.character.lucci).toBe(lucciPreGift - SHOP_ITEM_MAP.get(1001)!.price);
+    await u2.chClient.waitOpcode(204);
+
+    // 6) CS 285 item extend accepts item_id fallback (not only SQLite uid)
+    const timed = srv.db.addInventoryItem(ch1.id, 4060, 1, Date.now() + 86_400_000);
+    const ext = PacketWriter.withOpcode(285, 2);
+    ext.u32(4060); // item_id instead of timed.uid!
+    sh1.send(ext);
+    const p200Ext = await sh1.waitOpcode(200);
+    expect(p200Ext.reader.u8()).toBe(2);
+    p200Ext.reader.raw(8);
+    expect(srv.db.getInventoryItem(ch1.id, timed.uid)!.expire_ms).toBeGreaterThan(timed.expire_ms + 29 * 86_400_000);
+
+    sh1.close();
+    u1.chClient.close();
+    u2.chClient.close();
   });
 });

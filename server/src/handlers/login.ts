@@ -683,14 +683,19 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
     sendItemCatalog(world, session);
   }
 
-  // S->C 65 (fxstock.ini shop shelf) & S->C 66 (packagemap.ini)
+  // S->C 65 (fxstock.ini), S->C 66 (packagemap.ini) & S->C 201 (stringtable.ini):
+  // CA.exe sub_578514 requires all three loaded (+10, +11, +12 == 1) before sub_617F5B populates shelves.
   const p65 = PacketWriter.withOpcode(65, 3);
   p65.smartStream(world.shopStockStream.encoded);
   session.send(p65);
 
   const p66 = PacketWriter.withOpcode(66, 3);
-  p66.smartStream(world.emptyListStream.encoded);
+  p66.smartStream(world.packageMapStream.encoded);
   session.send(p66);
+
+  const p201 = PacketWriter.withOpcode(201, 3);
+  p201.smartStream(world.shopStringTableStream.encoded);
+  session.send(p201);
 
   sendFullInventory(world, session);
   sendFullMacros(world, session);
@@ -722,8 +727,8 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
   p16.u32(0); // (sub_676A1C)
   p16.u32(primaryChar.lucci); // lucci (sub_676CD1 — NOT cash_balance!)
   p16.u32(world.shopStockStream.streamHash); // fxstock.ini hash (sub_618615 -> S->C 65)
-  p16.u32(world.emptyListStream.streamHash); // stringtable.ini hash (sub_61875C -> S->C 201)
-  p16.u32(world.emptyListStream.streamHash); // packagemap.ini hash (sub_6186BD -> S->C 66)
+  p16.u32(world.shopStringTableStream.streamHash); // stringtable.ini hash (sub_61875C -> S->C 201)
+  p16.u32(world.packageMapStream.streamHash); // packagemap.ini hash (sub_6186BD -> S->C 66)
   p16.str(""); // charge-cash base URL (dword_91D2C0)
   p16.u32(0); // sub_617874 promo/banner entry count
   session.send(p16);

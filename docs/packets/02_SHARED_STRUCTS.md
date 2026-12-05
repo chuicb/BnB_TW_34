@@ -398,10 +398,10 @@ str lastLoginOrNote;
 | `51` | `sub_64F1EA` | 是（`1`=後接 stream） | `filterstr.ssd` 髒話／敏感字過濾表 |
 | `61, 64` | `sub_61D6AF` → `61C007` | 否（直接 stream） | 商品主目錄（`FxItem`：`u16 count` + `count × (u32 itemId[+8], u8 cat[+20], str resKey[+32], u32 attr1[+56], u32 attr2[+68], u32 qty[+80], str dispName[+92], u16 minLv[+116], u8 cur[+140], u8 marketable[+168])`；`cat=34` 檢 `+56==0|1`、`cat=10` 檢 `+68∈{1,4,6,7}`、`cat=20` 檢 `+68∈{0,1}`） |
 | `65` | `sub_4DB594` → `6182B2` | 否 | `fxstock.ini` 商場庫存／分類表（對應 `C→S 280`；`u16 count` + `count × ShopItem(sub_60C05D)`，經 `sub_60C3AB` → `sub_60B8BE`［主分頁 `0..4,6`］+ `sub_60B9BE`［子分頁］分入 `shelf[2]`［`0=Cash, 1=Lucci`，子陣列大小 `[8,3,5,7,7]`，`sub_617DFD`］） |
-| `66` | `sub_4DB677` → `61852D` | 否 | `packagemap.ini` 商場禮包表（`u16 count`） |
+| `66` | `sub_4DB677` → `61852D` → `60B846` | 否 | `packagemap.ini` 商場禮包表（對應 **`C→S 258`**；`u16 count` + `count × (u32 pkgShopId, u32 childShopId, u32 repeatCount, u32 flags)`；須非空使 Adler-32(`seed=0`) ≠ `0`，否則 `sub_6186BD` 每次重抓） |
 | `67` | `sub_657DDC` | 是（**`HasFlag(37)` TW=停用**） | 額外字串表 |
 | `192` | `sub_4BBE30` | 是（`1`=後接 stream） | `fxdynimginfo.ssd` 動態公告圖快取（`dword_8D2A28`） |
-| `201` | `sub_4DB5DB` → `6183F4` | 否 | `stringtable.ini` 商場字串表（對應 `C→S 282`；`u16 count` + `count × (u32, str)`） |
+| `201` | `sub_4DB5DB` → `6183F4` | 否 | `stringtable.ini` 商場字串表（對應 `C→S 282`；`u16 count` + `count × (u32 stringId, str text)`；須非空使 Adler-32(`seed=0`) ≠ `0`，否則 `sub_61875C` 每次重抓） |
 | `206` | `sub_50BED9` | 否 | 地圖清單與設定表（`dword_8D18A8`） |
 | `207` | `sub_5515D9` | 否 | 怪物／NPC／關卡資料表（`u16 cnt`, `cnt × (u32, u32, u32, str)`） |
 | `255` | `sub_58739C` → `610661` → `60C05D` | 內嵌 | 轉蛋／抽獎單筆 `ShopItem`（21 欄無條件：`u32 shopId[+8], u8 cat[+20], str name[+32], u16[+80], u16[+92], u32 baseId[+104], u32 qty[+116], str desc[+128], u32 salePrice[+152], u32 listPrice[+164], u16 levelLimit[+176], u8 levelCmpMode[+188](0=min,1=max), u16 dailyLimit[+200], u16 durationHours[+212], u16[+224], u32 sortOrder[+236→+356], u8 eventType[+248](101=free), u8 currencyTab[+260](0=Cash,1=Lucci), u32[+272], u16[+284], u32 shopFlags[+296]`） |

@@ -465,9 +465,40 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     marketable: false,
     sellBackLucci: 0,
   },
+  {
+    itemId: 8001,
+    category: 11, // sub_4A5658 package category -> sub_60B8BE mainTab 2, sub_60B9BE subTab 1 (< 5)
+    name: "新手實用禮包",
+    desc: "內含針與飛鏢各一組的超值 Lucci 禮包",
+    price: 1200,
+    currency: "lucci",
+    quantity: 1,
+    days: 0,
+    marketable: false,
+    sellBackLucci: 0,
+  },
+];
+
+export interface ShopPackageEntry {
+  packageItemId: number;
+  childItemId: number;
+  repeatCount: number;
+  flags?: number;
+}
+
+/** Package contents mapped in S->C 66 packagemap.ini (sub_61852D -> sub_60B846) and expanded on C->S 273 buy. */
+export const DEFAULT_SHOP_PACKAGES: ShopPackageEntry[] = [
+  { packageItemId: 8001, childItemId: 1001, repeatCount: 1, flags: 0 },
+  { packageItemId: 8001, childItemId: 1002, repeatCount: 1, flags: 0 },
 ];
 
 export const SHOP_ITEM_MAP = new Map<number, ShopItemDef>(DEFAULT_SHOP_ITEMS.map((i) => [i.itemId, i]));
+export const SHOP_PACKAGE_MAP = new Map<number, ShopPackageEntry[]>();
+for (const entry of DEFAULT_SHOP_PACKAGES) {
+  const list = SHOP_PACKAGE_MAP.get(entry.packageItemId) ?? [];
+  list.push(entry);
+  SHOP_PACKAGE_MAP.set(entry.packageItemId, list);
+}
 export const MAP_DEF_MAP = new Map<number, MapDef>(DEFAULT_MAPS.map((m) => [m.id, m]));
 
 /** Build S->C 10 channel list SmartStream matching CA.exe sub_65CCC7. */
@@ -591,6 +622,38 @@ export function encodeShopStockStream(items: ShopItemDef[] = DEFAULT_SHOP_ITEMS)
   s.u16(items.length);
   for (let i = 0; i < items.length; i++) {
     writeShopItemFields(s, items[i]!, i);
+  }
+  return s.finish(true);
+}
+
+/**
+ * Build S->C 66 packagemap.ini SmartStream matching CA.exe sub_61852D -> PackageMap::Deserialize (sub_60B846):
+ *   u16 count, count * (u32 packageShopItemId, u32 childShopItemId, u32 repeatCount, u32 flags).
+ * Non-empty payload also produces a non-zero Adler-32 streamHash (seed=0) so sub_6186BD hits on-disk cache.
+ */
+export function encodePackageMapStream(entries: ShopPackageEntry[] = DEFAULT_SHOP_PACKAGES): EncodedSmartStream {
+  const s = new SmartStreamWriter(128);
+  s.u16(entries.length);
+  for (const e of entries) {
+    s.u32(e.packageItemId); // PackageMap +4 (multimap key)
+    s.u32(e.childItemId); // PackageMap +8 (sub_60E931 child shop item lookup)
+    s.u32(Math.max(1, e.repeatCount)); // PackageMap +12 (repeat loop count in sub_60FDFE)
+    s.u32(e.flags ?? 0); // PackageMap +16
+  }
+  return s.finish(true);
+}
+
+/**
+ * Build S->C 201 stringtable.ini SmartStream matching CA.exe sub_6183F4 (L474557..474578):
+ *   u16 count, count * (u32 stringId, str text).
+ * Non-empty payload also produces a non-zero Adler-32 streamHash (seed=0) so sub_61875C hits on-disk cache.
+ */
+export function encodeShopStringTableStream(items: ShopItemDef[] = DEFAULT_SHOP_ITEMS): EncodedSmartStream {
+  const s = new SmartStreamWriter(512);
+  s.u16(items.length);
+  for (const it of items) {
+    s.u32(it.itemId);
+    s.str(it.name);
   }
   return s.finish(true);
 }
