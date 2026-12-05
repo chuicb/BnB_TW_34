@@ -113,14 +113,6 @@ export async function startUdpRelay(
     return null;
   };
 
-  const cleanupTimer = setInterval(() => {
-    const now = Date.now();
-    for (const [authKey, peer] of peersByAuthKey) {
-      if (now - peer.lastSeen > PEER_TTL_MS) peersByAuthKey.delete(authKey);
-    }
-  }, 15_000);
-  cleanupTimer.unref();
-
   const socket = await Bun.udpSocket({
     hostname,
     port,
@@ -188,7 +180,12 @@ export async function startUdpRelay(
         if (world && !world.getValidAuthToken(dstAuthKey, now)) return;
 
         const dst = peersByAuthKey.get(dstAuthKey);
-        if (!dst || (dst.address === srcAddr && dst.port === srcPort)) return;
+        if (!dst) return;
+        if (now - dst.lastSeen > PEER_TTL_MS) {
+          peersByAuthKey.delete(dstAuthKey);
+          return;
+        }
+        if (dst.address === srcAddr && dst.port === srcPort) return;
 
         if (world) {
           const srcRoom = findRoomForAuthKey(srcAuthKey);
@@ -218,9 +215,21 @@ export async function startUdpRelay(
     },
   });
 
+  // Start sweep timer only after socket binds so failed binds (e.g. EADDRINUSE) never leak a timer.
+  const cleanupTimer = setInterval(() => {
+    const now = Date.now();
+    for (const [authKey, peer] of peersByAuthKey) {
+      if (now - peer.lastSeen > PEER_TTL_MS) peersByAuthKey.delete(authKey);
+    }
+  }, 15_000);
+  cleanupTimer.unref();
+
+  let closed = false;
   return {
     port: socket.port,
     close() {
+      if (closed) return;
+      closed = true;
       clearInterval(cleanupTimer);
       socket.close();
     },

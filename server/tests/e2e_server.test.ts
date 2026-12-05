@@ -26,7 +26,13 @@ import { createLogger } from "../src/util/logger.ts";
 import { formatUrlHost, normIp, stripIpv6Brackets } from "../src/util/net.ts";
 import { syncBattleRoomMaxPlayers } from "../src/handlers/room.ts";
 import { GameDatabase, MAX_U32 } from "../src/db/database.ts";
-import { decodeMtUdpFrame, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
+import {
+  decodeMtUdpFrame,
+  encodeMtUdpFrame,
+  LOGIN_PROBE_REQUEST,
+  LOGIN_PROBE_RESPONSE,
+  startUdpRelay,
+} from "../src/net/udp.ts";
 import { formatSmokeReport, parseSmokeCliArgs, runSmokeProbe } from "../src/tools/smokeProbe.ts";
 import { parseMakeMultisvrArgs, parseMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
 import { type RunningServer, startBnbServer } from "../src/server.ts";
@@ -12363,6 +12369,259 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       ).rejects.toThrow(/exceeds declared uncompressedSize/);
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("65) Phase 49: UDP relay bind-fail/idempotent close, quest C->S 43 whitelist, /notice & SC 73 login isolation, cross-service couple lifecycle, QMark MAX_U32 delta & SmartStream flag/inflate cap", async () => {
+    // (1) startUdpRelay: failed bind (EADDRINUSE) leaves no leaked timer, and close() is idempotent
+    const r1 = await startUdpRelay("127.0.0.1", 0);
+    try {
+      await expect(startUdpRelay("127.0.0.1", r1.port)).rejects.toThrow();
+    } finally {
+      r1.close();
+      expect(() => r1.close()).not.toThrow();
+    }
+
+    // (2) decodeSmartStream: invalid compression flag rejected + tight maxOutputLength bound
+    const badFlag = new Uint8Array([0x18, 0x02, 0x00, 0x00, 0x00, 0x02, 0x41]);
+    expect(() => decodeSmartStream(badFlag)).toThrow(/invalid compression flag: 2/);
+    const { deflateSync } = await import("node:zlib");
+    const bigRaw = Buffer.alloc(2048, 0x5a);
+    const zBig = deflateSync(bigRaw, { level: 9 });
+    const forgedSs = new Uint8Array(10 + zBig.length);
+    const fdv = new DataView(forgedSs.buffer);
+    forgedSs[0] = 0x18;
+    fdv.setUint32(1, zBig.length + 5, true);
+    forgedSs[5] = 1; // compressed
+    fdv.setUint32(6, 16, true); // forged expectedRawLen << 2048
+    forgedSs.set(zBig, 10);
+    expect(() => decodeSmartStream(forgedSs)).toThrow();
+
+    // (3) Live server checks: C->S 43 quest whitelist, /notice excludes login TCP, SC 73 excludes login TCP,
+    //     cross-service couple lifecycle (shop <-> channel), and QMark MAX_U32 saturation / delta reporting
+    const srv49 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        dbPath: ":memory:",
+        assetsDir: "..",
+        argon2MemoryKb: 1024,
+        argon2TimeCost: 1,
+        enableOpenGmCommands: true,
+        economy: { qmarkLucciReward: 500, coupleRingFee: 0 },
+        rateLimits: { qmarkCooldownMs: 0, maxDailyQmarkClaims: 3 },
+      }),
+    );
+    try {
+      const a = await srv49.db.createAccount("p49alice", "pass1234", "P49Alice");
+      const b = await srv49.db.createAccount("p49bob", "pass1234", "P49Bob");
+      const c = await srv49.db.createAccount("p49login", "pass1234", "P49Login");
+
+      const authC6 = (cli: TestClient, username: string, authKey: number): void => {
+        const w = PacketWriter.withOpcode(6, 2);
+        w.u8(1);
+        w.str(username);
+        w.u32(authKey);
+        w.u32(0);
+        w.u8(0);
+        w.u32(0);
+        w.u32(0);
+        cli.send(w);
+      };
+
+      const tokA = srv49.world.issueAuthToken({
+        accountId: a.account.id,
+        charId: a.character.id,
+        username: a.account.username,
+        nickname: a.character.nickname,
+        targetChannelId: 1,
+        targetChannelType: 0,
+      });
+      const tokB = srv49.world.issueAuthToken({
+        accountId: b.account.id,
+        charId: b.character.id,
+        username: b.account.username,
+        nickname: b.character.nickname,
+        targetChannelId: 1,
+        targetChannelType: 0,
+      });
+
+      // Connect c ONLY on Login TCP (pre-channel)
+      const loginOnlyCli = await TestClient.open(srv49.ports.loginTcp);
+      const aShopCli = await TestClient.open(srv49.ports.shopTcp);
+      const bChCli = await TestClient.open(srv49.ports.channelTcp);
+      let bChCli2: TestClient | null = null;
+      let aShopCli2: TestClient | null = null;
+      try {
+        const lcAuth = PacketWriter.withOpcode(2, 2);
+        lcAuth.u8(1);
+        lcAuth.encStr("p49login", ENC_STR_KEY_USER);
+        lcAuth.encStr("pass1234", ENC_STR_KEY_PASS);
+        lcAuth.raw(new Uint8Array(16));
+        lcAuth.u32(0);
+        lcAuth.u32(ipv4ToHostU32("127.0.0.1"));
+        loginOnlyCli.send(lcAuth);
+        await loginOnlyCli.waitOpcode(4);
+        await loginOnlyCli.waitOpcode(10);
+        await loginOnlyCli.waitOpcode(12);
+
+        authC6(aShopCli, a.account.username, tokA.authKey);
+        await aShopCli.waitOpcode(78);
+        authC6(bChCli, b.account.username, tokB.authKey);
+        await bChCli.waitOpcode(78);
+
+        // (3a) C->S 66 user info & findOnlineGameplay treat login-only user as offline
+        expect(srv49.world.findOnlineGameplay(c.character.id)).toBeUndefined();
+        expect(srv49.world.findOnlineGameplay(a.character.id)?.service).toBe("shop");
+        const q66 = PacketWriter.withOpcode(66, 2);
+        q66.str("P49Login");
+        q66.u8(0);
+        q66.u8(0);
+        bChCli.send(q66);
+        const sc73 = await bChCli.waitOpcode(73);
+        expect(sc73.reader.u32()).toBe(1); // found
+        expect(sc73.reader.u32()).toBe(0); // isSelf
+        expect(sc73.reader.str()).toBe("P49Login");
+        sc73.reader.u8(); // gender
+        sc73.reader.str(); // custom_title
+        sc73.reader.str(); // ""
+        sc73.reader.u8(); // 0
+        sc73.reader.u32(); // exp
+        sc73.reader.u32(); // wins
+        sc73.reader.u32(); // losses
+        sc73.reader.u32(); // level
+        sc73.reader.u32(); // draws
+        sc73.reader.u32(); // kills
+        expect(sc73.reader.u8()).toBe(0); // online === false on login-only socket!
+
+        // (3b) /notice reaches channel & shop sockets, NOT login TCP socket
+        const notice = PacketWriter.withOpcode(364, 2);
+        notice.str("/notice");
+        notice.str("HelloWorld");
+        bChCli.send(notice);
+        const sc21Ch = await bChCli.waitOpcode(21);
+        expect(sc21Ch.reader.u8()).toBe(0);
+        expect(sc21Ch.reader.str()).toContain("HelloWorld");
+        const sc21Shop = await aShopCli.waitOpcode(21);
+        expect(sc21Shop.reader.u8()).toBe(0);
+        // Send ping on login socket and verify no S->C 21 arrived before S->C 18
+        const ping = PacketWriter.withOpcode(13, 2);
+        ping.u32(4949);
+        loginOnlyCli.send(ping);
+        const pLogin = await loginOnlyCli.nextPacket();
+        expect(pLogin.opcode).toBe(18);
+
+        // (3c) C->S 43 quest advance rejects persisting unwhitelisted quest IDs (still sends S->C 248)
+        const badQuest = PacketWriter.withOpcode(43, 2);
+        badQuest.u8(0);
+        badQuest.u32(999_999);
+        badQuest.u32(1);
+        bChCli.send(badQuest);
+        const qAckBad = await bChCli.waitOpcode(248);
+        qAckBad.reader.u8();
+        expect(qAckBad.reader.u32()).toBe(999_999);
+        expect(srv49.db.getQuest(b.character.id, 999_999)).toBeNull();
+
+        const validQuestId = [...srv49.world.questMap.keys()][0]!;
+        const goodQuest = PacketWriter.withOpcode(43, 2);
+        goodQuest.u8(0);
+        goodQuest.u32(validQuestId);
+        goodQuest.u32(2);
+        bChCli.send(goodQuest);
+        await bChCli.waitOpcode(248);
+        expect(srv49.db.getQuest(b.character.id, validQuestId)?.step).toBe(2);
+
+        // (3d) Cross-service couple proposal (Alice on shop -> Bob on channel):
+        //      - Target disconnect delivers S->C 252(15) to Alice on shop
+        const prop1 = PacketWriter.withOpcode(307, 2);
+        prop1.u8(0);
+        prop1.str("P49Bob");
+        prop1.str("hi");
+        prop1.u8(1);
+        aShopCli.send(prop1);
+        await aShopCli.waitOpcode(253);
+        await bChCli.waitOpcode(251);
+        bChCli.close();
+        const sc252Disc = await aShopCli.waitOpcode(252);
+        expect(sc252Disc.reader.u8()).toBe(0);
+        expect(sc252Disc.reader.u8()).toBe(15); // target disconnected
+
+        //      - Reconnect Bob; Alice proposes from shop then disconnects -> Bob's pendingProposals cleared
+        bChCli2 = await TestClient.open(srv49.ports.channelTcp);
+        authC6(bChCli2, b.account.username, tokB.authKey);
+        await bChCli2.waitOpcode(78);
+        const prop2 = PacketWriter.withOpcode(307, 2);
+        prop2.u8(0);
+        prop2.str("P49Bob");
+        prop2.str("hi2");
+        prop2.u8(1);
+        aShopCli.send(prop2);
+        await bChCli2.waitOpcode(251);
+        const bobSess = srv49.world.findOnlineOnService(b.character.id, "channel")!;
+        expect(bobSess.pendingProposals.size).toBe(1);
+        aShopCli.close();
+        for (let i = 0; i < 30 && bobSess.pendingProposals.size > 0; i++) await Bun.sleep(10);
+        expect(bobSess.pendingProposals.size).toBe(0);
+
+        //      - Reconnect Alice on shop; propose -> Bob accepts via C->S 308 -> Alice receives S->C 252(13)!
+        aShopCli2 = await TestClient.open(srv49.ports.shopTcp);
+        authC6(aShopCli2, a.account.username, tokA.authKey);
+        await aShopCli2.waitOpcode(78);
+        const prop3 = PacketWriter.withOpcode(307, 2);
+        prop3.u8(0);
+        prop3.str("P49Bob");
+        prop3.str("marry");
+        prop3.u8(2);
+        aShopCli2.send(prop3);
+        await bChCli2.waitOpcode(251);
+        const accept = PacketWriter.withOpcode(308, 2);
+        accept.u8(0);
+        accept.u8(1);
+        bChCli2.send(accept);
+        const sc252Shop = await aShopCli2.waitOpcode(252);
+        expect(sc252Shop.reader.u8()).toBe(0);
+        expect(sc252Shop.reader.u8()).toBe(13); // married!
+
+        //      - Bob breaks couple -> Alice on shop receives live S->C 254!
+        const brk = PacketWriter.withOpcode(309, 2);
+        brk.u8(0);
+        bChCli2.send(brk);
+        await aShopCli2.waitOpcode(254);
+
+        // (3e) QMark C->S 288 near/at MAX_U32: no quota burned at MAX_U32, exact delta reported when clamped
+        srv49.db.db.query("UPDATE characters SET lucci = ? WHERE id = ?").run(MAX_U32, b.character.id);
+        srv49.world.syncCharacterCache(b.character.id);
+        bChCli2.send(PacketWriter.withOpcode(288, 2));
+        const qmFull = await bChCli2.waitOpcode(214);
+        expect(qmFull.reader.u32()).toBe(0); // no-op when already at MAX_U32
+        const usedAtFull = srv49.db.db
+          .query("SELECT count FROM qmark_daily WHERE char_id = ?")
+          .get(b.character.id) as { count: number } | null;
+        expect(usedAtFull).toBeNull(); // daily quota was NOT burned!
+
+        srv49.db.db.query("UPDATE characters SET lucci = ? WHERE id = ?").run(MAX_U32 - 100, b.character.id);
+        srv49.world.syncCharacterCache(b.character.id);
+        bChCli2.send(PacketWriter.withOpcode(288, 2));
+        const qmClamp = await bChCli2.waitOpcode(214);
+        expect(qmClamp.reader.u32()).toBe(2); // rewardKind=Lucci
+        expect(qmClamp.reader.u32()).toBe(100); // exact credited delta (not 500!)
+        expect(srv49.db.getCharacterById(b.character.id)!.lucci).toBe(MAX_U32);
+      } finally {
+        loginOnlyCli.close();
+        aShopCli.close();
+        bChCli.close();
+        bChCli2?.close();
+        aShopCli2?.close();
+      }
+    } finally {
+      srv49.stop();
     }
   });
 });

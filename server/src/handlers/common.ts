@@ -210,10 +210,12 @@ export function handleUserInfoQuery(world: WorldState, session: ClientSession, r
     return;
   }
 
-  const onlineSess = world.findOnlineByCharId(ch.id, "channel");
+  const onlineSess = world.findOnlineGameplay(ch.id);
   const channelDef = onlineSess ? world.getChannel(onlineSess.channelId) : undefined;
   const room =
-    onlineSess && onlineSess.roomId !== null ? world.getRoom(onlineSess.channelId, onlineSess.roomId) : undefined;
+    onlineSess && onlineSess.service === "channel" && onlineSess.roomId !== null
+      ? world.getRoom(onlineSess.channelId, onlineSess.roomId)
+      : undefined;
   const isRealSelf = session.players.some((pl) => pl.character.id === ch.id);
 
   writeUserInfoResult(w, {
@@ -290,7 +292,7 @@ export function handleSaveProfile(world: WorldState, session: ClientSession, r: 
   if (r.remaining < 2) return;
   const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
   world.db.updateCharacterProfile(p.character.id, { gender, region, email, intro });
-  p.character = world.db.getCharacterById(p.character.id) ?? p.character;
+  world.syncCharacterCache(p.character.id);
   sendSystemNotice(session, "個人資料已儲存");
 }
 
@@ -300,7 +302,7 @@ export function handleUpdateStatusFlag(world: WorldState, session: ClientSession
   if (!p || r.remaining < 1) return;
   const flag = r.u8();
   world.db.updateCharacterStatusFlag(p.character.id, flag);
-  p.character.status_flag = flag;
+  world.syncCharacterCache(p.character.id);
 }
 
 /** C->S 73: Sync selected character ID(s). */
@@ -330,7 +332,10 @@ export function handleQuestAdvance(world: WorldState, session: ClientSession, r:
   const questId = r.remaining >= 4 ? r.u32() : 0;
   const step = r.remaining >= 4 ? r.u32() : r.remaining >= 1 ? r.u8() : 1;
   const target = session.players[playerIdx] ?? p;
-  world.db.advanceQuest(target.character.id, questId, step, false);
+  // Persist only server-whitelisted quest IDs to block unbounded SQLite `quests` table bloat.
+  if (world.questMap.has(questId)) {
+    world.db.advanceQuest(target.character.id, questId, step, false);
+  }
 
   const w = PacketWriter.withOpcode(248, 3);
   w.u8(playerIdx);
@@ -464,7 +469,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
     if (cleanNotice) {
       for (const s of world.sessions) {
         // CStage::sub_4E01B6: ONLY noticeType=0 reads `str`; types 1 & 2 read `u32 mins` countdown!
-        if (s.isAuthenticated) sendSystemNotice(s, `[公告] ${cleanNotice}`, 0);
+        if (s.isAuthenticated && s.service !== "login") sendSystemNotice(s, `[公告] ${cleanNotice}`, 0);
       }
     }
   } else {

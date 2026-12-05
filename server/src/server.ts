@@ -383,7 +383,7 @@ function cleanupSession(world: WorldState, session: ClientSession | undefined): 
   // Notify any pending couple proposers that the target disconnected (SC 252 sub_63FD1D: u8 pIdx, u8 15, str nick, str "").
   if (session.pendingProposals.size > 0) {
     for (const [targetCharId, prop] of session.pendingProposals.entries()) {
-      const proposer = world.findOnlineOnService(prop.fromCharId, "channel");
+      const proposer = world.findOnlineGameplay(prop.fromCharId);
       if (proposer && !proposer.closed) {
         const targetNick =
           session.players.find((pl) => pl.character.id === targetCharId)?.character.nickname ?? "";
@@ -397,18 +397,16 @@ function cleanupSession(world: WorldState, session: ClientSession | undefined): 
     }
     session.pendingProposals.clear();
   }
-  // Clear outbound pending couple proposals (channel) & guild invites (any service) originated by this departing session.
+  // Clear outbound pending couple proposals & guild invites originated by this departing session (any service).
   if (session.players.length > 0) {
     const departingIds = new Set(session.players.map((pl) => pl.character.id));
     for (const other of world.sessions) {
       if (other.pendingGuildInvite && departingIds.has(other.pendingGuildInvite.fromCharId)) {
         other.pendingGuildInvite = null;
       }
-      if (session.service === "channel") {
-        for (const [targetId, prop] of other.pendingProposals.entries()) {
-          if (departingIds.has(prop.fromCharId)) {
-            other.pendingProposals.delete(targetId);
-          }
+      for (const [targetId, prop] of other.pendingProposals.entries()) {
+        if (departingIds.has(prop.fromCharId)) {
+          other.pendingProposals.delete(targetId);
         }
       }
     }

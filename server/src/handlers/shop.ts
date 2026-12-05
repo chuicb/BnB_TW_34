@@ -134,15 +134,17 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
   const pkgEntries = world.packageMap.get(def.itemId);
   let replyExpireMs = expireMs;
 
-  const purchaseOk = world.db.db.transaction((): boolean => {
+  const purchaseErr = world.db.db.transaction((): 0 | 1 | 5 => {
     const freshAcc = world.db.getAccountById(acc.id);
     const freshCh = world.db.getCharacterById(ch.id);
-    if (!freshAcc || !freshCh) return false;
+    if (!freshAcc || !freshCh) return 1;
+    // Re-verify guild master requirement inside the transaction to prevent TOCTOU charges.
+    if (def.category === 39 && (freshCh.guild_id <= 0 || freshCh.guild_grade !== 1)) return 1;
     if (def.currency === "cash") {
-      if (freshAcc.cash_balance < def.price) return false;
+      if (freshAcc.cash_balance < def.price) return 5;
       world.db.adjustCash(freshAcc.id, -def.price);
     } else {
-      if (freshCh.lucci < def.price) return false;
+      if (freshCh.lucci < def.price) return 5;
       world.db.adjustLucci(freshCh.id, -def.price);
     }
     if (pkgEntries && pkgEntries.length > 0) {
@@ -167,11 +169,11 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
     if (def.category === 39 && freshCh.guild_id > 0 && freshCh.guild_grade === 1 && guildMark !== 0) {
       world.db.updateGuildMark(freshCh.guild_id, guildMark);
     }
-    return true;
+    return 0;
   })();
 
-  if (!purchaseOk) {
-    sendBuyFail(session, 5); // ErrorBuying (insufficient balance)
+  if (purchaseErr !== 0) {
+    sendBuyFail(session, purchaseErr); // 1=ErrorBuying, 5=insufficient balance
     return;
   }
 
@@ -824,7 +826,10 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
     session.send(throttled);
     return;
   }
-  const claimed = world.db.db.transaction((): { count: number; lucci: number } | null => {
+  const claimed = world.db.db.transaction((): { count: number; lucci: number; gained: number } | null => {
+    const cur = world.db.getCharacterById(p.character.id);
+    // Avoid burning a daily QMark quota slot when wallet is already saturated at MAX_U32.
+    if (!cur || cur.lucci >= MAX_U32) return null;
     const nextDailyCount = world.db.tryConsumeDailyQmark(
       p.character.id,
       utcDay,
@@ -832,11 +837,11 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
     );
     if (nextDailyCount === null) return null;
     const newLucci = world.db.adjustLucci(p.character.id, lucciReward);
-    return { count: nextDailyCount, lucci: newLucci };
+    return { count: nextDailyCount, lucci: newLucci, gained: Math.max(0, newLucci - cur.lucci) };
   })();
   if (!claimed) {
     const throttled = PacketWriter.withOpcode(214, 3);
-    throttled.u32(0); // rewardKind 0 = no-op ack when daily cap reached
+    throttled.u32(0); // rewardKind 0 = no-op ack when daily cap reached or wallet already at MAX_U32
     session.send(throttled);
     return;
   }
@@ -847,7 +852,7 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
   world.syncCharacterCache(p.character.id);
   const w = PacketWriter.withOpcode(214, 3);
   w.u32(2); // rewardKind 2 = Lucci (sub_58991E: adds field 1 to client Lucci + "QMarkSysMsgGetLucci")
-  w.u32(lucciReward);
+  w.u32(claimed.gained);
   w.u32(0);
   session.send(w);
 }

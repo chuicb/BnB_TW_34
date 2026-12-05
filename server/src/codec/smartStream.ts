@@ -89,6 +89,9 @@ export function decodeSmartStream(encoded: Uint8Array): { raw: Uint8Array; strea
   }
   const streamHash = adler32(encoded, 0, 5, bodyLen);
   const isCompressed = encoded[5]!;
+  if (isCompressed !== 0 && isCompressed !== 1) {
+    throw new Error(`SmartStream invalid compression flag: ${isCompressed} (expected 0 or 1)`);
+  }
   if (isCompressed === 1) {
     if (bodyLen < 5) throw new RangeError("Compressed SmartStream missing rawLen");
     const MAX_INFLATE_BYTES = 16 * 1024 * 1024;
@@ -97,7 +100,8 @@ export function decodeSmartStream(encoded: Uint8Array): { raw: Uint8Array; strea
       throw new RangeError(`SmartStream rawLen exceeds cap: ${expectedRawLen} > ${MAX_INFLATE_BYTES}`);
     }
     const zData = encoded.subarray(10, 5 + bodyLen);
-    const inflated = new Uint8Array(inflateSync(zData, { maxOutputLength: MAX_INFLATE_BYTES }));
+    // Bound inflate output tightly to expectedRawLen (min 1) so forged streams cannot allocate 16 MiB.
+    const inflated = new Uint8Array(inflateSync(zData, { maxOutputLength: Math.max(1, expectedRawLen) }));
     if (inflated.length !== expectedRawLen) {
       throw new Error(`SmartStream rawLen mismatch: expected ${expectedRawLen}, got ${inflated.length}`);
     }

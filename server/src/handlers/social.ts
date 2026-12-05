@@ -373,7 +373,7 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
   session.pendingProposals.delete(p.character.id);
   if (!prop) return;
 
-  const proposer = world.findOnlineOnService(prop.fromCharId, "channel");
+  const proposer = world.findOnlineGameplay(prop.fromCharId);
   const proposerIdx = proposer
     ? Math.max(0, proposer.players.findIndex((pl) => pl.character.id === prop.fromCharId))
     : prop.fromPlayerIdx;
@@ -418,7 +418,7 @@ export function handleCoupleBreak(world: WorldState, session: ClientSession, r: 
   selfPkt.u8(playerIdx);
   session.send(selfPkt);
 
-  const partner = world.findOnlineOnService(partnerId, "channel");
+  const partner = world.findOnlineGameplay(partnerId);
   if (partner) {
     const partnerIdx = partner.players.findIndex((pl) => pl.character.id === partnerId);
     const partnerPkt = PacketWriter.withOpcode(254, 3);
@@ -638,7 +638,7 @@ export function handleGuildMembers(
   const w = PacketWriter.withOpcode(replyOpcode, 3);
   w.u16(members.length);
   for (const m of members) {
-    writeGuildMember(w, m, Boolean(world.findOnlineByCharId(m.id, "channel")));
+    writeGuildMember(w, m, Boolean(world.findOnlineGameplay(m.id)));
   }
   session.send(w);
 }
@@ -655,7 +655,7 @@ export function handleGuildSearchMembers(world: WorldState, session: ClientSessi
   const w = PacketWriter.withOpcode(297, 3);
   w.u16(members.length);
   for (const m of members) {
-    writeGuildMember(w, m, Boolean(world.findOnlineByCharId(m.id, "channel")));
+    writeGuildMember(w, m, Boolean(world.findOnlineGameplay(m.id)));
   }
   session.send(w);
 }
@@ -1119,10 +1119,7 @@ export function handleGuildInviteReply(world: WorldState, session: ClientSession
   session.pendingGuildInvite = null;
   if (!pending || Date.now() - pending.issuedAt > world.config.rateLimits.guildInviteTtlMs) return;
 
-  const inviter =
-    world.findOnlineOnService(pending.fromCharId, "channel") ??
-    world.findOnlineOnService(pending.fromCharId, "shop") ??
-    world.findOnlineOnService(pending.fromCharId, "square");
+  const inviter = world.findOnlineGameplay(pending.fromCharId);
   if (!inviter) return;
   const ref = PacketWriter.withOpcode(315, 3);
   ref.u8(reason);

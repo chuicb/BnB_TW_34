@@ -637,6 +637,15 @@ export class WorldState {
     return undefined;
   }
 
+  /** Locate an online gameplay session (channel -> shop -> square), excluding pre-channel login sockets. */
+  public findOnlineGameplay(charId: number): ClientSession | undefined {
+    return (
+      this.findOnlineOnService(charId, "channel") ??
+      this.findOnlineOnService(charId, "shop") ??
+      this.findOnlineOnService(charId, "square")
+    );
+  }
+
   /** Strict service nickname lookup — never falls back to another TCP service. */
   public findOnlineByNicknameOnService(
     nickname: string,
