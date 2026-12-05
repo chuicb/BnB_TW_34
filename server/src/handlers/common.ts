@@ -252,7 +252,7 @@ export function handleUpdateStatusFlag(world: WorldState, session: ClientSession
   const p = session.primary;
   if (!p) return;
   const flag = r.u8();
-  world.db.db.query("UPDATE characters SET status_flag = ? WHERE id = ?").run(flag, p.character.id);
+  world.db.updateCharacterStatusFlag(p.character.id, flag);
   p.character.status_flag = flag;
 }
 

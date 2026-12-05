@@ -81,6 +81,11 @@ export function handleSendMemo(world: WorldState, session: ClientSession, r: Pac
     session.send(w);
     return;
   }
+  if (world.db.countMemos(receiver.id) >= 100) {
+    w.u8(14); // BoxFull
+    session.send(w);
+    return;
+  }
 
   world.db.addMemo(receiver.id, p.character.nickname, body);
   w.u8(10); // MessageSuccess / MessageSuccessCouple
@@ -372,9 +377,9 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
     return;
   }
   if (optMark !== 0) {
-    world.db.db.query("UPDATE guilds SET mark = ? WHERE id = ?").run(optMark, created.id);
+    world.db.updateGuildMark(created.id, optMark);
   }
-  p.character = world.db.getCharacterById(p.character.id)!;
+  world.syncCharacterCache(p.character.id);
   // sub_5AEFAE: if (R_u8 != 0) { R_strNew(name); R_u32(guildId); MakeGuildSuccess }
   w.u8(1);
   w.str(created.name);
@@ -847,7 +852,9 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
     r.u32();
   }
   const g = world.db.getGuildById(fresh.guild_id);
-  if (!g || !targetName || g.member_count >= g.member_limit) return;
+  if (!g || !targetName || targetName === fresh.nickname || g.member_count >= g.member_limit) return;
+  const targetChar = world.db.getCharacterByNickname(targetName);
+  if (!targetChar || targetChar.guild_id > 0) return;
 
   // Strict service check: if target is in Square, return RefuseGuildInviteBySquare (reason=2)
   // (Previously findOnlineByNickname(..., "channel") fell back to square, making reason=2 dead code!)
@@ -861,13 +868,19 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
 
   const target = world.findOnlineByNicknameOnService(targetName, "channel");
   if (target) {
+    target.pendingGuildInvite = {
+      guildId: g.id,
+      fromCharId: fresh.id,
+      fromName: fresh.nickname,
+      issuedAt: Date.now(),
+    };
     // sub_4E0571: str inviterName, str guildName, u32 guildId, u32 guildMark, str targetName
     const ask = PacketWriter.withOpcode(311, 3);
-    ask.str(p.character.nickname);
+    ask.str(fresh.nickname);
     ask.str(g.name);
     ask.u32(g.id);
     ask.u32(g.mark);
-    ask.str(targetName);
+    ask.str(targetChar.nickname);
     target.send(ask);
   }
 }
@@ -882,22 +895,30 @@ export function handleGuildPendingCount(world: WorldState, session: ClientSessio
   session.send(w);
 }
 
+const GUILD_INVITE_TTL_MS = 5 * 60_000;
+
 /**
  * C->S 357: Decline / refuse guild invite (sub_4E0571: u8 reason, str targetName, str inviterName)
  *   reason: 1=RefuseGuildInvite, 2=RefuseGuildInviteBySquare, 3=RefuseGuildInviteByOption.
- * -> S->C 315 (sub_4E092D: u8 reason, str targetName) to inviter.
+ * -> S->C 315 (sub_4E092D: u8 reason, str targetName) to the recorded inviter only.
+ * Requires a valid, unexpired pendingGuildInvite issued by C->S 354 and ignores spoofed client names.
  * Note: accepting in sub_4E0571 opens CGuildInfoDlg and sends standard C->S 340 join request.
  */
 export function handleGuildInviteReply(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || r.remaining < 1) return;
   const reason = r.u8();
-  const targetName = r.remaining >= 2 ? r.str().trim() : p.character.nickname;
-  const inviterName = r.remaining >= 2 ? r.str().trim() : "";
+  if (r.remaining >= 2) r.str(); // client targetName (ignored; use authoritative session nickname)
+  if (r.remaining >= 2) r.str(); // client inviterName (ignored; use authoritative pendingGuildInvite)
 
+  const pending = session.pendingGuildInvite;
+  session.pendingGuildInvite = null;
+  if (!pending || Date.now() - pending.issuedAt > GUILD_INVITE_TTL_MS) return;
+
+  const inviter = world.findOnlineOnService(pending.fromCharId, "channel");
+  if (!inviter) return;
   const ref = PacketWriter.withOpcode(315, 3);
   ref.u8(reason);
-  ref.str(targetName || p.character.nickname);
-  const inviter = inviterName ? world.findOnlineByNicknameOnService(inviterName, "channel") : undefined;
-  (inviter ?? session).send(ref);
+  ref.str(p.character.nickname);
+  inviter.send(ref);
 }

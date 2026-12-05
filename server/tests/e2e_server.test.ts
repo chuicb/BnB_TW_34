@@ -2246,17 +2246,17 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p295.reader.str()).toBe("modH");
     p295.reader.u8(); // joinMode
     expect(p295.reader.str()).toBe("簡介");
-    p295.reader.u32(); // mark
-    expect(p295.reader.u16()).toBe(1); // memberCount
+    expect(p295.reader.u32()).toBe(1); // memberCount (+3948: "%d / %d" numerator, L395723)
+    expect(p295.reader.u16()).toBe(1); // minLevel (+3952: "%dLevel Above", L395803)
     expect(p295.reader.str()).toBe("公告");
-    p295.reader.u32(); // points
-    p295.reader.u8(); // flag
-    p295.reader.u16(); // minLevel
-    p295.reader.u32(); // rank
-    p295.reader.u32(); // secondary
-    expect(p295.reader.u32()).toBe(3); // myGrade3
+    p295.reader.u32(); // points (+4052)
+    p295.reader.u8(); // flag (+4056)
+    expect(p295.reader.u16()).toBe(1); // guildTier 1-based (+4096: GuildGrade(tier-1), L392097)
+    p295.reader.u32(); // mark (+4060)
+    p295.reader.u32(); // rank (+4064)
+    expect(p295.reader.u32()).toBe(3); // myGrade3 (+4068)
     expect(p295.reader.str()).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    p295.reader.u32(); // extra
+    expect(p295.reader.u32()).toBe(50); // memberLimit (+4104: "%d / %d" denominator, L395723)
     expect(p295.reader.remaining).toBe(0);
 
     // Verify C->S 350 -> S->C 306 (sub_5B78E7: 12-field GuildDetail directly, NO leading u8!)
@@ -2269,14 +2269,14 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p306.reader.str()).toBe("測試公會");
     expect(p306.reader.str()).toBe("modH");
     expect(p306.reader.str()).toBe("簡介");
-    p306.reader.u8();
-    p306.reader.u32();
-    expect(p306.reader.u16()).toBe(1);
+    p306.reader.u8(); // joinMode
+    expect(p306.reader.u32()).toBe(1); // memberCount (+2272, L392118)
+    expect(p306.reader.u16()).toBe(1); // minLevel (+2276, L392212)
     expect(p306.reader.str()).toBe("公告");
-    p306.reader.u32();
-    p306.reader.u16();
-    p306.reader.u32();
-    p306.reader.u32();
+    p306.reader.u32(); // points (+2376)
+    expect(p306.reader.u16()).toBe(1); // guildTier 1-based (+2384, L392097)
+    p306.reader.u32(); // mark (+2380)
+    expect(p306.reader.u32()).toBe(50); // memberLimit (+2392, L392118)
     expect(p306.reader.remaining).toBe(0);
 
     // Verify S->C 293 (sub_5AC8D6: NO trailing u32 total!)
@@ -2623,8 +2623,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     const bp1 = await bc1.waitOpcode(4);
     expect(bp1.reader.u8()).toBe(4);
     expect(bp1.reader.u8()).toBe(0);
-    expect(bp1.reader.u16()).toBe(targetDate.getMonth() + 1);
-    expect(bp1.reader.u16()).toBe(targetDate.getDate());
+    const targetTw = new Date(targetDate.getTime() + 8 * 3_600_000);
+    expect(bp1.reader.u16()).toBe(targetTw.getUTCMonth() + 1);
+    expect(bp1.reader.u16()).toBe(targetTw.getUTCDate());
     expect(bp1.reader.remaining).toBe(0);
     bc1.close();
 
@@ -5553,6 +5554,438 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     uC.chClient.close();
     uD.chClient.close();
     uE.chClient.close();
+    await Bun.sleep(25);
+  });
+
+  test("40. Phase 24 deep hardening: CS 293 wardrobe slot 0/0xff, stack-safe consumeOne, SC 295/306 CA.exe fields, basket/memo caps, guild invite binding, Square & battle anti-spoof", async () => {
+    const pA = await loginAndEnterChannel(srv, "p24_a", "pw", 1);
+    const pB = await loginAndEnterChannel(srv, "p24_b", "pw", 1);
+    const pC = await loginAndEnterChannel(srv, "p24_c", "pw", 1);
+    const chA = srv.world.db.getCharacterByNickname("p24_a")!;
+    const chB = srv.world.db.getCharacterByNickname("p24_b")!;
+    const chC = srv.world.db.getCharacterByNickname("p24_c")!;
+
+    // Helper: drain queue & check an opcode is NOT received within ms
+    const expectNoOpcode = async (client: TestClient, op: number, ms = 60): Promise<void> => {
+      let got = false;
+      try {
+        await client.waitOpcode(op, ms);
+        got = true;
+      } catch {
+        got = false;
+      }
+      expect(got).toBe(false);
+    };
+
+    // 1) CS 293 wardrobe preview: includes slot 0 & slot 3, excludes unequipped 0xff (Phase 23 regression fix)
+    srv.world.db.addInventoryItem(chA.id, 1001, 1, 0, "", 0); // equipped in slot 0
+    srv.world.db.addInventoryItem(chA.id, 1002, 1, 0, "", 3); // equipped in slot 3
+    srv.world.db.addInventoryItem(chA.id, 2001, 1, 0, "", 0xff); // unequipped -> MUST be omitted
+    const q293 = PacketWriter.withOpcode(293, 2);
+    q293.str("p24_a");
+    pB.chClient.send(q293);
+    const s221 = await pB.chClient.waitOpcode(221);
+    expect(s221.reader.u8()).toBe(0); // baseCount
+    s221.reader.u16(); // charId
+    expect(s221.reader.u8()).toBe(0);
+    const wCnt = s221.reader.u16();
+    const wIds: number[] = [];
+    for (let i = 0; i < wCnt; i++) wIds.push(s221.reader.u32());
+    expect(s221.reader.u16()).toBe(0);
+    expect(s221.reader.u32()).toBe(0);
+    expect(s221.reader.u32()).toBe(0);
+    expect(s221.reader.remaining).toBe(0);
+    expect(wIds).toEqual([1001, 1002]); // slot 0 & slot 3 included; unequipped 0xff (2001) excluded!
+
+    // 2) Stack-safe consumeOneInventoryItem across CS 287 (rename), CS 310 (gacha), CS 315 (basket hammer), CS 377 (guild mark), CS 383 (guild limit)
+    const renameStack = srv.world.db.addInventoryItem(chA.id, 3003, 3);
+    // Duplicate nickname -> atomic rollback preserves quantity 3
+    const renDup = PacketWriter.withOpcode(287, 2);
+    renDup.u8(0);
+    renDup.str("p24_b");
+    pA.chClient.send(renDup);
+    const s213Fail = await pA.chClient.waitOpcode(213);
+    expect(s213Fail.reader.u8()).toBe(0);
+    expect(srv.world.db.getInventoryItem(chA.id, renameStack.uid)!.quantity).toBe(3);
+
+    // Valid rename -> decrements quantity 3 -> 2 (not wiped!)
+    const renOk = PacketWriter.withOpcode(287, 2);
+    renOk.u8(0);
+    renOk.str("p24_a2");
+    pA.chClient.send(renOk);
+    const s213Ok = await pA.chClient.waitOpcode(213);
+    expect(s213Ok.reader.u8()).toBe(1);
+    expect(srv.world.db.getInventoryItem(chA.id, renameStack.uid)!.quantity).toBe(2);
+
+    // CS 310 gachapon ticket stack x3 -> x2 (and no cash deducted)
+    const accABefore = srv.world.db.getAccountById(chA.account_id)!.cash_balance;
+    const ticketStack = srv.world.db.addInventoryItem(chA.id, 9100, 3);
+    const gacha = PacketWriter.withOpcode(310, 2);
+    gacha.u32(9100);
+    pA.chClient.send(gacha);
+    const s255 = await pA.chClient.waitOpcode(255);
+    expect(s255.reader.u8()).toBe(1);
+    expect(srv.world.db.getInventoryItem(chA.id, ticketStack.uid)!.quantity).toBe(2);
+    expect(srv.world.db.getAccountById(chA.account_id)!.cash_balance).toBe(accABefore);
+
+    // CS 315 basket hammer stack x3 -> x2
+    const hammerStack = srv.world.db.addInventoryItem(chA.id, 9101, 3);
+    const brk = PacketWriter.withOpcode(315, 2);
+    brk.u8(0);
+    brk.u32(1);
+    brk.u32(9101);
+    brk.u32(1);
+    brk.u32(0);
+    pA.chClient.send(brk);
+    const s257 = await pA.chClient.waitOpcode(257);
+    expect(s257.reader.u8()).toBe(1);
+    expect(srv.world.db.getInventoryItem(chA.id, hammerStack.uid)!.quantity).toBe(2);
+
+    // Create guild + CS 377 guild mark stack x2 -> x1 + CS 383 guild limit stack x2 -> x1
+    const mkG = PacketWriter.withOpcode(342, 2);
+    mkG.str("p24_a2");
+    mkG.str("P24公會");
+    mkG.str("簡介24");
+    mkG.str("公告24");
+    mkG.str("P24");
+    mkG.u32(0);
+    pA.chClient.send(mkG);
+    const s296 = await pA.chClient.waitOpcode(296);
+    expect(s296.reader.u8()).toBe(1);
+    expect(s296.reader.str()).toBe("P24公會");
+    const gid = s296.reader.u32();
+
+    const markStack = srv.world.db.addInventoryItem(chA.id, 9102, 2);
+    const useMark = PacketWriter.withOpcode(377, 2);
+    useMark.u32(9102);
+    useMark.u32(0x1234);
+    pA.chClient.send(useMark);
+    const s353 = await pA.chClient.waitOpcode(353);
+    expect(s353.reader.u8()).toBe(0);
+    expect(s353.reader.u32()).toBe(9102);
+    expect(srv.world.db.getInventoryItem(chA.id, markStack.uid)!.quantity).toBe(1);
+
+    const limStack = srv.world.db.addInventoryItem(chA.id, 9103, 2);
+    const useLim = PacketWriter.withOpcode(383, 2);
+    useLim.u32(9103);
+    pA.chClient.send(useLim);
+    const s356 = await pA.chClient.waitOpcode(356);
+    expect(s356.reader.u8()).toBe(0);
+    expect(s356.reader.u32()).toBe(9103);
+    expect(srv.world.db.getInventoryItem(chA.id, limStack.uid)!.quantity).toBe(1);
+
+    // Update min_level = 5 via CS 352 and verify exact SC 295 & SC 306 CA.exe field layout
+    const updG = PacketWriter.withOpcode(352, 2);
+    updG.u32(gid);
+    updG.u8(1); // PublicGuild
+    updG.str("簡介24");
+    updG.u32(5); // min_level = 5
+    updG.str("公告24");
+    pA.chClient.send(updG);
+    expect((await pA.chClient.waitOpcode(312)).reader.u8()).toBe(1);
+
+    const q295 = PacketWriter.withOpcode(335, 2);
+    q295.u8(0);
+    q295.u32(gid);
+    pA.chClient.send(q295);
+    const r295 = (await pA.chClient.waitOpcode(295)).reader;
+    expect(r295.u32()).toBe(3);
+    expect(r295.u8()).toBe(1);
+    expect(r295.u32()).toBe(gid);
+    expect(r295.str()).toBe("P24公會");
+    expect(r295.str()).toBe("p24_a2");
+    expect(r295.u8()).toBe(1); // join_mode
+    expect(r295.str()).toBe("簡介24");
+    expect(r295.u32()).toBe(1); // member_count (NOT mark 0x1234!)
+    expect(r295.u16()).toBe(5); // min_level (NOT member_count 1!)
+    expect(r295.str()).toBe("公告24");
+    expect(r295.u32()).toBe(0); // points
+    expect(r295.u8()).toBe(0); // flag
+    expect(r295.u16()).toBe(1); // 1-based guildTier (GuildGrade0)
+    expect(r295.u32()).toBe(0x1234); // guild mark
+    expect(r295.u32()).toBe(1); // rank
+    expect(r295.u32()).toBe(3); // myClientGrade
+    expect(r295.str()).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(r295.u32()).toBe(60); // expanded member_limit!
+    expect(r295.remaining).toBe(0);
+
+    const q306 = PacketWriter.withOpcode(350, 2);
+    q306.str("p24_a2");
+    q306.u32(gid);
+    pA.chClient.send(q306);
+    const r306 = (await pA.chClient.waitOpcode(306)).reader;
+    expect(r306.u32()).toBe(gid);
+    expect(r306.str()).toBe("P24公會");
+    expect(r306.str()).toBe("p24_a2");
+    expect(r306.str()).toBe("簡介24");
+    expect(r306.u8()).toBe(1);
+    expect(r306.u32()).toBe(1); // member_count
+    expect(r306.u16()).toBe(5); // min_level
+    expect(r306.str()).toBe("公告24");
+    expect(r306.u32()).toBe(0); // points
+    expect(r306.u16()).toBe(1); // guildTier
+    expect(r306.u32()).toBe(0x1234); // mark
+    expect(r306.u32()).toBe(60); // member_limit (NOT unix timestamp!)
+    expect(r306.remaining).toBe(0);
+
+    // 3) CS 318 basket item cap at 64 + clear with itemId=0
+    for (let i = 0; i < 68; i++) {
+      expect(srv.world.db.addBasketItem(chA.id, 1001, "x") > 0).toBe(i < 64);
+    }
+    const addExtra = PacketWriter.withOpcode(318, 2);
+    addExtra.u32(1002);
+    addExtra.u8(0);
+    pA.chClient.send(addExtra);
+    const s258Full = await pA.chClient.waitOpcode(258);
+    expect(s258Full.reader.u32()).toBe(64);
+    const clr = PacketWriter.withOpcode(318, 2);
+    clr.u32(0);
+    clr.u8(0);
+    pA.chClient.send(clr);
+    expect((await pA.chClient.waitOpcode(258)).reader.u32()).toBe(0);
+
+    // 4) CS 286 atomic sell-back + double-sell rejection & cache sync
+    const sellRow = srv.world.db.addInventoryItem(chB.id, 1001, 1);
+    const lucciBeforeSell = srv.world.db.getCharacterById(chB.id)!.lucci;
+    const sellPkt = PacketWriter.withOpcode(286, 2);
+    sellPkt.u32(1001);
+    sellPkt.u32(sellRow.uid);
+    pB.chClient.send(sellPkt);
+    const s212Ok = await pB.chClient.waitOpcode(212);
+    expect(s212Ok.reader.u8()).toBe(0);
+    expect(s212Ok.reader.str()).toBe("p24_b");
+    expect(s212Ok.reader.u32()).toBe(1001);
+    expect(s212Ok.reader.u32()).toBe(sellRow.uid);
+    const payout = s212Ok.reader.u32();
+    expect(srv.world.db.getCharacterById(chB.id)!.lucci).toBe(lucciBeforeSell + payout);
+    // Double sell same uid fails cleanly with status=1 and no extra Lucci
+    const sellAgain = PacketWriter.withOpcode(286, 2);
+    sellAgain.u32(sellRow.uid);
+    sellAgain.u32(sellRow.uid);
+    pB.chClient.send(sellAgain);
+    expect((await pB.chClient.waitOpcode(212)).reader.u8()).toBe(1);
+    expect(srv.world.db.getCharacterById(chB.id)!.lucci).toBe(lucciBeforeSell + payout);
+
+    // 4b) CS 283 atomic gift debit + SC 238 ack + SC 204 live push + cache sync
+    const gLucciBefore = srv.world.db.getCharacterById(chA.id)!.lucci;
+    const gCashBefore = srv.world.db.getAccountById(chA.account_id)!.cash_balance;
+    const gPkt = PacketWriter.withOpcode(283, 2);
+    gPkt.u32(1001); // catalog item 1001
+    gPkt.str("p24_b");
+    gPkt.str("禮物測試");
+    pA.chClient.send(gPkt);
+    const s238Gift = await pA.chClient.waitOpcode(238);
+    expect(s238Gift.reader.str()).toBe("p24_b");
+    expect(s238Gift.reader.u32()).toBe(1001);
+    s238Gift.reader.raw(8); // oleDate
+    expect(s238Gift.reader.u8()).toBe(0);
+    const s204Push = await pB.chClient.waitOpcode(204);
+    expect(s204Push.reader.u8()).toBe(1);
+    const gLucciAfter = srv.world.db.getCharacterById(chA.id)!.lucci;
+    const gCashAfter = srv.world.db.getAccountById(chA.account_id)!.cash_balance;
+    expect(gLucciAfter < gLucciBefore || gCashAfter < gCashBefore).toBe(true);
+    const sessA = [...srv.world.sessions].find((s) => s.primary?.character.id === chA.id && s.service === "channel")!;
+    expect(sessA.primary!.character.lucci).toBe(gLucciAfter);
+    expect(sessA.primary!.account.cash_balance).toBe(gCashAfter);
+
+    // 5) CS 300 memo inbox cap (100 -> code 14 BoxFull)
+    for (let i = 0; i < 100; i++) {
+      srv.world.db.addMemo(chC.id, "seed", `m${i}`);
+    }
+    const mFull = PacketWriter.withOpcode(300, 2);
+    mFull.str("p24_b");
+    mFull.str("p24_c");
+    mFull.str("overflow");
+    pB.chClient.send(mFull);
+    expect((await pB.chClient.waitOpcode(242)).reader.u8()).toBe(14); // BoxFull
+
+    // 6) CS 354 / CS 357 pendingGuildInvite binding & anti-spoof
+    // Unsolicited CS 357 from pC claiming inviter pA must NOT deliver SC 315 to pA or pC
+    const spoof357 = PacketWriter.withOpcode(357, 2);
+    spoof357.u8(1);
+    spoof357.str("fakeVictim");
+    spoof357.str("p24_a2");
+    pC.chClient.send(spoof357);
+    await expectNoOpcode(pA.chClient, 315, 60);
+
+    // Self-invite rejected
+    const selfInv = PacketWriter.withOpcode(354, 2);
+    selfInv.str("p24_a2");
+    selfInv.str("p24_a2");
+    pA.chClient.send(selfInv);
+    await expectNoOpcode(pA.chClient, 311, 50);
+
+    // Legitimate CS 354 pA -> pB sets pendingGuildInvite
+    const realInv = PacketWriter.withOpcode(354, 2);
+    realInv.str("p24_a2");
+    realInv.str("p24_b");
+    pA.chClient.send(realInv);
+    const s311 = await pB.chClient.waitOpcode(311);
+    expect(s311.reader.str()).toBe("p24_a2");
+
+    // pB replies with spoofed targetName & inviterName -> delivered ONLY to real inviter pA with real nick "p24_b"
+    const replySpoof = PacketWriter.withOpcode(357, 2);
+    replySpoof.u8(3);
+    replySpoof.str("impersonated");
+    replySpoof.str("p24_c");
+    pB.chClient.send(replySpoof);
+    const s315 = await pA.chClient.waitOpcode(315);
+    expect(s315.reader.u8()).toBe(3);
+    expect(s315.reader.str()).toBe("p24_b");
+    await expectNoOpcode(pC.chClient, 315, 50);
+
+    // Replaying CS 357 after consumption is ignored
+    const replyReplay = PacketWriter.withOpcode(357, 2);
+    replyReplay.u8(1);
+    replyReplay.str("p24_b");
+    replyReplay.str("p24_a2");
+    pB.chClient.send(replyReplay);
+    await expectNoOpcode(pA.chClient, 315, 50);
+
+    // 7) CS 71 & CS 103 status_flag persisted via DB helper
+    const st71 = PacketWriter.withOpcode(71, 2);
+    st71.u8(7);
+    pB.chClient.send(st71);
+    await Bun.sleep(25);
+    expect(srv.world.db.getCharacterById(chB.id)!.status_flag).toBe(7);
+
+    // 8) Square anti-spoof (CS 372/370/373/374/375) + leaveSquare PK challenge cleanup on slot reuse
+    const joinSq = async (user: string, authKey: number, charId: number): Promise<{ c: TestClient; slot: number }> => {
+      const c = await TestClient.open(srv.ports.squareTcp);
+      const auth = PacketWriter.withOpcode(6, 2);
+      auth.u8(1);
+      auth.str(user);
+      auth.u32(authKey);
+      c.send(auth);
+      await c.waitOpcode(327);
+      const entry = [...srv.world.squarePlayers.entries()].find(([, sp]) => sp.session.primary?.character.id === charId);
+      expect(entry).toBeDefined();
+      return { c, slot: entry![0] };
+    };
+    const sqA = await joinSq("p24_a", pA.authKey, chA.id);
+    const sqB = await joinSq("p24_b", pB.authKey, chB.id);
+    await sqA.c.waitOpcode(330);
+
+    // CS 372 movement with spoofed low u16 slot (999) -> SC 332 rewrites low u16 to sqA.slot
+    const mv = PacketWriter.withOpcode(372, 2);
+    const raw8 = new Uint8Array(8);
+    const dv = new DataView(raw8.buffer);
+    dv.setUint16(0, 999, true);
+    dv.setUint16(2, 120, true);
+    dv.setUint16(4, 240, true);
+    dv.setUint8(6, 2);
+    mv.raw(raw8);
+    sqA.c.send(mv);
+    const s332 = await sqB.c.waitOpcode(332);
+    expect(s332.reader.u16()).toBe(1);
+    const out8 = s332.reader.raw(8);
+    const outDv = new DataView(out8.buffer, out8.byteOffset, 8);
+    expect(outDv.getUint16(0, true)).toBe(sqA.slot);
+    expect(outDv.getUint16(2, true)).toBe(120);
+
+    // CS 370 pick item, CS 373 emoticon, CS 374 state, CS 375 domino link all ignore spoofed slot
+    const spPick = PacketWriter.withOpcode(370, 2);
+    spPick.u16(sqB.slot); spPick.u8(2); spPick.u8(3); spPick.u8(4); spPick.u8(1);
+    sqA.c.send(spPick);
+    expect((await sqB.c.waitOpcode(341)).reader.u16()).toBe(sqA.slot);
+
+    const spEmo = PacketWriter.withOpcode(373, 2);
+    spEmo.u16(sqB.slot); spEmo.u8(5); spEmo.u16(0);
+    sqA.c.send(spEmo);
+    expect((await sqB.c.waitOpcode(333)).reader.u16()).toBe(sqA.slot);
+
+    const spState = PacketWriter.withOpcode(374, 2);
+    spState.u16(sqB.slot); spState.u8(2);
+    sqA.c.send(spState);
+    expect((await sqB.c.waitOpcode(334)).reader.u16()).toBe(sqA.slot);
+
+    const spDom = PacketWriter.withOpcode(376, 2);
+    spDom.u16(sqB.slot); spDom.u32(77777); spDom.u8(1); spDom.u8(1);
+    sqA.c.send(spDom);
+    expect((await sqB.c.waitOpcode(347)).reader.u16()).toBe(sqA.slot);
+
+    // PK challenge from sqA -> sqB, then sqA leaves & sqC reuses sqA's freed slot -> stale accept must fail!
+    const pkAsk = PacketWriter.withOpcode(379, 2);
+    pkAsk.u16(sqA.slot);
+    pkAsk.u16(sqB.slot);
+    sqA.c.send(pkAsk);
+    expect((await sqB.c.waitOpcode(350)).reader.u16()).toBe(sqA.slot);
+
+    const departedSlot = sqA.slot;
+    const sqBSess = srv.world.squarePlayers.get(sqB.slot)!.session;
+    expect(sqBSess.pendingPkChallenges.has(departedSlot)).toBe(true);
+    sqA.c.close();
+    expect((await sqB.c.waitOpcode(331)).reader.u16()).toBe(departedSlot);
+    expect(sqBSess.pendingPkChallenges.has(departedSlot)).toBe(false);
+
+    const sqC = await joinSq("p24_c", pC.authKey, chC.id);
+    const staleReply = PacketWriter.withOpcode(380, 2);
+    staleReply.u16(sqB.slot);
+    staleReply.u16(departedSlot);
+    staleReply.u8(0); // accept stale challenge from departed slot
+    sqB.c.send(staleReply);
+    const staleDeny = await sqB.c.waitOpcode(351);
+    staleDeny.reader.u16();
+    expect(staleDeny.reader.u8()).toBe(2); // PlayWithInvalidReqUser (cleared when sqA departed!)
+    await expectNoOpcode(sqC.c, 351, 50);
+    await expectNoOpcode(sqC.c, 352, 40);
+
+    // 9) Battle slotIdx anti-spoof on CS 110 (push block) & CS 111 (pick item)
+    const cr = PacketWriter.withOpcode(75, 2);
+    cr.str("p24_room"); cr.str(""); cr.u8(0); cr.u8(0); cr.u8(0); cr.u8(0);
+    pA.chClient.send(cr);
+    const s82 = await pA.chClient.waitOpcode(82);
+    expect(s82.reader.u8()).toBe(0);
+    const rId = s82.reader.u16();
+    const rKey = s82.reader.u32();
+
+    const jn = PacketWriter.withOpcode(76, 2);
+    jn.u16(rId); jn.u32(rKey); jn.str(""); jn.u8(1); jn.u8(0);
+    pB.chClient.send(jn);
+    await pB.chClient.waitOpcode(83);
+
+    const rdy = PacketWriter.withOpcode(85, 2);
+    rdy.u8(1);
+    pB.chClient.send(rdy);
+    await Bun.sleep(20);
+
+    const stG = PacketWriter.withOpcode(93, 2);
+    stG.u32(1); stG.u32(0); stG.u8(0); stG.u32(1);
+    pA.chClient.send(stG);
+    await pA.chClient.waitOpcode(115);
+    await pB.chClient.waitOpcode(115);
+
+    const ack130 = PacketWriter.withOpcode(130, 2);
+    ack130.u8(0);
+    pA.chClient.send(ack130);
+    pB.chClient.send(ack130);
+    await pA.chClient.waitOpcode(137);
+    await pB.chClient.waitOpcode(137);
+
+    // pB (slot 1) spoofing slot 0 on CS 110 & CS 111 -> silently dropped!
+    const badPush = PacketWriter.withOpcode(110, 2);
+    badPush.u8(1); badPush.u8(1); badPush.u8(2); badPush.u8(1); badPush.u8(0); badPush.u8(0);
+    pB.chClient.send(badPush);
+    await expectNoOpcode(pA.chClient, 143, 50);
+
+    const badPick = PacketWriter.withOpcode(111, 2);
+    badPick.u8(0); badPick.u8(2); badPick.u8(3); badPick.u8(1); badPick.u8(1);
+    pB.chClient.send(badPick);
+    await expectNoOpcode(pA.chClient, 144, 50);
+
+    // pB (slot 1) using its own slot 1 -> succeeds!
+    const goodPush = PacketWriter.withOpcode(110, 2);
+    goodPush.u8(1); goodPush.u8(1); goodPush.u8(2); goodPush.u8(1); goodPush.u8(0); goodPush.u8(1);
+    pB.chClient.send(goodPush);
+    const s143 = await pA.chClient.waitOpcode(143);
+    s143.reader.raw(5);
+    expect(s143.reader.u8()).toBe(1);
+
+    sqB.c.close();
+    sqC.c.close();
+    pA.chClient.close();
+    pB.chClient.close();
+    pC.chClient.close();
     await Bun.sleep(25);
   });
 });

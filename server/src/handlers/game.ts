@@ -229,10 +229,17 @@ export function handleExplodeBomb(world: WorldState, session: ClientSession, r: 
   broadcastRoom(world, room, w);
 }
 
+/** Returns true when `session` owns `slotIdx` (including 2P split-screen) or hosts an AI slot. */
+function canControlSlot(room: GameRoom, session: ClientSession, slotIdx: number): boolean {
+  const sl = room.slots[slotIdx];
+  if (!sl) return false;
+  return sl.session === session || (sl.state === "ai" && room.hostSlot === session.slotIdx);
+}
+
 /** C->S 110: Push map block -> S->C 143 (sub_5188E5). */
 export function handlePushBlock(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room) return;
+  if (!room || r.remaining < 6) return;
 
   const srcX = r.u8();
   const srcY = r.u8();
@@ -240,6 +247,7 @@ export function handlePushBlock(world: WorldState, session: ClientSession, r: Pa
   const dstY = r.u8();
   const dir = r.u8();
   const slotIdx = r.u8();
+  if (!canControlSlot(room, session, slotIdx)) return;
 
   const w = PacketWriter.withOpcode(143, 3);
   w.u8(srcX);
@@ -262,6 +270,7 @@ export function handlePickItem(world: WorldState, session: ClientSession, r: Pac
   if (!room || r.remaining < 5) return;
 
   const slotIdx = r.u8();
+  if (!canControlSlot(room, session, slotIdx)) return;
   const tileY = r.u8();
   const tileX = r.u8();
   const objIdx = r.u8();
@@ -305,11 +314,12 @@ export function handlePickItem(world: WorldState, session: ClientSession, r: Pac
 /** C->S 112: Destroy dropped map item by explosion -> S->C 145 (sub_518971). */
 export function handleDestroyItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room) return;
+  if (!room || r.remaining < 3) return;
 
   const slotIdx = r.u8();
   const tileX = r.u8();
   const tileY = r.u8();
+  if (slotIdx >= room.slots.length) return;
 
   const w = PacketWriter.withOpcode(145, 3);
   w.u8(slotIdx);

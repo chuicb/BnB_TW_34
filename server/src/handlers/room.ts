@@ -35,6 +35,7 @@
  *   S->C 136  (sub_62A5B7): u8 hostSlot (P2P host slot index; emit S->C 105 too to toggle PRE_Bt_Start!)
  */
 
+import { randomBytes } from "node:crypto";
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import {
   buildSlotAccessoryFromInventory,
@@ -230,9 +231,11 @@ export function handleJoinRoom(world: WorldState, session: ClientSession, r: Pac
       charIds.push(...maybePwd.charIds);
     } else {
       r.seek(mark);
-      r.u8(); // 0 = invited
-      const pCnt = Math.min(2, Math.max(1, r.u8()));
-      for (let i = 0; i < pCnt; i++) charIds.push(r.u8());
+      if (r.remaining >= 1) r.u8(); // 0 = invited
+      if (r.remaining >= 1) {
+        const pCnt = Math.min(2, Math.max(1, r.u8()));
+        for (let i = 0; i < pCnt && r.remaining >= 1; i++) charIds.push(r.u8());
+      }
     }
   }
 
@@ -915,7 +918,7 @@ export function handleRoomMiscAction(world: WorldState, session: ClientSession, 
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
   p.character.status_flag = optionVal;
-  world.db.db.query("UPDATE characters SET status_flag = ? WHERE id = ?").run(optionVal, p.character.id);
+  world.db.updateCharacterStatusFlag(p.character.id, optionVal);
 }
 
 /** C->S 93: Host starts game -> S->C 115 (sub_5015A8 -> stage 13 CGameStage). */
@@ -941,7 +944,7 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
     room.matchReturnTimer = undefined;
   }
   room.roundId = world.nextRoundNumber();
-  room.randSeed = (Math.random() * 0xffffffff) >>> 0;
+  room.randSeed = randomBytes(4).readUInt32LE(0);
   room.mapSeq = (room.mapSeq + 1) & 0xffff;
   room.matchStartedAt = Date.now();
   room.bombs.clear();

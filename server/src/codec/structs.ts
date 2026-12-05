@@ -507,7 +507,23 @@ export function fromClientGuildGrade(clientGrade: number): number {
   return 5;
 }
 
-/** GuildStageInfo (S->C 295, sub_5BDDF3, 16 fields when hasGuild != 0). */
+/** 1-based guild grade tier (CA.exe L392097 looks up `"GuildGrade%d", tier - 1` -> GuildGrade0..4). */
+export function computeGuildTier(points: number): number {
+  if (points >= 100_000) return 5;
+  if (points >= 30_000) return 4;
+  if (points >= 10_000) return 3;
+  if (points >= 2_000) return 2;
+  return 1;
+}
+
+/**
+ * GuildStageInfo (S->C 295, sub_5BDDF3 L396449, 16 fields when hasGuild != 0).
+ * Verified offsets against CGuildStage display (L395719..395839):
+ *   +3948 (u32) = member_count (`"%d / %d"` numerator at L395723 & pagination sub_5B9D33 at L396515)
+ *   +3952 (u16) = min_level (`"%dLevel Above"` at L395803)
+ *   +4096 (u16) = 1-based guildTier (`GuildGrade(tier - 1)` at L392097)
+ *   +4104 (u32) = member_limit (`"%d / %d"` denominator at L395723)
+ */
 export function writeGuildStageInfo(
   w: PacketWriter,
   g: GuildRow,
@@ -519,33 +535,40 @@ export function writeGuildStageInfo(
   w.str(g.master_name);
   w.u8(g.join_mode);
   w.str(g.intro);
-  w.u32(g.mark);
-  w.u16(g.member_count);
+  w.u32(g.member_count);
+  w.u16(Math.min(0xffff, Math.max(0, g.min_level)));
   w.str(g.notice);
   w.u32(g.points);
-  w.u8(0); // status/emblem flag
-  w.u16(g.min_level);
-  w.u32(rank); // rank / wins
-  w.u32(0); // secondary stat / losses
+  w.u8(0); // status/emblem flag (+4056)
+  w.u16(computeGuildTier(g.points)); // 1-based tier (+4096)
+  w.u32(g.mark); // guild mark code (+4060)
+  w.u32(rank); // rank (+4064)
   w.u32(myClientGrade); // checked == 3 for guild master admin controls (sub_5BDDF3 L55-67)
   w.str(formatDateStr(g.created_at));
-  w.u32(0); // extra flag
+  w.u32(g.member_limit); // member_limit (+4104)
 }
 
-/** GuildDetail (S->C 306, sub_5B78E7 / sub_5C0586, 12 fields directly — no leading u8). */
-export function writeGuildDetail(w: PacketWriter, g: GuildRow, rank = 1): void {
+/**
+ * GuildDetail (S->C 306, sub_5B78E7 L391653 / sub_5C0586, 12 fields directly — no leading u8).
+ * Verified offsets against CGuildInfoDlg display (L392095..392212):
+ *   +2272 (u32) = member_count (`"%d / %d"` numerator at L392118)
+ *   +2276 (u16) = min_level (`"%d %s%s"` Level Above at L392212)
+ *   +2384 (u16) = 1-based guildTier (`GuildGrade(tier - 1)` at L392097)
+ *   +2392 (u32) = member_limit (`"%d / %d"` denominator at L392118)
+ */
+export function writeGuildDetail(w: PacketWriter, g: GuildRow): void {
   w.u32(g.id);
   w.str(g.name);
   w.str(g.master_name);
   w.str(g.intro);
   w.u8(g.join_mode);
-  w.u32(g.mark);
-  w.u16(g.member_count);
+  w.u32(g.member_count);
+  w.u16(Math.min(0xffff, Math.max(0, g.min_level)));
   w.str(g.notice);
   w.u32(g.points);
-  w.u16(g.min_level);
-  w.u32(rank);
-  w.u32(Math.floor(g.created_at / 1000));
+  w.u16(computeGuildTier(g.points));
+  w.u32(g.mark);
+  w.u32(g.member_limit);
 }
 
 /** GuildMember (S->C 297/301/302). */

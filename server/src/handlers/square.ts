@@ -132,7 +132,11 @@ export function leaveSquare(world: WorldState, session: ClientSession): void {
   if (session.squareSlot < 0) return;
   const slotIdx = session.squareSlot;
   session.squareSlot = -1;
+  session.pendingPkChallenges.clear();
   world.squarePlayers.delete(slotIdx);
+  for (const other of world.squarePlayers.values()) {
+    other.session.pendingPkChallenges.delete(slotIdx);
+  }
 
   if (world.squarePlayers.size === 0) {
     world.squareDominoes.clear();
@@ -147,8 +151,10 @@ export function leaveSquare(world: WorldState, session: ClientSession): void {
 export function handleSquareMove(world: WorldState, session: ClientSession, r: PacketReader): void {
   const sp = world.squarePlayers.get(session.squareSlot);
   if (!sp || r.remaining < 8) return;
-  const raw8 = r.raw(8);
+  const raw8 = Uint8Array.from(r.raw(8));
   const dv = new DataView(raw8.buffer, raw8.byteOffset, 8);
+  // Overwrite low u16 slot index with authoritative session.squareSlot to block movement spoofing.
+  dv.setUint16(0, session.squareSlot & 0xffff, true);
   const w0 = dv.getUint32(0, true);
   const w1 = dv.getUint32(4, true);
   sp.x = (w0 >>> 16) & 0xffff;
@@ -209,7 +215,8 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
  */
 export function handleSquarePickItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (session.squareSlot < 0 || r.remaining < 6) return;
-  const slotIdx = r.u16();
+  r.u16(); // client slotIdx (use authoritative session.squareSlot)
+  const slotIdx = session.squareSlot;
   const tileX = r.u8();
   const tileY = r.u8();
   const itemObjId = r.u8();
@@ -241,8 +248,9 @@ export function handleSquareBubble(world: WorldState, session: ClientSession, r:
 
 /** C->S 373: Square emoticon / action -> S->C 333 (sub_5E9803: u16 slot, u8 action, u16 item, u8 0). */
 export function handleSquareEmoticon(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.squareSlot < 0) return;
-  const slotIdx = r.u16();
+  if (session.squareSlot < 0 || r.remaining < 3) return;
+  r.u16(); // client slotIdx (use authoritative session.squareSlot)
+  const slotIdx = session.squareSlot;
   const actionId = r.u8();
   const itemId = r.remaining >= 2 ? r.u16() : 0;
   const w = PacketWriter.withOpcode(333, 3);
@@ -256,8 +264,9 @@ export function handleSquareEmoticon(world: WorldState, session: ClientSession, 
 /** C->S 374 / 392: Square state sync -> S->C 334 (sub_5EB1A0: u16 slot, u8 state). */
 export function handleSquareState(world: WorldState, session: ClientSession, r: PacketReader): void {
   const sp = world.squarePlayers.get(session.squareSlot);
-  if (!sp) return;
-  const slotIdx = r.u16();
+  if (!sp || r.remaining < 3) return;
+  r.u16(); // client slotIdx (use authoritative session.squareSlot)
+  const slotIdx = session.squareSlot;
   const state = r.u8();
   sp.state = state;
   const w = PacketWriter.withOpcode(334, 3);
@@ -346,7 +355,8 @@ export function handleSquareMiscSync(_world: WorldState, session: ClientSession,
  */
 export function handleSquareExtraInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (session.squareSlot < 0) return;
-  const slotIdx = r.remaining >= 2 ? r.u16() : session.squareSlot;
+  if (r.remaining >= 2) r.u16(); // client slotIdx (use authoritative session.squareSlot)
+  const slotIdx = session.squareSlot;
   const dominoId = r.remaining >= 4 ? r.u32() : 0;
   const tileX = r.remaining >= 1 ? r.u8() : 0;
   const tileY = r.remaining >= 1 ? r.u8() : 0;
@@ -453,7 +463,9 @@ export function handleSquareRoomShortcut(world: WorldState, session: ClientSessi
   if (!session.isAuthenticated) return;
   const ch = world.config.channels[0];
   if (!ch) return;
-  const existing = [...world.getChannelRooms(ch.id).values()].find((rm) => !rm.isPlaying && !rm.password);
+  const existing = [...world.getChannelRooms(ch.id).values()].find(
+    (rm) => !rm.isPlaying && !rm.password && rm.slots.some((s) => s.state === "open"),
+  );
   const rm =
     existing ??
     world.createRoom({

@@ -363,14 +363,14 @@ u32 guildId;
 str guildName;
 str masterName;
 str intro;
-u8  joinMode;
-u32 guildMark;
-u16 memberCount;
-str notice;
-u32 points;
-u16 minLevel;
-u32 rank;
-u32 createInfo;
+u8  joinMode;     // 0=PrivateGuild, 1=PublicGuild
+u32 memberCount;  // +2272: "%d / %d" numerator (CA.exe L392118)
+u16 minLevel;     // +2276: "%d Level Above" (CA.exe L392212)
+str notice;       // +2328: CGuildInfoDlg edit box (CA.exe L391712)
+u32 points;       // +2376
+u16 guildTier;    // +2384: 1-based GuildGrade(tier - 1) (CA.exe L392097)
+u32 guildMark;    // +2380
+u32 memberLimit;  // +2392: "%d / %d" denominator (CA.exe L392118)
 ```
 
 ### `GuildMember`（S→C `297, 301, 302`：`sub_5B591F` / `sub_5BB834` / `sub_5BB9A0`）

@@ -358,6 +358,10 @@ export class GameDatabase {
       );
   }
 
+  public updateCharacterStatusFlag(charId: number, flag: number): void {
+    this.db.query("UPDATE characters SET status_flag = ? WHERE id = ?").run(flag & 0xff, charId);
+  }
+
   public adjustLucci(charId: number, delta: number): number {
     this.db
       .query("UPDATE characters SET lucci = MIN(?, MAX(0, lucci + ?)) WHERE id = ?")
@@ -452,6 +456,21 @@ export class GameDatabase {
     return res.changes > 0;
   }
 
+  /**
+   * Consume exactly 1 unit from an inventory row: decrements `quantity` when `quantity > 1`,
+   * otherwise deletes the row. Returns `true` iff a matching row belonging to `charId` was updated/deleted.
+   */
+  public consumeOneInventoryItem(charId: number, uid: number): boolean {
+    const dec = this.db
+      .query("UPDATE inventory SET quantity = quantity - 1 WHERE char_id = ? AND uid = ? AND quantity > 1")
+      .run(charId, uid);
+    if (dec.changes > 0) return true;
+    const del = this.db
+      .query("DELETE FROM inventory WHERE char_id = ? AND uid = ? AND quantity <= 1")
+      .run(charId, uid);
+    return del.changes > 0;
+  }
+
   public updateInventoryEquip(charId: number, uid: number, equipSlot: number): void {
     this.db.query("UPDATE inventory SET equip_slot = ? WHERE char_id = ? AND uid = ?").run(equipSlot, charId, uid);
   }
@@ -498,6 +517,14 @@ export class GameDatabase {
     return this.db
       .query("SELECT * FROM gifts WHERE to_char_id = ? AND claimed = 0 ORDER BY id DESC")
       .all(charId) as GiftRow[];
+  }
+
+  public rejectGift(charId: number, giftId: number): boolean {
+    return (
+      this.db
+        .query("UPDATE gifts SET claimed = 1 WHERE id = ? AND to_char_id = ? AND claimed = 0")
+        .run(giftId, charId).changes > 0
+    );
   }
 
   public claimGift(
@@ -577,6 +604,11 @@ export class GameDatabase {
     return this.db
       .query("SELECT * FROM memos WHERE to_char_id = ? ORDER BY id DESC LIMIT 50")
       .all(charId) as MemoRow[];
+  }
+
+  public countMemos(charId: number): number {
+    const row = this.db.query("SELECT COUNT(*) AS c FROM memos WHERE to_char_id = ?").get(charId) as { c: number };
+    return row.c;
   }
 
   public countUnreadMemos(charId: number): number {
@@ -1226,7 +1258,11 @@ export class GameDatabase {
       .all(charId) as Array<{ id: number; item_id: number; param_a: number; param_b: number; label: string }>;
   }
 
-  public addBasketItem(charId: number, itemId: number, label = ""): number {
+  public addBasketItem(charId: number, itemId: number, label = "", maxItems = 64): number {
+    const countRow = this.db
+      .query("SELECT COUNT(*) AS c FROM basket_items WHERE char_id = ?")
+      .get(charId) as { c: number };
+    if (countRow.c >= maxItems) return 0;
     const res = this.db
       .query("INSERT INTO basket_items (char_id, item_id, param_a, param_b, label, created_at) VALUES (?, ?, 1, 0, ?, ?)")
       .run(charId, itemId, label, Date.now());

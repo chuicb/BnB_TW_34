@@ -56,7 +56,7 @@
 | `292` | `0x0124` | `sub_5AC6F9` | `u16 cnt, cnt × GuildBrief, u32 totalCount` | 瀏覽公會清單分頁（對應 `C→S 336`） |
 | `293` | `0x0125` | `sub_5AC8D6` | `u16 cnt, cnt × GuildBrief`（`0`=`NoSearchResult`） | 搜尋公會結果（對應 `C→S 343`） |
 | `294` | `0x0126` | `sub_5B735C` | `u32 total, u16 cnt, cnt × (u32 postId, str author, str titleOrBody, str date)` | 公會留言板／公告清單（對應 `C→S 337`） |
-| `295` | `0x0127` | `sub_5BDDF3` | `u32 myGrade, u8 hasGuild`, *`[if !=0: u32 id, str name, str master, u8 joinMode, str intro, u32 mark, u16 memCnt, str notice, u32 pts, u8 f1, u16 minLv, u32 r1, u32 r2, u32 myGrade3, str createdDate, u32 f2]`*（`myGrade3==3` 啟用會長管理介面） | 公會完整資訊（對應 `C→S 335`） |
+| `295` | `0x0127` | `sub_5BDDF3` | `u32 myGrade, u8 hasGuild`, *`[if !=0: u32 id, str name, str master, u8 joinMode, str intro, u32 memberCount (+3948), u16 minLevel (+3952), str notice, u32 pts, u8 f1, u16 guildTier (+4096, 1-based), u32 mark (+4060), u32 rank (+4064), u32 myGrade3 (+4068), str createdDate, u32 memberLimit (+4104)]`*（`myGrade3==3` 啟用會長管理介面；`"%d / %d"` = `memberCount / memberLimit`） | 公會完整資訊（對應 `C→S 335`） |
 | `296` | `0x0128` | `5AEFAE` / `5C28D0` | `u8 ok`（**非零成功：`1`=成功、`0`=失敗**）, *`[if ok!=0: str guildName, u32 guildId]`* | **建立公會結果**（對應 `C→S 342`） |
 | `297` | `0x0129` | `sub_5BB9A0` | `u16 cnt, cnt × GuildMember`（`0`=`NoSearchResult`） | 搜尋公會成員結果（對應 `C→S 344`） |
 | `298` | `0x012A` | `59A573` / `4DFC86` | `u8 code`（`0`=`CannotJoinGuild`, `1`=`GuildJoinSuccess`＋`sub_4DC7EC(2)`, `2`=`GuildWaitRequest`＋`sub_4DC7EC(1)`, `3`=`CannotJoinOverflow`, `4`=`CannotJoinLevellimit`）, `u8 pIdx, str name`, *`[if code==1: u32 guildId, u32 mark]`* | **申請／核准入會結果**（對應 `C→S 340` 及 `C→S 339` 核准推播） |
