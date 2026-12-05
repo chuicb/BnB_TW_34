@@ -196,13 +196,33 @@ export class WorldState {
   }
 
   public issueAuthToken(entry: Omit<AuthTokenEntry, "authKey" | "issuedAt">): AuthTokenEntry {
+    const now = Date.now();
+    // Prune stale tokens (>24h old and no longer held by any active session) to bound memory over long uptimes.
+    if (this.authTokens.size > 1000) {
+      this.pruneStaleAuthTokens(now, 86_400_000);
+    }
     const token: AuthTokenEntry = {
       ...entry,
       authKey: this.allocateAuthKey(),
-      issuedAt: Date.now(),
+      issuedAt: now,
     };
     this.authTokens.set(token.authKey, token);
     return token;
+  }
+
+  public pruneStaleAuthTokens(now = Date.now(), maxAgeMs = 86_400_000): number {
+    const activeKeys = new Set<number>();
+    for (const s of this.sessions) {
+      for (const pl of s.players) activeKeys.add(pl.authKey);
+    }
+    let removed = 0;
+    for (const [key, tok] of this.authTokens) {
+      if (now - tok.issuedAt > maxAgeMs && !activeKeys.has(key)) {
+        this.authTokens.delete(key);
+        removed++;
+      }
+    }
+    return removed;
   }
 
   public findOnlineByAccountId(accountId: number, service?: ClientSession["service"]): ClientSession | undefined {

@@ -5021,4 +5021,99 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     u1.chClient.close();
     u2.chClient.close();
   });
+
+  test("38. Phase 22 hardening: RX buffer cap, TX partial-write drain queue & 4 MiB limit, FIFO async dispatch order, stale authToken pruning", async () => {
+    const { FramingError, MAX_RX_BUFFER_BYTES, ServerFrameCodec } = await import("../src/crypto/framing.ts");
+    const { ClientSession, MAX_PENDING_TX_BYTES } = await import("../src/net/session.ts");
+
+    // 1) RX buffer overflow guard rejects oversized chunk before unbounded buffering
+    const codec = new ServerFrameCodec(3);
+    codec.encodeConnect(new Uint8Array(12), 0x123456);
+    expect(() => codec.pushClientBytes(new Uint8Array(MAX_RX_BUFFER_BYTES + 1))).toThrow(FramingError);
+
+    // 2) TX partial-write backpressure queue preserves exact byte order across drain() cycles
+    const writtenChunks: Uint8Array[] = [];
+    let maxBytesPerWrite = 3;
+    let ended = false;
+    const fakeSocket = {
+      remoteAddress: "127.0.0.1",
+      write(data: Uint8Array) {
+        if (maxBytesPerWrite <= 0) return 0;
+        const n = Math.min(data.length, maxBytesPerWrite);
+        writtenChunks.push(data.slice(0, n));
+        return n;
+      },
+      end() {
+        ended = true;
+      },
+    } as unknown as ConstructorParameters<typeof ClientSession>[1];
+
+    const sess = new ClientSession("channel", fakeSocket, 5);
+    sess.sendConnect(0x223344, "");
+    const pkt = PacketWriter.withOpcode(18, 3);
+    pkt.u32(111);
+    pkt.u32(222);
+    sess.send(pkt);
+    expect(sess.queuedTxBytes).toBeGreaterThan(0);
+
+    // Verify drain flushes exact remainder without dropping or reordering bytes
+    maxBytesPerWrite = 4;
+    while (sess.queuedTxBytes > 0) sess.flushPending();
+    expect(ended).toBe(false);
+    const totalOut = writtenChunks.reduce((s, c) => s + c.length, 0);
+    // Connect frame = 15B (3B hdr + 12B channel body); Mode-3 SC 18 = 7B hdr + 10B body (u16 op + 2*u32) = 17B
+    expect(totalOut).toBe(15 + 17);
+
+    // 3) Stalled peer exceeding 4 MiB pending TX cap is cleanly disconnected
+    maxBytesPerWrite = 0;
+    const big = PacketWriter.withOpcode(20, 3);
+    big.raw(new Uint8Array(1024 * 1024));
+    for (let i = 0; i <= Math.ceil(MAX_PENDING_TX_BYTES / (1024 * 1024)) + 1; i++) {
+      sess.send(big);
+    }
+    expect(sess.closed).toBe(true);
+    expect(ended).toBe(true);
+    expect(sess.queuedTxBytes).toBe(0);
+
+    // 4) Per-session FIFO async dispatch prevents packet #2 from overtaking slow async packet #1
+    const order: string[] = [];
+    const sess2 = new ClientSession("login", { ...fakeSocket, write: (d: Uint8Array) => d.length, end() {} } as unknown as ConstructorParameters<typeof ClientSession>[1], 1);
+    await new Promise<void>((resolve) => {
+      sess2.enqueueDispatch(
+        async () => {
+          order.push("start-1");
+          await new Promise((r) => setTimeout(r, 25));
+          order.push("end-1");
+        },
+        () => {},
+      );
+      sess2.enqueueDispatch(
+        () => {
+          order.push("run-2");
+          resolve();
+        },
+        () => {},
+      );
+    });
+    expect(order).toEqual(["start-1", "end-1", "run-2"]);
+
+    // 5) pruneStaleAuthTokens removes expired idle tokens while preserving live active sessions' tokens
+    const uLive = await loginAndEnterChannel(srv, "p22live", "pw");
+    const liveTok = srv.world.authTokens.get(uLive.authKey)!;
+    liveTok.issuedAt = Date.now() - 48 * 3_600_000; // artificially aged >24h while online
+    const idleTok = srv.world.issueAuthToken({
+      accountId: 999999,
+      charId: 999999,
+      username: "p22idle",
+      nickname: "p22idle",
+      targetChannelId: 0,
+      targetChannelType: 43,
+    });
+    idleTok.issuedAt = Date.now() - 48 * 3_600_000;
+    const pruned = srv.world.pruneStaleAuthTokens(Date.now(), 86_400_000);
+    expect(pruned).toBeGreaterThanOrEqual(1);
+    expect(srv.world.authTokens.has(idleTok.authKey)).toBe(false);
+    expect(srv.world.authTokens.has(uLive.authKey)).toBe(true); // active session protected!
+    uLive.chClient.close();
+  });
 });

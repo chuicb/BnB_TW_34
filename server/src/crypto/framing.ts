@@ -31,6 +31,7 @@ export const SEQ_STEP = 3;
 export const LEN_MASK_16 = 0xa569;
 export const LEN_MASK_32 = 0x96ca5395;
 export const MAX_RX_PACKET_LEN = 0x1fffe; // 131,070 bytes (CA.exe RX cap)
+export const MAX_RX_BUFFER_BYTES = 262_144; // 256 KiB per-socket RX cap against unbounded buffering
 
 export function computeLeadByte(base: number, seq: number, sessionKey: number): number {
   return (((sessionKey + LEAD_KEY_SALT) & 0xff) ^ ((base + seq) & 0xff)) & 0xff;
@@ -185,6 +186,13 @@ export class ServerFrameCodec {
   /** Append raw TCP bytes and extract all complete decrypted C->S Mode 2 plaintext payloads. */
   public pushClientBytes(chunk: Uint8Array): Uint8Array[] {
     if (chunk.length === 0) return [];
+    const pendingLen = this.rxBuf.length + chunk.length;
+    if (pendingLen > MAX_RX_BUFFER_BYTES) {
+      this.rxBuf = new Uint8Array(0);
+      throw new FramingError(
+        `C->S RX buffer limit exceeded (${pendingLen} > ${MAX_RX_BUFFER_BYTES})`,
+      );
+    }
     if (this.rxBuf.length === 0) {
       this.rxBuf = new Uint8Array(chunk);
     } else {

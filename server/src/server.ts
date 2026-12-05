@@ -49,8 +49,10 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
       socket: {
         open(socket) {
           // initKey MUST be in 0..15 (CA.exe verifies `key < 16` in CPacketSocket!)
-          const initKey = (Math.random() * 16) | 0;
-          const newSessionKey = ((Math.random() * 0x7fffffff) | 1) >>> 0;
+          const rnd = new Uint32Array(2);
+          crypto.getRandomValues(rnd);
+          const initKey = rnd[0]! & 0x0f;
+          const newSessionKey = ((rnd[1]! & 0x7fffffff) || 1) >>> 0;
           const session = new ClientSession(service, socket, initKey);
           socket.data = { session };
           world.sessions.add(session);
@@ -74,10 +76,14 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
             return;
           }
           for (const payload of payloads) {
-            void dispatchClientPacket(world, session, payload).catch((err) => {
-              console.error(`[${service}#${session.id}] handler error:`, err);
-            });
+            session.enqueueDispatch(
+              () => dispatchClientPacket(world, session, payload),
+              (err) => console.error(`[${service}#${session.id}] handler error:`, err),
+            );
           }
+        },
+        drain(socket) {
+          socket.data?.session?.flushPending();
         },
         close(socket) {
           cleanupSession(world, socket.data?.session);

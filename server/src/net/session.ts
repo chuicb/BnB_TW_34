@@ -28,6 +28,8 @@ export interface SessionSocketData {
 }
 
 let nextSessionId = 1;
+/** Maximum queued unsent TX bytes per socket before disconnecting a stalled peer (4 MiB). */
+export const MAX_PENDING_TX_BYTES = 4 * 1024 * 1024;
 
 export class ClientSession {
   public readonly id: number;
@@ -36,6 +38,9 @@ export class ClientSession {
   public readonly codec: ServerFrameCodec;
   public readonly remoteAddress: string;
   public closed = false;
+  private pendingWrites: Uint8Array[] = [];
+  private pendingBytes = 0;
+  private dispatchChain: Promise<void> | null = null;
 
   /** Authenticated 1P (and optional 2P) players bound to this connection. */
   public players: AuthenticatedPlayer[] = [];
@@ -126,18 +131,87 @@ export class ClientSession {
     this.send(PacketWriter.withOpcode(opcode, 3, 8));
   }
 
-  private writeRaw(data: Uint8Array): void {
-    if (this.closed) return;
-    try {
-      this.socket.write(data);
-    } catch {
-      this.closed = true;
+  /** Number of bytes currently queued waiting for socket drain (diagnostics/tests). */
+  public get queuedTxBytes(): number {
+    return this.pendingBytes;
+  }
+
+  /**
+   * Queue a packet handler strictly FIFO per session so back-to-back TCP packets
+   * never overtake an async handler (e.g. Argon2id password verification on C->S 15).
+   */
+  public enqueueDispatch(fn: () => Promise<void> | void, onError: (err: unknown) => void): void {
+    const run = async () => {
+      if (this.closed) return;
+      try {
+        await fn();
+      } catch (err) {
+        onError(err);
+      }
+    };
+    const next = (this.dispatchChain ? this.dispatchChain.then(run) : run()).finally(() => {
+      if (this.dispatchChain === next) this.dispatchChain = null;
+    });
+    this.dispatchChain = next;
+  }
+
+  /** Flush queued partial-write chunks when Bun invokes the socket `drain` callback. */
+  public flushPending(): void {
+    if (this.closed) {
+      this.pendingWrites = [];
+      this.pendingBytes = 0;
+      return;
     }
+    while (this.pendingWrites.length > 0) {
+      const head = this.pendingWrites[0]!;
+      let written = 0;
+      try {
+        written = this.socket.write(head);
+      } catch {
+        this.close();
+        return;
+      }
+      if (written <= 0) return;
+      if (written < head.length) {
+        this.pendingWrites[0] = head.subarray(written);
+        this.pendingBytes -= written;
+        return;
+      }
+      this.pendingWrites.shift();
+      this.pendingBytes -= head.length;
+    }
+  }
+
+  private writeRaw(data: Uint8Array): void {
+    if (this.closed || data.length === 0) return;
+    if (this.pendingWrites.length > 0) {
+      this.enqueueTx(data);
+      return;
+    }
+    try {
+      const written = this.socket.write(data);
+      if (written < data.length) {
+        this.enqueueTx(data.subarray(written));
+      }
+    } catch {
+      this.close();
+    }
+  }
+
+  private enqueueTx(rem: Uint8Array): void {
+    if (this.pendingBytes + rem.length > MAX_PENDING_TX_BYTES) {
+      this.close();
+      return;
+    }
+    this.pendingWrites.push(rem);
+    this.pendingBytes += rem.length;
   }
 
   public close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.pendingWrites = [];
+    this.pendingBytes = 0;
     try {
       this.socket.end();
     } catch {

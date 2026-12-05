@@ -17,17 +17,18 @@ Clean-room server implementation matching the `CA.exe` (爆爆王 / Crazy Arcade
 - **All 6 Network Services (`src/server.ts`, `src/net/udp.ts`)**:
   - Login TCP (`:3838`) & Login UDP Probe (`:3839`, `03 00 05 a6` → `03 00 02 b3`)
   - Channel / Lobby / Prepare / Battle TCP (`:3840`) — incl. 1P/2P login (`S→C 4` 20-field layout), `S→C 208`→`206` map hash sync, rooms (`S→C 82/83/84/85/87/88/90/94/104/107..112/115/117/136`), AI slots, practice rooms, chatting & atomic exchange rooms (`S→C 129/130`), bombs/blocks/items/bubble/death (`S→C 140..145,147,149,172,174,180`), Timebomb (`S→C 186`), StageClear/Boss/Monster/Paint/AI battle relays (`S→C 148,152..154,157,160,167,169,171,173,181..184,270,272,278,279`), authoritative match settlement (`S→C 151`), end-round confirm (`S→C 185`), and return to room (`S→C 156`)
-  - Shop / UserMarket TCP (`:3841`) — session auth (`S→C 64/65/66/196/198/199/202`), purchase/extend (`S→C 200` `BuyResult`), delete (`S→C 203`), sell-back (`S→C 212`), rename ticket (`S→C 213`), target MyInfo/wardrobe (`S→C 222/221`), shopping basket (`C→S 315..318` → `S→C 257/258/259`), equipment save (`S→C 197`), 8 quick-voice macros (`S→C 198`), gifts (`S→C 238/204/214`), coupons (`WELCOME2026`, `S→C 205`), gachapon (`S→C 255` 4-slot), friend list (`S→C 240`), guild mark (`S→C 353`), auction browse/list/cancel/search/buy/claim (`S→C 281..288, 291`)
-  - Square (Secret Garden) TCP (`:3842`) — enter/snapshot/join/leave (`S→C 327/328/330/331`), batch movement (`S→C 332`), emoticons/state (`S→C 333/334`), bombs/items/interact (`S→C 339..341,347`), PK invites & match start (`S→C 350..352`)
-  - P2P UDP Relay (`:3850`) — 8-byte `[headerA][headerB]` room relay + `type=4` keep-alive
+  - Shop / UserMarket TCP (`:3841`) — session auth (`S→C 64/65/66/201/196/198/199/16`, plus `281/282` for Market; `S→C 202` sent only on explicit `C→S 281`), real non-zero-hash `fxstock.ini` (`S→C 65`) + `packagemap.ini` (`S→C 66` / `C→S 258`) + `stringtable.ini` (`S→C 201` / `C→S 282`), atomic bundle expansion on purchase (`S→C 200` `BuyResult`), extend (`C→S 285` uid/`item_id`), delete (`S→C 203`, TW 8B `C→S 274`), sell-back (`S→C 212`), rename ticket (`S→C 213`), target MyInfo/wardrobe (`S→C 222/221`), surprise egg (`C→S 315..318` → `S→C 257/258/259`), equipment save (`S→C 197`, `0xFF` unequipped), 8 quick-voice macros (`S→C 198`), gifts (`S→C 238/204/214`), coupons (`WELCOME2026`, `S→C 205` with TW `sub_588A62` codes), gachapon (`S→C 255` 4-slot + 21-field `ShopItem`), friend list (`S→C 240`), guild mark (`S→C 353`), auction browse/list/cancel/search/buy/claim & live seller sold push (`S→C 281..291`, signed `i16` `sub_5DFE6D` errors)
+  - Square (Secret Garden) TCP (`:3842`) — enter/snapshot/join/leave (`S→C 327/328/330/331`), batch movement (`S→C 332`), emoticons/state (`S→C 333/334`), bombs/items/interact (`S→C 339..341,347`), Domino minigame (`S→C 343..346`), PK invites & match start (`S→C 350..352`)
+  - P2P UDP Relay (`:3850`) — 8-byte `[srcAuthKey_be][dstAuthKey_be]` room relay + `type=4` keep-alive
 - **Social, Quests & Moderation (`src/handlers/social.ts`, `src/handlers/common.ts`)**:
-  - Public/team/guild chat (`S→C 20/17`), whisper (`S→C 22/23`), speech bubbles (`S→C 25`), megaphone (`S→C 80`), `PUserInfoResult` (`S→C 73`), `/find` (`S→C 74`), direct invites (`S→C 76`)
+  - Public/team/guild chat (`S→C 20/17`), whisper (`S→C 22/23`), speech bubbles (`S→C 25`), megaphone (`S→C 80`), `PUserInfoResult` (`S→C 73`), `/find` (`S→C 74`), direct invites (`S→C 76`), `/notice` (`S→C 21` type `0`)
   - Quests (`C→S 43/44` → `S→C 248`), player reports (`C→S 105`), password change (`C→S 36` → `S→C 37`)
   - Memos (`S→C 242..246`), Couple (`S→C 250..254`), Guild (`S→C 292..316` incl. 16-field `295`, direct 12-field `306`, `298/299/301/302/303/304/309/310/311/312/314/315/316`)
-- **Authentic TW v34 Catalog & Protocol Coverage**:
-  - **228 C→S TCP opcodes** routed (**100% of active TW v34 ops**; the only 7 omitted from `CA.exe` are non-TW/disabled: `264`, `312`, `365`, `378`, `385..387`) across **16 SQLite tables** (`bun:sqlite` WAL + Argon2id passwords via `Bun.password`)
-  - 12 maps across 11 authentic TW v34 map themes & CP950 descriptions extracted from `csysstr.ssd` (`Village`, `Patrit`, `Forest`, `Factory`, `Mine`, `Ice`, `Ocean`, `Desert`, `Camp`, `Cemetery`, `Cookie`) + 16 shop items across `CA.exe` item categories (`1, 9, 10, 13, 15, 17, 20, 34, 36, 37, 39`)
-  - Dynamic `C→S 0` `.ssd` diff-sync (`S→C 2` `csysstr.ssd`, `S→C 1` `filterstr.ssd`, `S→C 51` `fxdynimginfo.ssd`) when a client reports a mismatched non-zero hash
+- **Authentic TW v34 Catalog, Reliability & Protocol Coverage**:
+  - **228 C→S TCP opcodes** routed (**100% of active TW v34 ops**; the only 7 omitted from `CA.exe` are non-TW/disabled: `264`, `312`, `365`, `378`, `385..387`) and **180 distinct S→C opcodes** verified against `CA.exe`, backed by **16 SQLite tables** (`bun:sqlite` WAL + Argon2id passwords via `Bun.password`)
+  - Per-socket RX buffer cap (`256 KiB`), TX partial-write `drain` backpressure queue (`4 MiB` cap), CSPRNG session keys (`crypto.getRandomValues`), strict FIFO async packet dispatch chain, and stale auth-token pruning
+  - 12 maps across 11 authentic TW v34 map themes & CP950 descriptions extracted from `csysstr.ssd` (`Village`, `Patrit`, `Forest`, `Factory`, `Mine`, `Ice`, `Ocean`, `Desert`, `Camp`, `Cemetery`, `Cookie`) + 17 shop items across `CA.exe` item categories (`1, 9, 10, 11, 13, 15, 17, 20, 34, 36, 37, 39`, incl. starter bundle `8001` mapped in `packagemap.ini`)
+  - Dynamic `C→S 0` `.ssd` diff-sync (`S→C 192` `fxdynimginfo.ssd`, `S→C 2` `csysstr.ssd`, `S→C 1` `multisvr.ssd`, `S→C 51` `filterstr.ssd`) when a client reports a mismatched non-zero hash
   - Pre-generated `data/multisvr.local.ssd` (`127.0.0.1:3838`, `25 B`, Adler-32 `0x0a8101b1`) ready for local testing without modifying root `multisvr.ssd`
 
 ## Quick Start
@@ -36,7 +37,7 @@ Clean-room server implementation matching the `CA.exe` (爆爆王 / Crazy Arcade
 cd server
 bun install
 bun run typecheck   # TypeScript 7.1 strict check
-bun test            # Unit + end-to-end simulated client tests
+bun test            # 38 unit + end-to-end simulated client tests
 bun run start       # Launch all 6 services
 ```
 
