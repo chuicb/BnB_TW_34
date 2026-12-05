@@ -29,7 +29,13 @@ import {
 } from "../src/crypto/packArchive.ts";
 import { S_DEC, S_ENC, sboxDec, sboxEnc } from "../src/crypto/sbox.ts";
 import { xorCbcDecrypt, xorCbcEncrypt } from "../src/crypto/xorCbc.ts";
-import { DEFAULT_MAPS, DEFAULT_SHOP_ITEMS } from "../src/data/catalogs.ts";
+import {
+  DEFAULT_MAPS,
+  DEFAULT_SHOP_ITEMS,
+  applyCompiledChatFilter,
+  compileChatFilter,
+  containsChatFilterMatch,
+} from "../src/data/catalogs.ts";
 import { decodeMtUdpFrame, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
 import { buildMultiSvrSsd, parseMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
 
@@ -655,5 +661,41 @@ describe("Pack archive (.idx / .idd / .idd.zip) decoder (CA.exe sub_6FBE50 / sub
     expect(r.u16()).toBe(999); // gainedExp CA.exe cap
     expect(r.u16()).toBe(999); // bonusExp CA.exe cap
     expect(r.u16()).toBe(65535); // gainedLucci saturated to u16 max (NOT 4464!)
+  });
+
+  test("compileChatFilter (longest-first, metachar escape) & SC 151 AI kind=2 kills u16 clamp (Phase 39)", () => {
+    expect(compileChatFilter([])).toBeNull();
+    expect(compileChatFilter(["", ""])).toBeNull();
+    expect(containsChatFilterMatch("hello", null)).toBe(false);
+
+    const re = compileChatFilter(["foo", "foobar", "a+b[0]", "FOO"]);
+    expect(re).not.toBeNull();
+    // "foobar" (len 6) must match as a single 6-star span rather than "***bar"
+    expect(applyCompiledChatFilter("say FoObAr and a+b[0]!", re)).toBe("say ****** and ******!");
+    expect(containsChatFilterMatch("clean text", re)).toBe(false);
+    expect(containsChatFilterMatch("xFOOy", re)).toBe(true);
+    // Repeated test() must reset lastIndex cleanly
+    expect(containsChatFilterMatch("xFOOy", re)).toBe(true);
+
+    // SC 151 AI bot slot (kind === 2) saturates kills to u16 (0..65535)
+    const w = PacketWriter.withOpcode(151, 3);
+    writeGameResultForMode(
+      w,
+      0,
+      { winTeam: 0, isDraw: false },
+      [
+        { kind: 2, teamId: 1, isWinner: false, rank: 2, kills: 99_999 },
+        { kind: 2, teamId: 0, isWinner: true, rank: 1, kills: -5 },
+      ],
+    );
+    const r = new PacketReader(w.toBytes(), 3);
+    expect(r.u16()).toBe(151);
+    r.u8(); r.u8(); r.u8(); r.u8(); r.u8();
+    expect(r.u8()).toBe(2);
+    r.u8(); r.u8(); r.u8();
+    expect(r.u16()).toBe(65535);
+    expect(r.u8()).toBe(2);
+    r.u8(); r.u8(); r.u8();
+    expect(r.u16()).toBe(0);
   });
 });

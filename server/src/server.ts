@@ -10,6 +10,7 @@
  *   6. P2P UDP Relay     (:3850)
  */
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { TCPSocketListener } from "bun";
 import { PacketWriter } from "./codec/packet.ts";
 import { PROTOCOL_VERSION, type ServerConfig } from "./config.ts";
@@ -45,6 +46,8 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     argon2TimeCost: config.argon2TimeCost,
     starterLucci: config.economy.starterLucci,
     starterCash: config.economy.starterCash,
+    expPerLevel: config.economy.expPerLevel,
+    starterItems: config.starterItems,
   });
   const world = new WorldState(config, db);
 
@@ -202,33 +205,68 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
   config.udpRelayPort = udpRelay.port;
   world.ssdAssets.multisvr = encodeMultisvrAsset(config.publicIp, config.loginPort);
 
+  const metricsTokenDigest = config.metricsToken
+    ? createHash("sha256").update(config.metricsToken, "utf8").digest()
+    : null;
+  const securityHeaders = {
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  };
+  const isMetricsAuthorized = (req: Request): boolean => {
+    if (!metricsTokenDigest) return true;
+    const auth = req.headers.get("authorization") ?? "";
+    if (!auth.startsWith("Bearer ")) return false;
+    const provided = auth.slice(7);
+    if (!provided) return false;
+    const providedDigest = createHash("sha256").update(provided, "utf8").digest();
+    return timingSafeEqual(metricsTokenDigest, providedDigest);
+  };
+
   const metricsServer =
     config.metricsPort >= 0
       ? Bun.serve({
           hostname: config.metricsHost,
           port: config.metricsPort,
           fetch(req) {
+            if (req.method !== "GET" && req.method !== "HEAD") {
+              return new Response("Method Not Allowed", {
+                status: 405,
+                headers: { ...securityHeaders, allow: "GET, HEAD" },
+              });
+            }
             const url = new URL(req.url);
             if (url.pathname === "/health" || url.pathname === "/healthz") {
               const snap = world.getMetricsSnapshot();
-              return Response.json({
-                status: snap.status,
-                protocolVersion: PROTOCOL_VERSION,
-                uptimeSec: snap.uptimeSec,
-                sessions: snap.sessions,
-                rooms: snap.rooms,
-                activeMatches: snap.activeMatches,
-              });
+              return Response.json(
+                {
+                  status: snap.status,
+                  protocolVersion: PROTOCOL_VERSION,
+                  uptimeSec: snap.uptimeSec,
+                  sessions: snap.sessions,
+                  rooms: snap.rooms,
+                  activeMatches: snap.activeMatches,
+                },
+                { headers: securityHeaders },
+              );
             }
             if (url.pathname === "/metrics") {
-              if (url.searchParams.get("format") === "prom") {
-                return new Response(world.formatPrometheusMetrics(), {
-                  headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8" },
+              if (!isMetricsAuthorized(req)) {
+                return new Response("Unauthorized", {
+                  status: 401,
+                  headers: { ...securityHeaders, "www-authenticate": 'Bearer realm="bnb-metrics"' },
                 });
               }
-              return Response.json(world.getMetricsSnapshot());
+              if (url.searchParams.get("format") === "prom") {
+                return new Response(world.formatPrometheusMetrics(), {
+                  headers: {
+                    ...securityHeaders,
+                    "content-type": "text/plain; version=0.0.4; charset=utf-8",
+                  },
+                });
+              }
+              return Response.json(world.getMetricsSnapshot(), { headers: securityHeaders });
             }
-            return new Response("Not Found", { status: 404 });
+            return new Response("Not Found", { status: 404, headers: securityHeaders });
           },
         })
       : null;

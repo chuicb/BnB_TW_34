@@ -883,13 +883,39 @@ export function decodeFilterStrings(encoded: Uint8Array): string[] {
 }
 
 /** Case-insensitive substring masking for chat/bubble text using decoded `filterstr.ssd` entries. */
+/**
+ * Precompile `filterstr.ssd` patterns into a single case-insensitive alternation `RegExp`
+ * (deduplicated & sorted longest-first so compound phrases mask before shorter substrings).
+ */
+export function compileChatFilter(patterns: readonly string[]): RegExp | null {
+  const unique = new Set<string>();
+  for (const pat of patterns) {
+    if (pat) unique.add(pat);
+  }
+  if (unique.size === 0) return null;
+  const escaped = [...unique]
+    .sort((a, b) => b.length - a.length)
+    .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(escaped.join("|"), "gi");
+}
+
+/** Mask matches using a precompiled `compileChatFilter` regex (no per-call RegExp allocation). */
+export function applyCompiledChatFilter(text: string, regex: RegExp | null): string {
+  if (!text || !regex) return text;
+  regex.lastIndex = 0;
+  return text.replace(regex, (m) => "*".repeat(m.length));
+}
+
+/** Test whether `text` contains any phrase matched by a precompiled `compileChatFilter` regex. */
+export function containsChatFilterMatch(text: string, regex: RegExp | null): boolean {
+  if (!text || !regex) return false;
+  regex.lastIndex = 0;
+  const hit = regex.test(text);
+  regex.lastIndex = 0;
+  return hit;
+}
+
 export function applyChatFilter(text: string, patterns: readonly string[]): string {
   if (!text || patterns.length === 0) return text;
-  let out = text;
-  for (const pat of patterns) {
-    if (!pat) continue;
-    const escaped = pat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    out = out.replace(new RegExp(escaped, "gi"), (m) => "*".repeat(m.length));
-  }
-  return out;
+  return applyCompiledChatFilter(text, compileChatFilter(patterns));
 }

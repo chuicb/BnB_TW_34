@@ -173,13 +173,23 @@ export interface GameDatabaseOptions {
   argon2TimeCost?: number;
   starterLucci?: number;
   starterCash?: number;
+  expPerLevel?: number;
+  starterItems?: ReadonlyArray<{ itemId: number; quantity: number }>;
 }
+
+const DEFAULT_DB_STARTER_ITEMS: ReadonlyArray<{ itemId: number; quantity: number }> = [
+  { itemId: 1001, quantity: 20 },
+  { itemId: 1002, quantity: 10 },
+  { itemId: 1003, quantity: 10 },
+];
 
 export class GameDatabase {
   public readonly db: Database;
   public readonly hashOptions: { algorithm: "argon2id"; memoryCost: number; timeCost: number };
   private readonly starterLucci: number;
   private readonly starterCash: number;
+  private readonly expPerLevel: number;
+  private readonly starterItems: ReadonlyArray<{ itemId: number; quantity: number }>;
 
   constructor(dbPath: string, opts?: GameDatabaseOptions) {
     const memoryCost = Math.min(1_048_576, Math.max(4096, Math.trunc(opts?.argon2MemoryKb ?? ARGON2_HASH_OPTIONS.memoryCost)));
@@ -187,6 +197,11 @@ export class GameDatabase {
     this.hashOptions = { algorithm: "argon2id", memoryCost, timeCost };
     this.starterLucci = Math.min(MAX_U32, Math.max(0, Math.trunc(opts?.starterLucci ?? 50_000)));
     this.starterCash = Math.min(MAX_U32, Math.max(0, Math.trunc(opts?.starterCash ?? 10_000)));
+    this.expPerLevel = Math.min(1_000_000, Math.max(100, Math.trunc(opts?.expPerLevel ?? 1_000)));
+    this.starterItems = (opts?.starterItems ?? DEFAULT_DB_STARTER_ITEMS).map((it) => ({
+      itemId: Math.min(MAX_U32, Math.max(1, Math.trunc(it.itemId))),
+      quantity: Math.min(9999, Math.max(1, Math.trunc(it.quantity))),
+    }));
     if (dbPath !== ":memory:") {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
@@ -295,13 +310,15 @@ export class GameDatabase {
       const charRes = insertChar.run(accountId, uniqueNick, gender & 0xff, this.starterLucci);
       const charId = Number(charRes.lastInsertRowid);
 
-      // Starter items: needle x20, shield x10, dart x10 (equip_slot = 255 = unequipped)
-      const addInv = this.db.query(
-        "INSERT INTO inventory (char_id, item_id, equip_slot, quantity, custom_text, expire_ms, flags) VALUES (?, ?, 255, ?, '', 0, 0)",
-      );
-      addInv.run(charId, 1001, 20);
-      addInv.run(charId, 1002, 10);
-      addInv.run(charId, 1003, 10);
+      // Starter items (default: needle x20, shield x10, dart x10; equip_slot = 255 = unequipped)
+      if (this.starterItems.length > 0) {
+        const addInv = this.db.query(
+          "INSERT INTO inventory (char_id, item_id, equip_slot, quantity, custom_text, expire_ms, flags) VALUES (?, ?, 255, ?, '', 0, 0)",
+        );
+        for (const it of this.starterItems) {
+          addInv.run(charId, it.itemId, it.quantity);
+        }
+      }
 
       const account = this.db.query("SELECT * FROM accounts WHERE id = ?").get(accountId) as AccountRow;
       const character = this.db.query("SELECT * FROM characters WHERE id = ?").get(charId) as CharacterRow;
@@ -446,7 +463,7 @@ export class GameDatabase {
     const cur = this.getCharacterById(charId);
     if (!cur) return null;
     const newExp = Math.min(MAX_U32, Math.max(0, cur.exp + Math.max(0, Math.trunc(gainedExp))));
-    const computedLevel = Math.min(999, Math.floor(newExp / 1000) + 1);
+    const computedLevel = Math.min(999, Math.floor(newExp / this.expPerLevel) + 1);
     const newLevel = Math.max(cur.level, computedLevel);
     this.db.query("UPDATE characters SET exp = ?, level = ? WHERE id = ?").run(newExp, newLevel, charId);
     return { exp: newExp, level: newLevel };
@@ -463,7 +480,7 @@ export class GameDatabase {
       const cur = this.getCharacterById(charId);
       if (!cur) return null;
       const newExp = Math.min(MAX_U32, Math.max(0, cur.exp + Math.max(0, Math.trunc(gainedExp))));
-      const computedLevel = Math.min(999, Math.floor(newExp / 1000) + 1);
+      const computedLevel = Math.min(999, Math.floor(newExp / this.expPerLevel) + 1);
       // Never demote an admin-adjusted or pre-existing higher level.
       const newLevel = Math.max(cur.level, computedLevel);
       const leveledUp = newLevel > cur.level;

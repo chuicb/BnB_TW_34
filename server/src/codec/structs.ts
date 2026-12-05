@@ -359,7 +359,7 @@ export function writeGameResultForMode(
       w.u8(s.teamId ?? 0);
       w.bool(s.isWinner ?? false);
       w.u8(s.rank ?? i + 1);
-      w.u16(s.kills ?? 0);
+      w.u16(Math.min(0xffff, Math.max(0, Math.trunc(s.kills ?? 0))));
     } else if (s.kind === 1) {
       w.u32(s.authKey ?? 0);
       w.u8(s.teamId ?? 0);

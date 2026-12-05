@@ -72,7 +72,7 @@ bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.
 | `BNB_MIN_PASSWORD_LEN` | `1` (`6` in Docker) | Minimum password length for registration / password changes (`1..128`) |
 | `BNB_ARGON2_MEMORY_KB` | `4096` (`19456` in Docker) | Argon2id memory cost in KiB (`4096..1048576`) |
 | `BNB_ARGON2_TIME_COST` | `1` (`2` in Docker) | Argon2id iteration/time cost (`1..20`) |
-| `BNB_ENABLE_CHAT_FILTER` | `false` | Mask chat, bubbles, room titles, memos, gifts & guild texts via `filterstr.ssd` |
+| `BNB_ENABLE_CHAT_FILTER` | `false` | Mask player texts (chat, room titles, memos, gifts, profiles, macros, item text, couple/guild) & reject filtered names via `filterstr.ssd` |
 | `BNB_MAX_CONNECTIONS` | `2048` | Max concurrent TCP connections across all listeners (`0` = reject all) |
 | `BNB_MAX_CONNECTIONS_PER_IP` | `64` | Per-IP concurrent TCP connection cap |
 | `BNB_IDLE_TIMEOUT_MS` | `0` | Idle socket disconnect timeout in ms (`0` = disabled) |
@@ -84,6 +84,8 @@ bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.
 | `BNB_GIFT_EXPIRE_DAYS` | `0` | Default gift expiration window in days (`0` = never expire, `1..3650`) |
 | `BNB_EXP_RATE` | `1` | Match settlement EXP reward multiplier (`0.1..100`) |
 | `BNB_LUCCI_RATE` | `1` | Match settlement & Lucci-brick reward multiplier (`0.1..100`) |
+| `BNB_EXP_PER_LEVEL` | `1000` | Linear EXP threshold per level (`100..1000000`; `min(999, floor(exp / expPerLevel) + 1)`) |
+| `BNB_MATCH_TIME_LIMIT_SEC` | `180` | Default battle round time limit in seconds (`30..3600`) |
 | `BNB_GACHA_CASH_PRICE` | `50` | `C→S 310` gachapon Cash spin cost when no ticket is held (`0` = ticket required) |
 | `BNB_QMARK_LUCCI_REWARD` | `500` | `C→S 288` daily Q-mark Lucci reward (`0` = disabled) |
 | `BNB_LUCCI_BRICK_REWARD` | `10` | `C→S 134` base Lucci brick reward before `BNB_LUCCI_RATE` |
@@ -93,6 +95,7 @@ bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.
 | `BNB_LOG_FORMAT` | `text` | Structured logging format (`text` \| `json` NDJSON) |
 | `BNB_METRICS_PORT` | `-1` | Optional HTTP `/health` & `/metrics` (`?format=prom`) port (`-1` = disabled, `0` = ephemeral) |
 | `BNB_METRICS_HOST` | `127.0.0.1` | Bind address for optional HTTP `/health` & `/metrics` listener |
+| `BNB_METRICS_TOKEN` | _(empty)_ | Optional Bearer token requiring `Authorization: Bearer <token>` on `/metrics` (constant-time SHA-256 compare) |
 | `BNB_MOTD` | `歡迎來到爆爆王 TW v34 伺服器！` | Welcome banner |
 | `BNB_VERBOSE` | `false` | Log connections and unhandled opcodes |
 

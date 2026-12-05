@@ -315,6 +315,7 @@ export function handleCheckDuplicate(world: WorldState, session: ClientSession, 
   const taken =
     !allowDupCheckForIp(world, clientIp, Date.now()) ||
     name.length === 0 ||
+    world.containsFilteredWord(name) ||
     world.db.findAccountByUsername(name) !== null ||
     world.db.isNicknameTaken(name);
   const w = PacketWriter.withOpcode(5, 3);
@@ -351,10 +352,14 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
         if (validTw && r.remaining === 0) {
           const w = PacketWriter.withOpcode(6, 3);
           const dup1 =
-            world.db.isNicknameTaken(n1) || (!session.primary && world.db.findAccountByUsername(n1) !== null);
+            world.containsFilteredWord(n1) ||
+            world.db.isNicknameTaken(n1) ||
+            (!session.primary && world.db.findAccountByUsername(n1) !== null);
           const dup2 =
             mode === 2 &&
-            (world.db.isNicknameTaken(n2) || (!session.players[1] && world.db.findAccountByUsername(n2) !== null));
+            (world.containsFilteredWord(n2) ||
+              world.db.isNicknameTaken(n2) ||
+              (!session.players[1] && world.db.findAccountByUsername(n2) !== null));
           if (dup1 || dup2) {
             w.u8(1);
             session.send(w);
@@ -457,6 +462,7 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
     id.length > 24 ||
     pwd.length > 128 ||
     /[\x00-\x1f\x7f]/.test(id) ||
+    world.containsFilteredWord(id) ||
     world.db.findAccountByUsername(id) !== null ||
     world.db.isNicknameTaken(id) ||
     !allowRegisterForIp(world, clientIp, Date.now())
@@ -544,6 +550,7 @@ export function handleExtCheckDuplicate(world: WorldState, session: ClientSessio
   const taken =
     !allowDupCheckForIp(world, clientIp, Date.now()) ||
     value.length === 0 ||
+    world.containsFilteredWord(value) ||
     world.db.findAccountByUsername(value) !== null ||
     world.db.isNicknameTaken(value);
   const w = PacketWriter.withOpcode(35, 3);
@@ -568,6 +575,7 @@ export async function handleExtRegister(world: WorldState, session: ClientSessio
     id.length > 24 ||
     pwd.length > 128 ||
     /[\x00-\x1f\x7f]/.test(id) ||
+    world.containsFilteredWord(id) ||
     world.db.findAccountByUsername(id) !== null ||
     world.db.isNicknameTaken(id) ||
     !allowRegisterForIp(world, clientIp, Date.now())

@@ -2,10 +2,10 @@
 
 本文件原為 **TypeScript 7.1 + Bun 1.4.5 + `bun:sqlite`** 重寫 `BnB TW v34` 伺服器的實作藍圖與防雷手冊。
 
-> **實作狀態同步（Phase 38）**：`server/` 已完整實作並通過 `tsc --noEmit` 與全套自動化測試；實際檔案與 Schema 以程式碼為準：
+> **實作狀態同步（Phase 39）**：`server/` 已完整實作並通過 `tsc --noEmit` 與全套自動化測試；實際檔案與 Schema 以程式碼為準：
 > - **SQLite 共 18 張表**（`server/src/db/schema.sql`）：除下方 §4 藍圖所列 11 張核心表外，另包含 `coupons`、`coupon_redemptions`、`quests`、`reports`、`basket_items`、`qmark_daily`、`schema_meta`（且 `gifts` 已新增 `expire_at`、`guilds` 新增 `member_limit`、`inventory.equip_slot` 預設 `255` = `0xFF`）。
 > - **核心目錄**（`server/src/`）：`config.ts`、`index.ts`、`server.ts`、`util/logger.ts`、`crypto/{sbox,crc,xorCbc,framing,packArchive}.ts`、`codec/{cp950,packet,smartStream,structs}.ts`、`data/{catalogs,externalConfig}.ts`、`db/{schema.sql,database.ts}`、`net/{session,udp}.ts`、`state/world.ts`、`handlers/{router,login,lobby,common,room,game,shop,social,market,square}.ts`（`228` C→S `case` / `179` 靜態 S→C opcode）、`tools/{adminCli,makeMultisvr}.ts`（21 項 WAL 離線／線上管理指令）。
-> - **設定與維運**：完整環境變數清單、Docker 安全預設與實機啟動前置條件見 [`server/README.md`](../../server/README.md)。
+> - **設定與維運**：完整環境變數清單（`45` 項 `BNB_*`、含 `/metrics` 可選 Bearer Token `BNB_METRICS_TOKEN`）、外部 JSON 覆寫（`economy` / `settlement` / `starterItems` / catalogs）、Docker 安全預設與實機啟動前置條件見 [`server/README.md`](../../server/README.md)。
 
 ---
 

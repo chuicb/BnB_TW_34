@@ -107,7 +107,7 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
   let customTitle = "";
   let guildMark = 0;
   if (def.category === 36 && r.remaining >= 2) {
-    customTitle = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32);
+    customTitle = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32));
   } else if (def.category === 38 && r.remaining >= 4) {
     r.u32();
   } else if (def.category === 39 && r.remaining >= 4) {
@@ -340,7 +340,7 @@ export function handleSetMacro(world: WorldState, session: ClientSession, r: Pac
   const playerIdx = r.u8();
   const macroSlot = r.u8();
   const itemUid = r.u32();
-  const text = r.str().slice(0, 64);
+  const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64));
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
 
@@ -357,7 +357,7 @@ export function handleBatchUpdateItemText(world: WorldState, session: ClientSess
   if (!p) return;
   for (let i = 0; i < count && r.remaining >= 6; i++) {
     const idOrItemId = r.u32();
-    const text = r.str().slice(0, 64);
+    const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64));
     const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId);
     if (inv) {
       world.db.updateInventoryText(p.character.id, inv.uid, text);
@@ -759,7 +759,8 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
     isInventoryExpired(card, now) ||
     !newName ||
     newName.length > 24 ||
-    /[\x00-\x1f\x7f]/.test(newName)
+    /[\x00-\x1f\x7f]/.test(newName) ||
+    world.containsFilteredWord(newName)
   ) {
     w.u8(0); // fail
     w.u8(playerIdx);

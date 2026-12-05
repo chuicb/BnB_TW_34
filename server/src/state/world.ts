@@ -11,7 +11,9 @@ import {
   type ShopItemDef,
   type ShopItemRole,
   type ShopPackageEntry,
-  applyChatFilter,
+  applyCompiledChatFilter,
+  compileChatFilter,
+  containsChatFilterMatch,
   decodeFilterStrings,
   encodeChannelListStream,
   encodeEmptyListStream,
@@ -224,6 +226,7 @@ export class WorldState {
   public readonly dupCheckAttemptsByIp = new Map<string, number[]>();
   /** Decoded phrases from `filterstr.ssd` when `config.enableChatFilter` is enabled. */
   public readonly chatFilterWords: readonly string[];
+  private readonly chatFilterRegex: RegExp | null;
   /** Per-instance merged shop items (`DEFAULT_SHOP_ITEMS` + `config.extraShopItems`). */
   public readonly shopItems: readonly ShopItemDef[];
   /** Per-instance shop item lookup map (includes external JSON overrides). */
@@ -300,6 +303,7 @@ export class WorldState {
       config.enableChatFilter && this.ssdAssets.filterstr
         ? decodeFilterStrings(this.ssdAssets.filterstr.encoded)
         : [];
+    this.chatFilterRegex = compileChatFilter(this.chatFilterWords);
     for (const ch of config.channels) {
       this.roomsByChannel.set(ch.id, new Map());
     }
@@ -311,7 +315,12 @@ export class WorldState {
 
   /** Apply opt-in `filterstr.ssd` masking when `config.enableChatFilter` is enabled. */
   public filterChat(text: string): string {
-    return this.chatFilterWords.length > 0 ? applyChatFilter(text, this.chatFilterWords) : text;
+    return applyCompiledChatFilter(text, this.chatFilterRegex);
+  }
+
+  /** Test whether `text` matches any opt-in `filterstr.ssd` phrase (false when filter disabled). */
+  public containsFilteredWord(text: string): boolean {
+    return containsChatFilterMatch(text, this.chatFilterRegex);
   }
 
   public getMetricsSnapshot(now = Date.now()) {
@@ -798,7 +807,7 @@ export class WorldState {
       randSeed: 0,
       mapSeq: 0,
       matchStartedAt: 0,
-      timeLimitSec: 180,
+      timeLimitSec: this.config.economy.matchTimeLimitSec,
       nextBombId: 1,
       bombs: new Map(),
       syncObjects: new Map(),

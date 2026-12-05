@@ -686,10 +686,46 @@ export function handleSelectMap(world: WorldState, session: ClientSession, r: Pa
   room.mapCode = mapCode;
   room.mapId = mapId;
 
+  const roomSessions = world.getRoomSessions(room);
   const w = PacketWriter.withOpcode(111, 3);
   w.u16(room.mapCode);
   w.u32(room.mapId);
-  for (const s of world.getRoomSessions(room)) s.send(w);
+  for (const s of roomSessions) s.send(w);
+
+  // Sync battle room maxPlayers when switching to a map with a different configured cap,
+  // never shrinking below the highest currently occupied player/AI slot index + 1.
+  const mapDef = room.kind === "battle" ? world.mapDefMap.get(mapId) : undefined;
+  if (mapDef) {
+    let highestOccupied = 0;
+    for (let i = 0; i < room.slots.length; i++) {
+      const st = room.slots[i]!.state;
+      if (st === "player" || st === "ai") highestOccupied = i + 1;
+    }
+    const targetMax = Math.max(
+      Math.max(1, highestOccupied),
+      Math.min(room.slots.length, Math.max(1, Math.trunc(mapDef.maxPlayers))),
+    );
+    if (targetMax !== room.maxPlayers) {
+      const prevMax = room.maxPlayers;
+      room.maxPlayers = targetMax;
+      for (let i = 0; i < room.slots.length; i++) {
+        const sl = room.slots[i]!;
+        let changed = false;
+        if (i >= targetMax && sl.state === "open") {
+          sl.state = "closed";
+          changed = true;
+        } else if (i >= prevMax && i < targetMax && sl.state === "closed") {
+          sl.state = "open";
+          changed = true;
+        }
+        if (changed) {
+          const sw = buildSlotStatePacket(room, sl);
+          for (const s of roomSessions) s.send(sw);
+        }
+      }
+    }
+  }
+
   broadcastRoomUpdate(world, room);
 }
 

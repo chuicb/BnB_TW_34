@@ -30,6 +30,42 @@ export interface ChannelDef {
   isSquare?: boolean;
 }
 
+export interface StarterItemDef {
+  itemId: number;
+  quantity: number;
+}
+
+export interface SettlementConfig {
+  winExp: number;
+  drawExp: number;
+  loseExp: number;
+  killExp: number;
+  winLucci: number;
+  drawLucci: number;
+  loseLucci: number;
+  killLucci: number;
+  /** Guild points granted per non-solo-suicide player belonging to a guild (default 10). */
+  guildMatchBonus: number;
+}
+
+export const DEFAULT_STARTER_ITEMS: readonly StarterItemDef[] = [
+  { itemId: 1001, quantity: 20 }, // Needle
+  { itemId: 1002, quantity: 10 }, // Shield
+  { itemId: 1003, quantity: 10 }, // Dart
+];
+
+export const DEFAULT_SETTLEMENT_CONFIG: SettlementConfig = {
+  winExp: 120,
+  drawExp: 60,
+  loseExp: 40,
+  killExp: 25,
+  winLucci: 250,
+  drawLucci: 120,
+  loseLucci: 80,
+  killLucci: 50,
+  guildMatchBonus: 10,
+};
+
 export interface EconomyConfig {
   /** Starting Lucci granted to newly created characters (default 50,000). */
   starterLucci: number;
@@ -63,6 +99,10 @@ export interface EconomyConfig {
   lucciBrickReward: number;
   /** UserMarket listing expiration window in days (1..365; default 3). */
   marketListingDays: number;
+  /** Linear EXP threshold per level: level = min(999, floor(exp / expPerLevel) + 1) (100..1_000_000; default 1000). */
+  expPerLevel: number;
+  /** Default battle round time limit in seconds (30..3600; default 180). */
+  matchTimeLimitSec: number;
 }
 
 export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
@@ -82,6 +122,8 @@ export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
   qmarkLucciReward: 500,
   lucciBrickReward: 10,
   marketListingDays: 3,
+  expPerLevel: 1_000,
+  matchTimeLimitSec: 180,
 };
 
 export interface ServerConfig {
@@ -132,8 +174,14 @@ export interface ServerConfig {
   metricsPort: number;
   /** Bind address for the optional HTTP metrics listener (`BNB_METRICS_HOST`, default "127.0.0.1"). */
   metricsHost: string;
+  /** Optional Bearer token guarding `/metrics` (`BNB_METRICS_TOKEN`, empty = unauthenticated). */
+  metricsToken: string;
   /** Configurable economy fees, rates, market tax, starter balances, and gift expiry. */
   economy: EconomyConfig;
+  /** Configurable base match settlement rewards before expRate/lucciRate multipliers. */
+  settlement: SettlementConfig;
+  /** Starter inventory items granted to newly created characters (default: 1001x20, 1002x10, 1003x10). */
+  starterItems: StarterItemDef[];
   /** Optional extra/override shop items merged onto DEFAULT_SHOP_ITEMS per server instance. */
   extraShopItems: ShopItemDef[];
   /** Optional extra/override maps merged onto DEFAULT_MAPS per server instance. */
@@ -188,8 +236,9 @@ function parseFloatEnv(name: string, fallback: number, min: number, max: number)
   return n;
 }
 
-export type ServerConfigOverrides = Omit<Partial<ServerConfig>, "economy"> & {
+export type ServerConfigOverrides = Omit<Partial<ServerConfig>, "economy" | "settlement"> & {
   economy?: Partial<EconomyConfig>;
+  settlement?: Partial<SettlementConfig>;
 };
 
 export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig {
@@ -294,7 +343,48 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
         1,
         365,
       ),
+    expPerLevel:
+      overrides.economy?.expPerLevel ??
+      parseIntEnv(
+        "BNB_EXP_PER_LEVEL",
+        extEcon.expPerLevel ?? DEFAULT_ECONOMY_CONFIG.expPerLevel,
+        100,
+        1_000_000,
+      ),
+    matchTimeLimitSec:
+      overrides.economy?.matchTimeLimitSec ??
+      parseIntEnv(
+        "BNB_MATCH_TIME_LIMIT_SEC",
+        extEcon.matchTimeLimitSec ?? DEFAULT_ECONOMY_CONFIG.matchTimeLimitSec,
+        30,
+        3600,
+      ),
   };
+
+  const extSettle = ext?.settlement ?? {};
+  const settlement: SettlementConfig = {
+    winExp: overrides.settlement?.winExp ?? extSettle.winExp ?? DEFAULT_SETTLEMENT_CONFIG.winExp,
+    drawExp: overrides.settlement?.drawExp ?? extSettle.drawExp ?? DEFAULT_SETTLEMENT_CONFIG.drawExp,
+    loseExp: overrides.settlement?.loseExp ?? extSettle.loseExp ?? DEFAULT_SETTLEMENT_CONFIG.loseExp,
+    killExp: overrides.settlement?.killExp ?? extSettle.killExp ?? DEFAULT_SETTLEMENT_CONFIG.killExp,
+    winLucci: overrides.settlement?.winLucci ?? extSettle.winLucci ?? DEFAULT_SETTLEMENT_CONFIG.winLucci,
+    drawLucci: overrides.settlement?.drawLucci ?? extSettle.drawLucci ?? DEFAULT_SETTLEMENT_CONFIG.drawLucci,
+    loseLucci: overrides.settlement?.loseLucci ?? extSettle.loseLucci ?? DEFAULT_SETTLEMENT_CONFIG.loseLucci,
+    killLucci: overrides.settlement?.killLucci ?? extSettle.killLucci ?? DEFAULT_SETTLEMENT_CONFIG.killLucci,
+    guildMatchBonus:
+      overrides.settlement?.guildMatchBonus ??
+      extSettle.guildMatchBonus ??
+      DEFAULT_SETTLEMENT_CONFIG.guildMatchBonus,
+  };
+
+  const starterItems: StarterItemDef[] = (
+    overrides.starterItems ??
+    ext?.starterItems ??
+    DEFAULT_STARTER_ITEMS
+  ).map((it) => ({
+    itemId: Math.max(1, Math.min(0xffff_ffff, Math.trunc(it.itemId))),
+    quantity: Math.max(1, Math.min(9999, Math.trunc(it.quantity))),
+  }));
 
   return {
     bindHost: overrides.bindHost ?? process.env.BNB_BIND_HOST ?? "0.0.0.0",
@@ -338,7 +428,10 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     logFormat,
     metricsPort: overrides.metricsPort ?? parseIntEnv("BNB_METRICS_PORT", -1, -1, 65535),
     metricsHost: overrides.metricsHost ?? process.env.BNB_METRICS_HOST ?? "127.0.0.1",
+    metricsToken: (overrides.metricsToken ?? process.env.BNB_METRICS_TOKEN ?? "").trim(),
     economy,
+    settlement,
+    starterItems,
     extraShopItems: overrides.extraShopItems ?? ext?.extraShopItems ?? [],
     extraMaps: overrides.extraMaps ?? ext?.extraMaps ?? [],
     extraPackages: overrides.extraPackages ?? ext?.extraPackages ?? [],

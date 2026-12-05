@@ -283,13 +283,13 @@ export function handleSaveProfile(world: WorldState, session: ClientSession, r: 
   if (r.remaining < 1) return;
   const gender = r.u8();
   if (r.remaining < 2) return;
-  const region = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32);
+  const region = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32));
   if (r.remaining < 1) return;
   r.u8(); // flag
   if (r.remaining < 2) return;
   const email = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64);
   if (r.remaining < 2) return;
-  const intro = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200);
+  const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
   world.db.updateCharacterProfile(p.character.id, { gender, region, email, intro });
   p.character = world.db.getCharacterById(p.character.id) ?? p.character;
   sendSystemNotice(session, "個人資料已儲存");

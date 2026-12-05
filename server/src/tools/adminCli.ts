@@ -121,7 +121,7 @@ export function runCheckConfig(configPath?: string): string {
     `Config OK${effectivePath ? ` (${effectivePath})` : " (built-in defaults + env)"}`,
     `publicIp      : ${cfg.publicIp}`,
     `logFormat     : ${cfg.logFormat}`,
-    `metrics       : ${cfg.metricsPort >= 0 ? `${cfg.metricsHost}:${cfg.metricsPort}` : "disabled"}`,
+    `metrics       : ${cfg.metricsPort >= 0 ? `${cfg.metricsHost}:${cfg.metricsPort} (${cfg.metricsToken ? "bearer-auth" : "unauthenticated"})` : "disabled"}`,
     `chargeUrl     : ${cfg.chargeUrl || "(empty)"}`,
     `motd          : ${cfg.motd}`,
     `channels      : ${cfg.channels.length} (${cfg.channels.map((c) => `#${c.id}:${c.name}`).join(", ")})`,
@@ -129,7 +129,9 @@ export function runCheckConfig(configPath?: string): string {
     `maps          : ${merged.maps.length} (+${cfg.extraMaps.length} override/extra)`,
     `packages      : ${merged.packageMap.size} bundles / ${merged.packages.length} entries (+${cfg.extraPackages.length} override/extra)`,
     `quests        : ${merged.quests.length} (+${cfg.extraQuests.length} override/extra)`,
-    `economy       : starter=${cfg.economy.starterLucci}L/${cfg.economy.starterCash}C tax=${cfg.economy.marketTaxBps}bps listDays=${cfg.economy.marketListingDays}d giftExp=${cfg.economy.giftExpireDays}d exp=${cfg.economy.expRate}x lucci=${cfg.economy.lucciRate}x gacha=${cfg.economy.gachaCashPrice}C qmark=${cfg.economy.qmarkLucciReward}L brick=${cfg.economy.lucciBrickReward}L uncatExt=${cfg.economy.uncatalogedExtendPrice}L/${cfg.economy.uncatalogedExtendDays}d uncatSell=${cfg.economy.uncatalogedSellLucci}L`,
+    `starterItems  : ${cfg.starterItems.map((it) => `${it.itemId}x${it.quantity}`).join(", ") || "(none)"}`,
+    `economy       : starter=${cfg.economy.starterLucci}L/${cfg.economy.starterCash}C tax=${cfg.economy.marketTaxBps}bps listDays=${cfg.economy.marketListingDays}d giftExp=${cfg.economy.giftExpireDays}d exp=${cfg.economy.expRate}x lucci=${cfg.economy.lucciRate}x expLv=${cfg.economy.expPerLevel} round=${cfg.economy.matchTimeLimitSec}s gacha=${cfg.economy.gachaCashPrice}C qmark=${cfg.economy.qmarkLucciReward}L brick=${cfg.economy.lucciBrickReward}L uncatExt=${cfg.economy.uncatalogedExtendPrice}L/${cfg.economy.uncatalogedExtendDays}d uncatSell=${cfg.economy.uncatalogedSellLucci}L`,
+    `settlement    : exp=${cfg.settlement.winExp}/${cfg.settlement.drawExp}/${cfg.settlement.loseExp}+${cfg.settlement.killExp}/k lucci=${cfg.settlement.winLucci}/${cfg.settlement.drawLucci}/${cfg.settlement.loseLucci}+${cfg.settlement.killLucci}/k guildBonus=${cfg.settlement.guildMatchBonus}`,
   ];
   const fxIdxPath = join(cfg.assetsDir, "Fx.idx");
   if (existsSync(fxIdxPath)) {

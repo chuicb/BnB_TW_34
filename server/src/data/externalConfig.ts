@@ -5,7 +5,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import type { ChannelDef, EconomyConfig } from "../config.ts";
+import type { ChannelDef, EconomyConfig, SettlementConfig, StarterItemDef } from "../config.ts";
 import type { MapDef, QuestDef, ShopItemDef, ShopItemRole, ShopPackageEntry } from "./catalogs.ts";
 
 const MAX_U32_VAL = 0xffff_ffff;
@@ -24,6 +24,8 @@ export interface ExternalConfigData {
   chargeUrl?: string;
   channels?: ChannelDef[];
   economy?: Partial<EconomyConfig>;
+  settlement?: Partial<SettlementConfig>;
+  starterItems?: StarterItemDef[];
   extraShopItems?: ShopItemDef[];
   extraMaps?: MapDef[];
   extraPackages?: ShopPackageEntry[];
@@ -262,6 +264,8 @@ export function parseExternalConfigJson(
     const qlr = readOptInt(root.economy, "qmarkLucciReward", 0, MAX_U32_VAL, "economy");
     const lbr = readOptInt(root.economy, "lucciBrickReward", 0, MAX_U32_VAL, "economy");
     const mld = readOptInt(root.economy, "marketListingDays", 1, 365, "economy");
+    const epl = readOptInt(root.economy, "expPerLevel", 100, 1_000_000, "economy");
+    const mtl = readOptInt(root.economy, "matchTimeLimitSec", 30, 3600, "economy");
     if (sl !== undefined) econ.starterLucci = sl;
     if (sc !== undefined) econ.starterCash = sc;
     if (mf !== undefined) econ.megaphoneFee = mf;
@@ -278,7 +282,45 @@ export function parseExternalConfigJson(
     if (qlr !== undefined) econ.qmarkLucciReward = qlr;
     if (lbr !== undefined) econ.lucciBrickReward = lbr;
     if (mld !== undefined) econ.marketListingDays = mld;
+    if (epl !== undefined) econ.expPerLevel = epl;
+    if (mtl !== undefined) econ.matchTimeLimitSec = mtl;
     out.economy = econ;
+  }
+  if (root.settlement !== undefined) {
+    if (!isRecord(root.settlement)) throw new Error("root.settlement must be an object");
+    const st: Partial<SettlementConfig> = {};
+    const we = readOptInt(root.settlement, "winExp", 0, 100_000, "settlement");
+    const de = readOptInt(root.settlement, "drawExp", 0, 100_000, "settlement");
+    const le = readOptInt(root.settlement, "loseExp", 0, 100_000, "settlement");
+    const ke = readOptInt(root.settlement, "killExp", 0, 100_000, "settlement");
+    const wl = readOptInt(root.settlement, "winLucci", 0, 1_000_000, "settlement");
+    const dl = readOptInt(root.settlement, "drawLucci", 0, 1_000_000, "settlement");
+    const ll = readOptInt(root.settlement, "loseLucci", 0, 1_000_000, "settlement");
+    const kl = readOptInt(root.settlement, "killLucci", 0, 1_000_000, "settlement");
+    const gb = readOptInt(root.settlement, "guildMatchBonus", 0, 255, "settlement");
+    if (we !== undefined) st.winExp = we;
+    if (de !== undefined) st.drawExp = de;
+    if (le !== undefined) st.loseExp = le;
+    if (ke !== undefined) st.killExp = ke;
+    if (wl !== undefined) st.winLucci = wl;
+    if (dl !== undefined) st.drawLucci = dl;
+    if (ll !== undefined) st.loseLucci = ll;
+    if (kl !== undefined) st.killLucci = kl;
+    if (gb !== undefined) st.guildMatchBonus = gb;
+    out.settlement = st;
+  }
+  if (root.starterItems !== undefined) {
+    if (!Array.isArray(root.starterItems) || root.starterItems.length > 64) {
+      throw new Error("root.starterItems must be an array of at most 64 items");
+    }
+    out.starterItems = root.starterItems.map((raw, i) => {
+      const p = `starterItems[${i}]`;
+      if (!isRecord(raw)) throw new Error(`${p} must be an object`);
+      return {
+        itemId: readInt(raw, "itemId", 1, MAX_U32_VAL, p),
+        quantity: readInt(raw, "quantity", 1, 9999, p),
+      };
+    });
   }
   if (root.extraShopItems !== undefined) {
     if (!Array.isArray(root.extraShopItems)) throw new Error("root.extraShopItems must be an array");

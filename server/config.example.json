@@ -17,8 +17,26 @@
     "gachaCashPrice": 50,
     "qmarkLucciReward": 500,
     "lucciBrickReward": 10,
-    "marketListingDays": 3
+    "marketListingDays": 3,
+    "expPerLevel": 1000,
+    "matchTimeLimitSec": 180
   },
+  "settlement": {
+    "winExp": 120,
+    "drawExp": 60,
+    "loseExp": 40,
+    "killExp": 25,
+    "winLucci": 250,
+    "drawLucci": 120,
+    "loseLucci": 80,
+    "killLucci": 50,
+    "guildMatchBonus": 10
+  },
+  "starterItems": [
+    { "itemId": 1001, "quantity": 20 },
+    { "itemId": 1002, "quantity": 10 },
+    { "itemId": 1003, "quantity": 10 }
+  ],
   "extraShopItems": [
     {
       "itemId": 9001,

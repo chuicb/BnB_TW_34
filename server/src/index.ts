@@ -30,13 +30,25 @@ if (config.logFormat === "json") {
   console.log(`  Square TCP      : :${running.ports.squareTcp}`);
   console.log(`  P2P UDP Relay   : :${running.ports.udpRelay}`);
   if (running.ports.metricsHttp !== undefined) {
-    console.log(`  Metrics HTTP    : http://${config.metricsHost}:${running.ports.metricsHttp}/metrics`);
+    const authTag = config.metricsToken ? "bearer-auth" : "unauthenticated";
+    console.log(
+      `  Metrics HTTP    : http://${config.metricsHost}:${running.ports.metricsHttp}/metrics (${authTag})`,
+    );
   }
   console.log(`  SQLite DB       : ${config.dbPath}`);
   console.log(`  Auto-Register   : ${config.autoRegister ? "ON" : "OFF"}`);
   if (config.configFile) {
     console.log(`  Config File     : ${config.configFile}`);
   }
+}
+
+const isLoopbackHost = (h: string): boolean => h === "127.0.0.1" || h === "::1" || h === "localhost";
+if (running.ports.metricsHttp !== undefined && !config.metricsToken && !isLoopbackHost(config.metricsHost)) {
+  running.world.logger.warn("metrics.unauthenticated_non_loopback", {
+    metricsHost: config.metricsHost,
+    metricsPort: running.ports.metricsHttp,
+    hint: "Set BNB_METRICS_TOKEN or bind BNB_METRICS_HOST=127.0.0.1 in production.",
+  });
 }
 
 let stopping = false;

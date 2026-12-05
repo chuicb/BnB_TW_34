@@ -10261,4 +10261,366 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       p38Srv.stop();
     }
   });
+
+  test("55) Phase 39: metrics Bearer auth & headers, full text filterChat, opt-in name guard, CS 86 map maxPlayers sync, settlement/starterItems/expPerLevel/roundTime", async () => {
+    const secretToken = "s3cr3t-p39-metrics-tok!";
+    const p39Srv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        metricsHost: "127.0.0.1",
+        metricsToken: secretToken,
+        dbPath: ":memory:",
+        assetsDir: "..",
+        enableChatFilter: true,
+        extraMaps: [
+          {
+            id: 9,
+            code: 9,
+            themeType: 8,
+            name: "沙漠 01",
+            desc: "4-spawn map",
+            fileName: "Desert01",
+            themeFile: "Desert",
+            rgbColor: 0xddaa55,
+            modeFlags: 0,
+            minPlayers: 1,
+            maxPlayers: 4,
+          },
+        ],
+        economy: {
+          expPerLevel: 200,
+          matchTimeLimitSec: 240,
+        },
+        settlement: {
+          winExp: 300,
+          drawExp: 150,
+          loseExp: 90,
+          killExp: 50,
+          winLucci: 777,
+          drawLucci: 333,
+          loseLucci: 111,
+          killLucci: 80,
+          guildMatchBonus: 25,
+        },
+        starterItems: [
+          { itemId: 1002, quantity: 7 },
+          { itemId: 1003, quantity: 5 },
+          { itemId: 1001, quantity: 3 },
+        ],
+      }),
+    );
+    try {
+      // (1) HTTP /metrics Bearer auth, method restriction (405), security headers, /health unauthenticated
+      const mPort = p39Srv.ports.metricsHttp!;
+      const base = `http://127.0.0.1:${mPort}`;
+      const hRes = await fetch(`${base}/health`);
+      expect(hRes.status).toBe(200);
+      expect(hRes.headers.get("cache-control")).toBe("no-store");
+      expect(hRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+      const postRes = await fetch(`${base}/health`, { method: "POST" });
+      expect(postRes.status).toBe(405);
+      expect(postRes.headers.get("allow")).toBe("GET, HEAD");
+
+      const noAuth = await fetch(`${base}/metrics`);
+      expect(noAuth.status).toBe(401);
+      expect(noAuth.headers.get("www-authenticate")).toContain("Bearer");
+
+      const wrongLen = await fetch(`${base}/metrics`, {
+        headers: { authorization: "Bearer short" },
+      });
+      expect(wrongLen.status).toBe(401);
+
+      const wrongTok = await fetch(`${base}/metrics`, {
+        headers: { authorization: `Bearer ${"x".repeat(secretToken.length)}` },
+      });
+      expect(wrongTok.status).toBe(401);
+
+      const okJson = await fetch(`${base}/metrics`, {
+        headers: { authorization: `Bearer ${secretToken}` },
+      });
+      expect(okJson.status).toBe(200);
+      expect(okJson.headers.get("cache-control")).toBe("no-store");
+      expect(((await okJson.json()) as { status: string }).status).toBe("ok");
+
+      const okProm = await fetch(`${base}/metrics?format=prom`, {
+        headers: { authorization: `Bearer ${secretToken}` },
+      });
+      expect(okProm.status).toBe(200);
+      expect(await okProm.text()).toContain("bnb_sessions_active");
+
+      // (2) Custom starterItems (1002x7, 1003x5, 1001x3 — distinct from defaults 1001x20/1002x10/1003x10)
+      const u1 = await loginAndEnterChannel(p39Srv, "p39_u1", "pw1234");
+      const u2 = await loginAndEnterChannel(p39Srv, "p39_u2", "pw1234");
+      const ch1 = p39Srv.db.getCharacterByNickname("p39_u1")!;
+      const inv1 = p39Srv.db.getInventory(ch1.id);
+      expect(inv1.map((r) => `${r.item_id}x${r.quantity}`)).toEqual(["1002x7", "1003x5", "1001x3"]);
+
+      const badWord = p39Srv.world.chatFilterWords[0]!;
+      expect(badWord.length).toBeGreaterThan(0);
+
+      // (3) Remaining user text gaps: CS 65 profile, CS 273 cat-36 title, CS 278 macro, CS 279 item text, CS 307 couple msg
+      const sp = PacketWriter.withOpcode(65, 2);
+      sp.u8(0);
+      sp.str("p39_u1");
+      sp.str("");
+      sp.u8(1);
+      sp.str(`reg ${badWord}`);
+      sp.u8(0);
+      sp.str("a@b.tw");
+      sp.str(`intro ${badWord}`);
+      u1.chClient.send(sp);
+      await Bun.sleep(20);
+      const prof = p39Srv.db.getCharacterById(ch1.id)!;
+      expect(prof.region).not.toContain(badWord);
+      expect(prof.intro).not.toContain(badWord);
+
+      const buyTitle = PacketWriter.withOpcode(273, 2);
+      buyTitle.u32(3001); // category 36 title ticket
+      buyTitle.u32(0); // periodOrOpt
+      buyTitle.str(`t\x02 ${badWord}`);
+      u1.chClient.send(buyTitle);
+      expect((await u1.chClient.waitOpcode(200)).reader.u8()).toBe(0);
+      const titleInv = p39Srv.db.getInventoryByItemId(ch1.id, 3001)!;
+      expect(titleInv.custom_text).not.toContain("\x02");
+      expect(titleInv.custom_text).not.toContain(badWord);
+
+      const mac = PacketWriter.withOpcode(278, 2);
+      mac.u8(0);
+      mac.u8(0);
+      mac.u32(1002);
+      mac.str(`hi\x07 ${badWord}`);
+      u1.chClient.send(mac);
+      await u1.chClient.waitOpcode(198);
+      const m0 = p39Srv.db.getMacros(ch1.id)[0]!;
+      expect(m0.text).not.toContain("\x07");
+      expect(m0.text).not.toContain(badWord);
+
+      const bt = PacketWriter.withOpcode(279, 2);
+      bt.u8(0);
+      bt.u8(1);
+      bt.u32(1002);
+      bt.str(`lbl\x01 ${badWord}`);
+      u1.chClient.send(bt);
+      await u1.chClient.waitOpcode(196);
+      const updInv = p39Srv.db.getInventoryByItemId(ch1.id, 1002)!;
+      expect(updInv.custom_text).not.toContain("\x01");
+      expect(updInv.custom_text).not.toContain(badWord);
+
+      const prop = PacketWriter.withOpcode(307, 2);
+      prop.u8(0);
+      prop.str("p39_u2");
+      prop.str(`love\x03 ${badWord}`);
+      prop.u8(1);
+      u1.chClient.send(prop);
+      const ask251 = (await u2.chClient.waitOpcode(251)).reader;
+      ask251.u8(); // targetIdx
+      expect(ask251.str()).toBe("p39_u1");
+      const propMsg = ask251.str();
+      expect(propMsg).not.toContain("\x03");
+      expect(propMsg).not.toContain(badWord);
+
+      // (4) Opt-in identity name rejection (CS 3, 34, 4, 35, 287, 349, 342)
+      const regCl = await TestClient.open(p39Srv.ports.loginTcp);
+      const badNick = `x${badWord}y`.slice(0, 20);
+      const c3 = PacketWriter.withOpcode(3, 2);
+      c3.str(badNick);
+      regCl.send(c3);
+      expect((await regCl.waitOpcode(5)).reader.u8()).toBe(1);
+
+      const c34 = PacketWriter.withOpcode(34, 2);
+      c34.u8(0);
+      c34.str(badNick);
+      regCl.send(c34);
+      const r35 = (await regCl.waitOpcode(35)).reader;
+      r35.u8();
+      expect(r35.u8()).toBe(1);
+
+      const c4 = PacketWriter.withOpcode(4, 2);
+      c4.str(badNick);
+      c4.str("pw1234");
+      c4.str("");
+      c4.str("");
+      c4.str("");
+      c4.u8(0);
+      regCl.send(c4);
+      expect((await regCl.waitOpcode(6)).reader.u8()).toBe(1);
+
+      const c35 = PacketWriter.withOpcode(35, 2);
+      c35.str(badNick);
+      c35.str("pw1234");
+      c35.str("");
+      c35.str("");
+      c35.str("");
+      c35.u8(0);
+      regCl.send(c35);
+      expect((await regCl.waitOpcode(36)).reader.u8()).toBe(1);
+      regCl.close();
+
+      // CS 287 rename card rejects filtered name WITHOUT consuming card
+      const card = p39Srv.db.addInventoryItem(ch1.id, 3003, 1, 0);
+      const rn = PacketWriter.withOpcode(287, 2);
+      rn.u8(0);
+      rn.u32(card.uid);
+      rn.str(badNick);
+      u1.chClient.send(rn);
+      expect((await u1.chClient.waitOpcode(213)).reader.u8()).toBe(0);
+      expect(p39Srv.db.getInventoryItem(ch1.id, card.uid)).not.toBeNull();
+      expect(p39Srv.db.getCharacterById(ch1.id)!.nickname).toBe("p39_u1");
+
+      // CS 349 guild check & CS 342 guild create reject filtered guildName WITHOUT charging fee
+      const lucciBeforeGuild = p39Srv.db.getCharacterById(ch1.id)!.lucci;
+      const gChk = PacketWriter.withOpcode(349, 2);
+      gChk.str("p39_u1");
+      gChk.str(badNick);
+      u1.chClient.send(gChk);
+      expect((await u1.chClient.waitOpcode(304)).reader.u8()).toBe(1);
+
+      const gBad = PacketWriter.withOpcode(342, 2);
+      gBad.str("p39_u1");
+      gBad.str(badNick);
+      gBad.str("ok");
+      gBad.str("ok");
+      gBad.str("OK");
+      u1.chClient.send(gBad);
+      expect((await u1.chClient.waitOpcode(296)).reader.u8()).toBe(0);
+      expect(p39Srv.db.getCharacterById(ch1.id)!.lucci).toBe(lucciBeforeGuild);
+
+      // Create clean guild to also verify custom guildMatchBonus (25)
+      const gOk = PacketWriter.withOpcode(342, 2);
+      gOk.str("p39_u1");
+      gOk.str("CleanGuild39");
+      gOk.str("hi");
+      gOk.str("hi");
+      gOk.str("CG");
+      u1.chClient.send(gOk);
+      expect((await u1.chClient.waitOpcode(296)).reader.u8()).toBe(1);
+      const gId = p39Srv.db.getCharacterById(ch1.id)!.guild_id;
+
+      // (5) CS 86 handleSelectMap dynamically adjusts room.maxPlayers (8 -> 4 -> 6 w/ occupant -> 8)
+      const cr = PacketWriter.withOpcode(75, 2);
+      cr.str("MapSync39");
+      cr.str("");
+      cr.u8(0);
+      cr.u8(1);
+      cr.u8(0);
+      cr.u32(1); // Village10 (maxPlayers 8)
+      u1.chClient.send(cr);
+      const r82 = (await u1.chClient.waitOpcode(82)).reader;
+      expect(r82.u8()).toBe(0);
+      const rid = r82.u16();
+      await u1.chClient.waitOpcode(111); // drain initial map-sync S->C 111 emitted by C->S 75
+      const rm = p39Srv.world.getRoom(1, rid)!;
+      expect(rm.maxPlayers).toBe(8);
+      expect(rm.timeLimitSec).toBe(240);
+
+      // Switch to Desert01 (4 spawns) -> shrinks to 4 & closes slots 4..7
+      const sm4 = PacketWriter.withOpcode(86, 2);
+      sm4.u16(9);
+      sm4.u32(9);
+      u1.chClient.send(sm4);
+      await u1.chClient.waitOpcode(111);
+      expect(rm.maxPlayers).toBe(4);
+      expect(rm.slots[3]!.state).toBe("open");
+      expect(rm.slots[4]!.state).toBe("closed");
+
+      // Switch back to Village10 (8) -> expands back to 8 & re-opens slots 4..7
+      const sm8 = PacketWriter.withOpcode(86, 2);
+      sm8.u16(1);
+      sm8.u32(1);
+      u1.chClient.send(sm8);
+      await u1.chClient.waitOpcode(111);
+      expect(rm.maxPlayers).toBe(8);
+      expect(rm.slots[5]!.state).toBe("open");
+
+      // Simulate AI seated at slot 5 (index 5 => requires >= 6 slots): switching to Desert01 clamps to 6!
+      rm.slots[5]!.state = "ai";
+      const smClamp = PacketWriter.withOpcode(86, 2);
+      smClamp.u16(9);
+      smClamp.u32(9);
+      u1.chClient.send(smClamp);
+      await u1.chClient.waitOpcode(111);
+      expect(rm.maxPlayers).toBe(6);
+      expect(rm.slots[5]!.state).toBe("ai");
+      expect(rm.slots[6]!.state).toBe("closed");
+      rm.slots[5]!.state = "open";
+
+      // (6) Match start emits custom timeLimitSec=240 in S->C 137 & settlement uses custom base rewards + expPerLevel=200 + guildMatchBonus=25
+      const jr = PacketWriter.withOpcode(76, 2);
+      jr.u16(rid);
+      jr.u32(rm.roomKey);
+      jr.str("");
+      jr.u8(1);
+      jr.u8(0);
+      u2.chClient.send(jr);
+      await u2.chClient.waitOpcode(83);
+      const rdy = PacketWriter.withOpcode(85, 2);
+      rdy.u8(1);
+      rdy.u32(0);
+      u2.chClient.send(rdy);
+      await u1.chClient.waitOpcode(105);
+      const lucci1Before = p39Srv.db.getCharacterById(ch1.id)!.lucci;
+      const stW = PacketWriter.withOpcode(93, 2);
+      stW.u8(0);
+      u1.chClient.send(stW);
+      await u1.chClient.waitOpcode(115);
+      await u2.chClient.waitOpcode(115);
+      u1.chClient.send(PacketWriter.withOpcode(130, 2));
+      u2.chClient.send(PacketWriter.withOpcode(130, 2));
+      const p137 = (await u1.chClient.waitOpcode(137)).reader;
+      p137.u32(); // randSeed
+      p137.u32(); // roundId
+      expect(p137.u32()).toBe(240); // custom matchTimeLimitSec!
+      expect(p137.u32()).toBe(180); // sudden death = 240 - 60
+
+      // u2 (slot 1) dies by u1 (slot 0) -> winExp(300)+killExp(50)=350 EXP -> level floor(350/200)+1=2; winLucci(777)+killLucci(80)=857
+      const deadW = PacketWriter.withOpcode(113, 2);
+      deadW.u8((4 << 4) | 1); // death on slot 1 (u2)
+      deadW.u16(40);
+      deadW.u16(40);
+      deadW.u8(0); // killer slot 0 (u1)
+      deadW.u8(0); // dropCnt
+      u2.chClient.send(deadW);
+      await u1.chClient.waitOpcode(151);
+      await u2.chClient.waitOpcode(151);
+      const after1 = p39Srv.db.getCharacterById(ch1.id)!;
+      expect(after1.exp).toBe(350);
+      expect(after1.level).toBe(2); // 350 / 200 + 1 = 2 (would be 1 at default 1000!)
+      expect(after1.lucci).toBe(lucci1Before + 857);
+      expect(p39Srv.db.getGuildById(gId)!.points).toBe(25);
+
+      // (7) runCheckConfig includes starterItems/settlement/expLv/round & NEVER leaks BNB_METRICS_TOKEN
+      const prevTok = process.env.BNB_METRICS_TOKEN;
+      const prevPort = process.env.BNB_METRICS_PORT;
+      try {
+        process.env.BNB_METRICS_PORT = "9100";
+        process.env.BNB_METRICS_TOKEN = secretToken;
+        const chk = runCheckConfig("config.example.json");
+        expect(chk).toContain("(bearer-auth)");
+        expect(chk).not.toContain(secretToken);
+        expect(chk).toContain("expLv=1000 round=180s");
+        expect(chk).toContain("starterItems  : 1001x20, 1002x10, 1003x10");
+        expect(chk).toContain("settlement    : exp=120/60/40+25/k lucci=250/120/80+50/k guildBonus=10");
+      } finally {
+        if (prevTok === undefined) delete process.env.BNB_METRICS_TOKEN;
+        else process.env.BNB_METRICS_TOKEN = prevTok;
+        if (prevPort === undefined) delete process.env.BNB_METRICS_PORT;
+        else process.env.BNB_METRICS_PORT = prevPort;
+      }
+
+      u1.chClient.close();
+      u2.chClient.close();
+      await Bun.sleep(25);
+    } finally {
+      p39Srv.stop();
+    }
+  });
 });

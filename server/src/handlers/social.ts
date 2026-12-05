@@ -298,7 +298,7 @@ export function handleCouplePropose(world: WorldState, session: ClientSession, r
   const playerIdx = r.u8();
   const targetName = r.str().trim();
   if (r.remaining < 2) return;
-  const message = r.str().slice(0, 120);
+  const message = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120));
   const rawRing = r.remaining >= 1 ? r.u8() : 1;
   const ringType = Math.max(1, Math.min(6, rawRing || 1));
   const p = session.players[playerIdx] ?? session.primary;
@@ -439,6 +439,7 @@ export function handleGuildCheckName(world: WorldState, session: ClientSession, 
     guildName.length < 2 ||
     guildName.length > 24 ||
     /[\x00-\x1f\x7f]/.test(guildName) ||
+    world.containsFilteredWord(guildName) ||
     world.db.isGuildNameTaken(guildName);
   const w = PacketWriter.withOpcode(304, 3);
   w.u8(taken ? 1 : 0);
@@ -462,7 +463,7 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
   const optMark = r.remaining >= 4 ? r.u32() : 0;
 
   const w = PacketWriter.withOpcode(296, 3);
-  if (guildName.length < 2 || /[\x00-\x1f\x7f]/.test(guildName)) {
+  if (guildName.length < 2 || /[\x00-\x1f\x7f]/.test(guildName) || world.containsFilteredWord(guildName)) {
     w.u8(0);
     session.send(w);
     return;

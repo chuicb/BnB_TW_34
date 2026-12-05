@@ -1226,8 +1226,13 @@ export function checkAndSettleMatch(
       }
     } else if (sl.state === "player") {
       const outcome: "win" | "loss" | "draw" = isDraw ? "draw" : sl.teamId === winTeam ? "win" : "loss";
-      const baseExp = (outcome === "win" ? 120 : outcome === "draw" ? 60 : 40) + sl.kills * 25;
-      const baseLucci = (outcome === "win" ? 250 : outcome === "draw" ? 120 : 80) + sl.kills * 50;
+      const st = world.config.settlement;
+      const baseExp =
+        (outcome === "win" ? st.winExp : outcome === "draw" ? st.drawExp : st.loseExp) +
+        sl.kills * st.killExp;
+      const baseLucci =
+        (outcome === "win" ? st.winLucci : outcome === "draw" ? st.drawLucci : st.loseLucci) +
+        sl.kills * st.killLucci;
       const gainedExp = isSoloSuicide ? 0 : Math.max(0, Math.round(baseExp * world.config.economy.expRate));
       const gainedLucci = isSoloSuicide ? 0 : Math.max(0, Math.round(baseLucci * world.config.economy.lucciRate));
       const reward = world.db.applyMatchReward(
@@ -1242,7 +1247,7 @@ export function checkAndSettleMatch(
         continue;
       }
       const { character, leveledUp } = reward;
-      const guildBonus = !isSoloSuicide && character.guild_id > 0 ? 10 : 0;
+      const guildBonus = !isSoloSuicide && character.guild_id > 0 ? st.guildMatchBonus : 0;
       if (guildBonus > 0) {
         world.db.addGuildPoints(character.guild_id, guildBonus);
       }
