@@ -64,9 +64,22 @@ export function handleMapLoaded(world: WorldState, session: ClientSession): void
     w.u32(relayIpHost); // host byte order (client calls htonl!)
     w.u16(relayPort);
     w.u8(myPeerId);
-    // 10 peer slots (maxPlayers 8 + 2): 0 = empty / force relay
+    // 10 peer slots (maxPlayers 8 + 2, sub_51DE10 L253059..253094):
+    //   Occupied human player slots MUST send hasPeer=1 + 3*(u32 0, u16 0); sending 0
+    //   causes sub_62D253 to clear the player's slot/authKey on frame 0 and skip UDP relay setup.
+    //   Zeroed direct (ip, port) pairs cause sub_676434 to skip direct punch-through and route
+    //   via the UDP relay registered by sub_6756C6(relayIp, relayPort, myAuthKey, peerAuthKey).
     for (let slot = 0; slot < 10; slot++) {
-      w.u8(0);
+      const sl = room.slots[slot];
+      if (sl && sl.state === "player") {
+        w.u8(1);
+        for (let ep = 0; ep < 3; ep++) {
+          w.u32(0);
+          w.u16(0);
+        }
+      } else {
+        w.u8(0);
+      }
     }
     member.send(w);
   }
@@ -196,22 +209,27 @@ export function handlePushBlock(world: WorldState, session: ClientSession, r: Pa
   broadcastRoom(world, room, w);
 }
 
-/** C->S 111: Pick up dropped map item -> S->C 144 (sub_519D37). */
+/**
+ * C->S 111 (sub_511A79 -> L242258): Pick up dropped map item -> S->C 144 (sub_519D37).
+ * Wire order on BOTH C->S 111 and S->C 144 is (slotIdx, tileY, tileX, objIdx, itemId).
+ * Note: sub_519D37 reads an additional (u8 coinMult, u8 bonusFlag, u32 bonusVal) ONLY when
+ * the client's item table type (*(244*itemId + dword_8D1AC4 + 192)) is 97 or 99 (Lucci coin).
+ */
 export function handlePickItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room) return;
+  if (!room || r.remaining < 5) return;
 
   const slotIdx = r.u8();
-  const tileX = r.u8();
   const tileY = r.u8();
+  const tileX = r.u8();
+  const objIdx = r.u8();
   const itemId = r.u8();
-  const subFlag = r.remaining >= 1 ? r.u8() : 0;
 
   const w = PacketWriter.withOpcode(144, 3);
   w.u8(slotIdx);
-  w.u8(tileX);
   w.u8(tileY);
-  w.u8(subFlag);
+  w.u8(tileX);
+  w.u8(objIdx);
   w.u8(itemId);
   broadcastRoom(world, room, w);
 }
@@ -350,15 +368,15 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
   }
 }
 
-/** C->S 123: In-game speech bubble -> S->C 25 (sub_4CB8F4: str text, u8 flag). */
+/** C->S 123 (L80308: u8 slotIdx, str text): In-game speech bubble -> S->C 25 (sub_4CB8F4: str text, u8 isSysKey=0). */
 export function handleGameBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room) return;
-  const slotIdx = r.u8();
+  r.u8(); // slotIdx (sender)
   const text = r.str().slice(0, 120);
   const w = PacketWriter.withOpcode(25, 3);
   w.str(text);
-  w.u8(slotIdx);
+  w.u8(0); // 0 = literal string (non-zero triggers csysstr/csysqstr key lookup in sub_4CB8F4)
   broadcastRoom(world, room, w);
 }
 

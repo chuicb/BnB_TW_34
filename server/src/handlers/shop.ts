@@ -42,9 +42,10 @@ export function handleQueryBalance(world: WorldState, session: ClientSession): v
   p.account = acc;
   p.character = ch;
 
+  // S->C 199 (sub_586535, TW IsNation(4)=False): u32 cashBalance, u8 okFlag (1=done; 0 triggers Sleep(5)+CS 272 retry!)
   const w = PacketWriter.withOpcode(199, 3);
   w.u32(acc.cash_balance);
-  w.u8(0);
+  w.u8(1);
   session.send(w);
 }
 
@@ -365,15 +366,20 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
   sendFullInventory(world, session);
 }
 
-/** C->S 286: Sell back inventory item for Lucci -> S->C 212 (sub_59967C, NOT 207!). */
+/**
+ * C->S 286 (L468604: u32 itemId, u32 itemUid): Sell back inventory item for Lucci
+ * -> S->C 212 (sub_59967C case 0: str nick, u32 itemUid, u32 itemId, u32 deltaPayout).
+ * NOTE: sub_59967C ignores field 3 and ADDS field 4 as DELTA Lucci (v24 + curLucci)!
+ */
 export function handleSellItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
-  const itemUid = r.u32();
+  if (!p || r.remaining < 4) return;
+  const first = r.u32();
+  const itemUid = r.remaining >= 4 ? r.u32() : first; // CA.exe sends (u32 itemId, u32 itemUid)
   const inv = world.db.getInventoryItem(p.character.id, itemUid);
   const w = PacketWriter.withOpcode(212, 3);
   if (!inv) {
-    w.u8(1); // fail
+    w.u8(1); // fail ("ResellItemFail")
     session.send(w);
     return;
   }
@@ -383,12 +389,12 @@ export function handleSellItem(world: WorldState, session: ClientSession, r: Pac
   const newLucci = world.db.adjustLucci(p.character.id, payout);
   p.character.lucci = newLucci;
 
-  // sub_59967C case 0: str nick, u32 itemUid, u32 payout, u32 newLucci
+  // sub_59967C case 0: str nick, u32 itemUid, u32 itemId (unused), u32 deltaPayout (added to client Lucci!)
   w.u8(0);
   w.str(p.character.nickname);
   w.u32(itemUid);
+  w.u32(inv.item_id);
   w.u32(payout);
-  w.u32(newLucci);
   session.send(w);
 }
 
@@ -437,53 +443,73 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
   session.send(w);
 }
 
-/** C->S 288: Request unclaimed gift box list -> S->C 204 (sub_4DB643 -> sub_619D29). */
+/**
+ * C->S 288 (L507070, "Shop/S_BtStopAni"): Stop QMark roulette -> S->C 214 (sub_58991E:
+ * u32 rewardKind [0=none, 1=item(u32,u32,u32), 2=lucci(u32 lucciWon, u32 unused)]).
+ * Also delivers any pending unclaimed gifts via S->C 204 (sub_4DB643 -> sub_619D29) if present.
+ */
 export function handleListGifts(world: WorldState, session: ClientSession): void {
   const p = session.primary;
   if (!p) return;
   const gifts = world.db.getUnclaimedGifts(p.character.id).slice(0, 255);
-  const w = PacketWriter.withOpcode(204, 3);
-  w.u8(gifts.length);
-  for (const g of gifts) {
-    const def = SHOP_ITEM_MAP.get(g.item_id);
-    w.u8(1); // hasEntry flag != 0
-    w.u32(g.id);
-    w.u8(g.gift_type >= 200 ? g.gift_type : 200); // 200 = gift
-    w.u32(g.item_id);
-    w.u32(def && def.days > 0 ? g.qty_or_days : 0);
-    w.u8(0);
-    w.u8(0);
-    w.u16(Math.max(1, Math.min(0xffff, def && def.days > 0 ? 1 : g.qty_or_days)));
-    w.str(g.sender_name);
-    w.str(g.message);
+  if (gifts.length > 0) {
+    const w = PacketWriter.withOpcode(204, 3);
+    w.u8(gifts.length);
+    for (const g of gifts) {
+      const def = SHOP_ITEM_MAP.get(g.item_id);
+      w.u8(1); // hasEntry flag != 0
+      w.u32(g.id);
+      w.u8(g.gift_type >= 200 ? g.gift_type : 200); // 200 = gift
+      w.u32(g.item_id);
+      w.u32(def && def.days > 0 ? g.qty_or_days : 0);
+      w.u8(0);
+      w.u8(0);
+      w.u16(Math.max(1, Math.min(0xffff, def && def.days > 0 ? 1 : g.qty_or_days)));
+      w.str(g.sender_name);
+      w.str(g.message);
+    }
+    session.send(w);
+    return;
   }
+  // Real CA.exe QMark roulette stop: grant fixed 500 Lucci reward and keep DB in sync
+  const lucciReward = 500;
+  p.character.lucci = world.db.adjustLucci(p.character.id, lucciReward);
+  const w = PacketWriter.withOpcode(214, 3);
+  w.u32(2); // rewardKind 2 = Lucci (sub_58991E: adds field 1 to client Lucci + "QMarkSysMsgGetLucci")
+  w.u32(lucciReward);
+  w.u32(0);
   session.send(w);
 }
 
-/** C->S 289: Claim a gift from gift box -> S->C 214 (sub_58991E: u32 subType=2, u32 giftId, u32 status) + inventory. */
+/**
+ * C->S 289 (L506245, "DeleteDC"): Delete discount coupon (u32 couponUid).
+ * Also claims a matching unclaimed gift row into inventory if one matches the UID.
+ * NOTE: Never send S->C 214(2, id, 0) here — sub_58991E treats field 1 as Lucci reward!
+ */
 export function handleClaimGift(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p) return;
-  const giftId = r.u32();
-  const claimed = world.db.claimGift(p.character.id, giftId);
-  const w = PacketWriter.withOpcode(214, 3);
-  w.u32(2); // subType 2 -> 2 * u32 (sub_58991E L44-47)
-  w.u32(giftId);
-  w.u32(claimed ? 0 : 1);
-  session.send(w);
+  if (!p || r.remaining < 4) return;
+  const targetId = r.u32();
+  const claimed = world.db.claimGift(p.character.id, targetId);
   if (claimed) sendFullInventory(world, session);
+  const w = PacketWriter.withOpcode(214, 3);
+  w.u32(0); // rewardKind 0 = no-op ack (avoids granting targetId as free Lucci!)
+  session.send(w);
 }
 
-/** C->S 291: Reject/delete gift -> S->C 214 (sub_58991E). */
+/**
+ * C->S 291 (L352438): Shop cart/coupon sync (u32 playerIdx, u32 count, count * 3*u32).
+ * Safely acknowledges with S->C 214(u32 0) without granting fake Lucci.
+ */
 export function handleRejectGift(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
-  const giftId = r.remaining >= 4 ? r.u32() : 0;
-  world.db.db.query("UPDATE gifts SET claimed = 1 WHERE id = ? AND receiver_id = ?").run(giftId, p.character.id);
+  const targetId = r.remaining >= 4 ? r.u32() : 0;
+  if (r.remaining === 0 && targetId > 0) {
+    world.db.db.query("UPDATE gifts SET claimed = 1 WHERE id = ? AND receiver_id = ?").run(targetId, p.character.id);
+  }
   const w = PacketWriter.withOpcode(214, 3);
-  w.u32(2);
-  w.u32(giftId);
-  w.u32(0);
+  w.u32(0); // rewardKind 0 = no-op ack
   session.send(w);
 }
 
@@ -637,20 +663,74 @@ export function handleShopBanner(world: WorldState, session: ClientSession): voi
   session.send(p66);
 }
 
-/** C->S 377 / 382 / 383: Use guild mark item from inventory -> S->C 353 (sub_596A60: u8 err, [0: u32 mark, u8 flag]). */
+/**
+ * C->S 377 (L454071: u32 itemUid, [u32 markCode]): Use guild mark item from inventory
+ * -> S->C 353 (sub_596A60: u8 err [0=ok, 24=NotGuildMember, 25=NotGuildMaster, 27=UseInvalidItem],
+ *    [if 0: u32 itemUid, u8 playerIdx (0=1P, 1=2P)]).
+ */
 export function handleUseGuildMarkItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p || p.character.guild_id <= 0) return;
+  if (!p || r.remaining < 4) return;
   const itemUid = r.u32();
   const markCode = r.remaining >= 4 ? r.u32() : 0;
+  const w = PacketWriter.withOpcode(353, 3);
+  if (p.character.guild_id <= 0) {
+    w.u8(24); // NotGuildMember
+    session.send(w);
+    return;
+  }
+  const guild = world.db.getGuildById(p.character.guild_id);
+  if (!guild || guild.master_id !== p.character.id) {
+    w.u8(25); // NotGuildMaster
+    session.send(w);
+    return;
+  }
   const inv = world.db.getInventoryItem(p.character.id, itemUid);
-  if (!inv) return;
+  if (!inv) {
+    w.u8(27); // UseInvalidItem
+    session.send(w);
+    return;
+  }
   world.db.deleteInventoryItem(p.character.id, itemUid);
   world.db.updateGuildMark(p.character.guild_id, markCode);
 
-  const w = PacketWriter.withOpcode(353, 3);
-  w.u8(0); // ok
-  w.u32(markCode);
-  w.u8(1); // flag
+  w.u8(0); // ok -> client removes itemUid from playerIdx inventory & pops "GuildMarkChanged"
+  w.u32(itemUid);
+  w.u8(0); // playerIdx (0 = 1P)
+  session.send(w);
+}
+
+/**
+ * C->S 383 (L454064: u32 itemUid): Use guild member-limit expansion item from inventory
+ * -> S->C 356 (sub_596D8D: u8 err [0=ok, 24=NotGuildMember, 25=NotGuildMaster, 27=UseInvalidItem],
+ *    [if 0: u32 itemUid, u8 playerIdx (0=1P, 1=2P)]).
+ */
+export function handleUseGuildLimitItem(world: WorldState, session: ClientSession, r: PacketReader): void {
+  const p = session.primary;
+  if (!p || r.remaining < 4) return;
+  const itemUid = r.u32();
+  const w = PacketWriter.withOpcode(356, 3);
+  if (p.character.guild_id <= 0) {
+    w.u8(24); // NotGuildMember
+    session.send(w);
+    return;
+  }
+  const guild = world.db.getGuildById(p.character.guild_id);
+  if (!guild || guild.master_id !== p.character.id) {
+    w.u8(25); // NotGuildMaster
+    session.send(w);
+    return;
+  }
+  const inv = world.db.getInventoryItem(p.character.id, itemUid);
+  if (!inv) {
+    w.u8(27); // UseInvalidItem
+    session.send(w);
+    return;
+  }
+  world.db.deleteInventoryItem(p.character.id, itemUid);
+
+  w.u8(0); // ok -> client removes itemUid from playerIdx inventory & pops "GuildMemberLimitChanged"
+  w.u32(itemUid);
+  w.u8(0); // playerIdx (0 = 1P)
   session.send(w);
 }

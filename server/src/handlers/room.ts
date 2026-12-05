@@ -677,14 +677,28 @@ export function handleRoomEmoticon(world: WorldState, session: ClientSession, r:
 }
 
 /** C->S 96 (sub_4F7858): Practice mode NPC difficulty / level (u8 slot, u8 level) -> S->C 109. */
+/**
+ * C->S 96 (sub_4F7858): Adjust practice AI slot level (u8 slotIdx, u8 isInc [0=dec, 1=inc], range 1..31)
+ * -> S->C 110 ('n', sub_4F7693: u8 slotIdx, u16 newLevel; clears *(this+2555)==8 lock).
+ * NOTE: S->C 109 ('m', sub_4F9108) is the 1-byte slot lock/unlock toggle, NOT AI level!
+ */
 export function handlePracticeLevel(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
   if (!room || room.isPlaying) return;
   const slotIdx = r.remaining >= 1 ? r.u8() : 0;
-  const level = r.remaining === 1 ? r.u8() : r.remaining >= 2 ? r.u16() : 1;
   const sl = room.slots[slotIdx];
+  const cur = sl ? Math.max(1, Math.min(31, sl.aiDifficulty || 1)) : 1;
+  let level = cur;
+  if (r.remaining === 1) {
+    const arg = r.u8();
+    if (arg === 0) level = Math.max(1, cur - 1);
+    else if (arg === 1) level = Math.min(31, cur + 1);
+    else level = Math.max(1, Math.min(31, arg));
+  } else if (r.remaining >= 2) {
+    level = Math.max(1, Math.min(31, r.u16()));
+  }
   if (sl) sl.aiDifficulty = level;
-  const w = PacketWriter.withOpcode(109, 3);
+  const w = PacketWriter.withOpcode(110, 3);
   w.u8(slotIdx);
   w.u16(level);
   for (const s of world.getRoomSessions(room)) s.send(w);

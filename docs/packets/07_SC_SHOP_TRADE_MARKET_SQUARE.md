@@ -17,13 +17,13 @@
 | `100` | `0x0064` | `sub_584602` | `u16 result` | 離開商場確認（自動送 `C→S 81` 返回原房） |
 | `104` | `0x0068` | `sub_5845A7` | `u8 slot, u32 authKey` | 原房間成員離房同步 |
 | `118` | `0x0076` | `sub_58662A` | `u8 code` | 商場狀態提示 |
-| `199` | `0x00C7` | `sub_586535` / `595C4A` | `u32 cashBalance`, `u8 flag` *(CN 另接 `str`)* | **點數餘額查詢回覆**（對應 `C→S 272`） |
+| `199` | `0x00C7` | `sub_586535` / `595C4A` | `u32 cashBalance`, `u8 okFlag`（TW 須送 **`1`**；送 **`0`** 會觸發 `Sleep(5)` + 重送 `C→S 272(1)` 迴圈！） *(CN `IsNation(4)` 另接 `str`)* | **點數餘額查詢回覆**（對應 `C→S 272`） |
 | `200` | `0x00C8` | `sub_587D68` / `59998F` / `642AAA` + **`sub_612C03`** | `Shop`: `u8 flag, u16 sub` + `BuyResult`<br>`MyPage/Gacha`: `u16 sub` + `BuyResult`<br>**`BuyResult` (`sub_612C03`)**：`u8 status`：<br>· `0, 2, 21` = 成功：`raw(8) expireTime64`<br>· `4` = 對方已持有：`u32 itemId, str target, str msg` *(KR 另有 `str`)*<br>· `6, 9, 15, 18` = 額度／數量／期限／前置限制：`u32 limitOrReqItemId`<br>· 其他失敗碼：`1/5/22`=ErrorBuying, `3`=NotRegisteredUser, `7`=GiftUnderAge, `8`=NotReadyFunction, `10/11`=SSNMismatched, `12`=NexonPassMismatched, `13`=YouGotFreeItemAlready, `16`=CannotPresentForLevel, `19`=QuestItemFail, `20`=CoupleBuyFail | **購買商品／贈禮回覆**（對應 `C→S 273 / 283`） |
 | `202` | `0x00CA` | `sub_60F3F8` | `u8 status, u32 a, u32 b` | **點數儲值網頁啟動**（對應 `C→S 281`；會**最小化 `CA.exe` 並呼叫 `ShellExecuteA("open", url)`**，切勿於 `C→S 37` 登入商場時自動下發！） |
 | `203` | `0x00CB` | `sub_595DA6` (`MyPage`) | `u8 code`（**`2`=刪除成功**，後接 `u32 itemUid, u32 itemId`；**`0`=`ErrorWhileDeletingItems`**；`1`=SSNMismatched；`3`=NexonPassMismatched） | 刪除背包道具回覆（對應 `C→S 274`） |
 | `205` | `0x00CD` | `sub_58A45C` + `588A62` | `u8 code`（**TW `IsNation(8)`** 走 `588A62` 錯誤碼表；**非零成功極性：`code==1` 為成功**、`3`=已使用）：<br>· 成功（`code==1`）：`u32 cnt, raw(8) serverNowOleDate, cnt × (u32 itemId, u32 qty, u32 days, u32 uid)`（`days==0` 視為永久 `100000` 日）<br>· 失敗 `code==19`（非TW為 `9`）：`u16 maxCount`（`CantPresentExceed`）；其餘 `0, 2..20, 99` 無尾欄 | **序號／酷碰券兌換回覆**（對應 `C→S 284`） |
-| `212` | `0x00D4` | `sub_59967C` (`MyPage`) | `u8 code`：`0`=`str name, u32 itemId, u32 gainedLucci, u32 totalLucci`（成功）；`1`=失敗；`2`=功能關閉 | **道具回售換 Lucci 回覆**（對應 `C→S 286`） |
-| `214` | `0x00D6` | `sub_58991E` | `u32 subType`：依值讀 `2×u32` 或 `3×u32` | 禮物盒／兌換券回覆（對應 `C→S 288/289`） |
+| `212` | `0x00D4` | `sub_59967C` (`MyPage`) | `u8 code`：`0`=`str nick, u32 itemUid, u32 itemId (unused), u32 deltaPayout`（**第 4 欄為增量 Lucci，`cur + delta`！**）；`1`=失敗；`2`=功能關閉 | **道具回售換 Lucci 回覆**（對應 `C→S 286`） |
+| `214` | `0x00D6` | `sub_58991E` | `u32 rewardKind`：`0`=無/略過；`1`=`u32 uid, u32 itemId, u32 param`（道具）；`2`=`u32 lucciWon, u32 unused`（加 Lucci 並顯示 `QMarkSysMsgGetLucci`） | **問號優惠券輪盤獎勵回覆**（對應 `C→S 288`） |
 | `215` | `0x00D7` | inline | `u32 itemId` | 刷新單一商品顯示 |
 | `238` | `0x00EE` | `sub_58599C` | `str targetName, u32 shopItemId, raw(8) time64` + `BuyResult` | 贈送禮物確認結果 |
 | `255` | `0x00FF` | `sub_58739C` | `u8 ok, u32 resultId, str msg, SmartStream itemStream, 4 × (u32 a, u32 b)` | **轉蛋／抽獎開獎結果**（對應 `C→S 310`） |
@@ -44,8 +44,8 @@
 | `221` | `0x00DD` | `sub_58D3EB` | `SlotAppearanceCompact, u32 a, u32 b` | 他人商場／衣櫃預覽（對應 `C→S 293`） |
 | `222` | `0x00DE` | `sub_58DBB5` | `str introText` | 他人個人簽名／留言（對應 `C→S 292`） |
 | `262` | `0x0106` | `sub_593DF2` → `617874` | `u32 cnt, cnt × (u8, u32, str)` | 快捷／設定更新 |
-| `353` | `0x0161` | `sub_596A60` | `u8 err`（`0`=`u32 guildMark, u8 flag`；`24,25,27`=錯誤） | 使用公會徽章道具結果（對應 `C→S 377`） |
-| `356` | `0x0164` | `sub_596D8D` | `u8 err`（`0`=`u32 guildMark, u8 flag`；`24,25,27`=錯誤） | 變更公會徽章道具結果（對應 `C→S 383`） |
+| `353` | `0x0161` | `sub_596A60` | `u8 err`（`0`=`u32 itemUid, u8 playerIdx`［`sub_606E15` 從該角色背包移除道具並重送 `C→S 314`］；`24`=非成員, `25`=非會長, `27`=無效道具） | 使用**公會徽章**道具結果（對應 `C→S 377`） |
+| `356` | `0x0164` | `sub_596D8D` | `u8 err`（`0`=`u32 itemUid, u8 playerIdx`［顯示 `GuildMemberLimitChanged` 並重送 `C→S 314`］；`24,25,27`=錯誤） | 使用**公會人數上限擴充**道具結果（對應 `C→S 383`） |
 
 ---
 
@@ -61,7 +61,7 @@
 | `297` | `0x0129` | `sub_5BB9A0` | `u16 cnt, cnt × GuildMember`（`0`=`NoSearchResult`） | 搜尋公會成員結果（對應 `C→S 344`） |
 | `298` | `0x012A` | `59A573` / `4DFC86` | `u8 code`（`0`=`CannotJoinGuild`, `1`=入會成功, `2`=取消/拒絕, `3`=退會）, `u8 pIdx, str name`, *`[if code==1: u32 guildId, u32 mark]`* | 入會／退會結果通知 |
 | `299` | `0x012B` | `sub_5BC339` | `u32 ok`（**非零成功：`1`=成功、`0`=失敗**） | 解散／申請公會結果通知 |
-| `300` | `0x012C` | `sub_5B1317` | `u8 a, u8 b, u8 grade` | 成員管理操作結果（對應 `C→S 339`） |
+| `300` | `0x012C` | `sub_5B1317` | `u8 ok`（**`1`=成功 `JobSuccess`/`GuildMasterChanged`**, `0`=失敗）, `u8 action`, `u8 extra` | 成員管理操作結果（對應 `C→S 339`） |
 | `301` | `0x012D` | `sub_5BB834` | `u16 cnt, cnt × GuildMember` | 公會成員清單分頁（對應 `C→S 345`） |
 | `302` | `0x012E` | `sub_5B591F` | `u16 cnt, cnt × GuildMember` | 公會管理成員分頁（對應 `C→S 346`） |
 | `303` | `0x012F` | `sub_5B57E1` | `u16 cnt, cnt × (str name, u32 lv, str msg, str date)` | 待審核入會申請清單（對應 `C→S 347`） |

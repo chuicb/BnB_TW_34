@@ -631,10 +631,10 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
   sendFullInventory(world, session);
   sendFullMacros(world, session);
 
-  // S->C 199 (sub_586535, TW IsNation(4)=False): u32 cashBalance, u8 flag
+  // S->C 199 (sub_586535, TW IsNation(4)=False): u32 cashBalance, u8 okFlag (1=done; 0 triggers Sleep(5)+CS 272 retry loop!)
   const p199 = PacketWriter.withOpcode(199, 3);
   p199.u32(authed[0]!.account.cash_balance);
-  p199.u8(0);
+  p199.u8(1);
   session.send(p199);
 
   // If entering UserMarket (destType == 2), push initial Lucci & claimable balances

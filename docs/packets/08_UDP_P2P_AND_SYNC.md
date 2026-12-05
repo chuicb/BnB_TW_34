@@ -24,21 +24,28 @@
   - `CUDPSocket`：`sub_632893 -> MTUDPBase::sub_71F110`（`recvfrom` 於 `L498657`）
   - `CUDPPeerManBase`：`sub_675145`（`recvfrom` 於 `L558894`，非同步迴圈排空至 `WSAEWOULDBLOCK=10035`，忽略 `WSAECONNRESET=10054`），呼叫 `vtable[+28](buf, len, hostIp, hostPort, tickCount)`。
 
-### 1.2 中繼模式（Relay，`*(this + 76) != 0`，設定於 `sub_6756C6`）
+### 1.2 中繼模式（Relay，`*(this + 76) != 0`，`sub_6756C6` / `sub_675A06` / `sub_675FE5`）
 
-當雙方 NAT 穿透失敗改由 UDP Relay Server 轉發時，`sub_6756C6(relayIp, relayPort, tokenA, tokenB)` 寫入：
+當雙方 NAT 穿透失敗改由 UDP Relay Server 轉發時，`sub_6756C6(relayIp, relayPort, myAuthKey, peerAuthKey)` 寫入：
 - `*(this + 64)`: `u32 relayIp`
 - `*(this + 68)`: `u16 relayPort`
-- `*(this + 80)`: `u32 relayHeaderA`
-- `*(this + 84)`: `u32 relayHeaderB`
+- `*(this + 80)`: `u32 srcAuthKey`（發送端 `authKey`）
+- `*(this + 84)`: `u32 dstAuthKey`（目標端 `authKey`）
 
-送往 Relay Server 的外層 Datagram 會在前面加上 **8 bytes Big-Endian 標頭**：
+`CUDPPeer::sub_675A06` 先用 **`sub_6F2630`（Big-Endian）** 組成 `[srcAuthKey][dstAuthKey][payload]`，再呼叫 `sub_71E510` 以 **外層 `MTUDPBase` 幀** 封裝送往 Relay Server；Relay 收到後剝除 8-byte 路由頭，重新以 `MTUDPBase` 封裝 `[payload]` 轉發給 `dstAuthKey`（對應接收端 `CUDPPeerManBase::sub_675FE5 -> sub_71E440` 直接讀取 `u8 pktType`）：
 
 ```text
-+--------------------+--------------------+----------------------+
-| u32_BE headerA     | u32_BE headerB     | MTUDPBase frame(s)   |
-+--------------------+--------------------+----------------------+
-  *(this + 80)         *(this + 84)
+C -> Relay:
++-------------+------------------+------------------+-------------+-----------+
+| u8 frameLen | u32_BE srcAuthKey| u32_BE dstAuthKey| payload ... | u8 CRC8   |
++-------------+------------------+------------------+-------------+-----------+
+  8 + N + 1     *(this + 80)       *(this + 84)       N bytes       outer CRC8
+
+Relay -> C:
++-------------+-------------+-----------+
+| u8 frameLen | payload ... | u8 CRC8   |
++-------------+-------------+-----------+
+  N + 1         N bytes       (8-byte header stripped)
 ```
 
 ---

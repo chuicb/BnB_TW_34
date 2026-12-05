@@ -492,9 +492,9 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
     }
   }
 
-  // sub_5B1317: u8 status, u8 action, u8 extra
+  // sub_5B1317 & sub_59A573: u8 ok (1=JobSuccess/GuildMasterChanged, 0=fail), u8 action, u8 extra
   const w = PacketWriter.withOpcode(300, 3);
-  w.u8(0);
+  w.u8(1);
   w.u8(action);
   w.u8(0);
   session.send(w);

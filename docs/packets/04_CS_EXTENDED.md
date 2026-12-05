@@ -26,10 +26,10 @@
 | `283` | `0x011B` | `sub_57A0BB` (`flag=0`), `sub_612C03` (`flag=1`) | `u32 shopItemId`, `str targetName`, `str giftMsg`, *`[if KR(1)/VN(64) TW=停用: str pwd]`*, `u8 isFromBasket` (`0`/`1`) | **贈送禮物（Gift Item）** |
 | `284` | `0x011C` | `sub_4AA48D` / `sub_4AEF28` | `str couponCode`, `str targetName`（自用為空字串 `""`） | 兌換序號／酷碰券（Coupon） |
 | `285` | `0x011D` | `sub_50903B` | *(empty)* | 請求地圖可用／特別活動資訊 |
-| `286` | `0x011E` | `sub_610886` | `u32 itemUid`, `u32 param` | 販售／延長／開啟道具（Lucci 相關） |
+| `286` | `0x011E` | `sub_610886` (`L468604`) | `u32 itemId` (`*(itemInfo+8)`), `u32 itemUid` | **道具回售換半價 Lucci**（`itemId` 在前、`itemUid` 在後；回覆 `S→C 212`） |
 | `287` | `0x011F` | `sub_4DF000` (3 sites) | `u8 playerIdx`, `str field1`, `str field2` | 使用改名／密碼／特殊功能券 |
-| `288` | `0x0120` | `sub_63AFFB` | *(empty)* | 請求禮物盒清單 |
-| `289` | `0x0121` | `sub_639D3A` | `u32 giftId` | 領取／刪除禮物盒內禮物 |
+| `288` | `0x0120` | `sub_63AFFB` (`L507070`) | *(empty)* | **問號優惠券輪盤停止（`Shop/S_BtStopAni`）**（回覆 `S→C 214`） |
+| `289` | `0x0121` | `sub_639D3A` (`L506245`) | `u32 couponUid` | **刪除折扣優惠券（`"DeleteDC"`）** |
 | `291` | `0x0123` | `sub_585EFA` | `u32 playerIdx`, `u32 count`, `count × (u32 itemId, u32 field59, u32 field74)` | GM / 商場 FxItem 屬性更新（後接 C→S `364 "/sc" "UpdateFxItem"`） |
 | `292` | `0x0124` | `sub_598DF5` | `str targetName` | 查詢對方 MyInfo 留言／戰績 |
 | `293` | `0x0125` | `sub_58D1EB` | `str targetName` | 查詢對方商場／衣櫃預覽 |
@@ -107,8 +107,8 @@
 | `349` | `0x015D` | `sub_5ACDC9` | `str userName`, `str guildName` | 檢查公會名稱是否重複 |
 | `350` | `0x015E` | `5B7637`, `5C1AE2`, `5C28D0` | `str userName`, `u32 guildId` | 請求公會狀態／徽章資訊 |
 | `352` | `0x0160` | `sub_5B0968` | `u32 guildId`, `u8 joinMode`, `str intro`, `u32 minLevel`, `str notice` | 修改公會設定與簡介 |
-| `353` | `0x0161` | `sub_5C1AE2` | `str userName`, `str guildName` | 依名稱查詢公會邀請／資訊 |
-| `354` | `0x0162` | `sub_5C173B` | `str userName`, `str guildName`, `u32 guildId`, `u32 grade` | 確認／放棄公會創立或轉讓 |
+| `353` | `0x0161` | `sub_5C1AE2` | `str inviterName`, `str targetName`（**被邀請者在後**） | 公會邀請／依名稱查詢（回覆 `S→C 311`） |
+| `354` | `0x0162` | `sub_5C173B` | `str inviterName`, `str targetName`, `u32 guildId`, `u32 grade` | 公會邀請確認／轉讓（`targetName` 為第 2 字串） |
 | `355` | `0x0163` | `sub_5BFED0` | `str userName` | 查詢自身公會歸屬狀態 |
 | `356` | `0x0164` | `5B1317`, `5B1FCB` | `u32 guildId` | 請求待審人數統計（緊接送 `347`） |
 | `357` | `0x0165` | `sub_4E0571` (`site 1` 走 `PRI`) | `u8 reason` (`1`=拒絕, `2`=在廣場自動拒, `3`=設定拒收), `str targetName`, `str inviterName` | 拒絕公會邀請（接受時改開 `CGuildInfoDlg` 走 `C→S 341`） |
@@ -135,14 +135,14 @@
 | `372` | `0x0174` | `TCP` | `CSquareMsgCache::sub_5E80FB` | `raw(8)`（2×`u32_LE`：`slot \| (x<<16)`, `y \| (dir<<16)`） | **廣場角色移動同步** |
 | `373` | `0x0175` | `TCP` | `5EA44F`, `5EA5F6` | `u16 slotIdx`, `u8 actionId`, `u16 itemId` | 廣場播放表情動作 |
 | `374` | `0x0176` | `TCP` | `sub_5E9547` | `u16 slotIdx`, `u8 state` | 廣場角色狀態變更 |
-| `375` | `0x0177` | `TCP` | `sub_5EBB42` | `u16 slotIdx`, `u8 tileX`, `u8 tileY` | 廣場格子互動（坐下／釣魚／機關） |
+| `375` | `0x0177` | `TCP` | `sub_5EBB42` | `u8 action`, `u8 tileX`, `u8 tileY`（詳見 `CSquareStage`） | 廣場格子互動（坐下／釣魚／機關） |
 | `376` | `0x0178` | `TCP` | `CGOSquareBomber::sub_5E632C` | `u16 slotIdx`, `u32 itemUid`, `u8 tileX`, `u8 tileY` | 廣場使用／放置道具 |
-| `377` | `0x0179` | `TCP` | `60278F`, `602B74` + `60FFF4` | `u32 itemUid`, `u32 guildMarkCode` | 背包使用公會徽章道具（`type == 2`） |
+| `377` | `0x0179` | `TCP` | `60278F`, `602B74` + `60FFF4` (`L454071`) | `u32 itemUid`, `u32 guildMarkCode` | 背包使用**公會徽章**道具（`type == 0`，回覆 `S→C 353`） |
 | `378` | `0x017A` | `TCP` | `sub_5EE11E` | `u16 targetSlot` | 廣場互動（**`IsNation(1)` KR 專用**，TW 僅送出？註：`if (IsNation(1))` 才送） |
 | `379` | `0x017B` | `TCP` | `sub_5EBA2C` | `u16 mySlot`, `u16 targetSlot` | 廣場向玩家發起互動／小遊戲 |
 | `380` | `0x017C` | `TCP` | `sub_5EF20B` | `u16 mySlot`, `u16 targetSlot`, `u8 code` (`0`=同意, `2`=申請者無效, `3`=拒絕, `4`=自動拒絕) | 廣場回覆玩家 PK 申請 |
 | `382` | `0x017E` | `TCP` | `sub_5EB200` | `u8 mapW`, `u8 mapH`, `u16 count`, `count × (u8 y, u8 x)` | 廣場地圖可走／物品格子回報 |
-| `383` | `0x017F` | `TCP` | `60278F`, `602B74` + `60FFF4` | `u32 itemUid`, `u32 guildMarkCode` | 背包使用公會徽章變更道具（`type != 2`） |
+| `383` | `0x017F` | `TCP` | `60278F` (`L454064`) | `u32 itemUid` | 背包使用**公會人數上限擴充**道具（`type == 2`，回覆 `S→C 356`） |
 | `384` | `0x0180` | `TCP` | `436D08` (`0`), `436E77` (`1`), `436FC9` (`2`) | `u8 type`, `u32 param`, `u32 chunkCnt`, `chunkCnt × str pipeSeparated`（`type 0/1` 每 30 個整數切段；`type 2` 每 3 個字串切段，以 `"\|"` 分隔） | 客戶端行為／系統遙測批次上報 |
 | `385` | `0x0181` | `TCP` | `sub_5CF2CD`（`CLoginStageChina`） | `3 × u8`（各 `0..99`） | 密保卡（E-Card）3 組座標驗證（CN） |
 | `386` | `0x0182` | `TCP` | `sub_5CF44A`（`CLoginStageChina`） | 2 輪（1P/2P）：`u8 hasCard`；若 `1` 接 `3 × u8`（`0..99`） | 雙人密保卡驗證（CN） |

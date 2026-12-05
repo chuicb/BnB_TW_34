@@ -2,9 +2,12 @@
  * MTUDPBase framing, Login UDP Probe Server (port + 1), and 8-byte Header UDP P2P Relay Server.
  *
  * Verified directly against CA.exe TW v34 (see docs/packets/08_UDP_P2P_AND_SYNC.md):
- *   Frame layout:  [u8 frameLen (= N + 1)][payload (N bytes)][u8 CRC8(0, frame[0..N])]
- *   Login probe:   C->S  03 00 05 a6   ->   S->C  03 00 02 b3
- *   Relay prefix:  [u32 headerA][u32 headerB][MTUDPBase frame]
+ *   Frame layout:      [u8 frameLen (= N + 1)][payload (N bytes)][u8 CRC8(0, frame[0..N])]
+ *   Login probe:       C->S  03 00 05 a6   ->   S->C  03 00 02 b3
+ *   Relay C->Relay:    MTUDPBase frame wrapping [u32_be srcAuthKey][u32_be dstAuthKey][innerPayload]
+ *                      (CUDPPeer::sub_675A06 via sub_6F2630 big-endian + sub_71E510 outer MTUDPBase)
+ *   Relay Relay->C:    MTUDPBase frame wrapping [innerPayload] (8-byte routing header stripped,
+ *                      matching CUDPPeerManBase::sub_675FE5 -> sub_71E440)
  */
 
 import { crc8 } from "../crypto/crc.ts";
@@ -68,30 +71,32 @@ export async function startLoginUdpProbe(hostname: string, port: number): Promis
 }
 
 interface RelayPeer {
-  key: string;
+  authKey: number;
   address: string;
   port: number;
   lastSeen: number;
 }
 
 /**
- * Lightweight P2P UDP Relay supporting CA.exe's 8-byte [headerA (u32)][headerB (u32)][MTUDPBase frame]
- * format as well as type=4 NAT keep-alive packets.
- *
- * Groups peers by `headerA` (roomId / relay group key) and forwards each valid datagram
- * to all other active peers sharing the same `headerA`.
+ * Byte-exact P2P UDP Relay matching CA.exe TW v34 (`CUDPPeer::sub_675A06` / `sub_71E510` /
+ * `CUDPPeerManBase::sub_675FE5`):
+ *   - Inbound datagram is an outer MTUDPBase frame whose inner bytes are:
+ *     `[u32_be srcAuthKey][u32_be dstAuthKey][payload...]`
+ *     where `srcAuthKey` = sender's authKey (`*(peer+80)` written via big-endian `sub_6F2630`)
+ *     and `dstAuthKey` = target peer's authKey (`*(peer+84)`).
+ *   - Records/refreshes `srcAuthKey -> (srcAddr, srcPort)`.
+ *   - Drops `payload[0] === 4` (relay NAT keep-alive) after updating the peer endpoint.
+ *   - Otherwise strips the 8-byte routing prefix and forwards `encodeMtUdpFrame(payload)`
+ *     to the registered endpoint for `dstAuthKey`.
  */
 export async function startUdpRelay(hostname: string, port: number): Promise<UdpHandle> {
-  const groups = new Map<number, Map<string, RelayPeer>>();
+  const peersByAuthKey = new Map<number, RelayPeer>();
   const PEER_TTL_MS = 60_000;
 
   const cleanupTimer = setInterval(() => {
     const now = Date.now();
-    for (const [groupId, peers] of groups) {
-      for (const [k, peer] of peers) {
-        if (now - peer.lastSeen > PEER_TTL_MS) peers.delete(k);
-      }
-      if (peers.size === 0) groups.delete(groupId);
+    for (const [authKey, peer] of peersByAuthKey) {
+      if (now - peer.lastSeen > PEER_TTL_MS) peersByAuthKey.delete(authKey);
     }
   }, 15_000);
   cleanupTimer.unref();
@@ -101,32 +106,34 @@ export async function startUdpRelay(hostname: string, port: number): Promise<Udp
     port,
     socket: {
       data(sock, buf, srcPort, srcAddr) {
-        if (buf.byteLength < 10) return;
+        if (buf.byteLength < 11) return;
         const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-        const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-        const headerA = dv.getUint32(0, true);
-        const inner = bytes.subarray(8);
-        const payload = decodeMtUdpFrame(inner);
-        if (!payload) return;
+        const frameInner = decodeMtUdpFrame(bytes);
+        if (!frameInner || frameInner.length < 9) return;
 
-        let peers = groups.get(headerA);
-        if (!peers) {
-          peers = new Map();
-          groups.set(headerA, peers);
+        const dv = new DataView(frameInner.buffer, frameInner.byteOffset, frameInner.byteLength);
+        const srcAuthKey = dv.getUint32(0, false); // big-endian (sub_6F2630)
+        const dstAuthKey = dv.getUint32(4, false); // big-endian (sub_6F2630)
+        const payload = frameInner.subarray(8);
+
+        if (srcAuthKey !== 0) {
+          peersByAuthKey.set(srcAuthKey, {
+            authKey: srcAuthKey,
+            address: srcAddr,
+            port: srcPort,
+            lastSeen: Date.now(),
+          });
         }
-        const peerKey = `${srcAddr}:${srcPort}`;
-        peers.set(peerKey, { key: peerKey, address: srcAddr, port: srcPort, lastSeen: Date.now() });
 
-        // CUDPPeerManBase type=4 keep-alive: acknowledge silently without broadcast
-        if (payload.length >= 1 && payload[0] === 4) {
+        // CUDPPeerManBase type=4 keep-alive: acknowledge silently after registering endpoint
+        if (payload[0] === 4) {
           return;
         }
 
-        // Forward to all other peers in the same relay group
-        for (const [k, peer] of peers) {
-          if (k === peerKey) continue;
-          sock.send(bytes, peer.port, peer.address);
-        }
+        const dst = peersByAuthKey.get(dstAuthKey);
+        if (!dst || (dst.address === srcAddr && dst.port === srcPort)) return;
+        // Strip 8-byte routing header and wrap payload in outer MTUDPBase frame (sub_675FE5)
+        sock.send(encodeMtUdpFrame(payload), dst.port, dst.address);
       },
     },
   });

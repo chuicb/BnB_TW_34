@@ -629,8 +629,10 @@ export async function dispatchClientPacket(
       square.handleSquareExtraInteract(world, session, r);
       return;
     case 377:
-    case 383:
       shop.handleUseGuildMarkItem(world, session, r);
+      return;
+    case 383:
+      shop.handleUseGuildLimitItem(world, session, r);
       return;
     case 382:
       square.handleSquareMiscSync(world, session, r);

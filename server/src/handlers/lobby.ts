@@ -227,7 +227,7 @@ export function handleRequestSquareRedirect(world: WorldState, session: ClientSe
   const sq = world.config.channels.find((c) => c.isSquare);
   const w = PacketWriter.withOpcode(373, 3);
   w.u8(1); // v3 == 1 ok
-  w.u8(sq?.channelType ?? 140);
+  w.u8(sq?.channelType ?? 120); // sub_6214E9() Square predicate matches 120 | 121
   w.u32(sq?.id ?? 4);
   w.u32(ipv4ToHostU32(world.config.publicIp)); // host-order IPv4 (client calls htonl!)
   w.u16(world.config.squarePort);

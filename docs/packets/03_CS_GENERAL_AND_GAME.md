@@ -354,7 +354,7 @@
 - `sub_5124DA` (`L242356`): `u8 srcX`, `u8 srcY`, `u8 dstX`, `u8 dstY`, `u8 dir`, `u8 slotIdx`
 
 ### `111` (`0x006F`) — **撿取地圖掉落道具（Pick Item）** `TCP_BUF`
-- `CGameMsgCache::sub_5122EB` (`L242258`): `u8 slotIdx`, `u8 tileX`, `u8 tileY`, `u8 itemId`, `u8 subFlag`, `u32 p1`, `u32 p2`, `u32 p3`, `str itemName`
+- `CGameMsgCache::sub_5122EB` (`L242258`，由 `sub_511A79` 寫入): `u8 slotIdx`, `u8 tileY`, `u8 tileX`, `u8 objIdx` (`*(item+124)`), `u8 itemId` (`*(item+136)`), `u32 p1`, `u32 p2`, `u32 p3`, `str itemName`（**`objIdx` 在前、`itemId` 在後**，與 `S→C 144` 順序一致，不可互換！）
 
 ### `112` (`0x0070`) — 摧毀地圖掉落道具（水柱燒毀）`TCP_BUF`
 - `sub_5123CA` (`L242299`): `u8 slotIdx`, `u8 tileX`, `u8 tileY`

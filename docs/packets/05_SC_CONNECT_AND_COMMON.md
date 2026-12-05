@@ -130,7 +130,7 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | `21` | `0x0015` | `CStage::sub_4E01B6` (`+212`) | `u8 type`：`0`=`str notice`；`1`=`u32 mins`（天梯頻道關閉倒數）；`2`=`u32 mins`（擂台賽即將開始） | 系統全頻公告／倒數提示 |
 | `31` | `0x001F` | `4DD50A` / `4E7C49` (`+224`) | `u8 code`；`0`=`str msg`（Lobby 額外處理 `code==3` 接 `u16`） | 伺服器彈窗／強制登出訊息 |
 | `33` | `0x0021` | `sub_4779BB` / `5C441C` | `u8 errCode` (`0`=成功, `1`=NotExist, `2`=PWNotMatch, `3`=BlackByFail 10分, `4`=Warning, `5`=ParentAuthen, `6`=StolenSSN, `7`=Failed, `8`=Admin) | 二次帳密驗證結果（對應 `C→S 29`） |
-| `48` | `0x0030` | `sub_4BF108` (`'0'`) | `u32 permHeader, 16 × u8 permFlags` | 權限管理員（`CPermissionMan`）旗標 |
+| `48` | `0x0030` | `sub_4BF108` (`'0'`) | `while (pos < len) { ... }`（可送**空封包**，迴圈讀至封包尾） | 權限管理員（`CPermissionMan`）旗標 |
 | `50` | `0x0032` | `sub_4DBDE4` (SelectServer) | `u32 a, u32 b` | 伺服器時間／狀態更新 |
 | `53, 58` | `0x35,0x3A` | `sub_6631B1` → `649EB8` | `u32 cnt, cnt × (u32 id, str text)` | 系統公告／跑馬燈清單 |
 | `61, 64` | `0x3D,0x40` | `sub_4DB638` → `61D6AF` | `SmartStream`（`FxItem` 商品主表） | 載入商場道具目錄 |

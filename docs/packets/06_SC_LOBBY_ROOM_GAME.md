@@ -44,8 +44,8 @@
 | `106` | `0x006A` | `505D3A` (AIBattle) / `507F7E` (Tutorial) | `u16 a, u8 b, u16 c, u16 d` | AI 對戰／教學模式槽位設定 |
 | `107` | `0x006B` | `sub_4FBE7D` | `u8 packed` (`(slot<<4)\|team`), `u8 extra`, `u8 swapPacked` (`0xFF`=無交換) | **切換隊伍廣播**（對應 `C→S 87`） |
 | `108` (`'l'`) | `0x006C` | `4FA757` / `4F73BC` | `u8 slotIdx, u8 charId, u8 reserved` | **切換角色廣播**（對應 `C→S 88`） |
-| `109` (`'m'`) | `0x006D` | `4F9108` / `4F7693` | `Prepare`: `u8 packed` (`(slot<<4)\|readyBit`)；`Practice`: `u8 slot, u16 lv` | **準備狀態廣播**（對應 `C→S 85`） |
-| `110` (`'n'`) | `0x006E` | `4F7693` (Practice) | `u8 slot, u16 val` | 練習模式 NPC 等級變更（對應 `C→S 96`） |
+| `109` (`'m'`) | `0x006D` | `sub_4F9108` (`+396`) | `u8 packed` (`(slot<<4)\|readyBit`)（**僅 1 byte！** `Practice` 亦走 `+396`） | **準備狀態廣播**（對應 `C→S 85`） |
+| `110` (`'n'`) | `0x006E` | `sub_4F7693` (`Practice`) | `u8 slot, u16 newLevel`（清除 `*(this+2555)==8` 鎖定） | **練習模式 NPC 等級變更**（對應 `C→S 96`） |
 | `111` | `0x006F` | `sub_4FA2E6` | `u16 mapCode, u32 mapId` | **地圖選擇廣播**（對應 `C→S 86`） |
 | `112` | `0x0070` | `sub_502AE6` | `u32 targetKey, str targetName` | 收到房主發起投票踢人確認（`BanAgree`） |
 | `113` | `0x0071` | `sub_504DBE` | `u8 code`：`0`=SendBanMsg, `1`=ProcessBanMsg, `2`=`str`(過半踢出), `3`=`str`(未過半), `5`=`str`(反制踢除), `7`=保留 | 投票踢人進度／結果 |
@@ -115,14 +115,14 @@ u8  hasExtraModeData;
 | `117` | `0x0075` | `sub_5167EE` (`+384`) | `u8 slot, u8 cat, u8 act, u8 f, u16 itemId`, *`[if slot<=7: u8]`* | 遊戲中表情動作 |
 | `122` | `0x007A` | `sub_51FA39` | `u8 subType` + 依 `subType` 讀取 `u16/u32/u8/str`（含連殺／道具提示；`sub_4CD97D`） | 遊戲中狀態／獎勵橫幅 |
 | `127` | `0x007F` | inline | `u8 peerId` | 移除 UDP Peer（`sub_676292`） |
-| `137` | `0x0089` | **`sub_51EE2C` → `51DE10`** | `u32 randSeed, u32 roundId, u32 timeLimitSec, u32 suddenDeathSec, u8 isSuddenDeath`（秒數×1000）, **`u32 relayIpv4_host, u16 relayPort, u8 myPeerId`**, `10 × (u8 hasPeer, [if !=0: 3 × (u32 ip, u16 port)])` | **正式開局同步＋UDP P2P/Relay 端點下發**（詳見 `08` §2） |
+| `137` | `0x0089` | **`sub_51EE2C` → `51DE10`** | `u32 randSeed, u32 roundId, u32 timeLimitSec, u32 suddenDeathSec, u8 isSuddenDeath`（秒數×1000）, **`u32 relayIpv4_host, u16 relayPort, u8 myPeerId`**, `10 × (u8 hasPeer, [if !=0: 3 × (u32 ip, u16 port)])`（**有人槽必須送 `1 + 18×0x00`**，送 `0` 會呼叫 `sub_62D253` 清除槽位並跳過 `sub_676434` Relay 註冊！） | **正式開局同步＋UDP P2P/Relay 端點下發**（詳見 `08` §2） |
 | `138` | `0x008A` | `sub_51686F` | `u8 val` | 開始倒數／波次狀態 |
 | `139` | `0x008B` | `sub_51791E` | `u8 cnt, cnt × (u16 objId, u8 flag, [if flag==0: u32 bombId])` | **水球／方塊狀態批次同步（引爆確認）** |
 | `140` | `0x008C` | **`sub_5186CA`** | `u16 mapSeq` *(須符當前)*, `u8 ownerSlot, u32 bombId, u32 t1, u32 t2, u8 tileX, u8 tileY, u8 style, u8 flags` *(bit `0x20` → `u8, u8, u8`)*, `u16 w1, u16 w2, u8 extType` *(`1`或`2` → `u8`)* | **廣播放置水球**（對應 `C→S 107`） |
 | `141` | `0x008D` | `sub_518882` | `u16 a, u16 b, u32 bombId` | 廣播水球引爆（對應 `C→S 109`） |
 | `142` | `0x008E` | `sub_519BF3` | `u8 packed, u16 bombId, u8 srcX, u8 srcY, u8 dstX, u8 dstY` | **廣播踢／拋水球**（對應 `C→S 108`） |
 | `143` | `0x008F` | `sub_5188E5` | `u8 srcX, u8 srcY, u8 dstX, u8 dstY, u8 dir, u8 slot` | 廣播推動方塊（對應 `C→S 110`） |
-| `144` | `0x0090` | **`sub_519D37`** | `u8 slot, u8 tileX, u8 tileY, u8 flag, u8 itemId`, *`[if itemType ∈ {97,99}: u8, u8, u32]`* | **廣播撿取道具**（對應 `C→S 111`） |
+| `144` | `0x0090` | **`sub_519D37`** | `u8 slot, u8 tileY, u8 tileX, u8 objIdx, u8 itemId`, *`[if itemType ∈ {97,99}: u8 coinMult, u8 bonusFlag, u32 bonusVal]`*（與 `C→S 111` 順序相同，`objIdx` 在前） | **廣播撿取道具**（對應 `C→S 111`） |
 | `145` | `0x0091` | `sub_518971` | `u8 slot, u8 tileX, u8 tileY` | 廣播燒毀道具（對應 `C→S 112`） |
 | `147` | `0x0093` | **`sub_51F086`** | `u8 packed` (`(subType<<4)\|slot`), `u16 x, u16 y` ＋依 `subType`：<br>· `0`: `u8, u8, u8`（用道具）<br>· `1,2,6,7,9,10,12`: 無（下馬／包泡／無敵等）<br>· `3`: `u8 rescuer`（救援／自救）<br>· `4`: `u8 killer, u8 dropCnt, dropCnt×(u8 x, u8 y, u8 itemId)` + *`[if HasFlag(64) TW=啟 && mode==16: u8 n, n×(u8, u16, u16)]`*（**死亡＋掉寶**）<br>· `5`: `u8 n, n×(u8, u16, u16)`<br>· `8`: `u8 x, u8 y, u8 dir`<br>· `11`: `u8`<br>· `13`: `u8, u8`<br>· `14`: *`[if local: u8 hasUid, [if !=0: u32 uid]]`* | **廣播玩家對戰狀態事件**（對應 `C→S 113`） |
 | `148` | `0x0094` | `sub_5177BC` | `u8 type`（`0`=`u16, u16, u8, u16`） | 互動物件事件（對應 `C→S 121`） |
