@@ -18946,4 +18946,201 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv71.stop();
     }
   });
+
+  test("88) Phase 72: per-slot bomb cap, CS 112/122/126 slot ownership, post-settlement relay guards, kickVote cleanup, DB .all() LIMIT & adminCli remove-item/rename-char/divorce/delete-account/--expire-hours", async () => {
+    const srv72 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+      }),
+    );
+    try {
+      const host = await loginAndEnterChannel(srv72, "p72_host", "pass1234", 1);
+      const guest = await loginAndEnterChannel(srv72, "p72_guest", "pass1234", 1);
+      try {
+        const cr = PacketWriter.withOpcode(75, 2);
+        cr.str("P72Room"); cr.str(""); cr.u8(0); cr.u8(1); cr.u8(0); cr.u32(1);
+        host.chClient.send(cr);
+        const r82 = (await host.chClient.waitOpcode(82)).reader;
+        expect(r82.u8()).toBe(0);
+        const rid = r82.u16();
+        const rkey = r82.u32();
+
+        const jr = PacketWriter.withOpcode(76, 2);
+        jr.u16(rid); jr.u32(rkey); jr.str(""); jr.u8(1); jr.u8(0);
+        guest.chClient.send(jr);
+        expect((await guest.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+        const rm = srv72.world.getRoom(1, rid)!;
+        expect("kickVote" in rm).toBe(false);
+
+        // C->S 92 vote reply safely ignored without error
+        const v92 = PacketWriter.withOpcode(92, 2);
+        v92.u32(guest.authKey); v92.u8(1);
+        host.chClient.send(v92);
+
+        // Start match
+        rm.slots[1]!.ready = true;
+        const st93 = PacketWriter.withOpcode(93, 2); st93.u8(1);
+        host.chClient.send(st93);
+        await host.chClient.waitOpcode(115);
+        await guest.chClient.waitOpcode(115);
+
+        // (1) Per-slot bomb quota (64): guest (slot 1) places 1 bomb, host (slot 0) spams 70 bombs ->
+        //     slot 0 capped at 64, guest's bomb NEVER evicted!
+        const gb = PacketWriter.withOpcode(107, 2);
+        gb.u16(1); gb.u8(1); gb.u32(1); gb.u8(5); gb.u8(5); gb.u8(0); gb.u8(1);
+        guest.chClient.send(gb);
+        const g140 = (await host.chClient.waitOpcode(140)).reader;
+        g140.u16(); g140.u8(); g140.u32();
+        const guestBombId = g140.u32();
+        expect(rm.bombs.has(guestBombId)).toBe(true);
+
+        for (let i = 1; i <= 70; i++) {
+          const hb = PacketWriter.withOpcode(107, 2);
+          hb.u16(1); hb.u8(0); hb.u32(i); hb.u8(1); hb.u8(1); hb.u8(0); hb.u8(1);
+          host.chClient.send(hb);
+        }
+        for (let i = 1; i <= 70; i++) {
+          await host.chClient.waitOpcode(140);
+        }
+        expect(rm.bombs.has(guestBombId)).toBe(true);
+        const slot0Bombs = [...rm.bombs.values()].filter((b) => b.ownerSlot === 0).length;
+        expect(slot0Bombs).toBe(64);
+        expect(rm.bombs.size).toBe(65);
+
+        // Drain guest socket before checking spoofing
+        while (true) {
+          try { await guest.chClient.nextPacket(15); } catch { break; }
+        }
+        while (true) {
+          try { await host.chClient.nextPacket(15); } catch { break; }
+        }
+
+        // (2) Slot ownership guard on CS 112 / CS 122 / CS 126:
+        //     non-host guest (slot 1) spoofing slot 0 must be dropped!
+        const sp112 = PacketWriter.withOpcode(112, 2); sp112.u8(0); sp112.u8(3); sp112.u8(4);
+        guest.chClient.send(sp112);
+        const sp122 = PacketWriter.withOpcode(122, 2); sp122.u8(0); sp122.u8(1); sp122.u8(3); sp122.u8(4);
+        guest.chClient.send(sp122);
+        const sp126 = PacketWriter.withOpcode(126, 2); sp126.u8(3); sp126.u8(4); sp126.u8(0); sp126.u8(1);
+        guest.chClient.send(sp126);
+        let spoofGot = false;
+        try { await host.chClient.waitFor((p) => p.opcode === 145 || p.opcode === 184, 50); spoofGot = true; } catch { spoofGot = false; }
+        expect(spoofGot).toBe(false);
+
+        // Own slot 1 by guest succeeds!
+        const ok112 = PacketWriter.withOpcode(112, 2); ok112.u8(1); ok112.u8(3); ok112.u8(4);
+        guest.chClient.send(ok112);
+        const p145 = (await host.chClient.waitOpcode(145)).reader;
+        expect([p145.u8(), p145.u8(), p145.u8()]).toEqual([1, 3, 4]);
+
+        // Host relaying slot 1 succeeds (preserves host authority for map triggers)!
+        const ok126 = PacketWriter.withOpcode(126, 2); ok126.u8(7); ok126.u8(8); ok126.u8(1); ok126.u8(2);
+        host.chClient.send(ok126);
+        const p184 = (await guest.chClient.waitOpcode(184)).reader;
+        expect([p184.u8(), p184.u8(), p184.u8(), p184.u8()]).toEqual([1, 2, 7, 8]);
+
+        // (3) Post-settlement matchSettled guard drops gameplay relays (CS 110..156), while CS 123 chat still works!
+        rm.matchSettled = true;
+        while (true) {
+          try { await guest.chClient.nextPacket(15); } catch { break; }
+        }
+        const postRelays: PacketWriter[] = [
+          (() => { const w = PacketWriter.withOpcode(110, 2); w.u8(1); w.u8(1); w.u8(2); w.u8(1); w.u8(1); w.u8(0); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(111, 2); w.u8(0); w.u8(1); w.u8(1); w.u8(1); w.u8(1); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(112, 2); w.u8(0); w.u8(1); w.u8(1); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(114, 2); w.u16(1); w.u16(1); w.u16(0); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(115, 2); w.u16(1); w.u16(2); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(116, 2); w.u16(1); w.u16(0); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(121, 2); w.u8(1); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(122, 2); w.u8(0); w.u8(1); w.u8(2); w.u8(3); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(124, 2); w.u8(1); w.u8(2); w.u8(3); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(126, 2); w.u8(1); w.u8(2); w.u8(0); w.u8(1); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(127, 2); w.u8(1); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(128, 2); w.u8(1); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(129, 2); w.u8(0); w.u8(1); w.u8(2); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(131, 2); w.u8(1); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(132, 2); w.u16(1); w.u16(1); w.u8(0); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(133, 2); w.u8(0); w.u16(1); w.u16(1); w.u8(0); w.u16(1); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(139, 2); w.u8(0); w.u8(0); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(140, 2); w.u8(0); w.u8(0); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(143, 2); w.u8(0); w.u8(1); w.u8(2); w.u8(3); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(147, 2); w.u8(1); w.u32(0); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(154, 2); w.u16(0); w.u16(1); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(155, 2); w.u16(1); w.u8(2); w.u8(3); w.u8(1); return w; })(),
+          (() => { const w = PacketWriter.withOpcode(156, 2); w.u16(0); w.u16(1); w.u16(2); return w; })(),
+        ];
+        for (const pkt of postRelays) host.chClient.send(pkt);
+        // Send CS 123 chat bubble as a FIFO barrier — if any relay emitted a packet, it would arrive BEFORE S->C 25!
+        const bbl = PacketWriter.withOpcode(123, 2); bbl.u8(0); bbl.str("GG!");
+        host.chClient.send(bbl);
+        const firstAfter = await guest.chClient.nextPacket(1000);
+        expect(firstAfter.opcode).toBe(25);
+        expect(firstAfter.reader.str()).toBe("GG!");
+
+        // (4) adminCli Phase 72 expansion (create-coupon --expire-hours, remove-item, rename-char, divorce, delete-account)
+        //     + DB listCoupons(limit) guard
+        const expOut = await runAdminCommand(srv72.db, ["create-coupon", "P72EXP", "1001", "--expire-hours", "24"]);
+        expect(expOut).toContain("expiresAt=");
+        expect(srv72.db.getCouponByCode("P72EXP")!.expires_at).toBeGreaterThan(Date.now());
+        await runAdminCommand(srv72.db, ["create-coupon", "P72EXP", "1001", "--expire-hours", "0"]);
+        expect(srv72.db.getCouponByCode("P72EXP")!.expires_at).toBe(0);
+        await expect(runAdminCommand(srv72.db, ["create-coupon", "P72BAD", "1001", "--expire-hours", "-1"])).rejects.toThrow();
+        await expect(runAdminCommand(srv72.db, ["create-coupon", "P72BAD", "1001", "--expire-hours", "999999"])).rejects.toThrow();
+        expect(srv72.db.listCoupons(1).length).toBe(1);
+
+        // remove-item
+        const chH = srv72.db.getCharacterByNickname("p72_host")!;
+        const extra = srv72.db.addInventoryItem(chH.id, 1002, 3, 0);
+        const remOut = await runAdminCommand(srv72.db, ["remove-item", "p72_host", String(extra.uid)]);
+        expect(remOut).toContain(`Removed uid=${extra.uid}`);
+        expect(srv72.db.getInventoryItem(chH.id, extra.uid)).toBeNull();
+        await expect(runAdminCommand(srv72.db, ["remove-item", "p72_host", String(extra.uid)])).rejects.toThrow();
+        await expect(runAdminCommand(srv72.db, ["remove-item", "p72_host", "1", "extra"])).rejects.toThrow(/Usage: remove-item/);
+
+        // rename-char
+        const renOut = await runAdminCommand(srv72.db, ["rename-char", "p72_host", "p72_king"]);
+        expect(renOut).toContain("p72_host -> p72_king");
+        expect(srv72.db.getCharacterByNickname("p72_king")?.id).toBe(chH.id);
+        await expect(runAdminCommand(srv72.db, ["rename-char", "p72_king", "p72_guest"])).rejects.toThrow(/already in use/i);
+        await expect(runAdminCommand(srv72.db, ["rename-char", "p72_king", "x"])).rejects.toThrow(/Invalid newNickname/);
+
+        // divorce
+        const chG = srv72.db.getCharacterByNickname("p72_guest")!;
+        await expect(runAdminCommand(srv72.db, ["divorce", "p72_king"])).rejects.toThrow(/no active couple/i);
+        srv72.db.createCouple(chH.id, chG.id);
+        const divOut = await runAdminCommand(srv72.db, ["divorce", "p72_king"]);
+        expect(divOut).toContain("Dissolved couple for p72_king");
+        expect(divOut).toContain("p72_guest");
+        expect(srv72.db.getCouple(chH.id)).toBeNull();
+        expect(srv72.db.getCouple(chG.id)).toBeNull();
+
+        // delete-account: requires --confirm, blocks guild masters, cleans partner couple row on cascade!
+        await expect(runAdminCommand(srv72.db, ["delete-account", "p72_host"])).rejects.toThrow(/--confirm/);
+        const g72 = srv72.db.createGuild(chH.id, "P72盟", "intro", "notice", "P72")!;
+        await expect(runAdminCommand(srv72.db, ["delete-account", "p72_host", "--confirm"])).rejects.toThrow(/disband-guild/);
+        await runAdminCommand(srv72.db, ["disband-guild", String(g72.id)]);
+        srv72.db.createCouple(chH.id, chG.id);
+        const delAccOut = await runAdminCommand(srv72.db, ["delete-account", "p72_host", "--confirm"]);
+        expect(delAccOut).toContain("Deleted account p72_host");
+        expect(delAccOut).toContain("p72_king");
+        expect(srv72.db.findAccountByUsername("p72_host")).toBeNull();
+        expect(srv72.db.getCharacterById(chH.id)).toBeNull();
+        expect(srv72.db.getCouple(chG.id)).toBeNull(); // partner cleaned cleanly!
+        const checkOut = await runAdminCommand(srv72.db, ["db-check"]);
+        expect(checkOut).toContain("OK");
+      } finally {
+        host.chClient.close();
+        guest.chClient.close();
+      }
+    } finally {
+      srv72.stop();
+    }
+  });
 });

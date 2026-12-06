@@ -123,10 +123,13 @@ bun run admin -- inspect bazzi
 bun run admin -- give-lucci bazzi 100000
 bun run admin -- give-cash bazzi 5000
 bun run admin -- give-item bazzi 1001 --qty 1 --days 30
+bun run admin -- remove-item bazzi 1
+bun run admin -- rename-char bazzi bazzi_pro
+bun run admin -- divorce bazzi
 bun run admin -- set-level bazzi 50 --exp 120000
 bun run admin -- set-emblem bazzi 1 2 3
 bun run admin -- set-ring-level bazzi 3
-bun run admin -- create-coupon SUMMER2026 2001 --qty 1 --days 7 --max-uses 500
+bun run admin -- create-coupon SUMMER2026 2001 --qty 1 --days 7 --max-uses 500 --expire-hours 168
 bun run admin -- list-coupons
 bun run admin -- list-coupon-redemptions SUMMER2026 --limit 20
 bun run admin -- delete-coupon WELCOME2026
@@ -135,6 +138,7 @@ bun run admin -- ban spammer --hours 24
 bun run admin -- unban spammer
 bun run admin -- set-gm bazzi 1
 bun run admin -- reset-password bazzi newPass123
+bun run admin -- delete-account olduser --confirm
 bun run admin -- list-guilds 50
 bun run admin -- disband-guild 1
 bun run admin -- list-market 50

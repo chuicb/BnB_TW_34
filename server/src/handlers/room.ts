@@ -973,18 +973,16 @@ export function handleKickPlayer(world: WorldState, session: ClientSession, r: P
   kickedSession.stage = kickedSession.service === "square" ? "square" : "lobby";
 }
 
-/** C->S 92: Reply to host transfer / kick vote. */
+/**
+ * C->S 92: Reply to host transfer / kick vote (u32 targetAuthKey, u8 accept).
+ * Note: TW v34 vote-kick initiation (S->C 113/114) is not currently active, so replies are validated and safely ignored.
+ */
 export function handleVoteReply(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (r.remaining < 5) return;
+  if (r.remaining < 5 || !session.primary) return;
   const room = getSessionRoom(world, session);
-  if (!room?.kickVote || !session.primary) return;
-  const targetKey = r.u32();
-  const accept = r.u8() !== 0;
-  if (room.kickVote.targetAuthKey !== targetKey) return;
-  if (room.kickVote.voters.has(session.primary.authKey)) return;
-  room.kickVote.voters.add(session.primary.authKey);
-  if (accept) room.kickVote.yes++;
-  else room.kickVote.no++;
+  if (!room) return;
+  r.u32(); // targetAuthKey
+  r.u8(); // accept
 }
 
 /** C->S 94: Host delegates host to target nickname -> S->C 136 (NOT 113!). */

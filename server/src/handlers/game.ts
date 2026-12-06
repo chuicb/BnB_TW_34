@@ -116,6 +116,8 @@ export function handleMapLoaded(world: WorldState, session: ClientSession): void
 }
 
 const MAX_ACTIVE_ROOM_BOMBS = 512;
+/** Per-slot active bomb quota before evicting that same slot's oldest bomb (blocks cross-player bomb eviction). */
+const MAX_ACTIVE_SLOT_BOMBS = 64;
 
 /** Allocate next room bomb/object ID strictly in `1..0xFFFE` (CA.exe sub_50DFBD treats 0xFFFF as unassigned). */
 function allocRoomObjId(room: GameRoom): number {
@@ -160,7 +162,19 @@ export function handlePlaceBomb(world: WorldState, session: ClientSession, r: Pa
 
   // Wrap within 1..0xFFFE: sub_50DFBD uses -1 (0xFFFF) as "unassigned serverBombId".
   const serverBombId = allocRoomObjId(room);
-  // Cap active tracked bombs per room to prevent unbounded memory growth in long matches.
+  // Enforce per-slot bomb quota first so one spamming slot cannot evict other players' active bombs.
+  let slotBombCount = 0;
+  let oldestSlotBombId: number | undefined;
+  for (const [id, bomb] of room.bombs) {
+    if (bomb.ownerSlot === ownerSlot) {
+      slotBombCount++;
+      if (oldestSlotBombId === undefined) oldestSlotBombId = id;
+    }
+  }
+  if (slotBombCount >= MAX_ACTIVE_SLOT_BOMBS && oldestSlotBombId !== undefined) {
+    room.bombs.delete(oldestSlotBombId);
+  }
+  // Cap total active tracked bombs per room to prevent unbounded memory growth in long matches.
   while (room.bombs.size >= MAX_ACTIVE_ROOM_BOMBS) {
     const oldest = room.bombs.keys().next().value;
     if (oldest === undefined) break;
@@ -272,7 +286,7 @@ function canControlSlot(room: GameRoom, session: ClientSession, slotIdx: number)
 /** C->S 110: Push map block -> S->C 143 (sub_5188E5). */
 export function handlePushBlock(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 6) return;
+  if (!room || room.matchSettled || r.remaining < 6) return;
 
   const srcX = r.u8();
   const srcY = r.u8();
@@ -300,7 +314,7 @@ export function handlePushBlock(world: WorldState, session: ClientSession, r: Pa
  */
 export function handlePickItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 5) return;
+  if (!room || room.matchSettled || r.remaining < 5) return;
 
   const slotIdx = r.u8();
   if (!canControlSlot(room, session, slotIdx)) return;
@@ -347,12 +361,13 @@ export function handlePickItem(world: WorldState, session: ClientSession, r: Pac
 /** C->S 112: Destroy dropped map item by explosion -> S->C 145 (sub_518971). */
 export function handleDestroyItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 3) return;
+  if (!room || room.matchSettled || r.remaining < 3) return;
 
   const slotIdx = r.u8();
   const tileX = r.u8();
   const tileY = r.u8();
   if (slotIdx >= room.slots.length) return;
+  if (!canControlSlot(room, session, slotIdx) && !isRoomHost(room, session)) return;
 
   const w = PacketWriter.withOpcode(145, 3);
   w.u8(slotIdx);
@@ -637,7 +652,7 @@ export function handleGameBubble(world: WorldState, session: ClientSession, r: P
 /** C->S 124: Throw dart / projectile -> S->C 149 (sub_5198E5). */
 export function handleThrowDart(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 3) return;
+  if (!room || room.matchSettled || r.remaining < 3) return;
   const x = r.u8();
   const y = r.u8();
   const packed = r.u8();
@@ -655,7 +670,7 @@ export function handleThrowDart(world: WorldState, session: ClientSession, r: Pa
  */
 export function handleDropItems(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || !isRoomHost(room, session) || r.remaining < 5) return;
+  if (!room || room.matchSettled || !isRoomHost(room, session) || r.remaining < 5) return;
   const mapSeq = r.u16();
   const mapCode = r.u16();
   const cnt = Math.min(r.u8(), Math.floor(r.remaining / 3));
@@ -746,7 +761,7 @@ export function handleRespawn(world: WorldState, session: ClientSession, r: Pack
  */
 export function handleTimebombEvent(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room) return;
+  if (!room || room.matchSettled) return;
   const fallbackSlot = Math.max(0, session.slotIdx);
   let subType = 1;
   let param = fallbackSlot;
@@ -792,7 +807,7 @@ export function handleTimebombEvent(world: WorldState, session: ClientSession, r
  */
 export function handleStageClearItems(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 6) return;
+  if (!room || room.matchSettled || r.remaining < 6) return;
   const p1 = r.u16();
   const p2 = r.u16();
   const cnt = Math.min(r.u16(), Math.floor(r.remaining / 2));
@@ -813,7 +828,7 @@ export function handleStageClearItems(world: WorldState, session: ClientSession,
  */
 export function handleNpcStateChange(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || !isRoomHost(room, session) || r.remaining < 4) return;
+  if (!room || room.matchSettled || !isRoomHost(room, session) || r.remaining < 4) return;
   const npcId = r.u16();
   const newState = r.u16();
   const w = PacketWriter.withOpcode(179, 3);
@@ -828,7 +843,7 @@ export function handleNpcStateChange(world: WorldState, session: ClientSession, 
  */
 export function handleNpcAttack(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 2) return;
+  if (!room || room.matchSettled || r.remaining < 2) return;
   const npcId = r.u16();
   if (r.remaining >= 2) r.u16(); // targetSlot
   const w = PacketWriter.withOpcode(152, 3);
@@ -847,7 +862,7 @@ export function handleNpcAttack(world: WorldState, session: ClientSession, r: Pa
  */
 export function handleNpcScriptEvent(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 4) return;
+  if (!room || room.matchSettled || r.remaining < 4) return;
   r.u16(); // objId
   const subCmd = r.u16();
   switch (subCmd) {
@@ -912,7 +927,7 @@ export function handleNpcScriptEvent(world: WorldState, session: ClientSession, 
  */
 export function handleMonsterAction(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 3) return;
+  if (!room || room.matchSettled || r.remaining < 3) return;
   r.u16(); // objId
   const subCmd = r.u8();
   if (subCmd === 1 && r.remaining >= 4) {
@@ -933,7 +948,7 @@ export function handleMonsterAction(world: WorldState, session: ClientSession, r
  */
 export function handleRabbitScriptEvent(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 2) return;
+  if (!room || room.matchSettled || r.remaining < 2) return;
   const subType = r.u16();
   if (subType === 0 && r.remaining >= 14) {
     r.u16();
@@ -961,7 +976,7 @@ export function handleRabbitScriptEvent(world: WorldState, session: ClientSessio
  */
 export function handleInteractiveTile(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 1) return;
+  if (!room || room.matchSettled || r.remaining < 1) return;
   const type = r.u8();
   const w = PacketWriter.withOpcode(148, 3);
   w.u8(type);
@@ -981,9 +996,11 @@ export function handleInteractiveTile(world: WorldState, session: ClientSession,
  */
 export function handleBlockDamage(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 4) return;
+  if (!room || room.matchSettled || r.remaining < 4) return;
+  const slot = r.u8();
+  if (!canControlSlot(room, session, slot) && !isRoomHost(room, session)) return;
   const w = PacketWriter.withOpcode(184, 3);
-  w.u8(r.u8());
+  w.u8(slot);
   w.u8(r.u8());
   w.u8(r.u8());
   w.u8(r.u8());
@@ -996,11 +1013,12 @@ export function handleBlockDamage(world: WorldState, session: ClientSession, r: 
  */
 export function handlePortalTrigger(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 4) return;
+  if (!room || room.matchSettled || r.remaining < 4) return;
   const x = r.u8();
   const y = r.u8();
   const slot = r.u8();
   const flag = r.u8();
+  if (!canControlSlot(room, session, slot) && !isRoomHost(room, session)) return;
   const w = PacketWriter.withOpcode(184, 3);
   w.u8(slot);
   w.u8(flag);
@@ -1015,7 +1033,7 @@ export function handlePortalTrigger(world: WorldState, session: ClientSession, r
  */
 export function handleNpcDeath(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 1) return;
+  if (!room || room.matchSettled || r.remaining < 1) return;
   const w = PacketWriter.withOpcode(160, 3);
   w.u8(r.u8());
   broadcastRoom(world, room, w);
@@ -1028,7 +1046,7 @@ export function handleNpcDeath(world: WorldState, session: ClientSession, r: Pac
  */
 export function handleNextStageRequest(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 1) return;
+  if (!room || room.matchSettled || r.remaining < 1) return;
   const stageVal = r.u8();
   if (room.gameMode === 14 && room.matchStarted && !room.matchSettled && stageVal > 0 && room.stageClearWave < 255) {
     room.stageClearWave++;
@@ -1053,7 +1071,7 @@ export function handleNextStageRequest(world: WorldState, session: ClientSession
  */
 export function handleComboAction(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 3) return;
+  if (!room || room.matchSettled || r.remaining < 3) return;
   const slot = r.u8();
   if (!canControlSlot(room, session, slot) && !isRoomHost(room, session)) return;
   const w = PacketWriter.withOpcode(157, 3);
@@ -1069,7 +1087,7 @@ export function handleComboAction(world: WorldState, session: ClientSession, r: 
  */
 export function handleStageClearWaveStart(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room) return;
+  if (!room || room.matchSettled) return;
   // CA.exe L250309 sends u8(1); also accept optional u32 seed for deterministic replay/tests
   let seed = room.randSeed;
   if (r.remaining >= 4) {
@@ -1091,7 +1109,7 @@ export function handleStageClearWaveStart(world: WorldState, session: ClientSess
  */
 export function handleBonusRewardDrop(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || !isRoomHost(room, session) || r.remaining < 8) return;
+  if (!room || room.matchSettled || !isRoomHost(room, session) || r.remaining < 8) return;
   const rawCnt = r.u8();
   const a5 = r.u16();
   const a4 = r.u16();
@@ -1116,7 +1134,7 @@ export function handleBonusRewardDrop(world: WorldState, session: ClientSession,
  */
 export function handlePaintTiles(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 2) return;
+  if (!room || room.matchSettled || r.remaining < 2) return;
   const slotIdx = r.u8();
   if (!canControlSlot(room, session, slotIdx) && !isRoomHost(room, session)) return;
   const cnt = Math.min(r.u8(), Math.floor(r.remaining / 2));
@@ -1139,7 +1157,7 @@ export function handlePaintTiles(world: WorldState, session: ClientSession, r: P
  */
 export function handleTerritoryCapture(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 2) return;
+  if (!room || room.matchSettled || r.remaining < 2) return;
   const slot = r.u8();
   if (!canControlSlot(room, session, slot) && !isRoomHost(room, session)) return;
   const tileCnt = Math.min(r.u8(), Math.floor(r.remaining / 2));
@@ -1194,7 +1212,7 @@ export function handleModeTimerDone(world: WorldState, session: ClientSession): 
  */
 export function handlePlayerSpecialInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 4) return;
+  if (!room || room.matchSettled || r.remaining < 4) return;
   const slot = r.u8();
   if (!canControlSlot(room, session, slot) && !isRoomHost(room, session)) return;
   const w = PacketWriter.withOpcode(183, 3);
@@ -1211,7 +1229,7 @@ export function handlePlayerSpecialInteract(world: WorldState, session: ClientSe
  */
 export function handleBattleSyncGeneric(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 4) return;
+  if (!room || room.matchSettled || r.remaining < 4) return;
   const slot = r.u16();
   if (!canControlSlot(room, session, slot) && !isRoomHost(room, session)) return;
   const subType = r.u16();
@@ -1237,7 +1255,7 @@ export function handleBattleSyncGeneric(world: WorldState, session: ClientSessio
  */
 export function handleScriptBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 5) return;
+  if (!room || room.matchSettled || r.remaining < 5) return;
   r.u16(); // objId (stripped in S->C 270)
   const tileX = r.u8();
   const tileY = r.u8();
@@ -1260,7 +1278,7 @@ export function handleScriptBomb(world: WorldState, session: ClientSession, r: P
  */
 export function handleAiBattleVoice(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 6) return;
+  if (!room || room.matchSettled || r.remaining < 6) return;
   const slotIdx = r.u16();
   if (!canControlSlot(room, session, slotIdx) && !isRoomHost(room, session)) return;
   const w = PacketWriter.withOpcode(272, 3);

@@ -137,8 +137,6 @@ export interface GameRoom {
   syncObjects: Map<number, NetSyncObject>;
   /** Slots 0..9 (0..7 standard players, 8..9 extended slots) */
   slots: RoomSlot[];
-  /** Pending kick vote */
-  kickVote?: { targetAuthKey: number; yes: number; no: number; voters: Set<number> };
   /** Guards maybeEmitMatchStart so duplicate C->S 130 cannot re-emit S->C 137 or reset round timeout. */
   matchStarted: boolean;
   /** Guards finishMatch against double-settlement within the same round. */

@@ -676,7 +676,9 @@ export class GameDatabase {
   // ---- Inventory & Macros ----
 
   public getInventory(charId: number): InventoryRow[] {
-    return this.db.query("SELECT * FROM inventory WHERE char_id = ? ORDER BY uid ASC").all(charId) as InventoryRow[];
+    return this.db
+      .query("SELECT * FROM inventory WHERE char_id = ? ORDER BY uid ASC LIMIT 5000")
+      .all(charId) as InventoryRow[];
   }
 
   public getInventoryItem(charId: number, uid: number): InventoryRow | null {
@@ -832,7 +834,7 @@ export class GameDatabase {
 
   public getMacros(charId: number): MacroRow[] {
     const rows = this.db
-      .query("SELECT * FROM macros WHERE char_id = ? ORDER BY slot_idx ASC")
+      .query("SELECT * FROM macros WHERE char_id = ? ORDER BY slot_idx ASC LIMIT 32")
       .all(charId) as MacroRow[];
     const map = new Map(rows.map((r) => [r.slot_idx, r]));
     const full: MacroRow[] = [];
@@ -881,7 +883,7 @@ export class GameDatabase {
     const safeNow = Number.isFinite(now) ? Math.trunc(now) : Date.now();
     return this.db
       .query(
-        "SELECT * FROM gifts WHERE to_char_id = ? AND claimed = 0 AND (expire_at = 0 OR expire_at > ?) ORDER BY id DESC",
+        "SELECT * FROM gifts WHERE to_char_id = ? AND claimed = 0 AND (expire_at = 0 OR expire_at > ?) ORDER BY id DESC LIMIT 512",
       )
       .all(charId, safeNow) as GiftRow[];
   }
@@ -1190,7 +1192,7 @@ export class GameDatabase {
 
   public getGuildMemberIds(guildId: number): number[] {
     const rows = this.db
-      .query("SELECT id FROM characters WHERE guild_id = ?")
+      .query("SELECT id FROM characters WHERE guild_id = ? ORDER BY id ASC LIMIT 500")
       .all(guildId) as Array<{ id: number }>;
     return rows.map((r) => r.id);
   }
@@ -1306,7 +1308,7 @@ export class GameDatabase {
         `SELECT r.*, c.nickname, c.level
          FROM guild_requests r
          JOIN characters c ON c.id = r.char_id
-         WHERE r.guild_id = ? ORDER BY r.created_at ASC`,
+         WHERE r.guild_id = ? ORDER BY r.created_at ASC LIMIT 500`,
       )
       .all(guildId) as GuildRequestRow[];
   }
@@ -1448,7 +1450,7 @@ export class GameDatabase {
     const safeNow = Math.trunc(now);
     return this.db.transaction(() => {
       const expired = this.db
-        .query("SELECT * FROM market_listings WHERE status = 0 AND expires_at <= ?")
+        .query("SELECT * FROM market_listings WHERE status = 0 AND expires_at <= ? ORDER BY id ASC LIMIT 1000")
         .all(safeNow) as Array<{
         id: number;
         seller_id: number;
@@ -1727,7 +1729,7 @@ export class GameDatabase {
       // Real CA.exe C->S 332 (sub_5DF3EA L422964): u8 playerIdx, u32 withdrawAmount (j__atol from edit box).
       // Always honor withdrawAmount first so listing id=1 never shadows withdrawing 1 Lucci!
       const rows = this.db
-        .query("SELECT id, price FROM market_listings WHERE seller_id = ? AND status = 1 ORDER BY id ASC")
+        .query("SELECT id, price FROM market_listings WHERE seller_id = ? AND status = 1 ORDER BY id ASC LIMIT 1000")
         .all(sellerId) as Array<{ id: number; price: number }>;
       let need = req;
       for (const row of rows) {
@@ -1750,7 +1752,7 @@ export class GameDatabase {
     this.reclaimExpiredMarketListings(now);
     const rows = this.db
       .query(
-        "SELECT id FROM market_listings WHERE seller_id = ? AND (status = 1 OR (status = 0 AND expires_at > ?)) ORDER BY id DESC",
+        "SELECT id FROM market_listings WHERE seller_id = ? AND (status = 1 OR (status = 0 AND expires_at > ?)) ORDER BY id DESC LIMIT 500",
       )
       .all(sellerId, now) as Array<{ id: number }>;
     return rows.map((r) => r.id);
@@ -1974,7 +1976,7 @@ export class GameDatabase {
 
   public listBasket(charId: number): Array<{ id: number; item_id: number; param_a: number; param_b: number; label: string }> {
     return this.db
-      .query("SELECT id, item_id, param_a, param_b, label FROM basket_items WHERE char_id = ? ORDER BY id ASC")
+      .query("SELECT id, item_id, param_a, param_b, label FROM basket_items WHERE char_id = ? ORDER BY id ASC LIMIT 128")
       .all(charId) as Array<{ id: number; item_id: number; param_a: number; param_b: number; label: string }>;
   }
 
@@ -2021,10 +2023,54 @@ export class GameDatabase {
     })();
   }
 
-  public listCoupons(): CouponRow[] {
+  public listCoupons(limit = 500): CouponRow[] {
+    const safeLimit = clampInt(limit, 500, 1, 5000);
     return this.db
-      .query("SELECT code, item_id, quantity, days, max_uses, used_count, expires_at FROM coupons ORDER BY code ASC")
-      .all() as CouponRow[];
+      .query("SELECT code, item_id, quantity, days, max_uses, used_count, expires_at FROM coupons ORDER BY code ASC LIMIT ?")
+      .all(safeLimit) as CouponRow[];
+  }
+
+  /**
+   * Atomically delete an account and cascade-delete its characters/inventory/listings/couples.
+   * Refuses deletion if any character owned by the account is `guilds.master_id` (requires explicit disband first),
+   * and dissolves active couple rows explicitly even if foreign keys are temporarily inspected offline.
+   */
+  public deleteAccount(
+    accountId: number,
+  ):
+    | { ok: true; deletedNicknames: string[] }
+    | { ok: false; reason: "not_found" }
+    | { ok: false; reason: "guild_master"; guildId: number; guildName: string; masterNickname: string } {
+    return this.db.transaction(():
+      | { ok: true; deletedNicknames: string[] }
+      | { ok: false; reason: "not_found" }
+      | { ok: false; reason: "guild_master"; guildId: number; guildName: string; masterNickname: string } => {
+      const acc = this.db.query("SELECT id FROM accounts WHERE id = ?").get(accountId) as { id: number } | null;
+      if (!acc) return { ok: false, reason: "not_found" };
+      const chars = this.db
+        .query("SELECT id, nickname FROM characters WHERE account_id = ? ORDER BY id ASC LIMIT 32")
+        .all(accountId) as Array<{ id: number; nickname: string }>;
+      for (const ch of chars) {
+        const ownedGuild = this.db
+          .query("SELECT id, name FROM guilds WHERE master_id = ? LIMIT 1")
+          .get(ch.id) as { id: number; name: string } | null;
+        if (ownedGuild) {
+          return {
+            ok: false,
+            reason: "guild_master",
+            guildId: ownedGuild.id,
+            guildName: ownedGuild.name,
+            masterNickname: ch.nickname,
+          };
+        }
+      }
+      for (const ch of chars) {
+        this.breakCouple(ch.id);
+      }
+      const res = this.db.query("DELETE FROM accounts WHERE id = ?").run(accountId);
+      if (res.changes <= 0) return { ok: false, reason: "not_found" };
+      return { ok: true, deletedNicknames: chars.map((c) => c.nickname) };
+    })();
   }
 
   /** Query coupon redemption audit history (`coupon_redemptions.redeemed_at`), newest first. */

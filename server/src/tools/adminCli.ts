@@ -46,11 +46,14 @@ Commands:
   give-lucci <nickname> <delta>                      Add/subtract Lucci (clamped >= 0)
   give-cash <nickname> <delta>                       Add/subtract account Cash (clamped >= 0)
   give-item <nickname> <itemId> [--qty N] [--days D] Grant item to inventory (days=0 permanent)
+  remove-item <nickname> <uid>                       Remove a specific inventory item row by DB uid
+  rename-char <oldNickname> <newNickname>            Rename a character safely (2..24 printable chars, unique)
+  divorce <nickname>                                 Dissolve a character's active couple relationship
   set-level <nickname> <level> [--exp N]             Set character level (and optional EXP)
   set-emblem <nickname> <a> <b> <c>                  Set character profile emblem IDs (each 0..65535)
   set-ring-level <nickname> <level>                  Update active couple ring level (1..6)
-  create-coupon <code> <itemId> [--qty N] [--days D] [--max-uses N]
-                                                     Create or update a redeemable coupon code
+  create-coupon <code> <itemId> [--qty N] [--days D] [--max-uses N] [--expire-hours H]
+                                                     Create or update a redeemable coupon code (expire-hours=0 never)
   list-coupons                                       List all configured coupon codes & usage
   list-coupon-redemptions [code] [--limit N]         List coupon redemption history & timestamps (max 500)
   delete-coupon <code>                               Delete a coupon code (e.g. WELCOME2026)
@@ -59,6 +62,7 @@ Commands:
   unban <username>                                   Remove account ban
   set-gm <username> <0|1>                            Grant (1) or revoke (0) GM slash command privilege
   reset-password <username> <newPassword>            Hash (Argon2id) and update account password
+  delete-account <username> --confirm                Delete account & characters (refuses active guild masters)
   list-guilds [limit]                                List guilds with master, points & member count (max 500)
   disband-guild <guildId>                            Atomically disband a guild and clear member guild refs
   list-market [limit]                                List active UserMarket listings (max 500)
@@ -83,18 +87,19 @@ interface ParsedArgs {
   flags: Map<string, string>;
 }
 
-const BOOLEAN_FLAGS = new Set(["help", "json", "maps", "all-maps"]);
-const VALUE_FLAGS = new Set(["config", "limit", "qty", "days", "exp", "max-uses", "from", "hours"]);
+const BOOLEAN_FLAGS = new Set(["help", "json", "maps", "all-maps", "confirm"]);
+const VALUE_FLAGS = new Set(["config", "limit", "qty", "days", "exp", "max-uses", "expire-hours", "from", "hours"]);
 const EMPTY_FLAG_SET: ReadonlySet<string> = new Set();
 const COMMAND_FLAGS: Record<string, ReadonlySet<string>> = {
   "inspect-assets": new Set(["json", "config", "maps", "all-maps"]),
   "list-users": new Set(["limit"]),
   "give-item": new Set(["qty", "days"]),
   "set-level": new Set(["exp"]),
-  "create-coupon": new Set(["qty", "days", "max-uses"]),
+  "create-coupon": new Set(["qty", "days", "max-uses", "expire-hours"]),
   "list-coupon-redemptions": new Set(["limit"]),
   "send-memo": new Set(["from"]),
   ban: new Set(["hours"]),
+  "delete-account": new Set(["confirm"]),
 };
 
 /**
@@ -109,6 +114,9 @@ const COMMAND_MAX_POSITIONAL: Record<string, number> = {
   "give-lucci": 3,
   "give-cash": 3,
   "give-item": 3,
+  "remove-item": 3,
+  "rename-char": 3,
+  divorce: 2,
   "set-level": 3,
   "set-emblem": 5,
   "set-ring-level": 3,
@@ -120,6 +128,7 @@ const COMMAND_MAX_POSITIONAL: Record<string, number> = {
   unban: 2,
   "set-gm": 3,
   "reset-password": 3,
+  "delete-account": 2,
   "list-guilds": 2,
   "disband-guild": 2,
   "list-market": 2,
@@ -518,6 +527,48 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       return `Updated ${ch.nickname}: Lv.${ch.level} -> Lv.${level} (EXP=${exp})`;
     }
 
+    case "remove-item": {
+      const nick = positional[1];
+      if (!nick || positional.length !== 3) throw new Error("Usage: remove-item <nickname> <uid>");
+      const uid = requireInt(positional[2], "uid");
+      if (uid <= 0 || uid > MAX_U32) throw new Error(`Invalid uid (must be 1..${MAX_U32}): ${uid}`);
+      const ch = db.getCharacterByNickname(nick);
+      if (!ch) throw new Error(`Character not found: ${nick}`);
+      const row = db.getInventoryItem(ch.id, uid);
+      if (!row || !db.deleteInventoryItem(ch.id, uid)) {
+        throw new Error(`Inventory item uid=${uid} not found for ${ch.nickname}`);
+      }
+      return `Removed uid=${uid} (itemId=${row.item_id} qty=${row.quantity}) from ${ch.nickname}`;
+    }
+
+    case "rename-char": {
+      const oldNick = positional[1];
+      const newNick = positional[2]?.trim();
+      if (!oldNick || !newNick || positional.length !== 3) {
+        throw new Error("Usage: rename-char <oldNickname> <newNickname>");
+      }
+      const ch = db.getCharacterByNickname(oldNick);
+      if (!ch) throw new Error(`Character not found: ${oldNick}`);
+      if (newNick.length < 2 || newNick.length > 24 || /[\x00-\x1f\x7f]/.test(newNick)) {
+        throw new Error("Invalid newNickname (must be 2..24 printable characters)");
+      }
+      if (!db.renameCharacter(ch.id, newNick)) {
+        throw new Error(`Nickname already in use or invalid: ${newNick}`);
+      }
+      return `Renamed character id=${ch.id}: ${ch.nickname} -> ${newNick}`;
+    }
+
+    case "divorce": {
+      const nick = positional[1];
+      if (!nick || positional.length !== 2) throw new Error("Usage: divorce <nickname>");
+      const ch = db.getCharacterByNickname(nick);
+      if (!ch) throw new Error(`Character not found: ${nick}`);
+      const partnerId = db.breakCouple(ch.id);
+      if (partnerId === null) throw new Error(`Character has no active couple: ${ch.nickname}`);
+      const partner = db.getCharacterById(partnerId);
+      return `Dissolved couple for ${ch.nickname} (former partner: ${partner ? partner.nickname : `id=${partnerId}`})`;
+    }
+
     case "set-emblem": {
       const nick = positional[1];
       if (!nick || positional.length !== 5) {
@@ -554,7 +605,7 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
     case "create-coupon": {
       const code = positional[1]?.trim().toUpperCase();
       if (!code) {
-        throw new Error("Usage: create-coupon <code> <itemId> [--qty N] [--days D] [--max-uses N]");
+        throw new Error("Usage: create-coupon <code> <itemId> [--qty N] [--days D] [--max-uses N] [--expire-hours H]");
       }
       if (code.length > 64 || /[\x00-\x1f\x7f]/.test(code)) {
         throw new Error("Invalid coupon code (max 64 printable characters)");
@@ -564,18 +615,26 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       const qty = Math.max(1, Math.min(MAX_U32, optionalInt(flags, "qty", 1)));
       const days = Math.max(0, Math.min(36_500, optionalInt(flags, "days", 0)));
       const maxUses = Math.max(1, Math.min(MAX_U32, optionalInt(flags, "max-uses", 100)));
+      const hasExpireHours = flags.has("expire-hours");
+      const expireHours = hasExpireHours ? optionalInt(flags, "expire-hours", 0) : 0;
+      if (hasExpireHours && (expireHours < 0 || expireHours > MAX_BAN_HOURS)) {
+        throw new Error(`Invalid --expire-hours (must be 0..${MAX_BAN_HOURS}): ${flags.get("expire-hours")}`);
+      }
+      const expiresAt = expireHours > 0 ? Date.now() + expireHours * 3_600_000 : 0;
       db.db
         .query(
-          `INSERT INTO coupons (code, item_id, quantity, days, max_uses, used_count)
-           VALUES (?, ?, ?, ?, ?, 0)
+          `INSERT INTO coupons (code, item_id, quantity, days, max_uses, used_count, expires_at)
+           VALUES (?, ?, ?, ?, ?, 0, ?)
            ON CONFLICT(code) DO UPDATE SET
              item_id = excluded.item_id,
              quantity = excluded.quantity,
              days = excluded.days,
-             max_uses = excluded.max_uses`,
+             max_uses = excluded.max_uses,
+             expires_at = excluded.expires_at`,
         )
-        .run(code, itemId, qty, days, maxUses);
-      return `Saved coupon ${code}: itemId=${itemId} qty=${qty} days=${days} maxUses=${maxUses}`;
+        .run(code, itemId, qty, days, maxUses, expiresAt);
+      const base = `Saved coupon ${code}: itemId=${itemId} qty=${qty} days=${days} maxUses=${maxUses}`;
+      return expiresAt > 0 ? `${base} expiresAt=${formatIsoSafe(expiresAt)}` : base;
     }
 
     case "send-memo": {
@@ -610,6 +669,27 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       if (!acc) throw new Error(`Account not found: ${username}`);
       db.db.query("UPDATE accounts SET ban_until = NULL WHERE id = ?").run(acc.id);
       return `Unbanned account ${acc.username}`;
+    }
+
+    case "delete-account": {
+      const username = positional[1];
+      if (!username || positional.length !== 2) throw new Error("Usage: delete-account <username> --confirm");
+      if (!flags.has("confirm")) {
+        throw new Error(`Usage: delete-account <username> --confirm (refusing without --confirm for ${username})`);
+      }
+      const acc = db.findAccountByUsername(username);
+      if (!acc) throw new Error(`Account not found: ${username}`);
+      const res = db.deleteAccount(acc.id);
+      if (!res.ok) {
+        if (res.reason === "guild_master") {
+          throw new Error(
+            `Cannot delete account ${acc.username}: character ${res.masterNickname} is master of guild #${res.guildId} (${res.guildName}); run disband-guild ${res.guildId} first`,
+          );
+        }
+        throw new Error(`Account not found: ${username}`);
+      }
+      const nicks = res.deletedNicknames.length > 0 ? res.deletedNicknames.join(", ") : "(none)";
+      return `Deleted account ${acc.username} (id=${acc.id}, characters: ${nicks})`;
     }
 
     case "set-gm": {
