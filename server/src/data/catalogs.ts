@@ -699,12 +699,13 @@ export function validateAndResolveWeightedPool(
 
 /**
  * Draw one `ShopItemDef` from an optional weighted pool using CSPRNG `randomInt` (or injected `rollFn` for tests).
- * Falls back to uniform selection across `category <= 10` items when `pool` is `null`.
+ * Falls back to uniform selection across non-package `category <= 10` items when `pool` is `null`.
  */
 export function pickWeightedShopItem(
   pool: ResolvedWeightedPool | null,
   fallbackShopItems: readonly ShopItemDef[],
   rollFn: (maxExclusive: number) => number = (max) => randomInt(max),
+  excludePackageMap?: ReadonlyMap<number, readonly ShopPackageEntry[]>,
 ): ShopItemDef {
   if (pool && pool.entries.length > 0 && pool.totalWeight > 0) {
     const raw = rollFn(pool.totalWeight);
@@ -715,11 +716,13 @@ export function pickWeightedShopItem(
     }
     return pool.entries[pool.entries.length - 1]!.item;
   }
-  const uniform = fallbackShopItems.filter((it) => it.category <= 10);
-  if (uniform.length > 0) {
-    const raw = rollFn(uniform.length);
-    const idx = Number.isFinite(raw) ? Math.max(0, Math.min(uniform.length - 1, Math.trunc(raw))) : 0;
-    return uniform[idx]!;
+  const notPkg = (it: ShopItemDef): boolean => !excludePackageMap || !excludePackageMap.has(it.itemId);
+  const uniform = fallbackShopItems.filter((it) => it.category <= 10 && notPkg(it));
+  const candidates = uniform.length > 0 ? uniform : fallbackShopItems.filter(notPkg);
+  if (candidates.length > 0) {
+    const raw = rollFn(candidates.length);
+    const idx = Number.isFinite(raw) ? Math.max(0, Math.min(candidates.length - 1, Math.trunc(raw))) : 0;
+    return candidates[idx]!;
   }
   return fallbackShopItems[0]!;
 }

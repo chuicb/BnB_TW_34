@@ -881,6 +881,10 @@ export function handleUpdateRoomTitle(world: WorldState, session: ClientSession,
   const rawTitle = r.str();
   if (r.remaining < 2) return;
   const rawPass = r.str();
+  const prevTitle = room.title;
+  const prevPass = room.password;
+  const prevOption = room.roomOption;
+  const prevMode = room.gameMode;
   room.title =
     world.filterChat(rawTitle.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 40)) || room.title;
   room.password = rawPass.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 16);
@@ -896,6 +900,11 @@ export function handleUpdateRoomTitle(world: WorldState, session: ClientSession,
       }
     }
   }
+  const changed =
+    room.title !== prevTitle ||
+    room.password !== prevPass ||
+    room.roomOption !== prevOption ||
+    room.gameMode !== prevMode;
   const w = PacketWriter.withOpcode(94, 3);
   w.str(room.title);
   w.str(room.password);
@@ -905,8 +914,10 @@ export function handleUpdateRoomTitle(world: WorldState, session: ClientSession,
     w.u8(room.gameMode);
   }
   for (const s of world.getRoomSessions(room)) s.send(w);
-  syncRoomAllReadyTimer(room, Date.now(), true);
-  broadcastRoomUpdate(world, room);
+  if (changed) {
+    syncRoomAllReadyTimer(room, Date.now(), true);
+    broadcastRoomUpdate(world, room);
+  }
 }
 
 /**
@@ -979,6 +990,7 @@ export function handleSelectMap(world: WorldState, session: ClientSession, r: Pa
   if (world.config.strictMapValidation && !world.mapDefMap.has(mapId)) {
     return;
   }
+  const changed = room.mapCode !== mapCode || room.mapId !== mapId;
   room.mapCode = mapCode;
   room.mapId = mapId;
 
@@ -987,9 +999,11 @@ export function handleSelectMap(world: WorldState, session: ClientSession, r: Pa
   w.u32(room.mapId);
   for (const s of world.getRoomSessions(room)) s.send(w);
 
-  syncBattleRoomMaxPlayers(world, room, true);
-  syncRoomAllReadyTimer(room, Date.now(), true);
-  broadcastRoomUpdate(world, room);
+  if (changed) {
+    syncBattleRoomMaxPlayers(world, room, true);
+    syncRoomAllReadyTimer(room, Date.now(), true);
+    broadcastRoomUpdate(world, room);
+  }
 }
 
 /** C->S 87: Switch team/color -> S->C 107 (sub_4FBE7D). */
@@ -1062,6 +1076,10 @@ export function handleSetAiSlot(world: WorldState, session: ClientSession, r: Pa
   const sl = room.slots[targetSlot];
   if (!sl || sl.state === "player") return;
 
+  const prevState = sl.state;
+  const prevChar = sl.selectedChar;
+  const prevTeam = sl.teamId;
+  const prevDiff = sl.aiDifficulty;
   if (levelOrAction === 0xff) {
     if (sl.state !== "ai") return;
     sl.state = "open";
@@ -1079,6 +1097,11 @@ export function handleSetAiSlot(world: WorldState, session: ClientSession, r: Pa
     sl.aiDifficulty = Math.max(1, ((teamOrPrev >> 4) & 0x0f) || levelOrAction || 1);
     sl.ready = true;
   }
+  const changed =
+    sl.state !== prevState ||
+    sl.selectedChar !== prevChar ||
+    sl.teamId !== prevTeam ||
+    sl.aiDifficulty !== prevDiff;
 
   const w = PacketWriter.withOpcode(106, 3);
   w.u16(targetSlot);
@@ -1090,8 +1113,10 @@ export function handleSetAiSlot(world: WorldState, session: ClientSession, r: Pa
   if (levelOrAction === 0xff) {
     syncBattleRoomMaxPlayers(world, room, false);
   }
-  broadcastRoomUpdate(world, room);
-  syncRoomAllReadyTimer(room, Date.now(), true);
+  if (changed) {
+    broadcastRoomUpdate(world, room);
+    syncRoomAllReadyTimer(room, Date.now(), true);
+  }
 }
 
 /**
@@ -1110,8 +1135,15 @@ export function handleSetSlotState(world: WorldState, session: ClientSession, r:
   if (!sl || sl.state === "player") return;
 
   const wasAi = sl.state === "ai";
-  sl.state = closedBit === 0 ? (room.kind === "practice" ? "ai" : "open") : "closed";
-  sl.ready = closedBit === 0 && room.kind === "practice";
+  const nextState: RoomSlot["state"] =
+    closedBit === 0 ? (room.kind === "practice" ? "ai" : "open") : "closed";
+  const nextReady = closedBit === 0 && room.kind === "practice";
+  const changed = sl.state !== nextState || sl.ready !== nextReady;
+  sl.state = nextState;
+  sl.ready = nextReady;
+  sl.kills = 0;
+  sl.deaths = 0;
+  sl.trapped = false;
   const w = PacketWriter.withOpcode(109, 3);
   w.u8(((slotIdx & 0x0f) << 4) | closedBit);
   if (room.kind === "practice" && closedBit === 0) {
@@ -1121,8 +1153,10 @@ export function handleSetSlotState(world: WorldState, session: ClientSession, r:
   if (wasAi && closedBit === 1) {
     syncBattleRoomMaxPlayers(world, room, false);
   }
-  broadcastRoomUpdate(world, room);
-  syncRoomAllReadyTimer(room, Date.now(), true);
+  if (changed) {
+    broadcastRoomUpdate(world, room);
+    syncRoomAllReadyTimer(room, Date.now(), true);
+  }
 }
 
 /** C->S 91: Host kicks player -> S->C 112 (sub_502AE6: u32 targetAuthKey, str targetName) + remove slot. */
@@ -1173,6 +1207,7 @@ export function handleDelegateHost(world: WorldState, session: ClientSession, r:
   const room = getHostRoom(world, session);
   if (!room || room.isPlaying || r.remaining < 2) return;
   const targetName = r.str().trim().toLowerCase();
+  if (!targetName) return;
   const targetSlot = room.slots.find((sl) => {
     if (sl.state !== "player") return false;
     const ch = world.db.getCharacterById(sl.charId);
@@ -1229,8 +1264,11 @@ export function handlePracticeLevel(world: WorldState, session: ClientSession, r
   } else if (r.remaining >= 2) {
     level = Math.max(1, Math.min(31, r.u16()));
   }
+  const changed = sl.aiDifficulty !== level;
   sl.aiDifficulty = level;
-  syncRoomAllReadyTimer(room, Date.now(), true);
+  if (changed) {
+    syncRoomAllReadyTimer(room, Date.now(), true);
+  }
   const w = PacketWriter.withOpcode(110, 3);
   w.u8(slotIdx);
   w.u16(level);
@@ -1550,9 +1588,9 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
           if (balA !== undefined) pushShopLucci(world, mySlot.charId, balA);
           if (balB !== undefined) pushShopLucci(world, otherSlot.charId, balB);
         }
-        // S->C 129 case 10 (sub_5C6916): u8 10 + slot-ordered StockContainer[] (slot 0 received, slot 1 received)
-        const s0Offer = mySlot.slotIdx === 0 ? offB : offA;
-        const s1Offer = mySlot.slotIdx === 0 ? offA : offB;
+        // S->C 129 case 10 (sub_5C6916): u8 10 + slot-ordered StockContainer[] (lower slot received, higher slot received)
+        const s0Offer = mySlot.slotIdx < otherSlot.slotIdx ? offB : offA;
+        const s1Offer = mySlot.slotIdx < otherSlot.slotIdx ? offA : offB;
         const done = PacketWriter.withOpcode(129, 3);
         done.u8(10); // trade complete -> CExchangeSuccessDlg
         writeStockContainer(done, s0Offer.lucci, s0Offer.items);

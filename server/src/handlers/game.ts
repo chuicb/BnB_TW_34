@@ -42,7 +42,7 @@ import { broadcastRoomUpdate, syncBattleRoomMaxPlayers } from "./room.ts";
 
 /** Broadcast S->C 137 when all remaining human players in `room` have finished loading. */
 export function maybeEmitMatchStart(world: WorldState, room: GameRoom): boolean {
-  if (!room.isPlaying || room.matchStarted) return false;
+  if (!room.isPlaying || room.matchStarted || room.matchSettled) return false;
   const hasHuman = room.slots.some((sl) => sl.state === "player");
   if (!hasHuman) return false;
   const allLoaded = room.slots.every((sl) => sl.state !== "player" || sl.loaded);
@@ -107,7 +107,7 @@ export function maybeEmitMatchStart(world: WorldState, room: GameRoom): boolean 
 /** C->S 130: Client finished loading map. When all players load, broadcast S->C 137! */
 export function handleMapLoaded(world: WorldState, session: ClientSession): void {
   const room = getPlayingRoom(world, session);
-  if (!room) return;
+  if (!room || room.matchStarted || room.matchSettled) return;
 
   for (const sl of room.slots) {
     if (sl.session === session) sl.loaded = true;
@@ -495,7 +495,7 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
       break;
     }
     case 8:
-      if (!isHost && !isVictim) return;
+      if (!isHost && (!isVictim || !victim.alive)) return;
       relay.u8(r.remaining >= 1 ? r.u8() : 0);
       relay.u8(r.remaining >= 1 ? r.u8() : 0);
       relay.u8(r.remaining >= 1 ? r.u8() : 0);
@@ -532,7 +532,7 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
       break;
     }
     case 5: {
-      if (!isHost && !isVictim) return;
+      if (!isHost && (!isVictim || !victim.alive)) return;
       const cnt = r.remaining >= 1 ? Math.min(r.u8(), Math.floor(r.remaining / 5)) : 0;
       relay.u8(cnt);
       for (let i = 0; i < cnt; i++) {
@@ -558,7 +558,7 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
       break;
     }
     case 13:
-      if (!isHost && !isVictim) return;
+      if (!isHost && (!isVictim || !victim.alive)) return;
       relay.u8(r.remaining >= 1 ? r.u8() : 0);
       relay.u8(r.remaining >= 1 ? r.u8() : 0);
       break;
@@ -609,7 +609,7 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
     case 10:
     case 12:
     default:
-      if (!isHost && !isVictim) return;
+      if (!isHost && (!isVictim || !victim.alive)) return;
       break;
   }
 
@@ -1704,7 +1704,7 @@ export function checkAndSettleMatch(
   const settledRoundId = room.roundId;
   room.matchReturnTimer = setTimeout(() => {
     room.matchReturnTimer = undefined;
-    if (!room.isPlaying || room.roundId !== settledRoundId) return;
+    if (!room.isPlaying || !room.matchSettled || room.roundId !== settledRoundId) return;
     const probe = PacketWriter.withOpcode(185, 3);
     broadcastRoom(world, room, probe);
     room.matchForceReturnTimer = setTimeout(() => {
@@ -1723,7 +1723,7 @@ export function checkAndSettleMatch(
 
 /** Return room to CPrepareStage (S->C 156) once every remaining human player has acked C->S 146. */
 export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boolean {
-  if (!room.isPlaying) return false;
+  if (!room.isPlaying || !room.matchSettled) return false;
   const hasHuman = room.slots.some((sl) => sl.state === "player");
   if (!hasHuman) return false;
   const allAcked = room.slots.every((sl) => sl.state !== "player" || sl.endAcked);

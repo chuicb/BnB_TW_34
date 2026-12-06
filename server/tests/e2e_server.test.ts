@@ -54,6 +54,7 @@ import {
 } from "../src/crypto/packArchive.ts";
 import { sboxDec, sboxEnc } from "../src/crypto/sbox.ts";
 import { sendSystemNotice } from "../src/handlers/common.ts";
+import { maybeFinishMatchReturn } from "../src/handlers/game.ts";
 import { sendRoomListPage } from "../src/handlers/lobby.ts";
 import { sendChannelUserCounts } from "../src/handlers/login.ts";
 import { broadcastRoomDelete } from "../src/handlers/room.ts";
@@ -23568,6 +23569,282 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       }
     } finally {
       srv87.stop();
+    }
+  });
+
+  test("104) Phase 88: post-settle CS 130 race guard, maybeFinishMatchReturn settled guard, dead guest CS 113 ghost block, no-op CS 83/86/89/90/96 AFK timer/SC 85 dedup, CS 90 slot reset, CS 94 empty nick, non-zero-slot CS 100 ordering & package-free uniform prize fallback", async () => {
+    const srv88 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+      }),
+    );
+    const pingSync = async (cli: TestClient, seq = 88): Promise<number[]> => {
+      const p = PacketWriter.withOpcode(13, 2);
+      p.u32(seq);
+      cli.send(p);
+      const ops: number[] = [];
+      for (let i = 0; i < 60; i++) {
+        const pkt = await cli.nextPacket(1000);
+        if (pkt.opcode === 18) break;
+        ops.push(pkt.opcode);
+      }
+      return ops;
+    };
+    try {
+      const h = await loginAndEnterChannel(srv88, "p88_h", "pw1234", 1);
+      const g = await loginAndEnterChannel(srv88, "p88_g", "pw1234", 1);
+      const w = await loginAndEnterChannel(srv88, "p88_w", "pw1234", 1);
+      const obs = await loginAndEnterChannel(srv88, "p88_obs", "pw1234", 1);
+      const e1 = await loginAndEnterChannel(srv88, "p88_e1", "pw1234", 4);
+      const e2 = await loginAndEnterChannel(srv88, "p88_e2", "pw1234", 4);
+      const e3 = await loginAndEnterChannel(srv88, "p88_e3", "pw1234", 4);
+      try {
+        // 1) No-op CS 83/86/89/90/96 preserve allReadySinceMs AFK countdown & skip redundant lobby SC 85
+        const mk = PacketWriter.withOpcode(75, 2);
+        mk.str("P88房"); mk.str("pw"); mk.u8(0); mk.u8(1); mk.u8(0); mk.u32(1);
+        h.chClient.send(mk);
+        const r82 = (await h.chClient.waitOpcode(82, 1000)).reader;
+        expect(r82.u8()).toBe(0);
+        const rid = r82.u16();
+        const rkey = r82.u32();
+        const room = srv88.world.getRoom(1, rid)!;
+
+        const jg = PacketWriter.withOpcode(76, 2);
+        jg.u16(rid); jg.u32(rkey); jg.str("pw"); jg.u8(1); jg.u8(0);
+        g.chClient.send(jg);
+        expect((await g.chClient.waitOpcode(83, 1000)).reader.u8()).toBe(0);
+        const tmg = PacketWriter.withOpcode(87, 2); tmg.u8(1);
+        g.chClient.send(tmg);
+        const rdg = PacketWriter.withOpcode(85, 2); rdg.u8(1);
+        g.chClient.send(rdg);
+        await pingSync(g.chClient, 880);
+        await pingSync(obs.chClient, 881);
+
+        // Pin allReadySinceMs in the past to detect any unintended reset
+        const pinnedTs = Date.now() - 25_000;
+        room.allReadySinceMs = pinnedTs;
+
+        // No-op CS 83 (identical title/pwd/option/mode) -> SC 94 sent, no SC 85, timer preserved
+        const noop83 = PacketWriter.withOpcode(83, 2);
+        noop83.str("P88房"); noop83.str("pw"); noop83.u8(room.roomOption); noop83.u8(0);
+        h.chClient.send(noop83);
+        await h.chClient.waitOpcode(94, 1000);
+        expect(room.allReadySinceMs).toBe(pinnedTs);
+        expect(await pingSync(obs.chClient, 882)).not.toContain(85);
+
+        // No-op CS 86 (identical mapCode/mapId) -> SC 111 sent, no SC 85, timer preserved
+        const noop86 = PacketWriter.withOpcode(86, 2);
+        noop86.u16(room.mapCode); noop86.u32(room.mapId);
+        h.chClient.send(noop86);
+        await h.chClient.waitOpcode(111, 1000);
+        expect(room.allReadySinceMs).toBe(pinnedTs);
+        expect(await pingSync(obs.chClient, 883)).not.toContain(85);
+
+        // No-op CS 90 (opening already-open slot 3) -> SC 109 sent, no SC 85, timer preserved & counters cleared
+        room.slots[3]!.kills = 6;
+        room.slots[3]!.deaths = 4;
+        room.slots[3]!.trapped = true;
+        const noop90 = PacketWriter.withOpcode(90, 2); noop90.u8((3 << 4) | 0);
+        h.chClient.send(noop90);
+        await h.chClient.waitOpcode(109, 1000);
+        expect(room.allReadySinceMs).toBe(pinnedTs);
+        expect(room.slots[3]!.kills).toBe(0);
+        expect(room.slots[3]!.deaths).toBe(0);
+        expect(room.slots[3]!.trapped).toBe(false);
+        expect(await pingSync(obs.chClient, 884)).not.toContain(85);
+
+        // No-op CS 96 (decrementing aiDifficulty already at 1) -> SC 110 sent, timer preserved
+        room.slots[3]!.aiDifficulty = 1;
+        const noop96 = PacketWriter.withOpcode(96, 2); noop96.u8(3); noop96.u8(0);
+        h.chClient.send(noop96);
+        await h.chClient.waitOpcode(110, 1000);
+        expect(room.allReadySinceMs).toBe(pinnedTs);
+
+        // CS 89 add AI (changes state -> resets timer), then identical CS 89 (no-op -> preserves timer)
+        const addAi = PacketWriter.withOpcode(89, 2); addAi.u8(0); addAi.u8(4); addAi.u8(2); addAi.u8(0x21);
+        h.chClient.send(addAi);
+        await h.chClient.waitOpcode(106, 1000);
+        expect(room.allReadySinceMs).toBeGreaterThan(pinnedTs);
+        await pingSync(obs.chClient, 885);
+
+        room.allReadySinceMs = pinnedTs;
+        const noop89 = PacketWriter.withOpcode(89, 2); noop89.u8(0); noop89.u8(4); noop89.u8(2); noop89.u8(0x21);
+        h.chClient.send(noop89);
+        await h.chClient.waitOpcode(106, 1000);
+        expect(room.allReadySinceMs).toBe(pinnedTs);
+        expect(await pingSync(obs.chClient, 886)).not.toContain(85);
+
+        // Remove AI slot 4 via CS 89 before match tests
+        const rmAi = PacketWriter.withOpcode(89, 2); rmAi.u8(0); rmAi.u8(4); rmAi.u8(0xff); rmAi.u8(0);
+        h.chClient.send(rmAi);
+        await h.chClient.waitOpcode(106, 1000);
+
+        // Empty CS 94 delegate-host early return skips DB lookups & host change
+        const origGetById = srv88.db.getCharacterById.bind(srv88.db);
+        let lookups = 0;
+        srv88.db.getCharacterById = ((id: number) => {
+          lookups++;
+          return origGetById(id);
+        }) as typeof srv88.db.getCharacterById;
+        try {
+          const emptyDel = PacketWriter.withOpcode(94, 2); emptyDel.str("   ");
+          h.chClient.send(emptyDel);
+          await pingSync(h.chClient, 887);
+        } finally {
+          srv88.db.getCharacterById = origGetById;
+        }
+        expect(lookups).toBe(0);
+        expect(room.hostSlot).toBe(0);
+
+        // 2) Post-settle CS 130 race: if opponent leaves BEFORE map load settles -> SC 151, late CS 130 must NOT emit SC 137 or bump matchesStarted
+        const startedBefore = srv88.world.metrics.matchesStarted;
+        const st1 = PacketWriter.withOpcode(93, 2); st1.u32(1);
+        h.chClient.send(st1);
+        await h.chClient.waitOpcode(115, 1000);
+        await g.chClient.waitOpcode(115, 1000);
+
+        // maybeFinishMatchReturn refuses while matchSettled === false (even if endAcked were true)
+        room.slots[0]!.endAcked = true;
+        room.slots[1]!.endAcked = true;
+        expect(maybeFinishMatchReturn(srv88.world, room)).toBe(false);
+        expect(room.isPlaying).toBe(true);
+        room.slots[0]!.endAcked = false;
+        room.slots[1]!.endAcked = false;
+
+        // Guest leaves while neither player has sent CS 130 -> match immediately settles (SC 151)
+        g.chClient.send(PacketWriter.withOpcode(78, 2));
+        await g.chClient.waitOpcode(70, 1000);
+        await h.chClient.waitOpcode(151, 1000);
+        expect(room.matchSettled).toBe(true);
+        expect(room.matchStarted).toBe(false);
+
+        // Late CS 130 from host after settlement MUST be ignored (no SC 137, no matchTimeoutTimer, no matchesStarted++)
+        h.chClient.send(PacketWriter.withOpcode(130, 2));
+        expect(await pingSync(h.chClient, 888)).not.toContain(137);
+        expect(room.matchStarted).toBe(false);
+        expect(room.matchTimeoutTimer).toBeUndefined();
+        expect(srv88.world.metrics.matchesStarted).toBe(startedBefore);
+
+        // Return to prepare room via CS 146
+        const ack1 = PacketWriter.withOpcode(146, 2); ack1.u8(1);
+        h.chClient.send(ack1);
+        await h.chClient.waitOpcode(156, 1000);
+
+        // 3) Dead non-host CS 113 ghost events blocked across subTypes 1, 2, 5, 6, 7, 8, 9, 10, 12, 13 (host relay still works)
+        const jg2 = PacketWriter.withOpcode(76, 2);
+        jg2.u16(rid); jg2.u32(rkey); jg2.str("pw"); jg2.u8(1); jg2.u8(0);
+        g.chClient.send(jg2);
+        expect((await g.chClient.waitOpcode(83, 1000)).reader.u8()).toBe(0);
+        const jw = PacketWriter.withOpcode(76, 2);
+        jw.u16(rid); jw.u32(rkey); jw.str("pw"); jw.u8(1); jw.u8(0);
+        w.chClient.send(jw);
+        expect((await w.chClient.waitOpcode(83, 1000)).reader.u8()).toBe(0);
+        const tg2 = PacketWriter.withOpcode(87, 2); tg2.u8(1); g.chClient.send(tg2);
+        const tw = PacketWriter.withOpcode(87, 2); tw.u8(2); w.chClient.send(tw);
+        await pingSync(w.chClient, 889);
+        const st2 = PacketWriter.withOpcode(93, 2); st2.u32(1);
+        h.chClient.send(st2);
+        await h.chClient.waitOpcode(115, 1000);
+        await g.chClient.waitOpcode(115, 1000);
+        await w.chClient.waitOpcode(115, 1000);
+        h.chClient.send(PacketWriter.withOpcode(130, 2));
+        g.chClient.send(PacketWriter.withOpcode(130, 2));
+        w.chClient.send(PacketWriter.withOpcode(130, 2));
+        await h.chClient.waitOpcode(137, 1000);
+        await g.chClient.waitOpcode(137, 1000);
+        await w.chClient.waitOpcode(137, 1000);
+
+        // Kill slot 1 (g)
+        const killG = PacketWriter.withOpcode(113, 2);
+        killG.u8((0x4 << 4) | 1); killG.u16(10); killG.u16(10); killG.u8(0); killG.u8(0);
+        h.chClient.send(killG);
+        await h.chClient.waitOpcode(147, 1000);
+        await g.chClient.waitOpcode(147, 1000);
+        expect(room.slots[1]!.alive).toBe(false);
+        await pingSync(h.chClient, 890);
+
+        // Dead guest g attempts ghost subTypes 0x1, 0x2, 0x5, 0x8, 0xD -> all blocked
+        for (const st of [1, 2, 5, 8, 13] as const) {
+          const gp = PacketWriter.withOpcode(113, 2);
+          gp.u8((st << 4) | 1); gp.u16(12); gp.u16(34);
+          if (st === 5) gp.u8(0);
+          else if (st === 8) { gp.u8(1); gp.u8(2); gp.u8(3); }
+          else if (st === 13) { gp.u8(1); gp.u8(2); }
+          g.chClient.send(gp);
+        }
+        expect(await pingSync(h.chClient, 891)).not.toContain(147);
+
+        // 4) CS 100 non-zero-slot exchange (slots 1 & 2 after slot 0 leaves) preserves ascending slot order in SC 129(10)
+        const mkEx = PacketWriter.withOpcode(75, 2);
+        mkEx.u8(1); mkEx.str("P88交易"); mkEx.str(""); mkEx.u8(1); mkEx.u8(0);
+        e1.chClient.send(mkEx);
+        const r82ex = (await e1.chClient.waitOpcode(82, 1000)).reader;
+        expect(r82ex.u8()).toBe(0);
+        r82ex.u8(); // isChatting
+        const exRid = r82ex.u16();
+        const exRkey = r82ex.u32();
+        const je2 = PacketWriter.withOpcode(76, 2);
+        je2.u16(exRid); je2.u32(exRkey); je2.u8(1); je2.str(""); je2.u8(1); je2.u8(0);
+        e2.chClient.send(je2);
+        expect((await e2.chClient.waitOpcode(83, 1000)).reader.u8()).toBe(0);
+        const je3 = PacketWriter.withOpcode(76, 2);
+        je3.u16(exRid); je3.u32(exRkey); je3.u8(1); je3.str(""); je3.u8(1); je3.u8(0);
+        e3.chClient.send(je3);
+        expect((await e3.chClient.waitOpcode(83, 1000)).reader.u8()).toBe(0);
+        // Slot 0 leaves, leaving e2 in slot 1 and e3 in slot 2
+        e1.chClient.send(PacketWriter.withOpcode(78, 2));
+        await e1.chClient.waitOpcode(70, 1000);
+        const exRoom = srv88.world.getRoom(4, exRid)!;
+        exRoom.kind = "exchange";
+        expect(exRoom.slots[0]!.state).toBe("open");
+        expect(exRoom.slots[1]!.state).toBe("player");
+        expect(exRoom.slots[2]!.state).toBe("player");
+
+        // e2 (slot 1) offers 111L, e3 (slot 2) offers 222L; e2 confirms second
+        const o2 = PacketWriter.withOpcode(100, 2); o2.u8(3); o2.u32(111); o2.u8(0);
+        e2.chClient.send(o2);
+        const o3 = PacketWriter.withOpcode(100, 2); o3.u8(3); o3.u32(222); o3.u8(0);
+        e3.chClient.send(o3);
+        await e2.chClient.waitOpcode(130, 1000);
+        await e2.chClient.waitOpcode(130, 1000);
+        const c3 = PacketWriter.withOpcode(100, 2); c3.u8(4); e3.chClient.send(c3);
+        await e2.chClient.waitOpcode(129, 1000); // case 4 confirm
+        const c2 = PacketWriter.withOpcode(100, 2); c2.u8(4); e2.chClient.send(c2);
+        const done = (await e2.chClient.waitOpcode(129, 1000)).reader;
+        expect(done.u8()).toBe(10);
+        // Lower slot (slot 1 = e2) received e3's 222L; higher slot (slot 2 = e3) received e2's 111L!
+        expect(done.u32()).toBe(222);
+        expect(done.u8()).toBe(0);
+        expect(done.u32()).toBe(111);
+        expect(done.u8()).toBe(0);
+
+        // 5) pickWeightedShopItem uniform fallback excludes package wrapper IDs even when category <= 10
+        const customCatalog = [
+          { ...DEFAULT_SHOP_ITEMS[0]!, itemId: 9001, category: 1 }, // package wrapper with category <= 10!
+          { ...DEFAULT_SHOP_ITEMS[0]!, itemId: 9002, category: 1 }, // real leaf item
+        ];
+        const pkgMap = new Map([[9001, [{ packageItemId: 9001, childItemId: 9002, repeatCount: 1 }]]]);
+        for (let roll = 0; roll < 4; roll++) {
+          const draw = pickWeightedShopItem(null, customCatalog, () => roll, pkgMap);
+          expect(draw.itemId).toBe(9002);
+        }
+      } finally {
+        h.chClient.close();
+        g.chClient.close();
+        w.chClient.close();
+        obs.chClient.close();
+        e1.chClient.close();
+        e2.chClient.close();
+        e3.chClient.close();
+      }
+    } finally {
+      srv88.stop();
     }
   });
 });

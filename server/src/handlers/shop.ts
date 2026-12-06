@@ -1109,7 +1109,7 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
     session.send(w);
     return;
   }
-  const picked = pickWeightedShopItem(world.gachaPool, world.shopItems);
+  const picked = pickWeightedShopItem(world.gachaPool, world.shopItems, undefined, world.packageMap);
   const now = Date.now();
   const expireMs = picked.days > 0 ? now + picked.days * 86_400_000 : 0;
 
@@ -1225,7 +1225,7 @@ export function handleShopExtQuery(
       session.send(w);
       return;
     }
-    const prize = pickWeightedShopItem(world.eggPool, world.shopItems);
+    const prize = pickWeightedShopItem(world.eggPool, world.shopItems, undefined, world.packageMap);
     const now = Date.now();
     const expireMs = prize.days > 0 ? now + prize.days * 86_400_000 : 0;
     const ok = world.db.db.transaction((): boolean => {
