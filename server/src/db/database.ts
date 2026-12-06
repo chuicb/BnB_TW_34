@@ -630,6 +630,7 @@ export class GameDatabase {
     gainedExp: number,
     gainedLucci: number,
     kills: number,
+    gainedPoints = 0,
   ): { character: CharacterRow; leveledUp: boolean } | null {
     return this.db.transaction(() => {
       const cur = this.getCharacterById(charId);
@@ -637,6 +638,7 @@ export class GameDatabase {
       const safeExp = clampInt(gainedExp, 0, 0, MAX_U32);
       const safeLucci = clampInt(gainedLucci, 0, 0, MAX_U32);
       const safeKills = clampInt(kills, 0, 0, MAX_U32);
+      const safePoints = clampInt(gainedPoints, 0, 0, MAX_U32);
       const newExp = Math.min(MAX_U32, Math.max(0, cur.exp + safeExp));
       const computedLevel = Math.min(999, Math.floor(newExp / this.expPerLevel) + 1);
       // Never demote an admin-adjusted or pre-existing higher level.
@@ -651,7 +653,8 @@ export class GameDatabase {
           `UPDATE characters
            SET exp = ?, level = ?, lucci = ?,
                wins = MIN(?, wins + ?), losses = MIN(?, losses + ?),
-               draws = MIN(?, draws + ?), kills = MIN(?, kills + ?)
+               draws = MIN(?, draws + ?), kills = MIN(?, kills + ?),
+               points = MIN(?, points + ?)
            WHERE id = ?`,
         )
         .run(
@@ -666,6 +669,8 @@ export class GameDatabase {
           drawInc,
           MAX_U32,
           safeKills,
+          MAX_U32,
+          safePoints,
           charId,
         );
       const updated = this.getCharacterById(charId);
@@ -996,7 +1001,7 @@ export class GameDatabase {
       this.db
         .query("INSERT INTO coupon_redemptions (code, account_id, redeemed_at) VALUES (?, ?, ?)")
         .run(coupon.code, accountId, now);
-      this.db.query("UPDATE coupons SET used_count = used_count + 1 WHERE code = ?").run(coupon.code);
+      this.db.query("UPDATE coupons SET used_count = MIN(?, used_count + 1) WHERE code = ?").run(MAX_U32, coupon.code);
       const clampedDays = Math.max(0, Math.min(36_500, Math.trunc(coupon.days)));
       const items: InventoryRow[] = [];
       if (opts?.bundleItems && opts.bundleItems.length > 0) {
@@ -1127,6 +1132,34 @@ export class GameDatabase {
       if (!cp) return null;
       this.db.query("UPDATE couples SET ring_level = ? WHERE id = ?").run(ringLevel, cp.id);
       return { partnerName: cp.partner_name, oldLevel: cp.ring_level, newLevel: ringLevel };
+    })();
+  }
+
+  /**
+   * Add `delta` points to an active couple row (saturated at `MAX_U32`) and monotonically upgrade
+   * `ring_level` across `1..6` (`[0, 100, 300, 700, 1500, 3000]`) without demoting higher admin-set tiers.
+   */
+  public addCouplePoints(coupleId: number, delta: number): { points: number; ringLevel: number } | null {
+    if (!Number.isInteger(coupleId) || coupleId <= 0 || !Number.isFinite(delta)) return null;
+    const safeDelta = clampInt(delta, 0, 0, MAX_U32);
+    if (safeDelta <= 0) return null;
+    return this.db.transaction(() => {
+      const row = this.db
+        .query("SELECT id, points, ring_level FROM couples WHERE id = ?")
+        .get(coupleId) as { id: number; points: number; ring_level: number } | null;
+      if (!row) return null;
+      const newPoints = Math.min(MAX_U32, Math.max(0, row.points + safeDelta));
+      const thresholds = [0, 100, 300, 700, 1500, 3000];
+      let computedRing = 1;
+      for (let t = thresholds.length - 1; t >= 0; t--) {
+        if (newPoints >= thresholds[t]!) {
+          computedRing = t + 1;
+          break;
+        }
+      }
+      const newRing = Math.max(1, Math.min(6, Math.max(row.ring_level, computedRing)));
+      this.db.query("UPDATE couples SET points = ?, ring_level = ? WHERE id = ?").run(newPoints, newRing, coupleId);
+      return { points: newPoints, ringLevel: newRing };
     })();
   }
 
@@ -1828,11 +1861,11 @@ export class GameDatabase {
          VALUES (?, ?, ?, 1, ?, ?)
          ON CONFLICT(char_id, quest_id) DO UPDATE SET
            step = MAX(step, excluded.step),
-           progress = progress + 1,
+           progress = MIN(?, progress + 1),
            completed = MAX(completed, excluded.completed),
            updated_at = excluded.updated_at`,
       )
-      .run(charId, questId, safeStep, complete ? 1 : 0, now);
+      .run(charId, questId, safeStep, complete ? 1 : 0, now, MAX_U32);
     const row = this.getQuest(charId, questId);
     return row?.progress ?? 1;
   }

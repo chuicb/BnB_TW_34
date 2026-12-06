@@ -798,7 +798,7 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
       const title = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60));
       if (r.remaining >= 2) {
         const body = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 400));
-        if (title.length > 0 || body.length > 0) {
+        if ((title.length > 0 || body.length > 0) && world.allowMemoBurst(p.account.id)) {
           ok = world.db.editGuildPost(guildId, postId, title, body);
         }
       }

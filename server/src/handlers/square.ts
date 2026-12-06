@@ -31,6 +31,21 @@ import type { DominoState, SquarePlayerState, WorldState } from "../state/world.
 
 const SQUARE_BOMB_FUSE_MS = 2_500;
 const MAX_SQUARE_BOMBS = 256;
+const MAX_SQUARE_BOMBS_PER_PLAYER = 16;
+const MAX_DOMINO_CHAINS_PER_PLAYER = 8;
+export const DOMINO_IGNITED_TTL_MS = 10_000;
+
+/** Remove toppled (`state === 2`) domino chains whose wall-clock `ignitedAtMs` TTL has elapsed. */
+export function pruneExpiredDominoes(world: WorldState, now = Date.now()): number {
+  let removed = 0;
+  for (const [id, chain] of world.squareDominoes) {
+    if (chain.state === 2 && chain.ignitedAtMs !== undefined && chain.ignitedAtMs > 0 && now - chain.ignitedAtMs >= DOMINO_IGNITED_TTL_MS) {
+      world.squareDominoes.delete(id);
+      removed++;
+    }
+  }
+  return removed;
+}
 // Square room shortcut cooldown is read dynamically from `world.config.rateLimits.squareRoomCooldownMs`.
 
 /** Resolve the preferred real battle channel for a Square session (restoring pre-Square battle channel if valid). */
@@ -168,6 +183,7 @@ export function handleSquareReady(world: WorldState, session: ClientSession): vo
  * Layout: u16 chainCnt, per chain: u32 id, u8 startX, u8 startY, u16 linkCnt, linkCnt*u8 dir, u8 state [if 2: u32 igniteTick].
  */
 export function sendSquareDominoSnapshot(world: WorldState, session: ClientSession): void {
+  pruneExpiredDominoes(world);
   const fitted: DominoState[] = [];
   let usedBytes = 4; // opcode (2) + chainCnt (2)
   for (const ch of world.squareDominoes.values()) {
@@ -242,6 +258,10 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
   if (world.squareBombTimers.size >= MAX_SQUARE_BOMBS) return;
   r.u16(); // client slotIdx (use authoritative session.squareSlot to block spoofing)
   const slotIdx = session.squareSlot;
+  let ownedBombs = 0;
+  for (const owner of world.squareBombOwnerById.values()) {
+    if (owner === slotIdx && ++ownedBombs >= MAX_SQUARE_BOMBS_PER_PLAYER) return;
+  }
   const clientBombId = r.u32();
   const tileX = r.u8();
   const tileY = r.u8();
@@ -279,6 +299,7 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
   // and ignite any domino chain whose endpoint shares the bomb tile.
   const fuseTimer = setTimeout(() => {
     world.squareBombTimers.delete(serverBombId);
+    world.squareBombOwnerById.delete(serverBombId);
     if (world.squarePlayers.size === 0) return;
     const pop = PacketWriter.withOpcode(339, 3);
     pop.u16(1); // cnt = 1
@@ -287,7 +308,8 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
     pop.u32(serverBombId);
     broadcastSquare(world, pop);
 
-    const nowTick = Date.now() >>> 0;
+    const nowMs = Date.now();
+    const nowTick = nowMs >>> 0;
     for (const chain of world.squareDominoes.values()) {
       if (chain.state === 2) continue;
       if (
@@ -296,11 +318,13 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
       ) {
         chain.state = 2;
         chain.igniteTick = nowTick;
+        chain.ignitedAtMs = nowMs;
       }
     }
   }, SQUARE_BOMB_FUSE_MS);
   fuseTimer.unref?.();
   world.squareBombTimers.set(serverBombId, fuseTimer);
+  world.squareBombOwnerById.set(serverBombId, slotIdx);
 }
 
 /**
@@ -405,9 +429,20 @@ export function handleSquareTileInteract(world: WorldState, session: ClientSessi
   if (r.remaining >= 2) r.u16(); // slotIdx / objId
   const tileX = r.remaining >= 1 ? r.u8() : 0;
   const tileY = r.remaining >= 1 ? r.u8() : 0;
+  pruneExpiredDominoes(world);
   if (world.squareDominoes.size >= MAX_DOMINO_CHAINS) {
     sendDominoError(session, 344, 4);
     return;
+  }
+  const ownerCharId = session.primary?.character.id;
+  if (ownerCharId !== undefined) {
+    let ownedChains = 0;
+    for (const existing of world.squareDominoes.values()) {
+      if (existing.ownerCharId === ownerCharId && ++ownedChains >= MAX_DOMINO_CHAINS_PER_PLAYER) {
+        sendDominoError(session, 344, 4);
+        return;
+      }
+    }
   }
   // Reject duplicate chain start directly overlapping an existing chain origin.
   for (const existing of world.squareDominoes.values()) {
@@ -427,6 +462,7 @@ export function handleSquareTileInteract(world: WorldState, session: ClientSessi
     dirs: [],
     state: 0,
     igniteTick: 0,
+    ownerCharId,
   });
   const w = PacketWriter.withOpcode(346, 3);
   w.u32(dominoId);
@@ -437,12 +473,12 @@ export function handleSquareTileInteract(world: WorldState, session: ClientSessi
 
 /** C->S 382 (sub_5EB200): Square object/tile batch sync (u8 a, u8 b, u16 cnt, cnt*(u8, u8)). */
 export function handleSquareMiscSync(_world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.squareSlot < 0) return;
+  if (session.squareSlot < 0 || session.roomId !== null) return;
   if (r.remaining >= 4) {
     r.u8();
     r.u8();
-    const cnt = r.u16();
-    for (let i = 0; i < cnt && r.remaining >= 2; i++) {
+    const cnt = Math.min(512, r.u16(), Math.floor(r.remaining / 2));
+    for (let i = 0; i < cnt; i++) {
       r.u8();
       r.u8();
     }
@@ -465,6 +501,7 @@ export function handleSquareExtraInteract(world: WorldState, session: ClientSess
   const tileX = r.remaining >= 1 ? r.u8() : 0;
   const tileY = r.remaining >= 1 ? r.u8() : 0;
 
+  pruneExpiredDominoes(world);
   const chain = world.squareDominoes.get(dominoId);
   let outDir = tileX;
   if (chain) {

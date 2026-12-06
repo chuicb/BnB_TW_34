@@ -100,6 +100,7 @@ import { formatSmokeReport, parseSmokeCliArgs, runSmokeProbe } from "../src/tool
 import { parseMakeMultisvrArgs, parseMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
 import { type RunningServer, startBnbServer } from "../src/server.ts";
 import { AUTH_TOKEN_TTL_MS, SQUARE_RESERVATION_TTL_MS } from "../src/state/world.ts";
+import { DOMINO_IGNITED_TTL_MS, pruneExpiredDominoes } from "../src/handlers/square.ts";
 import { runAdminCommand, runCheckConfig, runInspectAssets } from "../src/tools/adminCli.ts";
 import { buildMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
 
@@ -19816,6 +19817,303 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       }
     } finally {
       srv74.stop();
+    }
+  });
+
+  test("91) Phase 75: Square per-player bomb/domino caps & ignited domino TTL prune, CS 382 guard/cap, characters/couples points + ring_level auto-tier, MAX_U32 counter clamps, live SC 281 Shop Lucci sync & CS 338 edit burst", async () => {
+    const srv75 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        economy: { megaphoneFee: 150, lucciBrickReward: 25 },
+        rateLimits: {
+          socialWindowMs: 10_000,
+          maxMemosPerWindow: 2,
+          megaphoneCooldownMs: 0,
+        },
+      }),
+    );
+    const drain = async (c: TestClient) => {
+      while (true) {
+        try { await c.nextPacket(15); } catch { break; }
+      }
+    };
+    const pingSync = async (c: TestClient) => {
+      const p = PacketWriter.withOpcode(13, 2); p.u32(75);
+      c.send(p);
+      await c.waitOpcode(18);
+    };
+    try {
+      // (1) Square per-player bomb cap (16), per-player domino cap (8), ignited TTL prune, CS 382 cap/guard
+      const u1 = await loginAndEnterChannel(srv75, "p75_s1", "pass1234", 1);
+      const u2 = await loginAndEnterChannel(srv75, "p75_s2", "pass1234", 1);
+      const sq1 = await TestClient.open(srv75.ports.squareTcp);
+      const sq2 = await TestClient.open(srv75.ports.squareTcp);
+      try {
+        const authSq = async (c: TestClient, nick: string, key: number) => {
+          const w = PacketWriter.withOpcode(6, 2);
+          w.u8(1); w.str(nick); w.u32(key);
+          c.send(w);
+          await c.waitOpcode(327);
+          c.send(PacketWriter.withOpcode(367, 2));
+          await c.waitOpcode(343);
+        };
+        await authSq(sq1, "p75_s1", u1.authKey);
+        await authSq(sq2, "p75_s2", u2.authKey);
+        await drain(sq1); await drain(sq2);
+
+        // Player 1 places 18 bombs -> only 16 accepted (MAX_SQUARE_BOMBS_PER_PLAYER=16)
+        for (let i = 0; i < 18; i++) {
+          const bm = PacketWriter.withOpcode(369, 2);
+          bm.u16(0); bm.u32(i + 1); bm.u8(i % 15); bm.u8(Math.floor(i / 15)); bm.u8(0); bm.u8(1);
+          sq1.send(bm);
+        }
+        await pingSync(sq1);
+        expect(srv75.world.squareBombTimers.size).toBe(16);
+        expect(srv75.world.squareBombOwnerById.size).toBe(16);
+
+        // Player 2 is NOT starved -> can still place a bomb (17 total)
+        const bm2 = PacketWriter.withOpcode(369, 2);
+        bm2.u16(0); bm2.u32(99); bm2.u8(10); bm2.u8(10); bm2.u8(0); bm2.u8(1);
+        sq2.send(bm2);
+        await pingSync(sq2);
+        expect(srv75.world.squareBombTimers.size).toBe(17);
+        srv75.world.clearSquareBombTimers();
+        expect(srv75.world.squareBombTimers.size).toBe(0);
+        expect(srv75.world.squareBombOwnerById.size).toBe(0);
+
+        // Player 1 starts 9 domino chains -> 8 succeed (SC 346), 9th fails with SC 344(4) DominoFull
+        await drain(sq1); await drain(sq2);
+        for (let i = 0; i < 8; i++) {
+          const dm = PacketWriter.withOpcode(375, 2);
+          dm.u16(0); dm.u8(i + 1); dm.u8(1);
+          sq1.send(dm);
+          await sq1.waitOpcode(346);
+        }
+        const dm9 = PacketWriter.withOpcode(375, 2);
+        dm9.u16(0); dm9.u8(9); dm9.u8(1);
+        sq1.send(dm9);
+        expect((await sq1.waitOpcode(344)).reader.u8()).toBe(4);
+        expect(srv75.world.squareDominoes.size).toBe(8);
+
+        // Player 2 can still start a chain at (1, 2)
+        await drain(sq2);
+        const dmP2 = PacketWriter.withOpcode(375, 2);
+        dmP2.u16(0); dmP2.u8(1); dmP2.u8(2);
+        sq2.send(dmP2);
+        await sq2.waitOpcode(346);
+        expect(srv75.world.squareDominoes.size).toBe(9);
+
+        // Ignited TTL pruning: evict expired state=2 w/ ignitedAtMs, keep legacy state=2 (no ignitedAtMs) & state=0
+        const chains = [...srv75.world.squareDominoes.values()];
+        const baseNow = Date.now();
+        chains[0]!.state = 2;
+        chains[0]!.ignitedAtMs = baseNow - DOMINO_IGNITED_TTL_MS - 1;
+        chains[1]!.state = 2; // manual test override without ignitedAtMs -> MUST remain
+        chains[1]!.ignitedAtMs = undefined;
+        chains[2]!.state = 2;
+        chains[2]!.ignitedAtMs = baseNow - 1_000; // fresh -> MUST remain
+        expect(pruneExpiredDominoes(srv75.world, baseNow)).toBe(1);
+        expect(srv75.world.squareDominoes.has(chains[0]!.id)).toBe(false);
+        expect(srv75.world.squareDominoes.has(chains[1]!.id)).toBe(true);
+        expect(srv75.world.squareDominoes.has(chains[2]!.id)).toBe(true);
+
+        // Now player 1 is back to 7 owned chains -> can place at (9, 1)!
+        const dm9ok = PacketWriter.withOpcode(375, 2);
+        dm9ok.u16(0); dm9ok.u8(9); dm9ok.u8(1);
+        sq1.send(dm9ok);
+        await sq1.waitOpcode(346);
+
+        // C->S 382 large count (1000) capped safely & ignored when in PK room
+        const c382 = PacketWriter.withOpcode(382, 2);
+        c382.u8(1); c382.u8(2); c382.u16(1000);
+        for (let i = 0; i < 1000; i++) { c382.u8(i & 0xff); c382.u8(0); }
+        sq1.send(c382);
+        await pingSync(sq1);
+        const sess1 = [...srv75.world.sessions].find((s) => s.service === "square" && s.primary?.authKey === u1.authKey)!;
+        sess1.roomId = 123;
+        sq1.send(c382);
+        await pingSync(sq1);
+        sess1.roomId = null;
+      } finally {
+        sq1.close();
+        sq2.close();
+        u1.chClient.close();
+        u2.chClient.close();
+      }
+
+      // (2) DB MAX_U32 saturation on advanceQuest, redeemCoupon, applyMatchReward, & addCouplePoints + monotonic ring_level
+      const chA = srv75.db.getCharacterByNickname("p75_s1")!;
+      const chB = srv75.db.getCharacterByNickname("p75_s2")!;
+      const MAX_U32 = 0xffff_ffff;
+
+      expect(srv75.db.createCouple(chA.id, chB.id, 1)).toBe(true);
+      const cp0 = srv75.db.getCouple(chA.id)!;
+      expect(cp0.points).toBe(0);
+      expect(cp0.ring_level).toBe(1);
+
+      expect(srv75.db.addCouplePoints(cp0.id, Number.NaN)).toBeNull();
+      expect(srv75.db.addCouplePoints(cp0.id, 0)).toBeNull();
+      expect(srv75.db.addCouplePoints(cp0.id, 100)).toEqual({ points: 100, ringLevel: 2 });
+      expect(srv75.db.addCouplePoints(cp0.id, 200)).toEqual({ points: 300, ringLevel: 3 });
+
+      // Admin bumps ring_level to 5 -> adding points below 1500 MUST NOT demote ring_level!
+      srv75.db.setCoupleRingLevel(chA.id, 5);
+      expect(srv75.db.addCouplePoints(cp0.id, 50)).toEqual({ points: 350, ringLevel: 5 });
+      expect(srv75.db.addCouplePoints(cp0.id, MAX_U32)).toEqual({ points: MAX_U32, ringLevel: 6 });
+
+      // advanceQuest progress saturation
+      srv75.db.advanceQuest(chA.id, 101, 1, false);
+      srv75.db.db.query("UPDATE quests SET progress = ? WHERE char_id = ? AND quest_id = 101").run(MAX_U32, chA.id);
+      expect(srv75.db.advanceQuest(chA.id, 101, 2, false)).toBe(MAX_U32);
+
+      // redeemCoupon used_count saturation even if legacy DB has max_uses > MAX_U32
+      await runAdminCommand(srv75.db, ["create-coupon", "SAT75", "1001", "--max-uses", "10"]);
+      srv75.db.db.query("UPDATE coupons SET max_uses = ?, used_count = ? WHERE code = 'SAT75'").run(MAX_U32 + 10, MAX_U32);
+      const redRes = srv75.db.redeemCoupon(chA.account_id, chA.id, "SAT75");
+      expect(redRes.ok).toBe(true);
+      expect(srv75.db.getCouponByCode("SAT75")!.used_count).toBe(MAX_U32);
+
+      // applyMatchReward points saturation
+      srv75.db.db.query("UPDATE characters SET points = ? WHERE id = ?").run(MAX_U32 - 1, chA.id);
+      const rewSat = srv75.db.applyMatchReward(chA.id, "win", 0, 0, 0, 10)!;
+      expect(rewSat.character.points).toBe(MAX_U32);
+
+      // (3) Live match settlement: characters.points, same-team couples.points (deduped once), opposing-team NO couple points, & live SC 281 Shop Lucci sync
+      const m1 = await loginAndEnterChannel(srv75, "p75_m1", "pass1234", 1);
+      const m2 = await loginAndEnterChannel(srv75, "p75_m2", "pass1234", 1);
+      const m3 = await loginAndEnterChannel(srv75, "p75_m3", "pass1234", 1);
+      const shopM1 = await TestClient.open(srv75.ports.shopTcp);
+      try {
+        const cm1 = srv75.db.getCharacterByNickname("p75_m1")!;
+        const cm2 = srv75.db.getCharacterByNickname("p75_m2")!;
+        const cm3 = srv75.db.getCharacterByNickname("p75_m3")!;
+        expect(srv75.db.createCouple(cm1.id, cm2.id, 1)).toBe(true);
+
+        const s37 = PacketWriter.withOpcode(37, 2);
+        s37.u8(1); s37.u8(1); s37.str("p75_m1"); s37.u32(m1.authKey); s37.u8(0);
+        s37.u32(srv75.world.itemCatalogStream.streamHash);
+        shopM1.send(s37);
+        await shopM1.waitOpcode(196);
+        await drain(shopM1);
+
+        // Live SC 281 on C->S 44 quest completion (quest 101 rewards Lucci)
+        const qDef = srv75.world.questMap.get(101)!;
+        const l0 = srv75.db.getCharacterById(cm1.id)!.lucci;
+        const q44 = PacketWriter.withOpcode(44, 2); q44.u8(0); q44.u32(101); q44.u32(0);
+        m1.chClient.send(q44);
+        await m1.chClient.waitOpcode(248);
+        if (qDef.rewardLucci > 0) {
+          expect((await shopM1.waitOpcode(281)).reader.u32()).toBe(l0 + qDef.rewardLucci);
+        }
+
+        // Live SC 281 on C->S 72 megaphone fee (-150)
+        const l1 = srv75.db.getCharacterById(cm1.id)!.lucci;
+        const mg = PacketWriter.withOpcode(72, 2); mg.u8(0); mg.u8(0); mg.u8(1); mg.str("hello75");
+        m1.chClient.send(mg);
+        await m1.chClient.waitOpcode(80);
+        expect((await shopM1.waitOpcode(281)).reader.u32()).toBe(l1 - 150);
+
+        // Create 2v1 match: married pair (m1 + m2) both on team 0 vs m3 on team 1
+        const mk = PacketWriter.withOpcode(75, 2);
+        mk.str("P75Team"); mk.str(""); mk.u8(0); mk.u8(1); mk.u8(0); mk.u32(1);
+        m1.chClient.send(mk);
+        const r82 = (await m1.chClient.waitOpcode(82)).reader;
+        expect(r82.u8()).toBe(0);
+        const rid = r82.u16(); const rkey = r82.u32();
+
+        for (const cli of [m2, m3]) {
+          const jn = PacketWriter.withOpcode(76, 2);
+          jn.u16(rid); jn.u32(rkey); jn.u8(0); jn.u8(1); jn.u8(0);
+          cli.chClient.send(jn);
+          expect((await cli.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+        }
+        const room = srv75.world.getRoom(1, rid)!;
+        room.slots[0]!.teamId = 0; // m1
+        room.slots[1]!.teamId = 0; // m2 (spouse on same team!)
+        room.slots[2]!.teamId = 1; // m3 (opponent)
+        room.slots[1]!.ready = true;
+        room.slots[2]!.ready = true;
+        m1.chClient.send(PacketWriter.withOpcode(93, 2));
+        await m1.chClient.waitOpcode(115);
+
+        // Live SC 281 on C->S 134 Lucci brick (+25)
+        const l2 = srv75.db.getCharacterById(cm1.id)!.lucci;
+        const br = PacketWriter.withOpcode(134, 2);
+        br.u8(2); br.u32(1); br.u32(2); br.u8(4); br.u8(5);
+        m1.chClient.send(br);
+        await m1.chClient.waitOpcode(173);
+        expect((await shopM1.waitOpcode(281)).reader.u32()).toBe(l2 + 25);
+
+        // Eliminate m3 (slot 2) via C->S 113 packed=(0x4<<4)|victim, u16 x, u16 y, u8 killer, u8 dropCnt
+        const die = PacketWriter.withOpcode(113, 2);
+        die.u8((0x04 << 4) | 2); die.u16(100); die.u16(100); die.u8(0); die.u8(0);
+        m3.chClient.send(die);
+        await m1.chClient.waitOpcode(151);
+
+        // Verify live SC 281 Lucci push on match settlement
+        const lAfter = srv75.db.getCharacterById(cm1.id)!.lucci;
+        expect(lAfter).toBeGreaterThan(l2 + 25);
+        expect((await shopM1.waitOpcode(281)).reader.u32()).toBe(lAfter);
+
+        // Verify characters.points (+3 win, 0 loss) & couples.points (+20 ONCE, not +40!)
+        expect(srv75.db.getCharacterById(cm1.id)!.points).toBe(3);
+        expect(srv75.db.getCharacterById(cm2.id)!.points).toBe(3);
+        expect(srv75.db.getCharacterById(cm3.id)!.points).toBe(0);
+        expect(srv75.db.getCouple(cm1.id)!.points).toBe(20);
+
+        // Second match: married pair on OPPOSING teams -> couples.points stays 20!
+        srv75.world.clearRoomTimers(room);
+        room.isPlaying = false;
+        room.matchStarted = false;
+        room.matchSettled = false;
+        room.slots[0]!.teamId = 0;
+        room.slots[1]!.teamId = 1;
+        room.slots[2]!.teamId = 1;
+        room.slots[1]!.ready = true;
+        room.slots[2]!.ready = true;
+        await drain(m1.chClient);
+        m1.chClient.send(PacketWriter.withOpcode(93, 2));
+        await m1.chClient.waitOpcode(115);
+        const die0 = PacketWriter.withOpcode(113, 2);
+        die0.u8((0x04 << 4) | 0); die0.u16(100); die0.u16(100); die0.u8(1); die0.u8(0);
+        m1.chClient.send(die0);
+        await m1.chClient.waitOpcode(151);
+        expect(srv75.db.getCouple(cm1.id)!.points).toBe(20); // opposing teams -> unchanged!
+        expect(srv75.db.getCharacterById(cm2.id)!.points).toBe(6);
+
+        // Return to lobby before guild creation & C->S 338 notice edit burst test
+        m1.chClient.send(PacketWriter.withOpcode(78, 2));
+        await pingSync(m1.chClient);
+
+        // (4) C->S 338 action=4 (guild notice edit) obeys allowMemoBurst (maxMemosPerWindow=2)
+        const gc = PacketWriter.withOpcode(342, 2);
+        gc.str("p75_m1"); gc.str("P75Guild"); gc.str("i"); gc.str("n"); gc.str("TW");
+        m1.chClient.send(gc);
+        expect((await m1.chClient.waitOpcode(296)).reader.u8()).toBe(1);
+        const gId = srv75.db.getCharacterById(cm1.id)!.guild_id;
+        const postId = srv75.db.addGuildPost(gId, true, "p75_m1", "T0", "B0", 200, cm1.id)!;
+        for (let i = 1; i <= 3; i++) {
+          const ed = PacketWriter.withOpcode(338, 2);
+          ed.u8(4); ed.u32(gId); ed.u32(postId); ed.str(`T${i}`); ed.str(`B${i}`);
+          m1.chClient.send(ed);
+          const r309 = (await m1.chClient.waitOpcode(309)).reader;
+          expect(r309.u8()).toBe(4);
+          expect(r309.u8()).toBe(i <= 2 ? 1 : 0);
+        }
+      } finally {
+        shopM1.close();
+        m1.chClient.close();
+        m2.chClient.close();
+        m3.chClient.close();
+      }
+    } finally {
+      srv75.stop();
     }
   });
 });

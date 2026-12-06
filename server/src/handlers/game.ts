@@ -36,6 +36,7 @@ import {
 import { ipv4ToHostU32 } from "../config.ts";
 import { isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
+import { pushShopLucci } from "./common.ts";
 import type { GameRoom, WorldState } from "../state/world.ts";
 import { broadcastRoomUpdate, syncBattleRoomMaxPlayers } from "./room.ts";
 
@@ -1339,6 +1340,7 @@ export function handlePickLucciBrick(world: WorldState, session: ClientSession, 
     if (brickReward > 0) {
       p.character.lucci = world.db.adjustLucci(p.character.id, brickReward);
       world.syncCharacterCache(p.character.id);
+      pushShopLucci(world, p.character.id, p.character.lucci);
     }
   }
   const brickId = (allocRoomObjId(room) & 0xff) || 1;
@@ -1416,6 +1418,8 @@ export function checkAndSettleMatch(
   const entries: PlayerResultEntry[] = [];
   const settledCharIds: number[] = [];
   const totalSlots = Math.max(8, room.slots.length);
+  const settledLucciByChar = new Map<number, { lucci: number; gained: number }>();
+  const teamOutcomeByChar = new Map<number, { teamId: number; outcome: "win" | "loss" | "draw" }>();
   world.db.db.transaction(() => {
     for (let i = 0; i < totalSlots; i++) {
       const sl = room.slots[i];
@@ -1444,12 +1448,14 @@ export function checkAndSettleMatch(
           sl.kills * st.killLucci;
         const gainedExp = isSoloSuicide ? 0 : Math.max(0, Math.round(baseExp * world.config.economy.expRate));
         const gainedLucci = isSoloSuicide ? 0 : Math.max(0, Math.round(baseLucci * world.config.economy.lucciRate));
+        const gainedPoints = isSoloSuicide ? 0 : outcome === "win" ? 3 : outcome === "draw" ? 1 : 0;
         const reward = world.db.applyMatchReward(
           sl.charId,
           outcome,
           gainedExp,
           gainedLucci,
           sl.kills,
+          gainedPoints,
         );
         if (!reward) {
           if (i < 8) entries.push({ kind: 0 });
@@ -1461,6 +1467,10 @@ export function checkAndSettleMatch(
           world.db.addGuildPoints(character.guild_id, guildBonus);
         }
         settledCharIds.push(character.id);
+        settledLucciByChar.set(character.id, { lucci: character.lucci, gained: gainedLucci });
+        if (!isSoloSuicide) {
+          teamOutcomeByChar.set(character.id, { teamId: sl.teamId, outcome });
+        }
         if (i < 8) {
           entries.push({
             kind: 1,
@@ -1494,9 +1504,24 @@ export function checkAndSettleMatch(
         entries.push({ kind: 0 });
       }
     }
+    // Award couple points (and monotonic ring_level 1..6 auto-upgrade) once per married pair finishing on the same team.
+    const creditedCoupleIds = new Set<number>();
+    for (const [charId, info] of teamOutcomeByChar) {
+      const cp = world.db.getCouple(charId);
+      if (!cp || creditedCoupleIds.has(cp.id)) continue;
+      const partnerInfo = teamOutcomeByChar.get(cp.partner_id);
+      if (!partnerInfo || partnerInfo.teamId !== info.teamId) continue;
+      creditedCoupleIds.add(cp.id);
+      const cpDelta = info.outcome === "win" ? 20 : info.outcome === "draw" ? 10 : 5;
+      world.db.addCouplePoints(cp.id, cpDelta);
+    }
   })();
   for (const charId of settledCharIds) {
     world.syncCharacterCache(charId);
+    const bal = settledLucciByChar.get(charId);
+    if (bal && bal.gained > 0) {
+      pushShopLucci(world, charId, bal.lucci);
+    }
   }
 
   // CCaptainComponent (gameMode === 12, sub_444D64 L69002): prefer the actual enemy slot that

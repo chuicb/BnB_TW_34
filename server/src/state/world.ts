@@ -191,6 +191,10 @@ export interface DominoState {
   /** 0 = idle/building, 2 = toppling/ignited (emits trailing u32 igniteTick in SC 343). */
   state: number;
   igniteTick: number;
+  /** Optional creator character ID for per-player Square domino cap enforcement. */
+  ownerCharId?: number;
+  /** Wall-clock ms when ignited (`state = 2`) for post-topple TTL pruning (0/undefined = manual test override). */
+  ignitedAtMs?: number;
 }
 
 export class WorldState {
@@ -221,6 +225,8 @@ export class WorldState {
   public readonly squareDominoes = new Map<number, DominoState>();
   /** Pending Square water-bomb detonation timers (bombId -> timeout) emitting S->C 339. */
   public readonly squareBombTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  /** Owner Square slot index for each active ticking bomb (bombId -> slotIdx) for per-player caps. */
+  public readonly squareBombOwnerById = new Map<number, number>();
   /** Per-character QMark roulette anti-farm tracker (survives socket reconnect). */
   public readonly lastQmarkByCharId = new Map<number, number>();
   /** Per-character daily QMark roulette claim count ("charId" -> { day, count }). */
@@ -509,6 +515,7 @@ export class WorldState {
   public clearSquareBombTimers(): void {
     for (const t of this.squareBombTimers.values()) clearTimeout(t);
     this.squareBombTimers.clear();
+    this.squareBombOwnerById.clear();
   }
 
   /** Validate an auth token against AUTH_TOKEN_TTL_MS, pruning if expired. */

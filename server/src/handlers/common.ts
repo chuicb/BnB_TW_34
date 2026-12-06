@@ -186,6 +186,10 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
     return;
   }
   world.syncCharacterCache(sender.character.id);
+  if (megaFee > 0) {
+    const freshBal = world.db.getCharacterById(sender.character.id)?.lucci;
+    if (freshBal !== undefined) pushShopLucci(world, sender.character.id, freshBal);
+  }
   session.lastMegaphoneAt = now;
   world.lastMegaphoneByCharId.set(sender.character.id, now);
 
@@ -408,6 +412,9 @@ export function handleQuestComplete(world: WorldState, session: ClientSession, r
       if (rewarded.exp !== undefined) target.character.exp = rewarded.exp;
       if (rewarded.level !== undefined) target.character.level = rewarded.level;
       world.syncCharacterCache(target.character.id);
+      if (rewarded.lucci !== undefined) {
+        pushShopLucci(world, target.character.id, rewarded.lucci);
+      }
     }
   }
 
@@ -494,12 +501,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
         openGmMode: world.config.enableOpenGmCommands,
         remote: session.remoteAddress,
       });
-      const shopSess = world.findOnlineOnService(p.character.id, "shop");
-      if (shopSess) {
-        const p281 = PacketWriter.withOpcode(281, 3);
-        p281.u32(bal);
-        shopSess.send(p281);
-      }
+      pushShopLucci(world, p.character.id, bal);
       sendSystemNotice(session, `已增加 ${amt} 魯幣，目前餘額 ${bal}`);
     } else {
       sendSystemNotice(session, "用法：/lucci <正整數>");
@@ -561,6 +563,18 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
  *   type == 0: `str text` (chat box system announcement)
  *   type == 1: `u32 mins` ("AlertLosingChannelConnection_Ladder")
  *   type == 2: `u32 mins` ("TournamentWillSoonBegin")
+ */
+/** Push live `S->C 281` Lucci balance update to any open Shop/Market session belonging to `charId`. */
+export function pushShopLucci(world: WorldState, charId: number, balance: number): void {
+  const shopSess = world.findOnlineOnService(charId, "shop");
+  if (!shopSess || shopSess.closed) return;
+  const p281 = PacketWriter.withOpcode(281, 3);
+  p281.u32(balance >>> 0);
+  shopSess.send(p281);
+}
+
+/**
+ * Send a system chat notice (`S->C 21`, sub_4CB92E).
  */
 export function sendSystemNotice(session: ClientSession, text: string, noticeType: 0 = 0): void {
   if (session.closed) return;
