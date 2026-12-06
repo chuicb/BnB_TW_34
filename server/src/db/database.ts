@@ -1793,13 +1793,14 @@ export class GameDatabase {
     mainCat = 0,
     subCat = 0,
     listingDays = 3,
+    stackableItemIds?: ReadonlySet<number>,
   ): MarketListingRow | null {
     const cleanPrice = Math.trunc(price);
     if (!Number.isFinite(price) || cleanPrice <= 0 || cleanPrice > MAX_U32) return null;
     const safeDays = Math.min(365, Math.max(1, Math.trunc(Number.isFinite(listingDays) ? listingDays : 3)));
     return this.db.transaction(() => {
       const now = Date.now();
-      this.reclaimExpiredMarketListings(now);
+      this.reclaimExpiredMarketListings(now, stackableItemIds);
       const activeCnt = (
         this.db
           .query("SELECT COUNT(*) AS c FROM market_listings WHERE seller_id = ? AND status = 0")
@@ -1865,9 +1866,10 @@ export class GameDatabase {
     page = 0,
     pageSize = 20,
     sortType = 0,
+    stackableItemIds?: ReadonlySet<number>,
   ): MarketListingRow[] {
     const now = Date.now();
-    this.reclaimExpiredMarketListings(now);
+    this.reclaimExpiredMarketListings(now, stackableItemIds);
     const orderBy = GameDatabase.marketOrderClause(sortType);
     const safePage = clampInt(page, 0, 0, 1_000_000);
     const safeSize = clampInt(pageSize, 20, 1, 500);
@@ -1897,9 +1899,10 @@ export class GameDatabase {
     page = 0,
     pageSize = 20,
     sortType = 0,
+    stackableItemIds?: ReadonlySet<number>,
   ): MarketListingRow[] {
     const now = Date.now();
-    this.reclaimExpiredMarketListings(now);
+    this.reclaimExpiredMarketListings(now, stackableItemIds);
     const orderBy = GameDatabase.marketOrderClause(sortType);
     const escaped = `%${escapeLike(keyword)}%`;
     const safePage = clampInt(page, 0, 0, 1_000_000);
@@ -2086,9 +2089,9 @@ export class GameDatabase {
     })();
   }
 
-  public getSellerActiveListingIds(sellerId: number): number[] {
+  public getSellerActiveListingIds(sellerId: number, stackableItemIds?: ReadonlySet<number>): number[] {
     const now = Date.now();
-    this.reclaimExpiredMarketListings(now);
+    this.reclaimExpiredMarketListings(now, stackableItemIds);
     const rows = this.db
       .query(
         "SELECT id FROM market_listings WHERE seller_id = ? AND (status = 1 OR (status = 0 AND expires_at > ?)) ORDER BY id DESC LIMIT 500",

@@ -114,23 +114,13 @@ export async function startUdpRelay(
 
   const hasActiveTcpSession = (authKey: number): boolean => {
     if (!world) return true;
-    for (const s of world.sessions) {
-      if (!s.closed && s.players.some((p) => p.authKey === authKey)) {
-        return true;
-      }
-    }
-    return false;
+    return world.getActiveSessionsByAuthKey(authKey).length > 0;
   };
 
   const findRoomForAuthKey = (authKey: number): { channelId: number; roomId: number } | null => {
     if (!world) return null;
-    for (const s of world.sessions) {
-      if (
-        !s.closed &&
-        (s.service === "channel" || s.service === "square") &&
-        s.roomId !== null &&
-        s.players.some((p) => p.authKey === authKey)
-      ) {
+    for (const s of world.getActiveSessionsByAuthKey(authKey)) {
+      if ((s.service === "channel" || s.service === "square") && s.roomId !== null) {
         return { channelId: s.roomChannelId ?? s.channelId, roomId: s.roomId };
       }
     }
@@ -155,18 +145,20 @@ export async function startUdpRelay(
 
         const now = Date.now();
         const srcIp = normIp(srcAddr);
+        let srcRoom: { channelId: number; roomId: number } | null = null;
         if (world) {
           const srcTok = world.getValidAuthToken(srcAuthKey, now);
           if (!srcTok) return;
-          // Require an active non-closed TCP session holding srcAuthKey matching the UDP source IP.
+          // O(1) indexed lookup: require an active non-closed TCP session holding srcAuthKey matching UDP source IP.
           // Rejecting unattached/logged-out tokens prevents both 24h open-relay tunneling and peer-table pollution.
+          const srcSessions = world.getActiveSessionsByAuthKey(srcAuthKey);
           let matchedSessionIp = false;
-          for (const s of world.sessions) {
-            if (!s.closed && s.players.some((p) => p.authKey === srcAuthKey)) {
-              if (normIp(s.remoteAddress) === srcIp) {
-                matchedSessionIp = true;
-                break;
-              }
+          for (const s of srcSessions) {
+            if (!matchedSessionIp && normIp(s.remoteAddress) === srcIp) {
+              matchedSessionIp = true;
+            }
+            if (!srcRoom && (s.service === "channel" || s.service === "square") && s.roomId !== null) {
+              srcRoom = { channelId: s.roomChannelId ?? s.channelId, roomId: s.roomId };
             }
           }
           if (!matchedSessionIp) return;
@@ -206,7 +198,6 @@ export async function startUdpRelay(
         if (normIp(dst.address) === srcIp && dst.port === srcPort) return;
 
         if (world) {
-          const srcRoom = findRoomForAuthKey(srcAuthKey);
           const dstRoom = findRoomForAuthKey(dstAuthKey);
           if (
             !srcRoom ||

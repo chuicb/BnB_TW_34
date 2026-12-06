@@ -163,6 +163,18 @@ export interface EconomyConfig {
   guildInitialMemberLimit: number;
   /** Max Lucci brick rewards (`C->S 134`) granted per battle round (0..512; default 40). */
   maxBrickRewardsPerRound: number;
+  /** Max concurrent rooms per channel (1..255; wire `roomId` is `u8`; default 255). */
+  maxRoomsPerChannel: number;
+  /** Max offline memos stored per character inbox (`C->S 300`; 1..10_000; default 100). */
+  maxMemosPerChar: number;
+  /** Max active unclaimed gifts per character (`C->S 283`; `S->C 204` count is `u8`, 1..255; default 255). */
+  maxUnclaimedGiftsPerChar: number;
+  /** Max Lucci or Cash granted by a single GM `/lucci` or `/cash` command (0..MAX_U32; 0 disables grants; default 9_999_999). */
+  gmMaxGrantAmount: number;
+  /** Delay in ms after all non-host guests ready up before `S->C 118` `BanChiefWarning` (0 = disable AFK transfer, 0..3_600_000; default 30_000). */
+  hostIdleWarnMs: number;
+  /** Grace window in ms after `S->C 118` warning before auto-transferring waiting room host (1_000..3_600_000; default 15_000). */
+  hostIdleTransferGraceMs: number;
 }
 
 export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
@@ -190,6 +202,12 @@ export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
   matchTimeLimitSec: 180,
   maxInventoryItems: 2_000,
   stackConsumables: false,
+  maxRoomsPerChannel: 255,
+  maxMemosPerChar: 100,
+  maxUnclaimedGiftsPerChar: 255,
+  gmMaxGrantAmount: 9_999_999,
+  hostIdleWarnMs: 30_000,
+  hostIdleTransferGraceMs: 15_000,
 };
 
 export interface RateLimitConfig {
@@ -603,6 +621,66 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
         DEFAULT_ECONOMY_CONFIG.maxBrickRewardsPerRound;
       if (!Number.isInteger(v) || v < 0 || v > 512) {
         throw new RangeError(`economy.maxBrickRewardsPerRound must be an integer in 0..512 (got ${v})`);
+      }
+      return v;
+    })(),
+    maxRoomsPerChannel: (() => {
+      const v =
+        overrides.economy?.maxRoomsPerChannel ??
+        extEcon.maxRoomsPerChannel ??
+        DEFAULT_ECONOMY_CONFIG.maxRoomsPerChannel;
+      if (!Number.isInteger(v) || v < 1 || v > 255) {
+        throw new RangeError(`economy.maxRoomsPerChannel must be an integer in 1..255 (got ${v})`);
+      }
+      return v;
+    })(),
+    maxMemosPerChar: (() => {
+      const v =
+        overrides.economy?.maxMemosPerChar ??
+        extEcon.maxMemosPerChar ??
+        DEFAULT_ECONOMY_CONFIG.maxMemosPerChar;
+      if (!Number.isInteger(v) || v < 1 || v > 10_000) {
+        throw new RangeError(`economy.maxMemosPerChar must be an integer in 1..10000 (got ${v})`);
+      }
+      return v;
+    })(),
+    maxUnclaimedGiftsPerChar: (() => {
+      const v =
+        overrides.economy?.maxUnclaimedGiftsPerChar ??
+        extEcon.maxUnclaimedGiftsPerChar ??
+        DEFAULT_ECONOMY_CONFIG.maxUnclaimedGiftsPerChar;
+      if (!Number.isInteger(v) || v < 1 || v > 255) {
+        throw new RangeError(`economy.maxUnclaimedGiftsPerChar must be an integer in 1..255 (got ${v})`);
+      }
+      return v;
+    })(),
+    gmMaxGrantAmount: (() => {
+      const v =
+        overrides.economy?.gmMaxGrantAmount ??
+        extEcon.gmMaxGrantAmount ??
+        DEFAULT_ECONOMY_CONFIG.gmMaxGrantAmount;
+      if (!Number.isInteger(v) || v < 0 || v > 0xffff_ffff) {
+        throw new RangeError(`economy.gmMaxGrantAmount must be an integer in 0..4294967295 (got ${v})`);
+      }
+      return v;
+    })(),
+    hostIdleWarnMs: (() => {
+      const v =
+        overrides.economy?.hostIdleWarnMs ??
+        extEcon.hostIdleWarnMs ??
+        DEFAULT_ECONOMY_CONFIG.hostIdleWarnMs;
+      if (!Number.isInteger(v) || v < 0 || v > 3_600_000) {
+        throw new RangeError(`economy.hostIdleWarnMs must be an integer in 0..3600000 (got ${v})`);
+      }
+      return v;
+    })(),
+    hostIdleTransferGraceMs: (() => {
+      const v =
+        overrides.economy?.hostIdleTransferGraceMs ??
+        extEcon.hostIdleTransferGraceMs ??
+        DEFAULT_ECONOMY_CONFIG.hostIdleTransferGraceMs;
+      if (!Number.isInteger(v) || v < 1_000 || v > 3_600_000) {
+        throw new RangeError(`economy.hostIdleTransferGraceMs must be an integer in 1000..3600000 (got ${v})`);
       }
       return v;
     })(),

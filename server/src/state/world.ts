@@ -234,6 +234,8 @@ export class WorldState {
 
   /** Active TCP sessions across all listeners. */
   public readonly sessions = new Set<ClientSession>();
+  /** Secondary O(1) index of authenticated TCP sessions keyed by `player.authKey` (used by UDP relay). */
+  public readonly sessionsByAuthKey = new Map<number, Set<ClientSession>>();
   /** Auth tokens issued at login for cross-server handoff (C->S 6 / C->S 37). */
   public readonly authTokens = new Map<number, AuthTokenEntry>();
 
@@ -689,6 +691,53 @@ export class WorldState {
     tracker.set(ip, timestamps);
   }
 
+  /** Assign authenticated local players to `session` while keeping `sessionsByAuthKey` in sync (O(1) UDP lookup). */
+  public setSessionPlayers(session: ClientSession, players: ClientSession["players"]): void {
+    this.unindexSessionAuthKeys(session);
+    session.players = players;
+    if (!session.closed && this.sessions.has(session)) {
+      for (const p of players) {
+        let bucket = this.sessionsByAuthKey.get(p.authKey);
+        if (!bucket) {
+          bucket = new Set();
+          this.sessionsByAuthKey.set(p.authKey, bucket);
+        }
+        bucket.add(session);
+      }
+    }
+  }
+
+  /** Remove `session` from `sessions` and evict its `sessionsByAuthKey` entries. */
+  public removeSession(session: ClientSession): boolean {
+    this.unindexSessionAuthKeys(session);
+    return this.sessions.delete(session);
+  }
+
+  private unindexSessionAuthKeys(session: ClientSession): void {
+    for (const p of session.players) {
+      const bucket = this.sessionsByAuthKey.get(p.authKey);
+      if (!bucket) continue;
+      bucket.delete(session);
+      if (bucket.size === 0) this.sessionsByAuthKey.delete(p.authKey);
+    }
+  }
+
+  /** Return live (`!closed && sessions.has(s)`) sessions holding `authKey` in O(1), pruning stale refs lazily. */
+  public getActiveSessionsByAuthKey(authKey: number): ClientSession[] {
+    const bucket = this.sessionsByAuthKey.get(authKey);
+    if (!bucket) return [];
+    const active: ClientSession[] = [];
+    for (const s of bucket) {
+      if (s.closed || !this.sessions.has(s) || !s.players.some((p) => p.authKey === authKey)) {
+        bucket.delete(s);
+        continue;
+      }
+      active.push(s);
+    }
+    if (bucket.size === 0) this.sessionsByAuthKey.delete(authKey);
+    return active;
+  }
+
   /** Return true when `itemId` should merge into an existing permanent unequipped consumable stack. */
   public isConsumableStackable(itemId: number): boolean {
     return this.stackableItemIds.has(itemId);
@@ -962,8 +1011,9 @@ export class WorldState {
     maxPlayers?: number;
   }): GameRoom | null {
     const rooms = this.getChannelRooms(opts.channelId);
+    const maxRooms = Math.max(1, Math.min(255, this.config.economy.maxRoomsPerChannel));
     let roomId = -1;
-    for (let id = 1; id <= 255; id++) {
+    for (let id = 1; id <= maxRooms; id++) {
       if (!rooms.has(id)) {
         roomId = id;
         break;
@@ -972,7 +1022,7 @@ export class WorldState {
     if (roomId < 0) {
       // Reclaim stale 0-player rooms (e.g. unjoined Square PK rooms) before failing with full channel.
       this.reapOrphanRooms(60_000);
-      for (let id = 1; id <= 255; id++) {
+      for (let id = 1; id <= maxRooms; id++) {
         if (!rooms.has(id)) {
           roomId = id;
           break;

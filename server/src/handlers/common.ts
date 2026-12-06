@@ -526,7 +526,8 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
 
   if (cmd === "/lucci" && args) {
     const raw = args.trim();
-    const amt = /^\d+$/.test(raw) ? Math.min(9_999_999, Number(raw)) : 0;
+    const maxGrant = world.config.economy.gmMaxGrantAmount;
+    const amt = /^\d+$/.test(raw) ? Math.min(maxGrant, Number(raw)) : 0;
     if (amt > 0) {
       const bal = world.db.adjustLucci(p.character.id, amt);
       world.syncCharacterCache(p.character.id);
@@ -547,7 +548,8 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
     }
   } else if (cmd === "/cash" && args) {
     const raw = args.trim();
-    const amt = /^\d+$/.test(raw) ? Math.min(9_999_999, Number(raw)) : 0;
+    const maxGrant = world.config.economy.gmMaxGrantAmount;
+    const amt = /^\d+$/.test(raw) ? Math.min(maxGrant, Number(raw)) : 0;
     if (amt > 0) {
       const bal = world.db.adjustCash(p.account.id, amt);
       world.syncAccountCache(p.account.id);

@@ -137,10 +137,12 @@ export function sweepIdleRoomHosts(
   now = Date.now(),
 ): { warned: number; transferred: number } {
   let warned = 0;
+  const warnMs = world.config.economy.hostIdleWarnMs;
+  const graceMs = world.config.economy.hostIdleTransferGraceMs;
   let transferred = 0;
   for (const rooms of world.roomsByChannel.values()) {
     for (const room of rooms.values()) {
-      const candidate = findIdleTransferCandidate(room);
+      const candidate = warnMs > 0 ? findIdleTransferCandidate(room) : null;
       if (!candidate) {
         room.allReadySinceMs = undefined;
         room.hostWarnedAtMs = undefined;
@@ -154,14 +156,14 @@ export function sweepIdleRoomHosts(
       const hostSess = room.slots[room.hostSlot]?.session;
       const elapsed = now - room.allReadySinceMs;
       if (room.hostWarnedAtMs === undefined) {
-        if (elapsed >= HOST_IDLE_WARN_MS) {
+        if (elapsed >= warnMs) {
           room.hostWarnedAtMs = now;
           if (hostSess && !hostSess.closed) {
-            hostSess.send(buildBanChiefWarningPacket(0, Math.ceil(HOST_IDLE_TRANSFER_GRACE_MS / 1000)));
+            hostSess.send(buildBanChiefWarningPacket(0, Math.ceil(graceMs / 1000)));
           }
           warned++;
         }
-      } else if (now - room.hostWarnedAtMs >= HOST_IDLE_TRANSFER_GRACE_MS) {
+      } else if (now - room.hostWarnedAtMs >= graceMs) {
         if (hostSess && !hostSess.closed) {
           hostSess.send(buildBanChiefWarningPacket(2));
         }

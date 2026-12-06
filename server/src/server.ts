@@ -467,7 +467,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
 
 function cleanupSession(world: WorldState, session: ClientSession | undefined): void {
   if (!session) return;
-  if (!world.sessions.delete(session)) return;
+  if (!world.removeSession(session)) return;
   session.closed = true;
   session.clearTxQueue();
   // Notify any pending couple proposers that the target disconnected (SC 252 sub_63FD1D: u8 pIdx, u8 15, str nick, str "").

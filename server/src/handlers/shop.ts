@@ -622,7 +622,7 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
   const now = Date.now();
   const txRes = world.db.db.transaction(
     (): { ok: true; gift: GiftRow } | { ok: false; err: 1 | 5 } => {
-      if (world.db.countUnclaimedGifts(target.id, now) >= MAX_UNCLAIMED_GIFTS_PER_CHAR) {
+      if (world.db.countUnclaimedGifts(target.id, now) >= world.config.economy.maxUnclaimedGiftsPerChar) {
         return { ok: false, err: 1 };
       }
       const acc = world.db.getAccountById(p.account.id);
@@ -878,7 +878,20 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
   w.oleDate(newExp);
   session.send(w);
   sendFullInventory(world, session);
-  handleQueryBalance(world, session);
+  if (owner.account.id !== p.account.id && renewCurrency === "cash") {
+    const freshOwnerAcc = world.db.getAccountById(owner.account.id);
+    if (freshOwnerAcc) {
+      owner.account = freshOwnerAcc;
+      const p199 = PacketWriter.withOpcode(199, 3);
+      p199.u32(freshOwnerAcc.cash_balance);
+      p199.u8(1);
+      session.send(p199);
+    } else {
+      handleQueryBalance(world, session);
+    }
+  } else {
+    handleQueryBalance(world, session);
+  }
   syncCrossServiceShopBalance(world, session, owner.account.id, owner.character.id, renewCurrency);
 }
 

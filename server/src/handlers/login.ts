@@ -281,7 +281,7 @@ export async function handleLoginAuth(
     });
   }
 
-  session.players = authed;
+  world.setSessionPlayers(session, authed);
   session.stage = "select_server";
 
   // S->C 4 (sub_5D5042 -> sub_5D346B) — exact TW v34 20-field per-player layout!
@@ -1000,11 +1000,11 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
       abortIncomingCoupleProposals(world, dupe);
       dupe.pendingGuildInvite = null;
       dupe.pendingPkChallenges.clear();
-      world.sessions.delete(dupe);
+      world.removeSession(dupe);
     }
   }
 
-  session.players = authed;
+  world.setSessionPlayers(session, authed);
   if (session.service === "square") {
     const sq = world.config.channels.find((c) => c.isSquare);
     session.channelId = sq?.id ?? 99;
@@ -1275,13 +1275,13 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
       abortIncomingCoupleProposals(world, dupe);
       dupe.pendingGuildInvite = null;
       dupe.pendingPkChallenges.clear();
-      world.sessions.delete(dupe);
+      world.removeSession(dupe);
     }
   }
 
   session.channelId = targetChannelId;
   session.channelType = targetChannelType;
-  session.players = authed;
+  world.setSessionPlayers(session, authed);
   session.stage = destType === 2 ? "market" : "shop";
 
   // Send S->C 64 item catalog when client hash differs from current catalog

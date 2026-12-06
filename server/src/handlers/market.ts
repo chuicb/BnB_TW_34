@@ -59,7 +59,7 @@ export function handleMarketBrowse(world: WorldState, session: ClientSession, r:
   const subCat = r.u8();
   const page = r.u16();
   const sortType = r.remaining >= 1 ? r.u8() : 0;
-  const listings = world.db.browseMarket(mainCat, subCat, page, 20, sortType);
+  const listings = world.db.browseMarket(mainCat, subCat, page, 20, sortType, world.stackableItemIds);
   const w = PacketWriter.withOpcode(283, 3);
   w.u8(mainCat);
   w.u8(subCat);
@@ -114,6 +114,7 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
     tab.mainCat,
     tab.subCat,
     world.config.economy.marketListingDays,
+    world.stackableItemIds,
   );
   if (!created) {
     w.u16(-14 & 0xffff); // sub_5DFE6D: UMErrInvalidItem
@@ -167,7 +168,7 @@ export function handleMarketSearch(world: WorldState, session: ClientSession, r:
   const matchingItemIds = world.shopItems.filter((it) => it.name.toLowerCase().includes(keyword)).map(
     (it) => it.itemId,
   );
-  const listings = world.db.searchMarket(keyword, matchingItemIds, page, 20, sortType);
+  const listings = world.db.searchMarket(keyword, matchingItemIds, page, 20, sortType, world.stackableItemIds);
   const w = PacketWriter.withOpcode(286, 3);
   w.u16(listings.length);
   for (const l of listings) writeMarketItem(w, l);

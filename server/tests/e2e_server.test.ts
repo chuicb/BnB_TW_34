@@ -26221,4 +26221,347 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv94.stop();
     }
   });
+
+  test("111) Phase 95: O(1) UDP relay authKey index, externalized room/inbox/GM/AFK caps, 2P CS 285 cash sync & lazy market reclaim stacking", async () => {
+    const { parseExternalConfigJson } = await import("../src/data/externalConfig.ts");
+    const { encodeMtUdpFrame, decodeMtUdpFrame } = await import("../src/net/udp.ts");
+
+    // 1) Defaults & strict validation for the 6 new EconomyConfig keys
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    expect(defCfg.economy.maxRoomsPerChannel).toBe(255);
+    expect(defCfg.economy.maxMemosPerChar).toBe(100);
+    expect(defCfg.economy.maxUnclaimedGiftsPerChar).toBe(255);
+    expect(defCfg.economy.gmMaxGrantAmount).toBe(9_999_999);
+    expect(defCfg.economy.hostIdleWarnMs).toBe(30_000);
+    expect(defCfg.economy.hostIdleTransferGraceMs).toBe(15_000);
+
+    const parsed95 = parseExternalConfigJson(
+      JSON.stringify({
+        economy: {
+          maxRoomsPerChannel: 2,
+          maxMemosPerChar: 2,
+          maxUnclaimedGiftsPerChar: 1,
+          gmMaxGrantAmount: 500,
+          hostIdleWarnMs: 4_000,
+          hostIdleTransferGraceMs: 2_000,
+        },
+      }),
+      3840,
+      3842,
+    );
+    expect(parsed95.economy?.maxRoomsPerChannel).toBe(2);
+    expect(parsed95.economy?.maxMemosPerChar).toBe(2);
+    expect(parsed95.economy?.maxUnclaimedGiftsPerChar).toBe(1);
+    expect(parsed95.economy?.gmMaxGrantAmount).toBe(500);
+    expect(parsed95.economy?.hostIdleWarnMs).toBe(4_000);
+    expect(parsed95.economy?.hostIdleTransferGraceMs).toBe(2_000);
+
+    for (const bad of [
+      { maxRoomsPerChannel: 0 },
+      { maxRoomsPerChannel: 256 },
+      { maxMemosPerChar: 0 },
+      { maxMemosPerChar: 10_001 },
+      { maxUnclaimedGiftsPerChar: 0 },
+      { maxUnclaimedGiftsPerChar: 256 },
+      { gmMaxGrantAmount: -1 },
+      { hostIdleWarnMs: -1 },
+      { hostIdleTransferGraceMs: 999 },
+    ]) {
+      expect(() => parseExternalConfigJson(JSON.stringify({ economy: bad }), 3840, 3842)).toThrow();
+      expect(() =>
+        loadConfig({ dbPath: ":memory:", economy: { ...defCfg.economy, ...bad } }),
+      ).toThrow(RangeError);
+    }
+
+    const srv95 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        seedWelcomeCoupon: false,
+        economy: {
+          ...defCfg.economy,
+          starterLucci: 500_000,
+          starterCash: 50_000,
+          stackConsumables: true,
+          maxRoomsPerChannel: 2,
+          maxMemosPerChar: 2,
+          maxUnclaimedGiftsPerChar: 1,
+          gmMaxGrantAmount: 500,
+          hostIdleWarnMs: 4_000,
+          hostIdleTransferGraceMs: 2_000,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    const udpSockets: Array<{ close(): void }> = [];
+    try {
+      // 2) O(1) sessionsByAuthKey index + live UDP relay forwarding
+      const pA = await loginAndEnterChannel(srv95, "p95_a", "pw95", 1);
+      const pB = await loginAndEnterChannel(srv95, "p95_b", "pw95", 1);
+      openClients.push(pA.chClient, pB.chClient);
+      expect(srv95.world.getActiveSessionsByAuthKey(pA.authKey).length).toBe(1);
+      expect(srv95.world.getActiveSessionsByAuthKey(pB.authKey).length).toBe(1);
+      expect(srv95.world.sessionsByAuthKey.has(pA.authKey)).toBe(true);
+      expect(srv95.world.sessionsByAuthKey.has(pB.authKey)).toBe(true);
+
+      // Create room #1 (pA host) and join pB
+      const mk1 = PacketWriter.withOpcode(75, 2);
+      mk1.str("p95 rm1").str("").u8(0).u8(1).u8(0).u32(1);
+      pA.chClient.send(mk1);
+      expect((await pA.chClient.waitOpcode(82)).reader.u8()).toBe(0);
+      const chA = srv95.db.getCharacterByNickname("p95_a")!;
+      const chB = srv95.db.getCharacterByNickname("p95_b")!;
+      const sessA = srv95.world.findOnlineByAccountId(chA.account_id, "channel")!;
+      const sessB = srv95.world.findOnlineByAccountId(chB.account_id, "channel")!;
+      const rm1 = srv95.world.getRoom(1, sessA.roomId!)!;
+
+      const jB = PacketWriter.withOpcode(76, 2);
+      jB.u16(rm1.roomId).u32(rm1.roomKey).u8(0).u8(1).u8(0);
+      pB.chClient.send(jB);
+      expect((await pB.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+      // Register both UDP peers & forward payload via O(1)-indexed relay
+      const receivedByB: Uint8Array[] = [];
+      const uSockA = await Bun.udpSocket({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+      const uSockB = await Bun.udpSocket({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: {
+          data(_s, buf) {
+            const inner = decodeMtUdpFrame(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+            if (inner) receivedByB.push(new Uint8Array(inner));
+          },
+        },
+      });
+      udpSockets.push(uSockA, uSockB);
+      const buildUdp = (src: number, dst: number, body: number[]) => {
+        const inner = new Uint8Array(8 + body.length);
+        const dv = new DataView(inner.buffer);
+        dv.setUint32(0, src, false);
+        dv.setUint32(4, dst, false);
+        inner.set(body, 8);
+        return encodeMtUdpFrame(inner);
+      };
+      uSockA.send(buildUdp(pA.authKey, 0, [4]), srv95.ports.udpRelay, "127.0.0.1");
+      uSockB.send(buildUdp(pB.authKey, 0, [4]), srv95.ports.udpRelay, "127.0.0.1");
+      await new Promise((r) => setTimeout(r, 30));
+      uSockA.send(buildUdp(pA.authKey, pB.authKey, [9, 0xaa, 0xbb, 0xcc]), srv95.ports.udpRelay, "127.0.0.1");
+      await new Promise((r) => setTimeout(r, 40));
+      expect(receivedByB.length).toBe(1);
+      expect(Array.from(receivedByB[0]!)).toEqual([9, 0xaa, 0xbb, 0xcc]);
+
+      // Cross-room isolation via O(1) index: temporarily detach sessB.roomId -> packet dropped
+      const savedRoomId = sessB.roomId;
+      sessB.roomId = null;
+      uSockA.send(buildUdp(pA.authKey, pB.authKey, [9, 0xdd]), srv95.ports.udpRelay, "127.0.0.1");
+      await new Promise((r) => setTimeout(r, 35));
+      expect(receivedByB.length).toBe(1);
+      sessB.roomId = savedRoomId;
+
+      // 3) Externalized hostIdleWarnMs (4000ms) & hostIdleTransferGraceMs (2000ms) + disable on 0
+      rm1.slots[1]!.ready = true;
+      const tStart = 10_000_000;
+      expect(sweepIdleRoomHosts(srv95.world, tStart)).toEqual({ warned: 0, transferred: 0 });
+      expect(sweepIdleRoomHosts(srv95.world, tStart + 3_999)).toEqual({ warned: 0, transferred: 0 });
+      expect(sweepIdleRoomHosts(srv95.world, tStart + 4_000)).toEqual({ warned: 1, transferred: 0 });
+      const warn118 = (await pA.chClient.waitOpcode(118)).reader;
+      expect(warn118.u8()).toBe(0);
+      expect(warn118.u16()).toBe(2); // ceil(2000 / 1000)
+      expect(sweepIdleRoomHosts(srv95.world, tStart + 5_999)).toEqual({ warned: 0, transferred: 0 });
+      expect(sweepIdleRoomHosts(srv95.world, tStart + 6_000)).toEqual({ warned: 0, transferred: 1 });
+      expect(rm1.hostSlot).toBe(1);
+
+      // hostIdleWarnMs = 0 disables auto-warn/transfer completely
+      const prevWarn = srv95.world.config.economy.hostIdleWarnMs;
+      srv95.world.config.economy.hostIdleWarnMs = 0;
+      rm1.slots[0]!.ready = true;
+      expect(sweepIdleRoomHosts(srv95.world, tStart + 10_000)).toEqual({ warned: 0, transferred: 0 });
+      expect(sweepIdleRoomHosts(srv95.world, tStart + 999_999)).toEqual({ warned: 0, transferred: 0 });
+      expect(rm1.allReadySinceMs).toBeUndefined();
+      expect(rm1.hostSlot).toBe(1);
+      srv95.world.config.economy.hostIdleWarnMs = prevWarn;
+
+      // 4) maxRoomsPerChannel = 2 blocks 3rd room on channel 1
+      const rm2 = srv95.world.createRoom({
+        channelId: 1,
+        channelType: 1,
+        kind: "battle",
+        title: "p95 rm2",
+        password: "",
+        gameMode: 0,
+        roomOption: 0,
+        mapId: 1,
+      });
+      expect(rm2).not.toBeNull();
+      const rm3 = srv95.world.createRoom({
+        channelId: 1,
+        channelType: 1,
+        kind: "battle",
+        title: "p95 rm3",
+        password: "",
+        gameMode: 0,
+        roomOption: 0,
+        mapId: 1,
+      });
+      expect(rm3).toBeNull();
+      srv95.world.roomsByChannel.get(1)!.delete(rm2!.roomId);
+
+      // 5) maxMemosPerChar = 2 blocks 3rd memo via C->S 300 -> S->C 242(14)
+      const sendMemo = (body: string) => {
+        const w = PacketWriter.withOpcode(300, 2);
+        w.str("p95_a").str("p95_b").str(body);
+        pA.chClient.send(w);
+      };
+      sendMemo("m1");
+      expect((await pA.chClient.waitOpcode(242)).reader.u8()).toBe(10);
+      sendMemo("m2");
+      expect((await pA.chClient.waitOpcode(242)).reader.u8()).toBe(10);
+      sendMemo("m3");
+      expect((await pA.chClient.waitOpcode(242)).reader.u8()).toBe(14); // BoxFull
+      expect(srv95.db.countMemos(chB.id)).toBe(2);
+
+      // 6) maxUnclaimedGiftsPerChar = 1 blocks 2nd gift via C->S 283 -> S->C 238 err=1
+      const sendGift = (msg: string) => {
+        const w = PacketWriter.withOpcode(283, 2);
+        w.u32(1001).str("p95_b").str(msg);
+        pA.chClient.send(w);
+      };
+      sendGift("g1");
+      const r238a = (await pA.chClient.waitOpcode(238)).reader;
+      expect(r238a.str()).toBe("p95_b");
+      expect(r238a.u32()).toBe(1001);
+      r238a.raw(8);
+      expect(r238a.u8()).toBe(0); // ok
+      const lucciBeforeBlockedGift = srv95.db.getCharacterById(chA.id)!.lucci;
+      sendGift("g2");
+      const r238b = (await pA.chClient.waitOpcode(238)).reader;
+      expect(r238b.str()).toBe("p95_b");
+      expect(r238b.u32()).toBe(1001);
+      r238b.raw(8);
+      expect(r238b.u8()).toBe(1); // blocked at cap 1
+      expect(srv95.db.getCharacterById(chA.id)!.lucci).toBe(lucciBeforeBlockedGift);
+
+      // 7) gmMaxGrantAmount = 500 clamps GM /lucci and /cash grants
+      srv95.db.db.query("UPDATE accounts SET is_gm = 1 WHERE id = ?").run(chA.account_id);
+      const lBeforeGm = srv95.db.getCharacterById(chA.id)!.lucci;
+      const cBeforeGm = srv95.db.getAccountById(chA.account_id)!.cash_balance;
+      const gmL = PacketWriter.withOpcode(364, 2);
+      gmL.str("/lucci").str("9999");
+      pA.chClient.send(gmL);
+      const gmC = PacketWriter.withOpcode(364, 2);
+      gmC.str("/cash").str("9999");
+      pA.chClient.send(gmC);
+      await new Promise((r) => setTimeout(r, 40));
+      expect(srv95.db.getCharacterById(chA.id)!.lucci).toBe(lBeforeGm + 500);
+      expect(srv95.db.getAccountById(chA.account_id)!.cash_balance).toBe(cBeforeGm + 500);
+
+      // 8) Lazy market expiry reclaim during C->S 328 browse preserves permanent consumable stacking
+      const needleA = srv95.db.getInventoryByItemId(chA.id, 1001)!;
+      const extraNeedle = srv95.db.addInventoryItem(chA.id, 1001, 9, 0);
+      const lazyList = srv95.db.createMarketListing(chA.id, extraNeedle.uid, 77, 1, 1, 1)!;
+      srv95.db.db.query("UPDATE market_listings SET expires_at = ? WHERE id = ?").run(Date.now() - 1000, lazyList.id);
+      const qtyBeforeBrowse = srv95.db.getInventoryItem(chA.id, needleA.uid)!.quantity;
+      const rowsBeforeBrowse = srv95.db.countInventoryItems(chA.id);
+      const mb328 = PacketWriter.withOpcode(328, 2);
+      mb328.u8(0).u8(0).u16(0).u8(0);
+      pB.chClient.send(mb328);
+      await pB.chClient.waitOpcode(283);
+      expect(srv95.db.countInventoryItems(chA.id)).toBe(rowsBeforeBrowse); // merged, not new row!
+      expect(srv95.db.getInventoryItem(chA.id, needleA.uid)!.quantity).toBe(qtyBeforeBrowse + 9);
+
+      // 9) 2P C->S 285 Cash extend emits S->C 199 with 2P's updated cash balance (not 1P's)
+      const timedCashDef = srv95.world.shopItems.find((it) => it.currency === "cash" && it.days > 0 && it.price > 0)!;
+      expect(timedCashDef).toBeDefined();
+      const lcDuo = await TestClient.open(srv95.ports.loginTcp);
+      openClients.push(lcDuo);
+      const auth2 = PacketWriter.withOpcode(2, 2);
+      auth2.u8(2);
+      auth2.encStr("p95_1p", ENC_STR_KEY_USER);
+      auth2.encStr("pw95", ENC_STR_KEY_PASS);
+      auth2.encStr("p95_2p", ENC_STR_KEY_USER);
+      auth2.encStr("pw95", ENC_STR_KEY_PASS);
+      auth2.raw(new Uint8Array(16));
+      auth2.u32(0);
+      auth2.u32(0x7f000001);
+      lcDuo.send(auth2);
+      const duoToks = parseSc4LoginOk((await lcDuo.waitOpcode(4)).reader);
+      expect(duoToks.length).toBe(2);
+      lcDuo.close();
+
+      const duoCh = await TestClient.open(srv95.ports.channelTcp);
+      openClients.push(duoCh);
+      const c6 = PacketWriter.withOpcode(6, 2);
+      c6.u8(2);
+      c6.str("p95_1p").u32(duoToks[0]!.authKey);
+      c6.str("p95_2p").u32(duoToks[1]!.authKey);
+      duoCh.send(c6);
+      await duoCh.waitOpcode(196);
+      await duoCh.waitOpcode(78);
+
+      const ch1p = srv95.db.getCharacterByNickname("p95_1p")!;
+      const ch2p = srv95.db.getCharacterByNickname("p95_2p")!;
+      // Give 1P and 2P distinct cash balances so S->C 199 unambiguously proves owner sync
+      srv95.db.db.query("UPDATE accounts SET cash_balance = 50000 WHERE id = ?").run(ch1p.account_id);
+      srv95.db.db.query("UPDATE accounts SET cash_balance = 20000 WHERE id = ?").run(ch2p.account_id);
+      srv95.world.syncAccountCache(ch1p.account_id);
+      srv95.world.syncAccountCache(ch2p.account_id);
+
+      const p2CashItem = srv95.db.addInventoryItem(ch2p.id, timedCashDef.itemId, 1, Date.now() + 86_400_000);
+      const p1CashItem = srv95.db.addInventoryItem(ch1p.id, timedCashDef.itemId, 1, Date.now() + 86_400_000);
+
+      const ext2 = PacketWriter.withOpcode(285, 2);
+      ext2.u32(p2CashItem.uid);
+      duoCh.send(ext2);
+      expect((await duoCh.waitOpcode(200)).reader.u8()).toBe(2);
+      await duoCh.waitOpcode(196);
+      const sc199_2p = (await duoCh.waitOpcode(199)).reader;
+      expect(sc199_2p.u32()).toBe(20_000 - timedCashDef.price); // 2P cash, NOT 50_000!
+      expect(sc199_2p.u8()).toBe(1);
+      expect(srv95.db.getAccountById(ch1p.account_id)!.cash_balance).toBe(50_000);
+      expect(srv95.db.getAccountById(ch2p.account_id)!.cash_balance).toBe(20_000 - timedCashDef.price);
+
+      // 1P Cash extend still reports 1P's balance
+      const ext1 = PacketWriter.withOpcode(285, 2);
+      ext1.u32(p1CashItem.uid);
+      duoCh.send(ext1);
+      expect((await duoCh.waitOpcode(200)).reader.u8()).toBe(2);
+      await duoCh.waitOpcode(196);
+      const sc199_1p = (await duoCh.waitOpcode(199)).reader;
+      expect(sc199_1p.u32()).toBe(50_000 - timedCashDef.price);
+      expect(sc199_1p.u8()).toBe(1);
+
+      // Index cleanup on removeSession
+      expect(srv95.world.getActiveSessionsByAuthKey(duoToks[0]!.authKey).length).toBe(1);
+      expect(srv95.world.getActiveSessionsByAuthKey(duoToks[1]!.authKey).length).toBe(1);
+      duoCh.close();
+      await new Promise((r) => setTimeout(r, 40));
+      expect(srv95.world.getActiveSessionsByAuthKey(duoToks[0]!.authKey).length).toBe(0);
+      expect(srv95.world.getActiveSessionsByAuthKey(duoToks[1]!.authKey).length).toBe(0);
+      expect(srv95.world.sessionsByAuthKey.has(duoToks[0]!.authKey)).toBe(false);
+    } finally {
+      for (const s of udpSockets) {
+        try {
+          s.close();
+        } catch {
+          // ignore
+        }
+      }
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv95.stop();
+    }
+  });
 });

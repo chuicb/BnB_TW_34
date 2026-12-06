@@ -108,6 +108,12 @@ const ALLOWED_ECONOMY_KEYS = new Set([
   "matchTimeLimitSec",
   "maxInventoryItems",
   "stackConsumables",
+  "maxRoomsPerChannel",
+  "maxMemosPerChar",
+  "maxUnclaimedGiftsPerChar",
+  "gmMaxGrantAmount",
+  "hostIdleWarnMs",
+  "hostIdleTransferGraceMs",
 ]);
 
 const ALLOWED_SETTLEMENT_KEYS = new Set([
@@ -698,6 +704,12 @@ export function parseExternalConfigJson(
     const mtl = readOptInt(root.economy, "matchTimeLimitSec", 30, 3600, "economy");
     const mii = readOptInt(root.economy, "maxInventoryItems", 1, 5_000, "economy");
     const stc = readOptBool(root.economy, "stackConsumables", "economy");
+    const mrpc = readOptInt(root.economy, "maxRoomsPerChannel", 1, 255, "economy");
+    const mmpc = readOptInt(root.economy, "maxMemosPerChar", 1, 10_000, "economy");
+    const mugc = readOptInt(root.economy, "maxUnclaimedGiftsPerChar", 1, 255, "economy");
+    const gmga = readOptInt(root.economy, "gmMaxGrantAmount", 0, MAX_U32_VAL, "economy");
+    const hiwm = readOptInt(root.economy, "hostIdleWarnMs", 0, 3_600_000, "economy");
+    const hitg = readOptInt(root.economy, "hostIdleTransferGraceMs", 1_000, 3_600_000, "economy");
     if (sl !== undefined) econ.starterLucci = sl;
     if (sc !== undefined) econ.starterCash = sc;
     if (mf !== undefined) econ.megaphoneFee = mf;
@@ -722,6 +734,12 @@ export function parseExternalConfigJson(
     if (mtl !== undefined) econ.matchTimeLimitSec = mtl;
     if (mii !== undefined) econ.maxInventoryItems = mii;
     if (stc !== undefined) econ.stackConsumables = stc;
+    if (mrpc !== undefined) econ.maxRoomsPerChannel = mrpc;
+    if (mmpc !== undefined) econ.maxMemosPerChar = mmpc;
+    if (mugc !== undefined) econ.maxUnclaimedGiftsPerChar = mugc;
+    if (gmga !== undefined) econ.gmMaxGrantAmount = gmga;
+    if (hiwm !== undefined) econ.hostIdleWarnMs = hiwm;
+    if (hitg !== undefined) econ.hostIdleTransferGraceMs = hitg;
     out.economy = econ;
   }
   if (root.settlement !== undefined) {
