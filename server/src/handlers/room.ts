@@ -48,7 +48,7 @@ import {
   writeStockContainer,
   writeUserSummary,
 } from "../codec/structs.ts";
-import { isInventoryExpired, MAX_U32 } from "../db/database.ts";
+import { isInventoryEquipped, isInventoryExpired, MAX_U32 } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import { type GameRoom, type RoomSlot, SQUARE_RESERVATION_TTL_MS, type WorldState } from "../state/world.ts";
 import { checkAndSettleMatch, maybeEmitMatchStart, maybeFinishMatchReturn } from "./game.ts";
@@ -1016,7 +1016,7 @@ export function handleDelegateHost(world: WorldState, session: ClientSession, r:
 export function handleRoomEmoticon(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 3) return;
   const room = getSessionRoom(world, session);
-  if (!room) return;
+  if (!room || room.isPlaying) return;
   const slotIdx = r.u8();
   const sl = room.slots[slotIdx];
   if (!sl || sl.session !== session) return;
@@ -1230,7 +1230,7 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
 /** C->S 151: Re-sync room prepare state. */
 export function handleResyncRoom(world: WorldState, session: ClientSession): void {
   const room = getSessionRoom(world, session);
-  if (!room) return;
+  if (!room || room.isPlaying) return;
   for (const sl of room.slots) {
     if (sl.state === "player") {
       session.send(buildSetPlayerOnPreparePacket(world, room, sl));
@@ -1267,13 +1267,17 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
       const rawId = r.u32();
       r.raw(16); // SYSTEMTIME
       const byItemId = owned.find(
-        (row) => row.item_id === rawId && !pickedUids.has(row.uid) && !isInventoryExpired(row, now),
+        (row) =>
+          row.item_id === rawId &&
+          !pickedUids.has(row.uid) &&
+          !isInventoryEquipped(row) &&
+          !isInventoryExpired(row, now),
       );
       const inv = byItemId ?? owned.find((row) => row.uid === rawId && !pickedUids.has(row.uid));
       if (!inv) continue;
       const def = world.shopItemMap.get(inv.item_id);
       if (!def || !def.marketable) continue;
-      if (isInventoryExpired(inv, now)) continue;
+      if (isInventoryEquipped(inv) || isInventoryExpired(inv, now)) continue;
       pickedUids.add(inv.uid);
       items.push({
         itemUid: inv.uid,
@@ -1317,13 +1321,13 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
         const verifiedA = offA.items.map((it) => {
           const row = world.db.getInventoryItem(chA.id, it.itemUid);
           if (!row || row.item_id !== it.itemId || Math.max(1, row.quantity) !== it.quantity) return null;
-          if (row.expire_ms > 0 && row.expire_ms <= now) return null;
+          if (isInventoryEquipped(row) || (row.expire_ms > 0 && row.expire_ms <= now)) return null;
           return row;
         });
         const verifiedB = offB.items.map((it) => {
           const row = world.db.getInventoryItem(chB.id, it.itemUid);
           if (!row || row.item_id !== it.itemId || Math.max(1, row.quantity) !== it.quantity) return null;
-          if (row.expire_ms > 0 && row.expire_ms <= now) return null;
+          if (isInventoryEquipped(row) || (row.expire_ms > 0 && row.expire_ms <= now)) return null;
           return row;
         });
         if (verifiedA.some((v) => !v) || verifiedB.some((v) => !v)) return false;

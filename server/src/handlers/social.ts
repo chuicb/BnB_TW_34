@@ -758,7 +758,7 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
     if (action === 0 && r.remaining >= 2) {
       const cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 300));
       if (cleanBody.length > 0) {
-        ok = world.db.addGuildPost(guildId, false, fresh.nickname, "", cleanBody) !== null;
+        ok = world.db.addGuildPost(guildId, false, fresh.nickname, "", cleanBody, 200, fresh.id) !== null;
       }
     } else if (action === 1 && r.remaining >= 4) {
       const postId = r.u32();
@@ -766,7 +766,11 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
       const isAuthorOnSession =
         post !== null &&
         session.players.some(
-          (pl) => pl.character.guild_id === guildId && pl.character.nickname.toLowerCase() === post.author_name.toLowerCase(),
+          (pl) =>
+            pl.character.guild_id === guildId &&
+            (post.author_char_id > 0
+              ? pl.character.id === post.author_char_id
+              : pl.character.nickname.toLowerCase() === post.author_name.toLowerCase()),
         );
       // Non-officers may only delete their own regular board posts (never official is_notice=1 guild notices,
       // even if originally authored before being demoted).
@@ -778,7 +782,7 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
       if (r.remaining >= 2) {
         const body = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 400));
         if (title.length > 0 || body.length > 0) {
-          ok = world.db.addGuildPost(guildId, true, fresh.nickname, title, body) !== null;
+          ok = world.db.addGuildPost(guildId, true, fresh.nickname, title, body, 200, fresh.id) !== null;
         }
       }
     } else if (action === 3 && isOfficer && r.remaining >= 4) {

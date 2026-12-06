@@ -17,7 +17,7 @@
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { writeMarketItem } from "../codec/structs.ts";
 import { itemCategoryToMarketTab } from "../data/catalogs.ts";
-import { isInventoryExpired } from "../db/database.ts";
+import { isInventoryEquipped, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { sendFullInventory } from "./login.ts";
@@ -79,10 +79,12 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
     return;
   }
   const now = Date.now();
-  const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId, now);
+  const inv =
+    world.db.getUnequippedInventoryByItemId(p.character.id, idOrItemId, now) ??
+    world.db.resolveInventoryItem(p.character.id, idOrItemId, now);
   const def = inv ? world.shopItemMap.get(inv.item_id) : undefined;
-  // Default-deny unknown, expired, or non-marketable items on UserMarket.
-  if (!inv || !def || !def.marketable || isInventoryExpired(inv, now)) {
+  // Default-deny unknown, equipped, expired, or non-marketable items on UserMarket.
+  if (!inv || !def || !def.marketable || isInventoryEquipped(inv) || isInventoryExpired(inv, now)) {
     w.u16(-14 & 0xffff); // sub_5DFE6D: UMErrInvalidItem
     w.u32(0);
     session.send(w);

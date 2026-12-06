@@ -488,6 +488,12 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
         openGmMode: world.config.enableOpenGmCommands,
         remote: session.remoteAddress,
       });
+      const shopSess = world.findOnlineOnService(p.character.id, "shop");
+      if (shopSess) {
+        const p281 = PacketWriter.withOpcode(281, 3);
+        p281.u32(bal);
+        shopSess.send(p281);
+      }
       sendSystemNotice(session, `已增加 ${amt} 魯幣，目前餘額 ${bal}`);
     } else {
       sendSystemNotice(session, "用法：/lucci <正整數>");

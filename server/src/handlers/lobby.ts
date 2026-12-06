@@ -1,6 +1,6 @@
 /**
  * Phase 2: Lobby stage handlers (room list pages, waiting player list, room detail, invites,
- * trade/friend requests, and server redirect requests to Shop/Market/Square).
+ * direct/room invites, and server redirect requests to Shop/Market/Square).
  *
  * Every S->C opcode & layout audited directly against CA.exe.c (TW v34):
  *   S->C  24  Room invite popup (sub_4EA384; chType==128 adds u8 isChatting before title & u8 roomKind after)

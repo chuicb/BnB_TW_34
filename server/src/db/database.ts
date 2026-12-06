@@ -19,6 +19,11 @@ export function isInventoryExpired(row: Pick<InventoryRow, "expire_ms">, now = D
   return row.expire_ms > 0 && row.expire_ms <= now;
 }
 
+/** True when an inventory row occupies a real equipment slot (`0..254`; `255`/`0xFF` = unequipped). */
+export function isInventoryEquipped(row: Pick<InventoryRow, "equip_slot">): boolean {
+  return Number.isInteger(row.equip_slot) && row.equip_slot >= 0 && row.equip_slot < 0xff;
+}
+
 function escapeLike(input: string): string {
   return input.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
@@ -138,6 +143,7 @@ export interface GuildPostRow {
   id: number;
   guild_id: number;
   is_notice: number;
+  author_char_id: number;
   author_name: string;
   title: string;
   body: string;
@@ -176,6 +182,7 @@ export interface CouponRow {
   days: number;
   max_uses: number;
   used_count: number;
+  expires_at: number;
 }
 
 export interface CouponRedemptionRow {
@@ -271,6 +278,12 @@ export class GameDatabase {
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_gifts_claimed_expire ON gifts(claimed, expire_at);");
     if (!this.hasColumn("market_listings", "custom_text")) {
       this.db.exec("ALTER TABLE market_listings ADD COLUMN custom_text TEXT NOT NULL DEFAULT '';");
+    }
+    if (!this.hasColumn("guild_posts", "author_char_id")) {
+      this.db.exec("ALTER TABLE guild_posts ADD COLUMN author_char_id INTEGER NOT NULL DEFAULT 0;");
+    }
+    if (!this.hasColumn("coupons", "expires_at")) {
+      this.db.exec("ALTER TABLE coupons ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0;");
     }
     // One-time migration from legacy equip_slot=0 (unequipped) to 255 (0xFF = CA.exe unequipped sentinel),
     // freeing slot 0 so all 24 equipment slots (0..23) work properly.
@@ -699,6 +712,43 @@ export class GameDatabase {
     return this.getInventoryByItemId(charId, idOrItemId, now) ?? this.getInventoryItem(charId, idOrItemId);
   }
 
+  /**
+   * Prefer an unequipped (`equip_slot = 255`) stack matching `item_id` (unexpired first, lowest `uid` first).
+   * Prevents delete/sell/market/exchange actions from hitting an equipped copy when a duplicate unequipped copy exists.
+   */
+  public getUnequippedInventoryByItemId(charId: number, itemId: number, now = Date.now()): InventoryRow | null {
+    const safeNow = Number.isFinite(now) ? Math.trunc(now) : Date.now();
+    return (
+      (this.db
+        .query(
+          `SELECT * FROM inventory
+           WHERE char_id = ? AND item_id = ? AND equip_slot = 255
+           ORDER BY CASE WHEN expire_ms = 0 OR expire_ms > ? THEN 0 ELSE 1 END ASC, uid ASC
+           LIMIT 1`,
+        )
+        .get(charId, itemId, safeNow) as InventoryRow | null) ?? null
+    );
+  }
+
+  /**
+   * Resolve a currently equipped (`0..254`) inventory row by `item_id` first, then `uid`.
+   * Ensures C->S 277 unequip (`rawSlot = 0xFF`) targets the equipped copy when duplicate stacks exist.
+   */
+  public resolveEquippedInventoryItem(charId: number, idOrItemId: number): InventoryRow | null {
+    if (idOrItemId <= 0) return null;
+    const byItem = this.db
+      .query(
+        `SELECT * FROM inventory
+         WHERE char_id = ? AND item_id = ? AND equip_slot >= 0 AND equip_slot < 255
+         ORDER BY uid ASC
+         LIMIT 1`,
+      )
+      .get(charId, idOrItemId) as InventoryRow | null;
+    if (byItem) return byItem;
+    const byUid = this.getInventoryItem(charId, idOrItemId);
+    return byUid && isInventoryEquipped(byUid) ? byUid : null;
+  }
+
   public addInventoryItem(
     charId: number,
     itemId: number,
@@ -882,22 +932,36 @@ export class GameDatabase {
     })();
   }
 
+  public getCouponByCode(code: string): CouponRow | null {
+    const trimmed = code.trim();
+    if (!trimmed) return null;
+    return (
+      (this.db
+        .query("SELECT code, item_id, quantity, days, max_uses, used_count, expires_at FROM coupons WHERE code = ?")
+        .get(trimmed) as CouponRow | null) ?? null
+    );
+  }
+
+  public setCouponExpiry(code: string, expiresAt: number): boolean {
+    const safeExp = Number.isFinite(expiresAt) ? Math.max(0, Math.trunc(expiresAt)) : 0;
+    const res = this.db.query("UPDATE coupons SET expires_at = ? WHERE code = ?").run(safeExp, code.trim());
+    return res.changes > 0;
+  }
+
   public redeemCoupon(
     accountId: number,
     targetCharId: number,
     code: string,
-  ): { ok: true; item: InventoryRow; days: number } | { ok: false; errCode: number } {
+    opts?: { bundleItems?: Array<{ itemId: number; quantity: number; days: number }>; now?: number },
+  ): { ok: true; item: InventoryRow; items: InventoryRow[]; days: number } | { ok: false; errCode: number } {
     return this.db.transaction(() => {
-      const coupon = this.db.query("SELECT * FROM coupons WHERE code = ?").get(code) as {
-        code: string;
-        item_id: number;
-        quantity: number;
-        days: number;
-        max_uses: number;
-        used_count: number;
-      } | null;
+      const now = opts?.now !== undefined && Number.isFinite(opts.now) ? Math.trunc(opts.now) : Date.now();
+      const coupon = this.db
+        .query("SELECT code, item_id, quantity, days, max_uses, used_count, expires_at FROM coupons WHERE code = ?")
+        .get(code) as CouponRow | null;
       if (!coupon) return { ok: false, errCode: 1 } as const;
       if (coupon.used_count >= coupon.max_uses) return { ok: false, errCode: 2 } as const;
+      if (coupon.expires_at > 0 && now >= coupon.expires_at) return { ok: false, errCode: 2 } as const;
       const already = this.db
         .query("SELECT 1 FROM coupon_redemptions WHERE code = ? AND account_id = ?")
         .get(coupon.code, accountId);
@@ -905,12 +969,23 @@ export class GameDatabase {
 
       this.db
         .query("INSERT INTO coupon_redemptions (code, account_id, redeemed_at) VALUES (?, ?, ?)")
-        .run(coupon.code, accountId, Date.now());
+        .run(coupon.code, accountId, now);
       this.db.query("UPDATE coupons SET used_count = used_count + 1 WHERE code = ?").run(coupon.code);
       const clampedDays = Math.max(0, Math.min(36_500, Math.trunc(coupon.days)));
-      const expireMs = clampedDays > 0 ? Date.now() + clampedDays * 86_400_000 : 0;
-      const item = this.addInventoryItem(targetCharId, coupon.item_id, Math.max(1, coupon.quantity), expireMs);
-      return { ok: true, item, days: clampedDays } as const;
+      const items: InventoryRow[] = [];
+      if (opts?.bundleItems && opts.bundleItems.length > 0) {
+        const multiplier = Math.max(1, clampInt(coupon.quantity, 1, 1, MAX_U32));
+        for (const child of opts.bundleItems) {
+          const childDays = clampInt(child.days > 0 ? child.days : clampedDays, 0, 0, 36_500);
+          const childQty = Math.min(MAX_U32, Math.max(1, clampInt(child.quantity, 1, 1, MAX_U32)) * multiplier);
+          const childExp = childDays > 0 ? now + childDays * 86_400_000 : 0;
+          items.push(this.addInventoryItem(targetCharId, child.itemId, childQty, childExp));
+        }
+      } else {
+        const expireMs = clampedDays > 0 ? now + clampedDays * 86_400_000 : 0;
+        items.push(this.addInventoryItem(targetCharId, coupon.item_id, Math.max(1, coupon.quantity), expireMs));
+      }
+      return { ok: true, item: items[0]!, items, days: clampedDays } as const;
     })();
   }
 
@@ -1163,8 +1238,10 @@ export class GameDatabase {
     title: string,
     body: string,
     maxPosts = 200,
+    authorCharId = 0,
   ): number | null {
     const safeMaxPosts = clampInt(maxPosts, 200, 0, 1_000_000);
+    const safeAuthorId = clampInt(authorCharId, 0, 0, MAX_U32);
     return this.db.transaction(() => {
       const cnt = (
         this.db.query("SELECT COUNT(*) AS c FROM guild_posts WHERE guild_id = ?").get(guildId) as { c: number }
@@ -1172,9 +1249,9 @@ export class GameDatabase {
       if (cnt >= safeMaxPosts) return null;
       const res = this.db
         .query(
-          "INSERT INTO guild_posts (guild_id, is_notice, author_name, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+          "INSERT INTO guild_posts (guild_id, is_notice, author_char_id, author_name, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
-        .run(guildId, isNotice ? 1 : 0, author, title, body, Date.now());
+        .run(guildId, isNotice ? 1 : 0, safeAuthorId, author, title, body, Date.now());
       return Number(res.lastInsertRowid);
     })();
   }
@@ -1416,7 +1493,8 @@ export class GameDatabase {
       if (activeCnt >= 50) return null;
       const item = this.getInventoryItem(sellerId, itemUid);
       if (!item) return null;
-      // Reject already-expired timed items from being listed.
+      // Reject currently equipped or already-expired timed items from being listed on UserMarket.
+      if (isInventoryEquipped(item)) return null;
       if (item.expire_ms > 0 && item.expire_ms <= now) return null;
       if (!this.deleteInventoryItem(sellerId, itemUid)) return null;
       const res = this.db
@@ -1945,7 +2023,7 @@ export class GameDatabase {
 
   public listCoupons(): CouponRow[] {
     return this.db
-      .query("SELECT code, item_id, quantity, days, max_uses, used_count FROM coupons ORDER BY code ASC")
+      .query("SELECT code, item_id, quantity, days, max_uses, used_count, expires_at FROM coupons ORDER BY code ASC")
       .all() as CouponRow[];
   }
 

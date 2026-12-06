@@ -1475,7 +1475,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
 
     // UserMarket: P1 lists (S->C 284 u16 res, u32 id), P2 browses (S->C 283) & buys (S->C 288), P1 claims (S->C 287)
     const bazziInv = srv.db.getInventory(bazziRow.id);
-    const toSell = bazziInv[0]!;
+    const toSell = bazziInv.find((it) => it.equip_slot === 0xff)!;
     const ml = PacketWriter.withOpcode(329, 2);
     ml.u32(toSell.uid);
     ml.u32(1234);
@@ -18602,6 +18602,348 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       }
     } finally {
       srv70.stop();
+    }
+  });
+
+  test("87) Phase 71: CS 277 dup-item unequip & replyIdx, CS 279 expiry, equipped delete/sell/market/exchange protection, guild_posts author_char_id rename safety, package/expiring coupon redeem, CS 95/151 isPlaying guard & /lucci shop SC 281 sync", async () => {
+    const srv71 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        extraShopItems: [
+          {
+            itemId: 9711,
+            category: 9,
+            name: "可交易測試帽",
+            resourceName: "Icon/Slot000",
+            desc: "marketable hat",
+            price: 500,
+            currency: "lucci",
+            quantity: 1,
+            days: 0,
+            marketable: true,
+            sellBackLucci: 200,
+          },
+          {
+            itemId: 9712,
+            category: 11,
+            name: "序號測試禮包",
+            resourceName: "Icon/Set_defaulticon",
+            desc: "coupon bundle",
+            price: 1000,
+            currency: "lucci",
+            quantity: 1,
+            days: 0,
+            marketable: false,
+            sellBackLucci: 0,
+          },
+        ],
+        extraPackages: [
+          { packageItemId: 9712, childItemId: 1001, repeatCount: 1, flags: 0 },
+          { packageItemId: 9712, childItemId: 1002, repeatCount: 2, flags: 0 },
+        ],
+      }),
+    );
+    try {
+      const uA = await loginAndEnterChannel(srv71, "p71_a", "pass1234", 1);
+      const uB = await loginAndEnterChannel(srv71, "p71_b", "pass1234", 1);
+      const uC = await loginAndEnterChannel(srv71, "p71_c", "pass1234", 1);
+      const shopA = await TestClient.open(srv71.ports.shopTcp);
+      try {
+        const chA = srv71.db.getCharacterByNickname("p71_a")!;
+        const chB = srv71.db.getCharacterByNickname("p71_b")!;
+        const chC = srv71.db.getCharacterByNickname("p71_c")!;
+
+        // Authenticate uA on Shop TCP (C->S 37) to verify /lucci live S->C 281 push
+        const shAuth = PacketWriter.withOpcode(37, 2);
+        shAuth.u8(1); shAuth.u8(1); shAuth.str("p71_a"); shAuth.u32(uA.authKey); shAuth.u8(0);
+        shAuth.u32(srv71.world.itemCatalogStream.streamHash);
+        shopA.send(shAuth);
+        await shopA.waitOpcode(196);
+
+        // (1) C->S 277: duplicate item_id unequip (0xFF) targets the actually-equipped row (even with higher uid),
+        //     and out-of-range playerIdx replies with normalized replyIdx=0 in S->C 197
+        const hatLoose = srv71.db.addInventoryItem(chA.id, 9711, 1, 0, "", 0xff);
+        const hatWorn = srv71.db.addInventoryItem(chA.id, 9711, 1, 0, "", 3);
+        const unEq = PacketWriter.withOpcode(277, 2);
+        unEq.u8(0); // saveMode
+        unEq.u8(5); // out-of-range playerIdx on 1P session
+        unEq.u16(1);
+        unEq.u8(0xff); // unequip
+        unEq.u32(9711); // item_id (matches both hatLoose and hatWorn)
+        uA.chClient.send(unEq);
+        const sc197 = await uA.chClient.waitOpcode(197);
+        expect(sc197.reader.u8()).toBe(0);
+        expect(sc197.reader.u8()).toBe(0);
+        expect(sc197.reader.u8()).toBe(0); // normalized replyIdx (NOT 5!)
+        expect(srv71.db.getInventoryItem(chA.id, hatWorn.uid)!.equip_slot).toBe(0xff);
+        expect(srv71.db.getInventoryItem(chA.id, hatLoose.uid)!.equip_slot).toBe(0xff);
+
+        // (2) Equipped item protection across delete (274), sell (286), market list (329) & DB createMarketListing:
+        //     - Re-equip hatWorn, delete hatLoose by item_id -> deletes hatLoose, keeps hatWorn!
+        //     - Deleting/selling/listing when only hatWorn (equipped, unexpired) remains -> rejected!
+        srv71.db.updateInventoryEquip(chA.id, hatWorn.uid, 3);
+        const del1 = PacketWriter.withOpcode(274, 2);
+        del1.u32(9711); del1.u32(0);
+        uA.chClient.send(del1);
+        const sc203ok = await uA.chClient.waitOpcode(203);
+        expect(sc203ok.reader.u8()).toBe(2);
+        expect(sc203ok.reader.u32()).toBe(9711);
+        expect(sc203ok.reader.u32()).toBe(hatLoose.uid);
+        expect(srv71.db.getInventoryItem(chA.id, hatWorn.uid)?.equip_slot).toBe(3);
+
+        // Delete remaining live equipped hatWorn -> rejected (status 0)
+        const del2 = PacketWriter.withOpcode(274, 2);
+        del2.u32(9711); del2.u32(0);
+        uA.chClient.send(del2);
+        expect((await uA.chClient.waitOpcode(203)).reader.u8()).toBe(0);
+        expect(srv71.db.getInventoryItem(chA.id, hatWorn.uid)).not.toBeNull();
+
+        // Sell remaining live equipped hatWorn -> rejected (status 1)
+        const sellEq = PacketWriter.withOpcode(286, 2);
+        sellEq.u32(9711); sellEq.u32(0);
+        uA.chClient.send(sellEq);
+        expect((await uA.chClient.waitOpcode(212)).reader.u8()).toBe(1);
+        expect(srv71.db.getInventoryItem(chA.id, hatWorn.uid)).not.toBeNull();
+
+        // List remaining live equipped hatWorn on market -> rejected (-14) + DB-level null
+        expect(srv71.db.createMarketListing(chA.id, hatWorn.uid, 300, 0, 0, 3)).toBeNull();
+        const mList = PacketWriter.withOpcode(329, 2);
+        mList.u32(9711); mList.u32(300);
+        shopA.send(mList);
+        const sc284 = await shopA.waitOpcode(284);
+        expect(sc284.reader.i16()).toBe(-14);
+
+        // Expired equipped item MAY still be discarded via C->S 274
+        const expWorn = srv71.db.addInventoryItem(chA.id, 9711, 1, Date.now() - 10_000, "", 6);
+        const delExp = PacketWriter.withOpcode(274, 2);
+        delExp.u32(9711); delExp.u32(expWorn.uid);
+        uA.chClient.send(delExp);
+        expect((await uA.chClient.waitOpcode(203)).reader.u8()).toBe(2);
+        expect(srv71.db.getInventoryItem(chA.id, expWorn.uid)).toBeNull();
+
+        // (3) C->S 279 ignores expired item text updates while allowing active items
+        const expTextRow = srv71.db.addInventoryItem(chA.id, 4022, 1, Date.now() - 5_000, "orig");
+        const updTxt = PacketWriter.withOpcode(279, 2);
+        updTxt.u8(0); updTxt.u8(1); updTxt.u32(expTextRow.uid); updTxt.str("mutated");
+        uA.chClient.send(updTxt);
+        await uA.chClient.waitOpcode(196);
+        expect(srv71.db.getInventoryItem(chA.id, expTextRow.uid)!.custom_text).toBe("orig");
+
+        // (4) CExchangeStage (C->S 100): blocks offering equipped items AND aborts swap if equipped after lock
+        const exA = await loginAndEnterChannel(srv71, "p71_exa", "pass1234", 4);
+        const exB = await loginAndEnterChannel(srv71, "p71_exb", "pass1234", 4);
+        try {
+          const chExA = srv71.db.getCharacterByNickname("p71_exa")!;
+          const exWorn = srv71.db.addInventoryItem(chExA.id, 9711, 1, 0, "", 2);
+          const exFree = srv71.db.addInventoryItem(chExA.id, 9711, 1, 0, "", 0xff);
+          const crEx = PacketWriter.withOpcode(75, 2);
+          crEx.u8(0); // exchangeSubFlag=0 (trade room)
+          crEx.str("P71Ex"); crEx.u8(1); crEx.u8(0);
+          exA.chClient.send(crEx);
+          const r82 = (await exA.chClient.waitOpcode(82)).reader;
+          expect(r82.u8()).toBe(0);
+          expect(r82.u8()).toBe(0); // subFlag=0 (exchange)
+          const exRid = r82.u16();
+          const exRkey = r82.u32();
+          const jrEx = PacketWriter.withOpcode(76, 2);
+          jrEx.u16(exRid); jrEx.u32(exRkey); jrEx.u8(0); jrEx.u8(1); jrEx.u8(0);
+          exB.chClient.send(jrEx);
+          expect((await exB.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+          // Lock offer with 2x itemId 9711 -> only unequipped exFree accepted (exWorn skipped!)
+          const offerA = PacketWriter.withOpcode(100, 2);
+          offerA.u8(3); offerA.u32(0); offerA.u8(2);
+          offerA.u32(9711); offerA.zeros(16);
+          offerA.u32(9711); offerA.zeros(16);
+          exA.chClient.send(offerA);
+          const sc130 = (await exA.chClient.waitOpcode(130)).reader;
+          sc130.u8(); // slotIdx
+          expect(sc130.u32()).toBe(0); // lucci
+          expect(sc130.u8()).toBe(1); // only 1 unequipped hat!
+          await exB.chClient.waitOpcode(130); // drain offerA broadcast on exB
+
+          // Equip exFree after lock -> confirm swap must cancel (S->C 129 case 6) without transferring!
+          const offerB = PacketWriter.withOpcode(100, 2);
+          offerB.u8(3); offerB.u32(10); offerB.u8(0);
+          exB.chClient.send(offerB);
+          await exB.chClient.waitOpcode(130);
+          srv71.db.updateInventoryEquip(chExA.id, exFree.uid, 4);
+          const cfmA = PacketWriter.withOpcode(100, 2); cfmA.u8(4); exA.chClient.send(cfmA);
+          await exA.chClient.waitOpcode(129);
+          expect((await exB.chClient.waitOpcode(129)).reader.u8()).toBe(4); // cfmA notice
+          const cfmB = PacketWriter.withOpcode(100, 2); cfmB.u8(4); exB.chClient.send(cfmB);
+          const cancel129 = (await exB.chClient.waitOpcode(129)).reader;
+          expect(cancel129.u8()).toBe(6); // ExCanceled
+          expect(srv71.db.getInventoryItem(chExA.id, exFree.uid)).not.toBeNull();
+          expect(srv71.db.getInventoryItem(chExA.id, exWorn.uid)).not.toBeNull();
+        } finally {
+          exA.chClient.close();
+          exB.chClient.close();
+        }
+
+        // (5) guild_posts.author_char_id: renamed author keeps delete right, nickname hijacker denied!
+        const g71 = srv71.db.createGuild(chA.id, "P71公會", "hi", "note", "P71")!;
+        srv71.db.db.query("UPDATE characters SET guild_id = ?, guild_grade = 4 WHERE id IN (?, ?)").run(g71.id, chB.id, chC.id);
+        srv71.world.syncCharacterCache(chA.id);
+        srv71.world.syncCharacterCache(chB.id);
+        srv71.world.syncCharacterCache(chC.id);
+        const postPkt = PacketWriter.withOpcode(338, 2);
+        postPkt.u8(0); postPkt.u32(g71.id); postPkt.str("hello from B");
+        uB.chClient.send(postPkt);
+        const sc309p = (await uB.chClient.waitOpcode(309)).reader;
+        expect(sc309p.u8()).toBe(0);
+        expect(sc309p.u8()).toBe(1);
+        const createdPost = srv71.db.getGuildPosts(g71.id).items[0]!;
+        expect(createdPost.author_char_id).toBe(chB.id);
+
+        // Rename B -> p71_b_new, then rename C -> p71_b (takes B's old nickname!)
+        srv71.db.db.query("UPDATE characters SET nickname = ? WHERE id = ?").run("p71_b_new", chB.id);
+        srv71.db.db.query("UPDATE characters SET nickname = ? WHERE id = ?").run("p71_b", chC.id);
+        srv71.world.syncCharacterCache(chB.id);
+        srv71.world.syncCharacterCache(chC.id);
+
+        // C (now named "p71_b") must NOT be able to delete B's post
+        const hijackDel = PacketWriter.withOpcode(338, 2);
+        hijackDel.u8(1); hijackDel.u32(g71.id); hijackDel.u32(createdPost.id);
+        uC.chClient.send(hijackDel);
+        const sc309c = (await uC.chClient.waitOpcode(309)).reader;
+        expect(sc309c.u8()).toBe(1);
+        expect(sc309c.u8()).toBe(0); // denied!
+
+        // B (renamed to "p71_b_new") MUST still be able to delete its own post
+        const ownDel = PacketWriter.withOpcode(338, 2);
+        ownDel.u8(1); ownDel.u32(g71.id); ownDel.u32(createdPost.id);
+        uB.chClient.send(ownDel);
+        const sc309b = (await uB.chClient.waitOpcode(309)).reader;
+        expect(sc309b.u8()).toBe(1);
+        expect(sc309b.u8()).toBe(1); // allowed!
+
+        // (6) Coupons: expired coupon returns status 5; package coupon (9712) expands DAG into 2 entries
+        //     and pushes S->C 196 to remote online recipient without pushing extra S->C 196 to caller!
+        await runAdminCommand(srv71.db, ["create-coupon", "EXP71", "1001", "--qty", "5"]);
+        expect(srv71.db.setCouponExpiry("EXP71", Date.now() - 1_000)).toBe(true);
+        const listOut = await runAdminCommand(srv71.db, ["list-coupons"]);
+        expect(listOut).toContain("EXP71");
+        expect(listOut).toContain("exp=");
+        const tryExp = PacketWriter.withOpcode(284, 2);
+        tryExp.str("EXP71");
+        uA.chClient.send(tryExp);
+        expect((await uA.chClient.waitOpcode(205)).reader.u8()).toBe(5);
+
+        await runAdminCommand(srv71.db, ["create-coupon", "PKG71", "9712", "--qty", "1"]);
+        const tryPkg = PacketWriter.withOpcode(284, 2);
+        tryPkg.str("PKG71"); tryPkg.str("p71_b_new");
+        uA.chClient.send(tryPkg);
+        const sc205 = (await uA.chClient.waitOpcode(205)).reader;
+        expect(sc205.u8()).toBe(1);
+        expect(sc205.u32()).toBe(3); // expanded DAG: 1001 (x1) + 1002 (repeatCount=2)
+        sc205.raw(8); // serverNowOleDate
+        const grantedIds: number[] = [];
+        for (let i = 0; i < 3; i++) {
+          grantedIds.push(sc205.u32());
+          expect(sc205.u32()).toBeGreaterThanOrEqual(1); // qty
+          expect(sc205.u32()).toBe(0); // days
+          expect(sc205.u32()).toBeGreaterThan(0); // uid
+        }
+        expect(sc205.remaining).toBe(0);
+        expect(grantedIds).toEqual([1001, 1002, 1002]);
+        await uB.chClient.waitOpcode(196); // recipient gets live inventory refresh!
+        const bInv = srv71.db.getInventory(chB.id);
+        expect(bInv.some((i) => i.item_id === 9712)).toBe(false); // wrapper NOT stored raw
+        // Caller must NOT receive an unexpected S->C 196 push
+        let callerGot196 = false;
+        try { await uA.chClient.waitOpcode(196, 40); callerGot196 = true; } catch { callerGot196 = false; }
+        expect(callerGot196).toBe(false);
+
+        // Runtime migration safety check: legacy DB missing guild_posts.author_char_id & coupons.expires_at upgrades cleanly
+        const tmpMig = `/tmp/bnb_p71_mig_${Date.now()}_${Math.floor(performance.now())}.db`;
+        try {
+          const { Database } = await import("bun:sqlite");
+          const rawLegacy = new Database(tmpMig, { create: true });
+          rawLegacy.exec(`
+            CREATE TABLE guilds (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, master_id INTEGER NOT NULL, intro TEXT NOT NULL DEFAULT '', notice TEXT NOT NULL DEFAULT '', join_mode INTEGER NOT NULL DEFAULT 0, mark_id INTEGER NOT NULL DEFAULT 0, emblem_a INTEGER NOT NULL DEFAULT 0, emblem_b INTEGER NOT NULL DEFAULT 0, emblem_c INTEGER NOT NULL DEFAULT 0, points INTEGER NOT NULL DEFAULT 0, member_limit INTEGER NOT NULL DEFAULT 50, created_at INTEGER NOT NULL);
+            CREATE TABLE guild_posts (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER NOT NULL, is_notice INTEGER NOT NULL DEFAULT 0, author_name TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, created_at INTEGER NOT NULL);
+            CREATE TABLE coupons (code TEXT PRIMARY KEY COLLATE NOCASE, item_id INTEGER NOT NULL, quantity INTEGER NOT NULL DEFAULT 1, days INTEGER NOT NULL DEFAULT 0, max_uses INTEGER NOT NULL DEFAULT 1000, used_count INTEGER NOT NULL DEFAULT 0);
+            INSERT INTO coupons VALUES ('LEG71', 1001, 1, 0, 5, 0);
+          `);
+          rawLegacy.close();
+          const { GameDatabase } = await import("../src/db/database.ts");
+          const migrated = new GameDatabase(tmpMig);
+          try {
+            const c = migrated.getCouponByCode("LEG71");
+            expect(c?.expires_at).toBe(0);
+            const gpCols = migrated.db.query("PRAGMA table_info(guild_posts)").all() as Array<{ name: string }>;
+            expect(gpCols.some((col) => col.name === "author_char_id")).toBe(true);
+            const idxCount = (
+              migrated.db
+                .query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%'")
+                .get() as { c: number }
+            ).c;
+            expect(idxCount).toBe(14);
+          } finally {
+            migrated.close();
+          }
+        } finally {
+          for (const sfx of ["", "-wal", "-shm"]) {
+            try { require("node:fs").unlinkSync(tmpMig + sfx); } catch { /* ignore */ }
+          }
+        }
+
+        // (7) GM /lucci pushes live S->C 281 balance update to online Shop socket
+        srv71.db.setAccountGm(chA.account_id, true);
+        const beforeLucci = srv71.db.getCharacterById(chA.id)!.lucci;
+        const gmL = PacketWriter.withOpcode(364, 2);
+        gmL.str("/lucci"); gmL.str("777");
+        uA.chClient.send(gmL);
+        await uA.chClient.waitOpcode(21);
+        const sc281 = (await shopA.waitOpcode(281)).reader;
+        expect(sc281.u32()).toBe(beforeLucci + 777);
+
+        // (8) C->S 95 (room emoticon) & C->S 151 (room resync) dropped during active match (isPlaying === true)
+        const cr = PacketWriter.withOpcode(75, 2);
+        cr.str("P71Play"); cr.str(""); cr.u8(0); cr.u8(1); cr.u8(0); cr.u32(1);
+        uA.chClient.send(cr);
+        const sc82 = (await uA.chClient.waitOpcode(82)).reader;
+        expect(sc82.u8()).toBe(0);
+        const rid = sc82.u16();
+        const rkey = sc82.u32();
+        const jr = PacketWriter.withOpcode(76, 2);
+        jr.u16(rid); jr.u32(rkey); jr.str(""); jr.u8(0);
+        uC.chClient.send(jr);
+        await uC.chClient.waitOpcode(83);
+        const rm = srv71.world.getRoom(1, rid)!;
+        rm.slots[1]!.ready = true;
+        const st93 = PacketWriter.withOpcode(93, 2); st93.u8(1);
+        uA.chClient.send(st93);
+        await uA.chClient.waitOpcode(115);
+        expect(rm.isPlaying).toBe(true);
+        // Drain any pre-match S->C 103 / 117 on uC first, then verify C->S 95 & C->S 151 are dropped during match
+        while (true) {
+          try { await uC.chClient.nextPacket(20); } catch { break; }
+        }
+        const emo95 = PacketWriter.withOpcode(95, 2); emo95.u8(0); emo95.u8(1); emo95.u8(2);
+        uA.chClient.send(emo95);
+        uC.chClient.send(PacketWriter.withOpcode(151, 2));
+        let got117 = false;
+        try { await uC.chClient.waitOpcode(117, 50); got117 = true; } catch { got117 = false; }
+        expect(got117).toBe(false);
+        let got103 = false;
+        try { await uC.chClient.waitOpcode(103, 50); got103 = true; } catch { got103 = false; }
+        expect(got103).toBe(false);
+      } finally {
+        shopA.close();
+        uA.chClient.close();
+        uB.chClient.close();
+        uC.chClient.close();
+      }
+    } finally {
+      srv71.stop();
     }
   });
 });

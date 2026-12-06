@@ -640,10 +640,10 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       const rows = db.listCoupons();
       if (rows.length === 0) return "(no coupons)";
       return rows
-        .map(
-          (c) =>
-            `${c.code}\titem=${c.item_id}\tqty=${c.quantity}\tdays=${c.days}\tused=${c.used_count}/${c.max_uses}`,
-        )
+        .map((c) => {
+          const base = `${c.code}\titem=${c.item_id}\tqty=${c.quantity}\tdays=${c.days}\tused=${c.used_count}/${c.max_uses}`;
+          return c.expires_at > 0 ? `${base}\texp=${formatIsoSafe(c.expires_at)}` : base;
+        })
         .join("\n");
     }
 

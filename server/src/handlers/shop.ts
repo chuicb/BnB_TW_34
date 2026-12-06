@@ -35,7 +35,7 @@
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { TW_TZ_OFFSET_MS, writeSlotAppearanceCompact } from "../codec/structs.ts";
 import { encodeSingleShopItemStream, expandPackageItems, pickWeightedShopItem } from "../data/catalogs.ts";
-import { type GiftRow, type InventoryRow, MAX_U32, isInventoryExpired } from "../db/database.ts";
+import { type GiftRow, type InventoryRow, MAX_U32, isInventoryEquipped, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { sendFullInventory, sendFullMacros, sendItemCatalog, sendLobbySelfInfo } from "./login.ts";
@@ -52,6 +52,7 @@ function resolveItemPair(
   first: number,
   second: number,
   now = Date.now(),
+  preferUnequipped = false,
 ): InventoryRow | null {
   if (second > 0) {
     const bySecond = world.db.getInventoryItem(charId, second);
@@ -60,6 +61,10 @@ function resolveItemPair(
     }
   }
   if (first > 0) {
+    if (preferUnequipped) {
+      const unequipped = world.db.getUnequippedInventoryByItemId(charId, first, now);
+      if (unequipped) return unequipped;
+    }
     const byItemId = world.db.getInventoryByItemId(charId, first, now);
     if (byItemId) return byItemId;
     // Allow legacy single-uid lookup only when `first` is NOT a known catalog itemId
@@ -227,10 +232,16 @@ export function handleDeleteItem(world: WorldState, session: ClientSession, r: P
     if (r.remaining >= 4) secondId = r.u32();
   }
 
-  const existing = resolveItemPair(world, p.character.id, firstId, secondId);
+  const now = Date.now();
+  const existing = resolveItemPair(world, p.character.id, firstId, secondId, now, true);
 
   const w = PacketWriter.withOpcode(203, 3);
-  if (existing && world.db.deleteInventoryItem(p.character.id, existing.uid)) {
+  // Protect currently equipped unexpired items from accidental deletion; expired equipped items may still be discarded.
+  if (
+    existing &&
+    (!isInventoryEquipped(existing) || isInventoryExpired(existing, now)) &&
+    world.db.deleteInventoryItem(p.character.id, existing.uid)
+  ) {
     w.u8(2); // 2 = delete OK (sub_595DA6 case 2 reads 2 x u32; first goes to sub_606E15)
     w.u32(existing.item_id); // sub_606E15 compares *(entry+0) === item_id!
     w.u32(existing.uid);
@@ -305,6 +316,7 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
   const playerIdx = r.u8();
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
+  const replyIdx = session.players[playerIdx] ? playerIdx : 0;
 
   const dirtyCnt = r.remaining >= 2 ? Math.min(64, r.u16()) : 0;
   const changes: Array<{ rawSlot: number; idOrItemId: number }> = [];
@@ -317,7 +329,13 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
       for (const { rawSlot, idOrItemId } of changes) {
         const isUnequip = rawSlot === 0xff;
         if (!isUnequip && rawSlot > 23) continue; // CA.exe valid equip tab slots: 0..23 (sub_6082BE)
-        const item = idOrItemId !== 0 ? world.db.resolveInventoryItem(p.character.id, idOrItemId, now) : null;
+        const item =
+          idOrItemId !== 0
+            ? isUnequip
+              ? world.db.resolveEquippedInventoryItem(p.character.id, idOrItemId) ??
+                world.db.resolveInventoryItem(p.character.id, idOrItemId, now)
+              : world.db.resolveInventoryItem(p.character.id, idOrItemId, now)
+            : null;
         if (isUnequip) {
           if (item) {
             world.db.updateInventoryEquip(p.character.id, item.uid, 0xff);
@@ -340,7 +358,7 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
   const w = PacketWriter.withOpcode(197, 3);
   w.u8(0); // ok
   w.u8(saveMode);
-  w.u8(playerIdx);
+  w.u8(replyIdx);
   session.send(w);
 }
 
@@ -365,11 +383,12 @@ export function handleBatchUpdateItemText(world: WorldState, session: ClientSess
   const count = Math.min(24, r.u8());
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
+  const now = Date.now();
   for (let i = 0; i < count && r.remaining >= 6; i++) {
     const idOrItemId = r.u32();
     const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64));
-    const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId);
-    if (inv) {
+    const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId, now);
+    if (inv && !isInventoryExpired(inv, now)) {
       world.db.updateInventoryText(p.character.id, inv.uid, text);
     }
   }
@@ -570,7 +589,20 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
     return;
   }
 
-  const res = world.db.redeemCoupon(p.account.id, target.id, code);
+  const couponMeta = world.db.getCouponByCode(code);
+  let bundleItems: Array<{ itemId: number; quantity: number; days: number }> | undefined;
+  if (couponMeta) {
+    try {
+      const expanded = expandPackageItems(world.packageMap, world.shopItemMap, couponMeta.item_id);
+      if (expanded && expanded.length > 0) bundleItems = expanded;
+    } catch {
+      w.u8(99);
+      session.send(w);
+      return;
+    }
+  }
+
+  const res = world.db.redeemCoupon(p.account.id, target.id, code, { bundleItems, now });
   if (!res.ok) {
     // Map DB errCode (1=not found, 2=exhausted/expired, 3=already redeemed) -> TW sub_588A62 dialog code
     const twCode = res.errCode === 1 ? 6 : res.errCode === 2 ? 5 : res.errCode === 3 ? 2 : 99;
@@ -580,15 +612,31 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
   }
 
   // sub_58A45C L137-147: u8 1, u32 cnt, raw(8) serverNowOleDate, cnt*(u32 itemId, u32 qty, u32 days, u32 uid)
-  const days = res.item.expire_ms > 0 ? Math.max(1, Math.ceil((res.item.expire_ms - Date.now()) / 86400000)) : 0;
   w.u8(1);
-  w.u32(1); // item count (NOT itemId!)
-  w.oleDate(Date.now());
-  w.u32(res.item.item_id);
-  w.u32(res.item.quantity);
-  w.u32(days);
-  w.u32(res.item.uid);
+  w.u32(res.items.length);
+  w.oleDate(now);
+  for (const granted of res.items) {
+    const days = granted.expire_ms > 0 ? Math.max(1, Math.ceil((granted.expire_ms - now) / 86_400_000)) : 0;
+    w.u32(granted.item_id);
+    w.u32(granted.quantity);
+    w.u32(days);
+    w.u32(granted.uid);
+  }
   session.send(w);
+
+  // If redeemed to a different online character, refresh their live inventory without adding an unexpected S->C 196 to the caller.
+  if (target.id !== p.character.id) {
+    for (const s of world.sessions) {
+      if (
+        !s.closed &&
+        s !== session &&
+        (s.service === "channel" || s.service === "shop") &&
+        s.players.some((pl) => pl.character.id === target.id)
+      ) {
+        sendFullInventory(world, s);
+      }
+    }
+  }
 }
 
 /**
@@ -608,7 +656,8 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
   const p = session.primary;
   if (!p) return;
   const rawId = r.remaining >= 4 ? r.u32() : 0;
-  const inv = world.db.resolveInventoryItem(p.character.id, rawId);
+  const now = Date.now();
+  const inv = world.db.resolveInventoryItem(p.character.id, rawId, now);
   // Only timed items (expire_ms > 0) can be extended; reject missing or permanent items.
   if (!inv || inv.expire_ms <= 0) {
     sendBuyFail(session, 1);
@@ -622,7 +671,6 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
   const renewPrice = def ? def.price : world.config.economy.uncatalogedExtendPrice;
   const renewDays = def && def.days > 0 ? def.days : world.config.economy.uncatalogedExtendDays;
   const renewCurrency = def?.currency ?? "lucci";
-  const now = Date.now();
   const maxExpireMs = now + 36_500 * 86_400_000; // ~100 years cap (prevents Date / OLE DATE overflow)
   let newExp = 0;
 
@@ -675,9 +723,9 @@ export function handleSellItem(world: WorldState, session: ClientSession, r: Pac
   const first = r.u32();
   const second = r.remaining >= 4 ? r.u32() : 0;
   const now = Date.now();
-  const inv = resolveItemPair(world, p.character.id, first, second, now);
+  const inv = resolveItemPair(world, p.character.id, first, second, now, true);
   const w = PacketWriter.withOpcode(212, 3);
-  if (!inv || isInventoryExpired(inv, now)) {
+  if (!inv || isInventoryEquipped(inv) || isInventoryExpired(inv, now)) {
     w.u8(1); // fail ("ResellItemFail")
     session.send(w);
     return;

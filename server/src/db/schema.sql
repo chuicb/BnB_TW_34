@@ -106,13 +106,14 @@ CREATE TABLE IF NOT EXISTS guilds (
 );
 
 CREATE TABLE IF NOT EXISTS guild_posts (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  guild_id      INTEGER NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
-  is_notice     INTEGER NOT NULL DEFAULT 0,
-  author_name   TEXT NOT NULL,
-  title         TEXT NOT NULL DEFAULT '',
-  body          TEXT NOT NULL,
-  created_at    INTEGER NOT NULL
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  guild_id       INTEGER NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  is_notice      INTEGER NOT NULL DEFAULT 0,
+  author_char_id INTEGER NOT NULL DEFAULT 0,
+  author_name    TEXT NOT NULL,
+  title          TEXT NOT NULL DEFAULT '',
+  body           TEXT NOT NULL,
+  created_at     INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS guild_requests (
@@ -144,7 +145,8 @@ CREATE TABLE IF NOT EXISTS coupons (
   quantity      INTEGER NOT NULL DEFAULT 1,
   days          INTEGER NOT NULL DEFAULT 0,
   max_uses      INTEGER NOT NULL DEFAULT 1000,
-  used_count    INTEGER NOT NULL DEFAULT 0
+  used_count    INTEGER NOT NULL DEFAULT 0,
+  expires_at    INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS coupon_redemptions (
