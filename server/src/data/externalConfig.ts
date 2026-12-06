@@ -124,6 +124,7 @@ const ALLOWED_ECONOMY_KEYS = new Set([
   "gmMaxGrantAmount",
   "hostIdleWarnMs",
   "hostIdleTransferGraceMs",
+  "maxActiveMarketListings",
 ]);
 
 const ALLOWED_SETTLEMENT_KEYS = new Set([
@@ -170,6 +171,8 @@ const ALLOWED_RATE_LIMIT_KEYS = new Set([
   "maxQueriesPerWindow",
   "maxPasswordChangesPerWindow",
   "maxUdpPacketsPerSec",
+  "writeWindowMs",
+  "maxWritesPerWindow",
 ]);
 
 const ALLOWED_CHANNEL_KEYS = new Set([
@@ -723,6 +726,7 @@ export function parseExternalConfigJson(
     const gmga = readOptInt(root.economy, "gmMaxGrantAmount", 0, MAX_U32_VAL, "economy");
     const hiwm = readOptInt(root.economy, "hostIdleWarnMs", 0, 3_600_000, "economy");
     const hitg = readOptInt(root.economy, "hostIdleTransferGraceMs", 1_000, 3_600_000, "economy");
+    const maml = readOptInt(root.economy, "maxActiveMarketListings", 1, 500, "economy");
     if (sl !== undefined) econ.starterLucci = sl;
     if (sc !== undefined) econ.starterCash = sc;
     if (mf !== undefined) econ.megaphoneFee = mf;
@@ -753,6 +757,7 @@ export function parseExternalConfigJson(
     if (gmga !== undefined) econ.gmMaxGrantAmount = gmga;
     if (hiwm !== undefined) econ.hostIdleWarnMs = hiwm;
     if (hitg !== undefined) econ.hostIdleTransferGraceMs = hitg;
+    if (maml !== undefined) econ.maxActiveMarketListings = maml;
     out.economy = econ;
   }
   if (root.settlement !== undefined) {
@@ -828,6 +833,8 @@ export function parseExternalConfigJson(
     const mqw = readOptInt(root.rateLimits, "maxQueriesPerWindow", 0, 10_000, "rateLimits");
     const mpw = readOptInt(root.rateLimits, "maxPasswordChangesPerWindow", 0, 1_000, "rateLimits");
     const mup = readOptInt(root.rateLimits, "maxUdpPacketsPerSec", 0, 100_000, "rateLimits");
+    const wwm = readOptInt(root.rateLimits, "writeWindowMs", 1_000, 3_600_000, "rateLimits");
+    const mww = readOptInt(root.rateLimits, "maxWritesPerWindow", 0, 10_000, "rateLimits");
     if (lwm !== undefined) rl.loginWindowMs = lwm;
     if (mlf !== undefined) rl.maxLoginFailsPerIp = mlf;
     if (mrg !== undefined) rl.maxRegistersPerIp = mrg;
@@ -849,6 +856,8 @@ export function parseExternalConfigJson(
     if (mqw !== undefined) rl.maxQueriesPerWindow = mqw;
     if (mpw !== undefined) rl.maxPasswordChangesPerWindow = mpw;
     if (mup !== undefined) rl.maxUdpPacketsPerSec = mup;
+    if (wwm !== undefined) rl.writeWindowMs = wwm;
+    if (mww !== undefined) rl.maxWritesPerWindow = mww;
     out.rateLimits = rl;
   }
   if (root.starterItems !== undefined) {

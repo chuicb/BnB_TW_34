@@ -214,6 +214,7 @@ export function handleDeleteMemo(world: WorldState, session: ClientSession, r: P
   if (!resolved || r.remaining < 4) return;
   const p = resolved.player;
   const memoId = r.u32();
+  if (!world.allowWriteBurst(p.account.id)) return;
   const ok = world.db.deleteMemo(p.character.id, memoId);
   const w = PacketWriter.withOpcode(244, 3);
   w.u8(ok ? 0 : 1);
@@ -226,6 +227,7 @@ export function handleDeleteAllMemos(world: WorldState, session: ClientSession, 
   const userNick = r && r.remaining >= 2 ? r.str() : "";
   const resolved = resolveSessionPlayerByNick(session, userNick);
   if (!resolved) return;
+  if (!world.allowWriteBurst(resolved.player.account.id)) return;
   world.db.deleteAllMemos(resolved.player.character.id);
   const w = PacketWriter.withOpcode(245, 3);
   w.u8(0);
@@ -426,8 +428,9 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
   const p = session.players[playerIdx];
   if (!p) return;
   const prop = session.pendingProposals.get(p.character.id);
-  session.pendingProposals.delete(p.character.id);
   if (!prop) return;
+  if (!world.allowWriteBurst(p.account.id)) return;
+  session.pendingProposals.delete(p.character.id);
 
   const proposer = world.findOnlineGameplay(prop.fromCharId);
   const proposerIdx = proposer
@@ -500,6 +503,7 @@ export function handleCoupleBreak(world: WorldState, session: ClientSession, r: 
   const playerIdx = r.u8();
   const p = session.players[playerIdx];
   if (!p) return;
+  if (!world.allowWriteBurst(p.account.id)) return;
   const partnerId = world.db.breakCouple(p.character.id);
   if (partnerId === null) return; // Never emit u8(1), which would clear 2P slot 1's couple!
 
@@ -577,6 +581,7 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
   const resolved = resolveSessionPlayerByNick(session, creatorNick);
   if (!resolved || r.remaining < 6) return;
   const p = resolved.player;
+  if (!world.allowWriteBurst(p.account.id)) return;
   const guildName = r.str().trim().slice(0, 24);
   if (r.remaining < 4) return;
   const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
@@ -724,6 +729,7 @@ export function handleGuildCancelWait(world: WorldState, session: ClientSession,
   const selfNick = r.remaining >= 2 ? r.str() : "";
   const resolved = resolveSessionPlayerByNick(session, selfNick);
   const p = resolved?.player ?? null;
+  if (p && !world.allowWriteBurst(p.account.id)) return;
   const removed = p ? world.db.cancelGuildRequestsForChar(p.character.id) : 0;
   const w = PacketWriter.withOpcode(313, 3);
   w.u8(removed > 0 ? 1 : 0);
@@ -903,6 +909,7 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
   const guildId = r.u32();
   const p = resolveSessionPlayerByGuild(world, session, guildId, true);
   if (!p) return;
+  if (!world.allowWriteBurst(p.account.id)) return;
   const fresh = p.character;
   if (fresh.guild_id !== guildId || fresh.guild_grade <= 0 || fresh.guild_grade > 2) {
     const deny = PacketWriter.withOpcode(300, 3);
@@ -1092,6 +1099,7 @@ export function handleGuildQuit(world: WorldState, session: ClientSession, r: Pa
   const resolved = resolveSessionPlayerByNick(session, selfNick);
   if (!resolved) return;
   const p = resolved.player;
+  if (!world.allowWriteBurst(p.account.id)) return;
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
   const guildId = r.remaining >= 4 ? r.u32() : fresh.guild_id;

@@ -339,6 +339,7 @@ export function handleUpdateStatusFlag(world: WorldState, session: ClientSession
   if (!p || r.remaining < 1) return;
   const flag = r.u8();
   if (p.character.status_flag === flag) return;
+  if (!world.allowWriteBurst(p.account.id)) return;
   world.db.updateCharacterStatusFlag(p.character.id, flag);
   world.syncCharacterCache(p.character.id);
 }
@@ -351,6 +352,7 @@ export function handleSyncSelectedChar(world: WorldState, session: ClientSession
     const cid = r.u8() & 0x3f;
     const p = session.players[i];
     if (p && p.character.char_id !== cid) {
+      if (!world.allowWriteBurst(p.account.id)) continue;
       world.db.updateCharacterCharId(p.character.id, cid);
       p.character.char_id = cid;
       world.syncCharacterCache(p.character.id);
@@ -404,6 +406,7 @@ export function handleQuestComplete(world: WorldState, session: ClientSession, r
   const questDef = world.questMap.get(questId);
   // Only reward server-whitelisted quests once per character when all configured prerequisites hold (atomic DB transaction).
   if (questDef) {
+    if (!world.allowWriteBurst(target.account.id)) return;
     const rewarded = world.db.db.transaction((): { lucci?: number; exp?: number; level?: number } | null => {
       const existing = world.db.getQuest(target.character.id, questId);
       if (existing && existing.completed !== 0) return null;

@@ -1046,6 +1046,8 @@ export function handleChangeCharacter(world: WorldState, session: ClientSession,
   if (!slot) return;
   const changed = slot.selectedChar !== charId;
   if (changed) {
+    const owner = session.players[playerIdx] ?? session.primary;
+    if (owner && !world.allowWriteBurst(owner.account.id)) return;
     slot.selectedChar = charId;
     world.db.updateCharacterCharId(slot.charId, charId);
     world.syncCharacterCache(slot.charId);
@@ -1337,6 +1339,7 @@ export function handleRoomMiscAction(world: WorldState, session: ClientSession, 
   const p = session.players[playerIdx];
   if (!p) return;
   if (p.character.status_flag === optionVal) return;
+  if (!world.allowWriteBurst(p.account.id)) return;
   p.character.status_flag = optionVal;
   world.db.updateCharacterStatusFlag(p.character.id, optionVal);
   world.syncCharacterCache(p.character.id);
@@ -1477,6 +1480,7 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
 
   if (action === 3) {
     if (r.remaining < 5) return;
+    if (session.primary && !world.allowWriteBurst(session.primary.account.id)) return;
     const myChar = world.db.getCharacterById(mySlot.charId);
     if (!myChar) return;
     const rawLucci = r.u32();
@@ -1528,6 +1532,7 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
   if (action === 4 && mySlot.exchangeOffer) {
     if (!otherSlot || otherSlot.session?.closed) return;
     if (mySlot.exchangeOffer.confirmed && !otherSlot.exchangeOffer?.confirmed) return;
+    if (session.primary && !world.allowWriteBurst(session.primary.account.id)) return;
     mySlot.exchangeOffer.confirmed = true;
     const myChar = world.db.getCharacterById(mySlot.charId);
     if (otherSlot?.exchangeOffer?.confirmed && otherSlot.charId !== mySlot.charId) {

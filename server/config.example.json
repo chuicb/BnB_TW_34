@@ -1,5 +1,5 @@
 {
-  "_comment": "Optional keys omitted below: 'channels' (array overriding default 4 channels) and 'extraMaps' (array merging onto DEFAULT_MAPS; checked against Fx.idx).",
+  "_comment": "Optional root keys omitted below: 'server' (29 non-secret runtime overrides), 'welcomeCoupon' ({code,itemId,quantity,days,maxUses}), 'channels' (array overriding default 4 channels), and 'extraMaps' (array merging onto DEFAULT_MAPS; checked against Fx.idx).",
   "motd": "歡迎來到爆爆王 TW v34 自訂伺服器！",
   "chargeUrl": "",
   "economy": {
@@ -32,7 +32,8 @@
     "maxUnclaimedGiftsPerChar": 255,
     "gmMaxGrantAmount": 9999999,
     "hostIdleWarnMs": 30000,
-    "hostIdleTransferGraceMs": 15000
+    "hostIdleTransferGraceMs": 15000,
+    "maxActiveMarketListings": 50
   },
   "settlement": {
     "winExp": 120,
@@ -76,7 +77,9 @@
     "queryWindowMs": 10000,
     "maxQueriesPerWindow": 120,
     "maxPasswordChangesPerWindow": 5,
-    "maxUdpPacketsPerSec": 300
+    "maxUdpPacketsPerSec": 300,
+    "writeWindowMs": 10000,
+    "maxWritesPerWindow": 60
   },
   "starterItems": [
     { "itemId": 1001, "quantity": 20 },

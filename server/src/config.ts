@@ -196,6 +196,8 @@ export interface EconomyConfig {
   hostIdleWarnMs: number;
   /** Grace window in ms after `S->C 118` warning before auto-transferring waiting room host (1_000..3_600_000; default 15_000). */
   hostIdleTransferGraceMs: number;
+  /** Max concurrent active (`status = 0`) UserMarket listings per seller character (1..500; default 50). */
+  maxActiveMarketListings: number;
 }
 
 export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
@@ -229,6 +231,7 @@ export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
   gmMaxGrantAmount: 9_999_999,
   hostIdleWarnMs: 30_000,
   hostIdleTransferGraceMs: 15_000,
+  maxActiveMarketListings: 50,
 };
 
 export interface RateLimitConfig {
@@ -274,6 +277,10 @@ export interface RateLimitConfig {
   maxPasswordChangesPerWindow: number;
   /** Max inbound UDP relay datagrams per authenticated `authKey` per 1-second window (0 = unlimited; 0..100_000; default 300). */
   maxUdpPacketsPerSec: number;
+  /** Sliding window in ms for per-account mutating SQLite write handlers (1_000..3_600_000; default 10_000). */
+  writeWindowMs: number;
+  /** Max mutating SQLite write requests per account within `writeWindowMs` (0 = unlimited; 0..10_000; default 60). */
+  maxWritesPerWindow: number;
 }
 
 export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
@@ -298,6 +305,8 @@ export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
   maxQueriesPerWindow: 120,
   maxPasswordChangesPerWindow: 5,
   maxUdpPacketsPerSec: 300,
+  writeWindowMs: 10_000,
+  maxWritesPerWindow: 60,
 };
 
 export interface ServerConfig {
@@ -713,6 +722,16 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       }
       return v;
     })(),
+    maxActiveMarketListings: (() => {
+      const v =
+        overrides.economy?.maxActiveMarketListings ??
+        extEcon.maxActiveMarketListings ??
+        DEFAULT_ECONOMY_CONFIG.maxActiveMarketListings;
+      if (!Number.isInteger(v) || v < 1 || v > 500) {
+        throw new RangeError(`economy.maxActiveMarketListings must be an integer in 1..500 (got ${v})`);
+      }
+      return v;
+    })(),
     guildInitialMemberLimit: (() => {
       const v =
         overrides.economy?.guildInitialMemberLimit ??
@@ -883,6 +902,24 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       return Number.isFinite(raw)
         ? Math.max(0, Math.min(100_000, Math.trunc(raw)))
         : DEFAULT_RATE_LIMIT_CONFIG.maxUdpPacketsPerSec;
+    })(),
+    writeWindowMs: (() => {
+      const raw =
+        overrides.rateLimits?.writeWindowMs ??
+        extRl.writeWindowMs ??
+        DEFAULT_RATE_LIMIT_CONFIG.writeWindowMs;
+      return Number.isFinite(raw)
+        ? Math.max(1_000, Math.min(3_600_000, Math.trunc(raw)))
+        : DEFAULT_RATE_LIMIT_CONFIG.writeWindowMs;
+    })(),
+    maxWritesPerWindow: (() => {
+      const raw =
+        overrides.rateLimits?.maxWritesPerWindow ??
+        extRl.maxWritesPerWindow ??
+        DEFAULT_RATE_LIMIT_CONFIG.maxWritesPerWindow;
+      return Number.isFinite(raw)
+        ? Math.max(0, Math.min(10_000, Math.trunc(raw)))
+        : DEFAULT_RATE_LIMIT_CONFIG.maxWritesPerWindow;
     })(),
   };
 

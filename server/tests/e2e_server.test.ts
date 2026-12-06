@@ -27992,9 +27992,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       settlement: Record<string, unknown>;
       rateLimits: Record<string, unknown>;
     };
-    expect(Object.keys(exRaw.economy).length).toBe(30);
+    expect(Object.keys(exRaw.economy).length).toBe(31);
     expect(Object.keys(exRaw.settlement).length).toBe(19);
-    expect(Object.keys(exRaw.rateLimits).length).toBe(21);
+    expect(Object.keys(exRaw.rateLimits).length).toBe(23);
     const chk = runCheckConfig("config.example.json");
     expect(chk).toContain("query=120/10000ms pwd=5 udp=300/s");
 
@@ -28261,7 +28261,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(prom).toContain("bnb_megaphone_rate_limited_total 1");
       expect(prom).toContain("bnb_report_rate_limited_total 1");
       expect(prom).toContain("bnb_square_room_rate_limited_total 1");
-      expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(23);
+      expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(24);
 
       // pruneRateLimitTrackers clears expired lastSquareRoomByCharId
       srv102.world.pruneRateLimitTrackers(Date.now() + 120_000);
@@ -28275,6 +28275,240 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         }
       }
       srv102.stop();
+    }
+  });
+
+  test("119) Phase 103: per-account SQLite write burst limiter (writeWindowMs/maxWritesPerWindow, 35 sites, no-op/exit exemptions, 24th counter), CS 285 empty map-list auth+query guard & externalized economy.maxActiveMarketListings", async () => {
+    // 1) Defaults, external JSON validation, clamping & check-config visibility
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    expect(defCfg.economy.maxActiveMarketListings).toBe(50);
+    expect(defCfg.rateLimits.writeWindowMs).toBe(10_000);
+    expect(defCfg.rateLimits.maxWritesPerWindow).toBe(60);
+
+    const parsed103 = parseExternalConfigJson(
+      JSON.stringify({
+        economy: { maxActiveMarketListings: 12 },
+        rateLimits: { writeWindowMs: 5_000, maxWritesPerWindow: 25 },
+      }),
+      3840,
+      3842,
+    );
+    expect(parsed103.economy?.maxActiveMarketListings).toBe(12);
+    expect(parsed103.rateLimits?.writeWindowMs).toBe(5_000);
+    expect(parsed103.rateLimits?.maxWritesPerWindow).toBe(25);
+    const parsedZero = parseExternalConfigJson(
+      JSON.stringify({ rateLimits: { maxWritesPerWindow: 0 } }),
+      3840,
+      3842,
+    );
+    expect(parsedZero.rateLimits?.maxWritesPerWindow).toBe(0);
+
+    for (const bad of [
+      { economy: { maxActiveMarketListings: 0 } },
+      { economy: { maxActiveMarketListings: 501 } },
+      { rateLimits: { writeWindowMs: 999 } },
+      { rateLimits: { writeWindowMs: 3_600_001 } },
+      { rateLimits: { maxWritesPerWindow: -1 } },
+      { rateLimits: { maxWritesPerWindow: 10_001 } },
+    ]) {
+      expect(() => parseExternalConfigJson(JSON.stringify(bad), 3840, 3842)).toThrow();
+    }
+    expect(() =>
+      loadConfig({ dbPath: ":memory:", economy: { ...defCfg.economy, maxActiveMarketListings: 0 } }),
+    ).toThrow(RangeError);
+    expect(() =>
+      loadConfig({ dbPath: ":memory:", economy: { ...defCfg.economy, maxActiveMarketListings: 501 } }),
+    ).toThrow(RangeError);
+    expect(() =>
+      loadConfig({ dbPath: ":memory:", economy: { ...defCfg.economy, maxActiveMarketListings: 2.5 } }),
+    ).toThrow(RangeError);
+
+    const nanCfg = loadConfig({
+      dbPath: ":memory:",
+      rateLimits: {
+        ...defCfg.rateLimits,
+        writeWindowMs: Number.NaN,
+        maxWritesPerWindow: Number.NaN,
+      },
+    });
+    expect(nanCfg.rateLimits.writeWindowMs).toBe(10_000);
+    expect(nanCfg.rateLimits.maxWritesPerWindow).toBe(60);
+    expect(runCheckConfig("config.example.json")).toContain("write=60/10000ms");
+
+    const srv103 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        extraShopItems: [
+          {
+            itemId: 9201,
+            category: 10,
+            name: "P103MarketItem",
+            resourceName: "Icon/Set_defaulticon",
+            desc: "test",
+            price: 100,
+            currency: "lucci",
+            quantity: 1,
+            days: 0,
+            marketable: true,
+            sellBackLucci: 50,
+          },
+        ],
+        economy: {
+          ...defCfg.economy,
+          maxActiveMarketListings: 2,
+        },
+        rateLimits: {
+          ...defCfg.rateLimits,
+          queryWindowMs: 60_000,
+          maxQueriesPerWindow: 1,
+          writeWindowMs: 60_000,
+          maxWritesPerWindow: 4,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    const waitNone = async (cli: TestClient, opcode: number, ms = 40) => {
+      expect(await cli.waitOpcode(opcode, ms).then(() => true, () => false)).toBe(false);
+    };
+    try {
+      // 2) Unauthenticated empty CS 285 (mapListStream SC 206) must be ignored
+      const unauth = await TestClient.open(srv103.ports.channelTcp);
+      openClients.push(unauth);
+      unauth.send(PacketWriter.withOpcode(285, 2));
+      await waitNone(unauth, 206, 40);
+      unauth.close();
+
+      const uA = await loginAndEnterChannel(srv103, "p103_a", "pw103", 1);
+      const uB = await loginAndEnterChannel(srv103, "p103_b", "pw103", 1);
+      openClients.push(uA.chClient, uB.chClient);
+      const chB = srv103.db.getCharacterByNickname("p103_b")!;
+
+      // Authenticated empty CS 285 uses query burst budget (NOT write burst budget)
+      const q0 = srv103.world.metrics.queryRateLimited;
+      const w0 = srv103.world.metrics.writeRateLimited;
+      uA.chClient.send(PacketWriter.withOpcode(285, 2));
+      await uA.chClient.waitOpcode(206);
+      uA.chClient.send(PacketWriter.withOpcode(285, 2));
+      await waitNone(uA.chClient, 206, 40);
+      expect(srv103.world.metrics.queryRateLimited).toBe(q0 + 1);
+      expect(srv103.world.metrics.writeRateLimited).toBe(w0);
+
+      // 3) Live economy.maxActiveMarketListings = 2 via CS 329 (uses 3 of uB's 4 write slots)
+      const m1 = srv103.db.addInventoryItem(chB.id, 9201, 1, 0, "", 0xff);
+      const m2 = srv103.db.addInventoryItem(chB.id, 9201, 1, 0, "", 0xff);
+      const m3 = srv103.db.addInventoryItem(chB.id, 9201, 1, 0, "", 0xff);
+      const listItem = (cli: TestClient, uid: number, price: number) => {
+        const w = PacketWriter.withOpcode(329, 2);
+        w.u32(uid).u32(price);
+        cli.send(w);
+      };
+      listItem(uB.chClient, m1.uid, 100);
+      expect((await uB.chClient.waitOpcode(284)).reader.u16()).toBe(0);
+      listItem(uB.chClient, m2.uid, 200);
+      expect((await uB.chClient.waitOpcode(284)).reader.u16()).toBe(0);
+      listItem(uB.chClient, m3.uid, 300);
+      expect((await uB.chClient.waitOpcode(284)).reader.u16()).toBe(-14 & 0xffff); // UMErrInvalidItem (at cap 2/2)
+      expect(srv103.db.getInventoryItem(chB.id, m3.uid)).not.toBeNull(); // item kept safely in inventory
+
+      // 4) Per-account write burst guard (uA has maxWritesPerWindow=4 independent of uB)
+      const memoRL0 = srv103.world.metrics.memoRateLimited;
+      const buy1001 = (cli: TestClient) => {
+        const w = PacketWriter.withOpcode(273, 2);
+        w.u32(1001);
+        cli.send(w);
+      };
+      buy1001(uA.chClient);
+      await uA.chClient.waitOpcode(200); // 1/4
+
+      const mac = PacketWriter.withOpcode(278, 2);
+      mac.u8(0).u8(0).u32(0).str("hi");
+      uA.chClient.send(mac);
+      await uA.chClient.waitOpcode(198); // 2/4 (does NOT touch memoRateLimited)
+
+      const delMemos = PacketWriter.withOpcode(303, 2);
+      delMemos.str("p103_a");
+      uA.chClient.send(delMemos);
+      await uA.chClient.waitOpcode(245); // 3/4
+
+      const cancelMkt = PacketWriter.withOpcode(330, 2);
+      cancelMkt.u32(999_999);
+      uA.chClient.send(cancelMkt);
+      await uA.chClient.waitOpcode(285); // 4/4
+      expect(srv103.world.metrics.writeRateLimited).toBe(0);
+      expect(srv103.world.metrics.memoRateLimited).toBe(memoRL0);
+
+      // uA quota exhausted (4/4) -> 5 further write opcodes all silently dropped (+5 writeRateLimited)
+      listItem(uA.chClient, 999_999, 100); // CS 329
+      const claimPkt = PacketWriter.withOpcode(332, 2);
+      claimPkt.u8(0).u32(100);
+      uA.chClient.send(claimPkt); // CS 332
+      const buyMkt = PacketWriter.withOpcode(333, 2);
+      buyMkt.u32(999_999);
+      uA.chClient.send(buyMkt); // CS 333
+      buy1001(uA.chClient); // CS 273
+      const sellPkt = PacketWriter.withOpcode(286, 2);
+      sellPkt.u32(999_999).u32(0);
+      uA.chClient.send(sellPkt); // CS 286
+      await new Promise((r) => setTimeout(r, 40));
+      expect(srv103.world.metrics.writeRateLimited).toBe(5);
+
+      // Empty/no-op actions MUST remain unblocked even while write quota is exhausted:
+      // (a) CS 277 saveMode=1, dirtyCnt=0, isShop=1 shop exit emits SC 100 cleanly
+      const exitShop = PacketWriter.withOpcode(277, 2);
+      exitShop.u8(1).u8(0).u16(0).u8(1).u8(1);
+      uA.chClient.send(exitShop);
+      await uA.chClient.waitOpcode(100);
+      // (b) CS 71 unchanged status_flag (0 -> 0)
+      const sameFlag = PacketWriter.withOpcode(71, 2);
+      sameFlag.u8(0);
+      uA.chClient.send(sameFlag);
+      // (c) CS 308 unsolicited couple reply (no pending proposal)
+      const noProp = PacketWriter.withOpcode(308, 2);
+      noProp.u8(0).u8(1);
+      uA.chClient.send(noProp);
+      // (d) CS 103 unchanged optionVal (0 -> 0) stays no-op, while changed (0 -> 1) increments writeRateLimited
+      const sameOpt = PacketWriter.withOpcode(103, 2);
+      sameOpt.u8(0).u8(0);
+      uA.chClient.send(sameOpt);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(srv103.world.metrics.writeRateLimited).toBe(5);
+      const diffOpt = PacketWriter.withOpcode(103, 2);
+      diffOpt.u8(0).u8(1);
+      uA.chClient.send(diffOpt);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(srv103.world.metrics.writeRateLimited).toBe(6);
+
+      // uB still has 1 remaining slot (3/4 used) -> CS 273 succeeds independently
+      buy1001(uB.chClient);
+      await uB.chClient.waitOpcode(200);
+      expect(srv103.world.metrics.writeRateLimited).toBe(6);
+
+      // Prometheus exposes bnb_write_rate_limited_total (24 total counters) & pruneRateLimitTrackers clears map
+      const prom = srv103.world.formatPrometheusMetrics();
+      expect(prom).toContain("bnb_write_rate_limited_total 6");
+      expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(24);
+      expect(srv103.world.writeAttemptsByAccount.size).toBe(2);
+      srv103.world.pruneRateLimitTrackers(Date.now() + 120_000);
+      expect(srv103.world.writeAttemptsByAccount.size).toBe(0);
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv103.stop();
     }
   });
 });

@@ -73,6 +73,7 @@ export function handleMarketBrowse(world: WorldState, session: ClientSession, r:
 export function handleMarketList(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || r.remaining < 8) return;
+  if (!world.allowWriteBurst(p.account.id)) return;
   const idOrItemId = r.u32();
   const price = r.u32();
   const w = PacketWriter.withOpcode(284, 3);
@@ -116,6 +117,7 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
     tab.subCat,
     world.config.economy.marketListingDays,
     world.stackableItemIds,
+    world.config.economy.maxActiveMarketListings,
   );
   if (!created) {
     w.u16(-14 & 0xffff); // sub_5DFE6D: UMErrInvalidItem
@@ -131,7 +133,8 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
 
 /** C->S 330 (sub_5DB948: u32 listingId): Cancel own listing -> S->C 285 (sub_5E0AFE: u16 res, u32 itemId). */
 export function handleMarketCancel(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated || r.remaining < 4) return;
+  if (!session.isAuthenticated || !session.primary || r.remaining < 4) return;
+  if (!world.allowWriteBurst(session.primary.account.id)) return;
   const listingOrItemId = r.u32();
   // Prefer exact primary-key listing.id across ALL local players (1P/2P) before falling back to item_id,
   // so 1P holding item_id === 2P's listing.id never cancels the wrong player's listing.
@@ -187,6 +190,7 @@ export function handleMarketClaim(world: WorldState, session: ClientSession, r: 
   const amountOrListingId = r.u32();
   const p = session.players[playerIdx];
   if (!p) return;
+  if (!world.allowWriteBurst(p.account.id)) return;
   const { claimed, remaining } = world.db.claimMarketProceeds(p.character.id, amountOrListingId);
   world.syncCharacterCache(p.character.id);
   const ch = world.db.getCharacterById(p.character.id) ?? p.character;
@@ -226,6 +230,7 @@ export function handleMarketClaim(world: WorldState, session: ClientSession, r: 
 export function handleMarketBuy(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || r.remaining < 4) return;
+  if (!world.allowWriteBurst(p.account.id)) return;
   const listingId = r.u32();
   const res = world.db.buyMarketListing(
     p.character.id,

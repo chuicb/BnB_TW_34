@@ -168,6 +168,7 @@ export function handleQueryBalance(world: WorldState, session: ClientSession): v
 export function handleBuyShopItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || r.remaining < 4) return;
+  if (!world.allowWriteBurst(p.account.id)) return;
   const shopItemId = r.u32();
   const periodOrOpt = r.remaining >= 4 ? r.u32() : 0;
 
@@ -318,6 +319,7 @@ function sendBuyFail(session: ClientSession, errCode: number): void {
 export function handleDeleteItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || r.remaining < 4) return;
+  if (!world.allowWriteBurst(p.account.id)) return;
   const firstId = r.u32();
   let secondId = 0;
   if (r.remaining === 4) {
@@ -386,6 +388,7 @@ export function handleShopItemCheck(world: WorldState, session: ClientSession, r
   const target = session.players[playerIdx];
   if (!target) return;
   const count = Math.min(255, r.u16());
+  if (count > 0 && !world.allowWriteBurst(target.account.id)) return;
   let claimedAny = false;
   for (let i = 0; i < count && r.remaining >= 8; i++) {
     const giftId = r.u32();
@@ -425,6 +428,7 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
     changes.push({ rawSlot: r.u8(), idOrItemId: r.u32() });
   }
   if (changes.length > 0) {
+    if (!world.allowWriteBurst(p.account.id)) return;
     const now = Date.now();
     world.db.db.transaction(() => {
       for (const { rawSlot, idOrItemId } of changes) {
@@ -511,6 +515,7 @@ export function handleSetMacro(world: WorldState, session: ClientSession, r: Pac
   const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64));
   const p = session.players[playerIdx];
   if (!p) return;
+  if (!world.allowWriteBurst(p.account.id)) return;
 
   const existing = world.db.getMacros(p.character.id)[macroSlot];
   if (!existing || existing.item_id !== itemUid || existing.text !== text) {
@@ -533,6 +538,7 @@ export function handleBatchUpdateItemText(world: WorldState, session: ClientSess
     updates.push({ idOrItemId, text });
   }
   if (updates.length > 0) {
+    if (!world.allowWriteBurst(p.account.id)) return;
     const now = Date.now();
     world.db.db.transaction(() => {
       for (const u of updates) {
@@ -583,6 +589,7 @@ export function handleRequestStringTable(world: WorldState, session: ClientSessi
 export function handleSendGift(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || r.remaining < 8) return;
+  if (!world.allowWriteBurst(p.account.id)) return;
   const shopItemId = r.u32();
   const targetName = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim();
   if (r.remaining < 2) return;
@@ -822,6 +829,8 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
  */
 export function handleExtendItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining === 0) {
+    if (!session.isAuthenticated || !session.primary) return;
+    if (!world.allowQueryBurst(session.primary.account.id)) return;
     const p206 = PacketWriter.withOpcode(206, 3);
     p206.smartStream(world.mapListStream.encoded);
     session.send(p206);
@@ -829,6 +838,7 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
   }
   const p = session.primary;
   if (!p) return;
+  if (!world.allowWriteBurst(p.account.id)) return;
   const rawId = r.remaining >= 4 ? r.u32() : 0;
   const now = Date.now();
   const resolved = resolveSessionItemById(world, session, rawId, now);
@@ -910,6 +920,7 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
 export function handleSellItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || r.remaining < 4) return;
+  if (!world.allowWriteBurst(p.account.id)) return;
   const first = r.u32();
   const second = r.remaining >= 4 ? r.u32() : 0;
   const now = Date.now();
@@ -976,6 +987,7 @@ export function handleSellItem(world: WorldState, session: ClientSession, r: Pac
 export function handleRenameCharacter(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
+  if (!world.allowWriteBurst(p.account.id)) return;
   let playerIdx = 0;
   let itemUid = 0;
   let newName = "";
@@ -1170,7 +1182,8 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
  * NOTE: Never send S->C 214(2, id, 0) here — sub_58991E treats field 1 as Lucci reward!
  */
 export function handleClaimGift(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated || r.remaining < 4) return;
+  if (!session.isAuthenticated || !session.primary || r.remaining < 4) return;
+  if (!world.allowWriteBurst(session.primary.account.id)) return;
   const targetId = r.u32();
   // Gift IDs are globally unique primary keys; check all local session players (1P/2P) safely.
   for (const pl of session.players) {
@@ -1189,7 +1202,8 @@ export function handleClaimGift(world: WorldState, session: ClientSession, r: Pa
  * Safely acknowledges with S->C 214(u32 0) without granting fake Lucci.
  */
 export function handleRejectGift(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || !session.primary) return;
+  if (!world.allowWriteBurst(session.primary.account.id)) return;
   const first = r.remaining >= 4 ? r.u32() : 0;
   if (r.remaining === 0 && first > 0) {
     for (const pl of session.players) {
@@ -1273,6 +1287,7 @@ export function handleMyPageShopSync(world: WorldState, session: ClientSession):
 export function handleGachaponSpin(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || r.remaining < 4) return;
+  if (!world.allowWriteBurst(p.account.id)) return;
   const gachaItemId = r.u32();
   const w = PacketWriter.withOpcode(255, 3);
   // Reject non-ticket itemIds so players cannot burn cheap Lucci items (e.g. needle 1001) as gachapon tickets.
@@ -1420,6 +1435,7 @@ export function handleShopExtQuery(
       session.send(w);
       return;
     }
+    if (!world.allowWriteBurst(target.account.id)) return;
     const prize = pickWeightedShopItem(world.eggPool, world.shopItems, undefined, world.packageMap);
     const now = Date.now();
     const expireMs = prize.days > 0 ? now + prize.days * 86_400_000 : 0;
@@ -1589,7 +1605,8 @@ function resolveGuildMasterItemUser(
  *    [if 0: u32 itemId (sub_606E15 compares *(entry+0)), u8 playerIdx (0=1P, 1=2P)]).
  */
 export function handleUseGuildMarkItem(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated || r.remaining < 4) return;
+  if (!session.isAuthenticated || !session.primary || r.remaining < 4) return;
+  if (!world.allowWriteBurst(session.primary.account.id)) return;
   const idOrItemId = r.u32();
   const markCode = r.remaining >= 4 ? r.u32() : 0;
   const w = PacketWriter.withOpcode(353, 3);
@@ -1624,7 +1641,8 @@ export function handleUseGuildMarkItem(world: WorldState, session: ClientSession
  *    [if 0: u32 itemId (sub_606E15 compares *(entry+0)), u8 playerIdx (0=1P, 1=2P)]).
  */
 export function handleUseGuildLimitItem(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated || r.remaining < 4) return;
+  if (!session.isAuthenticated || !session.primary || r.remaining < 4) return;
+  if (!world.allowWriteBurst(session.primary.account.id)) return;
   const idOrItemId = r.u32();
   const w = PacketWriter.withOpcode(356, 3);
   const resolved = resolveGuildMasterItemUser(world, session, idOrItemId, "guild_limit");

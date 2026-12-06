@@ -1900,10 +1900,12 @@ export class GameDatabase {
     subCat = 0,
     listingDays = 3,
     stackableItemIds?: ReadonlySet<number>,
+    maxActiveListings = 50,
   ): MarketListingRow | null {
     const cleanPrice = Math.trunc(price);
     if (!Number.isFinite(price) || cleanPrice <= 0 || cleanPrice > MAX_U32) return null;
     const safeDays = Math.min(365, Math.max(1, Math.trunc(Number.isFinite(listingDays) ? listingDays : 3)));
+    const safeMaxActive = clampInt(maxActiveListings, 50, 1, 500);
     return this.db.transaction(() => {
       const now = Date.now();
       this.reclaimExpiredMarketListings(now, stackableItemIds);
@@ -1912,7 +1914,7 @@ export class GameDatabase {
           .query("SELECT COUNT(*) AS c FROM market_listings WHERE seller_id = ? AND status = 0")
           .get(sellerId) as { c: number }
       ).c;
-      if (activeCnt >= 50) return null;
+      if (activeCnt >= safeMaxActive) return null;
       const item = this.getInventoryItem(sellerId, itemUid);
       if (!item) return null;
       // Reject currently equipped or already-expired timed items from being listed on UserMarket.

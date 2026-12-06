@@ -67,6 +67,7 @@ export interface WorldMetrics {
   megaphoneRateLimited: number;
   reportRateLimited: number;
   squareRoomRateLimited: number;
+  writeRateLimited: number;
 }
 
 export interface AuthTokenEntry {
@@ -284,6 +285,8 @@ export class WorldState {
   public readonly queryAttemptsByAccount = new Map<number, number[]>();
   /** Per-account password-change (C->S 36) Argon2id attempt timestamps (blocks valid-password hash CPU DoS). */
   public readonly passwordChangeAttemptsByAccount = new Map<number, number[]>();
+  /** Per-account mutating SQLite write timestamps (sliding window against economy/market/guild write floods). */
+  public readonly writeAttemptsByAccount = new Map<number, number[]>();
   /** Per-IP failed login attempt timestamps (sliding window against password stuffing). */
   public readonly loginFailuresByIp = new Map<string, number[]>();
   /** Per-IP unauthenticated account registration timestamps (sliding window against account flood). */
@@ -343,6 +346,7 @@ export class WorldState {
     megaphoneRateLimited: 0,
     reportRateLimited: 0,
     squareRoomRateLimited: 0,
+    writeRateLimited: 0,
   };
   /** Square PK / shortcut room reservations: "roomId:roomKey" -> { channelId, allowedCharIds (empty = open) }. */
   public readonly squareReservedRooms = new Map<
@@ -517,6 +521,8 @@ export class WorldState {
       `bnb_report_rate_limited_total ${snap.counters.reportRateLimited}`,
       `# TYPE bnb_square_room_rate_limited_total counter`,
       `bnb_square_room_rate_limited_total ${snap.counters.squareRoomRateLimited}`,
+      `# TYPE bnb_write_rate_limited_total counter`,
+      `bnb_write_rate_limited_total ${snap.counters.writeRateLimited}`,
     ];
     return `${lines.join("\n")}\n`;
   }
@@ -895,6 +901,20 @@ export class WorldState {
     return ok;
   }
 
+  /** Gate per-account mutating SQLite write handlers (market/shop/guild/couple/inventory/exchange writes). */
+  public allowWriteBurst(accountId: number, now = Date.now()): boolean {
+    const rl = this.config.rateLimits;
+    const ok = this.consumeSlidingWindow(
+      this.writeAttemptsByAccount,
+      accountId,
+      rl.writeWindowMs,
+      rl.maxWritesPerWindow,
+      now,
+    );
+    if (!ok) this.metrics.writeRateLimited++;
+    return ok;
+  }
+
   public pruneRateLimitTrackers(now = Date.now()): void {
     const rl = this.config.rateLimits;
     const qmarkCutoff = now - Math.max(60_000, rl.qmarkCooldownMs);
@@ -948,6 +968,12 @@ export class WorldState {
       const kept = arr.filter((ts) => ts >= loginCutoff);
       if (kept.length === 0) this.passwordChangeAttemptsByAccount.delete(k);
       else if (kept.length !== arr.length) this.passwordChangeAttemptsByAccount.set(k, kept);
+    }
+    const writeCutoff = now - rl.writeWindowMs;
+    for (const [k, arr] of this.writeAttemptsByAccount) {
+      const kept = arr.filter((ts) => ts >= writeCutoff);
+      if (kept.length === 0) this.writeAttemptsByAccount.delete(k);
+      else if (kept.length !== arr.length) this.writeAttemptsByAccount.set(k, kept);
     }
     for (const [ip, arr] of this.loginFailuresByIp) {
       const kept = arr.filter((ts) => ts >= loginCutoff);
