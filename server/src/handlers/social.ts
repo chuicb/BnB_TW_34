@@ -642,9 +642,11 @@ export function handleGuildBasicInfo(
   guildId: number,
   playerIdx = 0,
 ): void {
-  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
+  if (!session.isAuthenticated || !session.primary) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const g = guildId > 0 ? world.db.getGuildById(guildId) : null;
-  const p = session.players[playerIdx] ?? session.primary;
+  // Strict playerIdx lookup so an out-of-range index on a 1P session reports myGrade=0 instead of leaking 1P's rank.
+  const p = session.players[playerIdx];
   if (p) {
     p.character = world.db.getCharacterById(p.character.id) ?? p.character;
   }

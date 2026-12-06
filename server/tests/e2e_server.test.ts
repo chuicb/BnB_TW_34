@@ -28842,4 +28842,215 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv104.stop();
     }
   });
+
+  test("121) Phase 105: banned/dup-slot Argon2id CPU-DoS accounting (CS 2/29), CS 6/37 re-auth & CS 279 empty-inventory guards, idle CS 12 / CS 76 pwd-oracle / CS 77 / CS 81 fallback guards & strict CS 335 playerIdx", async () => {
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    const srv105 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        rateLimits: {
+          ...defCfg.rateLimits,
+          loginWindowMs: 60_000,
+          maxLoginFailsPerIp: 3,
+          queryWindowMs: 60_000,
+          maxQueriesPerWindow: 1,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    const waitNone = async (cli: TestClient, opcode: number, ms = 40) => {
+      expect(await cli.waitOpcode(opcode, ms).then(() => true, () => false)).toBe(false);
+    };
+    const countIpFails = () =>
+      [...srv105.world.loginFailuresByIp.values()].reduce((sum, arr) => sum + arr.length, 0);
+    try {
+      // 1) Banned account login (CS 2 & CS 29) & duplicate 1P==2P login (CS 2) count toward loginFailuresByIp
+      const { account: banAcc } = await srv105.db.createAccount("p105_ban", "pw105", "p105_ban");
+      srv105.db.db.query("UPDATE accounts SET ban_until = ? WHERE id = ?").run(Date.now() + 86_400_000, banAcc.id);
+      await srv105.db.createAccount("p105_dup", "pw105", "p105_dup");
+
+      const lc = await TestClient.open(srv105.ports.loginTcp);
+      openClients.push(lc);
+      expect(countIpFails()).toBe(0);
+
+      // (a) CS 2 banned account -> wire-exact SC 4(4) + 1 IP failure
+      const lgBan = PacketWriter.withOpcode(2, 2);
+      lgBan.u8(1)
+        .encStr("p105_ban", ENC_STR_KEY_USER)
+        .encStr("pw105", ENC_STR_KEY_PASS)
+        .raw(new Uint8Array(16))
+        .u32(0)
+        .u32(ipv4ToHostU32("127.0.0.1"));
+      lc.send(lgBan);
+      expect((await lc.waitOpcode(4)).reader.u8()).toBe(4);
+      expect(countIpFails()).toBe(1);
+
+      // (b) CS 29 banned account -> wire-exact SC 33(4) + 2nd IP failure
+      const secBan = PacketWriter.withOpcode(29, 2);
+      secBan.str("p105_ban").str("pw105");
+      lc.send(secBan);
+      expect((await lc.waitOpcode(33)).reader.u8()).toBe(4);
+      expect(countIpFails()).toBe(2);
+
+      // (c) CS 2 same account in 1P & 2P -> SC 4(2) + 3rd IP failure (reaches maxLoginFailsPerIp=3!)
+      const lgDup = PacketWriter.withOpcode(2, 2);
+      lgDup.u8(2)
+        .encStr("p105_dup", ENC_STR_KEY_USER)
+        .encStr("pw105", ENC_STR_KEY_PASS)
+        .encStr("p105_dup", ENC_STR_KEY_USER)
+        .encStr("pw105", ENC_STR_KEY_PASS)
+        .raw(new Uint8Array(16))
+        .u32(0)
+        .u32(ipv4ToHostU32("127.0.0.1"));
+      lc.send(lgDup);
+      expect((await lc.waitOpcode(4)).reader.u8()).toBe(2);
+      expect(countIpFails()).toBe(3);
+
+      // (d) 4th attempt on CS 29 is now blocked BEFORE Argon2id with SC 33(3 = NCBlackByFail)!
+      const authRL0 = srv105.world.metrics.authRateLimited;
+      const secBlocked = PacketWriter.withOpcode(29, 2);
+      secBlocked.str("p105_ban").str("pw105");
+      lc.send(secBlocked);
+      expect((await lc.waitOpcode(33)).reader.u8()).toBe(3);
+      expect(srv105.world.metrics.authRateLimited).toBe(authRL0 + 1);
+
+      // Clear IP failure tracker so subsequent test accounts can log in cleanly
+      srv105.world.loginFailuresByIp.clear();
+
+      // 2) Strict CS 335 playerIdx (1P guild master querying playerIdx=1 must get myGrade=0, no 1P rank leak!)
+      const uG = await loginAndEnterChannel(srv105, "p105_gm", "pw105", 1);
+      openClients.push(uG.chClient);
+      const chG = srv105.db.getCharacterByNickname("p105_gm")!;
+      const guild = srv105.db.createGuild(chG.id, "P105Guild", "", "", "")!;
+      srv105.world.syncCharacterCache(chG.id);
+
+      const q335Oob = PacketWriter.withOpcode(335, 2);
+      q335Oob.u8(1).u32(guild.id); // 1P session has NO playerIdx=1
+      uG.chClient.send(q335Oob);
+      const r295Oob = (await uG.chClient.waitOpcode(295)).reader;
+      expect(r295Oob.u32()).toBe(0); // myGrade === 0 (NOT 3 = master!)
+      expect(r295Oob.u8()).toBe(1); // public guild info still returned
+
+      // Reset query tracker for uG and confirm valid playerIdx=0 still returns myGrade=3 (master)
+      srv105.world.queryAttemptsByAccount.clear();
+      const q335Ok = PacketWriter.withOpcode(335, 2);
+      q335Ok.u8(0).u32(guild.id);
+      uG.chClient.send(q335Ok);
+      expect((await uG.chClient.waitOpcode(295)).reader.u32()).toBe(3);
+
+      // 3) CS 6 re-auth & CS 279 empty-update full-inventory guards (maxQueriesPerWindow=1)
+      const uA = await loginAndEnterChannel(srv105, "p105_a", "pw105", 1);
+      openClients.push(uA.chClient);
+      while (await uA.chClient.waitOpcode(196, 10).then(() => true, () => false)) {}
+      const qA0 = srv105.world.metrics.queryRateLimited;
+      // 1st empty CS 279 (playerIdx=0, count=0) succeeds -> SC 196 (1/1)
+      const empty279 = () => {
+        const w = PacketWriter.withOpcode(279, 2);
+        w.u8(0).u8(0);
+        uA.chClient.send(w);
+      };
+      empty279();
+      await uA.chClient.waitOpcode(196);
+      // 2nd empty CS 279 dropped (does NOT dump full inventory!)
+      empty279();
+      await waitNone(uA.chClient, 196, 40);
+      expect(srv105.world.metrics.queryRateLimited).toBe(qA0 + 1);
+      // Re-sending CS 6 on already-authenticated socket while quota exhausted is also dropped!
+      const re6 = PacketWriter.withOpcode(6, 2);
+      re6.u8(1).str("p105_a").u32(uA.authKey);
+      uA.chClient.send(re6);
+      await waitNone(uA.chClient, 196, 40);
+      expect(srv105.world.metrics.queryRateLimited).toBe(qA0 + 2);
+
+      // 4) CS 37 initial shop auth succeeds even with exhausted query quota; repeat CS 37 re-auth is throttled
+      const shopA = await TestClient.open(srv105.ports.shopTcp);
+      openClients.push(shopA);
+      const send37 = () => {
+        const w = PacketWriter.withOpcode(37, 2);
+        w.u8(1).u8(1).str("p105_a").u32(uA.authKey).u8(0).u32(srv105.world.itemCatalogStream.streamHash);
+        shopA.send(w);
+      };
+      send37(); // initial auth (session.isAuthenticated === false) -> MUST pass!
+      await shopA.waitOpcode(196);
+      send37(); // repeat re-auth on already-authenticated shop socket -> dropped!
+      await waitNone(shopA, 196, 40);
+      expect(srv105.world.metrics.queryRateLimited).toBe(qA0 + 3);
+
+      // 5) CS 76 missing-room scan & password-oracle protection (exact match also rejected when quota exhausted!),
+      //    plus CS 77 quick join & CS 81 fallback guards
+      const uHost = await loginAndEnterChannel(srv105, "p105_h", "pw105", 1);
+      const uJoin = await loginAndEnterChannel(srv105, "p105_j", "pw105", 1);
+      openClients.push(uHost.chClient, uJoin.chClient);
+      const mkPwd = PacketWriter.withOpcode(75, 2);
+      mkPwd.str("SecretRoom").str("s3cr3t").u8(1).u8(0).u8(0).u32(1);
+      uHost.chClient.send(mkPwd);
+      await uHost.chClient.waitOpcode(82);
+      const pwdRoom = [...srv105.world.roomsByChannel.get(1)!.values()][0]!;
+
+      const qJ0 = srv105.world.metrics.queryRateLimited;
+      // 1st wrong password -> SC 83(1 = WrongPassword), consumes 1/1 query slot
+      const tryJoin = (rid: number, rkey: number, pwd: string) => {
+        const w = PacketWriter.withOpcode(76, 2);
+        w.u16(rid).u32(rkey).str(pwd).u8(1).u8(0);
+        uJoin.chClient.send(w);
+      };
+      tryJoin(pwdRoom.roomId, pwdRoom.roomKey, "wrong1");
+      expect((await uJoin.chClient.waitOpcode(83)).reader.u8()).toBe(1);
+      // Even guessing the EXACT right password while quota is exhausted is dropped (no silent brute-force oracle!)
+      tryJoin(pwdRoom.roomId, pwdRoom.roomKey, "s3cr3t");
+      await waitNone(uJoin.chClient, 82, 35);
+      await waitNone(uJoin.chClient, 83, 35);
+      expect(srv105.world.metrics.queryRateLimited).toBe(qJ0 + 1);
+      // Missing room scan also throttled
+      tryJoin(9999, 12345, "");
+      await waitNone(uJoin.chClient, 83, 35);
+      expect(srv105.world.metrics.queryRateLimited).toBe(qJ0 + 2);
+      // CS 77 quick join throttled
+      const qj = PacketWriter.withOpcode(77, 2);
+      qj.u8(1).u8(0).u8(0xff);
+      uJoin.chClient.send(qj);
+      await waitNone(uJoin.chClient, 84, 35);
+      expect(srv105.world.metrics.queryRateLimited).toBe(qJ0 + 3);
+      // CS 81 nonexistent room fallback sendRoomListPage throttled
+      while (await uJoin.chClient.waitOpcode(70, 10).then(() => true, () => false)) {}
+      const ret81 = PacketWriter.withOpcode(81, 2);
+      ret81.u16(9999).u32(12345);
+      uJoin.chClient.send(ret81);
+      await waitNone(uJoin.chClient, 70, 35);
+      expect(srv105.world.metrics.queryRateLimited).toBe(qJ0 + 4);
+
+      // 6) CS 12 (handleLeaveChannel): real channel departure succeeds unconditionally even with exhausted quota,
+      //    while repeat idle CS 12 at select_server is throttled!
+      while (await uJoin.chClient.waitOpcode(10, 10).then(() => true, () => false)) {}
+      while (await uJoin.chClient.waitOpcode(12, 10).then(() => true, () => false)) {}
+      const qBeforeLeave = srv105.world.metrics.queryRateLimited;
+      uJoin.chClient.send(PacketWriter.withOpcode(12, 2));
+      await uJoin.chClient.waitOpcode(10);
+      await uJoin.chClient.waitOpcode(12);
+      expect(srv105.world.metrics.queryRateLimited).toBe(qBeforeLeave); // real departure NOT blocked
+      uJoin.chClient.send(PacketWriter.withOpcode(12, 2));
+      await waitNone(uJoin.chClient, 10, 35);
+      await waitNone(uJoin.chClient, 12, 35);
+      expect(srv105.world.metrics.queryRateLimited).toBe(qBeforeLeave + 1); // idle spam throttled!
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv105.stop();
+    }
+  });
 });

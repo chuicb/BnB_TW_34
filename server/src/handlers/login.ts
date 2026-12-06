@@ -236,6 +236,9 @@ export async function handleLoginAuth(
         // CA.exe sub_5D5042: code 1 = ErrLoginNotRegistered ("帳號或密碼錯誤")
         sendLoginFail(session, 1);
       } else {
+        // Banned accounts still pass full Argon2id verification above to prevent ban enumeration;
+        // record against per-IP login failure window so banned credentials cannot CPU-DoS Argon2id.
+        recordLoginFailure(world, clientIp, Date.now());
         if (session.closed) return;
         // code 4 = ErrLoginConnectionForbidden / ErrLoginConnectionForbiddenUntil (sub_5D5042)
         // Reads u8 playerIdx, u16 month, u16 day (0, 0 = permanent ban; else %d月%d號後解除鎖定)
@@ -260,6 +263,7 @@ export async function handleLoginAuth(
 
     // Prevent the same account from being bound to both 1P and 2P on one session.
     if (verified.some((a) => a.account.id === res.account.id)) {
+      recordLoginFailure(world, clientIp, Date.now());
       sendLoginFail(session, 2);
       return;
     }
@@ -602,11 +606,11 @@ export async function handleSecondaryAuth(
   }
   const auth = await world.db.verifyLogin(username, password, false);
   if (!auth.ok) {
+    recordLoginFailure(world, clientIp, Date.now());
     if (auth.code === "banned") {
       if (!session.closed) sendCode(4); // NCBlockByWarning
       return;
     }
-    recordLoginFailure(world, clientIp, Date.now());
     if (!session.closed) sendCode(auth.code === "not_found" ? 1 : 2); // 1=NCNotExistUser, 2=NCPWNotMatch
     return;
   }
@@ -841,6 +845,8 @@ export function handleSelectChannel(world: WorldState, session: ClientSession, r
  */
 export function handleSessionAuth(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 1) return;
+  // Throttle repeated C->S 6 re-auth on an already-authenticated socket (blocks full-inventory + SmartStream flood).
+  if (session.isAuthenticated && session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   const count = Math.min(2, Math.max(1, r.u8()));
   const entries: Array<{ userId: string; authKey: number }> = [];
   const startPos = r.offset;
@@ -1206,6 +1212,8 @@ export function sendLobbyTopUsers(world: WorldState, session: ClientSession): vo
 /** C->S 37: Shop / Market socket authentication. */
 export function handleShopMarketAuth(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 2) return;
+  // Throttle repeated C->S 37 re-auth on an already-authenticated socket (blocks catalog SmartStream + full-inventory flood).
+  if (session.isAuthenticated && session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   const destType = r.u8(); // 1 = shop, 2 = market
   const count = Math.min(2, Math.max(1, r.u8()));
   const authed: ClientSession["players"] = [];
@@ -1356,7 +1364,14 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
 
 /** C->S 12: leave current channel (or square) back to server select. */
 export function handleLeaveChannel(world: WorldState, session: ClientSession): void {
+  if (!session.isAuthenticated) return;
   const prevChannelId = session.channelId;
+  const wasActive =
+    session.roomId !== null ||
+    session.squareSlot >= 0 ||
+    (session.service === "channel" && prevChannelId > 0) ||
+    session.stage !== "select_server";
+  if (!wasActive && session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   leaveCurrentRoom(world, session);
   if (session.service === "square" || session.squareSlot >= 0) {
     leaveSquare(world, session);

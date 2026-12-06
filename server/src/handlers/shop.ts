@@ -548,6 +548,8 @@ export function handleBatchUpdateItemText(world: WorldState, session: ClientSess
         }
       }
     })();
+  } else if (!world.allowQueryBurst(p.account.id)) {
+    return;
   }
   sendFullInventory(world, session);
 }

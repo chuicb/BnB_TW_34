@@ -450,6 +450,7 @@ export function handleJoinRoom(world: WorldState, session: ClientSession, r: Pac
     }
   }
   if (!room || (roomKey !== 0 && room.roomKey !== roomKey)) {
+    if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
     sendJoinFail(session, 2); // CantJoinRoom
     return;
   }
@@ -469,9 +470,13 @@ export function handleJoinRoom(world: WorldState, session: ClientSession, r: Pac
     sendJoinFail(session, 2); // CantJoinRoom
     return;
   }
-  if (room.password.length > 0 && room.password !== password && !isInvited) {
-    sendJoinFail(session, 1); // WrongPassword (sub_4E5BAD)
-    return;
+  if (room.password.length > 0 && !isInvited) {
+    // Gate BEFORE comparing password so an attacker cannot brute-force silently after exhausting quota.
+    if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
+    if (room.password !== password) {
+      sendJoinFail(session, 1); // WrongPassword (sub_4E5BAD)
+      return;
+    }
   }
 
   const openSlots = room.slots.filter((s) => s.slotIdx < room.maxPlayers && s.state === "open");
@@ -511,6 +516,7 @@ function tryReadPasswordJoin(r: PacketReader): { password: string; charIds: numb
 /** C->S 77: Quick join -> S->C 84 (sub_4E62D9 -> 4F2C2E: u8 0, u16 id, u32 key, u8 mode, u8 slot; fail: u8 2). */
 export function handleQuickJoin(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.isAuthenticated) return;
+  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   const pCnt = r.remaining >= 1 ? Math.min(2, Math.max(1, r.u8())) : 1;
   const charIds: number[] = [];
   for (let i = 0; i < pCnt && r.remaining >= 1; i++) charIds.push(r.u8());
@@ -576,6 +582,7 @@ export function handleReturnToRoom(world: WorldState, session: ClientSession, r:
       return;
     }
   }
+  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   sendRoomListPage(world, session, 0);
 }
 
