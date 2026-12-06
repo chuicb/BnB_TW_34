@@ -325,7 +325,7 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
   // Validate eagerly at startup so hostnames fail fast with a clear message (CA.exe wire fields require IPv4).
   ipv4ToHostU32(publicIp);
 
-  const rawLogFormat = overrides.logFormat ?? process.env.BNB_LOG_FORMAT ?? "text";
+  const rawLogFormat = (overrides.logFormat ?? nonEmptyEnv("BNB_LOG_FORMAT") ?? "text").trim().toLowerCase();
   const logFormat: LogFormat = rawLogFormat === "json" ? "json" : "text";
   const extEcon = ext?.economy ?? {};
   const economy: EconomyConfig = {
@@ -495,7 +495,7 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
   }));
 
   return {
-    bindHost: overrides.bindHost ?? process.env.BNB_BIND_HOST ?? "0.0.0.0",
+    bindHost: (overrides.bindHost ?? nonEmptyEnv("BNB_BIND_HOST") ?? "0.0.0.0").trim(),
     publicIp,
     loginPort,
     loginUdpPort:
@@ -505,8 +505,8 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     shopPort,
     squarePort,
     udpRelayPort,
-    dbPath: overrides.dbPath ?? process.env.BNB_DB_PATH ?? "data/bnb_tw34.db",
-    assetsDir: overrides.assetsDir ?? process.env.BNB_ASSETS_DIR ?? "..",
+    dbPath: (overrides.dbPath ?? nonEmptyEnv("BNB_DB_PATH") ?? "data/bnb_tw34.db").trim(),
+    assetsDir: (overrides.assetsDir ?? nonEmptyEnv("BNB_ASSETS_DIR") ?? "..").trim(),
     autoRegister: overrides.autoRegister ?? (process.env.BNB_AUTO_REGISTER ?? "true") !== "false",
     enableOpenGmCommands:
       overrides.enableOpenGmCommands ?? process.env.BNB_OPEN_GM_COMMANDS === "true",

@@ -239,8 +239,12 @@ export class ClientSession {
     }
     try {
       const written = this.socket.write(data);
+      if (written < 0) {
+        this.close();
+        return;
+      }
       if (written < data.length) {
-        this.enqueueTx(data.subarray(written));
+        this.enqueueTx(written > 0 ? data.subarray(written) : data);
       }
     } catch {
       this.close();

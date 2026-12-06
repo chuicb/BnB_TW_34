@@ -118,6 +118,13 @@ export function handleMapLoaded(world: WorldState, session: ClientSession): void
 
 const MAX_ACTIVE_ROOM_BOMBS = 512;
 
+/** Allocate next room bomb/object ID strictly in `1..0xFFFE` (CA.exe sub_50DFBD treats 0xFFFF as unassigned). */
+function allocRoomObjId(room: GameRoom): number {
+  const id = room.nextBombId >= 1 && room.nextBombId <= 0xfffe ? room.nextBombId : 1;
+  room.nextBombId = id >= 0xfffe ? 1 : id + 1;
+  return id;
+}
+
 /** C->S 107: Place water bomb -> S->C 140 (sub_5186CA). */
 export function handlePlaceBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
@@ -144,8 +151,7 @@ export function handlePlaceBomb(world: WorldState, session: ClientSession, r: Pa
   }
 
   // Wrap within 1..0xFFFE: sub_50DFBD uses -1 (0xFFFF) as "unassigned serverBombId".
-  const serverBombId = room.nextBombId >= 1 && room.nextBombId <= 0xfffe ? room.nextBombId : 1;
-  room.nextBombId = serverBombId >= 0xfffe ? 1 : serverBombId + 1;
+  const serverBombId = allocRoomObjId(room);
   // Cap active tracked bombs per room to prevent unbounded memory growth in long matches.
   while (room.bombs.size >= MAX_ACTIVE_ROOM_BOMBS) {
     const oldest = room.bombs.keys().next().value;
@@ -373,7 +379,7 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
   const x = r.u16();
   const y = r.u16();
   const victim = room.slots[slotIdx];
-  if (!victim) return;
+  if (!victim || (victim.state !== "player" && victim.state !== "ai")) return;
   const isHost = room.slots[room.hostSlot]?.session === session;
   const isVictim = victim.session === session;
 
@@ -552,7 +558,7 @@ export function handleDropItems(world: WorldState, session: ClientSession, r: Pa
     const itemId = r.u8();
     const tileY = r.u8();
     const tileX = r.u8();
-    const objId = (room.nextBombId++ & 0xff) || 1;
+    const objId = (allocRoomObjId(room) & 0xff) || 1;
     w.u8(itemId);
     w.u8(objId);
     w.u8(tileY);
@@ -919,8 +925,10 @@ export function handleNextStageRequest(world: WorldState, session: ClientSession
 export function handleComboAction(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || r.remaining < 3) return;
+  const slot = r.u8();
+  if (!canControlSlot(room, session, slot) && !isRoomHost(room, session)) return;
   const w = PacketWriter.withOpcode(157, 3);
-  w.u8(r.u8());
+  w.u8(slot);
   w.u8(r.u8());
   w.u8(r.u8());
   broadcastRoom(world, room, w);
@@ -1025,7 +1033,7 @@ export function handleTerritoryCapture(world: WorldState, session: ClientSession
   w.u8(1); // scorePerTile (sub_531842 L36: v6 = tileCnt * R_u8)
   w.u8(objs.length);
   for (const [type, ox, oy] of objs) {
-    const objId = (room.nextBombId++ & 0xff) || 1;
+    const objId = (allocRoomObjId(room) & 0xff) || 1;
     w.u8(objId);
     w.u8(type);
     w.u8(ox);
@@ -1051,8 +1059,10 @@ export function handleModeTimerDone(world: WorldState, session: ClientSession): 
 export function handlePlayerSpecialInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || r.remaining < 4) return;
+  const slot = r.u8();
+  if (!canControlSlot(room, session, slot) && !isRoomHost(room, session)) return;
   const w = PacketWriter.withOpcode(183, 3);
-  w.u8(r.u8());
+  w.u8(slot);
   w.u8(r.u8());
   w.u8(r.u8());
   w.u8(r.u8());
@@ -1067,12 +1077,14 @@ export function handleBattleSyncGeneric(world: WorldState, session: ClientSessio
   const room = getPlayingRoom(world, session);
   if (!room || r.remaining < 4) return;
   const slot = r.u16();
+  if (!canControlSlot(room, session, slot) && !isRoomHost(room, session)) return;
   const subType = r.u16();
+  if (subType === 4 && r.remaining < 2) return; // sub_523AB4 unconditionally reads u16 cnt when subType === 4
   const w = PacketWriter.withOpcode(278, 3);
   w.u16(slot);
   w.u16(subType);
-  if (subType === 4 && r.remaining >= 2) {
-    const cnt = Math.min(r.u16(), Math.floor(r.remaining / 6));
+  if (subType === 4) {
+    const cnt = Math.min(256, r.u16(), Math.floor(r.remaining / 6));
     w.u16(cnt);
     for (let i = 0; i < cnt; i++) {
       w.u16(r.u16());
@@ -1113,8 +1125,10 @@ export function handleScriptBomb(world: WorldState, session: ClientSession, r: P
 export function handleAiBattleVoice(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || r.remaining < 6) return;
+  const slotIdx = r.u16();
+  if (!canControlSlot(room, session, slotIdx) && !isRoomHost(room, session)) return;
   const w = PacketWriter.withOpcode(272, 3);
-  w.u16(r.u16());
+  w.u16(slotIdx);
   w.u16(r.u16());
   w.u16(r.u16());
   broadcastRoom(world, room, w);
@@ -1128,6 +1142,7 @@ export function handleAiBattleSpecialItem(world: WorldState, session: ClientSess
   const room = getPlayingRoom(world, session);
   if (!room || r.remaining < 5) return;
   const slotIdx = r.u8();
+  if (!canControlSlot(room, session, slotIdx) && !isRoomHost(room, session)) return;
   const paramA = r.u16();
   const paramB = r.u16();
   const w = PacketWriter.withOpcode(279, 3);
@@ -1170,7 +1185,7 @@ export function handlePickLucciBrick(world: WorldState, session: ClientSession, 
       world.syncCharacterCache(p.character.id);
     }
   }
-  const brickId = (room.nextBombId++ & 0xff) || 1;
+  const brickId = (allocRoomObjId(room) & 0xff) || 1;
   const w = PacketWriter.withOpcode(173, 3);
   w.u8(brickId);
   w.u8(kind);
@@ -1187,7 +1202,7 @@ export function checkAndSettleMatch(
   room: GameRoom,
   forceSingleSurvivor = false,
 ): boolean {
-  if (room.matchSettled) return false;
+  if (!room.isPlaying || room.matchSettled) return false;
   const activeSlots = room.slots.filter((s) => s.state === "player" || s.state === "ai");
   const aliveSlots = activeSlots.filter((s) => s.alive);
   const aliveTeams = new Set(aliveSlots.map((s) => s.teamId));

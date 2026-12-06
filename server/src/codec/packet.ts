@@ -101,7 +101,7 @@ export class PacketWriter {
   private ensure(extra: number): void {
     const needed = this.pos + extra;
     if (needed <= this.buf.length) return;
-    let nextCap = this.buf.length * 2;
+    let nextCap = Math.max(16, this.buf.length * 2);
     while (nextCap < needed) nextCap *= 2;
     const next = new Uint8Array(nextCap);
     next.set(this.buf.subarray(0, this.pos));

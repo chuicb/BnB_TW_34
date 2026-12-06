@@ -3,7 +3,7 @@ import dgram from "node:dgram";
 import type { Socket } from "bun";
 import { encodeCp950, truncateCp950 } from "../src/codec/cp950.ts";
 import { PacketReader, PacketWriter } from "../src/codec/packet.ts";
-import { decodeSmartStream, SmartStreamReader } from "../src/codec/smartStream.ts";
+import { decodeSmartStream, SmartStreamReader, SmartStreamWriter } from "../src/codec/smartStream.ts";
 import {
   type PlayerResultEntry,
   writeGameResultForMode,
@@ -41,6 +41,8 @@ import {
   handleUpdateRoomTitle,
   syncBattleRoomMaxPlayers,
 } from "../src/handlers/room.ts";
+import { checkAndSettleMatch } from "../src/handlers/game.ts";
+import { ClientSession, type SessionSocketData } from "../src/net/session.ts";
 import { GameDatabase, MAX_U32 } from "../src/db/database.ts";
 import {
   decodeMtUdpFrame,
@@ -14594,6 +14596,289 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       }
     } finally {
       srv55.stop();
+    }
+  });
+
+  test("72) Phase 56: zero-cap writer growth, negative socket.write() stream guard, empty-env config fallbacks, game.ts nextBombId wrap, CS 113 empty-slot drop, CS 129/143/154/156/159 slot ownership, truncated CS 154 subType=4 & idle checkAndSettleMatch", async () => {
+    // (1) PacketWriter(0) and SmartStreamWriter(0) expand cleanly without infinite loop
+    const pw0 = new PacketWriter(0);
+    pw0.u32(0x12345678);
+    expect(pw0.toBytes().length).toBe(4);
+    const sw0 = new SmartStreamWriter(0);
+    sw0.u32(42);
+    expect(sw0.toRaw().length).toBe(4);
+
+    // (2) ClientSession closes cleanly instead of queueing data.subarray(-1) when socket.write() returns -1
+    let endCalls = 0;
+    const fakeSock = {
+      remoteAddress: "127.0.0.1",
+      write: () => -1,
+      end: () => {
+        endCalls++;
+      },
+    } as unknown as Socket<SessionSocketData>;
+    const badSess = new ClientSession("channel", fakeSock, 0);
+    badSess.send(PacketWriter.withOpcode(18, 3));
+    expect(badSess.closed).toBe(true);
+    expect(badSess.queuedTxBytes).toBe(0);
+    expect(endCalls).toBe(1);
+
+    // (3) loadConfig() treats empty/whitespace BNB_BIND_HOST / BNB_DB_PATH / BNB_ASSETS_DIR / BNB_LOG_FORMAT as unset
+    const savedEnv = {
+      BNB_BIND_HOST: process.env.BNB_BIND_HOST,
+      BNB_DB_PATH: process.env.BNB_DB_PATH,
+      BNB_ASSETS_DIR: process.env.BNB_ASSETS_DIR,
+      BNB_LOG_FORMAT: process.env.BNB_LOG_FORMAT,
+    };
+    try {
+      process.env.BNB_BIND_HOST = "   ";
+      process.env.BNB_DB_PATH = "";
+      process.env.BNB_ASSETS_DIR = "  ";
+      process.env.BNB_LOG_FORMAT = "  ";
+      const cfgEmpty = loadConfig();
+      expect(cfgEmpty.bindHost).toBe("0.0.0.0");
+      expect(cfgEmpty.dbPath).toBe("data/bnb_tw34.db");
+      expect(cfgEmpty.assetsDir).toBe("..");
+      expect(cfgEmpty.logFormat).toBe("text");
+
+      process.env.BNB_LOG_FORMAT = " JSON ";
+      expect(loadConfig().logFormat).toBe("json");
+    } finally {
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+
+    // (4) Battle invariants inside an ephemeral server
+    const srv56 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        dbPath: ":memory:",
+        assetsDir: "..",
+        argon2MemoryKb: 1024,
+        argon2TimeCost: 1,
+      }),
+    );
+    try {
+      const ch0 = srv56.config.channels[0]!;
+      const host = await srv56.db.createAccount("p56h", "pw56", "P56Host", 0);
+      const guest = await srv56.db.createAccount("p56g", "pw56", "P56Guest", 1);
+      const tokH = srv56.world.issueAuthToken({
+        accountId: host.account.id,
+        charId: host.character.id,
+        username: "p56h",
+        nickname: "P56Host",
+        targetChannelId: ch0.id,
+        targetChannelType: ch0.channelType,
+      });
+      const tokG = srv56.world.issueAuthToken({
+        accountId: guest.account.id,
+        charId: guest.character.id,
+        username: "p56g",
+        nickname: "P56Guest",
+        targetChannelId: ch0.id,
+        targetChannelType: ch0.channelType,
+      });
+      const sendC6 = (cli: TestClient, u: string, k: number) => {
+        const w = PacketWriter.withOpcode(6, 2);
+        w.u8(1);
+        w.str(u);
+        w.u32(k);
+        w.u32(0);
+        w.u8(0);
+        w.u32(0);
+        w.u32(0);
+        cli.send(w);
+      };
+
+      const cliH = await TestClient.open(srv56.ports.channelTcp);
+      const cliG = await TestClient.open(srv56.ports.channelTcp);
+      try {
+        sendC6(cliH, "p56h", tokH.authKey);
+        await cliH.waitOpcode(78);
+        sendC6(cliG, "p56g", tokG.authKey);
+        await cliG.waitOpcode(78);
+
+        const mk = PacketWriter.withOpcode(75, 2);
+        mk.str("P56Room");
+        mk.str("");
+        mk.u8(0);
+        mk.u8(1);
+        mk.u8(0);
+        mk.u32(1);
+        cliH.send(mk);
+        const r82 = (await cliH.waitOpcode(82)).reader;
+        expect(r82.u8()).toBe(0);
+        const roomId = r82.u16();
+        const roomKey = r82.u32();
+        const room = srv56.world.getRoom(ch0.id, roomId)!;
+
+        // checkAndSettleMatch returns false while room.isPlaying === false
+        expect(checkAndSettleMatch(srv56.world, room, true)).toBe(false);
+        expect(room.matchSettled).toBe(false);
+
+        const jn = PacketWriter.withOpcode(76, 2);
+        jn.u16(roomId);
+        jn.u32(roomKey);
+        jn.u8(0);
+        jn.u8(1);
+        jn.u8(1);
+        cliG.send(jn);
+        expect((await cliG.waitOpcode(83)).reader.u8()).toBe(0);
+
+        // Start match
+        cliH.send(PacketWriter.withOpcode(93, 2));
+        await cliH.waitOpcode(115);
+        await cliG.waitOpcode(115);
+        cliH.send(PacketWriter.withOpcode(130, 2));
+        cliG.send(PacketWriter.withOpcode(130, 2));
+        await cliH.waitOpcode(137);
+        await cliG.waitOpcode(137);
+
+        // (5) nextBombId wraps 0xFFFE -> 1 across CS 132 / CS 140 / CS 134 (never enters 0xFFFF sentinel)
+        room.nextBombId = 0xfffe;
+        const drop = PacketWriter.withOpcode(132, 2);
+        drop.u16(room.mapSeq);
+        drop.u16(room.mapCode);
+        drop.u8(1);
+        drop.u8(1);
+        drop.u8(2);
+        drop.u8(3);
+        cliH.send(drop);
+        await cliH.waitOpcode(172);
+        expect(room.nextBombId).toBe(1);
+
+        room.nextBombId = 0xfffe;
+        const brick = PacketWriter.withOpcode(134, 2);
+        brick.u8(1);
+        brick.u32(10);
+        brick.u32(0);
+        brick.u8(4);
+        brick.u8(5);
+        cliH.send(brick);
+        await cliH.waitOpcode(173);
+        expect(room.nextBombId).toBe(1);
+
+        room.nextBombId = 0xfffe;
+        const cap = PacketWriter.withOpcode(140, 2);
+        cap.u8(0); // host slot
+        cap.u8(0); // tileCnt
+        cap.u8(1); // objCnt
+        cap.u8(1);
+        cap.u8(6);
+        cap.u8(7);
+        cliH.send(cap);
+        await cliH.waitOpcode(182);
+        expect(room.nextBombId).toBe(1);
+
+        // (6) CS 113 targeting empty slot 5 is dropped; guest spoofing host slot 0 on CS 129/143/154/156/159 is dropped;
+        //     truncated CS 154 subType=4 (missing u16 cnt) is dropped; valid guest own-slot (1) succeeds with marker order.
+        const emptyEvt = PacketWriter.withOpcode(113, 2);
+        emptyEvt.u8((2 << 4) | 5); // subType=2 (trap) on empty slot 5
+        emptyEvt.u16(10);
+        emptyEvt.u16(20);
+        cliH.send(emptyEvt);
+
+        const spoof129 = PacketWriter.withOpcode(129, 2);
+        spoof129.u8(0); // host slot spoofed by guest
+        spoof129.u8(9);
+        spoof129.u8(9);
+        cliG.send(spoof129);
+
+        const spoof143 = PacketWriter.withOpcode(143, 2);
+        spoof143.u8(0);
+        spoof143.u8(1);
+        spoof143.u8(2);
+        spoof143.u8(3);
+        cliG.send(spoof143);
+
+        const spoof156 = PacketWriter.withOpcode(156, 2);
+        spoof156.u16(0);
+        spoof156.u16(1);
+        spoof156.u16(1);
+        cliG.send(spoof156);
+
+        const spoof159 = PacketWriter.withOpcode(159, 2);
+        spoof159.u8(0);
+        spoof159.u16(1);
+        spoof159.u16(2);
+        cliG.send(spoof159);
+
+        const spoof154 = PacketWriter.withOpcode(154, 2);
+        spoof154.u16(0);
+        spoof154.u16(1);
+        cliG.send(spoof154);
+
+        const trunc154 = PacketWriter.withOpcode(154, 2);
+        trunc154.u16(1); // guest's own slot, but subType=4 missing mandatory u16 cnt!
+        trunc154.u16(4);
+        cliG.send(trunc154);
+
+        // Send a legitimate own-slot CS 129 (slot 1) and CS 154 (slot 1, subType=4, cnt=0) right after — must arrive first!
+        const ok129 = PacketWriter.withOpcode(129, 2);
+        ok129.u8(1);
+        ok129.u8(7);
+        ok129.u8(3);
+        cliG.send(ok129);
+        const r157 = (await cliH.waitOpcode(157)).reader;
+        expect(r157.u8()).toBe(1);
+        expect(r157.u8()).toBe(7);
+        expect(r157.u8()).toBe(3);
+
+        const ok154 = PacketWriter.withOpcode(154, 2);
+        ok154.u16(1);
+        ok154.u16(4);
+        ok154.u16(0);
+        cliG.send(ok154);
+        const r278 = (await cliH.waitOpcode(278)).reader;
+        expect(r278.u16()).toBe(1);
+        expect(r278.u16()).toBe(4);
+        expect(r278.u16()).toBe(0);
+
+        // Confirm valid own-slot CS 143 / 156 / 159 echo slot=1 (none of the earlier spoofed slot=0 packets leaked)
+        const ok143 = PacketWriter.withOpcode(143, 2);
+        ok143.u8(1);
+        ok143.u8(5);
+        ok143.u8(6);
+        ok143.u8(7);
+        cliG.send(ok143);
+        expect((await cliH.waitOpcode(183)).reader.u8()).toBe(1);
+
+        const ok156 = PacketWriter.withOpcode(156, 2);
+        ok156.u16(1);
+        ok156.u16(2);
+        ok156.u16(9);
+        cliG.send(ok156);
+        expect((await cliH.waitOpcode(272)).reader.u16()).toBe(1);
+
+        const ok159 = PacketWriter.withOpcode(159, 2);
+        ok159.u8(1);
+        ok159.u16(3);
+        ok159.u16(4);
+        cliG.send(ok159);
+        expect((await cliH.waitOpcode(279)).reader.u8()).toBe(1);
+
+        // And send valid CS 113 trap on slot 1 -> must be slot 1 (empty slot 5 was dropped!)
+        const ok113 = PacketWriter.withOpcode(113, 2);
+        ok113.u8((2 << 4) | 1);
+        ok113.u16(11);
+        ok113.u16(22);
+        cliG.send(ok113);
+        expect((await cliH.waitOpcode(147)).reader.u8()).toBe((2 << 4) | 1);
+      } finally {
+        cliG.close();
+        cliH.close();
+      }
+    } finally {
+      srv56.stop();
     }
   });
 });
