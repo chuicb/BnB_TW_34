@@ -22051,4 +22051,247 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv81.stop();
     }
   });
+
+  test("98) Phase 82: CS 5 Square capacity & mid-match block, CS 12/6/37 pending cleanup, guild_posts live nickname JOIN, CS 96 human guard & AFK reset, battle OOB slot guards & CS 318 burst limit", async () => {
+    const baseChannels = loadConfig().channels;
+    const srv82 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        channels: [
+          ...baseChannels.slice(0, 3).map((ch) => ({ ...ch, port: 0 })),
+          {
+            id: 9,
+            name: "廣場1",
+            serverGroup: 0,
+            channelType: 120,
+            maxUsers: 1,
+            minLevel: 0,
+            maxLevel: 999,
+            port: 0,
+            isSquare: true,
+          },
+        ],
+        rateLimits: {
+          socialWindowMs: 60_000,
+          maxMemosPerWindow: 2,
+          maxInvitesPerWindow: 0,
+          maxChatPerWindow: 0,
+        },
+      }),
+    );
+    const pingSync = async (cli: TestClient, seq = 82): Promise<number[]> => {
+      const p = PacketWriter.withOpcode(13, 2);
+      p.u32(seq);
+      cli.send(p);
+      const ops: number[] = [];
+      for (let i = 0; i < 40; i++) {
+        const pkt = await cli.nextPacket(1000);
+        if (pkt.opcode === 18) break;
+        ops.push(pkt.opcode);
+      }
+      return ops;
+    };
+    const drainOps = async (cli: TestClient): Promise<void> => {
+      await pingSync(cli, 8299);
+    };
+    try {
+      const a = await loginAndEnterChannel(srv82, "p82_a", "pw1234", 1);
+      const b = await loginAndEnterChannel(srv82, "p82_b", "pw1234", 1);
+      const c = await loginAndEnterChannel(srv82, "p82_c", "pw1234", 1);
+      const chA = srv82.db.getCharacterByNickname("p82_a")!;
+      const chB = srv82.db.getCharacterByNickname("p82_b")!;
+      const chC = srv82.db.getCharacterByNickname("p82_c")!;
+      const sessA = [...srv82.world.sessions].find((s) => !s.closed && s.service === "channel" && s.primary?.character.id === chA.id)!;
+      const sessB = [...srv82.world.sessions].find((s) => !s.closed && s.service === "channel" && s.primary?.character.id === chB.id)!;
+      const sessC = [...srv82.world.sessions].find((s) => !s.closed && s.service === "channel" && s.primary?.character.id === chC.id)!;
+      let sqA: TestClient | null = null;
+      try {
+        // A) CS 5 Square capacity parity even when direct CS 6 Square session retained origin channelId=1
+        sqA = await TestClient.open(srv82.ports.squareTcp);
+        const sqAuth = PacketWriter.withOpcode(6, 2);
+        sqAuth.u8(1); sqAuth.str("p82_a"); sqAuth.u32(a.authKey);
+        sqA.send(sqAuth);
+        await sqA.waitOpcode(327, 1000);
+        const sqSessA = [...srv82.world.sessions].find((s) => !s.closed && s.service === "square" && s.primary?.character.id === chA.id)!;
+        // Simulate a Square TCP session carrying a mismatched origin channelId (e.g. direct/multi-Square)
+        sqSessA.channelId = 1;
+
+        const selSqFull = PacketWriter.withOpcode(5, 2);
+        selSqFull.u8(120); selSqFull.u32(9);
+        b.chClient.send(selSqFull);
+        expect((await b.chClient.waitOpcode(7, 1000)).reader.u8()).toBe(0); // rejected: Square full (1/1)
+
+        sqA.close();
+        sqA = null;
+        await Bun.sleep(40);
+
+        const selSqOk = PacketWriter.withOpcode(5, 2);
+        selSqOk.u8(120); selSqOk.u32(9);
+        b.chClient.send(selSqOk);
+        expect((await b.chClient.waitOpcode(7, 1000)).reader.u8()).toBe(1); // now allowed
+
+        // B) CS 12 handleLeaveChannel resets channelId=0, notifies incoming proposer (SC 252(15)),
+        //    clears pendingGuildInvite & clears outgoing proposals
+        expect(srv82.world.countChannelUsers(1)).toBe(3);
+        const g82 = srv82.db.createGuild(chA.id, "p82G", "intro", "notice", "P82")!;
+        srv82.world.syncCharacterCache(chA.id);
+
+        const gInv = PacketWriter.withOpcode(354, 2);
+        gInv.str("p82_a"); gInv.str("p82_b"); gInv.u32(g82.id); gInv.u32(0);
+        a.chClient.send(gInv);
+        await b.chClient.waitOpcode(311, 1000);
+        expect(sessB.pendingGuildInvite).not.toBeNull();
+
+        const pAB = PacketWriter.withOpcode(307, 2);
+        pAB.u8(0); pAB.str("p82_b"); pAB.str("hi"); pAB.u8(1);
+        a.chClient.send(pAB);
+        await a.chClient.waitOpcode(253, 1000);
+        await b.chClient.waitOpcode(251, 1000);
+
+        const pBC = PacketWriter.withOpcode(307, 2);
+        pBC.u8(0); pBC.str("p82_c"); pBC.str("yo"); pBC.u8(1);
+        b.chClient.send(pBC);
+        await b.chClient.waitOpcode(253, 1000);
+        await c.chClient.waitOpcode(251, 1000);
+        expect(sessC.pendingProposals.has(chC.id)).toBe(true);
+
+        b.chClient.send(PacketWriter.withOpcode(12, 2));
+        await b.chClient.waitOpcode(12, 1000);
+        expect(sessB.channelId).toBe(0);
+        expect(srv82.world.countChannelUsers(1)).toBe(2);
+        expect(sessB.pendingGuildInvite).toBeNull();
+        expect(sessC.pendingProposals.has(chC.id)).toBe(false);
+        const r252a = (await a.chClient.waitOpcode(252, 1000)).reader;
+        expect(r252a.u8()).toBe(0);
+        expect(r252a.u8()).toBe(15);
+        expect(r252a.str()).toBe("p82_b");
+
+        // C) Re-authenticating same socket via CS 6 clears stale pendingGuildInvite & pendingPkChallenges
+        sessA.pendingGuildInvite = {
+          guildId: g82.id,
+          fromCharId: chC.id,
+          fromName: "p82_c",
+          targetCharId: chA.id,
+          targetName: "p82_a",
+          issuedAt: Date.now(),
+        };
+        sessA.pendingPkChallenges.add(7);
+        const reAuth = PacketWriter.withOpcode(6, 2);
+        reAuth.u8(1); reAuth.str("p82_a"); reAuth.u32(a.authKey);
+        a.chClient.send(reAuth);
+        await a.chClient.waitOpcode(78, 1000);
+        expect(sessA.pendingGuildInvite).toBeNull();
+        expect(sessA.pendingPkChallenges.size).toBe(0);
+        await drainOps(a.chClient);
+
+        // D) guild_posts live author_name JOIN after renameCharacter + deleted-author COALESCE fallback
+        const postId = srv82.db.addGuildPost(g82.id, false, "p82_a", "t1", "body1", 200, chA.id)!;
+        const noticeId = srv82.db.addGuildPost(g82.id, true, "p82_a", "n1", "nbody", 200, chA.id)!;
+        const legacyId = srv82.db.addGuildPost(g82.id, false, "ghost_author", "old", "oldb", 200, 0)!;
+        expect(srv82.db.renameCharacter(chA.id, "p82_a_new")).toBe(true);
+        srv82.world.syncCharacterCache(chA.id);
+        srv82.world.updateAuthTokenNickname(chA.id, "p82_a_new");
+        expect(srv82.db.getGuildPostById(g82.id, postId)?.author_name).toBe("p82_a_new");
+        expect(srv82.db.getGuildNotices(g82.id).find((n) => n.id === noticeId)?.author_name).toBe("p82_a_new");
+        expect(srv82.db.getGuildPosts(g82.id).items.find((p) => p.id === legacyId)?.author_name).toBe("ghost_author");
+
+        // E) CS 96 rejects human slot & refreshes AFK host allReadySinceMs on valid non-human slot
+        const mkRm = PacketWriter.withOpcode(75, 2);
+        mkRm.str("P82房"); mkRm.str(""); mkRm.u8(0); mkRm.u8(1); mkRm.u8(0);
+        a.chClient.send(mkRm);
+        const s82 = (await a.chClient.waitOpcode(82, 1000)).reader;
+        expect(s82.u8()).toBe(0);
+        const rid = s82.u16();
+        const rkey = s82.u32();
+        const joinC = PacketWriter.withOpcode(76, 2);
+        joinC.u16(rid); joinC.u32(rkey); joinC.u8(0); joinC.u8(1); joinC.u8(0);
+        c.chClient.send(joinC);
+        expect((await c.chClient.waitOpcode(83, 1000)).reader.u8()).toBe(0);
+        await a.chClient.waitOpcode(103, 1000);
+        const rdyC = PacketWriter.withOpcode(85, 2); rdyC.u8(1);
+        c.chClient.send(rdyC);
+        await drainOps(a.chClient);
+        await drainOps(c.chClient);
+
+        const room = srv82.world.getRoom(1, rid)!;
+        const staleTs = Date.now() - 20_000;
+        room.allReadySinceMs = staleTs;
+
+        // Target human slot 1 -> dropped, timer unchanged
+        const badPrac = PacketWriter.withOpcode(96, 2); badPrac.u8(1); badPrac.u8(1);
+        a.chClient.send(badPrac);
+        expect(await pingSync(a.chClient, 821)).not.toContain(110);
+        expect(room.allReadySinceMs).toBe(staleTs);
+
+        // Target open slot 2 -> accepted (level 1->2), timer refreshed
+        const okPrac = PacketWriter.withOpcode(96, 2); okPrac.u8(2); okPrac.u8(1);
+        a.chClient.send(okPrac);
+        const p110 = (await a.chClient.waitOpcode(110, 1000)).reader;
+        expect(p110.u8()).toBe(2);
+        expect(p110.u16()).toBe(2);
+        expect(room.allReadySinceMs).toBeGreaterThan(staleTs);
+
+        // F) Mid-match CS 5 redirect rejected without mutating token + OOB slot guards on CS 122/126/129/143/156/159
+        const startP = PacketWriter.withOpcode(93, 2); startP.u32(1);
+        a.chClient.send(startP);
+        await a.chClient.waitOpcode(115, 1000);
+        await c.chClient.waitOpcode(115, 1000);
+        a.chClient.send(PacketWriter.withOpcode(130, 2));
+        c.chClient.send(PacketWriter.withOpcode(130, 2));
+        await a.chClient.waitOpcode(137, 1000);
+        await c.chClient.waitOpcode(137, 1000);
+        await drainOps(a.chClient);
+        await drainOps(c.chClient);
+
+        const tokA = srv82.world.authTokens.get(a.authKey)!;
+        expect(tokA.targetChannelId).toBe(1);
+        const midSel = PacketWriter.withOpcode(5, 2); midSel.u8(43); midSel.u32(2);
+        a.chClient.send(midSel);
+        expect((await a.chClient.waitOpcode(7, 1000)).reader.u8()).toBe(0);
+        expect(tokA.targetChannelId).toBe(1);
+
+        // Host OOB slot relays must all be dropped
+        const oob122 = PacketWriter.withOpcode(122, 2); oob122.u8(99); oob122.u8(1); oob122.u8(2); oob122.u8(3);
+        const oob126 = PacketWriter.withOpcode(126, 2); oob126.u8(1); oob126.u8(2); oob126.u8(99); oob126.u8(3);
+        const oob129 = PacketWriter.withOpcode(129, 2); oob129.u8(99); oob129.u8(1); oob129.u8(2);
+        const oob143 = PacketWriter.withOpcode(143, 2); oob143.u8(99); oob143.u8(1); oob143.u8(2); oob143.u8(3);
+        const oob156 = PacketWriter.withOpcode(156, 2); oob156.u16(99); oob156.u16(1); oob156.u16(2);
+        const empty156 = PacketWriter.withOpcode(156, 2); empty156.u16(5); empty156.u16(1); empty156.u16(2);
+        const oob159 = PacketWriter.withOpcode(159, 2); oob159.u8(99); oob159.u16(1); oob159.u16(2);
+        for (const pkt of [oob122, oob126, oob129, oob143, oob156, empty156, oob159]) a.chClient.send(pkt);
+        await drainOps(a.chClient);
+        const relOps = await pingSync(c.chClient, 822);
+        for (const op of [184, 157, 183, 272, 279]) expect(relOps).not.toContain(op);
+
+        // Valid occupied slot 0 CS 156 still relays SC 272 cleanly
+        const ok156 = PacketWriter.withOpcode(156, 2); ok156.u16(0); ok156.u16(3); ok156.u16(42);
+        a.chClient.send(ok156);
+        const p272 = (await c.chClient.waitOpcode(272, 1000)).reader;
+        expect([p272.u16(), p272.u16(), p272.u16()]).toEqual([0, 3, 42]);
+
+        // G) CS 318 basket DB writes throttled by allowMemoBurst (maxMemosPerWindow=2), still replying SC 258
+        const counts: number[] = [];
+        for (let i = 0; i < 4; i++) {
+          const bAdd = PacketWriter.withOpcode(318, 2); bAdd.u32(1001); bAdd.u8(0);
+          c.chClient.send(bAdd);
+          counts.push((await c.chClient.waitOpcode(258, 1000)).reader.u32());
+        }
+        expect(counts).toEqual([1, 2, 2, 2]);
+        expect(srv82.db.listBasket(chC.id).length).toBe(2);
+      } finally {
+        sqA?.close();
+        a.chClient.close();
+        b.chClient.close();
+        c.chClient.close();
+      }
+    } finally {
+      srv82.stop();
+    }
+  });
 });

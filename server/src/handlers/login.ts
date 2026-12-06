@@ -729,12 +729,20 @@ export function handleSelectChannel(world: WorldState, session: ClientSession, r
   const chType = r.u8();
   const chId = r.u32();
   const ch = world.getChannel(chId);
+  const inPlayingMatch =
+    session.roomId !== null &&
+    Boolean(world.getRoom(session.roomChannelId ?? session.channelId, session.roomId)?.isPlaying);
   const selfAccountIds = new Set(session.players.map((p) => p.account.id));
   let otherUsers = 0;
   if (ch) {
     const targetService = ch.isSquare ? "square" : "channel";
     for (const s of world.sessions) {
-      if (s === session || s.closed || s.service !== targetService || !s.isAuthenticated || s.channelId !== ch.id) {
+      if (s === session || s.closed || s.service !== targetService || !s.isAuthenticated) {
+        continue;
+      }
+      // Square is a single shared plaza TCP service whose direct C->S 6 sessions may retain their
+      // origin channelId; match handleSessionAuth & countSquarePlayers by omitting channelId filter.
+      if (!ch.isSquare && s.channelId !== ch.id) {
         continue;
       }
       for (const sp of s.players) {
@@ -748,7 +756,13 @@ export function handleSelectChannel(world: WorldState, session: ClientSession, r
         return level >= ch.minLevel && level <= ch.maxLevel;
       })
     : false;
-  if (!ch || !session.isAuthenticated || otherUsers + session.players.length > ch.maxUsers || !levelOk) {
+  if (
+    !ch ||
+    !session.isAuthenticated ||
+    inPlayingMatch ||
+    otherUsers + session.players.length > ch.maxUsers ||
+    !levelOk
+  ) {
     const fail = PacketWriter.withOpcode(7, 3);
     fail.u8(0);
     fail.u8(chType);
@@ -951,12 +965,16 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
     leaveSquare(world, session);
   }
   abortIncomingCoupleProposals(world, session);
+  session.pendingGuildInvite = null;
+  session.pendingPkChallenges.clear();
   // Kick any duplicate same-service session carrying the same authKey or accountId.
   for (const pl of authed) {
     for (const dupe of world.closeDuplicateServiceSessions(session.service, pl.authKey, session, pl.account.id)) {
       if (dupe.roomId !== null) leaveCurrentRoom(world, dupe);
       if (dupe.service === "square" || dupe.squareSlot >= 0) leaveSquare(world, dupe);
       abortIncomingCoupleProposals(world, dupe);
+      dupe.pendingGuildInvite = null;
+      dupe.pendingPkChallenges.clear();
       world.sessions.delete(dupe);
     }
   }
@@ -1225,9 +1243,13 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
   const shopVer = r.remaining >= 4 ? r.u32() : 0;
 
   abortIncomingCoupleProposals(world, session);
+  session.pendingGuildInvite = null;
+  session.pendingPkChallenges.clear();
   for (const pl of authed) {
     for (const dupe of world.closeDuplicateServiceSessions(session.service, pl.authKey, session, pl.account.id)) {
       abortIncomingCoupleProposals(world, dupe);
+      dupe.pendingGuildInvite = null;
+      dupe.pendingPkChallenges.clear();
       world.sessions.delete(dupe);
     }
   }
@@ -1295,9 +1317,27 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
 
 /** C->S 12: leave current channel (or square) back to server select. */
 export function handleLeaveChannel(world: WorldState, session: ClientSession): void {
+  const prevChannelId = session.channelId;
   leaveCurrentRoom(world, session);
   if (session.service === "square" || session.squareSlot >= 0) {
     leaveSquare(world, session);
+  }
+  abortIncomingCoupleProposals(world, session);
+  session.pendingGuildInvite = null;
+  session.pendingPkChallenges.clear();
+  if (session.service === "channel" && prevChannelId > 0) {
+    session.channelId = 0;
+    const departedIds = new Set(session.players.map((pl) => pl.character.id));
+    if (departedIds.size > 0) {
+      for (const other of world.sessions) {
+        if (other === session || other.closed || other.pendingProposals.size === 0) continue;
+        for (const [targetId, prop] of other.pendingProposals.entries()) {
+          if (departedIds.has(prop.fromCharId)) {
+            other.pendingProposals.delete(targetId);
+          }
+        }
+      }
+    }
   }
   session.stage = "select_server";
   sendServerList(world, session, false);

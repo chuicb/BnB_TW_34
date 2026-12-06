@@ -1270,7 +1270,16 @@ export class GameDatabase {
       this.db.query("SELECT COUNT(*) AS c FROM guild_posts WHERE guild_id = ?").get(guildId) as { c: number }
     ).c;
     const items = this.db
-      .query("SELECT * FROM guild_posts WHERE guild_id = ? ORDER BY is_notice DESC, id DESC LIMIT ? OFFSET ?")
+      .query(
+        `SELECT p.id, p.guild_id, p.is_notice, p.author_char_id,
+                COALESCE(c.nickname, p.author_name) AS author_name,
+                p.title, p.body, p.created_at
+         FROM guild_posts p
+         LEFT JOIN characters c ON c.id = p.author_char_id
+         WHERE p.guild_id = ?
+         ORDER BY p.is_notice DESC, p.id DESC
+         LIMIT ? OFFSET ?`,
+      )
       .all(guildId, safeSize, safePage * safeSize) as GuildPostRow[];
     return { items, total };
   }
@@ -1278,14 +1287,30 @@ export class GameDatabase {
   public getGuildNotices(guildId: number, limit = 4): GuildPostRow[] {
     const safeLimit = clampInt(limit, 4, 1, 100);
     return this.db
-      .query("SELECT * FROM guild_posts WHERE guild_id = ? AND is_notice = 1 ORDER BY id DESC LIMIT ?")
+      .query(
+        `SELECT p.id, p.guild_id, p.is_notice, p.author_char_id,
+                COALESCE(c.nickname, p.author_name) AS author_name,
+                p.title, p.body, p.created_at
+         FROM guild_posts p
+         LEFT JOIN characters c ON c.id = p.author_char_id
+         WHERE p.guild_id = ? AND p.is_notice = 1
+         ORDER BY p.id DESC
+         LIMIT ?`,
+      )
       .all(guildId, safeLimit) as GuildPostRow[];
   }
 
   public getGuildPostById(guildId: number, postId: number): GuildPostRow | null {
     return (
       (this.db
-        .query("SELECT * FROM guild_posts WHERE guild_id = ? AND id = ?")
+        .query(
+          `SELECT p.id, p.guild_id, p.is_notice, p.author_char_id,
+                  COALESCE(c.nickname, p.author_name) AS author_name,
+                  p.title, p.body, p.created_at
+           FROM guild_posts p
+           LEFT JOIN characters c ON c.id = p.author_char_id
+           WHERE p.guild_id = ? AND p.id = ?`,
+        )
         .get(guildId, postId) as GuildPostRow | null) ?? null
     );
   }

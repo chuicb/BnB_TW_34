@@ -1263,12 +1263,14 @@ export function handleShopExtQuery(
       const itemId = r.u32();
       playerIdx = r.remaining >= 1 ? r.u8() : 0;
       const target = session.players[playerIdx] ?? session.primary;
-      if (itemId === 0) {
-        world.db.clearBasket(target.character.id);
-      } else {
-        const def = world.shopItemMap.get(itemId);
-        if (def) {
-          world.db.addBasketItem(target.character.id, itemId, def.name);
+      if (world.allowMemoBurst(session.primary.account.id)) {
+        if (itemId === 0) {
+          world.db.clearBasket(target.character.id);
+        } else {
+          const def = world.shopItemMap.get(itemId);
+          if (def) {
+            world.db.addBasketItem(target.character.id, itemId, def.name);
+          }
         }
       }
     }

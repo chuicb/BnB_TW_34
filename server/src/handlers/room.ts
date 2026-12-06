@@ -1159,7 +1159,8 @@ export function handlePracticeLevel(world: WorldState, session: ClientSession, r
   const slotIdx = r.remaining >= 1 ? r.u8() : 0;
   if (slotIdx >= room.maxPlayers) return;
   const sl = room.slots[slotIdx];
-  const cur = sl ? Math.max(1, Math.min(31, sl.aiDifficulty || 1)) : 1;
+  if (!sl || sl.state === "player") return;
+  const cur = Math.max(1, Math.min(31, sl.aiDifficulty || 1));
   let level = cur;
   if (r.remaining === 1) {
     const arg = r.u8();
@@ -1169,7 +1170,8 @@ export function handlePracticeLevel(world: WorldState, session: ClientSession, r
   } else if (r.remaining >= 2) {
     level = Math.max(1, Math.min(31, r.u16()));
   }
-  if (sl) sl.aiDifficulty = level;
+  sl.aiDifficulty = level;
+  syncRoomAllReadyTimer(room, Date.now(), true);
   const w = PacketWriter.withOpcode(110, 3);
   w.u8(slotIdx);
   w.u16(level);

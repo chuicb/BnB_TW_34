@@ -1016,8 +1016,10 @@ export function handleBlockDamage(world: WorldState, session: ClientSession, r: 
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 4) return;
   const slot = r.u8();
+  const sl = room.slots[slot];
+  if (!sl) return;
   const isHost = isRoomHost(room, session);
-  if (!isHost && (!canControlSlot(room, session, slot) || !room.slots[slot]?.alive)) return;
+  if (!isHost && (!canControlSlot(room, session, slot) || !sl.alive)) return;
   const w = PacketWriter.withOpcode(184, 3);
   w.u8(slot);
   w.u8(r.u8());
@@ -1037,8 +1039,10 @@ export function handlePortalTrigger(world: WorldState, session: ClientSession, r
   const y = r.u8();
   const slot = r.u8();
   const flag = r.u8();
+  const sl = room.slots[slot];
+  if (!sl) return;
   const isHost = isRoomHost(room, session);
-  if (!isHost && (!canControlSlot(room, session, slot) || !room.slots[slot]?.alive)) return;
+  if (!isHost && (!canControlSlot(room, session, slot) || !sl.alive)) return;
   const w = PacketWriter.withOpcode(184, 3);
   w.u8(slot);
   w.u8(flag);
@@ -1100,8 +1104,10 @@ export function handleComboAction(world: WorldState, session: ClientSession, r: 
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 3) return;
   const slot = r.u8();
+  const sl = room.slots[slot];
+  if (!sl) return;
   const isHost = isRoomHost(room, session);
-  if (!isHost && (!canControlSlot(room, session, slot) || !room.slots[slot]?.alive)) return;
+  if (!isHost && (!canControlSlot(room, session, slot) || !sl.alive)) return;
   const w = PacketWriter.withOpcode(157, 3);
   w.u8(slot);
   w.u8(r.u8());
@@ -1278,8 +1284,10 @@ export function handlePlayerSpecialInteract(world: WorldState, session: ClientSe
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 4) return;
   const slot = r.u8();
+  const sl = room.slots[slot];
+  if (!sl) return;
   const isHost = isRoomHost(room, session);
-  if (!isHost && (!canControlSlot(room, session, slot) || !room.slots[slot]?.alive)) return;
+  if (!isHost && (!canControlSlot(room, session, slot) || !sl.alive)) return;
   const w = PacketWriter.withOpcode(183, 3);
   w.u8(slot);
   w.u8(r.u8());
@@ -1348,6 +1356,8 @@ export function handleAiBattleVoice(world: WorldState, session: ClientSession, r
   if (!room || room.matchSettled || !session.primary || r.remaining < 6) return;
   const slotIdx = r.u16();
   if (!canControlSlot(room, session, slotIdx) && !isRoomHost(room, session)) return;
+  const sl = room.slots[slotIdx];
+  if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
   if (!world.allowChatBurst(session.primary.account.id)) return;
   const w = PacketWriter.withOpcode(272, 3);
   w.u16(slotIdx);
@@ -1364,8 +1374,10 @@ export function handleAiBattleSpecialItem(world: WorldState, session: ClientSess
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 5) return;
   const slotIdx = r.u8();
+  const sl = room.slots[slotIdx];
+  if (!sl) return;
   const isHost = isRoomHost(room, session);
-  if (!isHost && (!canControlSlot(room, session, slotIdx) || !room.slots[slotIdx]?.alive)) return;
+  if (!isHost && (!canControlSlot(room, session, slotIdx) || !sl.alive)) return;
   const paramA = r.u16();
   const paramB = r.u16();
   const w = PacketWriter.withOpcode(279, 3);
