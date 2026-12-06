@@ -125,6 +125,7 @@ function transferRoomHost(world: WorldState, room: GameRoom, targetSlot: RoomSlo
     if (pOld) s.send(pOld);
     s.send(pNew);
   }
+  syncRoomAllReadyTimer(room, Date.now(), true);
 }
 
 /**
@@ -1022,7 +1023,7 @@ export function handleSetAiSlot(world: WorldState, session: ClientSession, r: Pa
   } else {
     sl.state = "ai";
     sl.selectedChar = levelOrAction & 0x3f;
-    sl.teamId = teamOrPrev & 0x0f;
+    sl.teamId = teamOrPrev & 0x07;
     sl.aiDifficulty = Math.max(1, ((teamOrPrev >> 4) & 0x0f) || levelOrAction || 1);
     sl.ready = true;
   }
@@ -1036,8 +1037,9 @@ export function handleSetAiSlot(world: WorldState, session: ClientSession, r: Pa
 
   if (levelOrAction === 0xff) {
     syncBattleRoomMaxPlayers(world, room, false);
-    broadcastRoomUpdate(world, room);
   }
+  broadcastRoomUpdate(world, room);
+  syncRoomAllReadyTimer(room, Date.now(), true);
 }
 
 /**
@@ -1047,7 +1049,7 @@ export function handleSetAiSlot(world: WorldState, session: ClientSession, r: Pa
  */
 export function handleSetSlotState(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
-  if (!room || room.isPlaying || r.remaining < 1) return;
+  if (!room || room.isPlaying || room.kind === "exchange" || r.remaining < 1) return;
   const packed = r.u8();
   const slotIdx = (packed >> 4) & 0x0f;
   const closedBit = (packed & 0x0f) !== 0 ? 1 : 0;
@@ -1057,7 +1059,7 @@ export function handleSetSlotState(world: WorldState, session: ClientSession, r:
 
   const wasAi = sl.state === "ai";
   sl.state = closedBit === 0 ? (room.kind === "practice" ? "ai" : "open") : "closed";
-  if (closedBit !== 0) sl.ready = false;
+  sl.ready = closedBit === 0 && room.kind === "practice";
   const w = PacketWriter.withOpcode(109, 3);
   w.u8(((slotIdx & 0x0f) << 4) | closedBit);
   if (room.kind === "practice" && closedBit === 0) {
@@ -1068,6 +1070,7 @@ export function handleSetSlotState(world: WorldState, session: ClientSession, r:
     syncBattleRoomMaxPlayers(world, room, false);
   }
   broadcastRoomUpdate(world, room);
+  syncRoomAllReadyTimer(room, Date.now(), true);
 }
 
 /** C->S 91: Host kicks player -> S->C 112 (sub_502AE6: u32 targetAuthKey, str targetName) + remove slot. */
@@ -1116,7 +1119,7 @@ export function handleDelegateHost(world: WorldState, session: ClientSession, r:
     const ch = world.db.getCharacterById(sl.charId);
     return ch?.nickname.toLowerCase() === targetName;
   });
-  if (!targetSlot) return;
+  if (!targetSlot || targetSlot.slotIdx === room.hostSlot) return;
   transferRoomHost(world, room, targetSlot);
 }
 

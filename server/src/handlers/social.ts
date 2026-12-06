@@ -516,6 +516,27 @@ function clearPendingGuildInvitesForChar(world: WorldState, charId: number): voi
   }
 }
 
+function clearPendingGuildInvitesForGuild(world: WorldState, guildId: number): void {
+  for (const s of world.sessions) {
+    if (!s.closed && s.pendingGuildInvite?.guildId === guildId) {
+      s.pendingGuildInvite = null;
+    }
+  }
+}
+
+function clearPendingGuildInvitesFromChar(world: WorldState, fromCharId: number, guildId: number): void {
+  for (const s of world.sessions) {
+    if (
+      !s.closed &&
+      s.pendingGuildInvite &&
+      s.pendingGuildInvite.guildId === guildId &&
+      s.pendingGuildInvite.fromCharId === fromCharId
+    ) {
+      s.pendingGuildInvite = null;
+    }
+  }
+}
+
 export function handleGuildCreate(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.primary || r.remaining < 8) return;
   const creatorNick = r.str(); // userName (restricted to session.players)
@@ -893,6 +914,9 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
           if (allowed && world.db.setGuildMemberGrade(guildId, name, newDbGrade)) {
             ok = true;
             world.syncCharacterCache(target.id);
+            if (newDbGrade > 2) {
+              clearPendingGuildInvitesFromChar(world, target.id, guildId);
+            }
           }
         }
       }
@@ -912,6 +936,7 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
       if (removed) {
         ok = true;
         world.syncCharacterCache(removed.id);
+        clearPendingGuildInvitesFromChar(world, removed.id, guildId);
         const chSess = world.findOnlineOnService(removed.id, "channel");
         if (chSess) {
           chSess.sendEmpty(316); // UserBannedGuild (handled on channel/guild stage only)
@@ -1024,6 +1049,7 @@ export function handleGuildQuit(world: WorldState, session: ClientSession, r: Pa
   }
   if (fresh.guild_grade === 1) {
     const memberIds = world.db.disbandGuild(guildId);
+    clearPendingGuildInvitesForGuild(world, guildId);
     for (const mid of memberIds) {
       world.syncCharacterCache(mid);
       if (mid !== fresh.id) {
@@ -1038,6 +1064,7 @@ export function handleGuildQuit(world: WorldState, session: ClientSession, r: Pa
       return;
     }
     world.syncCharacterCache(fresh.id);
+    clearPendingGuildInvitesFromChar(world, fresh.id, guildId);
   }
   w.u32(1); // GuildQuitSuccess
   session.send(w);
@@ -1216,7 +1243,8 @@ export function handleGuildPendingCount(world: WorldState, session: ClientSessio
 export function handleGuildInviteReply(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || r.remaining < 1) return;
-  const reason = r.u8();
+  const rawReason = r.u8();
+  const reason = rawReason >= 1 && rawReason <= 3 ? rawReason : 1;
   if (r.remaining >= 2) r.str(); // client targetName (ignored; use authoritative pending invite target)
   if (r.remaining >= 2) r.str(); // client inviterName (ignored; use authoritative pendingGuildInvite)
 
@@ -1225,7 +1253,7 @@ export function handleGuildInviteReply(world: WorldState, session: ClientSession
   if (!pending || Date.now() - pending.issuedAt > world.config.rateLimits.guildInviteTtlMs) return;
 
   const inviter = world.findOnlineGameplay(pending.fromCharId);
-  if (!inviter) return;
+  if (!inviter || inviter.closed) return;
   const ref = PacketWriter.withOpcode(315, 3);
   ref.u8(reason);
   ref.str(pending.targetName ?? p.character.nickname);

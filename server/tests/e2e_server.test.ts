@@ -21125,4 +21125,336 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv78.stop();
     }
   });
+
+  test("95) Phase 79: Prepare-room AI teamId/lobby sync/AFK timer reset/exchange slot lock/practice AI ready/self-delegate guard, guild pending-invite cleanup & CS 357 reason clamp, and dead-player ghost action guards", async () => {
+    const srv79 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        economy: {
+          starterLucci: 10_000,
+          guildCreateFee: 0,
+        },
+        rateLimits: {
+          socialWindowMs: 60_000,
+          maxInvitesPerWindow: 20,
+        },
+      }),
+    );
+    const hasOpcode = async (c: TestClient, op: number, ms = 40): Promise<boolean> =>
+      c.waitOpcode(op, ms).then(() => true, () => false);
+    const drainOps = async (c: TestClient) => {
+      while (await c.nextPacket(15).then(() => true, () => false)) {
+        // drain
+      }
+    };
+    const pingSync = async (c: TestClient, seq: number) => {
+      const p = PacketWriter.withOpcode(13, 2);
+      p.u32(seq);
+      c.send(p);
+      await c.waitOpcode(18, 1000);
+    };
+
+    try {
+      // --- Part A: Prepare-room CS 89 / CS 90 / CS 94 & AFK host timer ---
+      const host = await loginAndEnterChannel(srv79, "p79_host", "pw1234");
+      const guest = await loginAndEnterChannel(srv79, "p79_guest", "pw1234");
+      const watcher = await loginAndEnterChannel(srv79, "p79_watch", "pw1234");
+      const { character: p2Char } = await srv79.db.createAccount("p79_h2p", "pw1234", "p79_h2p", 0);
+      try {
+        await drainOps(watcher.chClient);
+        // Host creates Mode 2 (CBulaComponent) battle room
+        const cr = PacketWriter.withOpcode(75, 2);
+        cr.str("p79room"); cr.str(""); cr.u8(2); cr.u8(1); cr.u8(0);
+        host.chClient.send(cr);
+        const sc82 = await host.chClient.waitOpcode(82, 1000);
+        expect(sc82.reader.u8()).toBe(0);
+        const rid = sc82.reader.u16();
+        const rkey = sc82.reader.u32();
+        await watcher.chClient.waitOpcode(85, 1000); // SC 85 room create/update in lobby
+        await drainOps(watcher.chClient);
+
+        // Guest joins and readies up so allReadySinceMs arms
+        const jr = PacketWriter.withOpcode(76, 2);
+        jr.u16(rid); jr.u32(rkey); jr.u8(0); jr.u8(1); jr.u8(0);
+        guest.chClient.send(jr);
+        expect((await guest.chClient.waitOpcode(83, 1000)).reader.u8()).toBe(0);
+        await host.chClient.waitOpcode(103, 1000);
+        await drainOps(watcher.chClient);
+
+        const rdy = PacketWriter.withOpcode(85, 2);
+        rdy.u8((0 << 4) | 1);
+        guest.chClient.send(rdy);
+        await host.chClient.waitOpcode(105, 1000);
+        const rm = srv79.world.getRoom(1, rid)!;
+        expect(rm.allReadySinceMs).toBeDefined();
+
+        // (A1) Self-delegation (CS 94 to own host nick) is a no-op and must NOT reset allReadySinceMs or emit SC 136
+        const staleTs = Date.now() - 25_000;
+        rm.allReadySinceMs = staleTs;
+        rm.hostWarnedAtMs = staleTs + 20_000;
+        const selfDel = PacketWriter.withOpcode(94, 2);
+        selfDel.str("p79_host");
+        host.chClient.send(selfDel);
+        await pingSync(host.chClient, 1);
+        expect(rm.hostSlot).toBe(0);
+        expect(rm.allReadySinceMs).toBe(staleTs);
+        expect(rm.hostWarnedAtMs).toBe(staleTs + 20_000);
+        expect(await hasOpcode(guest.chClient, 136, 30)).toBe(false);
+
+        // (A2) CS 89 AI add clamps teamId (& 0x07), broadcasts SC 85 to lobby watcher, and refreshes allReadySinceMs
+        await drainOps(watcher.chClient);
+        const aiAdd = PacketWriter.withOpcode(89, 2);
+        aiAdd.u8(0); // hostSlot
+        aiAdd.u8(2); // targetSlot
+        aiAdd.u8(1); // char/level
+        aiAdd.u8(0x2b); // diff=2, raw low nibble=11 (0x0b) -> clamped to 3 (0x0b & 0x07)
+        host.chClient.send(aiAdd);
+        await host.chClient.waitOpcode(106, 1000);
+        await watcher.chClient.waitOpcode(85, 1000);
+        expect(rm.slots[2]!.state).toBe("ai");
+        expect(rm.slots[2]!.teamId).toBe(3);
+        expect(rm.slots[2]!.ready).toBe(true);
+        expect(rm.allReadySinceMs!).toBeGreaterThan(staleTs);
+        expect(rm.hostWarnedAtMs).toBeUndefined();
+
+        // Remove AI before further tests
+        const aiDel = PacketWriter.withOpcode(89, 2);
+        aiDel.u8(0); aiDel.u8(2); aiDel.u8(0xff); aiDel.u8(0);
+        host.chClient.send(aiDel);
+        await host.chClient.waitOpcode(106, 1000);
+
+        // (A3) CS 90 slot close resets AFK timer for active host
+        rm.allReadySinceMs = staleTs;
+        const close3 = PacketWriter.withOpcode(90, 2);
+        close3.u8((3 << 4) | 1);
+        host.chClient.send(close3);
+        await host.chClient.waitOpcode(109, 1000);
+        expect(rm.slots[3]!.state).toBe("closed");
+        expect(rm.allReadySinceMs!).toBeGreaterThan(staleTs);
+
+        // (A4) CS 90 in practice mode sets re-opened AI slot ready = true
+        rm.kind = "practice";
+        const open3 = PacketWriter.withOpcode(90, 2);
+        open3.u8((3 << 4) | 0);
+        host.chClient.send(open3);
+        await host.chClient.waitOpcode(109, 1000);
+        expect(rm.slots[3]!.state).toBe("ai");
+        expect(rm.slots[3]!.ready).toBe(true);
+
+        // (A5) CS 90 in exchange room is rejected (cannot lock seat)
+        rm.kind = "exchange";
+        rm.slots[3]!.state = "open";
+        const lockEx = PacketWriter.withOpcode(90, 2);
+        lockEx.u8((3 << 4) | 1);
+        host.chClient.send(lockEx);
+        await pingSync(host.chClient, 2);
+        expect(rm.slots[3]!.state).toBe("open");
+        rm.kind = "battle";
+
+        // (A6) Delegating to host's own 2P sibling slot keeps AFK timer armed with a fresh timestamp
+        const hostSess = rm.slots[0]!.session!;
+        rm.slots[4]!.state = "player";
+        rm.slots[4]!.session = hostSess;
+        rm.slots[4]!.charId = p2Char.id;
+        rm.slots[4]!.teamId = 0;
+        rm.slots[4]!.ready = false;
+        rm.allReadySinceMs = staleTs;
+        const del2p = PacketWriter.withOpcode(94, 2);
+        del2p.str("p79_h2p");
+        host.chClient.send(del2p);
+        await host.chClient.waitOpcode(136, 1000);
+        expect(rm.hostSlot).toBe(4);
+        expect(rm.allReadySinceMs).toBeDefined();
+        expect(rm.allReadySinceMs!).toBeGreaterThan(staleTs);
+        // Restore host to slot 0 & clear synthetic 2P slot 4
+        const delBack = PacketWriter.withOpcode(94, 2);
+        delBack.str("p79_host");
+        host.chClient.send(delBack);
+        await host.chClient.waitOpcode(136, 1000);
+        rm.slots[4]!.state = "open";
+        rm.slots[4]!.session = null;
+        rm.slots[4]!.charId = 0;
+        rm.slots[4]!.ready = false;
+
+        // --- Part B: Dead-player ghost action guards in Mode 2 match ---
+        // Watcher joins slot 2 on team 1 alongside guest (slot 1, team 1) vs host (slot 0, team 0)
+        const jrW = PacketWriter.withOpcode(76, 2);
+        jrW.u16(rid); jrW.u32(rkey); jrW.u8(0); jrW.u8(1); jrW.u8(0);
+        watcher.chClient.send(jrW);
+        await watcher.chClient.waitOpcode(83, 1000);
+        await host.chClient.waitOpcode(103, 1000);
+        const tmH = PacketWriter.withOpcode(87, 2); tmH.u8((0 << 4) | 0); host.chClient.send(tmH);
+        const tmG = PacketWriter.withOpcode(87, 2); tmG.u8((0 << 4) | 1); guest.chClient.send(tmG);
+        const tmW = PacketWriter.withOpcode(87, 2); tmW.u8((0 << 4) | 1); watcher.chClient.send(tmW);
+        const rdyW = PacketWriter.withOpcode(85, 2); rdyW.u8((0 << 4) | 1); watcher.chClient.send(rdyW);
+        await pingSync(watcher.chClient, 3);
+        await pingSync(guest.chClient, 4);
+
+        const st = PacketWriter.withOpcode(93, 2);
+        host.chClient.send(st);
+        await host.chClient.waitOpcode(115, 1000);
+        await guest.chClient.waitOpcode(115, 1000);
+        await watcher.chClient.waitOpcode(115, 1000);
+        expect(rm.isPlaying).toBe(true);
+        expect(rm.slots[0]!.teamId).toBe(0);
+        expect(rm.slots[1]!.teamId).toBe(1);
+        expect(rm.slots[2]!.teamId).toBe(1);
+
+        // Eliminate guest (slot 1) -> match continues because watcher (slot 2) is still alive on team 1
+        const killG = PacketWriter.withOpcode(113, 2);
+        killG.u8((0x04 << 4) | 1);
+        killG.u16(100); killG.u16(100); killG.u8(0); killG.u8(0);
+        host.chClient.send(killG);
+        await host.chClient.waitOpcode(147, 1000);
+        expect(rm.slots[1]!.alive).toBe(false);
+        expect(rm.slots[2]!.alive).toBe(true);
+        expect(rm.matchSettled).toBe(false);
+        await drainOps(host.chClient);
+        await drainOps(guest.chClient);
+        await drainOps(watcher.chClient);
+
+        // Dead guest ghost actions must ALL be dropped silently (no broadcast, no bulaTiles mutation)
+        const gPush = PacketWriter.withOpcode(110, 2);
+        gPush.u8(1); gPush.u8(1); gPush.u8(2); gPush.u8(1); gPush.u8(1); gPush.u8(1);
+        guest.chClient.send(gPush);
+        const gPick = PacketWriter.withOpcode(111, 2);
+        gPick.u8(1); gPick.u8(2); gPick.u8(3); gPick.u8(1); gPick.u8(1);
+        guest.chClient.send(gPick);
+        const gKick = PacketWriter.withOpcode(108, 2);
+        gKick.u8(0x11); gKick.u16(1); gKick.u8(1); gKick.u8(1); gKick.u8(3); gKick.u8(1);
+        guest.chClient.send(gKick);
+        const gDart = PacketWriter.withOpcode(124, 2);
+        gDart.u8(2); gDart.u8(2); gDart.u8(0x11);
+        guest.chClient.send(gDart);
+        const gPaint = PacketWriter.withOpcode(139, 2);
+        gPaint.u8(1); gPaint.u8(1); gPaint.u8(4); gPaint.u8(5);
+        guest.chClient.send(gPaint);
+        const gCap = PacketWriter.withOpcode(140, 2);
+        gCap.u8(1); gCap.u8(1); gCap.u8(6); gCap.u8(7); gCap.u8(0);
+        guest.chClient.send(gCap);
+        await pingSync(guest.chClient, 5);
+        expect(rm.bulaTiles.size).toBe(0);
+        expect(await host.chClient.nextPacket(30).then((pkt) => pkt.opcode, () => null)).toBeNull();
+
+        // Alive watcher (slot 2) actions ALL succeed normally
+        const wPush = PacketWriter.withOpcode(110, 2);
+        wPush.u8(1); wPush.u8(1); wPush.u8(2); wPush.u8(1); wPush.u8(1); wPush.u8(2);
+        watcher.chClient.send(wPush);
+        await host.chClient.waitOpcode(143, 1000);
+        const wPick = PacketWriter.withOpcode(111, 2);
+        wPick.u8(2); wPick.u8(2); wPick.u8(3); wPick.u8(1); wPick.u8(1);
+        watcher.chClient.send(wPick);
+        await host.chClient.waitOpcode(144, 1000);
+        const wKick = PacketWriter.withOpcode(108, 2);
+        wKick.u8(0x12); wKick.u16(1); wKick.u8(1); wKick.u8(1); wKick.u8(3); wKick.u8(1);
+        watcher.chClient.send(wKick);
+        await host.chClient.waitOpcode(142, 1000);
+        const wDart = PacketWriter.withOpcode(124, 2);
+        wDart.u8(2); wDart.u8(2); wDart.u8(0x12);
+        watcher.chClient.send(wDart);
+        await host.chClient.waitOpcode(149, 1000);
+        const wPaint = PacketWriter.withOpcode(139, 2);
+        wPaint.u8(2); wPaint.u8(1); wPaint.u8(4); wPaint.u8(5);
+        watcher.chClient.send(wPaint);
+        await host.chClient.waitOpcode(181, 1000);
+        const wCap = PacketWriter.withOpcode(140, 2);
+        wCap.u8(2); wCap.u8(1); wCap.u8(6); wCap.u8(7); wCap.u8(0);
+        watcher.chClient.send(wCap);
+        await host.chClient.waitOpcode(182, 1000);
+        expect(rm.bulaTiles.size).toBe(2);
+      } finally {
+        host.chClient.close();
+        guest.chClient.close();
+        watcher.chClient.close();
+      }
+
+      // --- Part C: Guild pending-invite lifecycle cleanup & CS 357 reason normalization ---
+      const master = await loginAndEnterChannel(srv79, "p79_gm", "pw1234");
+      const officer = await loginAndEnterChannel(srv79, "p79_off", "pw1234");
+      const target = await loginAndEnterChannel(srv79, "p79_tgt", "pw1234");
+      try {
+        const chGm = srv79.db.getCharacterByNickname("p79_gm")!;
+        const chOff = srv79.db.getCharacterByNickname("p79_off")!;
+        const chTgt = srv79.db.getCharacterByNickname("p79_tgt")!;
+        const g1 = srv79.db.createGuild(chGm.id, "P79Guild", "intro", "notice", "TW")!;
+        const seatOfficer = () => {
+          srv79.db.addGuildRequest(g1.id, chOff.id);
+          srv79.db.approveGuildRequest(g1.id, "p79_off");
+          srv79.db.setGuildMemberGrade(g1.id, "p79_off", 2);
+          srv79.world.syncCharacterCache(chOff.id);
+        };
+        seatOfficer();
+        srv79.world.syncCharacterCache(chGm.id);
+        const tgtSess = srv79.world.findOnlineOnService(chTgt.id, "channel")!;
+
+        const sendInvite = async (from: TestClient, fromNick: string) => {
+          const inv = PacketWriter.withOpcode(354, 2);
+          inv.str(fromNick); inv.str("p79_tgt");
+          from.send(inv);
+          await target.chClient.waitOpcode(311, 1000);
+          expect(tgtSess.pendingGuildInvite?.guildId).toBe(g1.id);
+        };
+
+        // (C1) Demoting officer below grade 2 clears pending invite they sent
+        await sendInvite(officer.chClient, "p79_off");
+        const dem = PacketWriter.withOpcode(339, 2);
+        dem.u8(2); dem.u32(g1.id); dem.str("p79_off"); dem.u16(0); // clientGrade 0 = member (dbGrade 4)
+        master.chClient.send(dem);
+        const demAck = await master.chClient.waitOpcode(300, 1000);
+        expect(demAck.reader.u8()).toBe(1);
+        expect(tgtSess.pendingGuildInvite).toBeNull();
+
+        // (C2) Kicking officer clears pending invite they sent
+        srv79.db.setGuildMemberGrade(g1.id, "p79_off", 2);
+        srv79.world.syncCharacterCache(chOff.id);
+        await sendInvite(officer.chClient, "p79_off");
+        const kick = PacketWriter.withOpcode(339, 2);
+        kick.u8(3); kick.u32(g1.id); kick.str("p79_off");
+        master.chClient.send(kick);
+        const kickAck = await master.chClient.waitOpcode(300, 1000);
+        expect(kickAck.reader.u8()).toBe(1);
+        await officer.chClient.waitOpcode(316, 1000);
+        expect(tgtSess.pendingGuildInvite).toBeNull();
+
+        // (C3) Officer quitting clears pending invite they sent
+        seatOfficer();
+        await sendInvite(officer.chClient, "p79_off");
+        const quitOff = PacketWriter.withOpcode(341, 2);
+        quitOff.str("p79_off"); quitOff.u32(g1.id);
+        officer.chClient.send(quitOff);
+        await officer.chClient.waitOpcode(299, 1000);
+        expect(tgtSess.pendingGuildInvite).toBeNull();
+
+        // (C4) CS 357 decline with invalid reason=99 clamps to 1 (RefuseGuildInvite)
+        await sendInvite(master.chClient, "p79_gm");
+        const dec = PacketWriter.withOpcode(357, 2);
+        dec.u8(99); dec.str("spoofed"); dec.str("spoofed_inviter");
+        target.chClient.send(dec);
+        const sc315 = await master.chClient.waitOpcode(315, 1000);
+        expect(sc315.reader.u8()).toBe(1);
+        expect(sc315.reader.str()).toBe("p79_tgt");
+        expect(tgtSess.pendingGuildInvite).toBeNull();
+
+        // (C5) Disbanding guild clears all dangling pending invites for that guild
+        await sendInvite(master.chClient, "p79_gm");
+        const disband = PacketWriter.withOpcode(341, 2);
+        disband.str("p79_gm"); disband.u32(g1.id);
+        master.chClient.send(disband);
+        await master.chClient.waitOpcode(299, 1000);
+        expect(tgtSess.pendingGuildInvite).toBeNull();
+      } finally {
+        master.chClient.close();
+        officer.chClient.close();
+        target.chClient.close();
+      }
+    } finally {
+      srv79.stop();
+    }
+  });
 });
