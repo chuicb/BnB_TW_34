@@ -723,7 +723,7 @@ export class WorldState {
   }
 
   public getRoom(channelId: number, roomId: number): GameRoom | undefined {
-    return this.getChannelRooms(channelId).get(roomId);
+    return this.roomsByChannel.get(channelId)?.get(roomId);
   }
 
   public createRoom(opts: {
@@ -872,7 +872,7 @@ export class WorldState {
     if (this.countRoomPlayers(room) > 0) return false;
     this.clearRoomTimers(room);
     this.squareReservedRooms.delete(`${room.roomId}:${room.roomKey}`);
-    this.getChannelRooms(room.channelId).delete(room.roomId);
+    this.roomsByChannel.get(room.channelId)?.delete(room.roomId);
     return true;
   }
 

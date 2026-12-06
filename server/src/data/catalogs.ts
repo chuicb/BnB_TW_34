@@ -712,8 +712,9 @@ export function mergeServerCatalogs(overrides: {
 /** Build S->C 10 channel list SmartStream matching CA.exe sub_65CCC7. */
 export function encodeChannelListStream(channels: ChannelDef[]): EncodedSmartStream {
   const s = new SmartStreamWriter(512);
-  s.u16(channels.length);
-  for (let i = 0; i < channels.length; i++) {
+  const count = Math.min(0xffff, channels.length);
+  s.u16(count);
+  for (let i = 0; i < count; i++) {
     const ch = channels[i]!;
     s.str(ch.name);
     s.u16(ch.id);
@@ -735,8 +736,10 @@ export function encodeChannelListStream(channels: ChannelDef[]): EncodedSmartStr
 /** Build S->C 206 map table SmartStream matching CA.exe sub_50BBA1. */
 export function encodeMapListStream(maps: MapDef[] = DEFAULT_MAPS): EncodedSmartStream {
   const s = new SmartStreamWriter(1024);
-  s.u16(maps.length);
-  for (const m of maps) {
+  const count = Math.min(0xffff, maps.length);
+  s.u16(count);
+  for (let i = 0; i < count; i++) {
+    const m = maps[i]!;
     s.u32(m.id);
     s.u8(m.themeType);
     s.str(m.name);
@@ -761,8 +764,10 @@ export function encodeMapListStream(maps: MapDef[] = DEFAULT_MAPS): EncodedSmart
 /** Build S->C 64 shop item catalog SmartStream matching CA.exe sub_61D6AF + sub_61C007. */
 export function encodeItemCatalogStream(items: ShopItemDef[] = DEFAULT_SHOP_ITEMS): EncodedSmartStream {
   const s = new SmartStreamWriter(1024);
-  s.u16(items.length);
-  for (const it of items) {
+  const count = Math.min(0xffff, items.length);
+  s.u16(count);
+  for (let i = 0; i < count; i++) {
+    const it = items[i]!;
     s.u32(it.itemId); // +8: itemId
     s.u8(it.category); // +20: itemType/category
     s.str(it.resourceName ?? it.name); // +32: ASCII resource/asset key (sub_61BBA0 / sub_61BEE2)
@@ -827,8 +832,9 @@ function writeShopItemFields(s: SmartStreamWriter, it: ShopItemDef, sortOrder: n
 /** Build S->C 65 fxstock.ini shop shelf SmartStream matching CA.exe sub_6182B2 (u16 count + count * ShopItem). */
 export function encodeShopStockStream(items: ShopItemDef[] = DEFAULT_SHOP_ITEMS): EncodedSmartStream {
   const s = new SmartStreamWriter(2048);
-  s.u16(items.length);
-  for (let i = 0; i < items.length; i++) {
+  const count = Math.min(0xffff, items.length);
+  s.u16(count);
+  for (let i = 0; i < count; i++) {
     writeShopItemFields(s, items[i]!, i);
   }
   return s.finish(true);
@@ -841,8 +847,10 @@ export function encodeShopStockStream(items: ShopItemDef[] = DEFAULT_SHOP_ITEMS)
  */
 export function encodePackageMapStream(entries: ShopPackageEntry[] = DEFAULT_SHOP_PACKAGES): EncodedSmartStream {
   const s = new SmartStreamWriter(128);
-  s.u16(entries.length);
-  for (const e of entries) {
+  const count = Math.min(0xffff, entries.length);
+  s.u16(count);
+  for (let i = 0; i < count; i++) {
+    const e = entries[i]!;
     s.u32(e.packageItemId); // PackageMap +4 (multimap key)
     s.u32(e.childItemId); // PackageMap +8 (sub_60E931 child shop item lookup)
     s.u32(Math.max(1, e.repeatCount)); // PackageMap +12 (repeat loop count in sub_60FDFE)
@@ -858,8 +866,10 @@ export function encodePackageMapStream(entries: ShopPackageEntry[] = DEFAULT_SHO
  */
 export function encodeShopStringTableStream(items: ShopItemDef[] = DEFAULT_SHOP_ITEMS): EncodedSmartStream {
   const s = new SmartStreamWriter(512);
-  s.u16(items.length);
-  for (const it of items) {
+  const count = Math.min(0xffff, items.length);
+  s.u16(count);
+  for (let i = 0; i < count; i++) {
+    const it = items[i]!;
     s.u32(it.itemId);
     s.str(it.name);
   }

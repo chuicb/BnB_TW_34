@@ -142,12 +142,18 @@ function assertCommandFlags(cmd: string, flags: Map<string, string>): void {
   }
 }
 
+function formatIsoSafe(ms: number): string {
+  if (!Number.isFinite(ms)) return `invalid(${ms})`;
+  const d = new Date(ms);
+  return Number.isFinite(d.getTime()) ? d.toISOString() : `invalid(${ms})`;
+}
+
 function requireInt(raw: string | undefined, label: string): number {
   if (raw === undefined || raw.trim() === "") {
     throw new Error(`Missing required integer argument: ${label}`);
   }
   const n = Number(raw);
-  if (!Number.isInteger(n)) {
+  if (!Number.isSafeInteger(n)) {
     throw new Error(`Invalid integer for ${label}: ${raw}`);
   }
   return n;
@@ -389,7 +395,7 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       const banned = acc.ban_until !== null && acc.ban_until > Date.now();
       const lines = [
         `Character : ${ch.nickname} (id=${ch.id}, account=${acc.username}#${acc.id})`,
-        `Status    : ${banned ? `BANNED until ${new Date(acc.ban_until!).toISOString()}` : "ACTIVE"} (flag=${ch.status_flag})`,
+        `Status    : ${banned ? `BANNED until ${formatIsoSafe(acc.ban_until!)}` : "ACTIVE"} (flag=${ch.status_flag})`,
         `Level/EXP : Lv.${ch.level} (EXP ${ch.exp})`,
         `Currency  : Lucci=${ch.lucci}, Cash=${acc.cash_balance}`,
         `Record    : ${ch.wins}W / ${ch.losses}L / ${ch.draws}D (kills=${ch.kills})`,
@@ -398,7 +404,7 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
         `Inventory : ${inv.length} item(s)`,
       ];
       for (const it of inv.slice(0, 20)) {
-        const exp = it.expire_ms > 0 ? new Date(it.expire_ms).toISOString().slice(0, 10) : "perm";
+        const exp = it.expire_ms > 0 ? formatIsoSafe(it.expire_ms).slice(0, 10) : "perm";
         lines.push(`  - uid=${it.uid} itemId=${it.item_id} qty=${it.quantity} slot=${it.equip_slot} exp=${exp}`);
       }
       if (inv.length > 20) lines.push(`  ... (${inv.length - 20} more)`);
@@ -457,6 +463,9 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       if (!code) {
         throw new Error("Usage: create-coupon <code> <itemId> [--qty N] [--days D] [--max-uses N]");
       }
+      if (code.length > 64 || /[\x00-\x1f\x7f]/.test(code)) {
+        throw new Error("Invalid coupon code (max 64 printable characters)");
+      }
       const itemId = requireInt(positional[2], "itemId");
       if (itemId <= 0 || itemId > MAX_U32) throw new Error(`Invalid itemId (must be 1..${MAX_U32}): ${itemId}`);
       const qty = Math.max(1, Math.min(MAX_U32, optionalInt(flags, "qty", 1)));
@@ -478,11 +487,12 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
 
     case "send-memo": {
       const nick = positional[1];
-      const body = positional.slice(2).join(" ").trim();
+      const body = positional.slice(2).join(" ").replace(/[\x00-\x1f\x7f]/g, " ").trim();
       if (!nick || !body) throw new Error("Usage: send-memo <nickname> <message> [--from GM]");
       const ch = db.getCharacterByNickname(nick);
       if (!ch) throw new Error(`Character not found: ${nick}`);
-      const from = (flags.get("from") ?? "GM").slice(0, 20);
+      const cleanFrom = (flags.get("from") ?? "GM").replace(/[\x00-\x1f\x7f]/g, "").trim();
+      const from = (cleanFrom || "GM").slice(0, 20);
       const row = db.addMemo(ch.id, from, body.slice(0, 200));
       return `Delivered memo #${row.id} from ${from} to ${ch.nickname}`;
     }
@@ -595,7 +605,7 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
         "id   seller           item_id    qty   price        expires_at",
         ...rows.map(
           (m) =>
-            `${String(m.id).padEnd(4)} ${m.seller_nick.slice(0, 15).padEnd(16)} ${String(m.item_id).padEnd(10)} ${String(m.quantity).padEnd(5)} ${String(m.price).padEnd(12)} ${new Date(m.expires_at).toISOString()}`,
+            `${String(m.id).padEnd(4)} ${m.seller_nick.slice(0, 15).padEnd(16)} ${String(m.item_id).padEnd(10)} ${String(m.quantity).padEnd(5)} ${String(m.price).padEnd(12)} ${formatIsoSafe(m.expires_at)}`,
         ),
       ].join("\n");
     }
@@ -626,7 +636,7 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       const lines = [
         `id   created_at                reporter         target           reason/sub  description`,
         ...rows.map((r) => {
-          const ts = new Date(r.created_at).toISOString();
+          const ts = formatIsoSafe(r.created_at);
           return `${String(r.id).padEnd(4)} ${ts}  ${r.reporter_nick.slice(0, 15).padEnd(16)} ${r.target_name.slice(0, 15).padEnd(16)} ${String(r.reason_code)}/${String(r.sub_code).padEnd(9)} ${r.description}`;
         }),
       ];
@@ -722,6 +732,10 @@ if (import.meta.main) {
   let dbPath = process.env.BNB_DB_PATH?.trim() || "data/bnb_tw34.db";
   const forwarded: string[] = [];
   for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === "--") {
+      forwarded.push(...raw.slice(i));
+      break;
+    }
     if (raw[i] === "--db") {
       if (i + 1 >= raw.length || raw[i + 1]!.startsWith("--") || !raw[i + 1]!.trim()) {
         console.error("Missing value for flag: --db");
@@ -740,7 +754,13 @@ if (import.meta.main) {
     }
   }
 
-  // Run offline validation / asset inspection commands without creating or opening the SQLite database.
+  // Run help & offline validation / asset inspection commands without creating or opening the SQLite database.
+  const dashIdx = forwarded.indexOf("--");
+  const flagScanSlice = dashIdx >= 0 ? forwarded.slice(0, dashIdx) : forwarded;
+  if (forwarded.length === 0 || forwarded[0] === "help" || flagScanSlice.includes("--help")) {
+    console.log(HELP_TEXT);
+    process.exit(0);
+  }
   if (forwarded[0] === "check-config") {
     try {
       const { positional, flags } = parseFlags(forwarded);

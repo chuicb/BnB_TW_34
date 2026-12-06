@@ -212,7 +212,7 @@ export async function handleLoginAuth(
         ban.u8(verified.length); // banned player slot index (0 or 1)
         const until = res.banUntil;
         // Treat far-future bans (>= 10 years out) as permanent (0, 0); display month/day in TW time (UTC+8).
-        if (until && until - Date.now() < 10 * 365 * 86400 * 1000) {
+        if (until && Number.isFinite(until) && until - Date.now() < 10 * 365 * 86400 * 1000) {
           const dt = new Date(until + TW_TZ_OFFSET_MS);
           ban.u16(dt.getUTCMonth() + 1);
           ban.u16(dt.getUTCDate());
@@ -234,6 +234,7 @@ export async function handleLoginAuth(
     verified.push({ account: res.account, character: res.character });
   }
 
+  const defaultBattleCh = world.config.channels.find((c) => !c.isSquare) ?? world.config.channels[0];
   const authed: ClientSession["players"] = [];
   for (const v of verified) {
     // Kick duplicate login across all services AND revoke stale prior authTokens before issuing a fresh one.
@@ -245,8 +246,8 @@ export async function handleLoginAuth(
       charId: v.character.id,
       username: v.account.username,
       nickname: v.character.nickname,
-      targetChannelId: world.config.channels[0]?.id ?? 1,
-      targetChannelType: world.config.channels[0]?.channelType ?? 1,
+      targetChannelId: defaultBattleCh?.id ?? 1,
+      targetChannelType: defaultBattleCh?.channelType ?? 1,
       issuedIp: normIp(session.remoteAddress) || undefined,
     });
     authed.push({
@@ -277,7 +278,7 @@ export async function handleLoginAuth(
     w.str(p.account.username); // f9: accountName (sub_6622D2, unconditional!)
     w.u32(0); // f10: vipHours (sub_676A78)
     w.u8(0); // f11: vipAllMapPass (sub_5CD8AE)
-    w.u16(ch.level); // f12: level (sub_676A5F)
+    w.u16(Math.max(0, Math.min(0xffff, Math.trunc(ch.level)))); // f12: level (sub_676A5F)
     w.u8(0); // f13: flagA (sub_676A06)
     // HasFlag(30) TW=True: 2 x u16 (CA.exe.c L410988..410992 & L413495..413499)
     //   f14a -> sub_4DC7EC: guildState (0=none, 1=pending join request, 2=member)
@@ -706,9 +707,12 @@ export function sendServerList(world: WorldState, session: ClientSession, forceU
 /** S->C 12 (sub_65D0EF: u16 chCnt, chCnt * u16 userCount). */
 export function sendChannelUserCounts(world: WorldState, session: ClientSession): void {
   const p12 = PacketWriter.withOpcode(12, 3);
-  p12.u16(world.config.channels.length);
-  for (const ch of world.config.channels) {
-    p12.u16(world.countChannelUsers(ch.id));
+  const count = Math.min(0xffff, world.config.channels.length);
+  p12.u16(count);
+  for (let i = 0; i < count; i++) {
+    const ch = world.config.channels[i]!;
+    const users = ch.isSquare ? world.squarePlayers.size : world.countChannelUsers(ch.id);
+    p12.u16(Math.max(0, Math.min(0xffff, users)));
   }
   session.send(p12);
 }
@@ -730,7 +734,7 @@ export function handleSelectChannel(world: WorldState, session: ClientSession, r
   if (ch) {
     const targetService = ch.isSquare ? "square" : "channel";
     for (const s of world.sessions) {
-      if (s === session || s.service !== targetService || !s.isAuthenticated || s.channelId !== ch.id) {
+      if (s === session || s.closed || s.service !== targetService || !s.isAuthenticated || s.channelId !== ch.id) {
         continue;
       }
       for (const sp of s.players) {

@@ -19,6 +19,11 @@ function escapeLike(input: string): string {
   return input.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
+function clampInt(value: number | undefined, fallback: number, min: number, max: number): number {
+  const n = value !== undefined && Number.isFinite(value) ? Math.trunc(value) : fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
 export interface AccountRow {
   id: number;
   username: string;
@@ -208,16 +213,18 @@ export class GameDatabase {
 
   constructor(dbPath: string, opts?: GameDatabaseOptions) {
     this.isMemory = dbPath === ":memory:";
-    const memoryCost = Math.min(1_048_576, Math.max(4096, Math.trunc(opts?.argon2MemoryKb ?? ARGON2_HASH_OPTIONS.memoryCost)));
-    const timeCost = Math.min(20, Math.max(1, Math.trunc(opts?.argon2TimeCost ?? ARGON2_HASH_OPTIONS.timeCost)));
+    const memoryCost = clampInt(opts?.argon2MemoryKb, ARGON2_HASH_OPTIONS.memoryCost, 4096, 1_048_576);
+    const timeCost = clampInt(opts?.argon2TimeCost, ARGON2_HASH_OPTIONS.timeCost, 1, 20);
     this.hashOptions = { algorithm: "argon2id", memoryCost, timeCost };
-    this.starterLucci = Math.min(MAX_U32, Math.max(0, Math.trunc(opts?.starterLucci ?? 50_000)));
-    this.starterCash = Math.min(MAX_U32, Math.max(0, Math.trunc(opts?.starterCash ?? 10_000)));
-    this.expPerLevel = Math.min(1_000_000, Math.max(100, Math.trunc(opts?.expPerLevel ?? 1_000)));
-    this.starterItems = (opts?.starterItems ?? DEFAULT_STARTER_ITEMS).map((it) => ({
-      itemId: Math.min(MAX_U32, Math.max(1, Math.trunc(it.itemId))),
-      quantity: Math.min(9999, Math.max(1, Math.trunc(it.quantity))),
-    }));
+    this.starterLucci = clampInt(opts?.starterLucci, 50_000, 0, MAX_U32);
+    this.starterCash = clampInt(opts?.starterCash, 10_000, 0, MAX_U32);
+    this.expPerLevel = clampInt(opts?.expPerLevel, 1_000, 100, 1_000_000);
+    this.starterItems = (opts?.starterItems ?? DEFAULT_STARTER_ITEMS)
+      .filter((it) => Number.isFinite(it.itemId) && it.itemId >= 1)
+      .map((it) => ({
+        itemId: clampInt(it.itemId, 1, 1, MAX_U32),
+        quantity: clampInt(it.quantity, 1, 1, 9999),
+      }));
     if (dbPath !== ":memory:") {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
@@ -468,8 +475,8 @@ export class GameDatabase {
     if (!character) {
       const nick = this.allocateUniqueNickname(username, existing.id);
       this.db
-        .query("INSERT INTO characters (account_id, slot_index, nickname, gender) VALUES (?, 0, ?, 0)")
-        .run(existing.id, nick);
+        .query("INSERT INTO characters (account_id, slot_index, nickname, gender, lucci) VALUES (?, 0, ?, 0, ?)")
+        .run(existing.id, nick, this.starterLucci);
       character = this.getPrimaryCharacter(existing.id);
       if (!character) {
         throw new Error(`Failed to initialize primary character for account #${existing.id}`);
@@ -487,9 +494,14 @@ export class GameDatabase {
   }
 
   public adjustCash(accountId: number, delta: number): number {
-    this.db
-      .query("UPDATE accounts SET cash_balance = MIN(?, MAX(0, cash_balance + ?)) WHERE id = ?")
-      .run(MAX_U32, Math.trunc(delta), accountId);
+    if (Number.isFinite(delta)) {
+      const safeDelta = clampInt(delta, 0, -MAX_U32, MAX_U32);
+      if (safeDelta !== 0) {
+        this.db
+          .query("UPDATE accounts SET cash_balance = MIN(?, MAX(0, cash_balance + ?)) WHERE id = ?")
+          .run(MAX_U32, safeDelta, accountId);
+      }
+    }
     const row = this.db.query("SELECT cash_balance FROM accounts WHERE id = ?").get(accountId) as {
       cash_balance: number;
     } | null;
@@ -518,7 +530,7 @@ export class GameDatabase {
 
   /** Return top-ranked characters ordered by EXP/wins (used by C->S 299 -> S->C 240 3-slot podium). */
   public getTopCharacters(limit = 3): CharacterRow[] {
-    const safeLimit = Math.min(100, Math.max(1, Math.trunc(limit)));
+    const safeLimit = clampInt(limit, 3, 1, 100);
     return this.db
       .query("SELECT * FROM characters ORDER BY exp DESC, wins DESC, id ASC LIMIT ?")
       .all(safeLimit) as CharacterRow[];
@@ -560,9 +572,14 @@ export class GameDatabase {
   }
 
   public adjustLucci(charId: number, delta: number): number {
-    this.db
-      .query("UPDATE characters SET lucci = MIN(?, MAX(0, lucci + ?)) WHERE id = ?")
-      .run(MAX_U32, Math.trunc(delta), charId);
+    if (Number.isFinite(delta)) {
+      const safeDelta = clampInt(delta, 0, -MAX_U32, MAX_U32);
+      if (safeDelta !== 0) {
+        this.db
+          .query("UPDATE characters SET lucci = MIN(?, MAX(0, lucci + ?)) WHERE id = ?")
+          .run(MAX_U32, safeDelta, charId);
+      }
+    }
     const row = this.db.query("SELECT lucci FROM characters WHERE id = ?").get(charId) as {
       lucci: number;
     } | null;
@@ -573,7 +590,8 @@ export class GameDatabase {
   public addCharacterExp(charId: number, gainedExp: number): { exp: number; level: number } | null {
     const cur = this.getCharacterById(charId);
     if (!cur) return null;
-    const newExp = Math.min(MAX_U32, Math.max(0, cur.exp + Math.max(0, Math.trunc(gainedExp))));
+    const safeGain = clampInt(gainedExp, 0, 0, MAX_U32);
+    const newExp = Math.min(MAX_U32, Math.max(0, cur.exp + safeGain));
     const computedLevel = Math.min(999, Math.floor(newExp / this.expPerLevel) + 1);
     const newLevel = Math.max(cur.level, computedLevel);
     this.db.query("UPDATE characters SET exp = ?, level = ? WHERE id = ?").run(newExp, newLevel, charId);
@@ -590,7 +608,10 @@ export class GameDatabase {
     return this.db.transaction(() => {
       const cur = this.getCharacterById(charId);
       if (!cur) return null;
-      const newExp = Math.min(MAX_U32, Math.max(0, cur.exp + Math.max(0, Math.trunc(gainedExp))));
+      const safeExp = clampInt(gainedExp, 0, 0, MAX_U32);
+      const safeLucci = clampInt(gainedLucci, 0, 0, MAX_U32);
+      const safeKills = clampInt(kills, 0, 0, MAX_U32);
+      const newExp = Math.min(MAX_U32, Math.max(0, cur.exp + safeExp));
       const computedLevel = Math.min(999, Math.floor(newExp / this.expPerLevel) + 1);
       // Never demote an admin-adjusted or pre-existing higher level.
       const newLevel = Math.max(cur.level, computedLevel);
@@ -598,14 +619,29 @@ export class GameDatabase {
       const winInc = outcome === "win" ? 1 : 0;
       const lossInc = outcome === "loss" ? 1 : 0;
       const drawInc = outcome === "draw" ? 1 : 0;
-      const newLucci = Math.min(MAX_U32, Math.max(0, cur.lucci + Math.max(0, Math.trunc(gainedLucci))));
+      const newLucci = Math.min(MAX_U32, Math.max(0, cur.lucci + safeLucci));
       this.db
         .query(
           `UPDATE characters
-           SET exp = ?, level = ?, lucci = ?, wins = wins + ?, losses = losses + ?, draws = draws + ?, kills = kills + ?
+           SET exp = ?, level = ?, lucci = ?,
+               wins = MIN(?, wins + ?), losses = MIN(?, losses + ?),
+               draws = MIN(?, draws + ?), kills = MIN(?, kills + ?)
            WHERE id = ?`,
         )
-        .run(newExp, newLevel, newLucci, winInc, lossInc, drawInc, Math.max(0, Math.trunc(kills)), charId);
+        .run(
+          newExp,
+          newLevel,
+          newLucci,
+          MAX_U32,
+          winInc,
+          MAX_U32,
+          lossInc,
+          MAX_U32,
+          drawInc,
+          MAX_U32,
+          safeKills,
+          charId,
+        );
       const updated = this.getCharacterById(charId);
       return updated ? { character: updated, leveledUp } : null;
     })();
@@ -657,12 +693,14 @@ export class GameDatabase {
     customText = "",
     equipSlot = 0xff,
   ): InventoryRow {
+    const safeQty = clampInt(quantity, 1, 1, MAX_U32);
+    const safeExpire = Number.isFinite(expireMs) ? Math.max(0, Math.trunc(expireMs)) : 0;
     const res = this.db
       .query(
         `INSERT INTO inventory (char_id, item_id, equip_slot, quantity, custom_text, expire_ms, flags)
          VALUES (?, ?, ?, ?, ?, ?, 0)`,
       )
-      .run(charId, itemId, equipSlot & 0xff, quantity, customText, expireMs);
+      .run(charId, itemId, equipSlot & 0xff, safeQty, customText, safeExpire);
     return this.db
       .query("SELECT * FROM inventory WHERE uid = ?")
       .get(Number(res.lastInsertRowid)) as InventoryRow;
@@ -678,14 +716,16 @@ export class GameDatabase {
    * otherwise deletes the row. Returns `true` iff a matching row belonging to `charId` was updated/deleted.
    */
   public consumeOneInventoryItem(charId: number, uid: number): boolean {
-    const dec = this.db
-      .query("UPDATE inventory SET quantity = quantity - 1 WHERE char_id = ? AND uid = ? AND quantity > 1")
-      .run(charId, uid);
-    if (dec.changes > 0) return true;
-    const del = this.db
-      .query("DELETE FROM inventory WHERE char_id = ? AND uid = ? AND quantity <= 1")
-      .run(charId, uid);
-    return del.changes > 0;
+    return this.db.transaction(() => {
+      const dec = this.db
+        .query("UPDATE inventory SET quantity = quantity - 1 WHERE char_id = ? AND uid = ? AND quantity > 1")
+        .run(charId, uid);
+      if (dec.changes > 0) return true;
+      const del = this.db
+        .query("DELETE FROM inventory WHERE char_id = ? AND uid = ? AND quantity <= 1")
+        .run(charId, uid);
+      return del.changes > 0;
+    })();
   }
 
   public updateInventoryEquip(charId: number, uid: number, equipSlot: number): void {
@@ -743,13 +783,14 @@ export class GameDatabase {
     giftType = 200,
     expireAt = 0,
   ): GiftRow {
-    const cleanExpire = Math.max(0, Math.trunc(expireAt));
+    const cleanExpire = Number.isFinite(expireAt) ? Math.max(0, Math.trunc(expireAt)) : 0;
+    const cleanQtyOrDays = clampInt(qtyOrDays, 1, 1, MAX_U32);
     const res = this.db
       .query(
         `INSERT INTO gifts (to_char_id, sender_name, gift_type, item_id, qty_or_days, message, claimed, expire_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       )
-      .run(toCharId, senderName, giftType, itemId, qtyOrDays, message, cleanExpire, Date.now());
+      .run(toCharId, senderName, giftType, itemId, cleanQtyOrDays, message, cleanExpire, Date.now());
     return this.db.query("SELECT * FROM gifts WHERE id = ?").get(Number(res.lastInsertRowid)) as GiftRow;
   }
 
@@ -791,14 +832,15 @@ export class GameDatabase {
       if (upd.changes === 0) return null;
       if (opts?.bundleItems && opts.bundleItems.length > 0) {
         for (const sub of opts.bundleItems) {
-          const exp = sub.days > 0 ? now + sub.days * 86_400_000 : 0;
-          this.addInventoryItem(charId, sub.itemId, Math.max(1, sub.quantity), exp);
+          const days = clampInt(sub.days, 0, 0, 36_500);
+          const exp = days > 0 ? now + days * 86_400_000 : 0;
+          this.addInventoryItem(charId, sub.itemId, clampInt(sub.quantity, 1, 1, MAX_U32), exp);
         }
       } else if (opts?.isTimed) {
-        const days = Math.max(1, gift.qty_or_days);
+        const days = clampInt(gift.qty_or_days, 1, 1, 36_500);
         this.addInventoryItem(charId, gift.item_id, 1, now + days * 86_400_000);
       } else {
-        this.addInventoryItem(charId, gift.item_id, Math.max(1, gift.qty_or_days));
+        this.addInventoryItem(charId, gift.item_id, clampInt(gift.qty_or_days, 1, 1, MAX_U32));
       }
       return gift;
     })();
@@ -956,6 +998,8 @@ export class GameDatabase {
   }
 
   public listGuilds(page: number, pageSize = 10): { items: GuildRow[]; total: number } {
+    const safePage = clampInt(page, 0, 0, 1_000_000);
+    const safeSize = clampInt(pageSize, 10, 1, 500);
     const total = (this.db.query("SELECT COUNT(*) AS c FROM guilds").get() as { c: number }).c;
     const items = this.db
       .query(
@@ -966,7 +1010,7 @@ export class GameDatabase {
          ORDER BY g.points DESC, g.id ASC
          LIMIT ? OFFSET ?`,
       )
-      .all(pageSize, Math.max(0, page) * pageSize) as GuildRow[];
+      .all(safeSize, safePage * safeSize) as GuildRow[];
     return { items, total };
   }
 
@@ -985,11 +1029,13 @@ export class GameDatabase {
   }
 
   public getGuildMembers(guildId: number, page = 0, pageSize = 12): CharacterRow[] {
+    const safePage = clampInt(page, 0, 0, 1_000_000);
+    const safeSize = clampInt(pageSize, 12, 1, 500);
     return this.db
       .query(
         "SELECT * FROM characters WHERE guild_id = ? ORDER BY guild_grade ASC, level DESC LIMIT ? OFFSET ?",
       )
-      .all(guildId, pageSize, Math.max(0, page) * pageSize) as CharacterRow[];
+      .all(guildId, safeSize, safePage * safeSize) as CharacterRow[];
   }
 
   public getGuildMemberIds(guildId: number): number[] {
@@ -1009,19 +1055,22 @@ export class GameDatabase {
   }
 
   public getGuildPosts(guildId: number, page = 0, pageSize = 10): { items: GuildPostRow[]; total: number } {
+    const safePage = clampInt(page, 0, 0, 1_000_000);
+    const safeSize = clampInt(pageSize, 10, 1, 500);
     const total = (
       this.db.query("SELECT COUNT(*) AS c FROM guild_posts WHERE guild_id = ?").get(guildId) as { c: number }
     ).c;
     const items = this.db
       .query("SELECT * FROM guild_posts WHERE guild_id = ? ORDER BY is_notice DESC, id DESC LIMIT ? OFFSET ?")
-      .all(guildId, pageSize, Math.max(0, page) * pageSize) as GuildPostRow[];
+      .all(guildId, safeSize, safePage * safeSize) as GuildPostRow[];
     return { items, total };
   }
 
   public getGuildNotices(guildId: number, limit = 4): GuildPostRow[] {
+    const safeLimit = clampInt(limit, 4, 1, 100);
     return this.db
       .query("SELECT * FROM guild_posts WHERE guild_id = ? AND is_notice = 1 ORDER BY id DESC LIMIT ?")
-      .all(guildId, Math.max(1, limit)) as GuildPostRow[];
+      .all(guildId, safeLimit) as GuildPostRow[];
   }
 
   public getGuildPostById(guildId: number, postId: number): GuildPostRow | null {
@@ -1138,10 +1187,14 @@ export class GameDatabase {
   }
 
   public expandGuildMemberLimit(guildId: number, delta: number, maxLimit = 100): number | null {
+    if (!Number.isFinite(delta) || !Number.isFinite(maxLimit)) return null;
+    const safeDelta = clampInt(delta, 0, 0, 10_000);
+    const safeMax = clampInt(maxLimit, 100, 1, 10_000);
+    if (safeDelta <= 0) return null;
     return this.db.transaction(() => {
       const g = this.getGuildById(guildId);
       if (!g) return null;
-      const next = Math.min(maxLimit, Math.max(g.member_limit, g.member_limit + Math.max(0, Math.trunc(delta))));
+      const next = Math.min(safeMax, Math.max(g.member_limit, g.member_limit + safeDelta));
       if (next === g.member_limit) return null;
       this.db.query("UPDATE guilds SET member_limit = ? WHERE id = ?").run(next, guildId);
       return next;
@@ -1149,10 +1202,12 @@ export class GameDatabase {
   }
 
   public addGuildPoints(guildId: number, delta: number): void {
-    if (guildId <= 0 || delta <= 0) return;
+    if (guildId <= 0 || !Number.isFinite(delta)) return;
+    const safeDelta = clampInt(delta, 0, 0, MAX_U32);
+    if (safeDelta <= 0) return;
     this.db
       .query("UPDATE guilds SET points = MIN(?, points + ?) WHERE id = ?")
-      .run(MAX_U32, Math.trunc(delta), guildId);
+      .run(MAX_U32, safeDelta, guildId);
   }
 
   public getPendingGuildForChar(charId: number): GuildRow | null {
@@ -1189,8 +1244,10 @@ export class GameDatabase {
   }
 
   public setGuildMemberGrade(guildId: number, nickname: string, grade: number): boolean {
+    // Only non-master grades (2..5) may be assigned directly; master transfer must go through transferGuildMaster.
+    if (!Number.isInteger(grade) || grade < 2 || grade > 5) return false;
     const res = this.db
-      .query("UPDATE characters SET guild_grade = ? WHERE guild_id = ? AND nickname = ?")
+      .query("UPDATE characters SET guild_grade = ? WHERE guild_id = ? AND nickname = ? AND guild_grade != 1")
       .run(grade, guildId, nickname);
     return res.changes > 0;
   }
@@ -1337,6 +1394,9 @@ export class GameDatabase {
     const now = Date.now();
     this.reclaimExpiredMarketListings(now);
     const orderBy = GameDatabase.marketOrderClause(sortType);
+    const safePage = clampInt(page, 0, 0, 1_000_000);
+    const safeSize = clampInt(pageSize, 20, 1, 500);
+    const offset = safePage * safeSize;
     if (mainCat === 0 && subCat === 0) {
       return this.db
         .query(
@@ -1344,7 +1404,7 @@ export class GameDatabase {
            FROM market_listings m JOIN characters c ON c.id = m.seller_id
            WHERE m.status = 0 AND m.expires_at > ? ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
         )
-        .all(now, pageSize, Math.max(0, page) * pageSize) as MarketListingRow[];
+        .all(now, safeSize, offset) as MarketListingRow[];
     }
     return this.db
       .query(
@@ -1353,7 +1413,7 @@ export class GameDatabase {
          WHERE m.status = 0 AND m.expires_at > ? AND m.main_cat = ? AND (? = 0 OR m.sub_cat = ?)
          ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
       )
-      .all(now, mainCat, subCat, subCat, pageSize, Math.max(0, page) * pageSize) as MarketListingRow[];
+      .all(now, mainCat, subCat, subCat, safeSize, offset) as MarketListingRow[];
   }
 
   public searchMarket(
@@ -1367,7 +1427,9 @@ export class GameDatabase {
     this.reclaimExpiredMarketListings(now);
     const orderBy = GameDatabase.marketOrderClause(sortType);
     const escaped = `%${escapeLike(keyword)}%`;
-    const offset = Math.max(0, page) * pageSize;
+    const safePage = clampInt(page, 0, 0, 1_000_000);
+    const safeSize = clampInt(pageSize, 20, 1, 500);
+    const offset = safePage * safeSize;
     if (itemIds.length > 0) {
       const safeIds = itemIds.map((id) => Math.trunc(id)).filter((id) => Number.isFinite(id) && id > 0);
       if (safeIds.length > 0) {
@@ -1380,7 +1442,7 @@ export class GameDatabase {
                AND (LOWER(c.nickname) LIKE LOWER(?) ESCAPE '\\' OR m.item_id IN (SELECT value FROM json_each(?)))
              ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
           )
-          .all(now, escaped, JSON.stringify(safeIds), pageSize, offset) as MarketListingRow[];
+          .all(now, escaped, JSON.stringify(safeIds), safeSize, offset) as MarketListingRow[];
       }
     }
     return this.db
@@ -1391,7 +1453,7 @@ export class GameDatabase {
            AND LOWER(c.nickname) LIKE LOWER(?) ESCAPE '\\'
          ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
       )
-      .all(now, escaped, pageSize, offset) as MarketListingRow[];
+      .all(now, escaped, safeSize, offset) as MarketListingRow[];
   }
 
   public cancelMarketListing(
@@ -1451,7 +1513,7 @@ export class GameDatabase {
     | { ok: false; code: number } {
     // Signed i16 error codes matching CA.exe sub_5DFE6D (L423352):
     //   -45 = UMErrAlreadySoldOut, -41 = UMErrInvalidSeller, -43 = UMErrNotEnoughLucci
-    const clampedBps = Math.min(5000, Math.max(0, Math.trunc(taxBps)));
+    const clampedBps = clampInt(taxBps, 0, 0, 5000);
     return this.db.transaction(() => {
       const now = Date.now();
       const l = this.getMarketListingById(listingId);
@@ -1487,7 +1549,9 @@ export class GameDatabase {
       const rawTotal = Math.max(0, sumRow.s);
       const displayTotal = Math.min(MAX_U32, rawTotal);
       const seller = this.getCharacterById(sellerId);
-      if (!seller || rawTotal <= 0) return { claimed: 0, remaining: displayTotal };
+      if (!seller || rawTotal <= 0 || !Number.isFinite(withdrawAmount)) {
+        return { claimed: 0, remaining: displayTotal };
+      }
       // Never silently burn proceeds above MAX_U32; cap actual withdrawal to remaining wallet headroom.
       const headroom = Math.max(0, MAX_U32 - seller.lucci);
       if (headroom <= 0) return { claimed: 0, remaining: displayTotal };
@@ -1547,11 +1611,14 @@ export class GameDatabase {
 
   public renameCharacter(charId: number, newNickname: string): boolean {
     const clean = newNickname.trim();
-    if (clean.length < 2 || clean.length > 24 || /[\x00-\x1f\x7f]/.test(clean) || this.isNicknameTaken(clean)) {
+    if (clean.length < 2 || clean.length > 24 || /[\x00-\x1f\x7f]/.test(clean)) {
       return false;
     }
-    this.db.query("UPDATE characters SET nickname = ? WHERE id = ?").run(clean, charId);
-    return true;
+    return this.db.transaction(() => {
+      if (this.isNicknameTaken(clean)) return false;
+      const res = this.db.query("UPDATE characters SET nickname = ? WHERE id = ?").run(clean, charId);
+      return res.changes > 0;
+    })();
   }
 
   public getQuest(charId: number, questId: number): { quest_id: number; step: number; progress: number; completed: number } | null {
@@ -1617,7 +1684,7 @@ export class GameDatabase {
     description: string;
     created_at: number;
   }> {
-    const cap = Math.max(1, Math.min(500, Math.trunc(limit)));
+    const cap = clampInt(limit, 50, 1, 500);
     if (targetName && targetName.trim().length > 0) {
       return this.db
         .query(
@@ -1667,7 +1734,8 @@ export class GameDatabase {
   }
 
   public pruneOldReports(olderThanDays: number, now = Date.now()): number {
-    const cutoff = now - olderThanDays * 86_400_000;
+    if (!Number.isFinite(olderThanDays) || !Number.isFinite(now)) return 0;
+    const cutoff = now - Math.max(0, olderThanDays) * 86_400_000;
     const res = this.db.query("DELETE FROM reports WHERE created_at <= ?").run(cutoff);
     return Number(res.changes);
   }
@@ -1684,7 +1752,7 @@ export class GameDatabase {
     member_count: number;
     member_limit: number;
   }> {
-    const cap = Math.max(1, Math.min(500, Math.trunc(limit)));
+    const cap = clampInt(limit, 50, 1, 500);
     return this.db
       .query(
         `SELECT g.id, g.name, COALESCE(m.nickname, '(none)') AS master_nick,
@@ -1717,7 +1785,7 @@ export class GameDatabase {
     price: number;
     expires_at: number;
   }> {
-    const cap = Math.max(1, Math.min(500, Math.trunc(limit)));
+    const cap = clampInt(limit, 50, 1, 500);
     return this.db
       .query(
         `SELECT ml.id, COALESCE(c.nickname, '(unknown)') AS seller_nick,
@@ -1745,14 +1813,17 @@ export class GameDatabase {
   }
 
   public addBasketItem(charId: number, itemId: number, label = "", maxItems = 64): number {
-    const countRow = this.db
-      .query("SELECT COUNT(*) AS c FROM basket_items WHERE char_id = ?")
-      .get(charId) as { c: number };
-    if (countRow.c >= maxItems) return 0;
-    const res = this.db
-      .query("INSERT INTO basket_items (char_id, item_id, param_a, param_b, label, created_at) VALUES (?, ?, 1, 0, ?, ?)")
-      .run(charId, itemId, label, Date.now());
-    return Number(res.lastInsertRowid);
+    const safeMax = clampInt(maxItems, 64, 0, 1000);
+    return this.db.transaction(() => {
+      const countRow = this.db
+        .query("SELECT COUNT(*) AS c FROM basket_items WHERE char_id = ?")
+        .get(charId) as { c: number };
+      if (countRow.c >= safeMax) return 0;
+      const res = this.db
+        .query("INSERT INTO basket_items (char_id, item_id, param_a, param_b, label, created_at) VALUES (?, ?, 1, 0, ?, ?)")
+        .run(charId, itemId, label, Date.now());
+      return Number(res.lastInsertRowid);
+    })();
   }
 
   public clearBasket(charId: number): void {
@@ -1800,6 +1871,7 @@ export class GameDatabase {
   }
 
   public pruneOldReadMemos(olderThanMs: number, now = Date.now()): number {
+    if (!Number.isFinite(olderThanMs) || !Number.isFinite(now)) return 0;
     const cutoff = now - Math.max(0, Math.trunc(olderThanMs));
     const res = this.db
       .query("DELETE FROM memos WHERE is_read != 0 AND created_at < ?")

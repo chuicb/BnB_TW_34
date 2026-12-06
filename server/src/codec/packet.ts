@@ -157,18 +157,27 @@ export class PacketWriter {
     return this;
   }
 
+  private checkPatchOffset(offset: number, size: number): void {
+    if (!Number.isInteger(offset) || offset < 0 || offset + size > this.pos) {
+      throw new RangeError(`PacketWriter patch out of bounds: offset=${offset}, size=${size}, written=${this.pos}`);
+    }
+  }
+
   public writeU8At(offset: number, v: number): this {
+    this.checkPatchOffset(offset, 1);
     this.buf[offset] = this.mode === 0 ? v & 0xff : (v ^ MASK_U8) & 0xff;
     return this;
   }
 
   public writeU16At(offset: number, v: number): this {
+    this.checkPatchOffset(offset, 2);
     const masked = this.mode === 0 ? v & 0xffff : (v ^ MASK_U16) & 0xffff;
     this.dv.setUint16(offset, masked, false);
     return this;
   }
 
   public writeU32At(offset: number, v: number): this {
+    this.checkPatchOffset(offset, 4);
     const masked = this.mode === 0 ? v >>> 0 : (v ^ MASK_U32) >>> 0;
     this.dv.setUint32(offset, masked, false);
     return this;

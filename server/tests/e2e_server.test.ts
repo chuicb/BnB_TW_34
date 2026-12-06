@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import dgram from "node:dgram";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Socket } from "bun";
 import { encodeCp950, truncateCp950 } from "../src/codec/cp950.ts";
 import { oleDateToUnixMs, PacketReader, PacketWriter, unixMsToOleDate } from "../src/codec/packet.ts";
@@ -42,7 +45,13 @@ import {
   readZipMemberSlice,
   readZipMemberSlices,
 } from "../src/crypto/packArchive.ts";
-import { DEFAULT_SHOP_ITEMS, itemCategoryToMarketTab, mergeServerCatalogs, SHOP_ITEM_MAP } from "../src/data/catalogs.ts";
+import {
+  DEFAULT_SHOP_ITEMS,
+  encodePackageMapStream,
+  itemCategoryToMarketTab,
+  mergeServerCatalogs,
+  SHOP_ITEM_MAP,
+} from "../src/data/catalogs.ts";
 import { parseExternalConfigJson, validateChargeUrl } from "../src/data/externalConfig.ts";
 import { createLogger } from "../src/util/logger.ts";
 import { formatUrlHost, normIp, stripIpv6Brackets } from "../src/util/net.ts";
@@ -15637,5 +15646,297 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     }
     expect(events.has("tcp.connected")).toBe(true);
     expect(events.has("packet.unhandled")).toBe(true);
+  });
+
+  test("75) Phase 59: DB NaN/overflow/pagination/guild-master/rename guards, catalog u16 cap, writeU*At bounds, adminCli safety & login SC 4/12/CS 5 + getRoom leak fix", async () => {
+    // (1) PacketWriter.writeU8At / writeU16At / writeU32At bounds & NaN protection
+    const pw = PacketWriter.withOpcode(42, 3);
+    pw.u8(1).u16(2).u32(3);
+    expect(() => pw.writeU8At(-1, 9)).toThrow(RangeError);
+    expect(() => pw.writeU8At(Number.NaN, 9)).toThrow(RangeError);
+    expect(() => pw.writeU8At(1.5, 9)).toThrow(RangeError);
+    expect(() => pw.writeU8At(pw.length, 9)).toThrow(RangeError);
+    expect(() => pw.writeU16At(Number.NaN, 0x1234)).toThrow(RangeError); // must NOT coerce NaN -> offset 0 opcode!
+    expect(() => pw.writeU16At(pw.length - 1, 0x1234)).toThrow(RangeError);
+    expect(() => pw.writeU32At(pw.length - 3, 0xdeadbeef)).toThrow(RangeError);
+    pw.writeU8At(2, 0x77).writeU16At(3, 0x3456).writeU32At(5, 0x11223344);
+    const pr = new PacketReader(pw.toBytes(), 3);
+    expect(pr.u16()).toBe(42); // opcode intact
+    expect(pr.u8()).toBe(0x77);
+    expect(pr.u16()).toBe(0x3456);
+    expect(pr.u32()).toBe(0x11223344);
+
+    // (2) Catalog SmartStream u16 cap (> 65535 entries never wraps header mod 65536)
+    const manyPkgs = Array.from({ length: 65_540 }, (_, i) => ({
+      packageItemId: 8001,
+      childItemId: 1001 + (i % 3),
+      repeatCount: 1,
+      flags: 0,
+    }));
+    const pkgStream = encodePackageMapStream(manyPkgs);
+    const decPkg = decodeSmartStream(pkgStream.encoded);
+    const psr = new SmartStreamReader(decPkg.raw);
+    expect(psr.u16()).toBe(0xffff);
+    expect(psr.remaining).toBe(0xffff * 16);
+
+    // (3) GameDatabase NaN/overflow/atomicity/master-grade/rename/pagination/prune guards
+    const db59 = new GameDatabase(":memory:", {
+      seedWelcomeCoupon: false,
+      argon2MemoryKb: Number.NaN,
+      argon2TimeCost: Number.POSITIVE_INFINITY,
+      starterLucci: Number.NaN,
+      starterCash: Number.NEGATIVE_INFINITY,
+      expPerLevel: Number.NaN,
+      starterItems: [
+        { itemId: Number.NaN, quantity: 5 },
+        { itemId: 1001, quantity: Number.NaN },
+      ],
+    });
+    try {
+      const a = await db59.createAccount("p59_a", "pass1234", "P59Alice", 0);
+      const b = await db59.createAccount("p59_b", "pass1234", "P59Bob", 1);
+      expect(a.character.lucci).toBe(50_000);
+      expect(a.account.cash_balance).toBe(10_000);
+      const invA = db59.getInventory(a.character.id);
+      expect(invA.length).toBe(1);
+      expect(invA[0]!.item_id).toBe(1001);
+      expect(invA[0]!.quantity).toBe(1);
+
+      // adjustCash / adjustLucci ignore NaN/Infinity and saturate extreme finite deltas to 0..MAX_U32
+      expect(db59.adjustCash(a.account.id, Number.NaN)).toBe(10_000);
+      expect(db59.adjustCash(a.account.id, Number.POSITIVE_INFINITY)).toBe(10_000);
+      expect(db59.adjustCash(a.account.id, Number.MAX_SAFE_INTEGER)).toBe(MAX_U32);
+      expect(db59.adjustCash(a.account.id, -Number.MAX_SAFE_INTEGER)).toBe(0);
+      expect(db59.adjustLucci(a.character.id, Number.NaN)).toBe(50_000);
+      expect(db59.adjustLucci(a.character.id, Number.NEGATIVE_INFINITY)).toBe(50_000);
+      expect(db59.adjustLucci(a.character.id, Number.MAX_SAFE_INTEGER)).toBe(MAX_U32);
+      expect(db59.adjustLucci(a.character.id, -Number.MAX_SAFE_INTEGER)).toBe(0);
+      db59.adjustLucci(b.character.id, 10_000);
+
+      // addCharacterExp / applyMatchReward handle NaN safely
+      const expRes = db59.addCharacterExp(a.character.id, Number.NaN);
+      expect(expRes?.exp).toBe(0);
+      const mr = db59.applyMatchReward(a.character.id, "win", Number.NaN, Number.NaN, Number.NaN);
+      expect(mr?.character.wins).toBe(1);
+      expect(mr?.character.kills).toBe(0);
+      expect(mr?.character.lucci).toBe(0);
+
+      // addInventoryItem clamps invalid quantity/expireMs; consumeOneInventoryItem decrements then deletes
+      const clampedInv = db59.addInventoryItem(a.character.id, 1002, 0, Number.NaN);
+      expect(clampedInv.quantity).toBe(1);
+      expect(clampedInv.expire_ms).toBe(0);
+      const stackInv = db59.addInventoryItem(a.character.id, 1003, 2, -500);
+      expect(stackInv.expire_ms).toBe(0);
+      expect(db59.consumeOneInventoryItem(a.character.id, stackInv.uid)).toBe(true);
+      expect(db59.getInventoryItem(a.character.id, stackInv.uid)?.quantity).toBe(1);
+      expect(db59.consumeOneInventoryItem(a.character.id, stackInv.uid)).toBe(true);
+      expect(db59.getInventoryItem(a.character.id, stackInv.uid)).toBeNull();
+
+      // claimGift clamps huge timed days & bundle days to <= 36_500 (valid ISO Date)
+      const hugeGift = db59.addGift(a.character.id, "GM", 2001, MAX_U32, "huge days");
+      expect(db59.claimGift(a.character.id, hugeGift.id, { isTimed: true })).not.toBeNull();
+      const timedRow = db59.getInventory(a.character.id).find((r) => r.item_id === 2001)!;
+      expect(Number.isFinite(new Date(timedRow.expire_ms).getTime())).toBe(true);
+      expect(timedRow.expire_ms - Date.now()).toBeLessThanOrEqual(36_500 * 86_400_000 + 5_000);
+
+      // claimMarketProceeds rejects NaN/Infinity without corrupting DB; buyMarketListing handles taxBps=NaN
+      const listItem = db59.addInventoryItem(a.character.id, 1002, 1, 0);
+      const listing = db59.createMarketListing(a.character.id, listItem.uid, 1000, 1, 0, 3)!;
+      const bought = db59.buyMarketListing(b.character.id, listing.id, Number.NaN);
+      expect(bought.ok).toBe(true);
+      if (bought.ok) expect(bought.tax).toBe(0);
+      expect(db59.claimMarketProceeds(a.character.id, Number.NaN)).toEqual({ claimed: 0, remaining: 1000 });
+      expect(db59.claimMarketProceeds(a.character.id, Number.POSITIVE_INFINITY)).toEqual({
+        claimed: 0,
+        remaining: 1000,
+      });
+      expect(db59.getClaimableMarketLucci(a.character.id)).toBe(1000);
+      expect(db59.claimMarketProceeds(a.character.id, 400)).toEqual({ claimed: 400, remaining: 600 });
+
+      // renameCharacter returns false for nonexistent charId
+      expect(db59.renameCharacter(999_999, "GhostNick")).toBe(false);
+
+      // Guild: addGuildPoints(NaN), expandGuildMemberLimit(NaN), setGuildMemberGrade master protection
+      const g = db59.createGuild(a.character.id, "P59Guild", "intro", "notice", "P59")!;
+      db59.addGuildMemberDirect(g.id, b.character.id);
+      db59.addGuildPoints(g.id, Number.NaN);
+      db59.addGuildPoints(g.id, Number.POSITIVE_INFINITY);
+      expect(db59.getGuildById(g.id)?.points).toBe(0);
+      expect(db59.expandGuildMemberLimit(g.id, Number.NaN)).toBeNull();
+      expect(db59.setGuildMemberGrade(g.id, "P59Alice", 2)).toBe(false); // cannot demote master
+      expect(db59.setGuildMemberGrade(g.id, "P59Bob", 1)).toBe(false); // cannot assign master grade
+      expect(db59.setGuildMemberGrade(g.id, "P59Bob", 0)).toBe(false);
+      expect(db59.setGuildMemberGrade(g.id, "P59Bob", 6)).toBe(false);
+      expect(db59.setGuildMemberGrade(g.id, "P59Bob", Number.NaN)).toBe(false);
+      expect(db59.setGuildMemberGrade(g.id, "P59Bob", 2)).toBe(true);
+
+      // Pagination & prune NaN/negative bounds (never triggers SQLite LIMIT -1 / LIMIT NULL)
+      expect(db59.listGuilds(Number.NaN, -1).items.length).toBe(1);
+      expect(db59.getGuildMembers(g.id, Number.NaN, 0).length).toBe(1);
+      expect(db59.getGuildPosts(g.id, -5, Number.NaN).items.length).toBe(0);
+      expect(db59.getTopCharacters(Number.NaN).length).toBe(2);
+      expect(db59.browseMarket(0, 0, Number.NaN, -1).length).toBe(0);
+      db59.addReport(a.character.id, "P59Bob", 1, 0, "test");
+      expect(db59.pruneOldReports(Number.NaN)).toBe(0);
+      expect(db59.listReports(10).length).toBe(1);
+      const memo = db59.addMemo(a.character.id, "GM", "read-me");
+      db59.markMemoRead(a.character.id, memo.id);
+      expect(db59.pruneOldReadMemos(Number.NaN)).toBe(0);
+      expect(db59.countMemos(a.character.id)).toBe(1);
+
+      // verifyLogin missing-character recovery uses configured starterLucci
+      const customDb = new GameDatabase(":memory:", { seedWelcomeCoupon: false, starterLucci: 77_777 });
+      try {
+        const cAcc = await customDb.createAccount("p59_rec", "pass1234", "P59Rec", 0);
+        customDb.db.query("DELETE FROM characters WHERE account_id = ?").run(cAcc.account.id);
+        const recLogin = await customDb.verifyLogin("p59_rec", "pass1234", false);
+        expect(recLogin.ok).toBe(true);
+        if (recLogin.ok) expect(recLogin.character.lucci).toBe(77_777);
+      } finally {
+        customDb.close();
+      }
+
+      // (4) adminCli guards: unsafe integer rejection, coupon/memo control-char check, corrupt timestamp formatting
+      await expect(runAdminCommand(db59, ["give-lucci", "P59Alice", "99999999999999999999"])).rejects.toThrow(
+        /Invalid integer/,
+      );
+      await expect(runAdminCommand(db59, ["create-coupon", "BAD\nCODE", "1001"])).rejects.toThrow(
+        /Invalid coupon code/,
+      );
+      await expect(runAdminCommand(db59, ["create-coupon", "A".repeat(65), "1001"])).rejects.toThrow(
+        /Invalid coupon code/,
+      );
+      const memoClean = await runAdminCommand(db59, ["send-memo", "P59Alice", "hello\nworld", "--from", " \t\n "]);
+      expect(memoClean).toContain("from GM");
+      expect(db59.getMemos(a.character.id)[0]!.body).toBe("hello world");
+
+      // Inject out-of-range JS Date timestamps (9e15) and confirm inspect / list-market / list-reports never throw
+      db59.db.query("UPDATE accounts SET ban_until = 9000000000000000 WHERE id = ?").run(a.account.id);
+      db59.db.query("UPDATE inventory SET expire_ms = 9000000000000000 WHERE uid = ?").run(invA[0]!.uid);
+      const mBad = db59.addInventoryItem(b.character.id, 1001, 1, 0);
+      const badList = db59.createMarketListing(b.character.id, mBad.uid, 500, 1, 0, 3)!;
+      db59.db.query("UPDATE market_listings SET expires_at = 9000000000000000 WHERE id = ?").run(badList.id);
+      db59.db.query("UPDATE reports SET created_at = 9000000000000000").run();
+      expect(await runAdminCommand(db59, ["inspect", "P59Alice"])).toContain("invalid(");
+      expect(await runAdminCommand(db59, ["list-market"])).toContain("invalid(");
+      expect(await runAdminCommand(db59, ["list-reports"])).toContain("invalid(");
+    } finally {
+      db59.close();
+    }
+
+    // CLI subprocess `--help` does NOT create SQLite DB file on disk
+    const helpDir = mkdtempSync(join(tmpdir(), "bnb-p59-help-"));
+    try {
+      const ghostDb = join(helpDir, "must_not_exist.db");
+      const proc = Bun.spawnSync([process.execPath, "run", "src/tools/adminCli.ts", "--db", ghostDb, "--help"], {
+        cwd: join(import.meta.dir, ".."),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(proc.exitCode).toBe(0);
+      expect(new TextDecoder().decode(proc.stdout)).toContain("BnB TW v34 GM / Admin CLI");
+      expect(existsSync(ghostDb)).toBe(false);
+    } finally {
+      rmSync(helpDir, { recursive: true, force: true });
+    }
+
+    // (5) Live E2E: world.getRoom() no Map leak, Square-first default token, SC 4 level u16 clamp, SC 12 Square count, CS 5 closed session skip
+    const cfg59 = loadConfig({
+      dbPath: ":memory:",
+      assetsDir: "..",
+      bindHost: "127.0.0.1",
+      publicIp: "127.0.0.1",
+      loginPort: 0,
+      loginUdpPort: 0,
+      channelPort: 0,
+      shopPort: 0,
+      squarePort: 0,
+      udpRelayPort: 0,
+      metricsPort: -1,
+      seedWelcomeCoupon: false,
+      channels: [
+        { id: 9, name: "廣場優先", serverGroup: 0, channelType: 120, maxUsers: 50, minLevel: 1, maxLevel: 999999, port: 0, isSquare: true },
+        { id: 2, name: "單人實戰", serverGroup: 0, channelType: 1, maxUsers: 1, minLevel: 1, maxLevel: 999999, port: 0 },
+      ],
+    });
+    const srv59 = await startBnbServer(cfg59);
+    try {
+      // getRoom on unknown channel does NOT leak empty Map entries into roomsByChannel
+      expect(srv59.world.roomsByChannel.has(88888)).toBe(false);
+      expect(srv59.world.getRoom(88888, 1)).toBeUndefined();
+      expect(srv59.world.roomsByChannel.has(88888)).toBe(false);
+
+      const u1 = await srv59.db.createAccount("p59_u1", "pass1234", "P59One", 0);
+      const u2 = await srv59.db.createAccount("p59_u2", "pass1234", "P59Two", 0);
+      // Set extreme level > 65535 directly in DB to verify SC 4 u16 clamp (65535 instead of wrap!)
+      srv59.db.db.query("UPDATE characters SET level = 99999 WHERE id = ?").run(u1.character.id);
+
+      const sqCli = await TestClient.open(srv59.ports.squareTcp);
+      const lc = await TestClient.open(srv59.ports.loginTcp);
+      try {
+        // Put u2 into Square so world.squarePlayers.size === 1
+        const tok2 = srv59.world.issueAuthToken({
+          accountId: u2.account.id,
+          charId: u2.character.id,
+          username: u2.account.username,
+          nickname: u2.character.nickname,
+          targetChannelId: 9,
+          targetChannelType: 120,
+        });
+        const sqAuth = PacketWriter.withOpcode(6, 2);
+        sqAuth.u8(1).str(u2.character.nickname).u32(tok2.authKey).u32(0).u8(0).u32(0).u32(0);
+        sqCli.send(sqAuth);
+        await sqCli.waitOpcode(327);
+        expect(srv59.world.squarePlayers.size).toBe(1);
+
+        // Login u1 via C->S 2 -> verify SC 4 level clamped to 65535, token targets ch #2 (non-Square!), SC 12 shows Square=1
+        const loginPkt = PacketWriter.withOpcode(2, 2);
+        loginPkt.u8(1).encStr("p59_u1", ENC_STR_KEY_USER).encStr("pass1234", ENC_STR_KEY_PASS);
+        lc.send(loginPkt);
+        const r4 = (await lc.waitOpcode(4)).reader;
+        expect(r4.u8()).toBe(0); // ok
+        r4.u16(); // serverFlag
+        expect(r4.u8()).toBe(1); // playerCount
+        r4.u32(); r4.u32(); r4.u16(); r4.u16(); r4.u32();
+        const authKey1 = r4.u32();
+        expect(r4.str()).toBe("P59One");
+        r4.u8(); // gender
+        expect(r4.str()).toBe("p59_u1");
+        r4.u32(); r4.u8();
+        expect(r4.u16()).toBe(0xffff); // clamped from 99999 (not 34463 wrap!)
+        expect(srv59.world.authTokens.get(authKey1)?.targetChannelId).toBe(2); // first !isSquare channel!
+
+        await lc.waitOpcode(10);
+        const r12 = (await lc.waitOpcode(12)).reader;
+        expect(r12.u16()).toBe(2);
+        expect(r12.u16()).toBe(1); // Square channel count == world.squarePlayers.size!
+        expect(r12.u16()).toBe(0); // Battle channel count
+
+        // Inject a closed ghost session in maxUsers=1 battle channel #2 -> C->S 5 must ignore s.closed!
+        const fakeSock = {
+          remoteAddress: "127.0.0.1",
+          write: () => 0,
+          end: () => {},
+          data: {} as SessionSocketData,
+        } as unknown as Socket<SessionSocketData>;
+        const ghost = new ClientSession("channel", fakeSock, 0);
+        ghost.channelId = 2;
+        ghost.players = [{ authKey: 7777, account: u2.account, character: u2.character }];
+        ghost.closed = true;
+        srv59.world.sessions.add(ghost);
+
+        const sel = PacketWriter.withOpcode(5, 2);
+        sel.u8(1).u32(2);
+        lc.send(sel);
+        const r7 = (await lc.waitOpcode(7)).reader;
+        expect(r7.u8()).toBe(1); // accepted despite closed ghost filling maxUsers=1!
+        srv59.world.sessions.delete(ghost);
+      } finally {
+        sqCli.close();
+        lc.close();
+      }
+    } finally {
+      srv59.stop();
+    }
   });
 });
