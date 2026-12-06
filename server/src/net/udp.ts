@@ -199,7 +199,12 @@ export async function startUdpRelay(
         if (!existingPeer && peersByAuthKey.size >= MAX_UDP_RELAY_PEERS) {
           for (const [k, p] of peersByAuthKey) {
             if (p.lastSeen > now) p.lastSeen = now;
-            else if (now - p.lastSeen > PEER_TTL_MS) peersByAuthKey.delete(k);
+            if (
+              now - p.lastSeen > PEER_TTL_MS ||
+              (world && (!world.getValidAuthToken(k, now) || !hasActiveTcpSession(k)))
+            ) {
+              peersByAuthKey.delete(k);
+            }
           }
           if (peersByAuthKey.size >= MAX_UDP_RELAY_PEERS) {
             drop();

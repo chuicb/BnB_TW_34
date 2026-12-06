@@ -1896,7 +1896,14 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
     const getGuildNameCached = world.db.createGuildNameLookup();
     for (let i = 0; i < 3; i++) {
       const sl = room.slots[i]!;
-      const ch = sl.state === "player" ? world.db.getCharacterById(sl.charId) : null;
+      const cachedPl = sl.state === "player" ? sl.session?.players[sl.playerIdx] : undefined;
+      const ch =
+        sl.state !== "player"
+          ? null
+          : cachedPl && cachedPl.character.id === sl.charId
+            ? cachedPl.character
+            : (sl.session?.players.find((pl) => pl.character.id === sl.charId)?.character ??
+              world.db.getCharacterById(sl.charId));
       if (!ch) {
         w.u8(1);
         w.raw(makeSlotState3(sl.state === "closed", sl.selectedChar, sl.teamId, false));

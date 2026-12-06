@@ -32980,4 +32980,359 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv117.stop();
     }
   });
+
+  test("134) Phase 118: synchronous kickDuplicateSessions teardown (CS 2 half-open), immediate cleanupSession on framing error & idleTimeout, Square CS 366/SC 330 & 10-slot SC 115/156 cached lookups, empty searchGuilds/searchGuildMembers fast paths & idempotent DB UPDATEs", async () => {
+    const openSockets: TestClient[] = [];
+    const mintToken = async (srv: Awaited<ReturnType<typeof startBnbServer>>, nick: string): Promise<number> => {
+      const lg = await TestClient.open(srv.ports.loginTcp);
+      openSockets.push(lg);
+      const w2 = PacketWriter.withOpcode(2, 2);
+      w2.u8(1);
+      w2.encStr(nick, ENC_STR_KEY_USER);
+      w2.encStr("pass1234", ENC_STR_KEY_PASS);
+      w2.raw(new Uint8Array(16));
+      w2.u32(0);
+      w2.u32(ipv4ToHostU32("127.0.0.1"));
+      lg.send(w2);
+      const p4 = await lg.waitOpcode(4);
+      const players = parseSc4LoginOk(p4.reader);
+      lg.close();
+      return players[0]!.authKey;
+    };
+
+    const baseCfg = loadConfig({
+      loginPort: 0,
+      loginUdpPort: 0,
+      channelPort: 0,
+      shopPort: 0,
+      squarePort: 0,
+      udpRelayPort: 0,
+      dbPath: ":memory:",
+      autoRegister: true,
+      idleTimeoutMs: 50,
+    });
+    // Configure channel #3 (index 2) as a 10-slot channel (channelType=45), keeping 4 channels for loginAndEnterChannel.
+    const ch10Id = baseCfg.channels[2]!.id;
+    baseCfg.channels[2]!.channelType = 45;
+    const srv118 = await startBnbServer(baseCfg);
+    let idleTarget: unknown = null;
+    const keepAliveTimer = setInterval(() => {
+      const now = Date.now();
+      for (const s of srv118.world.sessions) {
+        if (s !== idleTarget) s.lastActivityAt = now;
+      }
+    }, 20);
+
+    try {
+      const uC = await loginAndEnterChannel(srv118, "p118_c", "pass1234", 1);
+      const uD = await loginAndEnterChannel(srv118, "p118_d", "pass1234", 1);
+      openSockets.push(uC.chClient, uD.chClient);
+      const chC = srv118.db.getCharacterByNickname("p118_c")!;
+      const chD = srv118.db.getCharacterByNickname("p118_d")!;
+      const sessC = srv118.world.findOnlineOnService(chC.id, "channel")!;
+      const sessD = srv118.world.findOnlineOnService(chD.id, "channel")!;
+
+      const keyA = await mintToken(srv118, "p118_a");
+      const keyB = await mintToken(srv118, "p118_b");
+      const chA = srv118.db.getCharacterByNickname("p118_a")!;
+      const chB = srv118.db.getCharacterByNickname("p118_b")!;
+      const gB = srv118.db.createGuild(chB.id, "P118GuildB", "introB", "noticeB", "18")!;
+
+      // 1a) kickDuplicateSessions (CS 2): even if OS TCP FIN / close callback never fires (half-open peer),
+      //     kicked 2P (A,B) socket is removed synchronously and BOTH A & offline B outbound pending are swept!
+      const ch2p = await TestClient.open(srv118.ports.channelTcp);
+      openSockets.push(ch2p);
+      const auth2p = PacketWriter.withOpcode(6, 2);
+      auth2p.u8(2).str("p118_a").u32(keyA).str("p118_b").u32(keyB);
+      ch2p.send(auth2p);
+      await ch2p.waitOpcode(78);
+      const ch2pSess = srv118.world.findOnlineOnService(chA.id, "channel")!;
+      const rawSock1 = (ch2pSess as unknown as { socket: { end: () => void } }).socket;
+      const origEnd1 = rawSock1.end.bind(rawSock1);
+      rawSock1.end = () => {}; // simulate blackholed TCP FIN (close callback withheld)
+
+      const propAD = PacketWriter.withOpcode(307, 2);
+      propAD.u8(0).str("p118_d").str("hiD").u8(1);
+      ch2p.send(propAD);
+      await uD.chClient.waitOpcode(251);
+      await ch2p.waitOpcode(253);
+
+      const propBC = PacketWriter.withOpcode(307, 2);
+      propBC.u8(1).str("p118_c").str("hiC").u8(1);
+      ch2p.send(propBC);
+      await uC.chClient.waitOpcode(251);
+      await ch2p.waitOpcode(253);
+
+      const invBC = PacketWriter.withOpcode(354, 2);
+      invBC.str("p118_b").str("p118_c").u32(gB.id).u32(0);
+      ch2p.send(invBC);
+      await uC.chClient.waitOpcode(311);
+
+      // Re-login A via CS 2 -> triggers kickDuplicateSessions synchronously (no sleep needed!)
+      const keyA2 = await mintToken(srv118, "p118_a");
+      expect(srv118.world.sessions.has(ch2pSess)).toBe(false);
+      expect(ch2pSess.closed).toBe(true);
+      expect(srv118.world.getActiveSessionsByAuthKey(keyA).length).toBe(0);
+      expect(srv118.world.getActiveSessionsByAuthKey(keyB).length).toBe(0);
+      expect(sessD.pendingProposals.has(chD.id)).toBe(false);
+      expect(sessC.pendingProposals.has(chC.id)).toBe(false);
+      expect(sessC.pendingGuildInvite).toBeNull();
+      // Kicked client still received S->C 14(1) before removal/close
+      expect((await ch2p.waitOpcode(14)).reader.u8()).toBe(1);
+      origEnd1();
+      ch2p.close();
+
+      // 1b) When displaced 2P sibling B DOES still hold an active Square socket, B's pending is preserved!
+      const sqB = await TestClient.open(srv118.ports.squareTcp);
+      openSockets.push(sqB);
+      const sqBAuth = PacketWriter.withOpcode(6, 2);
+      sqBAuth.u8(1).str("p118_b").u32(keyB);
+      sqB.send(sqBAuth);
+      await sqB.waitOpcode(327);
+
+      const ch2p2 = await TestClient.open(srv118.ports.channelTcp);
+      openSockets.push(ch2p2);
+      const auth2p2 = PacketWriter.withOpcode(6, 2);
+      auth2p2.u8(2).str("p118_a").u32(keyA2).str("p118_b").u32(keyB);
+      ch2p2.send(auth2p2);
+      await ch2p2.waitOpcode(78);
+
+      const propBC2 = PacketWriter.withOpcode(307, 2);
+      propBC2.u8(1).str("p118_c").str("stayC").u8(1);
+      ch2p2.send(propBC2);
+      await uC.chClient.waitOpcode(251);
+      await ch2p2.waitOpcode(253);
+      const invBC2 = PacketWriter.withOpcode(354, 2);
+      invBC2.str("p118_b").str("p118_c").u32(gB.id).u32(0);
+      ch2p2.send(invBC2);
+      await uC.chClient.waitOpcode(311);
+
+      await mintToken(srv118, "p118_a"); // kick ch2p2 while B is still active in Square
+      expect(sessC.pendingProposals.get(chC.id)?.fromCharId).toBe(chB.id);
+      expect(sessC.pendingGuildInvite?.fromCharId).toBe(chB.id);
+      sqB.close();
+      ch2p2.close();
+      await Bun.sleep(25);
+      expect(sessC.pendingProposals.has(chC.id)).toBe(false);
+      expect(sessC.pendingGuildInvite).toBeNull();
+
+      // 2a) Immediate cleanupSession on framing error (even when socket.end is blackholed)
+      const uF = await loginAndEnterChannel(srv118, "p118_f", "pass1234", 1);
+      openSockets.push(uF.chClient);
+      const chF = srv118.db.getCharacterByNickname("p118_f")!;
+      const sessF = srv118.world.findOnlineOnService(chF.id, "channel")!;
+      const mkF = PacketWriter.withOpcode(75, 2);
+      mkF.str("FramingRoom").str("").u8(1).u8(0).u8(0).u32(1);
+      uF.chClient.send(mkF);
+      const fRoomId = (await uF.chClient.waitOpcode(82)).reader;
+      expect(fRoomId.u8()).toBe(0);
+      const fRid = fRoomId.u16();
+      const propFC = PacketWriter.withOpcode(307, 2);
+      propFC.u8(0).str("p118_c").str("badFrame").u8(1);
+      uF.chClient.send(propFC);
+      await uC.chClient.waitOpcode(251);
+      await uF.chClient.waitOpcode(253);
+
+      const rawSockF = (sessF as unknown as { socket: { end: () => void } }).socket;
+      const origEndF = rawSockF.end.bind(rawSockF);
+      rawSockF.end = () => {}; // withhold TCP close callback
+      // Send bogus framing bytes directly onto TCP socket to trigger framing error
+      (uF.chClient as unknown as { socket: { write: (d: Uint8Array) => number } }).socket.write(
+        new Uint8Array([0xff, 0xff, 0xff, 0xff, 0xff, 0xff]),
+      );
+      await Bun.sleep(30);
+      expect(srv118.world.sessions.has(sessF)).toBe(false);
+      expect(srv118.world.getRoom(1, fRid)).toBeUndefined();
+      expect(sessC.pendingProposals.has(chC.id)).toBe(false);
+      origEndF();
+      uF.chClient.close();
+
+      // 2b) Immediate cleanupSession on idleTimeout (even when socket.end is blackholed)
+      const uIdle = await loginAndEnterChannel(srv118, "p118_idle", "pass1234", 1);
+      openSockets.push(uIdle.chClient);
+      const chIdle = srv118.db.getCharacterByNickname("p118_idle")!;
+      const sessIdle = srv118.world.findOnlineOnService(chIdle.id, "channel")!;
+      idleTarget = sessIdle;
+      {
+        const mkI = PacketWriter.withOpcode(75, 2);
+        mkI.str("IdleRoom").str("").u8(1).u8(0).u8(0).u32(1);
+        uIdle.chClient.send(mkI);
+        const iR82 = (await uIdle.chClient.waitOpcode(82)).reader;
+        expect(iR82.u8()).toBe(0);
+        const iRid = iR82.u16();
+        const rawSockI = (sessIdle as unknown as { socket: { end: () => void } }).socket;
+        const origEndI = rawSockI.end.bind(rawSockI);
+        rawSockI.end = () => {};
+        sessIdle.lastActivityAt = Date.now() - 60_000;
+        const waitDeadline = Date.now() + 2000;
+        while (srv118.world.sessions.has(sessIdle) && Date.now() < waitDeadline) {
+          await Bun.sleep(25);
+        }
+        expect(srv118.world.sessions.has(sessIdle)).toBe(false);
+        expect(srv118.world.getRoom(1, iRid)).toBeUndefined();
+        origEndI();
+        uIdle.chClient.close();
+
+        // 3) Square CS 366 (SC 328) & SC 330 cached character lookup (0 getCharacterById reads, reflects rename)
+        const sqK1 = await mintToken(srv118, "p118_sq1");
+        const sqK2 = await mintToken(srv118, "p118_sq2");
+        const chSq1 = srv118.db.getCharacterByNickname("p118_sq1")!;
+        const sq1 = await TestClient.open(srv118.ports.squareTcp);
+        const sq2 = await TestClient.open(srv118.ports.squareTcp);
+        openSockets.push(sq1, sq2);
+        const sq1A = PacketWriter.withOpcode(6, 2);
+        sq1A.u8(1).str("p118_sq1").u32(sqK1);
+        sq1.send(sq1A);
+        await sq1.waitOpcode(327);
+        const sq2A = PacketWriter.withOpcode(6, 2);
+        sq2A.u8(1).str("p118_sq2").u32(sqK2);
+        sq2.send(sq2A);
+        await sq2.waitOpcode(327);
+        await sq1.waitOpcode(330);
+
+        expect(srv118.db.renameCharacter(chSq1.id, "p118_sq1_r")).toBe(true);
+        srv118.world.syncCharacterCache(chSq1.id);
+
+        const origGetById = srv118.db.getCharacterById.bind(srv118.db);
+        let idReads = 0;
+        srv118.db.getCharacterById = (id: number) => {
+          idReads++;
+          return origGetById(id);
+        };
+        sq2.send(PacketWriter.withOpcode(366, 2));
+        const p328 = await sq2.waitOpcode(328);
+        expect(p328.reader.u16()).toBe(2);
+        expect(idReads).toBe(0);
+        p328.reader.u16(); // slotIdx of sq1 (first entry inserted into world.squarePlayers)
+        p328.reader.u32(); // authKey
+        expect(p328.reader.str()).toBe("p118_sq1_r");
+        srv118.db.getCharacterById = origGetById;
+        sq1.close();
+        sq2.close();
+
+        // 4) 10-slot channel CS 93 (SC 115) & maybeFinishMatchReturn (SC 156) cached character lookups
+        const u10a = await loginAndEnterChannel(srv118, "p118_10a", "pass1234", ch10Id);
+        openSockets.push(u10a.chClient);
+        const mk10 = PacketWriter.withOpcode(75, 2);
+        mk10.str("TenSlot").str("").u8(0).u8(1).u8(0).u32(1);
+        u10a.chClient.send(mk10);
+        const r10_82 = (await u10a.chClient.waitOpcode(82)).reader;
+        expect(r10_82.u8()).toBe(0);
+        const rid10 = r10_82.u16();
+        const rm10 = srv118.world.getRoom(ch10Id, rid10)!;
+
+        idReads = 0;
+        srv118.db.getCharacterById = (id: number) => {
+          idReads++;
+          return origGetById(id);
+        };
+        const st10 = PacketWriter.withOpcode(93, 2);
+        st10.u32(1).u32(0).u8(0).u32(1);
+        u10a.chClient.send(st10);
+        await u10a.chClient.waitOpcode(115);
+        expect(idReads).toBe(0);
+
+        // Force settled match return -> C->S 146(1) triggers maybeFinishMatchReturn -> S->C 156 with 0 DB char reads
+        rm10.matchStarted = true;
+        rm10.matchSettled = true;
+        const ack146 = PacketWriter.withOpcode(146, 2);
+        ack146.u8(1);
+        u10a.chClient.send(ack146);
+        await u10a.chClient.waitOpcode(156);
+        expect(idReads).toBe(0);
+        srv118.db.getCharacterById = origGetById;
+        u10a.chClient.close();
+
+        // 5) Empty searchGuilds("") & searchGuildMembers(gid, "") fast paths (plus CS 343 / 344 wire check)
+        const gExtra = srv118.db.createGuild(chD.id, "P118Alpha", "", "", "AL")!;
+        expect(srv118.db.searchGuilds("").length).toBeGreaterThanOrEqual(2);
+        expect(srv118.db.searchGuilds("alpha").map((g) => g.id)).toEqual([gExtra.id]);
+        expect(srv118.db.searchGuildMembers(gB.id, "").map((m) => m.id)).toEqual([chB.id]);
+        expect(srv118.db.searchGuildMembers(gB.id, "P118_B").map((m) => m.id)).toEqual([chB.id]);
+
+        const gsEmpty = PacketWriter.withOpcode(343, 2);
+        gsEmpty.str("p118_c").str("   ");
+        uC.chClient.send(gsEmpty);
+        expect((await uC.chClient.waitOpcode(293)).reader.u16()).toBeGreaterThanOrEqual(2);
+        const gmEmpty = PacketWriter.withOpcode(344, 2);
+        gmEmpty.u32(gExtra.id).str("  ");
+        uD.chClient.send(gmEmpty);
+        expect((await uD.chClient.waitOpcode(297)).reader.u16()).toBe(1);
+      }
+
+      // 6) Idempotent DB UPDATEs: 0 SQLite total_changes() delta when values are unchanged
+      const tc = () => (srv118.db.db.query("SELECT total_changes() AS c").get() as { c: number }).c;
+
+      srv118.db.setAccountGm(chC.account_id, true);
+      let baseTc = tc();
+      srv118.db.setAccountGm(chC.account_id, true);
+      expect(tc()).toBe(baseTc);
+
+      srv118.db.updateCharacterCharId(chC.id, 4);
+      baseTc = tc();
+      srv118.db.updateCharacterCharId(chC.id, 4);
+      expect(tc()).toBe(baseTc);
+
+      srv118.db.updateCharacterProfile(chC.id, { gender: 1, region: "TW", email: "a@b.c", intro: "hi", customTitle: "T", titleStyle: 7 });
+      baseTc = tc();
+      srv118.db.updateCharacterProfile(chC.id, { gender: 1, region: "TW", email: "a@b.c", intro: "hi", customTitle: "T", titleStyle: 7 });
+      expect(tc()).toBe(baseTc);
+
+      srv118.db.updateCharacterStatusFlag(chC.id, 9);
+      baseTc = tc();
+      srv118.db.updateCharacterStatusFlag(chC.id, 9);
+      expect(tc()).toBe(baseTc);
+
+      baseTc = tc();
+      srv118.db.addCharacterExp(chC.id, 0);
+      expect(tc()).toBe(baseTc);
+      srv118.db.addCharacterExp(chC.id, 0xffffffff);
+      baseTc = tc();
+      srv118.db.addCharacterExp(chC.id, 500); // saturated at MAX_U32 / lv 999
+      expect(tc()).toBe(baseTc);
+
+      const invItem = srv118.db.addInventoryItem(chC.id, 1001, 1, 0);
+      srv118.db.updateInventoryText(chC.id, invItem.uid, "note1");
+      baseTc = tc();
+      srv118.db.updateInventoryText(chC.id, invItem.uid, "note1");
+      expect(tc()).toBe(baseTc);
+
+      expect(srv118.db.createCouple(chC.id, chD.id, 1)).toBe(true);
+      const cpRow = srv118.db.getCouple(chC.id)!;
+      srv118.db.setCoupleRingLevel(chC.id, 3);
+      baseTc = tc();
+      const cpSame = srv118.db.setCoupleRingLevel(chC.id, 3);
+      expect(cpSame?.oldLevel).toBe(3);
+      expect(cpSame?.newLevel).toBe(3);
+      expect(tc()).toBe(baseTc);
+
+      srv118.db.addCouplePoints(cpRow.id, 0xffffffff);
+      baseTc = tc();
+      const cpSat = srv118.db.addCouplePoints(cpRow.id, 100);
+      expect(cpSat?.points).toBe(0xffffffff);
+      expect(cpSat?.ringLevel).toBe(6);
+      expect(tc()).toBe(baseTc);
+
+      srv118.db.updateGuildSettings(gB.id, 1, "i118", 5, "n118");
+      baseTc = tc();
+      srv118.db.updateGuildSettings(gB.id, 1, "i118", 5, "n118");
+      expect(tc()).toBe(baseTc);
+
+      srv118.db.updateGuildMark(gB.id, 77);
+      baseTc = tc();
+      srv118.db.updateGuildMark(gB.id, 77);
+      expect(tc()).toBe(baseTc);
+
+      // Boolean `.changes > 0` return contracts remain intact
+      expect(srv118.db.setCharacterEmblems(chC.id, 1, 2, 3)).toBe(true);
+      expect(srv118.db.setCharacterEmblems(chC.id, 1, 2, 3)).toBe(true);
+      expect(srv118.db.updateInventoryExpire(chC.id, invItem.uid, 0)).toBe(true);
+      const pid = srv118.db.addGuildPost(gB.id, true, chB.nickname, "t", "b", 200, chB.id)!;
+      expect(srv118.db.editGuildPost(gB.id, pid, "t", "b")).toBe(true);
+    } finally {
+      clearInterval(keepAliveTimer);
+      for (const s of openSockets) s.close();
+      srv118.stop();
+    }
+  });
 });

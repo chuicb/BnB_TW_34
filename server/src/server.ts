@@ -155,6 +155,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
               error: err instanceof Error ? err.message : String(err),
             });
             session.close();
+            cleanupSession(world, session);
             return;
           }
           for (const payload of payloads) {
@@ -180,7 +181,10 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
                 });
               },
             );
-            if (!enqueued) break;
+            if (!enqueued) {
+              cleanupSession(world, session);
+              break;
+            }
             world.metrics.packetsDispatched++;
           }
         },
@@ -389,7 +393,10 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
             for (const s of [...world.sessions]) {
               if (s.closed) continue;
               if (s.lastActivityAt > now) s.lastActivityAt = now;
-              else if (s.lastActivityAt < cutoff) s.close();
+              else if (s.lastActivityAt < cutoff) {
+                s.close();
+                cleanupSession(world, s);
+              }
             }
           }, Math.max(1000, Math.min(30_000, Math.floor(config.idleTimeoutMs / 2))))
         : null;

@@ -74,9 +74,11 @@ function clearOutboundSocialPending(
 }
 
 function kickDuplicateSessions(world: WorldState, accountId: number, except: ClientSession): void {
+  const kickedCharIds = new Set<number>();
   for (const s of [...world.sessions]) {
     if (s === except || s.closed) continue;
     if (!s.players.some((p) => p.account.id === accountId)) continue;
+    for (const p of s.players) kickedCharIds.add(p.character.id);
     const kick = PacketWriter.withOpcode(14, 3);
     kick.u8(1);
     s.send(kick);
@@ -84,7 +86,17 @@ function kickDuplicateSessions(world: WorldState, accountId: number, except: Cli
     if (s.service === "square" || s.squareSlot >= 0) leaveSquare(world, s);
     abortIncomingCoupleProposals(world, s);
     clearSessionInviteAcl(s);
+    // Unregister synchronously before socket.end() so half-open/async TCP FIN cannot leave
+    // kicked sessions in world.sessions / sessionsByAuthKey or defer outbound social cleanup.
+    world.removeSession(s);
     s.close();
+  }
+  if (kickedCharIds.size > 0) {
+    const offline = new Set<number>();
+    for (const cid of kickedCharIds) {
+      if (!world.findActiveGameplay(cid)) offline.add(cid);
+    }
+    clearOutboundSocialPending(world, offline, except);
   }
 }
 

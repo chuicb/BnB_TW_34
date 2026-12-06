@@ -557,7 +557,8 @@ export class GameDatabase {
   }
 
   public setAccountGm(accountId: number, isGm: boolean): void {
-    this.db.query("UPDATE accounts SET is_gm = ? WHERE id = ?").run(isGm ? 1 : 0, accountId);
+    const val = isGm ? 1 : 0;
+    this.db.query("UPDATE accounts SET is_gm = ? WHERE id = ? AND is_gm != ?").run(val, accountId, val);
   }
 
   public adjustCash(accountId: number, delta: number): number {
@@ -625,7 +626,8 @@ export class GameDatabase {
 
   public updateCharacterCharId(charId: number, selectedChar: number): void {
     if (!Number.isFinite(selectedChar)) return;
-    this.db.query("UPDATE characters SET char_id = ? WHERE id = ?").run(clampInt(selectedChar, 0, 0, 0xff), charId);
+    const safeChar = clampInt(selectedChar, 0, 0, 0xff);
+    this.db.query("UPDATE characters SET char_id = ? WHERE id = ? AND char_id != ?").run(safeChar, charId, safeChar);
   }
 
   public updateCharacterProfile(
@@ -634,24 +636,35 @@ export class GameDatabase {
   ): void {
     const cur = this.getCharacterById(charId);
     if (!cur) return;
+    const nextGender = clampInt(fields.gender, cur.gender, 0, 2);
+    const nextRegion = fields.region ?? cur.region;
+    const nextEmail = fields.email ?? cur.email;
+    const nextIntro = fields.intro ?? cur.intro;
+    const nextCustomTitle = fields.customTitle ?? cur.custom_title;
+    const nextTitleStyle = clampInt(fields.titleStyle, cur.title_style, 0, MAX_U32);
+    if (
+      nextGender === cur.gender &&
+      nextRegion === cur.region &&
+      nextEmail === cur.email &&
+      nextIntro === cur.intro &&
+      nextCustomTitle === cur.custom_title &&
+      nextTitleStyle === cur.title_style
+    ) {
+      return;
+    }
     this.db
       .query(
         `UPDATE characters SET gender = ?, region = ?, email = ?, intro = ?, custom_title = ?, title_style = ? WHERE id = ?`,
       )
-      .run(
-        clampInt(fields.gender, cur.gender, 0, 2),
-        fields.region ?? cur.region,
-        fields.email ?? cur.email,
-        fields.intro ?? cur.intro,
-        fields.customTitle ?? cur.custom_title,
-        clampInt(fields.titleStyle, cur.title_style, 0, MAX_U32),
-        charId,
-      );
+      .run(nextGender, nextRegion, nextEmail, nextIntro, nextCustomTitle, nextTitleStyle, charId);
   }
 
   public updateCharacterStatusFlag(charId: number, flag: number): void {
     if (!Number.isFinite(flag)) return;
-    this.db.query("UPDATE characters SET status_flag = ? WHERE id = ?").run(clampInt(flag, 0, 0, 0xff), charId);
+    const safeFlag = clampInt(flag, 0, 0, 0xff);
+    this.db
+      .query("UPDATE characters SET status_flag = ? WHERE id = ? AND status_flag != ?")
+      .run(safeFlag, charId, safeFlag);
   }
 
   public adjustLucci(charId: number, delta: number): number {
@@ -677,7 +690,9 @@ export class GameDatabase {
     const newExp = Math.min(MAX_U32, Math.max(0, cur.exp + safeGain));
     const computedLevel = Math.min(999, Math.floor(newExp / this.expPerLevel) + 1);
     const newLevel = Math.max(cur.level, computedLevel);
-    this.db.query("UPDATE characters SET exp = ?, level = ? WHERE id = ?").run(newExp, newLevel, charId);
+    if (newExp !== cur.exp || newLevel !== cur.level) {
+      this.db.query("UPDATE characters SET exp = ?, level = ? WHERE id = ?").run(newExp, newLevel, charId);
+    }
     return { exp: newExp, level: newLevel };
   }
 
@@ -1015,7 +1030,9 @@ export class GameDatabase {
   }
 
   public updateInventoryText(charId: number, uid: number, text: string): void {
-    this.db.query("UPDATE inventory SET custom_text = ? WHERE char_id = ? AND uid = ?").run(text, charId, uid);
+    this.db
+      .query("UPDATE inventory SET custom_text = ? WHERE char_id = ? AND uid = ? AND custom_text != ?")
+      .run(text, charId, uid, text);
   }
 
   public getMacros(charId: number): MacroRow[] {
@@ -1432,7 +1449,9 @@ export class GameDatabase {
     return this.db.transaction(() => {
       const cp = this.getCouple(charId);
       if (!cp) return null;
-      this.db.query("UPDATE couples SET ring_level = ? WHERE id = ?").run(ringLevel, cp.id);
+      if (cp.ring_level !== ringLevel) {
+        this.db.query("UPDATE couples SET ring_level = ? WHERE id = ?").run(ringLevel, cp.id);
+      }
       return { partnerName: cp.partner_name, oldLevel: cp.ring_level, newLevel: ringLevel };
     })();
   }
@@ -1457,7 +1476,9 @@ export class GameDatabase {
       const newPoints = Math.min(MAX_U32, Math.max(0, row.points + safeDelta));
       const computedRing = computeCoupleRingLevel(newPoints, thresholds);
       const newRing = Math.max(1, Math.min(6, Math.max(row.ring_level, computedRing)));
-      this.db.query("UPDATE couples SET points = ?, ring_level = ? WHERE id = ?").run(newPoints, newRing, coupleId);
+      if (newPoints !== row.points || newRing !== row.ring_level) {
+        this.db.query("UPDATE couples SET points = ?, ring_level = ? WHERE id = ?").run(newPoints, newRing, coupleId);
+      }
       return { points: newPoints, ringLevel: newRing };
     })();
   }
@@ -1525,6 +1546,17 @@ export class GameDatabase {
   }
 
   public searchGuilds(keyword: string): GuildRow[] {
+    if (keyword.length === 0) {
+      return this.db
+        .query(
+          `SELECT g.*, c.nickname AS master_name,
+                  (SELECT COUNT(*) FROM characters m WHERE m.guild_id = g.id) AS member_count
+           FROM guilds g
+           JOIN characters c ON c.id = g.master_id
+           ORDER BY g.points DESC LIMIT 20`,
+        )
+        .all() as GuildRow[];
+    }
     const escaped = `%${escapeLike(keyword)}%`;
     return this.db
       .query(
@@ -1566,6 +1598,11 @@ export class GameDatabase {
   }
 
   public searchGuildMembers(guildId: number, keyword: string): CharacterRow[] {
+    if (keyword.length === 0) {
+      return this.db
+        .query("SELECT * FROM characters WHERE guild_id = ? ORDER BY guild_grade ASC LIMIT 20")
+        .all(guildId) as CharacterRow[];
+    }
     const escaped = `%${escapeLike(keyword)}%`;
     return this.db
       .query(
@@ -1875,12 +1912,16 @@ export class GameDatabase {
     const safeMode = clampInt(joinMode, 0, 0, 2);
     const safeMinLevel = clampInt(minLevel, 1, 0, 0xffff);
     this.db
-      .query("UPDATE guilds SET join_mode = ?, intro = ?, min_level = ?, notice = ? WHERE id = ?")
-      .run(safeMode, intro, safeMinLevel, notice, guildId);
+      .query(
+        `UPDATE guilds SET join_mode = ?, intro = ?, min_level = ?, notice = ?
+         WHERE id = ? AND (join_mode != ? OR intro != ? OR min_level != ? OR notice != ?)`,
+      )
+      .run(safeMode, intro, safeMinLevel, notice, guildId, safeMode, intro, safeMinLevel, notice);
   }
 
   public updateGuildMark(guildId: number, mark: number): void {
-    this.db.query("UPDATE guilds SET mark = ? WHERE id = ?").run(mark >>> 0, guildId);
+    const safeMark = mark >>> 0;
+    this.db.query("UPDATE guilds SET mark = ? WHERE id = ? AND mark != ?").run(safeMark, guildId, safeMark);
   }
 
   // ---- User Market ----

@@ -135,7 +135,9 @@ export function handleSquareSyncRequest(world: WorldState, session: ClientSessio
   let estBytes = 16;
   for (const sp of world.squarePlayers.values()) {
     if (sp.session.closed) continue;
-    const ch = world.db.getCharacterById(sp.charId);
+    const ch =
+      sp.session.players.find((pl) => pl.character.id === sp.charId)?.character ??
+      world.db.getCharacterById(sp.charId);
     if (!ch) continue;
     const guildName = getGuildNameCached(ch.guild_id);
     const inv = world.db.getEquippedInventory(sp.charId, now);
@@ -691,7 +693,9 @@ export function handleSquareRoomShortcut(world: WorldState, session: ClientSessi
 }
 
 function buildSquarePlayerPacket(world: WorldState, opcode: number, sp: SquarePlayerState): PacketWriter | null {
-  const ch = world.db.getCharacterById(sp.charId);
+  const ch =
+    sp.session.players.find((pl) => pl.character.id === sp.charId)?.character ??
+    world.db.getCharacterById(sp.charId);
   if (!ch) return null;
   const now = Date.now();
   const inv = world.db.getEquippedInventory(sp.charId, now);
