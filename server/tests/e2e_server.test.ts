@@ -25174,4 +25174,414 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv91.stop();
     }
   });
+
+  test("108) Phase 92: BNB_CONFIG_FILE optional server.* runtime overrides (29 keys, precedence & rejections) + collision-safe 2P exact-uid CS 274/285/286/329 item lifecycle", async () => {
+    // ── Part A: External JSON `server` runtime section (29 non-secret keys, precedence, inheritance, rejections) ──
+    const tmpDir = mkdtempSync(join(tmpdir(), "bnb-p92-"));
+    const savedEnv: Record<string, string | undefined> = {};
+    const envKeys = [
+      "BNB_CONFIG_FILE",
+      "BNB_PUBLIC_IP",
+      "BNB_PUBLIC_HOST",
+      "BNB_BIND_HOST",
+      "BNB_LOGIN_PORT",
+      "BNB_LOGIN_UDP_PORT",
+      "BNB_CHANNEL_PORT",
+      "BNB_SHOP_PORT",
+      "BNB_SQUARE_PORT",
+      "BNB_UDP_RELAY_PORT",
+      "BNB_DB_PATH",
+      "BNB_ASSETS_DIR",
+      "BNB_AUTO_REGISTER",
+      "BNB_OPEN_GM_COMMANDS",
+      "BNB_MAX_CONNECTIONS",
+      "BNB_MAX_CONNECTIONS_PER_IP",
+      "BNB_IDLE_TIMEOUT_MS",
+      "BNB_MAINTENANCE_INTERVAL_MS",
+      "BNB_SEED_WELCOME_COUPON",
+      "BNB_MATCH_LOAD_TIMEOUT_MS",
+      "BNB_MATCH_RETURN_PROBE_MS",
+      "BNB_MATCH_FORCE_RETURN_MS",
+      "BNB_MIN_PASSWORD_LEN",
+      "BNB_ARGON2_MEMORY_KB",
+      "BNB_ARGON2_TIME_COST",
+      "BNB_ENABLE_CHAT_FILTER",
+      "BNB_STRICT_MAP_VALIDATION",
+      "BNB_LOG_FORMAT",
+      "BNB_METRICS_PORT",
+      "BNB_METRICS_HOST",
+      "BNB_VERBOSE",
+    ];
+    for (const k of envKeys) {
+      savedEnv[k] = process.env[k];
+      delete process.env[k];
+    }
+    try {
+      const fullCfgPath = join(tmpDir, "full-server.json");
+      const fullServerObj = {
+        bindHost: "127.0.0.1",
+        publicIp: "203.0.113.42",
+        loginPort: 4838,
+        loginUdpPort: 4839,
+        channelPort: 4840,
+        shopPort: 4841,
+        squarePort: 4842,
+        udpRelayPort: 4850,
+        dbPath: "data/custom_p92.db",
+        assetsDir: "..",
+        autoRegister: false,
+        enableOpenGmCommands: true,
+        maxConnections: 512,
+        maxConnectionsPerIp: 16,
+        idleTimeoutMs: 120_000,
+        maintenanceIntervalMs: 300_000,
+        seedWelcomeCoupon: false,
+        matchLoadTimeoutMs: 12_000,
+        matchReturnProbeMs: 2_500,
+        matchForceReturnMs: 9_000,
+        minPasswordLength: 8,
+        argon2MemoryKb: 16_384,
+        argon2TimeCost: 3,
+        enableChatFilter: true,
+        strictMapValidation: true,
+        logFormat: "json",
+        metricsPort: 9108,
+        metricsHost: "127.0.0.1",
+        verbose: true,
+      };
+      expect(Object.keys(fullServerObj).length).toBe(29);
+      writeFileSync(
+        fullCfgPath,
+        JSON.stringify({
+          server: fullServerObj,
+          channels: [
+            { id: 1, name: "自訂頻道", serverGroup: 0, channelType: 1, maxUsers: 100, minLevel: 0, maxLevel: 999 },
+            { id: 2, name: "自訂廣場", serverGroup: 0, channelType: 120, maxUsers: 100, minLevel: 0, maxLevel: 999, isSquare: true },
+          ],
+        }),
+      );
+
+      // 1) JSON `server.*` populates all 29 fields + omitted channels[].port inherits server.{channelPort,squarePort}
+      const cfgFromJson = loadConfig({ configFile: fullCfgPath });
+      expect(cfgFromJson.bindHost).toBe("127.0.0.1");
+      expect(cfgFromJson.publicIp).toBe("203.0.113.42");
+      expect(cfgFromJson.loginPort).toBe(4838);
+      expect(cfgFromJson.loginUdpPort).toBe(4839);
+      expect(cfgFromJson.channelPort).toBe(4840);
+      expect(cfgFromJson.shopPort).toBe(4841);
+      expect(cfgFromJson.squarePort).toBe(4842);
+      expect(cfgFromJson.udpRelayPort).toBe(4850);
+      expect(cfgFromJson.dbPath).toBe("data/custom_p92.db");
+      expect(cfgFromJson.assetsDir).toBe("..");
+      expect(cfgFromJson.autoRegister).toBe(false);
+      expect(cfgFromJson.enableOpenGmCommands).toBe(true);
+      expect(cfgFromJson.maxConnections).toBe(512);
+      expect(cfgFromJson.maxConnectionsPerIp).toBe(16);
+      expect(cfgFromJson.idleTimeoutMs).toBe(120_000);
+      expect(cfgFromJson.maintenanceIntervalMs).toBe(300_000);
+      expect(cfgFromJson.seedWelcomeCoupon).toBe(false);
+      expect(cfgFromJson.matchLoadTimeoutMs).toBe(12_000);
+      expect(cfgFromJson.matchReturnProbeMs).toBe(2_500);
+      expect(cfgFromJson.matchForceReturnMs).toBe(9_000);
+      expect(cfgFromJson.minPasswordLength).toBe(8);
+      expect(cfgFromJson.argon2MemoryKb).toBe(16_384);
+      expect(cfgFromJson.argon2TimeCost).toBe(3);
+      expect(cfgFromJson.enableChatFilter).toBe(true);
+      expect(cfgFromJson.strictMapValidation).toBe(true);
+      expect(cfgFromJson.logFormat).toBe("json");
+      expect(cfgFromJson.metricsPort).toBe(9108);
+      expect(cfgFromJson.metricsHost).toBe("127.0.0.1");
+      expect(cfgFromJson.verbose).toBe(true);
+      expect(cfgFromJson.channels[0]!.port).toBe(4840);
+      expect(cfgFromJson.channels[1]!.port).toBe(4842);
+
+      // 2) `check-config` reflects `server.*` values offline
+      const chkOut = runCheckConfig(fullCfgPath);
+      expect(chkOut).toContain("publicIp      : 203.0.113.42");
+      expect(chkOut).toContain("logFormat     : json");
+      expect(chkOut).toContain("chatFilter=ON strictMap=ON");
+
+      // 3) Omitted `server.loginUdpPort` tracks `server.loginPort + 1`
+      const autoUdpPath = join(tmpDir, "auto-udp.json");
+      writeFileSync(autoUdpPath, JSON.stringify({ server: { loginPort: 5000 } }));
+      const cfgAutoUdp = loadConfig({ configFile: autoUdpPath });
+      expect(cfgAutoUdp.loginPort).toBe(5000);
+      expect(cfgAutoUdp.loginUdpPort).toBe(5001);
+
+      // 4) Strict precedence: overrides > BNB_* env > JSON server.* > defaults
+      process.env.BNB_PUBLIC_IP = "198.51.100.7";
+      process.env.BNB_CHANNEL_PORT = "5840";
+      process.env.BNB_AUTO_REGISTER = "true";
+      process.env.BNB_MIN_PASSWORD_LEN = "12";
+      process.env.BNB_LOG_FORMAT = "text";
+      const cfgEnvWins = loadConfig({ configFile: fullCfgPath });
+      expect(cfgEnvWins.publicIp).toBe("198.51.100.7");
+      expect(cfgEnvWins.channelPort).toBe(5840);
+      expect(cfgEnvWins.channels[0]!.port).toBe(5840); // env channelPort beats server.channelPort for omitted channel.port
+      expect(cfgEnvWins.channels[1]!.port).toBe(4842); // squarePort still inherited from JSON server.squarePort
+      expect(cfgEnvWins.autoRegister).toBe(true);
+      expect(cfgEnvWins.minPasswordLength).toBe(12);
+      expect(cfgEnvWins.logFormat).toBe("text");
+      // Explicit code overrides beat env and JSON
+      const cfgOvrWins = loadConfig({
+        configFile: fullCfgPath,
+        publicIp: "192.0.2.9",
+        channelPort: 6840,
+        autoRegister: false,
+      });
+      expect(cfgOvrWins.publicIp).toBe("192.0.2.9");
+      expect(cfgOvrWins.channelPort).toBe(6840);
+      expect(cfgOvrWins.channels[0]!.port).toBe(6840);
+      expect(cfgOvrWins.autoRegister).toBe(false);
+
+      // 5) Strict validation rejections (secrets excluded, recursion blocked, invalid types/ranges/IPv4/control chars)
+      const badPayloads: Array<[unknown, RegExp]> = [
+        [{ server: "nope" }, /root\.server must be an object/],
+        [{ server: { unknownKey: 1 } }, /Unknown key server\.unknownKey/],
+        [{ server: { metricsToken: "secret" } }, /Unknown key server\.metricsToken/],
+        [{ server: { configFile: "other.json" } }, /Unknown key server\.configFile/],
+        [{ server: { publicIp: "example.com" } }, /server\.publicIp/],
+        [{ server: { publicIp: "256.0.0.1" } }, /server\.publicIp/],
+        [{ server: { publicIp: "01.2.3.4" } }, /server\.publicIp/],
+        [{ server: { logFormat: "yaml" } }, /server\.logFormat/],
+        [{ server: { autoRegister: "false" } }, /server\.autoRegister must be a boolean/],
+        [{ server: { loginPort: 70000 } }, /server\.loginPort/],
+        [{ server: { metricsPort: -2 } }, /server\.metricsPort/],
+        [{ server: { argon2MemoryKb: 1024 } }, /server\.argon2MemoryKb/],
+        [{ server: { minPasswordLength: 0 } }, /server\.minPasswordLength/],
+        [{ server: { bindHost: "" } }, /server\.bindHost/],
+        [{ server: { dbPath: "bad\npath.db" } }, /server\.dbPath/],
+      ];
+      for (const [payload, pat] of badPayloads) {
+        expect(() => parseExternalConfigJson(JSON.stringify(payload), 3840, 3842)).toThrow(pat);
+      }
+    } finally {
+      for (const k of envKeys) {
+        if (savedEnv[k] === undefined) delete process.env[k];
+        else process.env[k] = savedEnv[k];
+      }
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // ── Part B: Collision-safe 2P exact-uid CS 274/285/286/329 item lifecycle ──
+    const srv92 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        seedWelcomeCoupon: false,
+      }),
+    );
+    const openClients: TestClient[] = [];
+    try {
+      // Create 2P FIRST so 2P holds SQLite uid=1 — tests exact UI slotIdx=1 collision guard!
+      const pre = await loginAndEnterChannel(srv92, "p92_2p", "pw92", 1);
+      pre.chClient.close();
+      const ch2pInit = srv92.db.getCharacterByNickname("p92_2p")!;
+      const inv2pStarter = srv92.db.getInventory(ch2pInit.id).find((i) => i.uid === 1)!;
+      expect(inv2pStarter).toBeDefined();
+      const starterItemId = inv2pStarter.item_id;
+
+      const lc = await TestClient.open(srv92.ports.loginTcp);
+      openClients.push(lc);
+      const auth = PacketWriter.withOpcode(2, 2);
+      auth.u8(2);
+      auth.encStr("p92_1p", ENC_STR_KEY_USER);
+      auth.encStr("pw92", ENC_STR_KEY_PASS);
+      auth.encStr("p92_2p", ENC_STR_KEY_USER);
+      auth.encStr("pw92", ENC_STR_KEY_PASS);
+      auth.raw(new Uint8Array(16));
+      auth.u32(0);
+      auth.u32(0x7f000001);
+      lc.send(auth);
+      const duo = parseSc4LoginOk((await lc.waitOpcode(4)).reader);
+      expect(duo.length).toBe(2);
+      lc.close();
+
+      const duoCh = await TestClient.open(srv92.ports.channelTcp);
+      openClients.push(duoCh);
+      const c6 = PacketWriter.withOpcode(6, 2);
+      c6.u8(2);
+      c6.str("p92_1p");
+      c6.u32(duo[0]!.authKey);
+      c6.str("p92_2p");
+      c6.u32(duo[1]!.authKey);
+      duoCh.send(c6);
+      await duoCh.waitOpcode(196);
+      await duoCh.waitOpcode(78);
+
+      const ch1p = srv92.db.getCharacterByNickname("p92_1p")!;
+      const ch2p = srv92.db.getCharacterByNickname("p92_2p")!;
+      const inv1pStarter = srv92.db.getInventory(ch1p.id).find((i) => i.item_id === starterItemId)!;
+      expect(inv1pStarter.uid).not.toBe(1);
+
+      // Case 1 (UI slotIdx collision guard): 1P sends CA.exe-style CS 274 (itemId=starterItemId, slotIdx=1)
+      // MUST delete 1P's copy and NOT 2P's uid=1 starter row!
+      const delCol = PacketWriter.withOpcode(274, 2);
+      delCol.u32(starterItemId);
+      delCol.u32(1);
+      duoCh.send(delCol);
+      const r203Col = await duoCh.waitOpcode(203);
+      expect(r203Col.reader.u8()).toBe(2);
+      expect(r203Col.reader.u32()).toBe(starterItemId);
+      expect(r203Col.reader.u32()).toBe(inv1pStarter.uid);
+      expect(srv92.db.getInventoryItem(ch2p.id, inv2pStarter.uid)).not.toBeNull();
+
+      // Case 2 (catalog itemId isolation): 1P no longer owns starterItemId; CS 274/286/329 with catalog itemId & no uid MUST fail!
+      const delAmb = PacketWriter.withOpcode(274, 2);
+      delAmb.u32(starterItemId);
+      delAmb.u32(0);
+      duoCh.send(delAmb);
+      expect((await duoCh.waitOpcode(203)).reader.u8()).toBe(0);
+
+      const sellAmb = PacketWriter.withOpcode(286, 2);
+      sellAmb.u32(starterItemId);
+      sellAmb.u32(0);
+      duoCh.send(sellAmb);
+      expect((await duoCh.waitOpcode(212)).reader.u8()).toBe(1);
+
+      const listAmb = PacketWriter.withOpcode(329, 2);
+      listAmb.u32(starterItemId);
+      listAmb.u32(250);
+      duoCh.send(listAmb);
+      expect((await duoCh.waitOpcode(284)).reader.u16()).toBe(-14 & 0xffff);
+      expect(srv92.db.getInventoryItem(ch2p.id, inv2pStarter.uid)).not.toBeNull();
+
+      // Case 3a: 2P exact paired (itemId, uid) CS 274 delete on an item only 2P owns deletes 2P's row
+      const p2OnlyItemId = srv92.world.shopItems.find((s) => !srv92.db.getInventory(ch1p.id).some((i) => i.item_id === s.itemId))!.itemId;
+      const p2DelItem = srv92.db.addInventoryItem(ch2p.id, p2OnlyItemId, 1);
+      const del2p = PacketWriter.withOpcode(274, 2);
+      del2p.u32(p2OnlyItemId);
+      del2p.u32(p2DelItem.uid);
+      duoCh.send(del2p);
+      const r203_2p = await duoCh.waitOpcode(203);
+      expect(r203_2p.reader.u8()).toBe(2);
+      expect(r203_2p.reader.u32()).toBe(p2OnlyItemId);
+      expect(r203_2p.reader.u32()).toBe(p2DelItem.uid);
+      expect(srv92.db.getInventoryItem(ch2p.id, p2DelItem.uid)).toBeNull();
+
+      // Case 3b: When BOTH 1P and 2P own item 1002, exact (uid, uid) targets 2P's row without touching 1P's!
+      const p1Shared1002 = srv92.db.getInventory(ch1p.id).find((i) => i.item_id === 1002)!;
+      const p2Shared1002 = srv92.db.addInventoryItem(ch2p.id, 1002, 1);
+      const del2pUid = PacketWriter.withOpcode(274, 2);
+      del2pUid.u32(p2Shared1002.uid);
+      del2pUid.u32(p2Shared1002.uid);
+      duoCh.send(del2pUid);
+      const r203_2pUid = await duoCh.waitOpcode(203);
+      expect(r203_2pUid.reader.u8()).toBe(2);
+      expect(r203_2pUid.reader.u32()).toBe(1002);
+      expect(r203_2pUid.reader.u32()).toBe(p2Shared1002.uid);
+      expect(srv92.db.getInventoryItem(ch2p.id, p2Shared1002.uid)).toBeNull();
+      expect(srv92.db.getInventoryItem(ch1p.id, p1Shared1002.uid)).not.toBeNull();
+
+      // Case 4: 2P exact non-catalog uid CS 285 extend extends 2P's timed item & charges 2P only (1P untouched!)
+      const timedDef = srv92.world.shopItems.find((s) => s.currency === "lucci" && s.days > 0 && s.price > 0)!;
+      const baseExp = Date.now() + 86_400_000;
+      const p2Timed = srv92.db.addInventoryItem(ch2p.id, timedDef.itemId, 1, baseExp);
+      // Catalog itemId alone must NOT extend 2P's timed item
+      const extAmb = PacketWriter.withOpcode(285, 2);
+      extAmb.u32(timedDef.itemId);
+      duoCh.send(extAmb);
+      expect((await duoCh.waitOpcode(200)).reader.u8()).toBe(1);
+      const l1BeforeExt = srv92.db.getCharacterById(ch1p.id)!.lucci;
+      const l2BeforeExt = srv92.db.getCharacterById(ch2p.id)!.lucci;
+      const ext2p = PacketWriter.withOpcode(285, 2);
+      ext2p.u32(p2Timed.uid);
+      duoCh.send(ext2p);
+      expect((await duoCh.waitOpcode(200)).reader.u8()).toBe(2);
+      await duoCh.waitOpcode(196);
+      await duoCh.waitOpcode(199);
+      expect(srv92.db.getCharacterById(ch1p.id)!.lucci).toBe(l1BeforeExt);
+      expect(srv92.db.getCharacterById(ch2p.id)!.lucci).toBe(l2BeforeExt - timedDef.price);
+      expect(srv92.db.getInventoryItem(ch2p.id, p2Timed.uid)!.expire_ms).toBeGreaterThan(baseExp);
+
+      // Case 5: 2P exact uid CS 286 resell credits 2P only & sends 2P nickname in SC 212
+      const sellDef = srv92.world.shopItems.find((s) => s.sellBackLucci > 0)!;
+      const p2Sell = srv92.db.addInventoryItem(ch2p.id, sellDef.itemId, sellDef.quantity);
+      const l1BeforeSell = srv92.db.getCharacterById(ch1p.id)!.lucci;
+      const l2BeforeSell = srv92.db.getCharacterById(ch2p.id)!.lucci;
+      const sell2p = PacketWriter.withOpcode(286, 2);
+      sell2p.u32(p2Sell.uid);
+      sell2p.u32(0);
+      duoCh.send(sell2p);
+      const r212 = await duoCh.waitOpcode(212);
+      expect(r212.reader.u8()).toBe(0);
+      expect(r212.reader.str()).toBe("p92_2p");
+      expect(r212.reader.u32()).toBe(sellDef.itemId);
+      expect(r212.reader.u32()).toBe(p2Sell.uid);
+      const delta = r212.reader.u32();
+      expect(delta).toBe(sellDef.sellBackLucci);
+      expect(srv92.db.getCharacterById(ch1p.id)!.lucci).toBe(l1BeforeSell);
+      expect(srv92.db.getCharacterById(ch2p.id)!.lucci).toBe(l2BeforeSell + sellDef.sellBackLucci);
+      expect(srv92.db.getInventoryItem(ch2p.id, p2Sell.uid)).toBeNull();
+
+      // Case 6: Full 2P UserMarket lifecycle: CS 329 list -> CS 330 cancel, then CS 329 list -> buyer CS 333 buy -> 2P CS 332(playerIdx=1) claim!
+      const mktDef = srv92.world.shopItems.find((s) => s.marketable)!;
+      const p2MktCancel = srv92.db.addInventoryItem(ch2p.id, mktDef.itemId, 1);
+      const listCancelW = PacketWriter.withOpcode(329, 2);
+      listCancelW.u32(p2MktCancel.uid);
+      listCancelW.u32(500);
+      duoCh.send(listCancelW);
+      expect((await duoCh.waitOpcode(284)).reader.u16()).toBe(0);
+      await duoCh.waitOpcode(196);
+      const cancelRec = srv92.db.browseMarket(0, 0, 0, 20, 0).find((l) => l.seller_id === ch2p.id && l.price === 500)!;
+      expect(cancelRec).toBeDefined();
+      const cancelW = PacketWriter.withOpcode(330, 2);
+      cancelW.u32(cancelRec.id);
+      duoCh.send(cancelW);
+      expect((await duoCh.waitOpcode(285)).reader.u16()).toBe(0);
+      await duoCh.waitOpcode(196);
+
+      const p2Mkt = srv92.db.addInventoryItem(ch2p.id, mktDef.itemId, 1);
+      const list2p = PacketWriter.withOpcode(329, 2);
+      list2p.u32(p2Mkt.uid);
+      list2p.u32(750);
+      duoCh.send(list2p);
+      const r284 = await duoCh.waitOpcode(284);
+      expect(r284.reader.u16()).toBe(0);
+      expect(r284.reader.u32()).toBe(mktDef.itemId);
+      await duoCh.waitOpcode(196);
+      const listings = srv92.db.browseMarket(0, 0, 0, 20, 0);
+      const created = listings.find((l) => l.seller_id === ch2p.id && l.item_id === mktDef.itemId)!;
+      expect(created).toBeDefined();
+
+      // Buyer purchases 2P's listing
+      const buyer = await loginAndEnterChannel(srv92, "p92_buyer", "pw92", 1);
+      openClients.push(buyer.chClient);
+      const buyW = PacketWriter.withOpcode(333, 2);
+      buyW.u32(created.id);
+      buyer.chClient.send(buyW);
+      expect((await buyer.chClient.waitOpcode(288)).reader.u16()).toBe(0);
+
+      // 2P claims 750L via CS 332(playerIdx=1) — 1P untouched!
+      const l1BeforeClaim = srv92.db.getCharacterById(ch1p.id)!.lucci;
+      const l2BeforeClaim = srv92.db.getCharacterById(ch2p.id)!.lucci;
+      const claim2p = PacketWriter.withOpcode(332, 2);
+      claim2p.u8(1);
+      claim2p.u32(750);
+      duoCh.send(claim2p);
+      const r287 = await duoCh.waitOpcode(287);
+      expect(r287.reader.u16()).toBe(0);
+      expect(r287.reader.u32()).toBe(l2BeforeClaim + 750);
+      expect(r287.reader.u32()).toBe(0);
+      expect(srv92.db.getCharacterById(ch1p.id)!.lucci).toBe(l1BeforeClaim);
+      expect(srv92.db.getCharacterById(ch2p.id)!.lucci).toBe(l2BeforeClaim + 750);
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv92.stop();
+    }
+  });
 });

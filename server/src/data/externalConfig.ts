@@ -7,6 +7,7 @@
 import { readFileSync } from "node:fs";
 import { validateCoupleRingThresholds, validateGuildTierThresholds } from "../codec/structs.ts";
 import type { ChannelDef, EconomyConfig, RateLimitConfig, SettlementConfig, StarterItemDef } from "../config.ts";
+import type { LogFormat } from "../util/logger.ts";
 import {
   MAX_WEIGHTED_POOL_ENTRIES,
   MAX_WEIGHTED_POOL_WEIGHT,
@@ -31,6 +32,7 @@ function assertAllowedKeys(obj: Record<string, unknown>, allowed: ReadonlySet<st
 const ALLOWED_ROOT_KEYS = new Set([
   "$schema",
   "_comment",
+  "server",
   "motd",
   "chargeUrl",
   "channels",
@@ -45,6 +47,39 @@ const ALLOWED_ROOT_KEYS = new Set([
   "gachaPool",
   "eggPool",
   "guildTierThresholds",
+]);
+
+/** Non-secret runtime/network/policy fields accepted in optional `root.server` (`metricsToken` & `configFile` are intentionally excluded). */
+const ALLOWED_SERVER_KEYS = new Set([
+  "bindHost",
+  "publicIp",
+  "loginPort",
+  "loginUdpPort",
+  "channelPort",
+  "shopPort",
+  "squarePort",
+  "udpRelayPort",
+  "dbPath",
+  "assetsDir",
+  "autoRegister",
+  "enableOpenGmCommands",
+  "maxConnections",
+  "maxConnectionsPerIp",
+  "idleTimeoutMs",
+  "maintenanceIntervalMs",
+  "seedWelcomeCoupon",
+  "matchLoadTimeoutMs",
+  "matchReturnProbeMs",
+  "matchForceReturnMs",
+  "minPasswordLength",
+  "argon2MemoryKb",
+  "argon2TimeCost",
+  "enableChatFilter",
+  "strictMapValidation",
+  "logFormat",
+  "metricsPort",
+  "metricsHost",
+  "verbose",
 ]);
 
 const ALLOWED_ECONOMY_KEYS = new Set([
@@ -179,7 +214,48 @@ const VALID_ROLES = new Set<string>([
   "title_ticket",
 ]);
 
+/** Optional non-secret runtime overrides inside `BNB_CONFIG_FILE` (`overrides > BNB_* env > server.* > defaults`). */
+export interface ServerRuntimeConfigOverrides {
+  bindHost?: string;
+  publicIp?: string;
+  loginPort?: number;
+  loginUdpPort?: number;
+  channelPort?: number;
+  shopPort?: number;
+  squarePort?: number;
+  udpRelayPort?: number;
+  dbPath?: string;
+  assetsDir?: string;
+  autoRegister?: boolean;
+  enableOpenGmCommands?: boolean;
+  maxConnections?: number;
+  maxConnectionsPerIp?: number;
+  idleTimeoutMs?: number;
+  maintenanceIntervalMs?: number;
+  seedWelcomeCoupon?: boolean;
+  matchLoadTimeoutMs?: number;
+  matchReturnProbeMs?: number;
+  matchForceReturnMs?: number;
+  minPasswordLength?: number;
+  argon2MemoryKb?: number;
+  argon2TimeCost?: number;
+  enableChatFilter?: boolean;
+  strictMapValidation?: boolean;
+  logFormat?: LogFormat;
+  metricsPort?: number;
+  metricsHost?: string;
+  verbose?: boolean;
+}
+
+export interface ExternalConfigParseOptions {
+  /** When true, caller supplied an explicit channel port (override/env) that takes priority over `server.channelPort` for omitted `channels[].port`. */
+  explicitChannelPort?: boolean;
+  /** When true, caller supplied an explicit square port (override/env) that takes priority over `server.squarePort` for omitted `channels[].port`. */
+  explicitSquarePort?: boolean;
+}
+
 export interface ExternalConfigData {
+  server?: ServerRuntimeConfigOverrides;
   motd?: string;
   chargeUrl?: string;
   channels?: ChannelDef[];
@@ -262,6 +338,112 @@ function readStr(obj: Record<string, unknown>, key: string, maxLen: number, allo
     throw new Error(`${path}.${key} must be a string (len ${allowEmpty ? 0 : 1}..${maxLen})`);
   }
   return v;
+}
+
+function readOptBool(obj: Record<string, unknown>, key: string, path: string): boolean | undefined {
+  const v = obj[key];
+  if (v === undefined) return undefined;
+  if (typeof v !== "boolean") {
+    throw new Error(`${path}.${key} must be a boolean`);
+  }
+  return v;
+}
+
+function readOptCleanStr(obj: Record<string, unknown>, key: string, maxLen: number, path: string): string | undefined {
+  const v = obj[key];
+  if (v === undefined) return undefined;
+  if (typeof v !== "string") {
+    throw new Error(`${path}.${key} must be a string`);
+  }
+  const trimmed = v.trim();
+  if (trimmed.length === 0 || trimmed.length > maxLen || /[\x00-\x1f\x7f]/.test(trimmed)) {
+    throw new Error(`${path}.${key} must be a non-empty string without control chars (len 1..${maxLen})`);
+  }
+  return trimmed;
+}
+
+function isStrictIpv4(ip: string): boolean {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+  if (!m) return false;
+  for (let i = 1; i <= 4; i++) {
+    const part = m[i]!;
+    if (part.length > 1 && part.startsWith("0")) return false;
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < 0 || n > 255) return false;
+  }
+  return true;
+}
+
+function parseServerRuntime(raw: unknown): ServerRuntimeConfigOverrides {
+  if (!isRecord(raw)) throw new Error("root.server must be an object");
+  assertAllowedKeys(raw, ALLOWED_SERVER_KEYS, "server");
+  const srv: ServerRuntimeConfigOverrides = {};
+  const bindHost = readOptCleanStr(raw, "bindHost", 255, "server");
+  const publicIp = readOptCleanStr(raw, "publicIp", 64, "server");
+  if (publicIp !== undefined && !isStrictIpv4(publicIp)) {
+    throw new Error(`server.publicIp must be a valid IPv4 address (got ${JSON.stringify(publicIp)})`);
+  }
+  const loginPort = readOptInt(raw, "loginPort", 0, 65535, "server");
+  const loginUdpPort = readOptInt(raw, "loginUdpPort", 0, 65535, "server");
+  const channelPort = readOptInt(raw, "channelPort", 0, 65535, "server");
+  const shopPort = readOptInt(raw, "shopPort", 0, 65535, "server");
+  const squarePort = readOptInt(raw, "squarePort", 0, 65535, "server");
+  const udpRelayPort = readOptInt(raw, "udpRelayPort", 0, 65535, "server");
+  const dbPath = readOptCleanStr(raw, "dbPath", 512, "server");
+  const assetsDir = readOptCleanStr(raw, "assetsDir", 512, "server");
+  const autoRegister = readOptBool(raw, "autoRegister", "server");
+  const enableOpenGmCommands = readOptBool(raw, "enableOpenGmCommands", "server");
+  const maxConnections = readOptInt(raw, "maxConnections", 0, 65535, "server");
+  const maxConnectionsPerIp = readOptInt(raw, "maxConnectionsPerIp", 0, 65535, "server");
+  const idleTimeoutMs = readOptInt(raw, "idleTimeoutMs", 0, 86_400_000, "server");
+  const maintenanceIntervalMs = readOptInt(raw, "maintenanceIntervalMs", 0, 86_400_000, "server");
+  const seedWelcomeCoupon = readOptBool(raw, "seedWelcomeCoupon", "server");
+  const matchLoadTimeoutMs = readOptInt(raw, "matchLoadTimeoutMs", 100, 300_000, "server");
+  const matchReturnProbeMs = readOptInt(raw, "matchReturnProbeMs", 50, 60_000, "server");
+  const matchForceReturnMs = readOptInt(raw, "matchForceReturnMs", 100, 300_000, "server");
+  const minPasswordLength = readOptInt(raw, "minPasswordLength", 1, 128, "server");
+  const argon2MemoryKb = readOptInt(raw, "argon2MemoryKb", 4096, 1_048_576, "server");
+  const argon2TimeCost = readOptInt(raw, "argon2TimeCost", 1, 20, "server");
+  const enableChatFilter = readOptBool(raw, "enableChatFilter", "server");
+  const strictMapValidation = readOptBool(raw, "strictMapValidation", "server");
+  const metricsPort = readOptInt(raw, "metricsPort", -1, 65535, "server");
+  const metricsHost = readOptCleanStr(raw, "metricsHost", 255, "server");
+  const verbose = readOptBool(raw, "verbose", "server");
+  if (raw.logFormat !== undefined) {
+    if (raw.logFormat !== "text" && raw.logFormat !== "json") {
+      throw new Error('server.logFormat must be "text" or "json"');
+    }
+    srv.logFormat = raw.logFormat;
+  }
+  if (bindHost !== undefined) srv.bindHost = bindHost;
+  if (publicIp !== undefined) srv.publicIp = publicIp;
+  if (loginPort !== undefined) srv.loginPort = loginPort;
+  if (loginUdpPort !== undefined) srv.loginUdpPort = loginUdpPort;
+  if (channelPort !== undefined) srv.channelPort = channelPort;
+  if (shopPort !== undefined) srv.shopPort = shopPort;
+  if (squarePort !== undefined) srv.squarePort = squarePort;
+  if (udpRelayPort !== undefined) srv.udpRelayPort = udpRelayPort;
+  if (dbPath !== undefined) srv.dbPath = dbPath;
+  if (assetsDir !== undefined) srv.assetsDir = assetsDir;
+  if (autoRegister !== undefined) srv.autoRegister = autoRegister;
+  if (enableOpenGmCommands !== undefined) srv.enableOpenGmCommands = enableOpenGmCommands;
+  if (maxConnections !== undefined) srv.maxConnections = maxConnections;
+  if (maxConnectionsPerIp !== undefined) srv.maxConnectionsPerIp = maxConnectionsPerIp;
+  if (idleTimeoutMs !== undefined) srv.idleTimeoutMs = idleTimeoutMs;
+  if (maintenanceIntervalMs !== undefined) srv.maintenanceIntervalMs = maintenanceIntervalMs;
+  if (seedWelcomeCoupon !== undefined) srv.seedWelcomeCoupon = seedWelcomeCoupon;
+  if (matchLoadTimeoutMs !== undefined) srv.matchLoadTimeoutMs = matchLoadTimeoutMs;
+  if (matchReturnProbeMs !== undefined) srv.matchReturnProbeMs = matchReturnProbeMs;
+  if (matchForceReturnMs !== undefined) srv.matchForceReturnMs = matchForceReturnMs;
+  if (minPasswordLength !== undefined) srv.minPasswordLength = minPasswordLength;
+  if (argon2MemoryKb !== undefined) srv.argon2MemoryKb = argon2MemoryKb;
+  if (argon2TimeCost !== undefined) srv.argon2TimeCost = argon2TimeCost;
+  if (enableChatFilter !== undefined) srv.enableChatFilter = enableChatFilter;
+  if (strictMapValidation !== undefined) srv.strictMapValidation = strictMapValidation;
+  if (metricsPort !== undefined) srv.metricsPort = metricsPort;
+  if (metricsHost !== undefined) srv.metricsHost = metricsHost;
+  if (verbose !== undefined) srv.verbose = verbose;
+  return srv;
 }
 
 function parseChannel(raw: unknown, idx: number, defaultChannelPort: number, defaultSquarePort: number): ChannelDef {
@@ -415,6 +597,7 @@ export function parseExternalConfigJson(
   jsonText: string,
   defaultChannelPort: number,
   defaultSquarePort: number,
+  opts?: ExternalConfigParseOptions,
 ): ExternalConfigData {
   let root: unknown;
   try {
@@ -428,6 +611,11 @@ export function parseExternalConfigJson(
   assertAllowedKeys(root, ALLOWED_ROOT_KEYS, "root");
 
   const out: ExternalConfigData = {};
+  if (root.server !== undefined) {
+    out.server = parseServerRuntime(root.server);
+  }
+  const effChannelPort = opts?.explicitChannelPort ? defaultChannelPort : (out.server?.channelPort ?? defaultChannelPort);
+  const effSquarePort = opts?.explicitSquarePort ? defaultSquarePort : (out.server?.squarePort ?? defaultSquarePort);
   if (root.motd !== undefined) {
     out.motd = readStr(root, "motd", 240, true, "root");
   }
@@ -443,7 +631,7 @@ export function parseExternalConfigJson(
     }
     const seenIds = new Set<number>();
     out.channels = root.channels.map((ch, i) => {
-      const parsed = parseChannel(ch, i, defaultChannelPort, defaultSquarePort);
+      const parsed = parseChannel(ch, i, effChannelPort, effSquarePort);
       if (seenIds.has(parsed.id)) {
         throw new Error(`Duplicate channel id ${parsed.id} in root.channels`);
       }
@@ -674,7 +862,8 @@ export function loadExternalConfigFile(
   filePath: string,
   defaultChannelPort: number,
   defaultSquarePort: number,
+  opts?: ExternalConfigParseOptions,
 ): ExternalConfigData {
   const raw = readFileSync(filePath, "utf8");
-  return parseExternalConfigJson(raw, defaultChannelPort, defaultSquarePort);
+  return parseExternalConfigJson(raw, defaultChannelPort, defaultSquarePort, opts);
 }

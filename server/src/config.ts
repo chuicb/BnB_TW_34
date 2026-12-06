@@ -413,25 +413,44 @@ export type ServerConfigOverrides = Omit<Partial<ServerConfig>, "economy" | "set
 };
 
 export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig {
-  const loginPort = overrides.loginPort ?? parseIntEnv("BNB_LOGIN_PORT", 3838, 0, 65535);
-  const channelPort = overrides.channelPort ?? parseIntEnv("BNB_CHANNEL_PORT", 3840, 0, 65535);
-  const shopPort = overrides.shopPort ?? parseIntEnv("BNB_SHOP_PORT", 3841, 0, 65535);
-  const squarePort = overrides.squarePort ?? parseIntEnv("BNB_SQUARE_PORT", 3842, 0, 65535);
-  const udpRelayPort = overrides.udpRelayPort ?? parseIntEnv("BNB_UDP_RELAY_PORT", 3850, 0, 65535);
+  const envChannelPort = overrides.channelPort ?? parseIntEnv("BNB_CHANNEL_PORT", -1, 0, 65535);
+  const envSquarePort = overrides.squarePort ?? parseIntEnv("BNB_SQUARE_PORT", -1, 0, 65535);
 
   const configFile = (overrides.configFile ?? process.env.BNB_CONFIG_FILE ?? "").trim();
-  const ext = configFile ? loadExternalConfigFile(configFile, channelPort, squarePort) : undefined;
+  const ext = configFile
+    ? loadExternalConfigFile(
+        configFile,
+        envChannelPort >= 0 ? envChannelPort : 3840,
+        envSquarePort >= 0 ? envSquarePort : 3842,
+        { explicitChannelPort: envChannelPort >= 0, explicitSquarePort: envSquarePort >= 0 },
+      )
+    : undefined;
+  const extSrv = ext?.server ?? {};
+
+  const loginPort = overrides.loginPort ?? parseIntEnv("BNB_LOGIN_PORT", extSrv.loginPort ?? 3838, 0, 65535);
+  const channelPort = envChannelPort >= 0 ? envChannelPort : (extSrv.channelPort ?? 3840);
+  const shopPort = overrides.shopPort ?? parseIntEnv("BNB_SHOP_PORT", extSrv.shopPort ?? 3841, 0, 65535);
+  const squarePort = envSquarePort >= 0 ? envSquarePort : (extSrv.squarePort ?? 3842);
+  const udpRelayPort = overrides.udpRelayPort ?? parseIntEnv("BNB_UDP_RELAY_PORT", extSrv.udpRelayPort ?? 3850, 0, 65535);
 
   const publicIp = (
     overrides.publicIp ??
     nonEmptyEnv("BNB_PUBLIC_IP") ??
     nonEmptyEnv("BNB_PUBLIC_HOST") ??
+    extSrv.publicIp ??
     "127.0.0.1"
   ).trim();
   // Validate eagerly at startup so hostnames fail fast with a clear message (CA.exe wire fields require IPv4).
   ipv4ToHostU32(publicIp);
 
-  const rawLogFormat = (overrides.logFormat ?? nonEmptyEnv("BNB_LOG_FORMAT") ?? "text").trim().toLowerCase();
+  const rawLogFormat = (
+    overrides.logFormat ??
+    nonEmptyEnv("BNB_LOG_FORMAT") ??
+    extSrv.logFormat ??
+    "text"
+  )
+    .trim()
+    .toLowerCase();
   const logFormat: LogFormat = rawLogFormat === "json" ? "json" : "text";
   const extEcon = ext?.economy ?? {};
   const economy: EconomyConfig = {
@@ -685,52 +704,63 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
   });
 
   return {
-    bindHost: (overrides.bindHost ?? nonEmptyEnv("BNB_BIND_HOST") ?? "0.0.0.0").trim(),
+    bindHost: (overrides.bindHost ?? nonEmptyEnv("BNB_BIND_HOST") ?? extSrv.bindHost ?? "0.0.0.0").trim(),
     publicIp,
     loginPort,
     loginUdpPort:
       overrides.loginUdpPort ??
-      parseIntEnv("BNB_LOGIN_UDP_PORT", loginPort === 0 || loginPort >= 65535 ? 0 : loginPort + 1, 0, 65535),
+      parseIntEnv(
+        "BNB_LOGIN_UDP_PORT",
+        extSrv.loginUdpPort ?? (loginPort === 0 || loginPort >= 65535 ? 0 : loginPort + 1),
+        0,
+        65535,
+      ),
     channelPort,
     shopPort,
     squarePort,
     udpRelayPort,
-    dbPath: (overrides.dbPath ?? nonEmptyEnv("BNB_DB_PATH") ?? "data/bnb_tw34.db").trim(),
-    assetsDir: (overrides.assetsDir ?? nonEmptyEnv("BNB_ASSETS_DIR") ?? "..").trim(),
-    autoRegister: overrides.autoRegister ?? parseBoolEnv("BNB_AUTO_REGISTER", true),
+    dbPath: (overrides.dbPath ?? nonEmptyEnv("BNB_DB_PATH") ?? extSrv.dbPath ?? "data/bnb_tw34.db").trim(),
+    assetsDir: (overrides.assetsDir ?? nonEmptyEnv("BNB_ASSETS_DIR") ?? extSrv.assetsDir ?? "..").trim(),
+    autoRegister: overrides.autoRegister ?? parseBoolEnv("BNB_AUTO_REGISTER", extSrv.autoRegister ?? true),
     enableOpenGmCommands:
-      overrides.enableOpenGmCommands ?? parseBoolEnv("BNB_OPEN_GM_COMMANDS", false),
+      overrides.enableOpenGmCommands ??
+      parseBoolEnv("BNB_OPEN_GM_COMMANDS", extSrv.enableOpenGmCommands ?? false),
     maxConnections:
-      overrides.maxConnections ?? parseIntEnv("BNB_MAX_CONNECTIONS", 2048, 0, 65535),
+      overrides.maxConnections ?? parseIntEnv("BNB_MAX_CONNECTIONS", extSrv.maxConnections ?? 2048, 0, 65535),
     maxConnectionsPerIp:
-      overrides.maxConnectionsPerIp ?? parseIntEnv("BNB_MAX_CONNECTIONS_PER_IP", 64, 0, 65535),
+      overrides.maxConnectionsPerIp ??
+      parseIntEnv("BNB_MAX_CONNECTIONS_PER_IP", extSrv.maxConnectionsPerIp ?? 64, 0, 65535),
     idleTimeoutMs:
-      overrides.idleTimeoutMs ?? parseIntEnv("BNB_IDLE_TIMEOUT_MS", 0, 0, 86_400_000),
+      overrides.idleTimeoutMs ?? parseIntEnv("BNB_IDLE_TIMEOUT_MS", extSrv.idleTimeoutMs ?? 0, 0, 86_400_000),
     maintenanceIntervalMs:
       overrides.maintenanceIntervalMs ??
-      parseIntEnv("BNB_MAINTENANCE_INTERVAL_MS", 0, 0, 86_400_000),
+      parseIntEnv("BNB_MAINTENANCE_INTERVAL_MS", extSrv.maintenanceIntervalMs ?? 0, 0, 86_400_000),
     seedWelcomeCoupon:
-      overrides.seedWelcomeCoupon ?? parseBoolEnv("BNB_SEED_WELCOME_COUPON", true),
+      overrides.seedWelcomeCoupon ?? parseBoolEnv("BNB_SEED_WELCOME_COUPON", extSrv.seedWelcomeCoupon ?? true),
     matchLoadTimeoutMs:
-      overrides.matchLoadTimeoutMs ?? parseIntEnv("BNB_MATCH_LOAD_TIMEOUT_MS", 30_000, 100, 300_000),
+      overrides.matchLoadTimeoutMs ??
+      parseIntEnv("BNB_MATCH_LOAD_TIMEOUT_MS", extSrv.matchLoadTimeoutMs ?? 30_000, 100, 300_000),
     matchReturnProbeMs:
-      overrides.matchReturnProbeMs ?? parseIntEnv("BNB_MATCH_RETURN_PROBE_MS", 6_000, 50, 60_000),
+      overrides.matchReturnProbeMs ??
+      parseIntEnv("BNB_MATCH_RETURN_PROBE_MS", extSrv.matchReturnProbeMs ?? 6_000, 50, 60_000),
     matchForceReturnMs:
-      overrides.matchForceReturnMs ?? parseIntEnv("BNB_MATCH_FORCE_RETURN_MS", 15_000, 100, 300_000),
+      overrides.matchForceReturnMs ??
+      parseIntEnv("BNB_MATCH_FORCE_RETURN_MS", extSrv.matchForceReturnMs ?? 15_000, 100, 300_000),
     minPasswordLength:
-      overrides.minPasswordLength ?? parseIntEnv("BNB_MIN_PASSWORD_LEN", 1, 1, 128),
+      overrides.minPasswordLength ?? parseIntEnv("BNB_MIN_PASSWORD_LEN", extSrv.minPasswordLength ?? 1, 1, 128),
     argon2MemoryKb:
-      overrides.argon2MemoryKb ?? parseIntEnv("BNB_ARGON2_MEMORY_KB", 4096, 4096, 1_048_576),
+      overrides.argon2MemoryKb ??
+      parseIntEnv("BNB_ARGON2_MEMORY_KB", extSrv.argon2MemoryKb ?? 4096, 4096, 1_048_576),
     argon2TimeCost:
-      overrides.argon2TimeCost ?? parseIntEnv("BNB_ARGON2_TIME_COST", 1, 1, 20),
+      overrides.argon2TimeCost ?? parseIntEnv("BNB_ARGON2_TIME_COST", extSrv.argon2TimeCost ?? 1, 1, 20),
     enableChatFilter:
-      overrides.enableChatFilter ?? parseBoolEnv("BNB_ENABLE_CHAT_FILTER", false),
+      overrides.enableChatFilter ?? parseBoolEnv("BNB_ENABLE_CHAT_FILTER", extSrv.enableChatFilter ?? false),
     strictMapValidation:
-      overrides.strictMapValidation ?? parseBoolEnv("BNB_STRICT_MAP_VALIDATION", false),
+      overrides.strictMapValidation ?? parseBoolEnv("BNB_STRICT_MAP_VALIDATION", extSrv.strictMapValidation ?? false),
     configFile,
     logFormat,
-    metricsPort: overrides.metricsPort ?? parseIntEnv("BNB_METRICS_PORT", -1, -1, 65535),
-    metricsHost: (overrides.metricsHost ?? nonEmptyEnv("BNB_METRICS_HOST") ?? "127.0.0.1").trim(),
+    metricsPort: overrides.metricsPort ?? parseIntEnv("BNB_METRICS_PORT", extSrv.metricsPort ?? -1, -1, 65535),
+    metricsHost: (overrides.metricsHost ?? nonEmptyEnv("BNB_METRICS_HOST") ?? extSrv.metricsHost ?? "127.0.0.1").trim(),
     metricsToken: (overrides.metricsToken ?? process.env.BNB_METRICS_TOKEN ?? "").trim(),
     economy,
     settlement,
@@ -751,7 +781,7 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       "chargeUrl",
     ),
     motd: overrides.motd ?? nonEmptyEnv("BNB_MOTD") ?? ext?.motd ?? "歡迎來到爆爆王 TW v34 伺服器！",
-    verbose: overrides.verbose ?? parseBoolEnv("BNB_VERBOSE", false),
+    verbose: overrides.verbose ?? parseBoolEnv("BNB_VERBOSE", extSrv.verbose ?? false),
     channels: overrides.channels ?? ext?.channels ?? [
       {
         id: 1,

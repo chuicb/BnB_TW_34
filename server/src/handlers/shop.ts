@@ -43,7 +43,7 @@ import {
   isInventoryEquipped,
   isInventoryExpired,
 } from "../db/database.ts";
-import type { ClientSession } from "../net/session.ts";
+import type { AuthenticatedPlayer, ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { pushShopCash, pushShopLucci } from "./common.ts";
 import { sendFullInventory, sendFullMacros, sendItemCatalog, sendLobbySelfInfo } from "./login.ts";
@@ -67,36 +67,79 @@ function syncCrossServiceShopBalance(
 }
 
 /**
- * Collision-safe lookup for CA.exe (itemId, slotIdxOrUid) packets (C->S 274 delete & C->S 286 resell).
+ * Collision-safe 1P/2P lookup for CA.exe (itemId, slotIdxOrUid) packets (C->S 274 delete & C->S 286 resell).
  * Real CA.exe passes `first = item_id` and `second = 0-based UI slotIdx` (NOT DB uid!).
- * Checking `second` only when `row.item_id === first` (or `first === second`) prevents DB `uid`
- * from shadowing a UI slot index and deleting/selling the wrong item!
+ * Checking exact paired `(item_id, uid)` across all local `session.players` first allows 2P item actions
+ * via globally unique `inventory.uid` without ever colliding with a UI slot index or touching 2P on an
+ * ambiguous catalog `item_id` lookup (which remains strictly scoped to `session.primary`).
  */
-function resolveItemPair(
+function resolveSessionItemPair(
   world: WorldState,
-  charId: number,
+  session: ClientSession,
   first: number,
   second: number,
   now = Date.now(),
   preferUnequipped = false,
-): InventoryRow | null {
+): { player: AuthenticatedPlayer; item: InventoryRow } | null {
+  const primary = session.primary;
+  if (!primary) return null;
+  // 1) Primary exact paired (itemId, uid) or (uid, uid)
   if (second > 0) {
-    const bySecond = world.db.getInventoryItem(charId, second);
+    const bySecond = world.db.getInventoryItem(primary.character.id, second);
     if (bySecond && (bySecond.item_id === first || first === second)) {
-      return bySecond;
+      return { player: primary, item: bySecond };
     }
   }
+  // 2) Primary item_id lookup BEFORE checking 2P uids so CA.exe UI slotIdx `second`
+  //    (e.g. `(1001, 1)`) never accidentally hits 2P's starter row (`uid=1, item_id=1001`).
   if (first > 0) {
     if (preferUnequipped) {
-      const unequipped = world.db.getUnequippedInventoryByItemId(charId, first, now);
-      if (unequipped) return unequipped;
+      const unequipped = world.db.getUnequippedInventoryByItemId(primary.character.id, first, now);
+      if (unequipped) return { player: primary, item: unequipped };
     }
-    const byItemId = world.db.getInventoryByItemId(charId, first, now);
-    if (byItemId) return byItemId;
-    // Allow legacy single-uid lookup only when `first` is NOT a known catalog itemId
-    // (prevents uid=1001 from matching a request for missing catalog item 1001).
-    if (!world.shopItemMap.has(first)) {
-      return world.db.getInventoryItem(charId, first);
+    const byItemId = world.db.getInventoryByItemId(primary.character.id, first, now);
+    if (byItemId) return { player: primary, item: byItemId };
+  }
+  // 3) 2P exact paired (itemId, uid) or (uid, uid) when primary does not own `first`
+  if (second > 0) {
+    for (let i = 1; i < session.players.length; i++) {
+      const pl = session.players[i]!;
+      const bySecond = world.db.getInventoryItem(pl.character.id, second);
+      if (bySecond && (bySecond.item_id === first || first === second)) {
+        return { player: pl, item: bySecond };
+      }
+    }
+  }
+  // 4) Legacy single-uid lookup across 1P/2P only when `first` is NOT a known catalog itemId
+  //    (prevents uid=1001 from matching a request for missing catalog item 1001).
+  if (first > 0 && !world.shopItemMap.has(first)) {
+    for (const pl of session.players) {
+      const byUid = world.db.getInventoryItem(pl.character.id, first);
+      if (byUid) return { player: pl, item: byUid };
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolve a single-ID inventory lookup across 1P (by `item_id` or `uid`) and 2P (strictly by non-catalog
+ * globally unique `uid` so missing catalog `item_id` requests never cross from 1P onto 2P).
+ */
+function resolveSessionItemById(
+  world: WorldState,
+  session: ClientSession,
+  rawId: number,
+  now = Date.now(),
+): { player: AuthenticatedPlayer; item: InventoryRow } | null {
+  const primary = session.primary;
+  if (!primary || rawId <= 0) return null;
+  const pItem = world.db.resolveInventoryItem(primary.character.id, rawId, now);
+  if (pItem) return { player: primary, item: pItem };
+  if (!world.shopItemMap.has(rawId)) {
+    for (let i = 1; i < session.players.length; i++) {
+      const pl = session.players[i]!;
+      const byUid = world.db.getInventoryItem(pl.character.id, rawId);
+      if (byUid) return { player: pl, item: byUid };
     }
   }
   return null;
@@ -262,14 +305,16 @@ export function handleDeleteItem(world: WorldState, session: ClientSession, r: P
   }
 
   const now = Date.now();
-  const existing = resolveItemPair(world, p.character.id, firstId, secondId, now, true);
+  const resolved = resolveSessionItemPair(world, session, firstId, secondId, now, true);
+  const owner = resolved?.player ?? p;
+  const existing = resolved?.item ?? null;
 
   const w = PacketWriter.withOpcode(203, 3);
   // Protect currently equipped unexpired items from accidental deletion; expired equipped items may still be discarded.
   if (
     existing &&
     (!isInventoryEquipped(existing) || isInventoryExpired(existing, now)) &&
-    world.db.deleteInventoryItem(p.character.id, existing.uid)
+    world.db.deleteInventoryItem(owner.character.id, existing.uid)
   ) {
     w.u8(2); // 2 = delete OK (sub_595DA6 case 2 reads 2 x u32; first goes to sub_606E15)
     w.u32(existing.item_id); // sub_606E15 compares *(entry+0) === item_id!
@@ -711,7 +756,9 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
   if (!p) return;
   const rawId = r.remaining >= 4 ? r.u32() : 0;
   const now = Date.now();
-  const inv = world.db.resolveInventoryItem(p.character.id, rawId, now);
+  const resolved = resolveSessionItemById(world, session, rawId, now);
+  const owner = resolved?.player ?? p;
+  const inv = resolved?.item ?? null;
   // Only timed items (expire_ms > 0) can be extended; reject missing or permanent items.
   if (!inv || inv.expire_ms <= 0) {
     sendBuyFail(session, 1);
@@ -729,9 +776,9 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
   let newExp = 0;
 
   const extendErr = world.db.db.transaction((): 0 | 1 | 5 => {
-    const freshAcc = world.db.getAccountById(p.account.id);
-    const freshCh = world.db.getCharacterById(p.character.id);
-    const freshInv = world.db.getInventoryItem(p.character.id, inv.uid);
+    const freshAcc = world.db.getAccountById(owner.account.id);
+    const freshCh = world.db.getCharacterById(owner.character.id);
+    const freshInv = world.db.getInventoryItem(owner.character.id, inv.uid);
     if (!freshAcc || !freshCh || !freshInv || freshInv.expire_ms <= 0) return 1;
     const candidateExp = Math.max(now, freshInv.expire_ms) + renewDays * 86_400_000;
     if (candidateExp > maxExpireMs) return 1;
@@ -754,8 +801,8 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
     sendBuyFail(session, extendErr); // 1=ErrorBuying (missing/capped), 5=insufficient balance
     return;
   }
-  world.syncAccountCache(p.account.id);
-  world.syncCharacterCache(p.character.id);
+  world.syncAccountCache(owner.account.id);
+  world.syncCharacterCache(owner.character.id);
 
   // S->C 200 (sub_59998F -> a2[7]=0; R_u16; sub_612C03): direct BuyResult (status=2 + raw(8) oleDate)
   const w = PacketWriter.withOpcode(200, 3);
@@ -764,7 +811,7 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
   session.send(w);
   sendFullInventory(world, session);
   handleQueryBalance(world, session);
-  syncCrossServiceShopBalance(world, session, p.account.id, p.character.id, renewCurrency);
+  syncCrossServiceShopBalance(world, session, owner.account.id, owner.character.id, renewCurrency);
 }
 
 /**
@@ -778,7 +825,9 @@ export function handleSellItem(world: WorldState, session: ClientSession, r: Pac
   const first = r.u32();
   const second = r.remaining >= 4 ? r.u32() : 0;
   const now = Date.now();
-  const inv = resolveItemPair(world, p.character.id, first, second, now, true);
+  const resolved = resolveSessionItemPair(world, session, first, second, now, true);
+  const owner = resolved?.player ?? p;
+  const inv = resolved?.item ?? null;
   const w = PacketWriter.withOpcode(212, 3);
   if (!inv || isInventoryEquipped(inv) || isInventoryExpired(inv, now)) {
     w.u8(1); // fail ("ResellItemFail")
@@ -798,10 +847,10 @@ export function handleSellItem(world: WorldState, session: ClientSession, r: Pac
       ? Math.max(1, Math.floor((basePayout * Math.min(def.quantity, Math.max(1, inv.quantity))) / def.quantity))
       : basePayout;
   const sold = world.db.db.transaction((): boolean => {
-    const ch = world.db.getCharacterById(p.character.id);
+    const ch = world.db.getCharacterById(owner.character.id);
     if (!ch || ch.lucci + payout > MAX_U32) return false;
-    if (!world.db.deleteInventoryItem(p.character.id, inv.uid)) return false;
-    world.db.adjustLucci(p.character.id, payout);
+    if (!world.db.deleteInventoryItem(owner.character.id, inv.uid)) return false;
+    world.db.adjustLucci(owner.character.id, payout);
     return true;
   })();
   if (!sold) {
@@ -809,16 +858,16 @@ export function handleSellItem(world: WorldState, session: ClientSession, r: Pac
     session.send(w);
     return;
   }
-  world.syncCharacterCache(p.character.id);
+  world.syncCharacterCache(owner.character.id);
 
   // sub_59967C case 0: str nick, u32 itemId (sub_606E15 compares *(entry+0)), u32 uid (unused), u32 deltaPayout
   w.u8(0);
-  w.str(p.character.nickname);
+  w.str(owner.character.nickname);
   w.u32(inv.item_id);
   w.u32(inv.uid);
   w.u32(payout);
   session.send(w);
-  syncCrossServiceShopBalance(world, session, p.account.id, p.character.id, "lucci");
+  syncCrossServiceShopBalance(world, session, owner.account.id, owner.character.id, "lucci");
 }
 
 /** C->S 287: Rename ticket -> S->C 213 (sub_4DE4F2: u8 ok [1=ok, 0=fail], u8 playerIdx, [if ok!=0: str newName]). */

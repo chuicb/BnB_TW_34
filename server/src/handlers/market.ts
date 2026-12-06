@@ -80,9 +80,22 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
     return;
   }
   const now = Date.now();
-  const inv =
+  let owner = p;
+  let inv =
     world.db.getUnequippedInventoryByItemId(p.character.id, idOrItemId, now) ??
     world.db.resolveInventoryItem(p.character.id, idOrItemId, now);
+  // Allow 2P listing strictly by globally unique non-catalog inventory.uid (never crosses on catalog item_id).
+  if (!inv && idOrItemId > 0 && !world.shopItemMap.has(idOrItemId)) {
+    for (let i = 1; i < session.players.length; i++) {
+      const pl = session.players[i]!;
+      const byUid = world.db.getInventoryItem(pl.character.id, idOrItemId);
+      if (byUid) {
+        owner = pl;
+        inv = byUid;
+        break;
+      }
+    }
+  }
   const def = inv ? world.shopItemMap.get(inv.item_id) : undefined;
   // Default-deny unknown, equipped, expired, or non-marketable items on UserMarket.
   if (!inv || !def || !def.marketable || isInventoryEquipped(inv) || isInventoryExpired(inv, now)) {
@@ -93,7 +106,7 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
   }
   const tab = itemCategoryToMarketTab(def.category);
   const created = world.db.createMarketListing(
-    p.character.id,
+    owner.character.id,
     inv.uid,
     price,
     tab.mainCat,
