@@ -233,7 +233,9 @@ export function writeSetPlayerOnPrepare(
 export function writeInventoryItem(w: PacketWriter, item: InventoryRow): void {
   const wireSlot = item.equip_slot >= 0 && item.equip_slot < 0xff ? item.equip_slot : 0xff;
   const remainHours =
-    item.expire_ms > 0 ? Math.max(1, Math.ceil((item.expire_ms - Date.now()) / 3_600_000)) : 0;
+    item.expire_ms > 0
+      ? Math.max(1, Math.min(0xffff_ffff, Math.ceil((item.expire_ms - Date.now()) / 3_600_000)))
+      : 0;
   w.u32(item.item_id);
   w.u8(wireSlot);
   w.u32(item.quantity);

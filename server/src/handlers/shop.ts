@@ -160,7 +160,13 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
         if (childExp > replyExpireMs) replyExpireMs = childExp;
       }
     } else {
-      const created = world.db.addInventoryItem(freshCh.id, def.itemId, def.quantity, expireMs, customTitle);
+      const created = world.db.addInventoryItem(
+        freshCh.id,
+        def.itemId,
+        Math.max(1, def.quantity),
+        expireMs,
+        customTitle,
+      );
       replyExpireMs = created.expire_ms;
     }
     if (def.category === 36 && customTitle) {
@@ -305,23 +311,31 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
 
-  const dirtyCnt = r.remaining >= 2 ? r.u16() : 0;
+  const dirtyCnt = r.remaining >= 2 ? Math.min(64, r.u16()) : 0;
+  const changes: Array<{ rawSlot: number; idOrItemId: number }> = [];
   for (let i = 0; i < dirtyCnt && r.remaining >= 5; i++) {
-    const rawSlot = r.u8();
-    const idOrItemId = r.u32();
-    const isUnequip = rawSlot === 0xff;
-    if (!isUnequip && rawSlot > 23) continue; // CA.exe valid equip tab slots: 0..23 (sub_6082BE)
-    const item = idOrItemId !== 0 ? world.db.resolveInventoryItem(p.character.id, idOrItemId) : null;
-    if (isUnequip) {
-      if (item) {
-        world.db.updateInventoryEquip(p.character.id, item.uid, 0xff);
+    changes.push({ rawSlot: r.u8(), idOrItemId: r.u32() });
+  }
+  if (changes.length > 0) {
+    const now = Date.now();
+    world.db.db.transaction(() => {
+      for (const { rawSlot, idOrItemId } of changes) {
+        const isUnequip = rawSlot === 0xff;
+        if (!isUnequip && rawSlot > 23) continue; // CA.exe valid equip tab slots: 0..23 (sub_6082BE)
+        const item = idOrItemId !== 0 ? world.db.resolveInventoryItem(p.character.id, idOrItemId) : null;
+        if (isUnequip) {
+          if (item) {
+            world.db.updateInventoryEquip(p.character.id, item.uid, 0xff);
+          }
+        } else {
+          if (item && isInventoryExpired(item, now)) continue; // disallow equipping expired items (preserve existing slot)
+          world.db.clearInventoryEquipSlot(p.character.id, rawSlot);
+          if (item) {
+            world.db.updateInventoryEquip(p.character.id, item.uid, rawSlot);
+          }
+        }
       }
-    } else {
-      world.db.clearInventoryEquipSlot(p.character.id, rawSlot);
-      if (item) {
-        world.db.updateInventoryEquip(p.character.id, item.uid, rawSlot);
-      }
-    }
+    })();
   }
   if ((saveMode === 1 || saveMode === 3) && r.remaining >= 2) {
     r.u8(); // localPlayerCnt
@@ -416,6 +430,7 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
   if (
     !def ||
     target.id === p.character.id ||
+    def.category === 39 ||
     def.role === "guild_mark" ||
     def.role === "guild_limit"
   ) {
@@ -424,7 +439,7 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
     return;
   }
 
-  const qtyOrDays = def.days > 0 ? def.days : def.quantity;
+  const qtyOrDays = def.days > 0 ? def.days : Math.max(1, def.quantity);
   const txRes = world.db.db.transaction(
     (): { ok: true; gift: GiftRow } | { ok: false; err: 1 | 5 } => {
       if (world.db.getUnclaimedGifts(target.id).length >= 255) {
@@ -540,8 +555,8 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
   recent.push(now);
   world.couponAttemptsByAccount.set(p.account.id, recent);
   session.lastCouponAt = now;
-  const code = r.str().trim();
-  const targetName = r.remaining >= 2 ? r.str().trim() : "";
+  const code = r.str().trim().slice(0, 64);
+  const targetName = r.remaining >= 2 ? r.str().trim().slice(0, 32) : "";
   const target = targetName ? world.db.getCharacterByNickname(targetName) : p.character;
   const w = PacketWriter.withOpcode(205, 3);
   if (!target) {
@@ -602,28 +617,34 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
   const renewPrice = def ? def.price : world.config.economy.uncatalogedExtendPrice;
   const renewDays = def && def.days > 0 ? def.days : world.config.economy.uncatalogedExtendDays;
   const renewCurrency = def?.currency ?? "lucci";
-  const newExp = Math.max(Date.now(), inv.expire_ms) + renewDays * 86400000;
+  const now = Date.now();
+  const maxExpireMs = now + 36_500 * 86_400_000; // ~100 years cap (prevents Date / OLE DATE overflow)
+  let newExp = 0;
 
-  const ok = world.db.db.transaction((): boolean => {
+  const extendErr = world.db.db.transaction((): 0 | 1 | 5 => {
     const freshAcc = world.db.getAccountById(p.account.id);
     const freshCh = world.db.getCharacterById(p.character.id);
-    if (!freshAcc || !freshCh) return false;
+    const freshInv = world.db.getInventoryItem(p.character.id, inv.uid);
+    if (!freshAcc || !freshCh || !freshInv || freshInv.expire_ms <= 0) return 1;
+    const candidateExp = Math.max(now, freshInv.expire_ms) + renewDays * 86_400_000;
+    if (candidateExp > maxExpireMs) return 1;
     if (renewCurrency === "cash") {
-      if (freshAcc.cash_balance < renewPrice) return false;
+      if (freshAcc.cash_balance < renewPrice) return 5;
     } else {
-      if (freshCh.lucci < renewPrice) return false;
+      if (freshCh.lucci < renewPrice) return 5;
     }
-    if (!world.db.updateInventoryExpire(freshCh.id, inv.uid, newExp)) return false;
+    if (!world.db.updateInventoryExpire(freshCh.id, freshInv.uid, candidateExp)) return 1;
     if (renewCurrency === "cash") {
       world.db.adjustCash(freshAcc.id, -renewPrice);
     } else {
       world.db.adjustLucci(freshCh.id, -renewPrice);
     }
-    return true;
+    newExp = candidateExp;
+    return 0;
   })();
 
-  if (!ok) {
-    sendBuyFail(session, 5); // ErrorBuying (insufficient balance)
+  if (extendErr !== 0) {
+    sendBuyFail(session, extendErr); // 1=ErrorBuying (missing/capped), 5=insufficient balance
     return;
   }
   world.syncAccountCache(p.account.id);
@@ -739,8 +760,14 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
       }
     }
   }
-  const target = session.players[playerIdx] ?? p;
+  const target = session.players[playerIdx];
   const w = PacketWriter.withOpcode(213, 3);
+  if (!target) {
+    w.u8(0); // fail (avoid renaming 1P and emitting out-of-bounds playerIdx=1 on 1P sessions)
+    w.u8(playerIdx);
+    session.send(w);
+    return;
+  }
 
   // Always require and consume an unexpired Rename Card (matched by catalog role = "rename_card").
   const now = Date.now();
@@ -996,7 +1023,7 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
       if (!acc || acc.cash_balance < cashPrice) return null;
       world.db.adjustCash(acc.id, -cashPrice);
     }
-    return world.db.addInventoryItem(p.character.id, picked.itemId, picked.quantity, expireMs);
+    return world.db.addInventoryItem(p.character.id, picked.itemId, Math.max(1, picked.quantity), expireMs);
   })();
   if (!reward) {
     // sub_58739C L353369: R_u8 == 0 (when gacha dlg open) -> "ErrorBuying" (no trailing bytes!)
@@ -1088,7 +1115,7 @@ export function handleShopExtQuery(
       const hammerInv = world.db.getInventoryByItemId(target.character.id, hammerItemId);
       if (!hammerInv || isInventoryExpired(hammerInv, now)) return false;
       if (!world.db.consumeOneInventoryItem(target.character.id, hammerInv.uid)) return false;
-      world.db.addInventoryItem(target.character.id, prize.itemId, prize.quantity, expireMs);
+      world.db.addInventoryItem(target.character.id, prize.itemId, Math.max(1, prize.quantity), expireMs);
       return true;
     })();
     if (!ok) {
@@ -1219,6 +1246,8 @@ export function handleUseGuildMarkItem(world: WorldState, session: ClientSession
     return;
   }
   const updated = world.db.db.transaction((): boolean => {
+    const g = world.db.getGuildById(resolved.guildId);
+    if (!g || g.master_id !== resolved.charId) return false;
     if (!world.db.consumeOneInventoryItem(resolved.charId, resolved.invUid)) return false;
     world.db.updateGuildMark(resolved.guildId, markCode);
     return true;
@@ -1252,7 +1281,7 @@ export function handleUseGuildLimitItem(world: WorldState, session: ClientSessio
   }
   const expandTx = world.db.db.transaction((): boolean => {
     const g = world.db.getGuildById(resolved.guildId);
-    if (!g || g.member_limit >= 100) return false;
+    if (!g || g.master_id !== resolved.charId || g.member_limit >= 100) return false;
     if (!world.db.consumeOneInventoryItem(resolved.charId, resolved.invUid)) return false;
     const newLimit = world.db.expandGuildMemberLimit(resolved.guildId, 10, 100);
     if (newLimit === null) throw new Error("GUILD_LIMIT_MAX");

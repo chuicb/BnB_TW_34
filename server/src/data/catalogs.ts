@@ -676,6 +676,25 @@ export function mergeServerCatalogs(overrides: {
     }
     packageMap.get(extra.packageItemId)!.push(extra);
   }
+  // Reject indirect/multi-hop package cycles (e.g. A -> B -> A) so package graphs stay acyclic DAGs.
+  const visitState = new Map<number, 1 | 2>();
+  const dfsCycle = (pkgId: number): void => {
+    visitState.set(pkgId, 1);
+    for (const entry of packageMap.get(pkgId) ?? []) {
+      const childId = entry.childItemId;
+      const st = visitState.get(childId);
+      if (st === 1) {
+        throw new Error(`extraPackages: package cycle detected involving ${pkgId} -> ${childId}`);
+      }
+      if (st !== 2 && packageMap.has(childId)) {
+        dfsCycle(childId);
+      }
+    }
+    visitState.set(pkgId, 2);
+  };
+  for (const pkgId of packageMap.keys()) {
+    if (!visitState.has(pkgId)) dfsCycle(pkgId);
+  }
   const packages: ShopPackageEntry[] = [];
   for (const list of packageMap.values()) {
     packages.push(...list);

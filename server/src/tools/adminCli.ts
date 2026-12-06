@@ -431,9 +431,9 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       const nick = positional[1];
       if (!nick) throw new Error("Usage: give-item <nickname> <itemId> [--qty N] [--days D]");
       const itemId = requireInt(positional[2], "itemId");
-      if (itemId <= 0) throw new Error(`Invalid itemId (must be > 0): ${itemId}`);
-      const qty = Math.max(1, optionalInt(flags, "qty", 1));
-      const days = Math.max(0, optionalInt(flags, "days", 0));
+      if (itemId <= 0 || itemId > MAX_U32) throw new Error(`Invalid itemId (must be 1..${MAX_U32}): ${itemId}`);
+      const qty = Math.max(1, Math.min(MAX_U32, optionalInt(flags, "qty", 1)));
+      const days = Math.max(0, Math.min(36_500, optionalInt(flags, "days", 0)));
       const ch = db.getCharacterByNickname(nick);
       if (!ch) throw new Error(`Character not found: ${nick}`);
       const expireMs = days > 0 ? Date.now() + days * 86_400_000 : 0;
@@ -458,10 +458,10 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
         throw new Error("Usage: create-coupon <code> <itemId> [--qty N] [--days D] [--max-uses N]");
       }
       const itemId = requireInt(positional[2], "itemId");
-      if (itemId <= 0) throw new Error(`Invalid itemId (must be > 0): ${itemId}`);
-      const qty = Math.max(1, optionalInt(flags, "qty", 1));
-      const days = Math.max(0, optionalInt(flags, "days", 0));
-      const maxUses = Math.max(1, optionalInt(flags, "max-uses", 100));
+      if (itemId <= 0 || itemId > MAX_U32) throw new Error(`Invalid itemId (must be 1..${MAX_U32}): ${itemId}`);
+      const qty = Math.max(1, Math.min(MAX_U32, optionalInt(flags, "qty", 1)));
+      const days = Math.max(0, Math.min(36_500, optionalInt(flags, "days", 0)));
+      const maxUses = Math.max(1, Math.min(MAX_U32, optionalInt(flags, "max-uses", 100)));
       db.db
         .query(
           `INSERT INTO coupons (code, item_id, quantity, days, max_uses, used_count)
@@ -526,6 +526,7 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       const username = positional[1];
       const newPw = positional[2];
       if (!username || !newPw) throw new Error("Usage: reset-password <username> <newPassword>");
+      if (newPw.length > 128) throw new Error("Password too long (max 128 characters)");
       const acc = db.findAccountByUsername(username);
       if (!acc) throw new Error(`Account not found: ${username}`);
       await db.updatePassword(acc.id, newPw);
@@ -718,17 +719,22 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
 
 if (import.meta.main) {
   const raw = process.argv.slice(2);
-  let dbPath = process.env.BNB_DB_PATH ?? "data/bnb_tw34.db";
+  let dbPath = process.env.BNB_DB_PATH?.trim() || "data/bnb_tw34.db";
   const forwarded: string[] = [];
   for (let i = 0; i < raw.length; i++) {
     if (raw[i] === "--db") {
-      if (i + 1 >= raw.length || raw[i + 1]!.startsWith("--")) {
+      if (i + 1 >= raw.length || raw[i + 1]!.startsWith("--") || !raw[i + 1]!.trim()) {
         console.error("Missing value for flag: --db");
         process.exit(1);
       }
-      dbPath = raw[++i]!;
+      dbPath = raw[++i]!.trim();
     } else if (raw[i]!.startsWith("--db=")) {
-      dbPath = raw[i]!.slice(5);
+      const val = raw[i]!.slice(5).trim();
+      if (!val) {
+        console.error("Missing value for flag: --db");
+        process.exit(1);
+      }
+      dbPath = val;
     } else {
       forwarded.push(raw[i]!);
     }

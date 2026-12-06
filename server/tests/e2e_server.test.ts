@@ -8,6 +8,7 @@ import {
   type PlayerResultEntry,
   writeGameResultForMode,
   writeGameResultStandard,
+  writeInventoryItem,
   writeMarketItem,
 } from "../src/codec/structs.ts";
 import {
@@ -13977,6 +13978,204 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       }
     } finally {
       srv53.stop();
+    }
+  });
+
+  test("70) Phase 54: shop invariants (qty>=1, cat-39 gift block, CS 277 expired/cap, CS 285 expire cap, CS 287 1P pIdx, CS 284 cap), package DAG cycles, remainHours clamp, adminCli bounds", async () => {
+    // (1) Multi-hop package cycle detection (A -> B -> A and A -> B -> C -> A)
+    const cycleItems = [
+      { itemId: 95401, name: "PkgA", desc: "A", category: 1, price: 10, currency: "lucci" as const, days: 0, quantity: 1, marketable: false, sellBackLucci: 0 },
+      { itemId: 95402, name: "PkgB", desc: "B", category: 1, price: 10, currency: "lucci" as const, days: 0, quantity: 1, marketable: false, sellBackLucci: 0 },
+      { itemId: 95403, name: "PkgC", desc: "C", category: 1, price: 10, currency: "lucci" as const, days: 0, quantity: 1, marketable: false, sellBackLucci: 0 },
+    ];
+    expect(() =>
+      mergeServerCatalogs({
+        extraShopItems: cycleItems,
+        extraPackages: [
+          { packageItemId: 95401, childItemId: 95402, repeatCount: 1 },
+          { packageItemId: 95402, childItemId: 95401, repeatCount: 1 },
+        ],
+      }),
+    ).toThrow(/package cycle/);
+    expect(() =>
+      mergeServerCatalogs({
+        extraShopItems: cycleItems,
+        extraPackages: [
+          { packageItemId: 95401, childItemId: 95402, repeatCount: 1 },
+          { packageItemId: 95402, childItemId: 95403, repeatCount: 1 },
+          { packageItemId: 95403, childItemId: 95401, repeatCount: 1 },
+        ],
+      }),
+    ).toThrow(/package cycle/);
+
+    // (2) writeInventoryItem clamps extreme expire_ms remainHours to u32 max (never wraps to 0)
+    const invW = new PacketWriter();
+    writeInventoryItem(invW, {
+      uid: 1,
+      char_id: 1,
+      item_id: 4001,
+      equip_slot: 0xff,
+      quantity: 1,
+      custom_text: "",
+      expire_ms: Date.now() + 0x1_0000_0000 * 3_600_000,
+      flags: 0,
+    });
+    const invR = new PacketReader(invW.toBytes());
+    expect(invR.u32()).toBe(4001);
+    expect(invR.u8()).toBe(0xff);
+    expect(invR.u32()).toBe(1);
+    expect(invR.str()).toBe("");
+    invR.u32();
+    invR.u32(); // oleDate float64 (8 bytes)
+    expect(invR.u32()).toBe(0xffff_ffff);
+    expect(invR.u8()).toBe(0);
+
+    // (3) Ephemeral server with quantity:0 shop item & role-less category:39 guild mark item
+    const srv54 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        assetsDir: "..",
+        loginPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        argon2MemoryKb: 1024,
+        argon2TimeCost: 1,
+        extraShopItems: [
+          { itemId: 95410, name: "ZeroQtyItem", desc: "Z", category: 1, price: 100, currency: "lucci", days: 0, quantity: 0, marketable: false, sellBackLucci: 0 },
+          { itemId: 95411, name: "RawCat39Mark", desc: "M", category: 39, price: 100, currency: "lucci", days: 0, quantity: 1, marketable: false, sellBackLucci: 0 },
+        ],
+      }),
+    );
+    try {
+      const a = await srv54.db.createAccount("p54a", "pw54", "P54Alice", 0);
+      const b = await srv54.db.createAccount("p54b", "pw54", "P54Bob", 1);
+      srv54.db.adjustLucci(a.character.id, 10_000);
+      const ch0 = srv54.config.channels[0]!;
+      const tokA = srv54.world.issueAuthToken({
+        accountId: a.account.id,
+        charId: a.character.id,
+        username: "p54a",
+        nickname: a.character.nickname,
+        targetChannelId: ch0.id,
+        targetChannelType: ch0.channelType,
+      });
+
+      const chA = await TestClient.open(srv54.ports.channelTcp);
+      try {
+        const enter = PacketWriter.withOpcode(6, 2);
+        enter.u8(1);
+        enter.str("p54a");
+        enter.u32(tokA.authKey);
+        enter.u32(0);
+        enter.u8(0);
+        enter.u32(0);
+        enter.u32(0);
+        chA.send(enter);
+        await chA.waitOpcode(78);
+
+        // (4) C->S 273 buying extraShopItem with quantity:0 stores quantity=1 (not 0)
+        const buy = PacketWriter.withOpcode(273, 2);
+        buy.u32(95410);
+        chA.send(buy);
+        const p200Buy = await chA.waitOpcode(200);
+        expect(p200Buy.reader.u8()).toBe(0);
+        const boughtRow = srv54.db.getInventoryByItemId(a.character.id, 95410);
+        expect(boughtRow).not.toBeNull();
+        expect(boughtRow!.quantity).toBe(1);
+
+        // (5) C->S 283 blocks gifting role-less category=39 guild-mark item
+        const lucciBeforeGift = srv54.db.getCharacterById(a.character.id)!.lucci;
+        const gift = PacketWriter.withOpcode(283, 2);
+        gift.u32(95411);
+        gift.str("P54Bob");
+        gift.str("hi");
+        chA.send(gift);
+        const p238 = await chA.waitOpcode(238);
+        expect(p238.reader.str()).toBe("P54Bob");
+        expect(p238.reader.u32()).toBe(95411);
+        p238.reader.u32();
+        p238.reader.u32(); // oleDate
+        expect(p238.reader.u8()).toBe(1);
+        expect(srv54.db.getCharacterById(a.character.id)!.lucci).toBe(lucciBeforeGift);
+        expect(srv54.db.getUnclaimedGifts(b.character.id).length).toBe(0);
+
+        // (6) C->S 277 refuses equipping expired item (preserves valid slot), allows unequipping expired, and caps dirtyCnt at 64
+        const validItem = srv54.db.addInventoryItem(a.character.id, 4001, 1, 0, "", 3);
+        const expiredItem = srv54.db.addInventoryItem(a.character.id, 4002, 1, Date.now() - 60_000, "", 0xff);
+        const expiredEquipped = srv54.db.addInventoryItem(a.character.id, 4003, 1, Date.now() - 60_000, "", 4);
+        const extraValid = srv54.db.addInventoryItem(a.character.id, 4004, 1, 0, "", 0xff);
+        const eq = PacketWriter.withOpcode(277, 2);
+        eq.u8(0); // saveMode
+        eq.u8(0); // playerIdx
+        eq.u16(66); // > 64 cap: entry #0 expired equip, #1 expired unequip, #2..64 padding, #65 ignored by cap
+        eq.u8(3);
+        eq.u32(expiredItem.uid);
+        eq.u8(0xff);
+        eq.u32(expiredEquipped.uid);
+        for (let i = 0; i < 63; i++) {
+          eq.u8(99); // invalid slot no-op
+          eq.u32(0);
+        }
+        eq.u8(5);
+        eq.u32(extraValid.uid); // index 65 >= 64 -> must be ignored
+        chA.send(eq);
+        await chA.waitOpcode(197);
+        expect(srv54.db.getInventoryItem(a.character.id, validItem.uid)!.equip_slot).toBe(3);
+        expect(srv54.db.getInventoryItem(a.character.id, expiredItem.uid)!.equip_slot).toBe(0xff);
+        expect(srv54.db.getInventoryItem(a.character.id, expiredEquipped.uid)!.equip_slot).toBe(0xff);
+        expect(srv54.db.getInventoryItem(a.character.id, extraValid.uid)!.equip_slot).toBe(0xff);
+
+        // (7) C->S 285 rejects extending timed item past ~100-year maxExpireMs cap (status=1)
+        const farExp = Date.now() + 36_495 * 86_400_000;
+        const farItem = srv54.db.addInventoryItem(a.character.id, 4010, 1, farExp);
+        const lucciBeforeExt = srv54.db.getCharacterById(a.character.id)!.lucci;
+        const ext = PacketWriter.withOpcode(285, 2);
+        ext.u32(farItem.uid);
+        chA.send(ext);
+        const p200Ext = await chA.waitOpcode(200);
+        expect(p200Ext.reader.u8()).toBe(1);
+        expect(srv54.db.getCharacterById(a.character.id)!.lucci).toBe(lucciBeforeExt);
+        expect(srv54.db.getInventoryItem(a.character.id, farItem.uid)!.expire_ms).toBe(farExp);
+
+        // (8) C->S 287 rejects playerIdx=1 on a 1P session without renaming 1P or consuming card
+        const renameCardId = srv54.world.getShopItemIdsByRole("rename_card")[0]!;
+        const renameCard = srv54.db.addInventoryItem(a.character.id, renameCardId, 1, 0);
+        const ren = PacketWriter.withOpcode(287, 2);
+        ren.u8(1); // 2P slot does not exist on 1P session
+        ren.str("HackedName");
+        ren.str("");
+        chA.send(ren);
+        const p213 = await chA.waitOpcode(213);
+        expect(p213.reader.u8()).toBe(0);
+        expect(p213.reader.u8()).toBe(1);
+        expect(srv54.db.getCharacterById(a.character.id)!.nickname).toBe("P54Alice");
+        expect(srv54.db.getInventoryItem(a.character.id, renameCard.uid)).not.toBeNull();
+
+        // (9) C->S 284 safely handles oversized (>64-char) coupon code
+        const cpn = PacketWriter.withOpcode(284, 2);
+        cpn.str("X".repeat(200));
+        cpn.str("P54Alice");
+        chA.send(cpn);
+        const p205 = await chA.waitOpcode(205);
+        expect(p205.reader.u8()).not.toBe(0);
+      } finally {
+        chA.close();
+      }
+
+      // (10) adminCli bounds: itemId > MAX_U32 rejected, --days clamped to 36500 (inspect succeeds), reset-password > 128 rejected
+      await expect(runAdminCommand(srv54.db, ["give-item", "P54Alice", "5000000000"])).rejects.toThrow(/Invalid itemId/);
+      await expect(runAdminCommand(srv54.db, ["create-coupon", "BIGID", "5000000000"])).rejects.toThrow(/Invalid itemId/);
+      const grantOut = await runAdminCommand(srv54.db, ["give-item", "P54Alice", "4020", "--days", "999999999"]);
+      expect(grantOut).toContain("days=36500");
+      const inspectOut = await runAdminCommand(srv54.db, ["inspect", "P54Alice"]);
+      expect(inspectOut).toContain("itemId=4020");
+      const couponOut = await runAdminCommand(srv54.db, ["create-coupon", "LONG54", "4020", "--days", "999999999"]);
+      expect(couponOut).toContain("days=36500");
+      await expect(runAdminCommand(srv54.db, ["reset-password", "p54a", "z".repeat(129)])).rejects.toThrow(/too long/i);
+    } finally {
+      srv54.stop();
     }
   });
 });
