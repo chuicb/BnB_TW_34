@@ -22294,4 +22294,250 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv82.stop();
     }
   });
+
+  test("99) Phase 83: CS 91 kick ACL revocation & AFK reset, CS 75/77/80 channel/exchange guards, charId mask, CS 81 mid-match block, CS 85/97 exchange/slot guards, CS 87/88 AFK+dedup & CS 16/20 blank chat quota", async () => {
+    const srv83 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        rateLimits: {
+          chatWindowMs: 60_000,
+          maxChatPerWindow: 1,
+          maxInvitesPerWindow: 0,
+          maxMemosPerWindow: 0,
+        },
+      }),
+    );
+    const pingSync = async (cli: TestClient, seq = 83): Promise<number[]> => {
+      const p = PacketWriter.withOpcode(13, 2);
+      p.u32(seq);
+      cli.send(p);
+      const ops: number[] = [];
+      for (let i = 0; i < 40; i++) {
+        const pkt = await cli.nextPacket(1000);
+        if (pkt.opcode === 18) break;
+        ops.push(pkt.opcode);
+      }
+      return ops;
+    };
+    const drainOps = async (cli: TestClient): Promise<void> => {
+      await pingSync(cli, 8399);
+    };
+    try {
+      const a = await loginAndEnterChannel(srv83, "p83_a", "pw1234", 1);
+      const b = await loginAndEnterChannel(srv83, "p83_b", "pw1234", 1);
+      const c = await loginAndEnterChannel(srv83, "p83_c", "pw1234", 1);
+      const ex = await loginAndEnterChannel(srv83, "p83_ex", "pw1234", 4);
+      const chB = srv83.db.getCharacterByNickname("p83_b")!;
+      const chC = srv83.db.getCharacterByNickname("p83_c")!;
+      const sessB = [...srv83.world.sessions].find((s) => !s.closed && s.service === "channel" && s.primary?.character.id === chB.id)!;
+      const sessC = [...srv83.world.sessions].find((s) => !s.closed && s.service === "channel" && s.primary?.character.id === chC.id)!;
+      try {
+        // A) Password room + charId 0xc5 -> masked to 5 + Square PK reservation + CS 91 kick ACL revoke & AFK reset
+        const mk = PacketWriter.withOpcode(75, 2);
+        mk.str("P83密室"); mk.str("secret"); mk.u8(0); mk.u8(1); mk.u8(0xc5);
+        a.chClient.send(mk);
+        const r82 = (await a.chClient.waitOpcode(82, 1000)).reader;
+        expect(r82.u8()).toBe(0);
+        const rid = r82.u16();
+        const rkey = r82.u32();
+        const room = srv83.world.getRoom(1, rid)!;
+        expect(room.slots[0]!.selectedChar).toBe(5); // 0xc5 & 0x3f === 5
+
+        const invKey = `1:${rid}:${rkey}`;
+        for (const guest of [b, c]) {
+          const inv = PacketWriter.withOpcode(21, 2);
+          inv.u16(rid); inv.u32(rkey); inv.str(guest === b ? "p83_b" : "p83_c");
+          a.chClient.send(inv);
+          await guest.chClient.waitOpcode(24, 1000);
+          const jr = PacketWriter.withOpcode(76, 2);
+          jr.u16(rid); jr.u32(rkey); jr.u8(0); jr.u8(1); jr.u8(0);
+          guest.chClient.send(jr);
+          expect((await guest.chClient.waitOpcode(83, 1000)).reader.u8()).toBe(0);
+          await a.chClient.waitOpcode(103, 1000);
+        }
+        // Simulate B still holding prevRoomId & a fresh invitedRooms entry prior to kick
+        sessB.prevRoomId = rid;
+        sessB.prevRoomKey = rkey;
+        sessB.invitedRooms.add(invKey);
+        const rdyC = PacketWriter.withOpcode(85, 2); rdyC.u8(1);
+        c.chClient.send(rdyC);
+        await drainOps(a.chClient);
+        await drainOps(b.chClient);
+        await drainOps(c.chClient);
+
+        const staleTs = Date.now() - 25_000;
+        room.allReadySinceMs = staleTs;
+        const kickB = PacketWriter.withOpcode(91, 2);
+        kickB.u32(b.authKey);
+        a.chClient.send(kickB);
+        await b.chClient.waitOpcode(112, 1000);
+        await drainOps(b.chClient);
+        expect(sessB.roomId).toBeNull();
+        expect(sessB.invitedRooms.has(invKey)).toBe(false);
+        expect(sessB.prevRoomId).toBe(0);
+        expect(sessB.prevRoomKey).toBe(0);
+        expect(room.allReadySinceMs).toBeGreaterThan(staleTs);
+
+        // Kicked B cannot bypass password via CS 81 (cleared prevRoomId) or CS 76 invited-join (revoked invitedRooms)
+        const retB = PacketWriter.withOpcode(81, 2); retB.u16(rid); retB.u32(rkey);
+        b.chClient.send(retB);
+        await b.chClient.waitOpcode(70, 1000); // fallback room list (SC 70 + SC 85), NOT joined
+        await b.chClient.waitOpcode(85, 1000);
+        expect(sessB.roomId).toBeNull();
+        const rejoinB = PacketWriter.withOpcode(76, 2);
+        rejoinB.u16(rid); rejoinB.u32(rkey); rejoinB.u8(0); rejoinB.u8(1); rejoinB.u8(0);
+        b.chClient.send(rejoinB);
+        expect((await b.chClient.waitOpcode(83, 1000)).reader.u8()).toBe(1); // WrongPwd without active invite!
+        expect(sessB.roomId).toBeNull();
+
+        // B) Detached channelId=0 (after CS 12) blocks CS 75/77/80; Exchange channel blocks CS 80, CS 85 & CS 97
+        b.chClient.send(PacketWriter.withOpcode(12, 2));
+        await b.chClient.waitOpcode(10, 1000);
+        expect(sessB.channelId).toBe(0);
+        const mk0 = PacketWriter.withOpcode(75, 2);
+        mk0.str("phantom"); mk0.str(""); mk0.u8(0); mk0.u8(1); mk0.u8(0);
+        b.chClient.send(mk0);
+        expect((await b.chClient.waitOpcode(82, 1000)).reader.u8()).toBe(1);
+        const pr0 = PacketWriter.withOpcode(80, 2); pr0.u8(1); pr0.u8(0);
+        b.chClient.send(pr0);
+        expect((await b.chClient.waitOpcode(90, 1000)).reader.u8()).toBe(1);
+        const qj0 = PacketWriter.withOpcode(77, 2); qj0.u8(1); qj0.u8(0);
+        b.chClient.send(qj0);
+        expect((await b.chClient.waitOpcode(84, 1000)).reader.u8()).toBe(2);
+        expect(srv83.world.roomsByChannel.get(0)?.size ?? 0).toBe(0);
+
+        // Exchange channel (id=4, type=128) rejects CS 80 practice room
+        const prEx = PacketWriter.withOpcode(80, 2); prEx.u8(1); prEx.u8(0);
+        ex.chClient.send(prEx);
+        expect((await ex.chClient.waitOpcode(90, 1000)).reader.u8()).toBe(1);
+
+        // Inside an exchange room, CS 85 (ready) & CS 97 (team chat) are silently rejected
+        const mkEx = PacketWriter.withOpcode(75, 2);
+        mkEx.u8(0); mkEx.str("P83交易"); mkEx.u8(1); mkEx.u8(0);
+        ex.chClient.send(mkEx);
+        expect((await ex.chClient.waitOpcode(82, 1000)).reader.u8()).toBe(0);
+        await drainOps(ex.chClient);
+        const rdyEx = PacketWriter.withOpcode(85, 2); rdyEx.u8(1);
+        const tcEx = PacketWriter.withOpcode(97, 2); tcEx.str("nope");
+        ex.chClient.send(rdyEx);
+        ex.chClient.send(tcEx);
+        const exOps = await pingSync(ex.chClient, 831);
+        expect(exOps).not.toContain(105);
+        expect(exOps).not.toContain(20);
+
+        // C) Host CS 87 team change & CS 88 char change AFK reset + CS 88 no-op DB write dedup
+        await drainOps(a.chClient);
+        const t1 = Date.now() - 20_000;
+        room.allReadySinceMs = t1;
+        const sameTeam = PacketWriter.withOpcode(87, 2); sameTeam.u8(room.slots[0]!.teamId);
+        a.chClient.send(sameTeam);
+        await a.chClient.waitOpcode(107, 1000);
+        expect(room.allReadySinceMs).toBe(t1); // unchanged team does not refresh AFK timer
+
+        const newTeam = (room.slots[0]!.teamId + 1) % 8;
+        const diffTeam = PacketWriter.withOpcode(87, 2); diffTeam.u8(newTeam);
+        a.chClient.send(diffTeam);
+        await a.chClient.waitOpcode(107, 1000);
+        expect(room.allReadySinceMs).toBeGreaterThan(t1);
+
+        let charWrites = 0;
+        const origCharUp = srv83.db.updateCharacterCharId.bind(srv83.db);
+        srv83.db.updateCharacterCharId = (cid: number, chId: number) => {
+          charWrites++;
+          return origCharUp(cid, chId);
+        };
+        const t2 = Date.now() - 20_000;
+        room.allReadySinceMs = t2;
+        const chg1 = PacketWriter.withOpcode(88, 2); chg1.u8(0); chg1.u8(6);
+        a.chClient.send(chg1);
+        await a.chClient.waitOpcode(108, 1000);
+        expect(charWrites).toBe(1);
+        expect(room.allReadySinceMs).toBeGreaterThan(t2);
+
+        const t3 = Date.now() - 20_000;
+        room.allReadySinceMs = t3;
+        const chg2 = PacketWriter.withOpcode(88, 2); chg2.u8(0); chg2.u8(6); // repeat same charId
+        a.chClient.send(chg2);
+        await a.chClient.waitOpcode(108, 1000); // still broadcasts SC 108
+        expect(charWrites).toBe(1); // skipped redundant SQLite UPDATE!
+        expect(room.allReadySinceMs).toBe(t3);
+
+        // D) CS 81 blocked mid-match (no teleport out, no SC 86 injected into CGameStage)
+        const waitRm = srv83.world.createRoom({
+          channelId: 1,
+          channelType: 43,
+          kind: "battle",
+          title: "wait",
+          password: "",
+          gameMode: 0,
+          roomOption: 0,
+          mapId: 1,
+        })!;
+        await drainOps(a.chClient);
+        await drainOps(c.chClient);
+        const startP = PacketWriter.withOpcode(93, 2); startP.u32(1);
+        a.chClient.send(startP);
+        await a.chClient.waitOpcode(115, 1000);
+        await c.chClient.waitOpcode(115, 1000);
+        a.chClient.send(PacketWriter.withOpcode(130, 2));
+        c.chClient.send(PacketWriter.withOpcode(130, 2));
+        await a.chClient.waitOpcode(137, 1000);
+        await c.chClient.waitOpcode(137, 1000);
+        await drainOps(a.chClient);
+        await drainOps(c.chClient);
+
+        sessC.prevRoomId = waitRm.roomId;
+        sessC.prevRoomKey = waitRm.roomKey;
+        const midRet = PacketWriter.withOpcode(81, 2);
+        midRet.u16(waitRm.roomId); midRet.u32(waitRm.roomKey);
+        c.chClient.send(midRet);
+        const midOps = await pingSync(c.chClient, 832);
+        expect(midOps).not.toContain(83);
+        expect(midOps).not.toContain(70);
+        expect(midOps).not.toContain(85);
+        expect(sessC.roomId).toBe(rid);
+
+        // E) Blank CS 16 / CS 20 do not burn chat burst quota (maxChatPerWindow=1) & CS 97 invalid slotIdx guard
+        const savedSlot = sessC.slotIdx;
+        sessC.slotIdx = -1;
+        const badTc = PacketWriter.withOpcode(97, 2); badTc.str("ghost-team");
+        c.chClient.send(badTc);
+        await drainOps(c.chClient);
+        expect(await pingSync(a.chClient, 833)).not.toContain(20);
+        sessC.slotIdx = savedSlot;
+
+        for (let i = 0; i < 3; i++) {
+          const ws16 = PacketWriter.withOpcode(16, 2); ws16.u8(1); ws16.str("   \t  ");
+          c.chClient.send(ws16);
+          const ws20 = PacketWriter.withOpcode(20, 2); ws20.str("p83_a"); ws20.str("   ");
+          c.chClient.send(ws20);
+        }
+        await drainOps(c.chClient);
+        expect(await pingSync(a.chClient, 834)).not.toContain(20);
+        // Real message still succeeds because whitespace-only packets did NOT consume the 1-msg window
+        const ok16 = PacketWriter.withOpcode(16, 2); ok16.u8(1); ok16.str("real-msg");
+        c.chClient.send(ok16);
+        const p20 = (await a.chClient.waitOpcode(20, 1000)).reader;
+        expect(p20.str()).toContain("real-msg");
+        // Second real message IS now throttled (maxChatPerWindow=1)
+        const dup16 = PacketWriter.withOpcode(16, 2); dup16.u8(1); dup16.str("throttled");
+        c.chClient.send(dup16);
+        await drainOps(c.chClient);
+        expect(await pingSync(a.chClient, 835)).not.toContain(20);
+      } finally {
+        a.chClient.close();
+        b.chClient.close();
+        c.chClient.close();
+        ex.chClient.close();
+      }
+    } finally {
+      srv83.stop();
+    }
+  });
 });

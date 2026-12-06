@@ -30,15 +30,14 @@ export function handlePublicChat(world: WorldState, session: ClientSession, r: P
   const lineCount = Math.min(4, Math.max(0, r.u8()));
   const lines: string[] = [];
   for (let i = 0; i < lineCount && r.remaining >= 2; i++) {
-    lines.push(world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200)));
+    const trimmed = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200)).trim();
+    if (trimmed) lines.push(trimmed);
   }
   if (lines.length === 0) return;
   if (!world.allowChatBurst(p.account.id)) return;
 
   const recipients = getChatScopeRecipients(world, session);
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
+  for (const trimmed of lines) {
     const formatted = `${p.character.nickname} : ${trimmed}`;
     const w = PacketWriter.withOpcode(20, 3);
     w.str(formatted);
@@ -52,13 +51,14 @@ export function handleTeamChat(world: WorldState, session: ClientSession, r: Pac
   const p = session.primary;
   if (!p || session.roomId === null || r.remaining < 2) return;
   const room = world.getRoom(session.roomChannelId ?? session.channelId, session.roomId);
-  if (!room) return;
+  if (!room || room.kind === "exchange" || room.kind === "chatting") return;
+  const mySlot = room.slots[session.slotIdx];
+  if (!mySlot || mySlot.state !== "player" || mySlot.session !== session) return;
   const msg = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
   if (!msg) return;
   if (!world.allowChatBurst(p.account.id)) return;
 
-  const mySlot = room.slots[session.slotIdx];
-  const myTeam = mySlot?.teamId ?? 0;
+  const myTeam = mySlot.teamId;
   const w = PacketWriter.withOpcode(20, 3);
   w.str(`[隊伍] ${p.character.nickname} : ${msg}`);
   w.u8(0);
@@ -77,14 +77,15 @@ export function handleWhisper(world: WorldState, session: ClientSession, r: Pack
   if (!p || r.remaining < 4) return;
   const targetName = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32);
   if (r.remaining < 2) return;
-  const message = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200));
+  const message = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200)).trim();
+  if (!targetName || !message) return;
   if (!world.allowChatBurst(p.account.id)) return;
 
   const target =
     world.findOnlineByNicknameOnService(targetName, "channel") ??
     world.findOnlineByNicknameOnService(targetName, "square") ??
     world.findOnlineByNicknameOnService(targetName, "shop");
-  if (!target) {
+  if (!target || target.closed) {
     const fail = PacketWriter.withOpcode(23, 3);
     fail.u8(0); // failed / offline
     fail.str(targetName);

@@ -149,7 +149,7 @@ export function handleSendMemo(world: WorldState, session: ClientSession, r: Pac
   session.send(w);
 
   const online = world.findOnlineOnService(receiver.id, "channel");
-  if (online) {
+  if (online && !online.closed) {
     const notify = PacketWriter.withOpcode(246, 3);
     notify.u8(Math.min(255, world.db.countUnreadMemos(receiver.id)));
     online.send(notify);
@@ -899,7 +899,7 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
         world.syncCharacterCache(approved.id);
         clearPendingGuildInvitesForChar(world, approved.id);
         const chSess = world.findOnlineOnService(approved.id, "channel");
-        if (chSess && g) {
+        if (chSess && !chSess.closed && g) {
           const approvedIdx = Math.max(0, chSess.players.findIndex((pl) => pl.character.id === approved.id));
           // S->C 298 (sub_4DFC86): code 1 = GuildJoinSuccess, u8 pIdx, str name, u32 guildId, u32 mark
           const n = PacketWriter.withOpcode(298, 3);
@@ -963,7 +963,7 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
         world.syncCharacterCache(removed.id);
         clearPendingGuildInvitesFromChar(world, removed.id, guildId);
         const chSess = world.findOnlineOnService(removed.id, "channel");
-        if (chSess) {
+        if (chSess && !chSess.closed) {
           chSess.sendEmpty(316); // UserBannedGuild (handled on channel/guild stage only)
         }
       }

@@ -297,6 +297,13 @@ export function handleCreateRoom(world: WorldState, session: ClientSession, r: P
     session.send(err);
     return;
   }
+  const curCh = world.getChannel(session.channelId);
+  if (!curCh || curCh.isSquare) {
+    const err = PacketWriter.withOpcode(82, 3);
+    err.u8(1); // not attached to a room-hosting channel (e.g. post C->S 12 select_server)
+    session.send(err);
+    return;
+  }
 
   leaveCurrentRoom(world, session);
 
@@ -337,6 +344,13 @@ export function handleCreatePracticeRoom(world: WorldState, session: ClientSessi
   if (world.config.strictMapValidation && !world.mapDefMap.has(mapId || 1)) {
     const err = PacketWriter.withOpcode(90, 3);
     err.u8(1); // unknown/unregistered mapId
+    session.send(err);
+    return;
+  }
+  const curCh = world.getChannel(session.channelId);
+  if (!curCh || curCh.isSquare || isExchangeChannel(session.channelType)) {
+    const err = PacketWriter.withOpcode(90, 3);
+    err.u8(1); // practice rooms only allowed on active battle channels
     session.send(err);
     return;
   }
@@ -493,6 +507,13 @@ export function handleQuickJoin(world: WorldState, session: ClientSession, r: Pa
   const charIds: number[] = [];
   for (let i = 0; i < pCnt && r.remaining >= 1; i++) charIds.push(r.u8());
   const preferredMode = r.remaining >= 1 ? r.u8() : 0xff;
+  const curCh = world.getChannel(session.channelId);
+  if (!curCh || curCh.isSquare) {
+    const fail = PacketWriter.withOpcode(84, 3);
+    fail.u8(2); // CantFindEmptyRoom
+    session.send(fail);
+    return;
+  }
 
   const now = Date.now();
   const curRoomChannelId = session.roomChannelId ?? session.channelId;
@@ -521,6 +542,12 @@ export function handleQuickJoin(world: WorldState, session: ClientSession, r: Pa
 /** C->S 81: Return from shop/market to previous room if still open. */
 export function handleReturnToRoom(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.isAuthenticated || r.remaining < 6) return;
+  if (
+    session.roomId !== null &&
+    world.getRoom(session.roomChannelId ?? session.channelId, session.roomId)?.isPlaying
+  ) {
+    return; // Never teleport out of an active match or emit lobby S->C 70/85 into CGameStage
+  }
   const prevId = r.u16();
   const prevKey = r.u32();
   const now = Date.now();
@@ -566,7 +593,7 @@ function placeSessionIntoRoom(
     const player = session.players[pIdx]!;
     const slot = room.slots.find((s) => s.slotIdx < room.maxPlayers && s.state === "open");
     if (!slot) break;
-    const chosenChar = charIds[pIdx] ?? player.character.char_id;
+    const chosenChar = (charIds[pIdx] ?? player.character.char_id) & 0x3f;
     slot.state = "player";
     slot.session = session;
     slot.playerIdx = pIdx;
@@ -880,7 +907,7 @@ export function handleUpdateRoomTitle(world: WorldState, session: ClientSession,
 export function handleToggleReady(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 1) return;
   const room = getSessionRoom(world, session);
-  if (!room || room.isPlaying) return;
+  if (!room || room.isPlaying || room.kind === "exchange" || room.kind === "chatting") return;
   const isReady = r.u8() !== 0;
 
   for (const sl of room.slots) {
@@ -969,7 +996,11 @@ export function handleChangeTeam(world: WorldState, session: ClientSession, r: P
 
   const slot = room.slots.find((s) => s.session === session && s.playerIdx === playerIdx);
   if (!slot) return;
+  const changed = slot.teamId !== teamId;
   slot.teamId = teamId;
+  if (changed && slot.slotIdx === room.hostSlot) {
+    syncRoomAllReadyTimer(room, Date.now(), true);
+  }
 
   const w = PacketWriter.withOpcode(107, 3);
   w.u8(((slot.slotIdx & 0x0f) << 4) | (teamId & 0x0f));
@@ -988,9 +1019,15 @@ export function handleChangeCharacter(world: WorldState, session: ClientSession,
 
   const slot = room.slots.find((s) => s.session === session && s.playerIdx === playerIdx);
   if (!slot) return;
-  slot.selectedChar = charId;
-  world.db.updateCharacterCharId(slot.charId, charId);
-  world.syncCharacterCache(slot.charId);
+  const changed = slot.selectedChar !== charId;
+  if (changed) {
+    slot.selectedChar = charId;
+    world.db.updateCharacterCharId(slot.charId, charId);
+    world.syncCharacterCache(slot.charId);
+    if (slot.slotIdx === room.hostSlot) {
+      syncRoomAllReadyTimer(room, Date.now(), true);
+    }
+  }
 
   const w = PacketWriter.withOpcode(108, 3);
   w.u8(slot.slotIdx);
@@ -1094,7 +1131,14 @@ export function handleKickPlayer(world: WorldState, session: ClientSession, r: P
   for (const s of world.getRoomSessions(room)) s.send(w);
 
   leaveCurrentRoom(world, kickedSession, 1);
+  // Revoke password / return-to-room bypass tokens so a kicked player cannot silently bypass room password via CS 76/81.
+  kickedSession.invitedRooms.delete(`${room.channelId}:${room.roomId}:${room.roomKey}`);
+  if (kickedSession.prevRoomId === room.roomId && kickedSession.prevRoomKey === room.roomKey) {
+    kickedSession.prevRoomId = 0;
+    kickedSession.prevRoomKey = 0;
+  }
   kickedSession.stage = kickedSession.service === "square" ? "square" : "lobby";
+  syncRoomAllReadyTimer(room, Date.now(), true);
 }
 
 /**

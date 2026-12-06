@@ -205,7 +205,7 @@ export function handleRoomInvite(world: WorldState, session: ClientSession, r: P
   const room = world.getRoom(session.roomChannelId ?? session.channelId, roomId);
   if (!room || room.isPlaying || (roomKey !== 0 && roomKey !== room.roomKey)) return;
   const target = world.findOnlineByNicknameOnService(targetName, "channel");
-  if (!target || target === session || target.channelId !== room.channelId) return;
+  if (!target || target.closed || target === session || target.channelId !== room.channelId) return;
   if (target.roomId !== null) {
     const targetRoomCh = target.roomChannelId ?? target.channelId;
     if (target.roomId === room.roomId && targetRoomCh === room.channelId) return;
