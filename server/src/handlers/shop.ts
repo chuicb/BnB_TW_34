@@ -447,8 +447,8 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
           }
         } else {
           if (idOrItemId !== 0 && (!item || isInventoryExpired(item, now))) continue; // disallow equipping unowned or expired items (preserve existing slot)
-          world.db.clearInventoryEquipSlot(p.character.id, rawSlot);
-          if (item) {
+          world.db.clearInventoryEquipSlot(p.character.id, rawSlot, item?.uid ?? -1);
+          if (item && item.equip_slot !== rawSlot) {
             world.db.updateInventoryEquip(p.character.id, item.uid, rawSlot);
           }
         }
@@ -598,7 +598,7 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
   const giftMsg = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120));
 
   const def = world.shopItemMap.get(shopItemId);
-  const target = world.db.getCharacterByNickname(targetName);
+  const target = targetName ? world.db.getCharacterByNickname(targetName) : null;
   const w = PacketWriter.withOpcode(238, 3);
   w.str(targetName);
   w.u32(shopItemId);
@@ -761,6 +761,11 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
   const w = PacketWriter.withOpcode(205, 3);
   if (!target) {
     w.u8(17); // TW sub_588A62 L354897: NotRegisteredUser (4 was NotYetCoupon!)
+    session.send(w);
+    return;
+  }
+  if (!code) {
+    w.u8(6); // NotFound (skip getCouponByCode + redeemCoupon transaction on blank code)
     session.send(w);
     return;
   }

@@ -993,14 +993,16 @@ export class GameDatabase {
 
   public updateInventoryEquip(charId: number, uid: number, equipSlot: number): void {
     if (!Number.isInteger(equipSlot) || equipSlot < 0 || equipSlot > 0xff) return;
-    this.db.query("UPDATE inventory SET equip_slot = ? WHERE char_id = ? AND uid = ?").run(equipSlot, charId, uid);
+    this.db
+      .query("UPDATE inventory SET equip_slot = ? WHERE char_id = ? AND uid = ? AND equip_slot != ?")
+      .run(equipSlot, charId, uid, equipSlot);
   }
 
-  public clearInventoryEquipSlot(charId: number, equipSlot: number): void {
+  public clearInventoryEquipSlot(charId: number, equipSlot: number, excludeUid = -1): void {
     if (!Number.isInteger(equipSlot) || equipSlot < 0 || equipSlot > 0xff) return;
     this.db
-      .query("UPDATE inventory SET equip_slot = 255 WHERE char_id = ? AND equip_slot = ?")
-      .run(charId, equipSlot);
+      .query("UPDATE inventory SET equip_slot = 255 WHERE char_id = ? AND equip_slot = ? AND uid != ?")
+      .run(charId, equipSlot, excludeUid);
   }
 
   public updateInventoryExpire(charId: number, uid: number, expireMs: number): boolean {
@@ -2053,10 +2055,20 @@ export class GameDatabase {
     const now = Date.now();
     this.reclaimExpiredMarketListings(now, stackableItemIds);
     const orderBy = GameDatabase.marketOrderClause(sortType);
-    const escaped = `%${escapeLike(keyword)}%`;
     const safePage = clampInt(page, 0, 0, 1_000_000);
     const safeSize = clampInt(pageSize, 20, 1, 500);
     const offset = safePage * safeSize;
+    if (keyword.length === 0 && itemIds.length === 0) {
+      return this.db
+        .query(
+          `SELECT m.*, c.nickname AS seller_name
+           FROM market_listings m JOIN characters c ON c.id = m.seller_id
+           WHERE m.status = 0 AND m.expires_at > ?
+           ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
+        )
+        .all(now, safeSize, offset) as MarketListingRow[];
+    }
+    const escaped = `%${escapeLike(keyword)}%`;
     if (itemIds.length > 0) {
       const safeIds = itemIds.map((id) => Math.trunc(id)).filter((id) => Number.isFinite(id) && id > 0);
       if (safeIds.length > 0) {

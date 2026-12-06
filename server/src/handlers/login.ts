@@ -1131,8 +1131,11 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
   abortIncomingCoupleProposals(world, session);
   clearSessionInviteAcl(session);
   // Kick any duplicate same-service session carrying the same authKey or accountId.
+  // Collect kicked sibling charIds (e.g. 2P partner on `dupe` displaced by a 1P reconnect)
+  // because `world.removeSession(dupe)` causes `cleanupSession()` on TCP close to short-circuit.
   for (const pl of authed) {
     for (const dupe of world.closeDuplicateServiceSessions(session.service, pl.authKey, session, pl.account.id)) {
+      for (const dp of dupe.players) prevCharIds.push(dp.character.id);
       if (dupe.roomId !== null) leaveCurrentRoom(world, dupe);
       if (dupe.service === "square" || dupe.squareSlot >= 0) leaveSquare(world, dupe);
       abortIncomingCoupleProposals(world, dupe);
@@ -1426,6 +1429,7 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
   clearSessionInviteAcl(session);
   for (const pl of authed) {
     for (const dupe of world.closeDuplicateServiceSessions(session.service, pl.authKey, session, pl.account.id)) {
+      for (const dp of dupe.players) prevShopCharIds.push(dp.character.id);
       abortIncomingCoupleProposals(world, dupe);
       clearSessionInviteAcl(dupe);
       world.removeSession(dupe);

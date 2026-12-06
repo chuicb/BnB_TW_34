@@ -32545,4 +32545,439 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       rmSync(legacyDir, { recursive: true, force: true });
     }
   });
+
+  test("133) Phase 117: 2P duplicate-kick displaced-sibling cleanup (CS 6/37), CS 20 detached whisper guard, CS 100 2P exchange pairing, CS 331 empty search fast path, CS 277 equip no-op write skip, CS 283/284 empty fast-rejects & CS 67 cached room detail", async () => {
+    const openSockets: TestClient[] = [];
+    const expectNoOp = async (client: TestClient, opcode: number, timeoutMs = 40): Promise<void> => {
+      let got = false;
+      try {
+        await client.waitOpcode(opcode, timeoutMs);
+        got = true;
+      } catch {
+        // expected timeout
+      }
+      expect(got).toBe(false);
+    };
+    const mintToken = async (srv: Awaited<ReturnType<typeof startBnbServer>>, nick: string): Promise<number> => {
+      const lg = await TestClient.open(srv.ports.loginTcp);
+      openSockets.push(lg);
+      const w2 = PacketWriter.withOpcode(2, 2);
+      w2.u8(1);
+      w2.encStr(nick, ENC_STR_KEY_USER);
+      w2.encStr("pass1234", ENC_STR_KEY_PASS);
+      w2.raw(new Uint8Array(16));
+      w2.u32(0);
+      w2.u32(ipv4ToHostU32("127.0.0.1"));
+      lg.send(w2);
+      const p4 = await lg.waitOpcode(4);
+      const players = parseSc4LoginOk(p4.reader);
+      lg.close();
+      return players[0]!.authKey;
+    };
+
+    const srv117 = await startBnbServer(
+      loadConfig({
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+      }),
+    );
+
+    try {
+      const uC = await loginAndEnterChannel(srv117, "p117_c", "pass1234", 1);
+      const uD = await loginAndEnterChannel(srv117, "p117_d", "pass1234", 1);
+      openSockets.push(uC.chClient, uD.chClient);
+      const keyA = await mintToken(srv117, "p117_a");
+      const keyB = await mintToken(srv117, "p117_b");
+      const chA = srv117.db.getCharacterByNickname("p117_a")!;
+      const chB = srv117.db.getCharacterByNickname("p117_b")!;
+      const chC = srv117.db.getCharacterByNickname("p117_c")!;
+      const chD = srv117.db.getCharacterByNickname("p117_d")!;
+      const sessC = srv117.world.findOnlineOnService(chC.id, "channel")!;
+      const sessD = srv117.world.findOnlineOnService(chD.id, "channel")!;
+      const gB = srv117.db.createGuild(chB.id, "P117GuildB", "", "", "17")!;
+
+      // 1a) CS 6 2P duplicate-kick: 2P (A,B) kicked by 1P [A] sweeps offline B's outbound pending (even with detached shop) while keeping A's!
+      const bDetShop = await TestClient.open(srv117.ports.shopTcp);
+      openSockets.push(bDetShop);
+      const bShAuth = PacketWriter.withOpcode(37, 2);
+      bShAuth.u8(1).u8(1).str("p117_b").u32(keyB).u32(0).u8(0);
+      bDetShop.send(bShAuth);
+      await bDetShop.waitOpcode(199);
+      bDetShop.send(PacketWriter.withOpcode(12, 2)); // detach B's shop socket (stage="select_server")
+      await bDetShop.waitOpcode(12);
+
+      const ch2p = await TestClient.open(srv117.ports.channelTcp);
+      openSockets.push(ch2p);
+      const auth2p = PacketWriter.withOpcode(6, 2);
+      auth2p.u8(2).str("p117_a").u32(keyA).str("p117_b").u32(keyB);
+      ch2p.send(auth2p);
+      await ch2p.waitOpcode(78);
+
+      // A (playerIdx=0) proposes to D; B (playerIdx=1) proposes & guild-invites C
+      const propAD = PacketWriter.withOpcode(307, 2);
+      propAD.u8(0).str("p117_d").str("hiD").u8(1);
+      ch2p.send(propAD);
+      await uD.chClient.waitOpcode(251);
+      await ch2p.waitOpcode(253);
+
+      const propBC = PacketWriter.withOpcode(307, 2);
+      propBC.u8(1).str("p117_c").str("hiC").u8(1);
+      ch2p.send(propBC);
+      await uC.chClient.waitOpcode(251);
+      await ch2p.waitOpcode(253);
+
+      const invBC = PacketWriter.withOpcode(354, 2);
+      invBC.str("p117_b").str("p117_c").u32(gB.id).u32(0);
+      ch2p.send(invBC);
+      await uC.chClient.waitOpcode(311);
+      expect(sessC.pendingProposals.get(chC.id)?.fromCharId).toBe(chB.id);
+      expect(sessC.pendingGuildInvite?.fromCharId).toBe(chB.id);
+      expect(sessD.pendingProposals.get(chD.id)?.fromCharId).toBe(chA.id);
+
+      // A reconnects as 1P -> kicks ch2p
+      const ch1pA = await TestClient.open(srv117.ports.channelTcp);
+      openSockets.push(ch1pA);
+      const auth1pA = PacketWriter.withOpcode(6, 2);
+      auth1pA.u8(1).str("p117_a").u32(keyA);
+      ch1pA.send(auth1pA);
+      await ch1pA.waitOpcode(78);
+      await Bun.sleep(25);
+      expect(sessC.pendingProposals.has(chC.id)).toBe(false);
+      expect(sessC.pendingGuildInvite).toBeNull();
+      expect(sessD.pendingProposals.get(chD.id)?.fromCharId).toBe(chA.id); // A stayed active!
+      sessD.pendingProposals.clear();
+      bDetShop.close();
+
+      // 1b) CS 37 2P duplicate-kick on shop: preserved if B still has active Square, swept if B has no active socket
+      const openShop2p = async (): Promise<TestClient> => {
+        const s = await TestClient.open(srv117.ports.shopTcp);
+        openSockets.push(s);
+        const w = PacketWriter.withOpcode(37, 2);
+        w.u8(1).u8(2).str("p117_a").u32(keyA).str("p117_b").u32(keyB).u8(0).u32(0);
+        s.send(w);
+        await s.waitOpcode(199);
+        return s;
+      };
+      const sendBFromShop = async (s: TestClient): Promise<void> => {
+        const p = PacketWriter.withOpcode(307, 2);
+        p.u8(1).str("p117_c").str("shC").u8(1);
+        s.send(p);
+        await uC.chClient.waitOpcode(251);
+        await s.waitOpcode(253);
+        const g = PacketWriter.withOpcode(354, 2);
+        g.str("p117_b").str("p117_c").u32(gB.id).u32(0);
+        s.send(g);
+        await uC.chClient.waitOpcode(311);
+      };
+      const sqBActive = await TestClient.open(srv117.ports.squareTcp);
+      openSockets.push(sqBActive);
+      const sqBAuth = PacketWriter.withOpcode(6, 2);
+      sqBAuth.u8(1).str("p117_b").u32(keyB);
+      sqBActive.send(sqBAuth);
+      await sqBActive.waitOpcode(327);
+
+      const sh2p1 = await openShop2p();
+      await sendBFromShop(sh2p1);
+      const sh1pA1 = await TestClient.open(srv117.ports.shopTcp);
+      openSockets.push(sh1pA1);
+      const sh1Auth = PacketWriter.withOpcode(37, 2);
+      sh1Auth.u8(1).u8(1).str("p117_a").u32(keyA).u8(0).u32(0);
+      sh1pA1.send(sh1Auth);
+      await sh1pA1.waitOpcode(199);
+      await Bun.sleep(20);
+      // B still active on Square -> kept
+      expect(sessC.pendingProposals.get(chC.id)?.fromCharId).toBe(chB.id);
+      expect(sessC.pendingGuildInvite?.fromCharId).toBe(chB.id);
+      sqBActive.close();
+      await Bun.sleep(25);
+      // Now reopen 2P shop with B having NO other active socket, re-propose, and kick via 1P CS 37 -> swept!
+      const sh2p2 = await openShop2p();
+      await sendBFromShop(sh2p2);
+      const sh1pA2 = await TestClient.open(srv117.ports.shopTcp);
+      openSockets.push(sh1pA2);
+      const sh1Auth2 = PacketWriter.withOpcode(37, 2);
+      sh1Auth2.u8(1).u8(1).str("p117_a").u32(keyA).u8(0).u32(0);
+      sh1pA2.send(sh1Auth2);
+      await sh1pA2.waitOpcode(199);
+      await Bun.sleep(20);
+      expect(sessC.pendingProposals.has(chC.id)).toBe(false);
+      expect(sessC.pendingGuildInvite).toBeNull();
+      sh1pA1.close();
+      sh1pA2.close();
+      ch1pA.close();
+      await Bun.sleep(25);
+
+      // 2) CS 20 whisper detached-socket sender guard across channel, square, and shop (0 chat quota spent)
+      const uW = await loginAndEnterChannel(srv117, "p117_w", "pass1234", 1);
+      openSockets.push(uW.chClient);
+      const chW = srv117.db.getCharacterByNickname("p117_w")!;
+      const sendWh = (cli: TestClient, text: string) => {
+        const w = PacketWriter.withOpcode(20, 2);
+        w.str("p117_c").str(text);
+        cli.send(w);
+      };
+      // Active baseline succeeds
+      sendWh(uW.chClient, "alive_wh");
+      expect((await uC.chClient.waitOpcode(22)).reader.str()).toContain("alive_wh");
+      expect((await uW.chClient.waitOpcode(23)).reader.u8()).toBe(1);
+
+      // Detached channel (CS 12)
+      uW.chClient.send(PacketWriter.withOpcode(12, 2));
+      await uW.chClient.waitOpcode(12);
+      srv117.world.chatAttemptsByAccount.clear();
+      sendWh(uW.chClient, "ghost_ch");
+      await expectNoOp(uC.chClient, 22, 40);
+      await expectNoOp(uW.chClient, 23, 25);
+      expect(srv117.world.chatAttemptsByAccount.get(chW.account_id)?.length ?? 0).toBe(0);
+
+      // Detached square (CS 368)
+      const sqW = await TestClient.open(srv117.ports.squareTcp);
+      openSockets.push(sqW);
+      const sqWAuth = PacketWriter.withOpcode(6, 2);
+      sqWAuth.u8(1).str("p117_w").u32(uW.authKey);
+      sqW.send(sqWAuth);
+      await sqW.waitOpcode(327);
+      sqW.send(PacketWriter.withOpcode(368, 2));
+      await Bun.sleep(20);
+      sendWh(sqW, "ghost_sq");
+      await expectNoOp(uC.chClient, 22, 40);
+      await expectNoOp(sqW, 23, 25);
+      expect(srv117.world.chatAttemptsByAccount.get(chW.account_id)?.length ?? 0).toBe(0);
+      sqW.close();
+
+      // Detached shop (CS 12)
+      const shW = await TestClient.open(srv117.ports.shopTcp);
+      openSockets.push(shW);
+      const shWAuth = PacketWriter.withOpcode(37, 2);
+      shWAuth.u8(1).u8(1).str("p117_w").u32(uW.authKey).u8(0).u32(0);
+      shW.send(shWAuth);
+      await shW.waitOpcode(199);
+      shW.send(PacketWriter.withOpcode(12, 2));
+      await shW.waitOpcode(12);
+      sendWh(shW, "ghost_sh");
+      await expectNoOp(uC.chClient, 22, 40);
+      await expectNoOp(shW, 23, 25);
+      expect(srv117.world.chatAttemptsByAccount.get(chW.account_id)?.length ?? 0).toBe(0);
+      shW.close();
+
+      // 3) CS 100 2P dual-account CExchangeStage pairing (no self-sibling pairing, anti-bait-and-switch & settle)
+      const exCh = srv117.config.channels.find((c) => c.channelType === 128)!;
+      const exKeyA = await mintToken(srv117, "p117_ea");
+      const exKeyB = await mintToken(srv117, "p117_eb");
+      const exChA = srv117.db.getCharacterByNickname("p117_ea")!;
+      const exChB = srv117.db.getCharacterByNickname("p117_eb")!;
+      srv117.world.authTokens.get(exKeyA)!.targetChannelId = exCh.id;
+      srv117.world.authTokens.get(exKeyA)!.targetChannelType = exCh.channelType;
+      srv117.world.authTokens.get(exKeyB)!.targetChannelId = exCh.id;
+      srv117.world.authTokens.get(exKeyB)!.targetChannelType = exCh.channelType;
+      const ex2p = await TestClient.open(srv117.ports.channelTcp);
+      openSockets.push(ex2p);
+      const exAuth = PacketWriter.withOpcode(6, 2);
+      exAuth.u8(2).str("p117_ea").u32(exKeyA).str("p117_eb").u32(exKeyB);
+      ex2p.send(exAuth);
+      await ex2p.waitOpcode(78);
+      // Create exchange room (subFlag=0 -> exchange)
+      const mkEx = PacketWriter.withOpcode(75, 2);
+      mkEx.u8(0).str("2PTrade").u8(2).u8(0).u8(1).u8(0);
+      ex2p.send(mkEx);
+      const r82Ex = (await ex2p.waitOpcode(82)).reader;
+      expect(r82Ex.u8()).toBe(0);
+      expect(r82Ex.u8()).toBe(0); // isChatting=0
+      const exRoomId = r82Ex.u16();
+      const exRoomKey = r82Ex.u32();
+      // Alone as 2P (slots 0,1 on standard 2-slot exchange room): locking & confirming MUST NOT match sibling slot 1
+      const exRoomObj = srv117.world.getRoom(exCh.id, exRoomId)!;
+      const soloOff = PacketWriter.withOpcode(100, 2);
+      soloOff.u8(3).u32(100).u8(0);
+      ex2p.send(soloOff);
+      await ex2p.waitOpcode(130);
+      const soloCfm = PacketWriter.withOpcode(100, 2);
+      soloCfm.u8(4);
+      ex2p.send(soloCfm);
+      await expectNoOp(ex2p, 129, 40);
+      expect(exRoomObj.slots[0]!.exchangeOffer?.confirmed).toBe(false);
+
+      // Expand to 3 slots so a remote 1P partner joins slot 2 alongside 2P (slots 0,1)
+      exRoomObj.maxPlayers = 3;
+      exRoomObj.slots[2]!.state = "open";
+      const uEp = await loginAndEnterChannel(srv117, "p117_ep", "pass1234", exCh.id);
+      openSockets.push(uEp.chClient);
+      const exChP = srv117.db.getCharacterByNickname("p117_ep")!;
+      const balA0 = srv117.db.getCharacterById(exChA.id)!.lucci;
+      const balB0 = srv117.db.getCharacterById(exChB.id)!.lucci;
+      const balP0 = srv117.db.getCharacterById(exChP.id)!.lucci;
+      const jEx = PacketWriter.withOpcode(76, 2);
+      jEx.u16(exRoomId).u32(exRoomKey).u8(0).u8(1).u8(0);
+      uEp.chClient.send(jEx);
+      expect((await uEp.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+      // Partner submits 500 Lucci offer & confirms
+      const pOff = PacketWriter.withOpcode(100, 2);
+      pOff.u8(3).u32(500).u8(0);
+      uEp.chClient.send(pOff);
+      await ex2p.waitOpcode(130);
+      await uEp.chClient.waitOpcode(130);
+      const pCfm1 = PacketWriter.withOpcode(100, 2);
+      pCfm1.u8(4);
+      uEp.chClient.send(pCfm1);
+      expect((await ex2p.waitOpcode(129)).reader.u8()).toBe(4);
+      expect((await uEp.chClient.waitOpcode(129)).reader.u8()).toBe(4);
+
+      // 2P modifies offer to 200 Lucci -> MUST reset remote partner's confirmed flag!
+      const aOff = PacketWriter.withOpcode(100, 2);
+      aOff.u8(3).u32(200).u8(0);
+      ex2p.send(aOff);
+      await ex2p.waitOpcode(130);
+      await uEp.chClient.waitOpcode(130);
+      expect(exRoomObj.slots[2]!.exchangeOffer?.confirmed).toBe(false);
+
+      // 2P confirms -> emits case 4 (not premature case 10!), then partner re-confirms -> case 10!
+      const aCfm = PacketWriter.withOpcode(100, 2);
+      aCfm.u8(4);
+      ex2p.send(aCfm);
+      expect((await ex2p.waitOpcode(129)).reader.u8()).toBe(4);
+      expect((await uEp.chClient.waitOpcode(129)).reader.u8()).toBe(4);
+      const pCfm2 = PacketWriter.withOpcode(100, 2);
+      pCfm2.u8(4);
+      uEp.chClient.send(pCfm2);
+      expect((await ex2p.waitOpcode(129)).reader.u8()).toBe(10);
+      expect((await uEp.chClient.waitOpcode(129)).reader.u8()).toBe(10);
+      expect(srv117.db.getCharacterById(exChA.id)!.lucci).toBe(balA0 - 200 + 500);
+      expect(srv117.db.getCharacterById(exChB.id)!.lucci).toBe(balB0); // 2P sibling untouched
+      expect(srv117.db.getCharacterById(exChP.id)!.lucci).toBe(balP0 - 500 + 200);
+
+      // 4) CS 331 empty keyword fast path (itemIds=[] passed to db.searchMarket, still returns active listing)
+      const marketableItem = srv117.world.shopItems.find((it) => it.marketable)!;
+      const mInv = srv117.db.addInventoryItem(chC.id, marketableItem.itemId, 1, 0);
+      expect(srv117.db.createMarketListing(chC.id, mInv.uid, 777, 1, 0)).not.toBeNull();
+      const origSearchMkt = srv117.db.searchMarket.bind(srv117.db);
+      const seenItemIdsLens: number[] = [];
+      srv117.db.searchMarket = (kw, ids, pg, ps, st, stack) => {
+        seenItemIdsLens.push(ids.length);
+        return origSearchMkt(kw, ids, pg, ps, st, stack);
+      };
+      const emptySrch = PacketWriter.withOpcode(331, 2);
+      emptySrch.str("   ").u16(0).u8(0);
+      uD.chClient.send(emptySrch);
+      expect((await uD.chClient.waitOpcode(286)).reader.u16()).toBeGreaterThanOrEqual(1);
+      expect(seenItemIdsLens[0]).toBe(0);
+      const namedSrch = PacketWriter.withOpcode(331, 2);
+      namedSrch.str(marketableItem.name.slice(0, 2)).u16(0).u8(0);
+      uD.chClient.send(namedSrch);
+      expect((await uD.chClient.waitOpcode(286)).reader.u16()).toBeGreaterThanOrEqual(1);
+      expect(seenItemIdsLens[1]).toBeGreaterThan(0);
+      srv117.db.searchMarket = origSearchMkt;
+
+      // 5) CS 277 equip no-op write skip (0 SQLite row mutations on re-equipping same slot + clears stray dupes)
+      const eq1 = srv117.db.addInventoryItem(chC.id, 1001, 1, 0);
+      const eq2 = srv117.db.addInventoryItem(chC.id, 1002, 1, 0);
+      const getTotalChanges = () =>
+        (srv117.db.db.query("SELECT total_changes() AS c").get() as { c: number }).c;
+      const saveEq = async (slot: number, uid: number) => {
+        const w = PacketWriter.withOpcode(277, 2);
+        w.u8(0).u8(0).u16(1).u8(slot).u32(uid);
+        uC.chClient.send(w);
+        await uC.chClient.waitOpcode(197);
+      };
+      await saveEq(2, eq1.uid);
+      expect(srv117.db.getInventoryItem(chC.id, eq1.uid)?.equip_slot).toBe(2);
+      const tcEq0 = getTotalChanges();
+      await saveEq(2, eq1.uid); // identical equip -> 0 SQLite row mutations!
+      expect(getTotalChanges()).toBe(tcEq0);
+      // Direct updateInventoryEquip is also idempotent
+      srv117.db.updateInventoryEquip(chC.id, eq1.uid, 2);
+      expect(getTotalChanges()).toBe(tcEq0);
+      // Stray duplicate occupying same slot gets cleared (exactly 1 row change; eq1 stays 2 without toggling)
+      srv117.db.db.query("UPDATE inventory SET equip_slot = 2 WHERE uid = ?").run(eq2.uid);
+      const tcDup0 = getTotalChanges();
+      await saveEq(2, eq1.uid);
+      expect(getTotalChanges()).toBe(tcDup0 + 1);
+      expect(srv117.db.getInventoryItem(chC.id, eq1.uid)?.equip_slot).toBe(2);
+      expect(srv117.db.getInventoryItem(chC.id, eq2.uid)?.equip_slot).toBe(0xff);
+
+      // 6) CS 283 empty targetName & CS 284 empty code fast-rejects (preserving 17 vs 6 error precedence)
+      const origGetByNick = srv117.db.getCharacterByNickname.bind(srv117.db);
+      const origGetCoup = srv117.db.getCouponByCode.bind(srv117.db);
+      const origRedeem = srv117.db.redeemCoupon.bind(srv117.db);
+      let nickReads = 0;
+      let coupReads = 0;
+      let redeemCalls = 0;
+      srv117.db.getCharacterByNickname = (n: string) => {
+        nickReads++;
+        return origGetByNick(n);
+      };
+      srv117.db.getCouponByCode = (c: string) => {
+        coupReads++;
+        return origGetCoup(c);
+      };
+      srv117.db.redeemCoupon = (...args) => {
+        redeemCalls++;
+        return origRedeem(...args);
+      };
+      const giftEmpty = PacketWriter.withOpcode(283, 2);
+      giftEmpty.u32(1001).str("   ").str("hi");
+      uC.chClient.send(giftEmpty);
+      const r238 = (await uC.chClient.waitOpcode(238)).reader;
+      r238.str();
+      r238.u32();
+      r238.raw(8);
+      expect(r238.u8()).toBe(3); // NotRegisteredUser
+      expect(nickReads).toBe(0);
+
+      const coupEmpty = PacketWriter.withOpcode(284, 2);
+      coupEmpty.str("  ").str("");
+      uC.chClient.send(coupEmpty);
+      expect((await uC.chClient.waitOpcode(205)).reader.u8()).toBe(6); // NotFound
+      expect(coupReads).toBe(0);
+      expect(redeemCalls).toBe(0);
+
+      const coupBadTarget = PacketWriter.withOpcode(284, 2);
+      coupBadTarget.str("").str("no_such_p117_user");
+      uC.chClient.send(coupBadTarget);
+      expect((await uC.chClient.waitOpcode(205)).reader.u8()).toBe(17); // NotRegisteredUser still takes precedence
+      expect(coupReads).toBe(0);
+      expect(redeemCalls).toBe(0);
+      srv117.db.getCharacterByNickname = origGetByNick;
+      srv117.db.getCouponByCode = origGetCoup;
+      srv117.db.redeemCoupon = origRedeem;
+
+      // 7) CS 67 room detail reads live session character cache (0 getCharacterById queries, tracks renames)
+      const mkBattle = PacketWriter.withOpcode(75, 2);
+      mkBattle.str("CacheRoom").str("").u8(1).u8(0).u8(0).u32(1);
+      uC.chClient.send(mkBattle);
+      const br82 = (await uC.chClient.waitOpcode(82)).reader;
+      expect(br82.u8()).toBe(0);
+      const bRoomId = br82.u16();
+      const bRoomKey = br82.u32();
+
+      expect(srv117.db.renameCharacter(chC.id, "p117_c_ren")).toBe(true);
+      srv117.world.syncCharacterCache(chC.id);
+
+      const origGetById = srv117.db.getCharacterById.bind(srv117.db);
+      let idReads = 0;
+      srv117.db.getCharacterById = (id: number) => {
+        idReads++;
+        return origGetById(id);
+      };
+      const q67 = PacketWriter.withOpcode(67, 2);
+      q67.u16(bRoomId).u32(bRoomKey);
+      uD.chClient.send(q67);
+      const r86 = (await uD.chClient.waitOpcode(86)).reader;
+      expect(r86.u8()).toBe(1);
+      expect(r86.u8()).toBe(1); // slot 0 occupied
+      r86.u8(); // char
+      expect(r86.str()).toBe("p117_c_ren");
+      expect(idReads).toBe(0);
+      srv117.db.getCharacterById = origGetById;
+    } finally {
+      for (const s of openSockets) s.close();
+      srv117.stop();
+    }
+  });
 });

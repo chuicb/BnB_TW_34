@@ -668,6 +668,10 @@ export class WorldState {
       if (s === exceptSession || s.service !== service || s.closed) continue;
       if (s.players.some((p) => p.authKey === authKey || (accountId !== undefined && p.account.id === accountId))) {
         dupes.push(s);
+        // Unregister BEFORE socket.end() so a synchronous TCP close callback cannot fire
+        // cleanupSession() before the caller installs `authed` players onto `exceptSession`
+        // (which would otherwise wipe the reconnecting player's own outbound pending proposals/invites).
+        this.removeSession(s);
         s.close();
       }
     }

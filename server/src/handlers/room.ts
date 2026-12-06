@@ -1533,7 +1533,11 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
   if (!mySlot || mySlot.session !== session) return;
 
   const action = r.u8();
-  const otherSlot = room.slots.find((s) => s.state === "player" && s.slotIdx !== mySlot.slotIdx);
+  // Always pair against the remote session's primary slot (never a 2P sibling on the same socket)
+  // so 2P dual-account players trading with a remote partner reset partner confirmation and settle properly.
+  const otherSlot =
+    room.slots.find((s) => s.state === "player" && s.session !== session && s.slotIdx === s.session?.slotIdx) ??
+    room.slots.find((s) => s.state === "player" && s.session !== session);
 
   if (action === 3) {
     if (r.remaining < 5) return;

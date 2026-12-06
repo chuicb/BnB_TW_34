@@ -123,7 +123,12 @@ export function handleRoomDetail(world: WorldState, session: ClientSession, r: P
   for (let i = 0; i < slotCount; i++) {
     const sl = room.slots[i];
     if (sl && sl.state === "player") {
-      const ch = world.db.getCharacterById(sl.charId);
+      const cachedPl = sl.session?.players[sl.playerIdx];
+      const ch =
+        cachedPl && cachedPl.character.id === sl.charId
+          ? cachedPl.character
+          : (sl.session?.players.find((pl) => pl.character.id === sl.charId)?.character ??
+            world.db.getCharacterById(sl.charId));
       w.u8(1); // occupied
       w.u8(sl.selectedChar);
       w.str(ch?.nickname ?? "");

@@ -76,7 +76,7 @@ export function handleTeamChat(world: WorldState, session: ClientSession, r: Pac
 /** C->S 20: Whisper -> S->C 22 (single str "[sender>>] msg") + S->C 23 (u8 ok, [if 0: str]). */
 export function handleWhisper(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p || r.remaining < 4) return;
+  if (!p || !world.isActiveGameplaySession(session) || r.remaining < 4) return;
   const targetName = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32);
   if (r.remaining < 2) return;
   const message = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200)).trim();
