@@ -701,7 +701,7 @@ export function handleDropItems(world: WorldState, session: ClientSession, r: Pa
  */
 export function handleSlideBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 6) return;
+  if (!room || room.matchSettled || r.remaining < 6) return;
   const w = PacketWriter.withOpcode(174, 3);
   for (let i = 0; i < 6; i++) w.u8(r.u8());
   broadcastRoom(world, room, w);
@@ -710,13 +710,12 @@ export function handleSlideBomb(world: WorldState, session: ClientSession, r: Pa
 /** C->S 138: CNetSyncMan object event relay -> S->C 180 (sub_5FD97C). */
 export function handleNetSyncEvent(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 6) return;
+  if (!room || room.matchSettled || r.remaining < 6) return;
   const objId = r.u16();
   const eventVal = r.u32();
   if (
     room.gameMode === 14 &&
     room.matchStarted &&
-    !room.matchSettled &&
     objId > 0 &&
     room.stageClearNpcKills.size < 512
   ) {
@@ -1280,9 +1279,10 @@ export function handleScriptBomb(world: WorldState, session: ClientSession, r: P
  */
 export function handleAiBattleVoice(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || room.matchSettled || r.remaining < 6) return;
+  if (!room || room.matchSettled || !session.primary || r.remaining < 6) return;
   const slotIdx = r.u16();
   if (!canControlSlot(room, session, slotIdx) && !isRoomHost(room, session)) return;
+  if (!world.allowChatBurst(session.primary.account.id)) return;
   const w = PacketWriter.withOpcode(272, 3);
   w.u16(slotIdx);
   w.u16(r.u16());
@@ -1296,7 +1296,7 @@ export function handleAiBattleVoice(world: WorldState, session: ClientSession, r
  */
 export function handleAiBattleSpecialItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 5) return;
+  if (!room || room.matchSettled || r.remaining < 5) return;
   const slotIdx = r.u8();
   if (!canControlSlot(room, session, slotIdx) && !isRoomHost(room, session)) return;
   const paramA = r.u16();

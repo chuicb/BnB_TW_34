@@ -20397,4 +20397,360 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv76.stop();
     }
   });
+
+  test("93) Phase 77: post-settlement CS 135/138/159 guards, CS 156 AI voice burst, mid-match CS 319/326 & CS 21 invite guards, full cross-service SC 199/281 Shop balance sync, CS 65 burst, CS 73 cap/mask, CS 278 slot bounds & atomic CS 279 batch text", async () => {
+    const srv77 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        enableOpenGmCommands: true,
+        economy: {
+          starterLucci: 20_000,
+          starterCash: 500,
+          gachaCashPrice: 50,
+        },
+        rateLimits: {
+          chatWindowMs: 60_000,
+          maxChatPerWindow: 2,
+          socialWindowMs: 60_000,
+          maxMemosPerWindow: 2,
+          maxInvitesPerWindow: 20,
+        },
+      }),
+    );
+    const drain = async (c: TestClient) => {
+      for (let i = 0; i < 40; i++) {
+        try { await c.nextPacket(15); } catch { break; }
+      }
+    };
+    const collectOpcodesUntilPing = async (c: TestClient, tag: number): Promise<number[]> => {
+      const seen: number[] = [];
+      const ping = PacketWriter.withOpcode(13, 2);
+      ping.u32(tag);
+      c.send(ping);
+      for (let i = 0; i < 50; i++) {
+        const pkt = await c.nextPacket(1000);
+        if (pkt.opcode === 18) break;
+        seen.push(pkt.opcode);
+      }
+      return seen;
+    };
+    const openShop = async (nick: string, authKey: number): Promise<TestClient> => {
+      const sc = await TestClient.open(srv77.ports.shopTcp);
+      const s37 = PacketWriter.withOpcode(37, 2);
+      s37.u8(1); s37.u8(1); s37.str(nick); s37.u32(authKey); s37.u8(0);
+      s37.u32(srv77.world.itemCatalogStream.streamHash);
+      sc.send(s37);
+      await sc.waitOpcode(196);
+      await drain(sc);
+      return sc;
+    };
+    try {
+      // (1) Playing room guards: CS 319/326 mid-match redirect -> 0, CS 21 invites, CS 156 burst, post-settlement CS 135/138/159
+      const h = await loginAndEnterChannel(srv77, "p77_h", "pass1234", 1);
+      const g = await loginAndEnterChannel(srv77, "p77_g", "pass1234", 1);
+      const o = await loginAndEnterChannel(srv77, "p77_o", "pass1234", 1);
+      try {
+        const cr = PacketWriter.withOpcode(75, 2);
+        cr.str("P77Room"); cr.str(""); cr.u8(8); cr.u8(0);
+        h.chClient.send(cr);
+        const r82 = (await h.chClient.waitOpcode(82)).reader;
+        expect(r82.u8()).toBe(0);
+        const rid = r82.u16();
+        const rkey = r82.u32();
+        await drain(h.chClient);
+
+        // Waiting room allows CS 319 -> SC 261(1) and CS 326 -> SC 280(1) and saves prevRoomId
+        const r319Wait = PacketWriter.withOpcode(319, 2); r319Wait.u8(0);
+        h.chClient.send(r319Wait);
+        expect((await h.chClient.waitOpcode(261)).reader.u8()).toBe(1);
+        const hSess = srv77.world.findOnlineByNicknameOnService("p77_h", "channel")!;
+        expect(hSess.prevRoomId).toBe(rid);
+        expect(hSess.prevRoomKey).toBe(rkey);
+        hSess.prevRoomId = 0;
+        hSess.prevRoomKey = 0;
+        h.chClient.send(PacketWriter.withOpcode(326, 2));
+        expect((await h.chClient.waitOpcode(280)).reader.u8()).toBe(1);
+        expect(hSess.prevRoomId).toBe(rid);
+
+        // Join guest g into room
+        const jn = PacketWriter.withOpcode(76, 2);
+        jn.u16(rid); jn.u32(rkey); jn.u8(0); jn.u8(1); jn.u8(0);
+        g.chClient.send(jn);
+        expect((await g.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+        await drain(h.chClient);
+        await drain(g.chClient);
+        await drain(o.chClient);
+
+        // CS 21: cannot invite g who is already in the same room
+        const invSame = PacketWriter.withOpcode(21, 2);
+        invSame.u16(rid); invSame.u32(rkey); invSame.str("p77_g"); invSame.u8(0);
+        h.chClient.send(invSame);
+        expect(await collectOpcodesUntilPing(g.chClient, 1)).not.toContain(24);
+
+        // CS 21: can invite lobby player o into waiting room
+        const invOk = PacketWriter.withOpcode(21, 2);
+        invOk.u16(rid); invOk.u32(rkey); invOk.str("p77_o"); invOk.u8(0);
+        h.chClient.send(invOk);
+        const p24 = (await o.chClient.waitOpcode(24)).reader;
+        expect(p24.u16()).toBe(rid);
+        expect(p24.u32()).toBe(rkey);
+        expect(p24.str()).toBe("p77_h");
+
+        // Start match (ready g, start h)
+        const rdy = PacketWriter.withOpcode(85, 2); rdy.u8(0); rdy.u8(1);
+        g.chClient.send(rdy);
+        await h.chClient.waitOpcode(105);
+        h.chClient.send(PacketWriter.withOpcode(93, 2));
+        await h.chClient.waitOpcode(115);
+        await g.chClient.waitOpcode(115);
+        await drain(h.chClient);
+        await drain(g.chClient);
+        await drain(o.chClient);
+
+        const room = srv77.world.getRoom(1, rid)!;
+        expect(room.isPlaying).toBe(true);
+        room.matchStarted = true;
+        room.gameMode = 14; // verify stageClearNpcKills mutation guard on CS 138
+
+        // Mid-match CS 319 -> SC 261(0) & CS 326 -> SC 280(0) without clobbering prevRoomId
+        hSess.prevRoomId = 999;
+        hSess.prevRoomKey = 888;
+        const r319Play = PacketWriter.withOpcode(319, 2); r319Play.u8(0);
+        h.chClient.send(r319Play);
+        expect((await h.chClient.waitOpcode(261)).reader.u8()).toBe(0);
+        expect(hSess.prevRoomId).toBe(999);
+        expect(hSess.prevRoomKey).toBe(888);
+        h.chClient.send(PacketWriter.withOpcode(326, 2));
+        expect((await h.chClient.waitOpcode(280)).reader.u8()).toBe(0);
+        expect(hSess.prevRoomId).toBe(999);
+        expect(hSess.prevRoomKey).toBe(888);
+
+        // CS 21: cannot invite lobby player o into a playing room
+        const invPlaying = PacketWriter.withOpcode(21, 2);
+        invPlaying.u16(rid); invPlaying.u32(rkey); invPlaying.str("p77_o"); invPlaying.u8(0);
+        h.chClient.send(invPlaying);
+        expect(await collectOpcodesUntilPing(o.chClient, 2)).not.toContain(24);
+
+        // CS 21: lobby player o creates a waiting room and tries to invite playing player g -> blocked
+        const crO = PacketWriter.withOpcode(75, 2);
+        crO.str("P77Wait"); crO.str(""); crO.u8(8); crO.u8(0);
+        o.chClient.send(crO);
+        const r82o = (await o.chClient.waitOpcode(82)).reader;
+        expect(r82o.u8()).toBe(0);
+        const oRid = r82o.u16();
+        const oRkey = r82o.u32();
+        await drain(g.chClient);
+        const invBusy = PacketWriter.withOpcode(21, 2);
+        invBusy.u16(oRid); invBusy.u32(oRkey); invBusy.str("p77_g"); invBusy.u8(0);
+        o.chClient.send(invBusy);
+        expect(await collectOpcodesUntilPing(g.chClient, 3)).not.toContain(24);
+
+        // Pre-settlement: CS 135 (SC 174), CS 138 (SC 180 + npc kill), CS 159 (SC 279) succeed
+        const s135 = PacketWriter.withOpcode(135, 2);
+        for (let i = 1; i <= 6; i++) s135.u8(i);
+        h.chClient.send(s135);
+        expect((await g.chClient.waitOpcode(174)).reader.u8()).toBe(1);
+
+        const s138 = PacketWriter.withOpcode(138, 2);
+        s138.u16(42); s138.u32(1);
+        h.chClient.send(s138);
+        expect((await g.chClient.waitOpcode(180)).reader.u16()).toBe(42);
+        expect(room.stageClearNpcKills.has(42)).toBe(true);
+
+        const s159 = PacketWriter.withOpcode(159, 2);
+        s159.u8(0); s159.u16(10); s159.u16(20);
+        h.chClient.send(s159);
+        const p279 = (await g.chClient.waitOpcode(279)).reader;
+        expect(p279.u8()).toBe(0);
+        expect(p279.u8()).toBe(1);
+
+        // CS 156 AI Battle voice obeys allowChatBurst (maxChatPerWindow = 2)
+        await drain(g.chClient);
+        for (let i = 0; i < 3; i++) {
+          const v = PacketWriter.withOpcode(156, 2);
+          v.u16(0); v.u16(1); v.u16(100 + i);
+          h.chClient.send(v);
+        }
+        const gotVoice = (await collectOpcodesUntilPing(g.chClient, 4)).filter((op) => op === 272);
+        expect(gotVoice.length).toBe(2);
+
+        // Post-settlement: CS 135, CS 138, CS 159 all dropped silently (no broadcast, no npc kill mutation)
+        room.matchSettled = true;
+        await drain(h.chClient);
+        await drain(g.chClient);
+
+        const s135Post = PacketWriter.withOpcode(135, 2);
+        for (let i = 1; i <= 6; i++) s135Post.u8(i);
+        h.chClient.send(s135Post);
+        const s138Post = PacketWriter.withOpcode(138, 2);
+        s138Post.u16(99); s138Post.u32(1);
+        h.chClient.send(s138Post);
+        const s159Post = PacketWriter.withOpcode(159, 2);
+        s159Post.u8(0); s159Post.u16(30); s159Post.u16(40);
+        h.chClient.send(s159Post);
+
+        const postOps = await collectOpcodesUntilPing(g.chClient, 5);
+        expect(postOps).not.toContain(174);
+        expect(postOps).not.toContain(180);
+        expect(postOps).not.toContain(279);
+        expect(room.stageClearNpcKills.has(99)).toBe(false);
+      } finally {
+        h.chClient.close();
+        g.chClient.close();
+        o.chClient.close();
+      }
+
+      // (2) Cross-service SC 199 (Cash) & SC 281 (Lucci) live Shop sync + CS 65 burst + CS 73 cap/mask + CS 278/279
+      const a = await loginAndEnterChannel(srv77, "p77_a", "pass1234", 1);
+      const b = await loginAndEnterChannel(srv77, "p77_b", "pass1234", 1);
+      const shopA = await openShop("p77_a", a.authKey);
+      try {
+        const accA = srv77.db.findAccountByUsername("p77_a")!;
+        const chA = srv77.db.getCharacterByNickname("p77_a")!;
+        const waitCash = async (c: TestClient) => {
+          const r = (await c.waitOpcode(199)).reader;
+          const bal = r.u32();
+          expect(r.u8()).toBe(1);
+          return bal;
+        };
+
+        // 2a) GM `/cash 500` on Channel pushes SC 199(1000, 1) to open shopA
+        const gmCh = PacketWriter.withOpcode(364, 2);
+        gmCh.str("/cash"); gmCh.str("500");
+        a.chClient.send(gmCh);
+        expect(await waitCash(a.chClient)).toBe(1000);
+        expect(await waitCash(shopA)).toBe(1000);
+
+        // GM `/cash 100` directly on shopA sends ONLY ONE SC 199 (no duplicate via excludeSession)
+        await drain(shopA);
+        const gmShop = PacketWriter.withOpcode(364, 2);
+        gmShop.str("/cash"); gmShop.str("100");
+        shopA.send(gmShop);
+        const shopCashPkts: number[] = [];
+        const pSync = PacketWriter.withOpcode(13, 2); pSync.u32(77);
+        shopA.send(pSync);
+        for (let i = 0; i < 20; i++) {
+          const pkt = await shopA.nextPacket(1000);
+          if (pkt.opcode === 18) break;
+          if (pkt.opcode === 199) shopCashPkts.push(pkt.reader.u32());
+        }
+        expect(shopCashPkts).toEqual([1100]);
+
+        // 2b) CS 273 Buy on Channel: Cash item 2002 (120 cash, 30d) -> SC 199; Lucci item 2001 (2000 lucci, 30d) -> SC 281
+        const buyCash = PacketWriter.withOpcode(273, 2); buyCash.u32(2002); buyCash.u32(0);
+        a.chClient.send(buyCash);
+        expect((await a.chClient.waitOpcode(200)).reader.u8()).toBe(0);
+        expect(await waitCash(shopA)).toBe(980);
+
+        const buyLucci = PacketWriter.withOpcode(273, 2); buyLucci.u32(2001); buyLucci.u32(0);
+        a.chClient.send(buyLucci);
+        expect((await a.chClient.waitOpcode(200)).reader.u8()).toBe(0);
+        expect((await shopA.waitOpcode(281)).reader.u32()).toBe(18_000);
+
+        // 2c) CS 283 Gift on Channel: Cash gift 2002 (-120 cash) -> SC 199; Lucci gift 1001 (-500 lucci) -> SC 281
+        const giftCash = PacketWriter.withOpcode(283, 2);
+        giftCash.u32(2002); giftCash.str("p77_b"); giftCash.str("hi cash");
+        a.chClient.send(giftCash);
+        await a.chClient.waitOpcode(238);
+        expect(await waitCash(shopA)).toBe(860);
+
+        const giftLucci = PacketWriter.withOpcode(283, 2);
+        giftLucci.u32(1001); giftLucci.str("p77_b"); giftLucci.str("hi lucci");
+        a.chClient.send(giftLucci);
+        await a.chClient.waitOpcode(238);
+        expect((await shopA.waitOpcode(281)).reader.u32()).toBe(17_500);
+
+        // 2d) CS 285 Extend on Channel: Cash item 2002 (-120 cash) -> SC 199; Lucci item 2001 (-2000 lucci) -> SC 281
+        const inv2002 = srv77.db.getInventoryByItemId(chA.id, 2002)!;
+        const inv2001 = srv77.db.getInventoryByItemId(chA.id, 2001)!;
+        const extCash = PacketWriter.withOpcode(285, 2); extCash.u32(inv2002.uid);
+        a.chClient.send(extCash);
+        expect((await a.chClient.waitOpcode(200)).reader.u8()).toBe(2);
+        expect(await waitCash(shopA)).toBe(740);
+
+        const extLucci = PacketWriter.withOpcode(285, 2); extLucci.u32(inv2001.uid);
+        a.chClient.send(extLucci);
+        expect((await a.chClient.waitOpcode(200)).reader.u8()).toBe(2);
+        expect((await shopA.waitOpcode(281)).reader.u32()).toBe(15_500);
+
+        // 2e) CS 286 Sell on Channel: Lucci item 2001 (+1000 lucci) -> SC 281
+        const sell = PacketWriter.withOpcode(286, 2); sell.u32(inv2001.item_id); sell.u32(inv2001.uid);
+        a.chClient.send(sell);
+        expect((await a.chClient.waitOpcode(212)).reader.u8()).toBe(0);
+        expect((await shopA.waitOpcode(281)).reader.u32()).toBe(16_500);
+
+        // 2f) CS 310 Gacha on Channel: cash draw (-50 cash) -> SC 199; ticket draw (4001) -> no spurious SC 199
+        const gCash = PacketWriter.withOpcode(310, 2); gCash.u32(0);
+        a.chClient.send(gCash);
+        expect((await a.chClient.waitOpcode(255)).reader.u8()).toBe(1);
+        expect(await waitCash(shopA)).toBe(690);
+        expect(srv77.db.getAccountById(accA.id)!.cash_balance).toBe(690);
+
+        srv77.db.addInventoryItem(chA.id, 4001, 1, 0);
+        await drain(shopA);
+        const gTicket = PacketWriter.withOpcode(310, 2); gTicket.u32(4001);
+        a.chClient.send(gTicket);
+        expect((await a.chClient.waitOpcode(255)).reader.u8()).toBe(1);
+        expect(await collectOpcodesUntilPing(shopA, 6)).not.toContain(199);
+
+        // 2g) CS 65 handleSaveProfile obeys allowMemoBurst (maxMemosPerWindow = 2)
+        await drain(a.chClient);
+        for (let i = 1; i <= 3; i++) {
+          const sp = PacketWriter.withOpcode(65, 2);
+          sp.u8(0); sp.str("p77_a"); sp.str(""); sp.u8(1);
+          sp.str("TW"); sp.u8(0); sp.str(`p${i}@example.com`); sp.str(`intro-${i}`);
+          a.chClient.send(sp);
+        }
+        const profOps = (await collectOpcodesUntilPing(a.chClient, 7)).filter((op) => op === 21);
+        expect(profOps.length).toBe(2);
+        expect(srv77.db.getCharacterById(chA.id)!.intro).toBe("intro-2");
+
+        // 2h) CS 73 handleSyncSelectedChar caps count to 2 and masks char_id & 0x3f
+        const s73 = PacketWriter.withOpcode(73, 2);
+        s73.u8(200); // oversized count
+        s73.u8(0xc5); // 0xc5 & 0x3f === 5
+        for (let i = 0; i < 10; i++) s73.u8(0x09);
+        a.chClient.send(s73);
+        await collectOpcodesUntilPing(a.chClient, 8);
+        expect(srv77.db.getCharacterById(chA.id)!.char_id).toBe(5);
+
+        // 2i) CS 278 rejects macroSlot > 7; valid slot 7 succeeds; CS 279 atomically batch-updates texts
+        await drain(a.chClient);
+        const badMac = PacketWriter.withOpcode(278, 2);
+        badMac.u8(0); badMac.u8(8); badMac.u32(1001); badMac.str("badslot");
+        a.chClient.send(badMac);
+        expect(await collectOpcodesUntilPing(a.chClient, 9)).not.toContain(198);
+
+        const okMac = PacketWriter.withOpcode(278, 2);
+        okMac.u8(0); okMac.u8(7); okMac.u32(1001); okMac.str("slot7ok");
+        a.chClient.send(okMac);
+        await a.chClient.waitOpcode(198);
+        expect(srv77.db.getMacros(chA.id)[7]!.text).toBe("slot7ok");
+
+        const t1 = srv77.db.addInventoryItem(chA.id, 3001, 1, 0, "old1");
+        const t2 = srv77.db.addInventoryItem(chA.id, 3001, 1, 0, "old2");
+        const bt = PacketWriter.withOpcode(279, 2);
+        bt.u8(0); bt.u8(2);
+        bt.u32(t1.uid); bt.str("newA");
+        bt.u32(t2.uid); bt.str("newB");
+        a.chClient.send(bt);
+        await a.chClient.waitOpcode(196);
+        const rows = srv77.db.getInventory(chA.id);
+        expect(rows.find((r) => r.uid === t1.uid)!.custom_text).toBe("newA");
+        expect(rows.find((r) => r.uid === t2.uid)!.custom_text).toBe("newB");
+      } finally {
+        shopA.close();
+        a.chClient.close();
+        b.chClient.close();
+      }
+    } finally {
+      srv77.stop();
+    }
+  });
 });

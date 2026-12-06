@@ -197,12 +197,17 @@ export function handleRoomInvite(world: WorldState, session: ClientSession, r: P
   const targetName = r.str().trim();
   const roomKind = r.remaining >= 1 ? r.u8() : 0;
 
-  // Caller must actually be a member of the room they are inviting into.
+  // Caller must actually be a member of a waiting room they are inviting into.
   if (session.roomId !== roomId) return;
   const room = world.getRoom(session.roomChannelId ?? session.channelId, roomId);
-  if (!room || (roomKey !== 0 && roomKey !== room.roomKey)) return;
+  if (!room || room.isPlaying || (roomKey !== 0 && roomKey !== room.roomKey)) return;
   const target = world.findOnlineByNicknameOnService(targetName, "channel");
   if (!target || target === session || target.channelId !== room.channelId) return;
+  if (target.roomId !== null) {
+    const targetRoomCh = target.roomChannelId ?? target.channelId;
+    if (target.roomId === room.roomId && targetRoomCh === room.channelId) return;
+    if (world.getRoom(targetRoomCh, target.roomId)?.isPlaying) return;
+  }
   if (world.isRoomReservedForOther(room, target)) return;
   if (!world.allowInviteBurst(p.account.id)) return;
 
@@ -254,6 +259,12 @@ export function handleRequestShopRedirect(world: WorldState, session: ClientSess
   if (r.remaining >= 1) r.u8(); // subParam (0=shop, 1=market)
   if (session.roomId !== null) {
     const rm = world.getRoom(session.roomChannelId ?? session.channelId, session.roomId);
+    if (rm?.isPlaying) {
+      const fail = PacketWriter.withOpcode(261, 3);
+      fail.u8(0); // CannotConnectToShopServer (reject mid-match stage redirect)
+      session.send(fail);
+      return;
+    }
     session.prevRoomId = session.roomId;
     session.prevRoomKey = rm?.roomKey ?? 0;
   }
@@ -268,6 +279,12 @@ export function handleRequestMarketRedirect(world: WorldState, session: ClientSe
   if (!session.isAuthenticated) return;
   if (session.roomId !== null) {
     const rm = world.getRoom(session.roomChannelId ?? session.channelId, session.roomId);
+    if (rm?.isPlaying) {
+      const fail = PacketWriter.withOpcode(280, 3);
+      fail.u8(0); // reject mid-match stage redirect
+      session.send(fail);
+      return;
+    }
     session.prevRoomId = session.roomId;
     session.prevRoomKey = rm?.roomKey ?? 0;
   }

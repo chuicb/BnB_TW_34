@@ -305,6 +305,7 @@ export function handleSaveProfile(world: WorldState, session: ClientSession, r: 
   const playerIdx = r.u8();
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
+  if (!world.allowMemoBurst(p.account.id)) return;
   r.str(); // name (read-only)
   if (r.remaining < 2) return;
   r.str(); // field2
@@ -332,12 +333,12 @@ export function handleUpdateStatusFlag(world: WorldState, session: ClientSession
   world.syncCharacterCache(p.character.id);
 }
 
-/** C->S 73: Sync selected character ID(s). */
+/** C->S 73: Sync selected character ID(s) (capped at 2 local players). */
 export function handleSyncSelectedChar(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 1) return;
-  const count = Math.min(r.u8(), r.remaining);
+  const count = Math.min(2, r.u8(), r.remaining);
   for (let i = 0; i < count; i++) {
-    const cid = r.u8();
+    const cid = r.u8() & 0x3f;
     const p = session.players[i];
     if (p) {
       world.db.updateCharacterCharId(p.character.id, cid);
@@ -526,6 +527,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
       balPkt.u32(bal);
       balPkt.u8(1);
       session.send(balPkt);
+      pushShopCash(world, p.account.id, bal, session);
       sendSystemNotice(session, `已增加 ${amt} 點數，目前餘額 ${bal}`);
     } else {
       sendSystemNotice(session, "用法：/cash <正整數>");
@@ -565,12 +567,35 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
  *   type == 2: `u32 mins` ("TournamentWillSoonBegin")
  */
 /** Push live `S->C 281` Lucci balance update to any open Shop/Market session belonging to `charId`. */
-export function pushShopLucci(world: WorldState, charId: number, balance: number): void {
+export function pushShopLucci(
+  world: WorldState,
+  charId: number,
+  balance: number,
+  excludeSession?: ClientSession,
+): void {
   const shopSess = world.findOnlineOnService(charId, "shop");
-  if (!shopSess || shopSess.closed) return;
+  if (!shopSess || shopSess === excludeSession || shopSess.closed) return;
   const p281 = PacketWriter.withOpcode(281, 3);
   p281.u32(balance >>> 0);
   shopSess.send(p281);
+}
+
+/** Push live `S->C 199` Cash balance update to any open Shop/Market session belonging to `accountId`. */
+export function pushShopCash(
+  world: WorldState,
+  accountId: number,
+  balance: number,
+  excludeSession?: ClientSession,
+): void {
+  const p199 = PacketWriter.withOpcode(199, 3);
+  p199.u32(balance >>> 0);
+  p199.u8(1);
+  for (const s of world.sessions) {
+    if (s === excludeSession || s.closed || s.service !== "shop" || !s.isAuthenticated) continue;
+    if (s.players.some((pl) => pl.account.id === accountId)) {
+      s.send(p199);
+    }
+  }
 }
 
 /**

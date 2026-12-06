@@ -38,8 +38,26 @@ import { encodeSingleShopItemStream, expandPackageItems, pickWeightedShopItem } 
 import { type GiftRow, type InventoryRow, MAX_U32, isInventoryEquipped, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
-import { pushShopLucci } from "./common.ts";
+import { pushShopCash, pushShopLucci } from "./common.ts";
 import { sendFullInventory, sendFullMacros, sendItemCatalog, sendLobbySelfInfo } from "./login.ts";
+
+/** Push live S->C 199 / S->C 281 balance update to any open Shop socket when a transaction executes off-service. */
+function syncCrossServiceShopBalance(
+  world: WorldState,
+  session: ClientSession,
+  accountId: number,
+  charId: number,
+  currency: "cash" | "lucci",
+): void {
+  if (session.service === "shop") return;
+  if (currency === "cash") {
+    const freshAcc = world.db.getAccountById(accountId);
+    if (freshAcc) pushShopCash(world, accountId, freshAcc.cash_balance, session);
+  } else {
+    const freshCh = world.db.getCharacterById(charId);
+    if (freshCh) pushShopLucci(world, charId, freshCh.lucci, session);
+  }
+}
 
 /**
  * Collision-safe lookup for CA.exe (itemId, slotIdxOrUid) packets (C->S 274 delete & C->S 286 resell).
@@ -204,6 +222,7 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
 
   sendFullInventory(world, session);
   handleQueryBalance(world, session);
+  syncCrossServiceShopBalance(world, session, acc.id, ch.id, def.currency);
 }
 
 function sendBuyFail(session: ClientSession, errCode: number): void {
@@ -371,6 +390,7 @@ export function handleSetMacro(world: WorldState, session: ClientSession, r: Pac
   if (r.remaining < 8) return;
   const playerIdx = r.u8();
   const macroSlot = r.u8();
+  if (macroSlot > 7) return;
   const itemUid = r.u32();
   const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64));
   const p = session.players[playerIdx] ?? session.primary;
@@ -387,14 +407,22 @@ export function handleBatchUpdateItemText(world: WorldState, session: ClientSess
   const count = Math.min(24, r.u8());
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
-  const now = Date.now();
+  const updates: Array<{ idOrItemId: number; text: string }> = [];
   for (let i = 0; i < count && r.remaining >= 6; i++) {
     const idOrItemId = r.u32();
     const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64));
-    const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId, now);
-    if (inv && !isInventoryExpired(inv, now)) {
-      world.db.updateInventoryText(p.character.id, inv.uid, text);
-    }
+    updates.push({ idOrItemId, text });
+  }
+  if (updates.length > 0) {
+    const now = Date.now();
+    world.db.db.transaction(() => {
+      for (const u of updates) {
+        const inv = world.db.resolveInventoryItem(p.character.id, u.idOrItemId, now);
+        if (inv && !isInventoryExpired(inv, now)) {
+          world.db.updateInventoryText(p.character.id, inv.uid, u.text);
+        }
+      }
+    })();
   }
   sendFullInventory(world, session);
 }
@@ -502,6 +530,7 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
   w.oleDate(0);
   session.send(w);
   handleQueryBalance(world, session);
+  syncCrossServiceShopBalance(world, session, p.account.id, p.character.id, def.currency);
 
   // Push S->C 204 (sub_4DB643 -> sub_619D29 L476242..477408) if recipient is online on Channel or Shop (never Square!).
   // Outer u8 MUST be localPlayerCount (1|2), placing the gift under recipientIdx so 2P dual-account
@@ -718,6 +747,7 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
   session.send(w);
   sendFullInventory(world, session);
   handleQueryBalance(world, session);
+  syncCrossServiceShopBalance(world, session, p.account.id, p.character.id, renewCurrency);
 }
 
 /**
@@ -771,6 +801,7 @@ export function handleSellItem(world: WorldState, session: ClientSession, r: Pac
   w.u32(inv.uid);
   w.u32(payout);
   session.send(w);
+  syncCrossServiceShopBalance(world, session, p.account.id, p.character.id, "lucci");
 }
 
 /** C->S 287: Rename ticket -> S->C 213 (sub_4DE4F2: u8 ok [1=ok, 0=fail], u8 playerIdx, [if ok!=0: str newName]). */
@@ -1073,6 +1104,7 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
   const now = Date.now();
   const expireMs = picked.days > 0 ? now + picked.days * 86_400_000 : 0;
 
+  let usedCash = false;
   const reward = world.db.db.transaction(() => {
     const ticket = gachaItemId > 0 ? world.db.getInventoryByItemId(p.character.id, gachaItemId, now) : null;
     const isValidTicket = Boolean(ticket && !isInventoryExpired(ticket, now));
@@ -1090,6 +1122,7 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
       const acc = world.db.getAccountById(p.account.id);
       if (!acc || acc.cash_balance < cashPrice) return null;
       world.db.adjustCash(acc.id, -cashPrice);
+      usedCash = true;
     }
     return world.db.addInventoryItem(p.character.id, picked.itemId, Math.max(1, picked.quantity), expireMs);
   })();
@@ -1116,6 +1149,9 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
   session.send(w);
   sendFullInventory(world, session);
   handleQueryBalance(world, session);
+  if (usedCash) {
+    syncCrossServiceShopBalance(world, session, p.account.id, p.character.id, "cash");
+  }
 }
 
 /** Send S->C 258 (sub_646C3A: u32 cnt, cnt * (u32 itemId, u32 paramA, u32 paramB, str label)). */
