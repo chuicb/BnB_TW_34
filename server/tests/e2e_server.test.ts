@@ -27992,7 +27992,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       settlement: Record<string, unknown>;
       rateLimits: Record<string, unknown>;
     };
-    expect(Object.keys(exRaw.economy).length).toBe(31);
+    expect(Object.keys(exRaw.economy).length).toBe(35);
     expect(Object.keys(exRaw.settlement).length).toBe(19);
     expect(Object.keys(exRaw.rateLimits).length).toBe(23);
     const chk = runCheckConfig("config.example.json");
@@ -28509,6 +28509,337 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         }
       }
       srv103.stop();
+    }
+  });
+
+  test("120) Phase 104: CS 0 once-per-connection .ssd guard, CS 9/10 auth+query guards, CS 5 pre-auth short-circuit, CS 78 idle-lobby & CS 367 domino query guards, CS 364 & CS 338(action=1/3) write guards, zero-DB CS 338(4)/CS 100 cancel & externalized guild/basket caps", async () => {
+    // 1) Defaults, external JSON validation, strict RangeError & check-config visibility
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    expect(defCfg.economy.maxGuildPosts).toBe(200);
+    expect(defCfg.economy.maxGuildRequestsPerGuild).toBe(200);
+    expect(defCfg.economy.maxGuildRequestsPerChar).toBe(10);
+    expect(defCfg.economy.maxBasketItems).toBe(64);
+
+    const parsed = parseExternalConfigJson(
+      JSON.stringify({
+        economy: {
+          maxGuildPosts: 15,
+          maxGuildRequestsPerGuild: 25,
+          maxGuildRequestsPerChar: 3,
+          maxBasketItems: 12,
+        },
+      }),
+      3840,
+      3842,
+    );
+    expect(parsed.economy?.maxGuildPosts).toBe(15);
+    expect(parsed.economy?.maxGuildRequestsPerGuild).toBe(25);
+    expect(parsed.economy?.maxGuildRequestsPerChar).toBe(3);
+    expect(parsed.economy?.maxBasketItems).toBe(12);
+
+    for (const bad of [
+      { maxGuildPosts: 0 },
+      { maxGuildPosts: 10_001 },
+      { maxGuildRequestsPerGuild: 0 },
+      { maxGuildRequestsPerGuild: 10_001 },
+      { maxGuildRequestsPerChar: 0 },
+      { maxGuildRequestsPerChar: 501 },
+      { maxBasketItems: 0 },
+      { maxBasketItems: 129 },
+    ]) {
+      expect(() => parseExternalConfigJson(JSON.stringify({ economy: bad }), 3840, 3842)).toThrow();
+      expect(() => loadConfig({ dbPath: ":memory:", economy: { ...defCfg.economy, ...bad } })).toThrow(RangeError);
+    }
+    for (const key of ["maxGuildPosts", "maxGuildRequestsPerGuild", "maxGuildRequestsPerChar", "maxBasketItems"] as const) {
+      expect(() => loadConfig({ dbPath: ":memory:", economy: { ...defCfg.economy, [key]: 2.5 } })).toThrow(RangeError);
+    }
+
+    const chk = runCheckConfig("config.example.json");
+    expect(chk).toContain("mktMax=50 bskMax=64");
+    expect(chk).toContain("posts=200 reqs=200/10");
+
+    const srv104 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        economy: {
+          ...defCfg.economy,
+          maxGuildPosts: 2,
+          maxGuildRequestsPerGuild: 1,
+          maxGuildRequestsPerChar: 1,
+          maxBasketItems: 2,
+        },
+        rateLimits: {
+          ...defCfg.rateLimits,
+          queryWindowMs: 60_000,
+          maxQueriesPerWindow: 2,
+          writeWindowMs: 60_000,
+          maxWritesPerWindow: 2,
+          socialWindowMs: 60_000,
+          maxMemosPerWindow: 20,
+          maxInvitesPerWindow: 20,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    const waitNone = async (cli: TestClient, opcode: number, ms = 40) => {
+      expect(await cli.waitOpcode(opcode, ms).then(() => true, () => false)).toBe(false);
+    };
+    try {
+      // 2) Pre-auth CS 0 once-per-connection guard, CS 9/10 pre-auth drop, CS 5 zero-DB short-circuit
+      const lc = await TestClient.open(srv104.ports.loginTcp);
+      openClients.push(lc);
+
+      const syn1 = PacketWriter.withOpcode(0, 2);
+      syn1.u32(0).u32(0).u32(0).u32(0);
+      lc.send(syn1);
+      const ops1 = [
+        (await lc.nextPacket()).opcode,
+        (await lc.nextPacket()).opcode,
+        (await lc.nextPacket()).opcode,
+        (await lc.nextPacket()).opcode,
+      ];
+      expect(ops1).toEqual([192, 2, 1, 51]);
+
+      // 2nd CS 0 with mismatched non-zero hashes must be silently ignored (blocks repeated ~83 KB csysstr.ssd amplification)
+      const syn2 = PacketWriter.withOpcode(0, 2);
+      syn2.u32(1).u32(1).u32(1).u32(1);
+      lc.send(syn2);
+      await waitNone(lc, 192, 40);
+
+      // Unauthenticated CS 9 & CS 10 must be ignored (removed from PRE_AUTH_OPCODES + handler guard)
+      const q9 = PacketWriter.withOpcode(9, 2);
+      q9.u32(0);
+      lc.send(q9);
+      lc.send(PacketWriter.withOpcode(10, 2));
+      await waitNone(lc, 10, 35);
+      await waitNone(lc, 12, 35);
+
+      // Unauthenticated CS 5 still replies wire-exact SC 7(0, 10, 1, 0, 0) with 0 getCharacterById calls
+      const origGetChar = srv104.db.getCharacterById.bind(srv104.db);
+      let getCharCalls = 0;
+      srv104.db.getCharacterById = (id: number) => {
+        getCharCalls++;
+        return origGetChar(id);
+      };
+      const pre5 = PacketWriter.withOpcode(5, 2);
+      pre5.u8(10).u32(1);
+      lc.send(pre5);
+      const sc7 = await lc.waitOpcode(7);
+      expect(sc7.reader.u8()).toBe(0);
+      expect(sc7.reader.u8()).toBe(10);
+      expect(sc7.reader.u32()).toBe(1);
+      expect(getCharCalls).toBe(0);
+      srv104.db.getCharacterById = origGetChar;
+
+      // 3) Post-auth CS 9 & CS 10 obey allowQueryBurst (maxQueriesPerWindow=2)
+      const auth = PacketWriter.withOpcode(2, 2);
+      auth.u8(1);
+      auth.encStr("p104_login", ENC_STR_KEY_USER);
+      auth.encStr("pw104", ENC_STR_KEY_PASS);
+      auth.raw(new Uint8Array(16));
+      auth.u32(0);
+      auth.u32(ipv4ToHostU32("127.0.0.1"));
+      lc.send(auth);
+      await lc.waitOpcode(10); // initial login server list push
+      await lc.waitOpcode(12); // initial login user counts push
+
+      const ql0 = srv104.world.metrics.queryRateLimited;
+      const p9a = PacketWriter.withOpcode(9, 2);
+      p9a.u32(0);
+      lc.send(p9a);
+      await lc.waitOpcode(10);
+      await lc.waitOpcode(12); // 1/2
+      lc.send(PacketWriter.withOpcode(10, 2));
+      await lc.waitOpcode(12); // 2/2
+      const p9b = PacketWriter.withOpcode(9, 2);
+      p9b.u32(0);
+      lc.send(p9b);
+      lc.send(PacketWriter.withOpcode(10, 2));
+      await waitNone(lc, 10, 35);
+      await waitNone(lc, 12, 35);
+      expect(srv104.world.metrics.queryRateLimited).toBe(ql0 + 2);
+
+      // 4) CS 78 (handleLeaveRoom): throttled when already idle in lobby, unconditional on actual room exit
+      const uA = await loginAndEnterChannel(srv104, "p104_a", "pw104", 1);
+      const uB = await loginAndEnterChannel(srv104, "p104_b", "pw104", 1);
+      const uC = await loginAndEnterChannel(srv104, "p104_c", "pw104", 1);
+      openClients.push(uA.chClient, uB.chClient, uC.chClient);
+      const chA = srv104.db.getCharacterByNickname("p104_a")!;
+      const chB = srv104.db.getCharacterByNickname("p104_b")!;
+      const chC = srv104.db.getCharacterByNickname("p104_c")!;
+
+      const qa0 = srv104.world.metrics.queryRateLimited;
+      uA.chClient.send(PacketWriter.withOpcode(78, 2));
+      await uA.chClient.waitOpcode(70); // 1/2
+      uA.chClient.send(PacketWriter.withOpcode(78, 2));
+      await uA.chClient.waitOpcode(70); // 2/2
+      uA.chClient.send(PacketWriter.withOpcode(78, 2));
+      await waitNone(uA.chClient, 70, 40); // throttled while idle in lobby
+      expect(srv104.world.metrics.queryRateLimited).toBe(qa0 + 1);
+
+      // Create an exchange room (also tests zero-DB CS 100 cancel nickname lookup below)
+      const mkEx = PacketWriter.withOpcode(75, 2);
+      mkEx.str("p104ex").str("").u8(2).u8(1).u8(0).u32(1);
+      uA.chClient.send(mkEx);
+      await uA.chClient.waitOpcode(82);
+      const exRoom = [...srv104.world.roomsByChannel.get(1)!.values()][0]!;
+      exRoom.kind = "exchange";
+
+      // 5) CS 100 cancel/unlock resolves nickname from in-memory session cache with 0 getCharacterById calls
+      let cancelDbReads = 0;
+      srv104.db.getCharacterById = (id: number) => {
+        cancelDbReads++;
+        return origGetChar(id);
+      };
+      const cancelEx = PacketWriter.withOpcode(100, 2);
+      cancelEx.u8(6);
+      uA.chClient.send(cancelEx);
+      const sc129 = await uA.chClient.waitOpcode(129);
+      expect(sc129.reader.u8()).toBe(6);
+      expect(sc129.reader.str()).toBe("p104_a");
+      expect(cancelDbReads).toBe(0);
+      srv104.db.getCharacterById = origGetChar;
+
+      // Leaving the actual room via CS 78 MUST succeed unconditionally even with query budget exhausted!
+      uA.chClient.send(PacketWriter.withOpcode(78, 2));
+      await uA.chClient.waitOpcode(70);
+      expect(srv104.world.metrics.queryRateLimited).toBe(qa0 + 1);
+
+      // 6) CS 367 (handleSquareReady) enforces allowQueryBurst against repeat domino snapshot reflection
+      const uSq = await loginAndEnterChannel(srv104, "p104_sq", "pw104", 1);
+      openClients.push(uSq.chClient);
+      const sqCli = await TestClient.open(srv104.ports.squareTcp);
+      openClients.push(sqCli);
+      const sqAuth = PacketWriter.withOpcode(6, 2);
+      sqAuth.u8(1).str("p104_sq").u32(uSq.authKey);
+      sqCli.send(sqAuth);
+      await sqCli.waitOpcode(327);
+      await sqCli.waitOpcode(343, 50).catch(() => null); // drain initial entry domino snapshot if emitted
+      const qs0 = srv104.world.metrics.queryRateLimited;
+      sqCli.send(PacketWriter.withOpcode(367, 2));
+      await sqCli.waitOpcode(343); // 1/2
+      sqCli.send(PacketWriter.withOpcode(367, 2));
+      await sqCli.waitOpcode(343); // 2/2
+      sqCli.send(PacketWriter.withOpcode(367, 2));
+      await waitNone(sqCli, 343, 40);
+      expect(srv104.world.metrics.queryRateLimited).toBe(qs0 + 1);
+
+      // 7) Externalized maxBasketItems = 2 via CS 318
+      for (const expectedCnt of [1, 2, 2]) {
+        const b = PacketWriter.withOpcode(318, 2);
+        b.u32(1001).u8(0);
+        uA.chClient.send(b);
+        expect((await uA.chClient.waitOpcode(258)).reader.u32()).toBe(expectedCnt);
+      }
+
+      // 8) Externalized maxGuildPosts = 2, maxGuildRequestsPerGuild = 1, maxGuildRequestsPerChar = 1
+      const g1 = srv104.db.createGuild(chA.id, "P104Guild1", "", "", "")!;
+      srv104.world.syncCharacterCache(chA.id);
+      const { character: chD } = await srv104.db.createAccount("p104_d", "pw104", "p104_d");
+      const gOther = srv104.db.createGuild(chD.id, "P104Guild2", "", "", "")!;
+
+      // Post 1 BBS + 1 notice (fills maxGuildPosts=2), 3rd post rejected with SC 309(0, 0)
+      const post1 = PacketWriter.withOpcode(338, 2);
+      post1.u8(0).u32(g1.id).str("bbs-1");
+      uA.chClient.send(post1);
+      const r309a = await uA.chClient.waitOpcode(309);
+      expect([r309a.reader.u8(), r309a.reader.u8()]).toEqual([0, 1]);
+
+      const notice1 = PacketWriter.withOpcode(338, 2);
+      notice1.u8(2).u32(g1.id).str("nt").str("notice-1");
+      uA.chClient.send(notice1);
+      const r309b = await uA.chClient.waitOpcode(309);
+      expect([r309b.reader.u8(), r309b.reader.u8()]).toEqual([2, 1]);
+
+      const postOver = PacketWriter.withOpcode(338, 2);
+      postOver.u8(0).u32(g1.id).str("bbs-over");
+      uA.chClient.send(postOver);
+      const r309c = await uA.chClient.waitOpcode(309);
+      expect([r309c.reader.u8(), r309c.reader.u8()]).toEqual([0, 0]);
+
+      // Empty CS 338 action=4 edit short-circuits before getGuildPostById (0 DB lookups)
+      const origGetPost = srv104.db.getGuildPostById.bind(srv104.db);
+      let postReads = 0;
+      srv104.db.getGuildPostById = (gid: number, pid: number) => {
+        postReads++;
+        return origGetPost(gid, pid);
+      };
+      const emptyEdit = PacketWriter.withOpcode(338, 2);
+      emptyEdit.u8(4).u32(g1.id).u32(1).str("   ").str("   ");
+      uA.chClient.send(emptyEdit);
+      const r309e = await uA.chClient.waitOpcode(309);
+      expect([r309e.reader.u8(), r309e.reader.u8()]).toEqual([4, 0]);
+      expect(postReads).toBe(0);
+      srv104.db.getGuildPostById = origGetPost;
+
+      // Guild requests: uB applies to g1 -> wait(2); uC applies to g1 -> blocked by maxGuildRequestsPerGuild=1 (0);
+      // uB applies to gOther -> blocked by maxGuildRequestsPerChar=1 (0)
+      const applyB1 = PacketWriter.withOpcode(340, 2);
+      applyB1.str(chB.nickname).u32(g1.id);
+      uB.chClient.send(applyB1);
+      expect((await uB.chClient.waitOpcode(298)).reader.u8()).toBe(2);
+
+      const applyC1 = PacketWriter.withOpcode(340, 2);
+      applyC1.str(chC.nickname).u32(g1.id);
+      uC.chClient.send(applyC1);
+      expect((await uC.chClient.waitOpcode(298)).reader.u8()).toBe(0);
+
+      const applyB2 = PacketWriter.withOpcode(340, 2);
+      applyB2.str(chB.nickname).u32(gOther.id);
+      uB.chClient.send(applyB2);
+      expect((await uB.chClient.waitOpcode(298)).reader.u8()).toBe(0);
+
+      // 9) CS 364 (handleSlashCommand) & CS 338 action=1/3 enforce allowWriteBurst (maxWritesPerWindow=2)
+      const posts = srv104.db.getGuildPosts(g1.id, 0, 10).items;
+      const bbsPost = posts.find((x) => x.is_notice === 0)!;
+      const noticePost = posts.find((x) => x.is_notice === 1)!;
+      const wl0 = srv104.world.metrics.writeRateLimited;
+
+      const slash = (cli: TestClient) => {
+        const w = PacketWriter.withOpcode(364, 2);
+        w.str("/lucci").str("100");
+        cli.send(w);
+      };
+      slash(uA.chClient);
+      await uA.chClient.waitOpcode(21); // 1/2 (non-GM deny notice)
+
+      const delBbs = PacketWriter.withOpcode(338, 2);
+      delBbs.u8(1).u32(g1.id).u32(bbsPost.id);
+      uA.chClient.send(delBbs);
+      const rDel = await uA.chClient.waitOpcode(309);
+      expect([rDel.reader.u8(), rDel.reader.u8()]).toEqual([1, 1]); // 2/2
+
+      // Budget exhausted (2/2): further CS 364, CS 338 action=1, and CS 338 action=3 are dropped!
+      slash(uA.chClient);
+      const delBbs2 = PacketWriter.withOpcode(338, 2);
+      delBbs2.u8(1).u32(g1.id).u32(999_999);
+      uA.chClient.send(delBbs2);
+      const delNotice = PacketWriter.withOpcode(338, 2);
+      delNotice.u8(3).u32(g1.id).u32(noticePost.id);
+      uA.chClient.send(delNotice);
+      await waitNone(uA.chClient, 21, 35);
+      await waitNone(uA.chClient, 309, 35);
+      expect(srv104.world.metrics.writeRateLimited).toBe(wl0 + 3);
+      expect(srv104.db.getGuildPostById(g1.id, noticePost.id)).not.toBeNull(); // protected from throttled delete
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv104.stop();
     }
   });
 });

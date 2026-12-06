@@ -125,6 +125,10 @@ const ALLOWED_ECONOMY_KEYS = new Set([
   "hostIdleWarnMs",
   "hostIdleTransferGraceMs",
   "maxActiveMarketListings",
+  "maxGuildPosts",
+  "maxGuildRequestsPerGuild",
+  "maxGuildRequestsPerChar",
+  "maxBasketItems",
 ]);
 
 const ALLOWED_SETTLEMENT_KEYS = new Set([
@@ -727,6 +731,10 @@ export function parseExternalConfigJson(
     const hiwm = readOptInt(root.economy, "hostIdleWarnMs", 0, 3_600_000, "economy");
     const hitg = readOptInt(root.economy, "hostIdleTransferGraceMs", 1_000, 3_600_000, "economy");
     const maml = readOptInt(root.economy, "maxActiveMarketListings", 1, 500, "economy");
+    const mgp = readOptInt(root.economy, "maxGuildPosts", 1, 10_000, "economy");
+    const mgrg = readOptInt(root.economy, "maxGuildRequestsPerGuild", 1, 10_000, "economy");
+    const mgrc = readOptInt(root.economy, "maxGuildRequestsPerChar", 1, 500, "economy");
+    const mbi = readOptInt(root.economy, "maxBasketItems", 1, 128, "economy");
     if (sl !== undefined) econ.starterLucci = sl;
     if (sc !== undefined) econ.starterCash = sc;
     if (mf !== undefined) econ.megaphoneFee = mf;
@@ -758,6 +766,10 @@ export function parseExternalConfigJson(
     if (hiwm !== undefined) econ.hostIdleWarnMs = hiwm;
     if (hitg !== undefined) econ.hostIdleTransferGraceMs = hitg;
     if (maml !== undefined) econ.maxActiveMarketListings = maml;
+    if (mgp !== undefined) econ.maxGuildPosts = mgp;
+    if (mgrg !== undefined) econ.maxGuildRequestsPerGuild = mgrg;
+    if (mgrc !== undefined) econ.maxGuildRequestsPerChar = mgrc;
+    if (mbi !== undefined) econ.maxBasketItems = mbi;
     out.economy = econ;
   }
   if (root.settlement !== undefined) {

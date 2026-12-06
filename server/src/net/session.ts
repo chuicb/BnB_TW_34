@@ -117,6 +117,9 @@ export class ClientSession {
   /** Last ping timestamp for diagnostics. */
   public lastPingAt: number = Date.now();
 
+  /** Guard C->S 0 resource version sync to once per TCP connection (blocks repeated ~83 KB .ssd amplification). */
+  public versionSynced = false;
+
   constructor(
     service: ServiceKind,
     socket: Socket<SessionSocketData>,

@@ -65,6 +65,8 @@ function kickDuplicateSessions(world: WorldState, accountId: number, except: Cli
  * Note: S->C 67 is omitted in TW v34 because HasFlag(37) == False!
  */
 export function handleVersionSync(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.versionSynced) return;
+  session.versionSynced = true;
   let dynImgVer = 0;
   let csysstrVer = 0;
   let multisvrVer = 0;
@@ -754,8 +756,10 @@ export function sendChannelUserCounts(world: WorldState, session: ClientSession)
   session.send(p12);
 }
 
-/** C->S 9: request server/channel list. */
+/** C->S 9: request server/channel list (post-login per CA.exe sub_4DB48D/sub_5CFA34/sub_5D346B). */
 export function handleRequestServerList(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated || !session.primary) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const clientHash = r.remaining >= 4 ? r.u32() : 0;
   sendServerList(world, session, clientHash !== world.channelListStream.streamHash);
 }
@@ -769,37 +773,7 @@ export function handleSelectChannel(world: WorldState, session: ClientSession, r
   const inPlayingMatch =
     session.roomId !== null &&
     Boolean(world.getRoom(session.roomChannelId ?? session.channelId, session.roomId)?.isPlaying);
-  const selfAccountIds = new Set(session.players.map((p) => p.account.id));
-  let otherUsers = 0;
-  if (ch) {
-    const targetService = ch.isSquare ? "square" : "channel";
-    for (const s of world.sessions) {
-      if (s === session || s.closed || s.service !== targetService || !s.isAuthenticated) {
-        continue;
-      }
-      // Square is a single shared plaza TCP service whose direct C->S 6 sessions may retain their
-      // origin channelId; match handleSessionAuth & countSquarePlayers by omitting channelId filter.
-      if (!ch.isSquare && s.channelId !== ch.id) {
-        continue;
-      }
-      for (const sp of s.players) {
-        if (!selfAccountIds.has(sp.account.id)) otherUsers++;
-      }
-    }
-  }
-  const levelOk = ch
-    ? session.players.every((p) => {
-        const level = world.db.getCharacterById(p.character.id)?.level ?? p.character.level;
-        return level >= ch.minLevel && level <= ch.maxLevel;
-      })
-    : false;
-  if (
-    !ch ||
-    !session.isAuthenticated ||
-    inPlayingMatch ||
-    otherUsers + session.players.length > ch.maxUsers ||
-    !levelOk
-  ) {
+  const sendDeny = (): void => {
     const fail = PacketWriter.withOpcode(7, 3);
     fail.u8(0);
     fail.u8(chType);
@@ -807,6 +781,34 @@ export function handleSelectChannel(world: WorldState, session: ClientSession, r
     fail.u32(0);
     fail.u16(0);
     session.send(fail);
+  };
+  // Short-circuit before O(N) session count & SQLite level lookups on unauthenticated / invalid channel requests.
+  if (!ch || !session.isAuthenticated || inPlayingMatch) {
+    sendDeny();
+    return;
+  }
+  const selfAccountIds = new Set(session.players.map((p) => p.account.id));
+  let otherUsers = 0;
+  const targetService = ch.isSquare ? "square" : "channel";
+  for (const s of world.sessions) {
+    if (s === session || s.closed || s.service !== targetService || !s.isAuthenticated) {
+      continue;
+    }
+    // Square is a single shared plaza TCP service whose direct C->S 6 sessions may retain their
+    // origin channelId; match handleSessionAuth & countSquarePlayers by omitting channelId filter.
+    if (!ch.isSquare && s.channelId !== ch.id) {
+      continue;
+    }
+    for (const sp of s.players) {
+      if (!selfAccountIds.has(sp.account.id)) otherUsers++;
+    }
+  }
+  const levelOk = session.players.every((p) => {
+    const level = world.db.getCharacterById(p.character.id)?.level ?? p.character.level;
+    return level >= ch.minLevel && level <= ch.maxLevel;
+  });
+  if (otherUsers + session.players.length > ch.maxUsers || !levelOk) {
+    sendDeny();
     return;
   }
 

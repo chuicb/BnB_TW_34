@@ -850,9 +850,19 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
     if (action === 0 && r.remaining >= 2) {
       const cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 300));
       if (cleanBody.length > 0 && world.allowMemoBurst(p.account.id)) {
-        ok = world.db.addGuildPost(guildId, false, fresh.nickname, "", cleanBody, 200, fresh.id) !== null;
+        ok =
+          world.db.addGuildPost(
+            guildId,
+            false,
+            fresh.nickname,
+            "",
+            cleanBody,
+            world.config.economy.maxGuildPosts,
+            fresh.id,
+          ) !== null;
       }
     } else if (action === 1 && r.remaining >= 4) {
+      if (!world.allowWriteBurst(p.account.id)) return;
       const postId = r.u32();
       const post = world.db.getGuildPostById(guildId, postId);
       const isAuthorOnSession =
@@ -874,10 +884,20 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
       if (r.remaining >= 2) {
         const body = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 400));
         if ((title.length > 0 || body.length > 0) && world.allowMemoBurst(p.account.id)) {
-          ok = world.db.addGuildPost(guildId, true, fresh.nickname, title, body, 200, fresh.id) !== null;
+          ok =
+            world.db.addGuildPost(
+              guildId,
+              true,
+              fresh.nickname,
+              title,
+              body,
+              world.config.economy.maxGuildPosts,
+              fresh.id,
+            ) !== null;
         }
       }
     } else if (action === 3 && isOfficer && r.remaining >= 4) {
+      if (!world.allowWriteBurst(p.account.id)) return;
       const postId = r.u32();
       const post = world.db.getGuildPostById(guildId, postId);
       if (post && post.is_notice === 1) {
@@ -888,9 +908,11 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
       const title = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60));
       if (r.remaining >= 2) {
         const body = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 400));
-        const post = world.db.getGuildPostById(guildId, postId);
-        if (post && post.is_notice === 1 && (title.length > 0 || body.length > 0) && world.allowMemoBurst(p.account.id)) {
-          ok = world.db.editGuildPost(guildId, postId, title, body);
+        if (title.length > 0 || body.length > 0) {
+          const post = world.db.getGuildPostById(guildId, postId);
+          if (post && post.is_notice === 1 && world.allowMemoBurst(p.account.id)) {
+            ok = world.db.editGuildPost(guildId, postId, title, body);
+          }
         }
       }
     }
@@ -1082,7 +1104,13 @@ export function handleGuildApply(world: WorldState, session: ClientSession, r: P
     session.send(w);
     return;
   }
-  const queued = world.db.addGuildRequest(guildId, fresh.id);
+  const queued = world.db.addGuildRequest(
+    guildId,
+    fresh.id,
+    "",
+    world.config.economy.maxGuildRequestsPerGuild,
+    world.config.economy.maxGuildRequestsPerChar,
+  );
   w.u8(queued ? 2 : 0); // 2=GuildWaitRequest, 0=CannotJoinGuild (request queue cap reached)
   w.u8(playerIdx);
   w.str(g.name);

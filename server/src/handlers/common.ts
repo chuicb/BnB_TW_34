@@ -510,6 +510,7 @@ export function handleRequestServerTime(session: ClientSession): void {
 export function handleSlashCommand(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
+  if (!world.allowWriteBurst(p.account.id)) return;
   const cmd = r.remaining >= 2 ? r.str().trim().toLowerCase() : "";
   const args = r.remaining >= 2 ? r.str().trim() : "";
 

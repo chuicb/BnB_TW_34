@@ -18,7 +18,7 @@ import * as square from "./square.ts";
 
 /** Opcodes permitted before session authentication completes (handshake, login, register, token auth, ping, telemetry). */
 const PRE_AUTH_OPCODES = new Set([
-  0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 29, 31, 32, 33, 34, 35, 37, 39, 45, 46, 106, 358, 359, 363, 384, 394,
+  0, 2, 3, 4, 5, 6, 7, 8, 11, 13, 29, 31, 32, 33, 34, 35, 37, 39, 45, 46, 106, 358, 359, 363, 384, 394,
 ]);
 
 /** Opcodes permitted on the Login TCP socket (port 3838). */
@@ -121,6 +121,8 @@ export async function dispatchClientPacket(
       login.handleRequestServerList(world, session, r);
       return;
     case 10:
+      if (!session.isAuthenticated || !session.primary) return;
+      if (!world.allowQueryBurst(session.primary.account.id)) return;
       login.sendChannelUserCounts(world, session);
       return;
     case 12:

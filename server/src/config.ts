@@ -198,6 +198,14 @@ export interface EconomyConfig {
   hostIdleTransferGraceMs: number;
   /** Max concurrent active (`status = 0`) UserMarket listings per seller character (1..500; default 50). */
   maxActiveMarketListings: number;
+  /** Max total board/notice posts per guild in `guild_posts` (1..10_000; default 200). */
+  maxGuildPosts: number;
+  /** Max pending join requests per guild in `guild_requests` (1..10_000; default 200). */
+  maxGuildRequestsPerGuild: number;
+  /** Max simultaneous pending guild join requests per character in `guild_requests` (1..500; default 10). */
+  maxGuildRequestsPerChar: number;
+  /** Max saved shopping/egg basket entries per character in `basket_items` (1..128; default 64). */
+  maxBasketItems: number;
 }
 
 export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
@@ -232,6 +240,10 @@ export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
   hostIdleWarnMs: 30_000,
   hostIdleTransferGraceMs: 15_000,
   maxActiveMarketListings: 50,
+  maxGuildPosts: 200,
+  maxGuildRequestsPerGuild: 200,
+  maxGuildRequestsPerChar: 10,
+  maxBasketItems: 64,
 };
 
 export interface RateLimitConfig {
@@ -729,6 +741,46 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
         DEFAULT_ECONOMY_CONFIG.maxActiveMarketListings;
       if (!Number.isInteger(v) || v < 1 || v > 500) {
         throw new RangeError(`economy.maxActiveMarketListings must be an integer in 1..500 (got ${v})`);
+      }
+      return v;
+    })(),
+    maxGuildPosts: (() => {
+      const v =
+        overrides.economy?.maxGuildPosts ??
+        extEcon.maxGuildPosts ??
+        DEFAULT_ECONOMY_CONFIG.maxGuildPosts;
+      if (!Number.isInteger(v) || v < 1 || v > 10_000) {
+        throw new RangeError(`economy.maxGuildPosts must be an integer in 1..10000 (got ${v})`);
+      }
+      return v;
+    })(),
+    maxGuildRequestsPerGuild: (() => {
+      const v =
+        overrides.economy?.maxGuildRequestsPerGuild ??
+        extEcon.maxGuildRequestsPerGuild ??
+        DEFAULT_ECONOMY_CONFIG.maxGuildRequestsPerGuild;
+      if (!Number.isInteger(v) || v < 1 || v > 10_000) {
+        throw new RangeError(`economy.maxGuildRequestsPerGuild must be an integer in 1..10000 (got ${v})`);
+      }
+      return v;
+    })(),
+    maxGuildRequestsPerChar: (() => {
+      const v =
+        overrides.economy?.maxGuildRequestsPerChar ??
+        extEcon.maxGuildRequestsPerChar ??
+        DEFAULT_ECONOMY_CONFIG.maxGuildRequestsPerChar;
+      if (!Number.isInteger(v) || v < 1 || v > 500) {
+        throw new RangeError(`economy.maxGuildRequestsPerChar must be an integer in 1..500 (got ${v})`);
+      }
+      return v;
+    })(),
+    maxBasketItems: (() => {
+      const v =
+        overrides.economy?.maxBasketItems ??
+        extEcon.maxBasketItems ??
+        DEFAULT_ECONOMY_CONFIG.maxBasketItems;
+      if (!Number.isInteger(v) || v < 1 || v > 128) {
+        throw new RangeError(`economy.maxBasketItems must be an integer in 1..128 (got ${v})`);
       }
       return v;
     })(),

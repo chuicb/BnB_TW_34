@@ -1515,7 +1515,12 @@ export function handleShopExtQuery(
         if (itemId === 0) {
           world.db.clearBasket(target.character.id);
         } else if (def) {
-          world.db.addBasketItem(target.character.id, itemId, def.name);
+          world.db.addBasketItem(
+            target.character.id,
+            itemId,
+            def.name,
+            world.config.economy.maxBasketItems,
+          );
         }
       }
     }

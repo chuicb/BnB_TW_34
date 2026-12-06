@@ -33,7 +33,11 @@
     "gmMaxGrantAmount": 9999999,
     "hostIdleWarnMs": 30000,
     "hostIdleTransferGraceMs": 15000,
-    "maxActiveMarketListings": 50
+    "maxActiveMarketListings": 50,
+    "maxGuildPosts": 200,
+    "maxGuildRequestsPerGuild": 200,
+    "maxGuildRequestsPerChar": 10,
+    "maxBasketItems": 64
   },
   "settlement": {
     "winExp": 120,

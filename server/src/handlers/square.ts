@@ -176,6 +176,7 @@ export function handleSquareSyncRequest(world: WorldState, session: ClientSessio
  */
 export function handleSquareReady(world: WorldState, session: ClientSession): void {
   if (session.squareSlot < 0) return;
+  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   sendSquareDominoSnapshot(world, session);
 }
 

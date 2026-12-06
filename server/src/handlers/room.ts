@@ -753,7 +753,12 @@ export function buildSetPlayerOnPreparePacket(world: WorldState, room: GameRoom,
 
 /** C->S 78: Leave current room back to lobby (or square for Square PK sockets). */
 export function handleLeaveRoom(world: WorldState, session: ClientSession): void {
+  if (!session.isAuthenticated) return;
   if (session.service === "channel" && session.channelId <= 0 && session.roomId === null) return;
+  const wasInRoom = session.roomId !== null;
+  if (!wasInRoom && session.service !== "square") {
+    if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
+  }
   leaveCurrentRoom(world, session);
   session.stage = session.service === "square" ? "square" : "lobby";
   if (session.service !== "square") {
@@ -1653,10 +1658,11 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
   // Cancel / unlock -> S->C 129 case 6 (sub_5C6916): ExCanceled ("%s玩家取消了確認道具。")
   mySlot.exchangeOffer = undefined;
   if (otherSlot?.exchangeOffer) otherSlot.exchangeOffer.confirmed = false;
-  const myChar = world.db.getCharacterById(mySlot.charId);
+  const myNick =
+    session.players[mySlot.playerIdx]?.character.nickname ?? session.primary?.character.nickname ?? "";
   const cancel = PacketWriter.withOpcode(129, 3);
   cancel.u8(6);
-  cancel.str(myChar?.nickname ?? "");
+  cancel.str(myNick);
   for (const s of world.getRoomSessions(room)) s.send(cancel);
 }
 
