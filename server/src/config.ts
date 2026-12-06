@@ -1,0 +1,738 @@
+/**
+ * Central configuration for the BnB TW v34 server.
+ */
+
+import {
+  DEFAULT_GUILD_TIER_THRESHOLDS,
+  validateGuildTierThresholds,
+} from "./codec/structs.ts";
+import {
+  MAX_WEIGHTED_POOL_ENTRIES,
+  MAX_WEIGHTED_POOL_WEIGHT,
+  type MapDef,
+  type QuestDef,
+  type ShopItemDef,
+  type ShopPackageEntry,
+  type WeightedPoolEntry,
+} from "./data/catalogs.ts";
+import { loadExternalConfigFile, validateChargeUrl } from "./data/externalConfig.ts";
+import type { LogFormat } from "./util/logger.ts";
+
+export const PROTOCOL_VERSION = 34; // TW v34 (verified in CA.exe sub_62EE5B)
+export const NATION_TW = 8;
+
+export const ENC_KEY_ACCOUNT = 0x11223344;
+export const ENC_KEY_PASSWORD = 0x44332211;
+export const ENC_STR_KEY_USER = ENC_KEY_ACCOUNT;
+export const ENC_STR_KEY_PASS = ENC_KEY_PASSWORD;
+
+export interface ChannelDef {
+  id: number;
+  name: string;
+  /** Server group index in select-server UI. */
+  serverGroup: number;
+  /** Channel type read by sub_62132B() (e.g. 43 = standard battle, 128 = exchange/chat). */
+  channelType: number;
+  maxUsers: number;
+  minLevel: number;
+  maxLevel: number;
+  /** Port hosting this channel TCP endpoint. */
+  port: number;
+  /** True when entering this channel routes directly to CSquareStage (stage 20). */
+  isSquare?: boolean;
+}
+
+export interface StarterItemDef {
+  itemId: number;
+  quantity: number;
+}
+
+export interface SettlementConfig {
+  winExp: number;
+  drawExp: number;
+  loseExp: number;
+  killExp: number;
+  winLucci: number;
+  drawLucci: number;
+  loseLucci: number;
+  killLucci: number;
+  /** Guild points granted per non-solo-suicide player belonging to a guild (default 10). */
+  guildMatchBonus: number;
+}
+
+export const DEFAULT_STARTER_ITEMS: readonly StarterItemDef[] = [
+  { itemId: 1001, quantity: 20 }, // Needle
+  { itemId: 1002, quantity: 10 }, // Shield
+  { itemId: 1003, quantity: 10 }, // Dart
+];
+
+export const DEFAULT_SETTLEMENT_CONFIG: SettlementConfig = {
+  winExp: 120,
+  drawExp: 60,
+  loseExp: 40,
+  killExp: 25,
+  winLucci: 250,
+  drawLucci: 120,
+  loseLucci: 80,
+  killLucci: 50,
+  guildMatchBonus: 10,
+};
+
+export interface EconomyConfig {
+  /** Starting Lucci granted to newly created characters (default 50,000). */
+  starterLucci: number;
+  /** Starting Cash granted to newly created accounts (default 10,000). */
+  starterCash: number;
+  /** Lucci fee for global megaphone C->S 72 (default 100). */
+  megaphoneFee: number;
+  /** Lucci fee for couple ring C->S 308 (default 500). */
+  coupleRingFee: number;
+  /** Lucci fee for creating a guild C->S 342 (default 1,000). */
+  guildCreateFee: number;
+  /** Additional member slots granted per C->S 383 guild-limit item (1..100; default 10). */
+  guildExpandStep: number;
+  /** Maximum guild member limit reachable via C->S 383 expansion (50..500; default 100). */
+  guildMaxMemberLimit: number;
+  /** UserMarket seller proceeds tax in basis points (0..5000 = 0%..50%; default 0). */
+  marketTaxBps: number;
+  /** Default gift expiration window in days (0 = never expire, 1..3650; default 0). */
+  giftExpireDays: number;
+  /** Match settlement EXP reward multiplier (0.1..100; default 1.0). */
+  expRate: number;
+  /** Match settlement Lucci reward multiplier (0.1..100; default 1.0). */
+  lucciRate: number;
+  /** Fallback Lucci price for C->S 285 extending an uncataloged item (0 = disallow; default 500). */
+  uncatalogedExtendPrice: number;
+  /** Fallback extension duration in days for C->S 285 on uncataloged items (1..3650; default 30). */
+  uncatalogedExtendDays: number;
+  /** Fallback Lucci payout for C->S 286 reselling an uncataloged item (0 = disallow; default 100). */
+  uncatalogedSellLucci: number;
+  /** Cash price for C->S 310 gachapon spin when no ticket is held (0 = ticket required; default 50). */
+  gachaCashPrice: number;
+  /** Lucci reward granted per C->S 288 daily Q-mark spin (0 = disabled/0 reward; default 500). */
+  qmarkLucciReward: number;
+  /** Base Lucci reward per C->S 134 in-match Lucci brick before lucciRate multiplier (default 10). */
+  lucciBrickReward: number;
+  /** UserMarket listing expiration window in days (1..365; default 3). */
+  marketListingDays: number;
+  /** Linear EXP threshold per level: level = min(999, floor(exp / expPerLevel) + 1) (100..1_000_000; default 1000). */
+  expPerLevel: number;
+  /** Default battle round time limit in seconds (30..3600; default 180). */
+  matchTimeLimitSec: number;
+  /** Max inventory rows per character for player-facing acquisitions (1..5000; default 2000, safely fits 1P & 2P S->C 196). */
+  maxInventoryItems: number;
+}
+
+export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
+  starterLucci: 50_000,
+  starterCash: 10_000,
+  megaphoneFee: 100,
+  coupleRingFee: 500,
+  guildCreateFee: 1_000,
+  guildExpandStep: 10,
+  guildMaxMemberLimit: 100,
+  marketTaxBps: 0,
+  giftExpireDays: 0,
+  expRate: 1,
+  lucciRate: 1,
+  uncatalogedExtendPrice: 500,
+  uncatalogedExtendDays: 30,
+  uncatalogedSellLucci: 100,
+  gachaCashPrice: 50,
+  qmarkLucciReward: 500,
+  lucciBrickReward: 10,
+  marketListingDays: 3,
+  expPerLevel: 1_000,
+  matchTimeLimitSec: 180,
+  maxInventoryItems: 2_000,
+};
+
+export interface RateLimitConfig {
+  /** Sliding window in ms for per-IP login failures, registrations, and duplicate checks (1000..3_600_000; default 60_000). */
+  loginWindowMs: number;
+  /** Max failed login attempts per IP within `loginWindowMs` (1..10_000; default 30). */
+  maxLoginFailsPerIp: number;
+  /** Max unauthenticated account registrations per IP within `loginWindowMs` (1..10_000; default 20). */
+  maxRegistersPerIp: number;
+  /** Max account/nickname duplicate checks (C->S 3/34) per IP within `loginWindowMs` (1..10_000; default 60). */
+  maxDupChecksPerIp: number;
+  /** Per-character megaphone cooldown in ms (0..3_600_000; default 3_000). */
+  megaphoneCooldownMs: number;
+  /** Per-character player-report cooldown in ms (0..3_600_000; default 5_000). */
+  reportCooldownMs: number;
+  /** Max daily QMark roulette claims per character (TW UTC+8 day; 1..10_000; default 20). */
+  maxDailyQmarkClaims: number;
+  /** Per-character QMark roulette cooldown in ms (0..3_600_000; default 5_000). */
+  qmarkCooldownMs: number;
+  /** Sliding window in ms for per-account coupon redemption attempts (1000..3_600_000; default 10_000). */
+  couponWindowMs: number;
+  /** Max coupon redemption attempts per account within `couponWindowMs` (1..1_000; default 6). */
+  maxCouponsPerWindow: number;
+  /** Pending guild invite TTL in ms (5_000..86_400_000; default 300_000). */
+  guildInviteTtlMs: number;
+  /** Per-session Square PK/shortcut room creation cooldown in ms (0..3_600_000; default 3_000). */
+  squareRoomCooldownMs: number;
+  /** Sliding window in ms for per-account chat, whisper, bubble & emoticon messages (1_000..3_600_000; default 5_000). */
+  chatWindowMs: number;
+  /** Max chat/whisper/bubble/emoticon packets per account within `chatWindowMs` (0 = unlimited; 0..10_000; default 20). */
+  maxChatPerWindow: number;
+  /** Sliding window in ms for per-account offline memos and social invites (1_000..3_600_000; default 10_000). */
+  socialWindowMs: number;
+  /** Max memos sent per account within `socialWindowMs` (0 = unlimited; 0..10_000; default 15). */
+  maxMemosPerWindow: number;
+  /** Max direct/guild/couple invites sent per account within `socialWindowMs` (0 = unlimited; 0..10_000; default 20). */
+  maxInvitesPerWindow: number;
+}
+
+export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
+  loginWindowMs: 60_000,
+  maxLoginFailsPerIp: 30,
+  maxRegistersPerIp: 20,
+  maxDupChecksPerIp: 60,
+  megaphoneCooldownMs: 3_000,
+  reportCooldownMs: 5_000,
+  maxDailyQmarkClaims: 20,
+  qmarkCooldownMs: 5_000,
+  couponWindowMs: 10_000,
+  maxCouponsPerWindow: 6,
+  guildInviteTtlMs: 5 * 60_000,
+  squareRoomCooldownMs: 3_000,
+  chatWindowMs: 5_000,
+  maxChatPerWindow: 20,
+  socialWindowMs: 10_000,
+  maxMemosPerWindow: 15,
+  maxInvitesPerWindow: 20,
+};
+
+export interface ServerConfig {
+  bindHost: string;
+  /** Public IPv4 announced to clients in S->C 7 / S->C 278 / S->C 350 / S->C 137 (e.g. "127.0.0.1"). */
+  publicIp: string;
+  loginPort: number;
+  /** Login UDP probe listens on loginPort + 1 (3839 by default). */
+  loginUdpPort: number;
+  channelPort: number;
+  shopPort: number;
+  squarePort: number;
+  udpRelayPort: number;
+  dbPath: string;
+  /** Optional directory containing client .ssd files (csysstr.ssd, filterstr.ssd, fxdynimginfo.ssd) for C->S 0 diff sync. */
+  assetsDir: string;
+  /** Auto-create accounts on first login if unknown (handy for private/dev servers). */
+  autoRegister: boolean;
+  /** Allow any logged-in account to invoke /lucci, /cash, /notice (default: false, requires accounts.is_gm = 1). */
+  enableOpenGmCommands: boolean;
+  /** Maximum concurrent TCP connections across all services (0 = unlimited). */
+  maxConnections: number;
+  /** Maximum concurrent TCP connections allowed from a single client IP (0 = unlimited). */
+  maxConnectionsPerIp: number;
+  /** Idle TCP session disconnect timeout in ms (0 = disabled). */
+  idleTimeoutMs: number;
+  /** Optional periodic background DB maintenance sweep interval in ms (0 = disabled; `BNB_MAINTENANCE_INTERVAL_MS`). */
+  maintenanceIntervalMs: number;
+  /** Seed the default WELCOME2026 coupon on database startup (set false in production if removed). */
+  seedWelcomeCoupon: boolean;
+  /** Wait timeout (ms) before starting a round if a player stalls without sending C->S 130. */
+  matchLoadTimeoutMs: number;
+  /** Delay (ms) after match settlement before broadcasting S->C 185 return probe. */
+  matchReturnProbeMs: number;
+  /** Wait timeout (ms) after S->C 185 probe before forcing return to prepare room. */
+  matchForceReturnMs: number;
+  /** Minimum password length enforced on new registration, auto-register, and password changes (1..128). */
+  minPasswordLength: number;
+  /** Argon2id memory cost in KiB for newly hashed passwords (4096..1048576). */
+  argon2MemoryKb: number;
+  /** Argon2id iteration/time cost for newly hashed passwords (1..20). */
+  argon2TimeCost: number;
+  /** Enable server-side chat/bubble masking using unmodified `filterstr.ssd` phrases (opt-in; default false). */
+  enableChatFilter: boolean;
+  /** Reject unknown mapIds in C->S 75 create room & C->S 86 select map when not in merged map catalog (opt-in; default false). */
+  strictMapValidation: boolean;
+  /** Optional path to an external JSON config override file (`BNB_CONFIG_FILE`). */
+  configFile: string;
+  /** Structured logging format ("text" | "json"; `BNB_LOG_FORMAT`, default "text"). */
+  logFormat: LogFormat;
+  /** Optional HTTP health/metrics listener port (`BNB_METRICS_PORT`, -1 = disabled, 0 = ephemeral). */
+  metricsPort: number;
+  /** Bind address for the optional HTTP metrics listener (`BNB_METRICS_HOST`, default "127.0.0.1"). */
+  metricsHost: string;
+  /** Optional Bearer token guarding `/metrics` (`BNB_METRICS_TOKEN`, empty = unauthenticated). */
+  metricsToken: string;
+  /** Configurable economy fees, rates, market tax, starter balances, and gift expiry. */
+  economy: EconomyConfig;
+  /** Configurable base match settlement rewards before expRate/lucciRate multipliers. */
+  settlement: SettlementConfig;
+  /** Configurable anti-abuse rate limits and cooldown windows (overridable via external JSON `rateLimits`). */
+  rateLimits: RateLimitConfig;
+  /** Starter inventory items granted to newly created characters (default: 1001x20, 1002x10, 1003x10). */
+  starterItems: StarterItemDef[];
+  /** Optional extra/override shop items merged onto DEFAULT_SHOP_ITEMS per server instance. */
+  extraShopItems: ShopItemDef[];
+  /** Optional extra/override maps merged onto DEFAULT_MAPS per server instance. */
+  extraMaps: MapDef[];
+  /** Optional extra/override shop package mappings merged onto DEFAULT_SHOP_PACKAGES per server instance. */
+  extraPackages: ShopPackageEntry[];
+  /** Optional extra/override quest reward entries merged onto DEFAULT_QUESTS per server instance. */
+  extraQuests: QuestDef[];
+  /** Optional weighted prize pool for C->S 310 gachapon spins (empty = uniform category <= 10 fallback). */
+  gachaPool: WeightedPoolEntry[];
+  /** Optional weighted prize pool for C->S 315 surprise eggs & C->S 316 preview (empty = uniform fallback / empty preview). */
+  eggPool: WeightedPoolEntry[];
+  /** Strictly ascending guild points thresholds for tiers 2..5 (`GuildGrade0..4`; default [2000, 10000, 30000, 100000]). */
+  guildTierThresholds: [number, number, number, number];
+  /** Optional safe http(s) cash-charge URL passed in S->C 16 / S->C 224 (`BNB_CHARGE_URL`, default ""). */
+  chargeUrl: string;
+  motd: string;
+  verbose: boolean;
+  channels: ChannelDef[];
+}
+
+const IPV4_OCTET_RE = /^(?:0|[1-9]\d{0,2})$/;
+
+function parseIpv4Octets(ip: string): [number, number, number, number] {
+  const raw = ip.split(".");
+  if (raw.length !== 4 || raw.some((p) => !IPV4_OCTET_RE.test(p))) {
+    throw new Error(`Invalid IPv4 address: ${ip}`);
+  }
+  const parts = raw.map((p) => Number(p));
+  if (parts.some((n) => n < 0 || n > 255)) {
+    throw new Error(`Invalid IPv4 address: ${ip}`);
+  }
+  return [parts[0]!, parts[1]!, parts[2]!, parts[3]!];
+}
+
+export function ipv4ToHostU32(ip: string): number {
+  const [a, b, c, d] = parseIpv4Octets(ip);
+  return (((a << 24) | (b << 16) | (c << 8) | d) >>> 0);
+}
+
+export function ipv4ToNetBytes(ip: string): Uint8Array {
+  return new Uint8Array(parseIpv4Octets(ip));
+}
+
+function nonEmptyEnv(name: string): string | undefined {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return undefined;
+  return raw;
+}
+
+function parseBoolEnv(name: string, fallback: boolean): boolean {
+  const raw = nonEmptyEnv(name)?.trim().toLowerCase();
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  return fallback;
+}
+
+function parseIntEnv(name: string, fallback: number, min = 0, max = 0x7fffffff): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < min || n > max) {
+    console.warn(
+      `[config] Ignoring invalid ${name}=${JSON.stringify(raw)} (expected integer in ${min}..${max}); using fallback ${fallback}`,
+    );
+    return fallback;
+  }
+  return n;
+}
+
+function parseFloatEnv(name: string, fallback: number, min: number, max: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < min || n > max) {
+    console.warn(
+      `[config] Ignoring invalid ${name}=${JSON.stringify(raw)} (expected number in ${min}..${max}); using fallback ${fallback}`,
+    );
+    return fallback;
+  }
+  return n;
+}
+
+function normalizeWeightedPoolConfig(raw: unknown, label: string): WeightedPoolEntry[] {
+  if (!Array.isArray(raw)) {
+    throw new RangeError(`${label} must be an array of { itemId, weight } objects`);
+  }
+  if (raw.length > MAX_WEIGHTED_POOL_ENTRIES) {
+    throw new RangeError(`${label} exceeds max entries (${MAX_WEIGHTED_POOL_ENTRIES})`);
+  }
+  const seen = new Set<number>();
+  const out: WeightedPoolEntry[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i];
+    if (typeof entry !== "object" || entry === null) {
+      throw new RangeError(`${label}[${i}] must be an object`);
+    }
+    const { itemId, weight } = entry as { itemId?: unknown; weight?: unknown };
+    if (typeof itemId !== "number" || !Number.isInteger(itemId) || itemId < 1 || itemId > 0xffff_ffff) {
+      throw new RangeError(`${label}[${i}].itemId must be an integer in 1..4294967295`);
+    }
+    if (typeof weight !== "number" || !Number.isInteger(weight) || weight < 1 || weight > MAX_WEIGHTED_POOL_WEIGHT) {
+      throw new RangeError(`${label}[${i}].weight must be an integer in 1..${MAX_WEIGHTED_POOL_WEIGHT}`);
+    }
+    if (seen.has(itemId)) {
+      throw new RangeError(`${label}: duplicate itemId ${itemId}`);
+    }
+    seen.add(itemId);
+    out.push({ itemId, weight });
+  }
+  return out;
+}
+
+export type ServerConfigOverrides = Omit<Partial<ServerConfig>, "economy" | "settlement" | "rateLimits"> & {
+  economy?: Partial<EconomyConfig>;
+  settlement?: Partial<SettlementConfig>;
+  rateLimits?: Partial<RateLimitConfig>;
+};
+
+export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig {
+  const loginPort = overrides.loginPort ?? parseIntEnv("BNB_LOGIN_PORT", 3838, 0, 65535);
+  const channelPort = overrides.channelPort ?? parseIntEnv("BNB_CHANNEL_PORT", 3840, 0, 65535);
+  const shopPort = overrides.shopPort ?? parseIntEnv("BNB_SHOP_PORT", 3841, 0, 65535);
+  const squarePort = overrides.squarePort ?? parseIntEnv("BNB_SQUARE_PORT", 3842, 0, 65535);
+  const udpRelayPort = overrides.udpRelayPort ?? parseIntEnv("BNB_UDP_RELAY_PORT", 3850, 0, 65535);
+
+  const configFile = (overrides.configFile ?? process.env.BNB_CONFIG_FILE ?? "").trim();
+  const ext = configFile ? loadExternalConfigFile(configFile, channelPort, squarePort) : undefined;
+
+  const publicIp = (
+    overrides.publicIp ??
+    nonEmptyEnv("BNB_PUBLIC_IP") ??
+    nonEmptyEnv("BNB_PUBLIC_HOST") ??
+    "127.0.0.1"
+  ).trim();
+  // Validate eagerly at startup so hostnames fail fast with a clear message (CA.exe wire fields require IPv4).
+  ipv4ToHostU32(publicIp);
+
+  const rawLogFormat = (overrides.logFormat ?? nonEmptyEnv("BNB_LOG_FORMAT") ?? "text").trim().toLowerCase();
+  const logFormat: LogFormat = rawLogFormat === "json" ? "json" : "text";
+  const extEcon = ext?.economy ?? {};
+  const economy: EconomyConfig = {
+    starterLucci: overrides.economy?.starterLucci ?? extEcon.starterLucci ?? DEFAULT_ECONOMY_CONFIG.starterLucci,
+    starterCash: overrides.economy?.starterCash ?? extEcon.starterCash ?? DEFAULT_ECONOMY_CONFIG.starterCash,
+    megaphoneFee: overrides.economy?.megaphoneFee ?? extEcon.megaphoneFee ?? DEFAULT_ECONOMY_CONFIG.megaphoneFee,
+    coupleRingFee: overrides.economy?.coupleRingFee ?? extEcon.coupleRingFee ?? DEFAULT_ECONOMY_CONFIG.coupleRingFee,
+    guildCreateFee:
+      overrides.economy?.guildCreateFee ?? extEcon.guildCreateFee ?? DEFAULT_ECONOMY_CONFIG.guildCreateFee,
+    marketTaxBps:
+      overrides.economy?.marketTaxBps ??
+      parseIntEnv("BNB_MARKET_TAX_BPS", extEcon.marketTaxBps ?? DEFAULT_ECONOMY_CONFIG.marketTaxBps, 0, 5000),
+    giftExpireDays:
+      overrides.economy?.giftExpireDays ??
+      parseIntEnv(
+        "BNB_GIFT_EXPIRE_DAYS",
+        extEcon.giftExpireDays ?? DEFAULT_ECONOMY_CONFIG.giftExpireDays,
+        0,
+        3650,
+      ),
+    expRate:
+      overrides.economy?.expRate ??
+      parseFloatEnv("BNB_EXP_RATE", extEcon.expRate ?? DEFAULT_ECONOMY_CONFIG.expRate, 0.1, 100),
+    lucciRate:
+      overrides.economy?.lucciRate ??
+      parseFloatEnv("BNB_LUCCI_RATE", extEcon.lucciRate ?? DEFAULT_ECONOMY_CONFIG.lucciRate, 0.1, 100),
+    uncatalogedExtendPrice:
+      overrides.economy?.uncatalogedExtendPrice ??
+      parseIntEnv(
+        "BNB_UNCATALOGED_EXTEND_PRICE",
+        extEcon.uncatalogedExtendPrice ?? DEFAULT_ECONOMY_CONFIG.uncatalogedExtendPrice,
+        0,
+        0xffff_ffff,
+      ),
+    uncatalogedExtendDays:
+      overrides.economy?.uncatalogedExtendDays ??
+      parseIntEnv(
+        "BNB_UNCATALOGED_EXTEND_DAYS",
+        extEcon.uncatalogedExtendDays ?? DEFAULT_ECONOMY_CONFIG.uncatalogedExtendDays,
+        1,
+        3650,
+      ),
+    uncatalogedSellLucci:
+      overrides.economy?.uncatalogedSellLucci ??
+      parseIntEnv(
+        "BNB_UNCATALOGED_SELL_LUCCI",
+        extEcon.uncatalogedSellLucci ?? DEFAULT_ECONOMY_CONFIG.uncatalogedSellLucci,
+        0,
+        0xffff_ffff,
+      ),
+    gachaCashPrice:
+      overrides.economy?.gachaCashPrice ??
+      parseIntEnv(
+        "BNB_GACHA_CASH_PRICE",
+        extEcon.gachaCashPrice ?? DEFAULT_ECONOMY_CONFIG.gachaCashPrice,
+        0,
+        0xffff_ffff,
+      ),
+    qmarkLucciReward:
+      overrides.economy?.qmarkLucciReward ??
+      parseIntEnv(
+        "BNB_QMARK_LUCCI_REWARD",
+        extEcon.qmarkLucciReward ?? DEFAULT_ECONOMY_CONFIG.qmarkLucciReward,
+        0,
+        0xffff_ffff,
+      ),
+    lucciBrickReward:
+      overrides.economy?.lucciBrickReward ??
+      parseIntEnv(
+        "BNB_LUCCI_BRICK_REWARD",
+        extEcon.lucciBrickReward ?? DEFAULT_ECONOMY_CONFIG.lucciBrickReward,
+        0,
+        0xffff_ffff,
+      ),
+    marketListingDays:
+      overrides.economy?.marketListingDays ??
+      parseIntEnv(
+        "BNB_MARKET_LISTING_DAYS",
+        extEcon.marketListingDays ?? DEFAULT_ECONOMY_CONFIG.marketListingDays,
+        1,
+        365,
+      ),
+    expPerLevel:
+      overrides.economy?.expPerLevel ??
+      parseIntEnv(
+        "BNB_EXP_PER_LEVEL",
+        extEcon.expPerLevel ?? DEFAULT_ECONOMY_CONFIG.expPerLevel,
+        100,
+        1_000_000,
+      ),
+    matchTimeLimitSec:
+      overrides.economy?.matchTimeLimitSec ??
+      parseIntEnv(
+        "BNB_MATCH_TIME_LIMIT_SEC",
+        extEcon.matchTimeLimitSec ?? DEFAULT_ECONOMY_CONFIG.matchTimeLimitSec,
+        30,
+        3600,
+      ),
+    maxInventoryItems: (() => {
+      const raw =
+        overrides.economy?.maxInventoryItems ??
+        extEcon.maxInventoryItems ??
+        DEFAULT_ECONOMY_CONFIG.maxInventoryItems;
+      return Number.isFinite(raw) ? Math.max(1, Math.min(5_000, Math.trunc(raw))) : DEFAULT_ECONOMY_CONFIG.maxInventoryItems;
+    })(),
+    guildExpandStep: (() => {
+      const v = overrides.economy?.guildExpandStep ?? extEcon.guildExpandStep ?? DEFAULT_ECONOMY_CONFIG.guildExpandStep;
+      if (!Number.isInteger(v) || v < 1 || v > 100) {
+        throw new RangeError(`economy.guildExpandStep must be an integer in 1..100 (got ${v})`);
+      }
+      return v;
+    })(),
+    guildMaxMemberLimit: (() => {
+      const v =
+        overrides.economy?.guildMaxMemberLimit ??
+        extEcon.guildMaxMemberLimit ??
+        DEFAULT_ECONOMY_CONFIG.guildMaxMemberLimit;
+      if (!Number.isInteger(v) || v < 50 || v > 500) {
+        throw new RangeError(`economy.guildMaxMemberLimit must be an integer in 50..500 (got ${v})`);
+      }
+      return v;
+    })(),
+  };
+
+  const extSettle = ext?.settlement ?? {};
+  const settlement: SettlementConfig = {
+    winExp: overrides.settlement?.winExp ?? extSettle.winExp ?? DEFAULT_SETTLEMENT_CONFIG.winExp,
+    drawExp: overrides.settlement?.drawExp ?? extSettle.drawExp ?? DEFAULT_SETTLEMENT_CONFIG.drawExp,
+    loseExp: overrides.settlement?.loseExp ?? extSettle.loseExp ?? DEFAULT_SETTLEMENT_CONFIG.loseExp,
+    killExp: overrides.settlement?.killExp ?? extSettle.killExp ?? DEFAULT_SETTLEMENT_CONFIG.killExp,
+    winLucci: overrides.settlement?.winLucci ?? extSettle.winLucci ?? DEFAULT_SETTLEMENT_CONFIG.winLucci,
+    drawLucci: overrides.settlement?.drawLucci ?? extSettle.drawLucci ?? DEFAULT_SETTLEMENT_CONFIG.drawLucci,
+    loseLucci: overrides.settlement?.loseLucci ?? extSettle.loseLucci ?? DEFAULT_SETTLEMENT_CONFIG.loseLucci,
+    killLucci: overrides.settlement?.killLucci ?? extSettle.killLucci ?? DEFAULT_SETTLEMENT_CONFIG.killLucci,
+    guildMatchBonus:
+      overrides.settlement?.guildMatchBonus ??
+      extSettle.guildMatchBonus ??
+      DEFAULT_SETTLEMENT_CONFIG.guildMatchBonus,
+  };
+
+  const extRl = ext?.rateLimits ?? {};
+  const rateLimits: RateLimitConfig = {
+    loginWindowMs: overrides.rateLimits?.loginWindowMs ?? extRl.loginWindowMs ?? DEFAULT_RATE_LIMIT_CONFIG.loginWindowMs,
+    maxLoginFailsPerIp:
+      overrides.rateLimits?.maxLoginFailsPerIp ??
+      extRl.maxLoginFailsPerIp ??
+      DEFAULT_RATE_LIMIT_CONFIG.maxLoginFailsPerIp,
+    maxRegistersPerIp:
+      overrides.rateLimits?.maxRegistersPerIp ??
+      extRl.maxRegistersPerIp ??
+      DEFAULT_RATE_LIMIT_CONFIG.maxRegistersPerIp,
+    maxDupChecksPerIp:
+      overrides.rateLimits?.maxDupChecksPerIp ??
+      extRl.maxDupChecksPerIp ??
+      DEFAULT_RATE_LIMIT_CONFIG.maxDupChecksPerIp,
+    megaphoneCooldownMs:
+      overrides.rateLimits?.megaphoneCooldownMs ??
+      extRl.megaphoneCooldownMs ??
+      DEFAULT_RATE_LIMIT_CONFIG.megaphoneCooldownMs,
+    reportCooldownMs:
+      overrides.rateLimits?.reportCooldownMs ??
+      extRl.reportCooldownMs ??
+      DEFAULT_RATE_LIMIT_CONFIG.reportCooldownMs,
+    maxDailyQmarkClaims:
+      overrides.rateLimits?.maxDailyQmarkClaims ??
+      extRl.maxDailyQmarkClaims ??
+      DEFAULT_RATE_LIMIT_CONFIG.maxDailyQmarkClaims,
+    qmarkCooldownMs:
+      overrides.rateLimits?.qmarkCooldownMs ?? extRl.qmarkCooldownMs ?? DEFAULT_RATE_LIMIT_CONFIG.qmarkCooldownMs,
+    couponWindowMs:
+      overrides.rateLimits?.couponWindowMs ?? extRl.couponWindowMs ?? DEFAULT_RATE_LIMIT_CONFIG.couponWindowMs,
+    maxCouponsPerWindow:
+      overrides.rateLimits?.maxCouponsPerWindow ??
+      extRl.maxCouponsPerWindow ??
+      DEFAULT_RATE_LIMIT_CONFIG.maxCouponsPerWindow,
+    guildInviteTtlMs:
+      overrides.rateLimits?.guildInviteTtlMs ?? extRl.guildInviteTtlMs ?? DEFAULT_RATE_LIMIT_CONFIG.guildInviteTtlMs,
+    squareRoomCooldownMs:
+      overrides.rateLimits?.squareRoomCooldownMs ??
+      extRl.squareRoomCooldownMs ??
+      DEFAULT_RATE_LIMIT_CONFIG.squareRoomCooldownMs,
+    chatWindowMs: (() => {
+      const raw = overrides.rateLimits?.chatWindowMs ?? extRl.chatWindowMs ?? DEFAULT_RATE_LIMIT_CONFIG.chatWindowMs;
+      return Number.isFinite(raw) ? Math.max(1_000, Math.min(3_600_000, Math.trunc(raw))) : DEFAULT_RATE_LIMIT_CONFIG.chatWindowMs;
+    })(),
+    maxChatPerWindow: (() => {
+      const raw = overrides.rateLimits?.maxChatPerWindow ?? extRl.maxChatPerWindow ?? DEFAULT_RATE_LIMIT_CONFIG.maxChatPerWindow;
+      return Number.isFinite(raw) ? Math.max(0, Math.min(10_000, Math.trunc(raw))) : DEFAULT_RATE_LIMIT_CONFIG.maxChatPerWindow;
+    })(),
+    socialWindowMs: (() => {
+      const raw = overrides.rateLimits?.socialWindowMs ?? extRl.socialWindowMs ?? DEFAULT_RATE_LIMIT_CONFIG.socialWindowMs;
+      return Number.isFinite(raw) ? Math.max(1_000, Math.min(3_600_000, Math.trunc(raw))) : DEFAULT_RATE_LIMIT_CONFIG.socialWindowMs;
+    })(),
+    maxMemosPerWindow: (() => {
+      const raw = overrides.rateLimits?.maxMemosPerWindow ?? extRl.maxMemosPerWindow ?? DEFAULT_RATE_LIMIT_CONFIG.maxMemosPerWindow;
+      return Number.isFinite(raw) ? Math.max(0, Math.min(10_000, Math.trunc(raw))) : DEFAULT_RATE_LIMIT_CONFIG.maxMemosPerWindow;
+    })(),
+    maxInvitesPerWindow: (() => {
+      const raw = overrides.rateLimits?.maxInvitesPerWindow ?? extRl.maxInvitesPerWindow ?? DEFAULT_RATE_LIMIT_CONFIG.maxInvitesPerWindow;
+      return Number.isFinite(raw) ? Math.max(0, Math.min(10_000, Math.trunc(raw))) : DEFAULT_RATE_LIMIT_CONFIG.maxInvitesPerWindow;
+    })(),
+  };
+
+  const starterItems: StarterItemDef[] = (
+    overrides.starterItems ??
+    ext?.starterItems ??
+    DEFAULT_STARTER_ITEMS
+  ).map((it, idx) => {
+    if (!Number.isFinite(it.itemId) || !Number.isFinite(it.quantity)) {
+      throw new RangeError(
+        `starterItems[${idx}] must have finite itemId and quantity (got itemId=${it.itemId}, quantity=${it.quantity})`,
+      );
+    }
+    return {
+      itemId: Math.max(1, Math.min(0xffff_ffff, Math.trunc(it.itemId))),
+      quantity: Math.max(1, Math.min(9999, Math.trunc(it.quantity))),
+    };
+  });
+
+  return {
+    bindHost: (overrides.bindHost ?? nonEmptyEnv("BNB_BIND_HOST") ?? "0.0.0.0").trim(),
+    publicIp,
+    loginPort,
+    loginUdpPort:
+      overrides.loginUdpPort ??
+      parseIntEnv("BNB_LOGIN_UDP_PORT", loginPort === 0 || loginPort >= 65535 ? 0 : loginPort + 1, 0, 65535),
+    channelPort,
+    shopPort,
+    squarePort,
+    udpRelayPort,
+    dbPath: (overrides.dbPath ?? nonEmptyEnv("BNB_DB_PATH") ?? "data/bnb_tw34.db").trim(),
+    assetsDir: (overrides.assetsDir ?? nonEmptyEnv("BNB_ASSETS_DIR") ?? "..").trim(),
+    autoRegister: overrides.autoRegister ?? parseBoolEnv("BNB_AUTO_REGISTER", true),
+    enableOpenGmCommands:
+      overrides.enableOpenGmCommands ?? parseBoolEnv("BNB_OPEN_GM_COMMANDS", false),
+    maxConnections:
+      overrides.maxConnections ?? parseIntEnv("BNB_MAX_CONNECTIONS", 2048, 0, 65535),
+    maxConnectionsPerIp:
+      overrides.maxConnectionsPerIp ?? parseIntEnv("BNB_MAX_CONNECTIONS_PER_IP", 64, 0, 65535),
+    idleTimeoutMs:
+      overrides.idleTimeoutMs ?? parseIntEnv("BNB_IDLE_TIMEOUT_MS", 0, 0, 86_400_000),
+    maintenanceIntervalMs:
+      overrides.maintenanceIntervalMs ??
+      parseIntEnv("BNB_MAINTENANCE_INTERVAL_MS", 0, 0, 86_400_000),
+    seedWelcomeCoupon:
+      overrides.seedWelcomeCoupon ?? parseBoolEnv("BNB_SEED_WELCOME_COUPON", true),
+    matchLoadTimeoutMs:
+      overrides.matchLoadTimeoutMs ?? parseIntEnv("BNB_MATCH_LOAD_TIMEOUT_MS", 30_000, 100, 300_000),
+    matchReturnProbeMs:
+      overrides.matchReturnProbeMs ?? parseIntEnv("BNB_MATCH_RETURN_PROBE_MS", 6_000, 50, 60_000),
+    matchForceReturnMs:
+      overrides.matchForceReturnMs ?? parseIntEnv("BNB_MATCH_FORCE_RETURN_MS", 15_000, 100, 300_000),
+    minPasswordLength:
+      overrides.minPasswordLength ?? parseIntEnv("BNB_MIN_PASSWORD_LEN", 1, 1, 128),
+    argon2MemoryKb:
+      overrides.argon2MemoryKb ?? parseIntEnv("BNB_ARGON2_MEMORY_KB", 4096, 4096, 1_048_576),
+    argon2TimeCost:
+      overrides.argon2TimeCost ?? parseIntEnv("BNB_ARGON2_TIME_COST", 1, 1, 20),
+    enableChatFilter:
+      overrides.enableChatFilter ?? parseBoolEnv("BNB_ENABLE_CHAT_FILTER", false),
+    strictMapValidation:
+      overrides.strictMapValidation ?? parseBoolEnv("BNB_STRICT_MAP_VALIDATION", false),
+    configFile,
+    logFormat,
+    metricsPort: overrides.metricsPort ?? parseIntEnv("BNB_METRICS_PORT", -1, -1, 65535),
+    metricsHost: (overrides.metricsHost ?? nonEmptyEnv("BNB_METRICS_HOST") ?? "127.0.0.1").trim(),
+    metricsToken: (overrides.metricsToken ?? process.env.BNB_METRICS_TOKEN ?? "").trim(),
+    economy,
+    settlement,
+    rateLimits,
+    starterItems,
+    extraShopItems: overrides.extraShopItems ?? ext?.extraShopItems ?? [],
+    extraMaps: overrides.extraMaps ?? ext?.extraMaps ?? [],
+    extraPackages: overrides.extraPackages ?? ext?.extraPackages ?? [],
+    extraQuests: overrides.extraQuests ?? ext?.extraQuests ?? [],
+    gachaPool: normalizeWeightedPoolConfig(overrides.gachaPool ?? ext?.gachaPool ?? [], "gachaPool"),
+    eggPool: normalizeWeightedPoolConfig(overrides.eggPool ?? ext?.eggPool ?? [], "eggPool"),
+    guildTierThresholds: validateGuildTierThresholds(
+      overrides.guildTierThresholds ?? ext?.guildTierThresholds ?? [...DEFAULT_GUILD_TIER_THRESHOLDS],
+      "guildTierThresholds",
+    ),
+    chargeUrl: validateChargeUrl(
+      overrides.chargeUrl ?? nonEmptyEnv("BNB_CHARGE_URL") ?? ext?.chargeUrl ?? "",
+      "chargeUrl",
+    ),
+    motd: overrides.motd ?? nonEmptyEnv("BNB_MOTD") ?? ext?.motd ?? "歡迎來到爆爆王 TW v34 伺服器！",
+    verbose: overrides.verbose ?? parseBoolEnv("BNB_VERBOSE", false),
+    channels: overrides.channels ?? ext?.channels ?? [
+      {
+        id: 1,
+        name: "自由頻道 1",
+        serverGroup: 0,
+        channelType: 1, // Normal 8-slot battle channel (sub_6214B3: allows all maps incl. rookie)
+        maxUsers: 500,
+        minLevel: 0,
+        maxLevel: 999,
+        port: channelPort,
+      },
+      {
+        id: 2,
+        name: "自由頻道 2",
+        serverGroup: 0,
+        channelType: 10, // Normal 8-slot battle channel
+        maxUsers: 500,
+        minLevel: 0,
+        maxLevel: 999,
+        port: channelPort,
+      },
+      {
+        id: 3,
+        name: "激戰頻道 1",
+        serverGroup: 0,
+        channelType: 43, // 10-slot ladder/team battle channel (sub_62136D: 43..71)
+        maxUsers: 300,
+        minLevel: 0,
+        maxLevel: 999,
+        port: channelPort,
+      },
+      {
+        id: 4,
+        name: "交易聊天頻道",
+        serverGroup: 0,
+        channelType: 128, // 12-slot exchange/chat channel (sub_621479)
+        maxUsers: 300,
+        minLevel: 0,
+        maxLevel: 999,
+        port: channelPort,
+      },
+    ],
+  };
+}

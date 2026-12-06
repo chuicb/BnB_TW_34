@@ -1,0 +1,624 @@
+/**
+ * Strict, type-safe loader for optional external JSON server overrides (`BNB_CONFIG_FILE`).
+ * Allows customizing MOTD, channels, economy rates/fees, extra shop items, and extra maps
+ * without editing TypeScript source files. Fails loudly with descriptive errors on invalid data.
+ */
+
+import { readFileSync } from "node:fs";
+import { validateGuildTierThresholds } from "../codec/structs.ts";
+import type { ChannelDef, EconomyConfig, RateLimitConfig, SettlementConfig, StarterItemDef } from "../config.ts";
+import {
+  MAX_WEIGHTED_POOL_ENTRIES,
+  MAX_WEIGHTED_POOL_WEIGHT,
+  type MapDef,
+  type QuestDef,
+  type ShopItemDef,
+  type ShopItemRole,
+  type ShopPackageEntry,
+  type WeightedPoolEntry,
+} from "./catalogs.ts";
+
+const MAX_U32_VAL = 0xffff_ffff;
+const UNSAFE_URL_CHAR_RE = /[\x00-\x20\x7f"'`<>|\\^]/;
+function assertAllowedKeys(obj: Record<string, unknown>, allowed: ReadonlySet<string>, path: string): void {
+  for (const k of Object.keys(obj)) {
+    if (!allowed.has(k)) {
+      throw new Error(`Unknown key ${path}.${k}`);
+    }
+  }
+}
+
+const ALLOWED_ROOT_KEYS = new Set([
+  "$schema",
+  "_comment",
+  "motd",
+  "chargeUrl",
+  "channels",
+  "economy",
+  "settlement",
+  "rateLimits",
+  "starterItems",
+  "extraShopItems",
+  "extraMaps",
+  "extraPackages",
+  "extraQuests",
+  "gachaPool",
+  "eggPool",
+  "guildTierThresholds",
+]);
+
+const ALLOWED_ECONOMY_KEYS = new Set([
+  "starterLucci",
+  "starterCash",
+  "megaphoneFee",
+  "coupleRingFee",
+  "guildCreateFee",
+  "guildExpandStep",
+  "guildMaxMemberLimit",
+  "marketTaxBps",
+  "giftExpireDays",
+  "expRate",
+  "lucciRate",
+  "uncatalogedExtendPrice",
+  "uncatalogedExtendDays",
+  "uncatalogedSellLucci",
+  "gachaCashPrice",
+  "qmarkLucciReward",
+  "lucciBrickReward",
+  "marketListingDays",
+  "expPerLevel",
+  "matchTimeLimitSec",
+  "maxInventoryItems",
+]);
+
+const ALLOWED_SETTLEMENT_KEYS = new Set([
+  "winExp",
+  "drawExp",
+  "loseExp",
+  "killExp",
+  "winLucci",
+  "drawLucci",
+  "loseLucci",
+  "killLucci",
+  "guildMatchBonus",
+]);
+
+const ALLOWED_RATE_LIMIT_KEYS = new Set([
+  "loginWindowMs",
+  "maxLoginFailsPerIp",
+  "maxRegistersPerIp",
+  "maxDupChecksPerIp",
+  "megaphoneCooldownMs",
+  "reportCooldownMs",
+  "maxDailyQmarkClaims",
+  "qmarkCooldownMs",
+  "couponWindowMs",
+  "maxCouponsPerWindow",
+  "guildInviteTtlMs",
+  "squareRoomCooldownMs",
+  "chatWindowMs",
+  "maxChatPerWindow",
+  "socialWindowMs",
+  "maxMemosPerWindow",
+  "maxInvitesPerWindow",
+]);
+
+const ALLOWED_CHANNEL_KEYS = new Set([
+  "id",
+  "name",
+  "serverGroup",
+  "channelType",
+  "maxUsers",
+  "minLevel",
+  "maxLevel",
+  "port",
+  "isSquare",
+]);
+
+const ALLOWED_SHOP_ITEM_KEYS = new Set([
+  "itemId",
+  "category",
+  "name",
+  "desc",
+  "price",
+  "currency",
+  "quantity",
+  "days",
+  "marketable",
+  "sellBackLucci",
+  "resourceName",
+  "attr1",
+  "attr2",
+  "role",
+]);
+
+const ALLOWED_MAP_DEF_KEYS = new Set([
+  "id",
+  "code",
+  "themeType",
+  "name",
+  "desc",
+  "fileName",
+  "themeFile",
+  "rgbColor",
+  "modeFlags",
+  "minPlayers",
+  "maxPlayers",
+]);
+
+const ALLOWED_PACKAGE_ENTRY_KEYS = new Set(["packageItemId", "childItemId", "repeatCount", "flags"]);
+const ALLOWED_QUEST_DEF_KEYS = new Set(["questId", "rewardLucci", "rewardExp"]);
+const ALLOWED_STARTER_ITEM_KEYS = new Set(["itemId", "quantity"]);
+const ALLOWED_WEIGHTED_POOL_ENTRY_KEYS = new Set(["itemId", "weight"]);
+
+const VALID_ROLES = new Set<string>([
+  "gacha_ticket",
+  "egg_hammer",
+  "guild_mark",
+  "guild_limit",
+  "rename_card",
+  "title_ticket",
+]);
+
+export interface ExternalConfigData {
+  motd?: string;
+  chargeUrl?: string;
+  channels?: ChannelDef[];
+  economy?: Partial<EconomyConfig>;
+  settlement?: Partial<SettlementConfig>;
+  rateLimits?: Partial<RateLimitConfig>;
+  starterItems?: StarterItemDef[];
+  extraShopItems?: ShopItemDef[];
+  extraMaps?: MapDef[];
+  extraPackages?: ShopPackageEntry[];
+  extraQuests?: QuestDef[];
+  gachaPool?: WeightedPoolEntry[];
+  eggPool?: WeightedPoolEntry[];
+  guildTierThresholds?: [number, number, number, number];
+}
+
+/**
+ * Validate optional cash charge base URL emitted in S->C 16 / S->C 224 (`dword_91D2C0`).
+ * Because CA.exe passes this string to `ShellExecuteA("open", lpFile)`, restrict strictly
+ * to empty string or clean `http://` / `https://` URLs with no control/quote/shell chars.
+ */
+export function validateChargeUrl(raw: string, label = "chargeUrl"): string {
+  if (raw === "") return "";
+  if (raw.length > 256 || UNSAFE_URL_CHAR_RE.test(raw)) {
+    throw new Error(`${label} must be empty or a safe http(s) URL (max 256 chars, no whitespace/quotes/shell chars)`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`${label} is not a valid URL: ${raw}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`${label} must use http:// or https:// protocol`);
+  }
+  return raw;
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function readInt(obj: Record<string, unknown>, key: string, min: number, max: number, path: string): number {
+  const v = obj[key];
+  if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) {
+    throw new Error(`${path}.${key} must be an integer in [${min}, ${max}]`);
+  }
+  return v;
+}
+
+function readOptInt(
+  obj: Record<string, unknown>,
+  key: string,
+  min: number,
+  max: number,
+  path: string,
+): number | undefined {
+  if (obj[key] === undefined) return undefined;
+  return readInt(obj, key, min, max, path);
+}
+
+function readOptNum(
+  obj: Record<string, unknown>,
+  key: string,
+  min: number,
+  max: number,
+  path: string,
+): number | undefined {
+  const v = obj[key];
+  if (v === undefined) return undefined;
+  if (typeof v !== "number" || !Number.isFinite(v) || v < min || v > max) {
+    throw new Error(`${path}.${key} must be a finite number in [${min}, ${max}]`);
+  }
+  return v;
+}
+
+function readStr(obj: Record<string, unknown>, key: string, maxLen: number, allowEmpty: boolean, path: string): string {
+  const v = obj[key];
+  if (typeof v !== "string" || (!allowEmpty && v.trim().length === 0) || v.length > maxLen) {
+    throw new Error(`${path}.${key} must be a string (len ${allowEmpty ? 0 : 1}..${maxLen})`);
+  }
+  return v;
+}
+
+function parseChannel(raw: unknown, idx: number, defaultChannelPort: number, defaultSquarePort: number): ChannelDef {
+  const p = `channels[${idx}]`;
+  if (!isRecord(raw)) throw new Error(`${p} must be an object`);
+  assertAllowedKeys(raw, ALLOWED_CHANNEL_KEYS, p);
+  if (raw.isSquare !== undefined && typeof raw.isSquare !== "boolean") {
+    throw new Error(`${p}.isSquare must be boolean`);
+  }
+  const isSquare = raw.isSquare;
+  const minLevel = readInt(raw, "minLevel", 0, 999, p);
+  const maxLevel = readInt(raw, "maxLevel", minLevel, 999, p);
+  const port =
+    raw.port === undefined
+      ? isSquare
+        ? defaultSquarePort
+        : defaultChannelPort
+      : readInt(raw, "port", 0, 65535, p);
+  return {
+    id: readInt(raw, "id", 1, 65535, p),
+    name: readStr(raw, "name", 64, false, p),
+    serverGroup: readOptInt(raw, "serverGroup", 0, 255, p) ?? 0,
+    channelType: readInt(raw, "channelType", 0, 255, p),
+    maxUsers: readInt(raw, "maxUsers", 1, 65535, p),
+    minLevel,
+    maxLevel,
+    port,
+    ...(isSquare !== undefined ? { isSquare } : {}),
+  };
+}
+
+function parseShopItem(raw: unknown, idx: number): ShopItemDef {
+  const p = `extraShopItems[${idx}]`;
+  if (!isRecord(raw)) throw new Error(`${p} must be an object`);
+  assertAllowedKeys(raw, ALLOWED_SHOP_ITEM_KEYS, p);
+  const currency = raw.currency;
+  if (currency !== "lucci" && currency !== "cash") {
+    throw new Error(`${p}.currency must be "lucci" or "cash"`);
+  }
+  let role: ShopItemRole | undefined;
+  if (raw.role !== undefined) {
+    if (typeof raw.role !== "string" || !VALID_ROLES.has(raw.role)) {
+      throw new Error(`${p}.role must be one of ${[...VALID_ROLES].join(", ")}`);
+    }
+    role = raw.role as ShopItemRole;
+  }
+  const resourceName =
+    raw.resourceName === undefined ? undefined : readStr(raw, "resourceName", 128, false, p);
+  const attr1 = readOptInt(raw, "attr1", 0, MAX_U32_VAL, p);
+  const attr2 = readOptInt(raw, "attr2", 0, MAX_U32_VAL, p);
+  const marketable = raw.marketable === undefined ? true : raw.marketable;
+  if (typeof marketable !== "boolean") throw new Error(`${p}.marketable must be boolean`);
+  return {
+    itemId: readInt(raw, "itemId", 1, MAX_U32_VAL, p),
+    category: readInt(raw, "category", 0, 255, p),
+    name: readStr(raw, "name", 64, false, p),
+    desc: raw.desc === undefined ? "" : readStr(raw, "desc", 256, true, p),
+    price: readInt(raw, "price", 0, MAX_U32_VAL, p),
+    currency,
+    quantity: readOptInt(raw, "quantity", 1, 65535, p) ?? 1,
+    days: readOptInt(raw, "days", 0, 36500, p) ?? 0,
+    marketable,
+    sellBackLucci: readOptInt(raw, "sellBackLucci", 0, MAX_U32_VAL, p) ?? 0,
+    ...(resourceName !== undefined ? { resourceName } : {}),
+    ...(attr1 !== undefined ? { attr1 } : {}),
+    ...(attr2 !== undefined ? { attr2 } : {}),
+    ...(role !== undefined ? { role } : {}),
+  };
+}
+
+function parseMapDef(raw: unknown, idx: number): MapDef {
+  const p = `extraMaps[${idx}]`;
+  if (!isRecord(raw)) throw new Error(`${p} must be an object`);
+  assertAllowedKeys(raw, ALLOWED_MAP_DEF_KEYS, p);
+  const minPlayers = readInt(raw, "minPlayers", 1, 10, p);
+  const maxPlayers = readInt(raw, "maxPlayers", minPlayers, 10, p);
+  return {
+    id: readInt(raw, "id", 1, MAX_U32_VAL, p),
+    code: readInt(raw, "code", 0, 65535, p),
+    themeType: readInt(raw, "themeType", 0, 255, p),
+    name: readStr(raw, "name", 64, false, p),
+    desc: raw.desc === undefined ? "" : readStr(raw, "desc", 256, true, p),
+    fileName: readStr(raw, "fileName", 128, false, p),
+    themeFile: readStr(raw, "themeFile", 128, false, p),
+    rgbColor: readOptInt(raw, "rgbColor", 0, 0xffffff, p) ?? 0xffffff,
+    modeFlags: readOptInt(raw, "modeFlags", 0, MAX_U32_VAL, p) ?? 1,
+    minPlayers,
+    maxPlayers,
+  };
+}
+
+function parsePackageEntry(raw: unknown, idx: number): ShopPackageEntry {
+  const p = `extraPackages[${idx}]`;
+  if (!isRecord(raw)) throw new Error(`${p} must be an object`);
+  assertAllowedKeys(raw, ALLOWED_PACKAGE_ENTRY_KEYS, p);
+  const packageItemId = readInt(raw, "packageItemId", 1, MAX_U32_VAL, p);
+  const childItemId = readInt(raw, "childItemId", 1, MAX_U32_VAL, p);
+  if (packageItemId === childItemId) {
+    throw new Error(`${p}: packageItemId and childItemId cannot be identical (${packageItemId})`);
+  }
+  const repeatCount = readOptInt(raw, "repeatCount", 1, 99, p) ?? 1;
+  const flags = readOptInt(raw, "flags", 0, MAX_U32_VAL, p) ?? 0;
+  return { packageItemId, childItemId, repeatCount, flags };
+}
+
+function parseQuestDef(raw: unknown, idx: number): QuestDef {
+  const p = `extraQuests[${idx}]`;
+  if (!isRecord(raw)) throw new Error(`${p} must be an object`);
+  assertAllowedKeys(raw, ALLOWED_QUEST_DEF_KEYS, p);
+  return {
+    questId: readInt(raw, "questId", 1, MAX_U32_VAL, p),
+    rewardLucci: readInt(raw, "rewardLucci", 0, MAX_U32_VAL, p),
+    rewardExp: readOptInt(raw, "rewardExp", 0, MAX_U32_VAL, p) ?? 0,
+  };
+}
+
+function parseWeightedPool(raw: unknown, fieldName: "gachaPool" | "eggPool"): WeightedPoolEntry[] {
+  if (!Array.isArray(raw)) throw new Error(`root.${fieldName} must be an array`);
+  if (raw.length > MAX_WEIGHTED_POOL_ENTRIES) {
+    throw new Error(`root.${fieldName} exceeds max entries (${MAX_WEIGHTED_POOL_ENTRIES})`);
+  }
+  const seen = new Set<number>();
+  return raw.map((entry, i) => {
+    const p = `${fieldName}[${i}]`;
+    if (!isRecord(entry)) throw new Error(`${p} must be an object`);
+    assertAllowedKeys(entry, ALLOWED_WEIGHTED_POOL_ENTRY_KEYS, p);
+    const itemId = readInt(entry, "itemId", 1, MAX_U32_VAL, p);
+    const weight = readInt(entry, "weight", 1, MAX_WEIGHTED_POOL_WEIGHT, p);
+    if (seen.has(itemId)) {
+      throw new Error(`Duplicate itemId ${itemId} in root.${fieldName}`);
+    }
+    seen.add(itemId);
+    return { itemId, weight };
+  });
+}
+
+export function parseExternalConfigJson(
+  jsonText: string,
+  defaultChannelPort: number,
+  defaultSquarePort: number,
+): ExternalConfigData {
+  let root: unknown;
+  try {
+    root = JSON.parse(jsonText);
+  } catch (err) {
+    throw new Error(`Invalid JSON in external config file: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!isRecord(root)) {
+    throw new Error("External config root must be a JSON object");
+  }
+  assertAllowedKeys(root, ALLOWED_ROOT_KEYS, "root");
+
+  const out: ExternalConfigData = {};
+  if (root.motd !== undefined) {
+    out.motd = readStr(root, "motd", 240, true, "root");
+  }
+  if (root.chargeUrl !== undefined) {
+    if (typeof root.chargeUrl !== "string") {
+      throw new Error("root.chargeUrl must be a string");
+    }
+    out.chargeUrl = validateChargeUrl(root.chargeUrl, "root.chargeUrl");
+  }
+  if (root.channels !== undefined) {
+    if (!Array.isArray(root.channels) || root.channels.length === 0) {
+      throw new Error("root.channels must be a non-empty array");
+    }
+    const seenIds = new Set<number>();
+    out.channels = root.channels.map((ch, i) => {
+      const parsed = parseChannel(ch, i, defaultChannelPort, defaultSquarePort);
+      if (seenIds.has(parsed.id)) {
+        throw new Error(`Duplicate channel id ${parsed.id} in root.channels`);
+      }
+      seenIds.add(parsed.id);
+      return parsed;
+    });
+  }
+  if (root.economy !== undefined) {
+    if (!isRecord(root.economy)) throw new Error("root.economy must be an object");
+    assertAllowedKeys(root.economy, ALLOWED_ECONOMY_KEYS, "economy");
+    const econ: Partial<EconomyConfig> = {};
+    const sl = readOptInt(root.economy, "starterLucci", 0, MAX_U32_VAL, "economy");
+    const sc = readOptInt(root.economy, "starterCash", 0, MAX_U32_VAL, "economy");
+    const mf = readOptInt(root.economy, "megaphoneFee", 0, MAX_U32_VAL, "economy");
+    const cf = readOptInt(root.economy, "coupleRingFee", 0, MAX_U32_VAL, "economy");
+    const gf = readOptInt(root.economy, "guildCreateFee", 0, MAX_U32_VAL, "economy");
+    const ges = readOptInt(root.economy, "guildExpandStep", 1, 100, "economy");
+    const gml = readOptInt(root.economy, "guildMaxMemberLimit", 50, 500, "economy");
+    const mt = readOptInt(root.economy, "marketTaxBps", 0, 5000, "economy");
+    const ge = readOptInt(root.economy, "giftExpireDays", 0, 3650, "economy");
+    const er = readOptNum(root.economy, "expRate", 0.1, 100, "economy");
+    const lr = readOptNum(root.economy, "lucciRate", 0.1, 100, "economy");
+    const uep = readOptInt(root.economy, "uncatalogedExtendPrice", 0, MAX_U32_VAL, "economy");
+    const ued = readOptInt(root.economy, "uncatalogedExtendDays", 1, 3650, "economy");
+    const usl = readOptInt(root.economy, "uncatalogedSellLucci", 0, MAX_U32_VAL, "economy");
+    const gcp = readOptInt(root.economy, "gachaCashPrice", 0, MAX_U32_VAL, "economy");
+    const qlr = readOptInt(root.economy, "qmarkLucciReward", 0, MAX_U32_VAL, "economy");
+    const lbr = readOptInt(root.economy, "lucciBrickReward", 0, MAX_U32_VAL, "economy");
+    const mld = readOptInt(root.economy, "marketListingDays", 1, 365, "economy");
+    const epl = readOptInt(root.economy, "expPerLevel", 100, 1_000_000, "economy");
+    const mtl = readOptInt(root.economy, "matchTimeLimitSec", 30, 3600, "economy");
+    const mii = readOptInt(root.economy, "maxInventoryItems", 1, 5_000, "economy");
+    if (sl !== undefined) econ.starterLucci = sl;
+    if (sc !== undefined) econ.starterCash = sc;
+    if (mf !== undefined) econ.megaphoneFee = mf;
+    if (cf !== undefined) econ.coupleRingFee = cf;
+    if (gf !== undefined) econ.guildCreateFee = gf;
+    if (ges !== undefined) econ.guildExpandStep = ges;
+    if (gml !== undefined) econ.guildMaxMemberLimit = gml;
+    if (mt !== undefined) econ.marketTaxBps = mt;
+    if (ge !== undefined) econ.giftExpireDays = ge;
+    if (er !== undefined) econ.expRate = er;
+    if (lr !== undefined) econ.lucciRate = lr;
+    if (uep !== undefined) econ.uncatalogedExtendPrice = uep;
+    if (ued !== undefined) econ.uncatalogedExtendDays = ued;
+    if (usl !== undefined) econ.uncatalogedSellLucci = usl;
+    if (gcp !== undefined) econ.gachaCashPrice = gcp;
+    if (qlr !== undefined) econ.qmarkLucciReward = qlr;
+    if (lbr !== undefined) econ.lucciBrickReward = lbr;
+    if (mld !== undefined) econ.marketListingDays = mld;
+    if (epl !== undefined) econ.expPerLevel = epl;
+    if (mtl !== undefined) econ.matchTimeLimitSec = mtl;
+    if (mii !== undefined) econ.maxInventoryItems = mii;
+    out.economy = econ;
+  }
+  if (root.settlement !== undefined) {
+    if (!isRecord(root.settlement)) throw new Error("root.settlement must be an object");
+    assertAllowedKeys(root.settlement, ALLOWED_SETTLEMENT_KEYS, "settlement");
+    const st: Partial<SettlementConfig> = {};
+    const we = readOptInt(root.settlement, "winExp", 0, 100_000, "settlement");
+    const de = readOptInt(root.settlement, "drawExp", 0, 100_000, "settlement");
+    const le = readOptInt(root.settlement, "loseExp", 0, 100_000, "settlement");
+    const ke = readOptInt(root.settlement, "killExp", 0, 100_000, "settlement");
+    const wl = readOptInt(root.settlement, "winLucci", 0, 1_000_000, "settlement");
+    const dl = readOptInt(root.settlement, "drawLucci", 0, 1_000_000, "settlement");
+    const ll = readOptInt(root.settlement, "loseLucci", 0, 1_000_000, "settlement");
+    const kl = readOptInt(root.settlement, "killLucci", 0, 1_000_000, "settlement");
+    const gb = readOptInt(root.settlement, "guildMatchBonus", 0, 255, "settlement");
+    if (we !== undefined) st.winExp = we;
+    if (de !== undefined) st.drawExp = de;
+    if (le !== undefined) st.loseExp = le;
+    if (ke !== undefined) st.killExp = ke;
+    if (wl !== undefined) st.winLucci = wl;
+    if (dl !== undefined) st.drawLucci = dl;
+    if (ll !== undefined) st.loseLucci = ll;
+    if (kl !== undefined) st.killLucci = kl;
+    if (gb !== undefined) st.guildMatchBonus = gb;
+    out.settlement = st;
+  }
+  if (root.rateLimits !== undefined) {
+    if (!isRecord(root.rateLimits)) throw new Error("root.rateLimits must be an object");
+    assertAllowedKeys(root.rateLimits, ALLOWED_RATE_LIMIT_KEYS, "rateLimits");
+    const rl: Partial<RateLimitConfig> = {};
+    const lwm = readOptInt(root.rateLimits, "loginWindowMs", 1_000, 3_600_000, "rateLimits");
+    const mlf = readOptInt(root.rateLimits, "maxLoginFailsPerIp", 1, 10_000, "rateLimits");
+    const mrg = readOptInt(root.rateLimits, "maxRegistersPerIp", 1, 10_000, "rateLimits");
+    const mdc = readOptInt(root.rateLimits, "maxDupChecksPerIp", 1, 10_000, "rateLimits");
+    const mgc = readOptInt(root.rateLimits, "megaphoneCooldownMs", 0, 3_600_000, "rateLimits");
+    const rpc = readOptInt(root.rateLimits, "reportCooldownMs", 0, 3_600_000, "rateLimits");
+    const mdq = readOptInt(root.rateLimits, "maxDailyQmarkClaims", 1, 10_000, "rateLimits");
+    const qmc = readOptInt(root.rateLimits, "qmarkCooldownMs", 0, 3_600_000, "rateLimits");
+    const cwm = readOptInt(root.rateLimits, "couponWindowMs", 1_000, 3_600_000, "rateLimits");
+    const mcp = readOptInt(root.rateLimits, "maxCouponsPerWindow", 1, 1_000, "rateLimits");
+    const git = readOptInt(root.rateLimits, "guildInviteTtlMs", 5_000, 86_400_000, "rateLimits");
+    const src = readOptInt(root.rateLimits, "squareRoomCooldownMs", 0, 3_600_000, "rateLimits");
+    const chw = readOptInt(root.rateLimits, "chatWindowMs", 1_000, 3_600_000, "rateLimits");
+    const mch = readOptInt(root.rateLimits, "maxChatPerWindow", 0, 10_000, "rateLimits");
+    const scw = readOptInt(root.rateLimits, "socialWindowMs", 1_000, 3_600_000, "rateLimits");
+    const mmw = readOptInt(root.rateLimits, "maxMemosPerWindow", 0, 10_000, "rateLimits");
+    const miw = readOptInt(root.rateLimits, "maxInvitesPerWindow", 0, 10_000, "rateLimits");
+    if (lwm !== undefined) rl.loginWindowMs = lwm;
+    if (mlf !== undefined) rl.maxLoginFailsPerIp = mlf;
+    if (mrg !== undefined) rl.maxRegistersPerIp = mrg;
+    if (mdc !== undefined) rl.maxDupChecksPerIp = mdc;
+    if (mgc !== undefined) rl.megaphoneCooldownMs = mgc;
+    if (rpc !== undefined) rl.reportCooldownMs = rpc;
+    if (mdq !== undefined) rl.maxDailyQmarkClaims = mdq;
+    if (qmc !== undefined) rl.qmarkCooldownMs = qmc;
+    if (cwm !== undefined) rl.couponWindowMs = cwm;
+    if (mcp !== undefined) rl.maxCouponsPerWindow = mcp;
+    if (git !== undefined) rl.guildInviteTtlMs = git;
+    if (src !== undefined) rl.squareRoomCooldownMs = src;
+    if (chw !== undefined) rl.chatWindowMs = chw;
+    if (mch !== undefined) rl.maxChatPerWindow = mch;
+    if (scw !== undefined) rl.socialWindowMs = scw;
+    if (mmw !== undefined) rl.maxMemosPerWindow = mmw;
+    if (miw !== undefined) rl.maxInvitesPerWindow = miw;
+    out.rateLimits = rl;
+  }
+  if (root.starterItems !== undefined) {
+    if (!Array.isArray(root.starterItems) || root.starterItems.length > 64) {
+      throw new Error("root.starterItems must be an array of at most 64 items");
+    }
+    const seenStarterIds = new Set<number>();
+    out.starterItems = root.starterItems.map((raw, i) => {
+      const p = `starterItems[${i}]`;
+      if (!isRecord(raw)) throw new Error(`${p} must be an object`);
+      assertAllowedKeys(raw, ALLOWED_STARTER_ITEM_KEYS, p);
+      const itemId = readInt(raw, "itemId", 1, MAX_U32_VAL, p);
+      if (seenStarterIds.has(itemId)) {
+        throw new Error(`Duplicate itemId ${itemId} in root.starterItems`);
+      }
+      seenStarterIds.add(itemId);
+      return {
+        itemId,
+        quantity: readInt(raw, "quantity", 1, 9999, p),
+      };
+    });
+  }
+  if (root.extraShopItems !== undefined) {
+    if (!Array.isArray(root.extraShopItems)) throw new Error("root.extraShopItems must be an array");
+    const seenItemIds = new Set<number>();
+    out.extraShopItems = root.extraShopItems.map((it, i) => {
+      const parsed = parseShopItem(it, i);
+      if (seenItemIds.has(parsed.itemId)) {
+        throw new Error(`Duplicate itemId ${parsed.itemId} in root.extraShopItems`);
+      }
+      seenItemIds.add(parsed.itemId);
+      return parsed;
+    });
+  }
+  if (root.extraMaps !== undefined) {
+    if (!Array.isArray(root.extraMaps)) throw new Error("root.extraMaps must be an array");
+    const seenMapIds = new Set<number>();
+    out.extraMaps = root.extraMaps.map((m, i) => {
+      const parsed = parseMapDef(m, i);
+      if (seenMapIds.has(parsed.id)) {
+        throw new Error(`Duplicate map id ${parsed.id} in root.extraMaps`);
+      }
+      seenMapIds.add(parsed.id);
+      return parsed;
+    });
+  }
+  if (root.extraPackages !== undefined) {
+    if (!Array.isArray(root.extraPackages)) throw new Error("root.extraPackages must be an array");
+    const seenPkgPairs = new Set<string>();
+    out.extraPackages = root.extraPackages.map((pkg, i) => {
+      const parsed = parsePackageEntry(pkg, i);
+      const pairKey = `${parsed.packageItemId}:${parsed.childItemId}`;
+      if (seenPkgPairs.has(pairKey)) {
+        throw new Error(
+          `Duplicate package entry (${parsed.packageItemId} -> ${parsed.childItemId}) in root.extraPackages`,
+        );
+      }
+      seenPkgPairs.add(pairKey);
+      return parsed;
+    });
+  }
+  if (root.extraQuests !== undefined) {
+    if (!Array.isArray(root.extraQuests)) throw new Error("root.extraQuests must be an array");
+    const seenQuestIds = new Set<number>();
+    out.extraQuests = root.extraQuests.map((q, i) => {
+      const parsed = parseQuestDef(q, i);
+      if (seenQuestIds.has(parsed.questId)) {
+        throw new Error(`Duplicate questId ${parsed.questId} in root.extraQuests`);
+      }
+      seenQuestIds.add(parsed.questId);
+      return parsed;
+    });
+  }
+  if (root.gachaPool !== undefined) {
+    out.gachaPool = parseWeightedPool(root.gachaPool, "gachaPool");
+  }
+  if (root.eggPool !== undefined) {
+    out.eggPool = parseWeightedPool(root.eggPool, "eggPool");
+  }
+  if (root.guildTierThresholds !== undefined) {
+    out.guildTierThresholds = validateGuildTierThresholds(root.guildTierThresholds, "root.guildTierThresholds");
+  }
+  return out;
+}
+
+export function loadExternalConfigFile(
+  filePath: string,
+  defaultChannelPort: number,
+  defaultSquarePort: number,
+): ExternalConfigData {
+  const raw = readFileSync(filePath, "utf8");
+  return parseExternalConfigJson(raw, defaultChannelPort, defaultSquarePort);
+}

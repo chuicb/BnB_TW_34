@@ -1,0 +1,1034 @@
+/**
+ * Shared in-memory runtime world state across Login, Channel/Game, Shop/Market, and Square services.
+ */
+
+import type { EncodedSmartStream } from "../codec/smartStream.ts";
+import { isExchangeChannel, isTenSlotChannel, TW_TZ_OFFSET_MS } from "../codec/structs.ts";
+import type { ChannelDef, ServerConfig } from "../config.ts";
+import {
+  type ClientSsdBundle,
+  type MapDef,
+  type QuestDef,
+  type ResolvedWeightedPool,
+  type ShopItemDef,
+  type ShopItemRole,
+  type ShopPackageEntry,
+  applyCompiledChatFilter,
+  compileChatFilter,
+  containsChatFilterMatch,
+  decodeFilterStrings,
+  encodeChannelListStream,
+  encodeEmptyListStream,
+  encodeItemCatalogStream,
+  encodeMapListStream,
+  encodePackageMapStream,
+  encodeShopStockStream,
+  encodeShopStringTableStream,
+  loadClientSsdAssets,
+  mergeServerCatalogs,
+} from "../data/catalogs.ts";
+import type { GameDatabase } from "../db/database.ts";
+import type { ClientSession, ExchangeOffer } from "../net/session.ts";
+import { type Logger, createLogger } from "../util/logger.ts";
+
+export const AUTH_TOKEN_TTL_MS = 86_400_000; // 24 hours
+/** Hard ceiling on cached auth tokens to prevent unbounded memory growth under login floods. */
+export const MAX_AUTH_TOKENS = 16_384;
+/** TTL for Square PK / shortcut room reservations before expiry. */
+export const SQUARE_RESERVATION_TTL_MS = 60_000;
+
+export interface WorldMetrics {
+  startedAt: number;
+  tcpConnectionsAccepted: number;
+  tcpConnectionsRejected: number;
+  packetsDispatched: number;
+  framingErrors: number;
+  malformedPackets: number;
+  handlerErrors: number;
+  matchesStarted: number;
+  matchesSettled: number;
+  marketTrades: number;
+  marketTaxCollectedLucci: number;
+  maintenanceRuns: number;
+}
+
+export interface AuthTokenEntry {
+  authKey: number;
+  accountId: number;
+  charId: number;
+  username: string;
+  nickname: string;
+  targetChannelId: number;
+  targetChannelType: number;
+  /** Last non-Square channel remembered before redirecting into Square (C->S 388 -> 389 / PK). */
+  previousChannelId?: number;
+  previousChannelType?: number;
+  /** Client IP observed when this token was issued via login TCP (binds unattached UDP relay packets). */
+  issuedIp?: string;
+  issuedAt: number;
+}
+
+export interface RoomSlot {
+  slotIdx: number;
+  state: "open" | "closed" | "player" | "ai";
+  session: ClientSession | null;
+  playerIdx: number;
+  authKey: number;
+  charId: number;
+  selectedChar: number;
+  teamId: number;
+  ready: boolean;
+  aiDifficulty: number;
+  /** Exchange offer when room is an exchange room. */
+  exchangeOffer?: ExchangeOffer;
+  /** Live match counters. */
+  alive: boolean;
+  trapped: boolean;
+  kills: number;
+  /** Number of eliminations suffered this round (CSurvivalComponent S->C 155 & S->C 151 survivalB). */
+  deaths: number;
+  loaded: boolean;
+  endAcked: boolean;
+  lives: number;
+  /** Designated team captain for `gameMode === 12` (CCaptainComponent). */
+  isCaptain: boolean;
+}
+
+export interface RoomBomb {
+  bombId: number;
+  ownerSlot: number;
+  x: number;
+  y: number;
+  style: number;
+  flags: number;
+  placedAt: number;
+}
+
+export interface NetSyncObject {
+  objId: number;
+  ownerSlot: number;
+  classType: number;
+  initData: Uint8Array;
+}
+
+export interface GameRoom {
+  roomId: number;
+  roomKey: number;
+  channelId: number;
+  channelType: number;
+  kind: "battle" | "practice" | "chatting" | "exchange";
+  title: string;
+  password: string;
+  gameMode: number;
+  roomOption: number;
+  mapId: number;
+  mapCode: number;
+  maxPlayers: number;
+  hostSlot: number;
+  isPlaying: boolean;
+  /** Creation timestamp (ms) used to reap unjoined orphan empty rooms (e.g. Square PK shortcuts). */
+  createdAt: number;
+  /** Match state */
+  roundId: number;
+  randSeed: number;
+  mapSeq: number;
+  matchStartedAt: number;
+  timeLimitSec: number;
+  nextBombId: number;
+  bombs: Map<number, RoomBomb>;
+  syncObjects: Map<number, NetSyncObject>;
+  /** Slots 0..9 (0..7 standard players, 8..9 extended slots) */
+  slots: RoomSlot[];
+  /** Guards maybeEmitMatchStart so duplicate C->S 130 cannot re-emit S->C 137 or reset round timeout. */
+  matchStarted: boolean;
+  /** Guards finishMatch against double-settlement within the same round. */
+  matchSettled: boolean;
+  /** Deduplicates broken destructible bricks ("x,y") per round so CS 134 cannot farm unlimited items. */
+  brokenBricks: Set<number>;
+  /** Number of distinct teams assigned a captain at round start (`gameMode === 12`). */
+  captainTeamsAssigned: number;
+  /** Last enemy slot (`0..7`) that eliminated a designated captain this round, or `0xffffffff`. */
+  captainKillerSlot: number;
+  /** Completed StageClear wave advances (`C->S 128`, `stageVal > 0`) this round (`gameMode === 14`). */
+  stageClearWave: number;
+  /** Deduplicated destroyed NPC sync object IDs (`C->S 138`) this round (`gameMode === 14`). */
+  stageClearNpcKills: Set<number>;
+  /** Painted/captured tile ownership `((y & 0xff) << 8) | (x & 0xff) -> teamId` (`gameMode === 2` CBulaComponent). */
+  bulaTiles: Map<number, number>;
+  /** One-shot map-load timeout timer (auto-starts round if a player stalls without C->S 130). */
+  matchLoadTimer?: ReturnType<typeof setTimeout>;
+  /** Wall-clock ms when all non-host human slots became ready in a waiting battle room (AFK host tracker). */
+  allReadySinceMs?: number;
+  /** Wall-clock ms when `S->C 118` (BanChiefWarning kind=0) was emitted to the idle host. */
+  hostWarnedAtMs?: number;
+  /** One-shot round timeout timer (auto-draws when timeLimitSec elapses). */
+  matchTimeoutTimer?: ReturnType<typeof setTimeout>;
+  /** One-shot post-match S->C 185 probe timer (cleared on C->S 146 completion or room close). */
+  matchReturnTimer?: ReturnType<typeof setTimeout>;
+  /** One-shot post-probe fallback timer forcing return to prepare room if a player withholds C->S 146. */
+  matchForceReturnTimer?: ReturnType<typeof setTimeout>;
+}
+
+export interface SquarePlayerState {
+  slotIdx: number;
+  session: ClientSession;
+  authKey: number;
+  charId: number;
+  selectedChar: number;
+  teamOrColor: number;
+  x: number;
+  y: number;
+  dir: number;
+  state: number;
+}
+
+/**
+ * Persistent Square Domino chain state matching CDominoManager (`SC 343` sub_5E9DC0, `SC 346` sub_5F6947, `SC 347` sub_5F637F).
+ * Direction table from CA.exe `dword_8C81BC` (8 x int32):
+ *   0 = (-1, 0) left, 1 = (0, -1) up, 2 = (+1, 0) right, 3 = (0, +1) down.
+ */
+export interface DominoState {
+  id: number;
+  startX: number;
+  startY: number;
+  headX: number;
+  headY: number;
+  /** Last appended dir (0..3), or -2 when no links appended yet. */
+  lastDir: number;
+  dirs: number[];
+  /** 0 = idle/building, 2 = toppling/ignited (emits trailing u32 igniteTick in SC 343). */
+  state: number;
+  igniteTick: number;
+  /** Optional creator character ID for per-player Square domino cap enforcement. */
+  ownerCharId?: number;
+  /** Wall-clock ms when ignited (`state = 2`) for post-topple TTL pruning (0/undefined = manual test override). */
+  ignitedAtMs?: number;
+}
+
+export class WorldState {
+  public readonly config: ServerConfig;
+  public readonly db: GameDatabase;
+
+  /** Pre-built cached SmartStreams ready to send on wire. */
+  public readonly channelListStream: EncodedSmartStream;
+  public readonly mapListStream: EncodedSmartStream;
+  public readonly itemCatalogStream: EncodedSmartStream;
+  public readonly shopStockStream: EncodedSmartStream;
+  public readonly packageMapStream: EncodedSmartStream;
+  public readonly shopStringTableStream: EncodedSmartStream;
+  public readonly emptyListStream: EncodedSmartStream;
+  /** Optional real client .ssd tables for C->S 0 dynamic resource sync. */
+  public readonly ssdAssets: ClientSsdBundle;
+
+  /** Active TCP sessions across all listeners. */
+  public readonly sessions = new Set<ClientSession>();
+  /** Auth tokens issued at login for cross-server handoff (C->S 6 / C->S 37). */
+  public readonly authTokens = new Map<number, AuthTokenEntry>();
+
+  /** Rooms indexed by channelId -> (roomId -> GameRoom). */
+  public readonly roomsByChannel = new Map<number, Map<number, GameRoom>>();
+
+  /** Square (Secret Garden) connected players by slotIdx. */
+  public readonly squarePlayers = new Map<number, SquarePlayerState>();
+  public readonly squareDominoes = new Map<number, DominoState>();
+  /** Pending Square water-bomb detonation timers (bombId -> timeout) emitting S->C 339. */
+  public readonly squareBombTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  /** Owner Square slot index for each active ticking bomb (bombId -> slotIdx) for per-player caps. */
+  public readonly squareBombOwnerById = new Map<number, number>();
+  /** Per-character QMark roulette anti-farm tracker (survives socket reconnect). */
+  public readonly lastQmarkByCharId = new Map<number, number>();
+  /** Per-character daily QMark roulette claim count ("charId" -> { day, count }). */
+  public readonly dailyQmarkByCharId = new Map<number, { day: number; count: number }>();
+  /** Per-character megaphone cooldown tracker (survives socket reconnect). */
+  public readonly lastMegaphoneByCharId = new Map<number, number>();
+  /** Per-character player-report cooldown tracker (survives socket reconnect). */
+  public readonly lastReportByCharId = new Map<number, number>();
+  /** Per-account coupon redemption attempt timestamps (sliding window, isolated per server instance). */
+  public readonly couponAttemptsByAccount = new Map<number, number[]>();
+  public readonly chatAttemptsByAccount = new Map<number, number[]>();
+  public readonly memoAttemptsByAccount = new Map<number, number[]>();
+  public readonly inviteAttemptsByAccount = new Map<number, number[]>();
+  /** Per-IP failed login attempt timestamps (sliding window against password stuffing). */
+  public readonly loginFailuresByIp = new Map<string, number[]>();
+  /** Per-IP unauthenticated account registration timestamps (sliding window against account flood). */
+  public readonly registerAttemptsByIp = new Map<string, number[]>();
+  /** Per-IP account/nickname duplicate-check timestamps (C->S 3 / C->S 34 anti-enumeration). */
+  public readonly dupCheckAttemptsByIp = new Map<string, number[]>();
+  /** Decoded phrases from `filterstr.ssd` when `config.enableChatFilter` is enabled. */
+  public readonly chatFilterWords: readonly string[];
+  private readonly chatFilterRegex: RegExp | null;
+  /** Per-instance merged shop items (`DEFAULT_SHOP_ITEMS` + `config.extraShopItems`). */
+  public readonly shopItems: readonly ShopItemDef[];
+  /** Per-instance shop item lookup map (includes external JSON overrides). */
+  public readonly shopItemMap: ReadonlyMap<number, ShopItemDef>;
+  /** Per-instance merged maps (`DEFAULT_MAPS` + `config.extraMaps`). */
+  public readonly maps: readonly MapDef[];
+  /** Per-instance map lookup map (includes external JSON overrides). */
+  public readonly mapDefMap: ReadonlyMap<number, MapDef>;
+  /** Per-instance merged shop package mappings (`DEFAULT_SHOP_PACKAGES` + `config.extraPackages`). */
+  public readonly packages: readonly ShopPackageEntry[];
+  /** Per-instance package lookup map keyed by `packageItemId`. */
+  public readonly packageMap: ReadonlyMap<number, readonly ShopPackageEntry[]>;
+  /** Per-instance merged quest reward entries (`DEFAULT_QUESTS` + `config.extraQuests`). */
+  public readonly quests: readonly QuestDef[];
+  /** Per-instance quest reward lookup map keyed by `questId`. */
+  public readonly questMap: ReadonlyMap<number, QuestDef>;
+  /** Optional validated weighted pool for C->S 310 gachapon spins (`null` = default category <= 10 uniform). */
+  public readonly gachaPool: ResolvedWeightedPool | null;
+  /** Optional validated weighted pool for C->S 315 surprise eggs & C->S 316 preview (`null` = default uniform / empty). */
+  public readonly eggPool: ResolvedWeightedPool | null;
+  /** Structured logger (`text` or `json` NDJSON via `BNB_LOG_FORMAT`). */
+  public readonly logger: Logger;
+  /** Runtime operational counters served on `/metrics`. */
+  public readonly metrics: WorldMetrics = {
+    startedAt: Date.now(),
+    tcpConnectionsAccepted: 0,
+    tcpConnectionsRejected: 0,
+    packetsDispatched: 0,
+    framingErrors: 0,
+    malformedPackets: 0,
+    handlerErrors: 0,
+    matchesStarted: 0,
+    matchesSettled: 0,
+    marketTrades: 0,
+    marketTaxCollectedLucci: 0,
+    maintenanceRuns: 0,
+  };
+  /** Square PK / shortcut room reservations: "roomId:roomKey" -> { channelId, allowedCharIds (empty = open) }. */
+  public readonly squareReservedRooms = new Map<
+    string,
+    { channelId: number; allowedCharIds: Set<number>; createdAt: number }
+  >();
+  public squareGlobalState = 0;
+  public squareNextDominoId = 1;
+  public squareNextItemSeq = 1;
+  public squareNextBombId = 1;
+
+  private nextRoomKey = 0x500001;
+  private nextRoundId = 1;
+  private nextSquareSlot = 1;
+
+  constructor(config: ServerConfig, db: GameDatabase) {
+    this.config = config;
+    this.db = db;
+    this.logger = createLogger({ format: config.logFormat, verbose: config.verbose });
+
+    const merged = mergeServerCatalogs(config);
+    this.shopItems = merged.shopItems;
+    this.shopItemMap = merged.shopItemMap;
+    this.maps = merged.maps;
+    this.mapDefMap = merged.mapDefMap;
+    this.packages = merged.packages;
+    this.packageMap = merged.packageMap;
+    this.quests = merged.quests;
+    this.questMap = merged.questMap;
+    this.gachaPool = merged.gachaPool;
+    this.eggPool = merged.eggPool;
+
+    this.channelListStream = encodeChannelListStream(config.channels);
+    this.mapListStream = encodeMapListStream([...this.maps]);
+    this.itemCatalogStream = encodeItemCatalogStream([...this.shopItems]);
+    this.shopStockStream = encodeShopStockStream([...this.shopItems]);
+    this.packageMapStream = encodePackageMapStream([...this.packages]);
+    this.shopStringTableStream = encodeShopStringTableStream([...this.shopItems]);
+    this.emptyListStream = encodeEmptyListStream();
+    this.ssdAssets = loadClientSsdAssets(config.assetsDir, {
+      host: config.publicIp,
+      port: config.loginPort,
+    });
+    this.chatFilterWords =
+      config.enableChatFilter && this.ssdAssets.filterstr
+        ? decodeFilterStrings(this.ssdAssets.filterstr.encoded)
+        : [];
+    this.chatFilterRegex = compileChatFilter(this.chatFilterWords);
+    for (const ch of config.channels) {
+      this.roomsByChannel.set(ch.id, new Map());
+    }
+  }
+
+  public getShopItemIdsByRole(role: ShopItemRole): number[] {
+    return this.shopItems.filter((i) => i.role === role).map((i) => i.itemId);
+  }
+
+  /** Apply opt-in `filterstr.ssd` masking when `config.enableChatFilter` is enabled. */
+  public filterChat(text: string): string {
+    return applyCompiledChatFilter(text, this.chatFilterRegex);
+  }
+
+  /** Test whether `text` matches any opt-in `filterstr.ssd` phrase (false when filter disabled). */
+  public containsFilteredWord(text: string): boolean {
+    return containsChatFilterMatch(text, this.chatFilterRegex);
+  }
+
+  public getMetricsSnapshot(now = Date.now()) {
+    const sessionsByService = { login: 0, channel: 0, shop: 0, square: 0 };
+    let activeSessions = 0;
+    for (const s of this.sessions) {
+      if (s.closed) continue;
+      activeSessions++;
+      sessionsByService[s.service]++;
+    }
+    let rooms = 0;
+    let activeMatches = 0;
+    for (const chRooms of this.roomsByChannel.values()) {
+      rooms += chRooms.size;
+      for (const rm of chRooms.values()) {
+        if (rm.isPlaying) activeMatches++;
+      }
+    }
+    const activeSquarePlayers = this.countSquarePlayers();
+    const channels = this.config.channels.map((ch) => ({
+      id: ch.id,
+      name: ch.name,
+      users: ch.isSquare ? activeSquarePlayers : this.countChannelUsers(ch.id),
+      maxUsers: ch.maxUsers,
+      isSquare: Boolean(ch.isSquare),
+    }));
+    return {
+      status: "ok" as const,
+      uptimeSec: Math.max(0, Math.floor((now - this.metrics.startedAt) / 1000)),
+      sessions: activeSessions,
+      sessionsByService,
+      rooms,
+      activeMatches,
+      squarePlayers: activeSquarePlayers,
+      authTokens: this.authTokens.size,
+      catalogItems: this.shopItems.length,
+      catalogMaps: this.maps.length,
+      channels,
+      counters: { ...this.metrics },
+    };
+  }
+
+  public formatPrometheusMetrics(now = Date.now()): string {
+    const snap = this.getMetricsSnapshot(now);
+    const lines = [
+      `# TYPE bnb_uptime_seconds gauge`,
+      `bnb_uptime_seconds ${snap.uptimeSec}`,
+      `# TYPE bnb_sessions_active gauge`,
+      `bnb_sessions_active ${snap.sessions}`,
+      `# TYPE bnb_sessions_by_service gauge`,
+      `bnb_sessions_by_service{service="login"} ${snap.sessionsByService.login}`,
+      `bnb_sessions_by_service{service="channel"} ${snap.sessionsByService.channel}`,
+      `bnb_sessions_by_service{service="shop"} ${snap.sessionsByService.shop}`,
+      `bnb_sessions_by_service{service="square"} ${snap.sessionsByService.square}`,
+      `# TYPE bnb_rooms_active gauge`,
+      `bnb_rooms_active ${snap.rooms}`,
+      `# TYPE bnb_matches_active gauge`,
+      `bnb_matches_active ${snap.activeMatches}`,
+      `# TYPE bnb_square_players gauge`,
+      `bnb_square_players ${snap.squarePlayers}`,
+      `# TYPE bnb_auth_tokens gauge`,
+      `bnb_auth_tokens ${snap.authTokens}`,
+      `# TYPE bnb_tcp_connections_accepted_total counter`,
+      `bnb_tcp_connections_accepted_total ${snap.counters.tcpConnectionsAccepted}`,
+      `# TYPE bnb_tcp_connections_rejected_total counter`,
+      `bnb_tcp_connections_rejected_total ${snap.counters.tcpConnectionsRejected}`,
+      `# TYPE bnb_packets_dispatched_total counter`,
+      `bnb_packets_dispatched_total ${snap.counters.packetsDispatched}`,
+      `# TYPE bnb_framing_errors_total counter`,
+      `bnb_framing_errors_total ${snap.counters.framingErrors}`,
+      `# TYPE bnb_malformed_packets_total counter`,
+      `bnb_malformed_packets_total ${snap.counters.malformedPackets}`,
+      `# TYPE bnb_handler_errors_total counter`,
+      `bnb_handler_errors_total ${snap.counters.handlerErrors}`,
+      `# TYPE bnb_matches_started_total counter`,
+      `bnb_matches_started_total ${snap.counters.matchesStarted}`,
+      `# TYPE bnb_matches_settled_total counter`,
+      `bnb_matches_settled_total ${snap.counters.matchesSettled}`,
+      `# TYPE bnb_market_trades_total counter`,
+      `bnb_market_trades_total ${snap.counters.marketTrades}`,
+      `# TYPE bnb_market_tax_collected_lucci_total counter`,
+      `bnb_market_tax_collected_lucci_total ${snap.counters.marketTaxCollectedLucci}`,
+      `# TYPE bnb_maintenance_runs_total counter`,
+      `bnb_maintenance_runs_total ${snap.counters.maintenanceRuns}`,
+    ];
+    return `${lines.join("\n")}\n`;
+  }
+
+  public getChannel(channelId: number): ChannelDef | undefined {
+    return this.config.channels.find((c) => c.id === channelId);
+  }
+
+  public allocateAuthKey(): number {
+    const buf = new Uint32Array(1);
+    for (let attempt = 0; attempt < 64; attempt++) {
+      crypto.getRandomValues(buf);
+      const key = (buf[0]! & 0x7fffffff) >>> 0;
+      if (key === 0) continue;
+      if (this.authTokens.has(key)) continue;
+      let inUse = false;
+      for (const s of this.sessions) {
+        if (s.players.some((p) => p.authKey === key)) {
+          inUse = true;
+          break;
+        }
+      }
+      if (!inUse) return key;
+    }
+    throw new Error("Failed to allocate unique CSPRNG authKey");
+  }
+
+  /** Refresh cached CharacterRow across all active sessions (channel/shop/square/login). */
+  public syncCharacterCache(charId: number): void {
+    const fresh = this.db.getCharacterById(charId);
+    if (!fresh) return;
+    for (const s of this.sessions) {
+      for (const p of s.players) {
+        if (p.character.id === charId) p.character = fresh;
+      }
+    }
+  }
+
+  /** Refresh cached AccountRow across all active sessions. */
+  public syncAccountCache(accountId: number): void {
+    const fresh = this.db.getAccountById(accountId);
+    if (!fresh) return;
+    for (const s of this.sessions) {
+      for (const p of s.players) {
+        if (p.account.id === accountId) p.account = fresh;
+      }
+    }
+  }
+
+  public clearRoomTimers(room: GameRoom): void {
+    if (room.matchLoadTimer) {
+      clearTimeout(room.matchLoadTimer);
+      room.matchLoadTimer = undefined;
+    }
+    if (room.matchTimeoutTimer) {
+      clearTimeout(room.matchTimeoutTimer);
+      room.matchTimeoutTimer = undefined;
+    }
+    if (room.matchReturnTimer) {
+      clearTimeout(room.matchReturnTimer);
+      room.matchReturnTimer = undefined;
+    }
+    if (room.matchForceReturnTimer) {
+      clearTimeout(room.matchForceReturnTimer);
+      room.matchForceReturnTimer = undefined;
+    }
+  }
+
+  /** Clear all active room & Square timers on server shutdown. */
+  public clearAllTimers(): void {
+    for (const rooms of this.roomsByChannel.values()) {
+      for (const room of rooms.values()) {
+        this.clearRoomTimers(room);
+      }
+    }
+    this.clearSquareBombTimers();
+  }
+
+  public clearSquareBombTimers(): void {
+    for (const t of this.squareBombTimers.values()) clearTimeout(t);
+    this.squareBombTimers.clear();
+    this.squareBombOwnerById.clear();
+  }
+
+  /** Validate an auth token against AUTH_TOKEN_TTL_MS, pruning if expired. */
+  public getValidAuthToken(authKey: number, now = Date.now()): AuthTokenEntry | undefined {
+    const tok = this.authTokens.get(authKey);
+    if (!tok) return undefined;
+    if (now - tok.issuedAt > AUTH_TOKEN_TTL_MS) {
+      this.authTokens.delete(authKey);
+      return undefined;
+    }
+    return tok;
+  }
+
+  /** Revoke all auth tokens belonging to an account (called on logout / password change / ban). */
+  public revokeAuthTokensForAccount(accountId: number): number {
+    let removed = 0;
+    for (const [key, tok] of this.authTokens) {
+      if (tok.accountId === accountId) {
+        this.authTokens.delete(key);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  /** Update cached nickname inside authTokens after rename (C->S 287). */
+  public updateAuthTokenNickname(charId: number, newNickname: string): void {
+    for (const tok of this.authTokens.values()) {
+      if (tok.charId === charId) tok.nickname = newNickname;
+    }
+    for (const s of this.sessions) {
+      if (s.closed) continue;
+      if (s.pendingGuildInvite) {
+        if (s.pendingGuildInvite.fromCharId === charId) s.pendingGuildInvite.fromName = newNickname;
+        if (s.pendingGuildInvite.targetCharId === charId) s.pendingGuildInvite.targetName = newNickname;
+      }
+      for (const prop of s.pendingProposals.values()) {
+        if (prop.fromCharId === charId) prop.fromName = newNickname;
+      }
+    }
+  }
+
+  /** Close any other live connection on the same TCP service holding the same authKey or accountId. */
+  public closeDuplicateServiceSessions(
+    service: ClientSession["service"],
+    authKey: number,
+    exceptSession: ClientSession,
+    accountId?: number,
+  ): ClientSession[] {
+    const dupes: ClientSession[] = [];
+    for (const s of [...this.sessions]) {
+      if (s === exceptSession || s.service !== service || s.closed) continue;
+      if (s.players.some((p) => p.authKey === authKey || (accountId !== undefined && p.account.id === accountId))) {
+        dupes.push(s);
+        s.close();
+      }
+    }
+    return dupes;
+  }
+
+  public issueAuthToken(
+    entry: Omit<AuthTokenEntry, "authKey" | "issuedAt">,
+    maxTokens = MAX_AUTH_TOKENS,
+  ): AuthTokenEntry {
+    const now = Date.now();
+    // Prune stale tokens (>24h old and no longer held by any active session) to bound memory over long uptimes.
+    if (this.authTokens.size > 1000 || this.authTokens.size >= maxTokens) {
+      this.pruneStaleAuthTokens(now, AUTH_TOKEN_TTL_MS);
+    }
+    // Hard-cap eviction: if still at/above capacity inside the 24h TTL window, evict oldest inactive tokens first.
+    if (this.authTokens.size >= maxTokens) {
+      const activeKeys = new Set<number>();
+      for (const s of this.sessions) {
+        if (s.closed) continue;
+        for (const pl of s.players) activeKeys.add(pl.authKey);
+      }
+      for (const key of this.authTokens.keys()) {
+        if (this.authTokens.size < maxTokens) break;
+        if (!activeKeys.has(key)) this.authTokens.delete(key);
+      }
+    }
+    const token: AuthTokenEntry = {
+      ...entry,
+      authKey: this.allocateAuthKey(),
+      issuedAt: now,
+    };
+    this.authTokens.set(token.authKey, token);
+    return token;
+  }
+
+  public pruneStaleAuthTokens(now = Date.now(), maxAgeMs = 86_400_000): number {
+    const activeKeys = new Set<number>();
+    for (const s of this.sessions) {
+      if (s.closed) continue;
+      for (const pl of s.players) activeKeys.add(pl.authKey);
+    }
+    let removed = 0;
+    for (const [key, tok] of this.authTokens) {
+      if (now - tok.issuedAt > maxAgeMs && !activeKeys.has(key)) {
+        this.authTokens.delete(key);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  /** Prune expired entries from per-character/account/IP rate-limit trackers to keep memory bounded. */
+  /** Consume one slot in a per-account sliding-window limiter (`maxCount <= 0` disables limiting). */
+  public consumeSlidingWindow(
+    tracker: Map<number, number[]>,
+    key: number,
+    windowMs: number,
+    maxCount: number,
+    now = Date.now(),
+  ): boolean {
+    if (maxCount <= 0) return true;
+    const cutoff = now - Math.max(1, windowMs);
+    const prev = tracker.get(key);
+    const recent = prev ? prev.filter((ts) => ts > cutoff && ts <= now) : [];
+    if (recent.length >= maxCount) {
+      tracker.set(key, recent);
+      return false;
+    }
+    recent.push(now);
+    tracker.set(key, recent);
+    return true;
+  }
+
+  public allowChatBurst(accountId: number, now = Date.now()): boolean {
+    const rl = this.config.rateLimits;
+    return this.consumeSlidingWindow(this.chatAttemptsByAccount, accountId, rl.chatWindowMs, rl.maxChatPerWindow, now);
+  }
+
+  public allowMemoBurst(accountId: number, now = Date.now()): boolean {
+    const rl = this.config.rateLimits;
+    return this.consumeSlidingWindow(this.memoAttemptsByAccount, accountId, rl.socialWindowMs, rl.maxMemosPerWindow, now);
+  }
+
+  public allowInviteBurst(accountId: number, now = Date.now()): boolean {
+    const rl = this.config.rateLimits;
+    return this.consumeSlidingWindow(
+      this.inviteAttemptsByAccount,
+      accountId,
+      rl.socialWindowMs,
+      rl.maxInvitesPerWindow,
+      now,
+    );
+  }
+
+  public pruneRateLimitTrackers(now = Date.now()): void {
+    const rl = this.config.rateLimits;
+    const qmarkCutoff = now - Math.max(60_000, rl.qmarkCooldownMs);
+    for (const [k, ts] of this.lastQmarkByCharId) {
+      if (ts < qmarkCutoff) this.lastQmarkByCharId.delete(k);
+    }
+    const twDay = Math.floor((now + TW_TZ_OFFSET_MS) / 86_400_000);
+    for (const [k, rec] of this.dailyQmarkByCharId) {
+      if (rec.day !== twDay) this.dailyQmarkByCharId.delete(k);
+    }
+    const megaCutoff = now - Math.max(60_000, rl.megaphoneCooldownMs);
+    for (const [k, ts] of this.lastMegaphoneByCharId) {
+      if (ts < megaCutoff) this.lastMegaphoneByCharId.delete(k);
+    }
+    const reportCutoff = now - Math.max(60_000, rl.reportCooldownMs);
+    for (const [k, ts] of this.lastReportByCharId) {
+      if (ts < reportCutoff) this.lastReportByCharId.delete(k);
+    }
+    const couponCutoff = now - rl.couponWindowMs;
+    for (const [k, arr] of this.couponAttemptsByAccount) {
+      const kept = arr.filter((ts) => ts >= couponCutoff);
+      if (kept.length === 0) this.couponAttemptsByAccount.delete(k);
+      else if (kept.length !== arr.length) this.couponAttemptsByAccount.set(k, kept);
+    }
+    const chatCutoff = now - rl.chatWindowMs;
+    for (const [k, arr] of this.chatAttemptsByAccount) {
+      const kept = arr.filter((ts) => ts >= chatCutoff);
+      if (kept.length === 0) this.chatAttemptsByAccount.delete(k);
+      else if (kept.length !== arr.length) this.chatAttemptsByAccount.set(k, kept);
+    }
+    const socialCutoff = now - rl.socialWindowMs;
+    for (const map of [this.memoAttemptsByAccount, this.inviteAttemptsByAccount]) {
+      for (const [k, arr] of map) {
+        const kept = arr.filter((ts) => ts >= socialCutoff);
+        if (kept.length === 0) map.delete(k);
+        else if (kept.length !== arr.length) map.set(k, kept);
+      }
+    }
+    const loginCutoff = now - rl.loginWindowMs;
+    for (const [ip, arr] of this.loginFailuresByIp) {
+      const kept = arr.filter((ts) => ts >= loginCutoff);
+      if (kept.length === 0) this.loginFailuresByIp.delete(ip);
+      else if (kept.length !== arr.length) this.loginFailuresByIp.set(ip, kept);
+    }
+    for (const [ip, arr] of this.registerAttemptsByIp) {
+      const kept = arr.filter((ts) => ts >= loginCutoff);
+      if (kept.length === 0) this.registerAttemptsByIp.delete(ip);
+      else if (kept.length !== arr.length) this.registerAttemptsByIp.set(ip, kept);
+    }
+    for (const [ip, arr] of this.dupCheckAttemptsByIp) {
+      const kept = arr.filter((ts) => ts >= loginCutoff);
+      if (kept.length === 0) this.dupCheckAttemptsByIp.delete(ip);
+      else if (kept.length !== arr.length) this.dupCheckAttemptsByIp.set(ip, kept);
+    }
+  }
+
+  public findOnlineByAccountId(accountId: number, service?: ClientSession["service"]): ClientSession | undefined {
+    for (const s of this.sessions) {
+      if (s.closed) continue;
+      if (service && s.service !== service) continue;
+      if (s.players.some((p) => p.account.id === accountId)) return s;
+    }
+    return undefined;
+  }
+
+  /** Strict service lookup — never falls back to another TCP service. */
+  public findOnlineOnService(charId: number, service: ClientSession["service"]): ClientSession | undefined {
+    for (const s of this.sessions) {
+      if (!s.closed && s.service === service && s.players.some((p) => p.character.id === charId)) return s;
+    }
+    return undefined;
+  }
+
+  /** Locate an online gameplay session (channel -> shop -> square), excluding pre-channel login sockets. */
+  public findOnlineGameplay(charId: number): ClientSession | undefined {
+    return (
+      this.findOnlineOnService(charId, "channel") ??
+      this.findOnlineOnService(charId, "shop") ??
+      this.findOnlineOnService(charId, "square")
+    );
+  }
+
+  /** Strict service nickname lookup — never falls back to another TCP service. */
+  public findOnlineByNicknameOnService(
+    nickname: string,
+    service: ClientSession["service"],
+  ): ClientSession | undefined {
+    const lower = nickname.toLowerCase();
+    for (const s of this.sessions) {
+      if (!s.closed && s.service === service && s.players.some((p) => p.character.nickname.toLowerCase() === lower)) {
+        return s;
+      }
+    }
+    return undefined;
+  }
+
+  public countSquarePlayers(): number {
+    let count = 0;
+    for (const sp of this.squarePlayers.values()) {
+      if (!sp.session.closed) count++;
+    }
+    return count;
+  }
+
+  public countChannelUsers(channelId: number): number {
+    let count = 0;
+    for (const s of this.sessions) {
+      if (!s.closed && s.service === "channel" && s.isAuthenticated && s.channelId === channelId) {
+        count += s.players.length;
+      }
+    }
+    return count;
+  }
+
+  public getLobbySessions(channelId: number): ClientSession[] {
+    const out: ClientSession[] = [];
+    for (const s of this.sessions) {
+      if (!s.closed && s.service === "channel" && s.isAuthenticated && s.channelId === channelId && s.roomId === null) {
+        out.push(s);
+      }
+    }
+    return out;
+  }
+
+  public getChannelSessions(channelId: number): ClientSession[] {
+    const out: ClientSession[] = [];
+    for (const s of this.sessions) {
+      if (!s.closed && s.service === "channel" && s.isAuthenticated && s.channelId === channelId) {
+        out.push(s);
+      }
+    }
+    return out;
+  }
+
+  public getGuildOnlineSessions(guildId: number): ClientSession[] {
+    if (guildId <= 0) return [];
+    const out: ClientSession[] = [];
+    for (const s of this.sessions) {
+      if (
+        !s.closed &&
+        s.isAuthenticated &&
+        s.service !== "login" &&
+        s.players.some((p) => p.character.guild_id === guildId)
+      ) {
+        out.push(s);
+      }
+    }
+    return out;
+  }
+
+  public getChannelRooms(channelId: number): Map<number, GameRoom> {
+    let map = this.roomsByChannel.get(channelId);
+    if (!map) {
+      map = new Map();
+      this.roomsByChannel.set(channelId, map);
+    }
+    return map;
+  }
+
+  public getRoom(channelId: number, roomId: number): GameRoom | undefined {
+    return this.roomsByChannel.get(channelId)?.get(roomId);
+  }
+
+  public createRoom(opts: {
+    channelId: number;
+    channelType: number;
+    kind: GameRoom["kind"];
+    title: string;
+    password: string;
+    gameMode: number;
+    roomOption: number;
+    mapId: number;
+    maxPlayers?: number;
+  }): GameRoom | null {
+    const rooms = this.getChannelRooms(opts.channelId);
+    let roomId = -1;
+    for (let id = 1; id <= 255; id++) {
+      if (!rooms.has(id)) {
+        roomId = id;
+        break;
+      }
+    }
+    if (roomId < 0) {
+      // Reclaim stale 0-player rooms (e.g. unjoined Square PK rooms) before failing with full channel.
+      this.reapOrphanRooms(60_000);
+      for (let id = 1; id <= 255; id++) {
+        if (!rooms.has(id)) {
+          roomId = id;
+          break;
+        }
+      }
+    }
+    if (roomId < 0) return null;
+
+    const defaultMax =
+      opts.kind === "exchange" ? 2 : opts.kind === "chatting" ? 12 : 8;
+    const requestedMax =
+      opts.maxPlayers !== undefined && Number.isFinite(opts.maxPlayers)
+        ? Math.trunc(opts.maxPlayers)
+        : defaultMax;
+    const slotCap =
+      opts.kind === "exchange"
+        ? 2
+        : opts.kind === "chatting" || isExchangeChannel(opts.channelType)
+          ? 12
+          : isTenSlotChannel(opts.channelType)
+            ? 10
+            : 8;
+    const maxPlayers = Math.max(1, Math.min(slotCap, requestedMax));
+    const safeMapId =
+      Number.isInteger(opts.mapId) && opts.mapId >= 1 && opts.mapId <= 0xffff_ffff ? opts.mapId : 1;
+    const slots: RoomSlot[] = [];
+    for (let i = 0; i < Math.max(10, slotCap); i++) {
+      slots.push({
+        slotIdx: i,
+        state: i < maxPlayers ? "open" : "closed",
+        session: null,
+        playerIdx: 0,
+        authKey: 0,
+        charId: 0,
+        selectedChar: 0,
+        teamId: i % 2,
+        ready: false,
+        aiDifficulty: 1,
+        alive: false,
+        trapped: false,
+        kills: 0,
+        deaths: 0,
+        loaded: false,
+        endAcked: false,
+        lives: 1,
+        isCaptain: false,
+      });
+    }
+
+    const cleanTitle = opts.title.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60);
+    const cleanPassword = opts.password.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 24);
+    const roomKey = this.nextRoomKey;
+    this.nextRoomKey = this.nextRoomKey >= 0x7fffffff ? 0x500001 : this.nextRoomKey + 1;
+    const room: GameRoom = {
+      roomId,
+      roomKey,
+      channelId: opts.channelId,
+      channelType: opts.channelType,
+      kind: opts.kind,
+      title: cleanTitle || `爆爆王房間 #${roomId}`,
+      password: cleanPassword,
+      gameMode: opts.gameMode,
+      roomOption: opts.roomOption,
+      mapId: safeMapId,
+      mapCode: safeMapId & 0xffff,
+      maxPlayers,
+      hostSlot: 0,
+      isPlaying: false,
+      createdAt: Date.now(),
+      roundId: 0,
+      randSeed: 0,
+      mapSeq: 0,
+      matchStartedAt: 0,
+      timeLimitSec: this.config.economy.matchTimeLimitSec,
+      nextBombId: 1,
+      bombs: new Map(),
+      syncObjects: new Map(),
+      slots,
+      matchStarted: false,
+      matchSettled: false,
+      brokenBricks: new Set(),
+      captainTeamsAssigned: 0,
+      captainKillerSlot: 0xffffffff,
+      stageClearWave: 0,
+      stageClearNpcKills: new Set(),
+      bulaTiles: new Map(),
+    };
+    rooms.set(roomId, room);
+    return room;
+  }
+
+  public nextRoundNumber(): number {
+    const id = this.nextRoundId >= 1 && this.nextRoundId <= 0xffff_ffff ? this.nextRoundId : 1;
+    this.nextRoundId = id >= 0xffff_ffff ? 1 : id + 1;
+    return id;
+  }
+
+  public countRoomPlayers(room: GameRoom): number {
+    let n = 0;
+    for (const sl of room.slots) {
+      if (sl.state === "player") n++;
+    }
+    return n;
+  }
+
+  public getRoomSessions(room: GameRoom): ClientSession[] {
+    const seen = new Set<ClientSession>();
+    for (const sl of room.slots) {
+      if (sl.state === "player" && sl.session && !sl.session.closed) {
+        seen.add(sl.session);
+      }
+    }
+    return [...seen];
+  }
+
+  /**
+   * Returns `true` when `room` has an unexpired private Square PK reservation (`allowedCharIds.size > 0`)
+   * that does not include any player in `session`. Lazily prunes expired entries.
+   */
+  public isRoomReservedForOther(room: GameRoom, session: ClientSession, now = Date.now()): boolean {
+    const key = `${room.roomId}:${room.roomKey}`;
+    const res = this.squareReservedRooms.get(key);
+    if (!res) return false;
+    if (now - res.createdAt > SQUARE_RESERVATION_TTL_MS) {
+      this.squareReservedRooms.delete(key);
+      return false;
+    }
+    if (res.allowedCharIds.size === 0) return false;
+    return !session.players.some((pl) => res.allowedCharIds.has(pl.character.id));
+  }
+
+  public deleteRoomIfEmpty(room: GameRoom): boolean {
+    if (this.countRoomPlayers(room) > 0) return false;
+    this.clearRoomTimers(room);
+    this.squareReservedRooms.delete(`${room.roomId}:${room.roomKey}`);
+    this.roomsByChannel.get(room.channelId)?.delete(room.roomId);
+    return true;
+  }
+
+  /** Reclaim 0-player non-playing rooms older than `maxEmptyAgeMs` and sweep expired Square PK reservations. */
+  public reapOrphanRooms(
+    maxEmptyAgeMs = 60_000,
+    now = Date.now(),
+    onDeleted?: (room: GameRoom) => void,
+  ): number {
+    let reaped = 0;
+    for (const rooms of this.roomsByChannel.values()) {
+      for (const room of [...rooms.values()]) {
+        if (!room.isPlaying && this.countRoomPlayers(room) === 0 && now - room.createdAt >= maxEmptyAgeMs) {
+          if (this.deleteRoomIfEmpty(room)) {
+            reaped++;
+            onDeleted?.(room);
+          }
+        }
+      }
+    }
+    for (const [key, res] of this.squareReservedRooms) {
+      if (now - res.createdAt > SQUARE_RESERVATION_TTL_MS) {
+        this.squareReservedRooms.delete(key);
+      }
+    }
+    return reaped;
+  }
+
+  public allocateSquareSlot(): number {
+    for (let attempt = 0; attempt < 4096; attempt++) {
+      const slot = this.nextSquareSlot;
+      this.nextSquareSlot = this.nextSquareSlot >= 4000 ? 1 : this.nextSquareSlot + 1;
+      if (!this.squarePlayers.has(slot)) return slot;
+    }
+    return -1;
+  }
+}

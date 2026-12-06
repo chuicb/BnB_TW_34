@@ -1,0 +1,255 @@
+/**
+ * MTUDPBase framing, Login UDP Probe Server (port + 1), and 8-byte Header UDP P2P Relay Server.
+ *
+ * Verified directly against CA.exe TW v34 (see docs/packets/08_UDP_P2P_AND_SYNC.md):
+ *   Frame layout:      [u8 frameLen (= N + 1)][payload (N bytes)][u8 CRC8(0, frame[0..N])]
+ *   Login probe:       C->S  03 00 05 a6   ->   S->C  03 00 02 b3
+ *   Relay C->Relay:    MTUDPBase frame wrapping [u32_be srcAuthKey][u32_be dstAuthKey][innerPayload]
+ *                      (CUDPPeer::sub_675A06 via sub_6F2630 big-endian + sub_71E510 outer MTUDPBase)
+ *   Relay Relay->C:    MTUDPBase frame wrapping [innerPayload] (8-byte routing header stripped,
+ *                      matching CUDPPeerManBase::sub_675FE5 -> sub_71E440)
+ */
+
+import { crc8 } from "../crypto/crc.ts";
+import type { WorldState } from "../state/world.ts";
+import { normIp } from "../util/net.ts";
+
+export const LOGIN_PROBE_REQUEST = new Uint8Array([0x03, 0x00, 0x05, 0xa6]);
+export const LOGIN_PROBE_RESPONSE = new Uint8Array([0x03, 0x00, 0x02, 0xb3]);
+
+export function encodeMtUdpFrame(payload: Uint8Array): Uint8Array {
+  if (payload.length > 254) {
+    throw new RangeError(`MTUDPBase payload exceeds 254 bytes: ${payload.length}`);
+  }
+  const frameLen = payload.length + 1;
+  const out = new Uint8Array(frameLen + 1);
+  out[0] = frameLen;
+  out.set(payload, 1);
+  out[frameLen] = crc8(0, out, 0, frameLen);
+  return out;
+}
+
+export function decodeMtUdpFrame(frame: Uint8Array): Uint8Array | null {
+  if (frame.length < 2) return null;
+  const frameLen = frame[0]!;
+  if (frameLen < 1 || frame.length < frameLen + 1) return null;
+  // CA.exe verifies CRC8(0, buf[0..frameLen]) === 0
+  if (crc8(0, frame, 0, frameLen + 1) !== 0) return null;
+  return frame.slice(1, frameLen);
+}
+
+export interface UdpHandle {
+  port: number;
+  close(): void;
+}
+
+/**
+ * Start Login UDP Probe responder on loginPort + 1 (default 3839).
+ * Replies `03 00 02 b3` whenever a valid `03 00 05 a6` probe arrives.
+ */
+export async function startLoginUdpProbe(hostname: string, port: number): Promise<UdpHandle> {
+  const socket = await Bun.udpSocket({
+    hostname,
+    port,
+    socket: {
+      data(sock, buf, srcPort, srcAddr) {
+        const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+        const payload = decodeMtUdpFrame(bytes);
+        if (!payload || payload.length < 2) return;
+        const op = (payload[0]! << 8) | payload[1]!;
+        if (op === 5) {
+          try {
+            sock.send(LOGIN_PROBE_RESPONSE, srcPort, srcAddr);
+          } catch {
+            // ignore transient send errors
+          }
+        }
+      },
+    },
+  });
+
+  let closed = false;
+  return {
+    port: socket.port,
+    close() {
+      if (closed) return;
+      closed = true;
+      socket.close();
+    },
+  };
+}
+
+interface RelayPeer {
+  authKey: number;
+  address: string;
+  port: number;
+  lastSeen: number;
+}
+
+const MAX_UDP_RELAY_PEERS = 8192;
+
+/**
+ * Byte-exact P2P UDP Relay matching CA.exe TW v34 (`CUDPPeer::sub_675A06` / `sub_71E510` /
+ * `CUDPPeerManBase::sub_675FE5`):
+ *   - Inbound datagram is an outer MTUDPBase frame whose inner bytes are:
+ *     `[u32_be srcAuthKey][u32_be dstAuthKey][payload...]`
+ *     where `srcAuthKey` = sender's authKey (`*(peer+80)` written via big-endian `sub_6F2630`)
+ *     and `dstAuthKey` = target peer's authKey (`*(peer+84)`).
+ *   - When `world` is provided, requires both `srcAuthKey` and `dstAuthKey` to be valid issued
+ *     authTokens, requires an active IP-matched TCP session to register/refresh `peersByAuthKey`,
+ *     bounds `peersByAuthKey` size, sweeps disconnected/expired peers periodically, and
+ *     unconditionally requires both peers to belong to the same active room before forwarding.
+ *   - Records/refreshes `srcAuthKey -> (srcAddr, srcPort)`.
+ *   - Drops `payload[0] === 4` (relay NAT keep-alive) after updating the peer endpoint.
+ *   - Otherwise strips the 8-byte routing prefix and forwards `encodeMtUdpFrame(payload)`
+ *     to the registered endpoint for `dstAuthKey`.
+ */
+export async function startUdpRelay(
+  hostname: string,
+  port: number,
+  world?: WorldState,
+): Promise<UdpHandle> {
+  const peersByAuthKey = new Map<number, RelayPeer>();
+  const PEER_TTL_MS = 60_000;
+
+  const hasActiveTcpSession = (authKey: number): boolean => {
+    if (!world) return true;
+    for (const s of world.sessions) {
+      if (!s.closed && s.players.some((p) => p.authKey === authKey)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const findRoomForAuthKey = (authKey: number): { channelId: number; roomId: number } | null => {
+    if (!world) return null;
+    for (const s of world.sessions) {
+      if (
+        !s.closed &&
+        (s.service === "channel" || s.service === "square") &&
+        s.roomId !== null &&
+        s.players.some((p) => p.authKey === authKey)
+      ) {
+        return { channelId: s.roomChannelId ?? s.channelId, roomId: s.roomId };
+      }
+    }
+    return null;
+  };
+
+  const socket = await Bun.udpSocket({
+    hostname,
+    port,
+    socket: {
+      data(sock, buf, srcPort, srcAddr) {
+        if (buf.byteLength < 11 || buf.byteLength > 2048) return;
+        const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+        const frameInner = decodeMtUdpFrame(bytes);
+        if (!frameInner || frameInner.length < 9) return;
+
+        const dv = new DataView(frameInner.buffer, frameInner.byteOffset, frameInner.byteLength);
+        const srcAuthKey = dv.getUint32(0, false); // big-endian (sub_6F2630)
+        const dstAuthKey = dv.getUint32(4, false); // big-endian (sub_6F2630)
+        const payload = frameInner.subarray(8);
+        if (srcAuthKey === 0) return;
+
+        const now = Date.now();
+        const srcIp = normIp(srcAddr);
+        if (world) {
+          const srcTok = world.getValidAuthToken(srcAuthKey, now);
+          if (!srcTok) return;
+          // Require an active non-closed TCP session holding srcAuthKey matching the UDP source IP.
+          // Rejecting unattached/logged-out tokens prevents both 24h open-relay tunneling and peer-table pollution.
+          let matchedSessionIp = false;
+          for (const s of world.sessions) {
+            if (!s.closed && s.players.some((p) => p.authKey === srcAuthKey)) {
+              if (normIp(s.remoteAddress) === srcIp) {
+                matchedSessionIp = true;
+                break;
+              }
+            }
+          }
+          if (!matchedSessionIp) return;
+        }
+
+        const existingPeer = peersByAuthKey.get(srcAuthKey);
+        if (existingPeer && now - existingPeer.lastSeen <= PEER_TTL_MS && normIp(existingPeer.address) !== srcIp) {
+          return;
+        }
+        if (!existingPeer && peersByAuthKey.size >= MAX_UDP_RELAY_PEERS) {
+          for (const [k, p] of peersByAuthKey) {
+            if (now - p.lastSeen > PEER_TTL_MS) peersByAuthKey.delete(k);
+          }
+          if (peersByAuthKey.size >= MAX_UDP_RELAY_PEERS) return;
+        }
+        peersByAuthKey.set(srcAuthKey, {
+          authKey: srcAuthKey,
+          address: srcAddr,
+          port: srcPort,
+          lastSeen: now,
+        });
+
+        // CUDPPeerManBase type=4 keep-alive: acknowledge silently after registering endpoint
+        if (payload[0] === 4) {
+          return;
+        }
+
+        if (dstAuthKey === 0 || dstAuthKey === srcAuthKey) return;
+        if (world && !world.getValidAuthToken(dstAuthKey, now)) return;
+
+        const dst = peersByAuthKey.get(dstAuthKey);
+        if (!dst) return;
+        if (now - dst.lastSeen > PEER_TTL_MS) {
+          peersByAuthKey.delete(dstAuthKey);
+          return;
+        }
+        if (normIp(dst.address) === srcIp && dst.port === srcPort) return;
+
+        if (world) {
+          const srcRoom = findRoomForAuthKey(srcAuthKey);
+          const dstRoom = findRoomForAuthKey(dstAuthKey);
+          if (
+            !srcRoom ||
+            !dstRoom ||
+            srcRoom.channelId !== dstRoom.channelId ||
+            srcRoom.roomId !== dstRoom.roomId
+          ) {
+            return;
+          }
+        }
+
+        // Strip 8-byte routing header and wrap payload in outer MTUDPBase frame (sub_675FE5)
+        try {
+          sock.send(encodeMtUdpFrame(payload), dst.port, dst.address);
+        } catch {
+          // ignore transient send errors
+        }
+      },
+    },
+  });
+
+  // Start sweep timer only after socket binds so failed binds (e.g. EADDRINUSE) never leak a timer.
+  const cleanupTimer = setInterval(() => {
+    const now = Date.now();
+    for (const [authKey, peer] of peersByAuthKey) {
+      if (
+        now - peer.lastSeen > PEER_TTL_MS ||
+        (world && (!world.getValidAuthToken(authKey, now) || !hasActiveTcpSession(authKey)))
+      ) {
+        peersByAuthKey.delete(authKey);
+      }
+    }
+  }, 15_000);
+  cleanupTimer.unref();
+
+  let closed = false;
+  return {
+    port: socket.port,
+    close() {
+      if (closed) return;
+      closed = true;
+      clearInterval(cleanupTimer);
+      socket.close();
+    },
+  };
+}

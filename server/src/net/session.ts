@@ -1,0 +1,284 @@
+/**
+ * Per-connection TCP session wrapping Bun.Socket and ServerFrameCodec.
+ */
+
+import type { Socket } from "bun";
+import { PacketWriter } from "../codec/packet.ts";
+import { buildConnectPayload } from "../codec/structs.ts";
+import { ServerFrameCodec } from "../crypto/framing.ts";
+import type { AccountRow, CharacterRow } from "../db/database.ts";
+
+export type ServiceKind = "login" | "channel" | "shop" | "square";
+
+export interface AuthenticatedPlayer {
+  authKey: number;
+  account: AccountRow;
+  character: CharacterRow;
+}
+
+export interface ExchangeOffer {
+  lucci: number;
+  items: Array<{ itemUid: number; itemId: number; quantity: number; expireDate: Date | null }>;
+  locked: boolean;
+  confirmed: boolean;
+}
+
+export interface PendingCoupleProposal {
+  fromCharId: number;
+  fromPlayerIdx: number;
+  fromName: string;
+  message: string;
+  ringType: number;
+}
+
+export interface PendingGuildInvite {
+  guildId: number;
+  fromCharId: number;
+  fromName: string;
+  targetCharId?: number;
+  targetName?: string;
+  issuedAt: number;
+}
+
+export interface SessionSocketData {
+  session: ClientSession;
+}
+
+let nextSessionId = 1;
+/** Maximum queued unsent TX bytes per socket before disconnecting a stalled peer (4 MiB). */
+export const MAX_PENDING_TX_BYTES = 4 * 1024 * 1024;
+/** Maximum queued FIFO packet handlers per socket before disconnecting a flooding peer. */
+export const MAX_DISPATCH_QUEUE_DEPTH = 256;
+
+export class ClientSession {
+  public readonly id: number;
+  public readonly service: ServiceKind;
+  public readonly socket: Socket<SessionSocketData>;
+  public readonly codec: ServerFrameCodec;
+  public readonly remoteAddress: string;
+  public closed = false;
+  public lastActivityAt = Date.now();
+  public lastQmarkAt = 0;
+  public lastEmoteAt = 0;
+  public lastMegaphoneAt = 0;
+  public lastCouponAt = 0;
+  public lastReportAt = 0;
+  public lastSquareRoomAt = 0;
+  private pendingWrites: Uint8Array[] = [];
+  private pendingBytes = 0;
+  private dispatchChain: Promise<void> | null = null;
+  private dispatchDepth = 0;
+
+  /** Authenticated 1P (and optional 2P) players bound to this connection. */
+  public players: AuthenticatedPlayer[] = [];
+
+  /** Current channel assignment (when on channel/game/shop/square). */
+  public channelId = 0;
+  public channelType = 43;
+
+  /** Active room / slot when inside CPrepareStage, CGameStage, CChattingStage, or CExchangeStage. */
+  public roomId: number | null = null;
+  /** Authoritative channelId owning `roomId` (supports Square sockets joining reserved battle rooms safely). */
+  public roomChannelId: number | null = null;
+  public slotIdx = -1;
+  public prevRoomId = 0;
+  public prevRoomKey = 0;
+
+  /** Active square slot when inside CSquareStage. */
+  public squareSlot = -1;
+
+  /** Pending incoming couple proposals keyed by target character id (supports 1P & 2P independently). */
+  public pendingProposals = new Map<number, PendingCoupleProposal>();
+
+  /** Pending incoming room/exchange invite sender nickname & allowed room keys ("chId:roomId:roomKey"). */
+  public pendingInviteFrom: string | null = null;
+  public invitedRooms = new Set<string>();
+
+  /** Pending guild invite sent via C->S 354. */
+  public pendingGuildInvite: PendingGuildInvite | null = null;
+
+  /** Pending incoming Square PK challenges (keyed by challenger square slotIdx). */
+  public pendingPkChallenges = new Set<number>();
+
+  /** Client stage tracker for server-side routing hints. */
+  public stage:
+    | "handshake"
+    | "login"
+    | "select_server"
+    | "lobby"
+    | "prepare"
+    | "game"
+    | "shop"
+    | "market"
+    | "chatting"
+    | "exchange"
+    | "square" = "handshake";
+
+  /** Last ping timestamp for diagnostics. */
+  public lastPingAt: number = Date.now();
+
+  constructor(
+    service: ServiceKind,
+    socket: Socket<SessionSocketData>,
+    initialKey = 0,
+  ) {
+    this.id = nextSessionId++;
+    this.service = service;
+    this.socket = socket;
+    this.codec = new ServerFrameCodec(initialKey);
+    this.remoteAddress = socket.remoteAddress;
+  }
+
+  public get primary(): AuthenticatedPlayer | undefined {
+    return this.players[0];
+  }
+
+  public get isAuthenticated(): boolean {
+    return this.players.length > 0;
+  }
+
+  /** Send the initial Mode 0 Connect packet and transition session key to newSessionKey. */
+  public sendConnect(newSessionKey: number, serverMsg = ""): void {
+    if (this.closed) return;
+    const payload = buildConnectPayload({
+      newSessionKey,
+      isLoginServer: this.service === "login",
+      serverMsg,
+    });
+    const frame = this.codec.encodeConnect(payload, newSessionKey);
+    this.writeRaw(frame);
+    this.stage = this.service === "login" ? "login" : this.stage;
+  }
+
+  /** Encode and send a Mode 3 S->C packet. */
+  public send(writer: PacketWriter): void {
+    if (this.closed) return;
+    let frame: Uint8Array;
+    try {
+      frame = this.codec.encodeServerPacket(writer.toBytes());
+    } catch {
+      // Guard against oversized payloads (> MAX_RX_PACKET_LEN = 131,070 B) throwing out of broadcasts.
+      return;
+    }
+    this.writeRaw(frame);
+  }
+
+  /** Send a Mode 3 S->C packet with empty body (opcode only). */
+  public sendEmpty(opcode: number): void {
+    this.send(PacketWriter.withOpcode(opcode, 3, 8));
+  }
+
+  /** Number of bytes currently queued waiting for socket drain (diagnostics/tests). */
+  public get queuedTxBytes(): number {
+    return this.pendingBytes;
+  }
+
+  /** Number of queued/in-flight FIFO packet dispatches (diagnostics/tests). */
+  public get queuedDispatchDepth(): number {
+    return this.dispatchDepth;
+  }
+
+  /**
+   * Queue a packet handler strictly FIFO per session so back-to-back TCP packets
+   * never overtake an async handler (e.g. Argon2id password verification on C->S 2 / 4 / 31 / 35).
+   * Disconnects stalled/flooding peers exceeding MAX_DISPATCH_QUEUE_DEPTH.
+   */
+  public enqueueDispatch(fn: () => Promise<void> | void, onError: (err: unknown) => void): void {
+    if (this.closed) return;
+    if (this.dispatchDepth >= MAX_DISPATCH_QUEUE_DEPTH) {
+      this.close();
+      return;
+    }
+    this.dispatchDepth++;
+    const run = async () => {
+      if (this.closed) return;
+      try {
+        await fn();
+      } catch (err) {
+        onError(err);
+      }
+    };
+    const next = (this.dispatchChain ? this.dispatchChain.then(run) : run()).finally(() => {
+      this.dispatchDepth = Math.max(0, this.dispatchDepth - 1);
+      if (this.dispatchChain === next) this.dispatchChain = null;
+    });
+    this.dispatchChain = next;
+  }
+
+  /** Flush queued partial-write chunks when Bun invokes the socket `drain` callback. */
+  public flushPending(): void {
+    if (this.closed) {
+      this.pendingWrites = [];
+      this.pendingBytes = 0;
+      return;
+    }
+    while (this.pendingWrites.length > 0) {
+      const head = this.pendingWrites[0]!;
+      let written = 0;
+      try {
+        written = this.socket.write(head);
+      } catch {
+        this.close();
+        return;
+      }
+      if (written < 0) {
+        this.close();
+        return;
+      }
+      if (written === 0) return;
+      if (written < head.length) {
+        this.pendingWrites[0] = head.subarray(written);
+        this.pendingBytes -= written;
+        return;
+      }
+      this.pendingWrites.shift();
+      this.pendingBytes -= head.length;
+    }
+  }
+
+  private writeRaw(data: Uint8Array): void {
+    if (this.closed || data.length === 0) return;
+    if (this.pendingWrites.length > 0) {
+      this.enqueueTx(data);
+      return;
+    }
+    try {
+      const written = this.socket.write(data);
+      if (written < 0) {
+        this.close();
+        return;
+      }
+      if (written < data.length) {
+        this.enqueueTx(written > 0 ? data.subarray(written) : data);
+      }
+    } catch {
+      this.close();
+    }
+  }
+
+  private enqueueTx(rem: Uint8Array): void {
+    if (this.pendingBytes + rem.length > MAX_PENDING_TX_BYTES) {
+      this.close();
+      return;
+    }
+    this.pendingWrites.push(rem);
+    this.pendingBytes += rem.length;
+  }
+
+  /** Drop any buffered outbound chunks (called on close and disconnect cleanup). */
+  public clearTxQueue(): void {
+    this.pendingWrites = [];
+    this.pendingBytes = 0;
+  }
+
+  public close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.clearTxQueue();
+    try {
+      this.socket.end();
+    } catch {
+      // ignore socket close races
+    }
+  }
+}

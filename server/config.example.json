@@ -1,0 +1,113 @@
+{
+  "_comment": "Optional keys omitted below: 'channels' (array overriding default 4 channels) and 'extraMaps' (array merging onto DEFAULT_MAPS; checked against Fx.idx).",
+  "motd": "歡迎來到爆爆王 TW v34 自訂伺服器！",
+  "chargeUrl": "",
+  "economy": {
+    "starterLucci": 50000,
+    "starterCash": 10000,
+    "megaphoneFee": 100,
+    "coupleRingFee": 500,
+    "guildCreateFee": 1000,
+    "guildExpandStep": 10,
+    "guildMaxMemberLimit": 100,
+    "marketTaxBps": 500,
+    "giftExpireDays": 30,
+    "expRate": 1.0,
+    "lucciRate": 1.0,
+    "uncatalogedExtendPrice": 500,
+    "uncatalogedExtendDays": 30,
+    "uncatalogedSellLucci": 100,
+    "gachaCashPrice": 50,
+    "qmarkLucciReward": 500,
+    "lucciBrickReward": 10,
+    "marketListingDays": 3,
+    "expPerLevel": 1000,
+    "matchTimeLimitSec": 180,
+    "maxInventoryItems": 2000
+  },
+  "settlement": {
+    "winExp": 120,
+    "drawExp": 60,
+    "loseExp": 40,
+    "killExp": 25,
+    "winLucci": 250,
+    "drawLucci": 120,
+    "loseLucci": 80,
+    "killLucci": 50,
+    "guildMatchBonus": 10
+  },
+  "rateLimits": {
+    "loginWindowMs": 60000,
+    "maxLoginFailsPerIp": 30,
+    "maxRegistersPerIp": 20,
+    "maxDupChecksPerIp": 60,
+    "megaphoneCooldownMs": 3000,
+    "reportCooldownMs": 5000,
+    "maxDailyQmarkClaims": 20,
+    "qmarkCooldownMs": 5000,
+    "couponWindowMs": 10000,
+    "maxCouponsPerWindow": 6,
+    "guildInviteTtlMs": 300000,
+    "squareRoomCooldownMs": 3000,
+    "chatWindowMs": 5000,
+    "maxChatPerWindow": 20,
+    "socialWindowMs": 10000,
+    "maxMemosPerWindow": 15,
+    "maxInvitesPerWindow": 20
+  },
+  "starterItems": [
+    { "itemId": 1001, "quantity": 20 },
+    { "itemId": 1002, "quantity": 10 },
+    { "itemId": 1003, "quantity": 10 }
+  ],
+  "extraShopItems": [
+    {
+      "itemId": 9001,
+      "category": 10,
+      "name": "活動限量氣球",
+      "resourceName": "Icon/Set_defaulticon",
+      "desc": "透過 BNB_CONFIG_FILE 外部 JSON 掛載的範例商品",
+      "price": 1500,
+      "currency": "lucci",
+      "quantity": 1,
+      "days": 30,
+      "marketable": true,
+      "sellBackLucci": 300
+    },
+    {
+      "itemId": 9002,
+      "category": 11,
+      "name": "活動限量禮包",
+      "resourceName": "Icon/Set_defaulticon",
+      "desc": "內含活動限量氣球與針的範例禮包",
+      "price": 2000,
+      "currency": "lucci",
+      "quantity": 1,
+      "days": 0,
+      "marketable": false,
+      "sellBackLucci": 0
+    }
+  ],
+  "extraPackages": [
+    { "packageItemId": 9002, "childItemId": 9001, "repeatCount": 1, "flags": 0 },
+    { "packageItemId": 9002, "childItemId": 1001, "repeatCount": 1, "flags": 0 }
+  ],
+  "extraQuests": [
+    { "questId": 9001, "rewardLucci": 800, "rewardExp": 120 }
+  ],
+  "guildTierThresholds": [2000, 10000, 30000, 100000],
+  "gachaPool": [
+    { "itemId": 1001, "weight": 40 },
+    { "itemId": 1002, "weight": 30 },
+    { "itemId": 2001, "weight": 15 },
+    { "itemId": 2002, "weight": 5 },
+    { "itemId": 9001, "weight": 10 }
+  ],
+  "eggPool": [
+    { "itemId": 1001, "weight": 35 },
+    { "itemId": 1003, "weight": 30 },
+    { "itemId": 2003, "weight": 15 },
+    { "itemId": 5001, "weight": 10 },
+    { "itemId": 9001, "weight": 10 }
+  ]
+}

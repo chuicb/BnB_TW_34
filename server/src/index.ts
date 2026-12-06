@@ -1,0 +1,100 @@
+/**
+ * CLI entrypoint for the Crazy Arcade (爆爆王) TW v34 Server Suite.
+ */
+
+import { loadConfig, PROTOCOL_VERSION } from "./config.ts";
+import { startBnbServer } from "./server.ts";
+import { formatUrlHost, normIp, stripIpv6Brackets } from "./util/net.ts";
+
+const config = loadConfig();
+const running = await startBnbServer(config);
+
+if (config.logFormat === "json") {
+  running.world.logger.info("server.started", {
+    protocolVersion: PROTOCOL_VERSION,
+    bunVersion: Bun.version,
+    bindHost: config.bindHost,
+    publicIp: config.publicIp,
+    ports: running.ports,
+    dbPath: config.dbPath,
+    autoRegister: config.autoRegister,
+    configFile: config.configFile || null,
+    economy: config.economy,
+  });
+} else {
+  console.log(`=== BnB TW v${PROTOCOL_VERSION} Server (Bun ${Bun.version}) ===`);
+  console.log(`  Bind Host       : ${config.bindHost} (public IP: ${config.publicIp})`);
+  console.log(`  Login TCP       : :${running.ports.loginTcp}`);
+  console.log(`  Login UDP Probe : :${running.ports.loginUdp}`);
+  console.log(`  Channel/Game TCP: :${running.ports.channelTcp}`);
+  console.log(`  Shop/Market TCP : :${running.ports.shopTcp}`);
+  console.log(`  Square TCP      : :${running.ports.squareTcp}`);
+  console.log(`  P2P UDP Relay   : :${running.ports.udpRelay}`);
+  if (running.ports.metricsHttp !== undefined) {
+    const authTag = config.metricsToken ? "bearer-auth" : "unauthenticated";
+    console.log(
+      `  Metrics HTTP    : http://${formatUrlHost(config.metricsHost)}:${running.ports.metricsHttp}/metrics (${authTag})`,
+    );
+  }
+  console.log(`  SQLite DB       : ${config.dbPath}`);
+  console.log(`  Auto-Register   : ${config.autoRegister ? "ON" : "OFF"}`);
+  if (config.configFile) {
+    console.log(`  Config File     : ${config.configFile}`);
+  }
+}
+
+const isLoopbackHost = (h: string): boolean => {
+  const n = stripIpv6Brackets(normIp(h)).toLowerCase();
+  return n === "127.0.0.1" || n === "::1" || n === "localhost";
+};
+if (running.ports.metricsHttp !== undefined && !config.metricsToken && !isLoopbackHost(config.metricsHost)) {
+  running.world.logger.warn("metrics.unauthenticated_non_loopback", {
+    metricsHost: config.metricsHost,
+    metricsPort: running.ports.metricsHttp,
+    hint: "Set BNB_METRICS_TOKEN or bind BNB_METRICS_HOST=127.0.0.1 in production.",
+  });
+}
+
+let stopping = false;
+const shutdown = (sig: string) => {
+  if (stopping) {
+    running.world.logger.warn("server.force_stopping", { signal: sig });
+    running.stop();
+    process.exit(sig === "SIGINT" ? 130 : 143);
+  }
+  stopping = true;
+  running.world.logger.info("server.stopping", { signal: sig });
+  void running
+    .gracefulStop({
+      notice: "[系統] 伺服器即將關閉維護，請稍後再連線。",
+      drainMs: 150,
+    })
+    .catch(() => {
+      running.stop();
+    })
+    .finally(() => {
+      process.exit(0);
+    });
+};
+
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("unhandledRejection", (reason) => {
+  running.world.logger.error("server.unhandled_rejection", {
+    error: reason instanceof Error ? reason.message : String(reason),
+  });
+});
+process.on("uncaughtException", (err) => {
+  running.world.logger.error("server.fatal_uncaught_exception", {
+    error: err instanceof Error ? err.message : String(err),
+  });
+  if (!stopping) {
+    stopping = true;
+    try {
+      running.stop();
+    } catch {
+      // ignore secondary shutdown error during fatal exit
+    }
+  }
+  process.exit(1);
+});
