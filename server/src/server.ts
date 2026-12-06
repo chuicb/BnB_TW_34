@@ -12,12 +12,12 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { TCPSocketListener } from "bun";
-import { PacketWriter } from "./codec/packet.ts";
 import { PROTOCOL_VERSION, type ServerConfig } from "./config.ts";
 import { encodeMultisvrAsset } from "./data/catalogs.ts";
 import { GameDatabase } from "./db/database.ts";
 import { leaveCurrentRoom } from "./handlers/room.ts";
 import { dispatchClientPacket } from "./handlers/router.ts";
+import { abortIncomingCoupleProposals } from "./handlers/social.ts";
 import { leaveSquare } from "./handlers/square.ts";
 import { ClientSession, type ServiceKind, type SessionSocketData } from "./net/session.ts";
 import { startLoginUdpProbe, startUdpRelay, type UdpHandle } from "./net/udp.ts";
@@ -381,23 +381,7 @@ function cleanupSession(world: WorldState, session: ClientSession | undefined): 
   session.closed = true;
   session.clearTxQueue();
   // Notify any pending couple proposers that the target disconnected (SC 252 sub_63FD1D: u8 pIdx, u8 15, str nick, str "").
-  if (session.pendingProposals.size > 0) {
-    for (const [targetCharId, prop] of session.pendingProposals.entries()) {
-      const proposer = world.findOnlineGameplay(prop.fromCharId);
-      if (proposer && !proposer.closed) {
-        const proposerIdx = proposer.players.findIndex((pl) => pl.character.id === prop.fromCharId);
-        const targetNick =
-          session.players.find((pl) => pl.character.id === targetCharId)?.character.nickname ?? "";
-        const w = PacketWriter.withOpcode(252, 3);
-        w.u8(proposerIdx >= 0 ? proposerIdx : prop.fromPlayerIdx);
-        w.u8(15);
-        w.str(targetNick);
-        w.str("");
-        proposer.send(w);
-      }
-    }
-    session.pendingProposals.clear();
-  }
+  abortIncomingCoupleProposals(world, session);
   // Clear outbound pending couple proposals & guild invites originated by this departing session (any service).
   if (session.players.length > 0) {
     const departingIds = new Set(session.players.map((pl) => pl.character.id));

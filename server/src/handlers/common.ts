@@ -50,7 +50,7 @@ export function handlePublicChat(world: WorldState, session: ClientSession, r: P
 export function handleTeamChat(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || session.roomId === null || r.remaining < 2) return;
-  const room = world.getRoom(session.channelId, session.roomId);
+  const room = world.getRoom(session.roomChannelId ?? session.channelId, session.roomId);
   if (!room) return;
   const msg = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
   if (!msg) return;
@@ -211,10 +211,14 @@ export function handleUserInfoQuery(world: WorldState, session: ClientSession, r
   }
 
   const onlineSess = world.findOnlineGameplay(ch.id);
-  const channelDef = onlineSess ? world.getChannel(onlineSess.channelId) : undefined;
   const room =
-    onlineSess && onlineSess.service === "channel" && onlineSess.roomId !== null
-      ? world.getRoom(onlineSess.channelId, onlineSess.roomId)
+    onlineSess && onlineSess.roomId !== null
+      ? world.getRoom(onlineSess.roomChannelId ?? onlineSess.channelId, onlineSess.roomId)
+      : undefined;
+  const channelDef = room
+    ? world.getChannel(room.channelId)
+    : onlineSess
+      ? world.getChannel(onlineSess.channelId)
       : undefined;
   const isRealSelf = session.players.some((pl) => pl.character.id === ch.id);
 
@@ -256,11 +260,24 @@ export function handleFindPlayer(world: WorldState, session: ClientSession, r: P
     session.send(w);
     return;
   }
-  const channelDef = world.getChannel(onlineSess.channelId);
+  const roomSess =
+    chSess && chSess.roomId !== null
+      ? chSess
+      : sqSess && sqSess.roomId !== null
+        ? sqSess
+        : undefined;
   const room =
-    chSess && chSess.roomId !== null ? world.getRoom(chSess.channelId, chSess.roomId) : undefined;
+    roomSess && roomSess.roomId !== null
+      ? world.getRoom(roomSess.roomChannelId ?? roomSess.channelId, roomSess.roomId)
+      : undefined;
   // sub_4CDD43 L88-96: str name, u8 state (1=ch/room, 10=square, 11=shop), u32 chId, str chName, u16 roomId, str roomTitle, u8 extra
-  const state = sqSess ? 10 : shSess ? 11 : 1;
+  const inActiveSquare = Boolean(sqSess && sqSess.squareSlot >= 0);
+  const channelDef = room
+    ? world.getChannel(room.channelId)
+    : inActiveSquare && sqSess
+      ? world.getChannel(sqSess.channelId)
+      : world.getChannel(onlineSess.channelId);
+  const state = inActiveSquare ? 10 : shSess ? 11 : 1;
   w.u8(1);
   w.str(ch.nickname);
   w.u8(state);
@@ -493,15 +510,15 @@ export function sendSystemNotice(session: ClientSession, text: string, noticeTyp
 }
 
 function getChatScopeRecipients(world: WorldState, session: ClientSession): ClientSession[] {
+  if (session.roomId !== null) {
+    const room = world.getRoom(session.roomChannelId ?? session.channelId, session.roomId);
+    if (room) return world.getRoomSessions(room);
+  }
   if (session.service === "square") {
     return [...world.squarePlayers.values()].map((p) => p.session);
   }
   if (session.service === "shop") {
     return [session];
-  }
-  if (session.roomId !== null) {
-    const room = world.getRoom(session.channelId, session.roomId);
-    if (room) return world.getRoomSessions(room);
   }
   return world.getLobbySessions(session.channelId);
 }

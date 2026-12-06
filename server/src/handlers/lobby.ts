@@ -134,7 +134,7 @@ export function handleDirectInvite(world: WorldState, session: ClientSession, r:
   const kind = r.u8();
   const targetName = r.str().trim();
   const target = world.findOnlineByNicknameOnService(targetName, "channel");
-  if (!target) {
+  if (!target || target === session) {
     // sub_4D185E case 5: AskExNoUser (str targetName)
     const miss = PacketWriter.withOpcode(76, 3);
     miss.u8(5);
@@ -143,7 +143,7 @@ export function handleDirectInvite(world: WorldState, session: ClientSession, r:
     return;
   }
   if (kind === 0 && target.roomId !== null) {
-    const tRoom = world.getRoom(target.channelId, target.roomId);
+    const tRoom = world.getRoom(target.roomChannelId ?? target.channelId, target.roomId);
     if (tRoom?.isPlaying) {
       // sub_4D185E case 8: AskExBusy (str targetName)
       const busy = PacketWriter.withOpcode(76, 3);

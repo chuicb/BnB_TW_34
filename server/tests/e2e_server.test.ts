@@ -18,7 +18,16 @@ import {
   loadConfig,
   PROTOCOL_VERSION,
 } from "../src/config.ts";
-import { ClientFrameCodec, MAX_RX_PACKET_LEN, ServerFrameCodec } from "../src/crypto/framing.ts";
+import {
+  ClientFrameCodec,
+  computeLeadByte,
+  FramingError,
+  LEN_MASK_32,
+  MAX_RX_BUFFER_BYTES,
+  MAX_RX_PACKET_LEN,
+  SC_LEAD_BASE,
+  ServerFrameCodec,
+} from "../src/crypto/framing.ts";
 import { readZipMemberSlice, readZipMemberSlices } from "../src/crypto/packArchive.ts";
 import { DEFAULT_SHOP_ITEMS, itemCategoryToMarketTab, mergeServerCatalogs, SHOP_ITEM_MAP } from "../src/data/catalogs.ts";
 import { parseExternalConfigJson, validateChargeUrl } from "../src/data/externalConfig.ts";
@@ -13157,6 +13166,465 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       }
     } finally {
       srv51.stop();
+    }
+  });
+
+  test("68) Phase 52: guild notice RBAC & empty-text guard, Square-in-PK chat/find/kick, CS 12 square leave, CS 5 2P cap, CS 37 atomic auth, dupe-kick SC 252(15), post-settlement CS 113, CS 70 self-invite & ClientFrameCodec RX bounds", async () => {
+    const baseCfg = loadConfig({
+      bindHost: "127.0.0.1",
+      publicIp: "127.0.0.1",
+      loginPort: 0,
+      loginUdpPort: 0,
+      channelPort: 0,
+      shopPort: 0,
+      squarePort: 0,
+      dbPath: ":memory:",
+      assetsDir: "..",
+      autoRegister: false,
+      argon2MemoryKb: 1024,
+      argon2TimeCost: 1,
+    });
+    // Set Channel 1 maxUsers = 2 so we can test 2P overflow on C->S 5.
+    const ch1Def = baseCfg.channels.find((c) => !c.isSquare && c.id === 1)!;
+    ch1Def.maxUsers = 2;
+    const srv52 = await startBnbServer(baseCfg);
+    try {
+      const a = await srv52.db.createAccount("p52_a", "pass1234", "P52Alpha");
+      const b = await srv52.db.createAccount("p52_b", "pass1234", "P52Beta");
+      const c = await srv52.db.createAccount("p52_c", "pass1234", "P52Gamma");
+      const d = await srv52.db.createAccount("p52_d", "pass1234", "P52Delta");
+      srv52.db.adjustLucci(d.character.id, 50_000);
+
+      const tokA = srv52.world.issueAuthToken({
+        accountId: a.account.id,
+        charId: a.character.id,
+        username: "p52_a",
+        nickname: "P52Alpha",
+        targetChannelId: 1,
+        targetChannelType: 43,
+      });
+      const tokB = srv52.world.issueAuthToken({
+        accountId: b.account.id,
+        charId: b.character.id,
+        username: "p52_b",
+        nickname: "P52Beta",
+        targetChannelId: 1,
+        targetChannelType: 43,
+      });
+      const tokD = srv52.world.issueAuthToken({
+        accountId: d.account.id,
+        charId: d.character.id,
+        username: "p52_d",
+        nickname: "P52Delta",
+        targetChannelId: 2,
+        targetChannelType: 43,
+      });
+
+      const sendC6 = (cli: TestClient, idOrNick: string, authKey: number) => {
+        const w = PacketWriter.withOpcode(6, 2);
+        w.u8(1);
+        w.str(idOrNick);
+        w.u32(authKey);
+        w.u32(0);
+        w.u8(0);
+        w.u32(0);
+        w.u32(0);
+        cli.send(w);
+      };
+
+      const sendJoin = (cli: TestClient, roomId: number, roomKey: number) => {
+        const w = PacketWriter.withOpcode(76, 2);
+        w.u16(roomId);
+        w.u32(roomKey);
+        w.str("");
+        w.u8(1);
+        w.u8(0);
+        cli.send(w);
+      };
+
+      const chA = await TestClient.open(srv52.ports.channelTcp);
+      const chB = await TestClient.open(srv52.ports.channelTcp);
+      const sqA = await TestClient.open(srv52.ports.squareTcp);
+      const sqC = await TestClient.open(srv52.ports.squareTcp);
+      const shopD = await TestClient.open(srv52.ports.shopTcp);
+      let chB2: TestClient | null = null;
+      let loginDual: TestClient | null = null;
+      let loginKickA: TestClient | null = null;
+      let chD: TestClient | null = null;
+      try {
+        sendC6(chA, "p52_a", tokA.authKey);
+        await chA.waitOpcode(78);
+        sendC6(chB, "p52_b", tokB.authKey);
+        await chB.waitOpcode(78);
+
+        // (1) Guild board: demoted ex-officer CANNOT delete their own official is_notice=1 post via action=1;
+        //     empty/whitespace-only board post (action=0), notice (action=2), and edit (action=4) are rejected.
+        const g = srv52.db.createGuild(a.character.id, "P52Guild", "intro", "notice", "P52")!;
+        srv52.db.addGuildMemberDirect(g.id, b.character.id);
+        expect(srv52.db.setGuildMemberGrade(g.id, "P52Beta", 2)).toBe(true); // promote B to officer
+        srv52.world.syncCharacterCache(a.character.id);
+        srv52.world.syncCharacterCache(b.character.id);
+
+        // Empty board post / notice rejected
+        const emptyBoard = PacketWriter.withOpcode(338, 2);
+        emptyBoard.u8(0);
+        emptyBoard.u32(g.id);
+        emptyBoard.str("   \r\n\t  ");
+        chB.send(emptyBoard);
+        const rEmptyB = (await chB.waitOpcode(309)).reader;
+        expect(rEmptyB.u8()).toBe(0);
+        expect(rEmptyB.u8()).toBe(0);
+
+        const emptyNotice = PacketWriter.withOpcode(338, 2);
+        emptyNotice.u8(2);
+        emptyNotice.u32(g.id);
+        emptyNotice.str("  ");
+        emptyNotice.str("\n");
+        chB.send(emptyNotice);
+        const rEmptyN = (await chB.waitOpcode(309)).reader;
+        expect(rEmptyN.u8()).toBe(2);
+        expect(rEmptyN.u8()).toBe(0);
+
+        // B creates an official notice + a regular board post as officer
+        const addNot = PacketWriter.withOpcode(338, 2);
+        addNot.u8(2);
+        addNot.u32(g.id);
+        addNot.str("官宣");
+        addNot.str("重要內容");
+        chB.send(addNot);
+        const rAddN = (await chB.waitOpcode(309)).reader;
+        expect(rAddN.u8()).toBe(2);
+        expect(rAddN.u8()).toBe(1);
+        const noticeId = (
+          srv52.db.db
+            .query("SELECT id FROM guild_posts WHERE guild_id = ? AND is_notice = 1 ORDER BY id DESC LIMIT 1")
+            .get(g.id) as { id: number }
+        ).id;
+
+        // Empty notice edit (action=4) rejected
+        const emptyEdit = PacketWriter.withOpcode(338, 2);
+        emptyEdit.u8(4);
+        emptyEdit.u32(g.id);
+        emptyEdit.u32(noticeId);
+        emptyEdit.str(" ");
+        emptyEdit.str(" ");
+        chB.send(emptyEdit);
+        const rEmptyE = (await chB.waitOpcode(309)).reader;
+        expect(rEmptyE.u8()).toBe(4);
+        expect(rEmptyE.u8()).toBe(0);
+
+        const addPost = PacketWriter.withOpcode(338, 2);
+        addPost.u8(0);
+        addPost.u32(g.id);
+        addPost.str("一般留言");
+        chB.send(addPost);
+        const rAddP = (await chB.waitOpcode(309)).reader;
+        expect(rAddP.u8()).toBe(0);
+        expect(rAddP.u8()).toBe(1);
+        const boardPostId = (
+          srv52.db.db
+            .query("SELECT id FROM guild_posts WHERE guild_id = ? AND is_notice = 0 ORDER BY id DESC LIMIT 1")
+            .get(g.id) as { id: number }
+        ).id;
+
+        // Demote B back to regular member (grade 3)
+        expect(srv52.db.setGuildMemberGrade(g.id, "P52Beta", 3)).toBe(true);
+        srv52.world.syncCharacterCache(b.character.id);
+
+        // Demoted B tries to delete their own official notice via action=1 -> DENIED!
+        const delNotice = PacketWriter.withOpcode(338, 2);
+        delNotice.u8(1);
+        delNotice.u32(g.id);
+        delNotice.u32(noticeId);
+        chB.send(delNotice);
+        const rDelN = (await chB.waitOpcode(309)).reader;
+        expect(rDelN.u8()).toBe(1);
+        expect(rDelN.u8()).toBe(0);
+        expect(srv52.db.getGuildPostById(g.id, noticeId)).not.toBeNull();
+
+        // Demoted B CAN still delete their own regular board post via action=1 -> ALLOWED!
+        const delPost = PacketWriter.withOpcode(338, 2);
+        delPost.u8(1);
+        delPost.u32(g.id);
+        delPost.u32(boardPostId);
+        chB.send(delPost);
+        const rDelP = (await chB.waitOpcode(309)).reader;
+        expect(rDelP.u8()).toBe(1);
+        expect(rDelP.u8()).toBe(1);
+        expect(srv52.db.getGuildPostById(g.id, boardPostId)).toBeNull();
+
+        // Clamped page (C->S 345) & capped search keyword (C->S 344)
+        const memBig = PacketWriter.withOpcode(345, 2);
+        memBig.u32(g.id);
+        memBig.u32(0xffffffff);
+        memBig.u32(10);
+        chA.send(memBig);
+        expect((await chA.waitOpcode(301)).reader.u16()).toBe(0);
+
+        const memSrch = PacketWriter.withOpcode(344, 2);
+        memSrch.u32(g.id);
+        memSrch.str("X".repeat(200));
+        chA.send(memSrch);
+        expect((await chA.waitOpcode(297)).reader.u16()).toBe(0);
+
+        // (2) C->S 70 self-invite returns S->C 76(5) AskExNoUser
+        const selfInv = PacketWriter.withOpcode(70, 2);
+        selfInv.u8(0);
+        selfInv.str("P52Alpha");
+        chA.send(selfInv);
+        const rSelf = (await chA.waitOpcode(76)).reader;
+        expect(rSelf.u8()).toBe(5);
+        expect(rSelf.str()).toBe("P52Alpha");
+
+        // (3) Duplicate C->S 6 session kick aborts incoming pendingProposals with S->C 252(15)
+        const prop = PacketWriter.withOpcode(307, 2);
+        prop.u8(0);
+        prop.str("P52Beta");
+        prop.str("be mine");
+        prop.u8(2);
+        chA.send(prop);
+        await chA.waitOpcode(253);
+        await chB.waitOpcode(251);
+
+        chB2 = await TestClient.open(srv52.ports.channelTcp);
+        sendC6(chB2, "p52_b", tokB.authKey);
+        await chB2.waitOpcode(78);
+        const sc252Abort = (await chA.waitOpcode(252)).reader;
+        expect(sc252Abort.u8()).toBe(0);
+        expect(sc252Abort.u8()).toBe(15);
+        expect(sc252Abort.str()).toBe("P52Beta");
+
+        // (4) C->S 113 post-settlement guard: subType=0 needle use does NOT consume needle (5001) after matchSettled
+        srv52.db.addInventoryItem(a.character.id, 5001, 3, 0);
+        const mk = PacketWriter.withOpcode(75, 2);
+        mk.str("P52Needle");
+        mk.str("");
+        mk.u8(0);
+        mk.u8(2);
+        mk.u8(0);
+        mk.u32(1);
+        chA.send(mk);
+        const p82 = (await chA.waitOpcode(82)).reader;
+        expect(p82.u8()).toBe(0);
+        const nRid = p82.u16();
+        const nRoom = srv52.world.getRoom(1, nRid)!;
+        nRoom.isPlaying = true;
+        nRoom.matchSettled = true;
+        const useNeedle = PacketWriter.withOpcode(113, 2);
+        useNeedle.u8(0x00); // subType=0 (needle), slot=0
+        useNeedle.u16(100);
+        useNeedle.u16(100);
+        useNeedle.u8(1); // b0=1 -> itemId 5001
+        useNeedle.u8(0);
+        useNeedle.u8(0);
+        chA.send(useNeedle);
+        await Bun.sleep(40);
+        expect(srv52.db.getInventoryByItemId(a.character.id, 5001)?.quantity).toBe(3);
+        // Leave room cleanly
+        nRoom.isPlaying = false;
+        chA.send(PacketWriter.withOpcode(78, 2));
+        for (let i = 0; i < 40 && srv52.world.getRoom(1, nRid); i++) await Bun.sleep(10);
+        expect(srv52.world.getRoom(1, nRid)).toBeUndefined();
+
+        // (5) C->S 342 handleGuildCreate clears stale pendingGuildInvite for creator across sessions
+        chD = await TestClient.open(srv52.ports.channelTcp);
+        sendC6(chD, "p52_d", tokD.authKey);
+        await chD.waitOpcode(78);
+        const dSess = srv52.world.findOnlineOnService(d.character.id, "channel")!;
+        dSess.pendingGuildInvite = {
+          guildId: g.id,
+          fromCharId: a.character.id,
+          fromName: "P52Alpha",
+          targetCharId: d.character.id,
+          targetName: "P52Delta",
+          issuedAt: Date.now(),
+        };
+        const mkG = PacketWriter.withOpcode(342, 2);
+        mkG.str("P52Delta");
+        mkG.str("P52SoloGuild");
+        mkG.str("hi");
+        mkG.str("no");
+        mkG.str("SG");
+        chD.send(mkG);
+        const r296 = (await chD.waitOpcode(296)).reader;
+        expect(r296.u8()).toBe(1);
+        expect(dSess.pendingGuildInvite).toBeNull();
+
+        // (6) C->S 37 atomic 2P validation: valid 1P (ch 2) + invalid 2P leaves session.channelId unchanged
+        const shopDSess = [...srv52.world.sessions].find((s) => s.service === "shop")!;
+        const origChId = shopDSess.channelId;
+        const origChType = shopDSess.channelType;
+        const bad37 = PacketWriter.withOpcode(37, 2);
+        bad37.u8(1); // shop
+        bad37.u8(2); // 2P
+        bad37.str("p52_d");
+        bad37.u32(tokD.authKey);
+        bad37.str("p52_bogus");
+        bad37.u32(0xdeadbeef);
+        shopD.send(bad37);
+        expect((await shopD.waitOpcode(14)).reader.u8()).toBe(2);
+        expect(shopDSess.channelId).toBe(origChId);
+        expect(shopDSess.channelType).toBe(origChType);
+
+        // (7) C->S 5 2P capacity guard: ch1 maxUsers=2, keep only B on ch1 (1/2 used) -> 2P (C+D) denied on ch1, ok on ch2
+        chA.close();
+        for (let i = 0; i < 40 && srv52.world.countChannelUsers(1) !== 1; i++) await Bun.sleep(10);
+        expect(srv52.world.countChannelUsers(1)).toBe(1);
+
+        loginDual = await TestClient.open(srv52.ports.loginTcp);
+        const dualLogin = PacketWriter.withOpcode(2, 2);
+        dualLogin.u8(2);
+        dualLogin.encStr("p52_c", ENC_STR_KEY_USER);
+        dualLogin.encStr("pass1234", ENC_STR_KEY_PASS);
+        dualLogin.encStr("p52_d", ENC_STR_KEY_USER);
+        dualLogin.encStr("pass1234", ENC_STR_KEY_PASS);
+        dualLogin.raw(new Uint8Array(16));
+        dualLogin.u32(0);
+        dualLogin.u32(ipv4ToHostU32("127.0.0.1"));
+        loginDual.send(dualLogin);
+        expect((await loginDual.waitOpcode(4)).reader.u8()).toBe(0);
+
+        const selDual = PacketWriter.withOpcode(5, 2);
+        selDual.u8(1);
+        selDual.u32(1); // ch1 has 1/2 -> 2P needs 2 slots (1+2=3 > 2)!
+        loginDual.send(selDual);
+        expect((await loginDual.waitOpcode(7)).reader.u8()).toBe(0);
+
+        // Channel 2 has plenty of space -> 2P succeeds there
+        const selDualOk = PacketWriter.withOpcode(5, 2);
+        selDualOk.u8(1);
+        selDualOk.u32(2);
+        loginDual.send(selDualOk);
+        expect((await loginDual.waitOpcode(7)).reader.u8()).toBe(1);
+
+        // (8) Square socket in reserved PK room: chat goes to room peer (not Square bystander),
+        //     C->S 68 reports state=1 & ch1 roomId, C->S 12 leaves Square slot, and C->S 2 kick leaves PK room!
+        const tokA2 = srv52.world.issueAuthToken({
+          accountId: a.account.id,
+          charId: a.character.id,
+          username: "p52_a",
+          nickname: "P52Alpha",
+          targetChannelId: 99,
+          targetChannelType: 120,
+        });
+        const tokC2 = srv52.world.issueAuthToken({
+          accountId: c.account.id,
+          charId: c.character.id,
+          username: "p52_c",
+          nickname: "P52Gamma",
+          targetChannelId: 99,
+          targetChannelType: 120,
+        });
+        sendC6(sqA, "p52_a", tokA2.authKey);
+        await sqA.waitOpcode(327);
+        sendC6(sqC, "p52_c", tokC2.authKey);
+        await sqC.waitOpcode(327);
+        expect(srv52.world.squarePlayers.size).toBe(2);
+
+        // Create reserved PK room on Channel 1 for A & B
+        const pkRoom = srv52.world.createRoom({
+          channelId: 1,
+          channelType: 43,
+          kind: "battle",
+          title: "P52PK",
+          password: "",
+          gameMode: 0,
+          roomOption: 0,
+          mapId: 1,
+        })!;
+        const pkKey = `${pkRoom.roomId}:${pkRoom.roomKey}`;
+        srv52.world.squareReservedRooms.set(pkKey, {
+          channelId: 1,
+          allowedCharIds: new Set([a.character.id, b.character.id]),
+          createdAt: Date.now(),
+        });
+
+        sendJoin(sqA, pkRoom.roomId, pkRoom.roomKey);
+        expect((await sqA.waitOpcode(83)).reader.u8()).toBe(0);
+
+        sendJoin(chB2, pkRoom.roomId, pkRoom.roomKey);
+        expect((await chB2.waitOpcode(83)).reader.u8()).toBe(0);
+
+        const chat16 = PacketWriter.withOpcode(16, 2);
+        chat16.u8(1);
+        chat16.str("secret-pk-chat-52");
+        sqA.send(chat16);
+        const peerChat = await chB2.waitOpcode(20);
+        const peerText = peerChat.reader.str();
+        const peerText2 = peerChat.reader.remaining >= 2 ? peerChat.reader.str() : "";
+        expect(`${peerText} ${peerText2}`).toContain("secret-pk-chat-52");
+        let leakedToSquare = false;
+        try {
+          await sqC.waitOpcode(20, 80);
+          leakedToSquare = true;
+        } catch {
+          // expected: Square bystander does NOT receive PK room chat!
+        }
+        expect(leakedToSquare).toBe(false);
+
+        // C->S 68 (/find) for A reports state=1 (channel/room, NOT 10=square), channelId=1, roomId=pkRoom.roomId
+        const findA = PacketWriter.withOpcode(68, 2);
+        findA.str("P52Alpha");
+        chB2.send(findA);
+        const p74 = (await chB2.waitOpcode(74)).reader;
+        expect(p74.u8()).toBe(1);
+        expect(p74.str()).toBe("P52Alpha");
+        expect(p74.u8()).toBe(1);
+        expect(p74.u32()).toBe(1);
+        p74.str(); // chName
+        expect(p74.u16()).toBe(pkRoom.roomId);
+        expect(p74.str()).toBe("P52PK");
+
+        // C->S 12 (handleLeaveChannel) on Square socket sqC removes C from world.squarePlayers
+        expect(srv52.world.squarePlayers.size).toBe(1);
+        sqC.send(PacketWriter.withOpcode(12, 2));
+        await sqC.waitOpcode(12);
+        expect(srv52.world.squarePlayers.size).toBe(0);
+
+        // B leaves PK room so A is solo in PK room via Square socket, then duplicate login kicks A synchronously
+        chB2.send(PacketWriter.withOpcode(78, 2));
+        for (let i = 0; i < 40 && srv52.world.countRoomPlayers(pkRoom) !== 1; i++) await Bun.sleep(10);
+        expect(srv52.world.countRoomPlayers(pkRoom)).toBe(1);
+
+        loginKickA = await TestClient.open(srv52.ports.loginTcp);
+        const reLoginA = PacketWriter.withOpcode(2, 2);
+        reLoginA.u8(1);
+        reLoginA.encStr("p52_a", ENC_STR_KEY_USER);
+        reLoginA.encStr("pass1234", ENC_STR_KEY_PASS);
+        reLoginA.raw(new Uint8Array(16));
+        reLoginA.u32(0);
+        reLoginA.u32(ipv4ToHostU32("127.0.0.1"));
+        loginKickA.send(reLoginA);
+        expect((await loginKickA.waitOpcode(4)).reader.u8()).toBe(0);
+        // PK room & reservation cleaned up immediately by kickDuplicateSessions!
+        expect(srv52.world.getRoom(1, pkRoom.roomId)).toBeUndefined();
+        expect(srv52.world.squareReservedRooms.has(pkKey)).toBe(false);
+
+        // (9) ClientFrameCodec.pushServerBytes rejects oversized Mode 3 length & buffer overflow
+        const fc1 = new ClientFrameCodec();
+        fc1.setSessionKey(0x2a);
+        const badHdr = new Uint8Array(7);
+        badHdr[0] = computeLeadByte(SC_LEAD_BASE, 0, 0x2a);
+        badHdr[1] = 0;
+        new DataView(badHdr.buffer).setUint32(2, ((MAX_RX_PACKET_LEN + 1) ^ LEN_MASK_32) >>> 0, false);
+        expect(() => fc1.pushServerBytes(badHdr)).toThrow(FramingError);
+
+        const fc2 = new ClientFrameCodec();
+        fc2.setSessionKey(0x2a);
+        expect(() => fc2.pushServerBytes(new Uint8Array(MAX_RX_BUFFER_BYTES * 2 + 1))).toThrow(FramingError);
+      } finally {
+        chD?.close();
+        loginKickA?.close();
+        loginDual?.close();
+        chB2?.close();
+        shopD.close();
+        sqC.close();
+        sqA.close();
+        chB.close();
+        chA.close();
+      }
+    } finally {
+      srv52.stop();
     }
   });
 });

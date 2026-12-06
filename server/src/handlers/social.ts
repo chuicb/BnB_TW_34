@@ -288,6 +288,24 @@ function sendCoupleResult(
 }
 
 /**
+ * Notify any online proposers with S->C 252(15) and clear `session.pendingProposals`
+ * (called on disconnect, duplicate-session kick, and double C->S 6 re-auth so proposers never stay stuck).
+ */
+export function abortIncomingCoupleProposals(world: WorldState, session: ClientSession): void {
+  if (session.pendingProposals.size === 0) return;
+  for (const [targetCharId, prop] of session.pendingProposals.entries()) {
+    const proposer = world.findOnlineGameplay(prop.fromCharId);
+    if (proposer && !proposer.closed) {
+      const proposerIdx = proposer.players.findIndex((pl) => pl.character.id === prop.fromCharId);
+      const targetNick =
+        session.players.find((pl) => pl.character.id === targetCharId)?.character.nickname ?? "";
+      sendCoupleResult(proposer, proposerIdx >= 0 ? proposerIdx : prop.fromPlayerIdx, 15, targetNick);
+    }
+  }
+  session.pendingProposals.clear();
+}
+
+/**
  * C->S 307 (sub_63DCD3): `u8 playerIdx, str targetName, str message[, u8 ringType]`
  * -> S->C 253 (sub_63FC3C) ack/error to sender (`2`=pending, `4`=InvalidID, `5`=CanNotProposeSelf,
  *    `6`=NotSameChennel, `7`=AlreadyCouple, `10`=CanNotCoupleCouple, `12`=CannotProposeToSquareUser)
@@ -499,6 +517,15 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
     return;
   }
   world.syncCharacterCache(p.character.id);
+  for (const s of world.sessions) {
+    if (
+      s.pendingGuildInvite &&
+      (s.pendingGuildInvite.targetCharId === p.character.id ||
+        (!s.pendingGuildInvite.targetCharId && s.players.some((pl) => pl.character.id === p.character.id)))
+    ) {
+      s.pendingGuildInvite = null;
+    }
+  }
   // sub_5AEFAE: if (R_u8 != 0) { R_strNew(name); R_u32(guildId); MakeGuildSuccess }
   w.u8(1);
   w.str(created.name);
@@ -641,7 +668,7 @@ export function handleGuildMembers(
 ): void {
   if (!session.primary || r.remaining < 12) return;
   const guildId = r.u32();
-  const page = r.u32();
+  const page = Math.min(r.u32(), 100_000);
   const pageSize = Math.min(20, Math.max(1, r.u32()));
   const p = resolveSessionPlayerByGuild(world, session, guildId);
   if (!p) return;
@@ -659,7 +686,7 @@ export function handleGuildMembers(
 export function handleGuildSearchMembers(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.primary || r.remaining < 6) return;
   const guildId = r.u32();
-  const keyword = r.str().trim();
+  const keyword = r.str().trim().slice(0, 64);
   const p = resolveSessionPlayerByGuild(world, session, guildId);
   if (!p) return;
   const isMember = guildId > 0 && p.character.guild_id === guildId;
@@ -710,7 +737,9 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
   if (fresh.guild_id === guildId && guildId > 0) {
     if (action === 0 && r.remaining >= 2) {
       const cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 300));
-      ok = world.db.addGuildPost(guildId, false, fresh.nickname, "", cleanBody) !== null;
+      if (cleanBody.length > 0) {
+        ok = world.db.addGuildPost(guildId, false, fresh.nickname, "", cleanBody) !== null;
+      }
     } else if (action === 1 && r.remaining >= 4) {
       const postId = r.u32();
       const post = world.db.getGuildPostById(guildId, postId);
@@ -719,14 +748,18 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
         session.players.some(
           (pl) => pl.character.guild_id === guildId && pl.character.nickname.toLowerCase() === post.author_name.toLowerCase(),
         );
-      if (post && (isOfficer || isAuthorOnSession)) {
+      // Non-officers may only delete their own regular board posts (never official is_notice=1 guild notices,
+      // even if originally authored before being demoted).
+      if (post && (isOfficer || (post.is_notice === 0 && isAuthorOnSession))) {
         ok = world.db.deleteGuildPost(guildId, postId);
       }
     } else if (action === 2 && isOfficer && r.remaining >= 4) {
       const title = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60));
       if (r.remaining >= 2) {
         const body = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 400));
-        ok = world.db.addGuildPost(guildId, true, fresh.nickname, title, body) !== null;
+        if (title.length > 0 || body.length > 0) {
+          ok = world.db.addGuildPost(guildId, true, fresh.nickname, title, body) !== null;
+        }
       }
     } else if (action === 3 && isOfficer && r.remaining >= 4) {
       ok = world.db.deleteGuildPost(guildId, r.u32());
@@ -735,7 +768,9 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
       const title = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60));
       if (r.remaining >= 2) {
         const body = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 400));
-        ok = world.db.editGuildPost(guildId, postId, title, body);
+        if (title.length > 0 || body.length > 0) {
+          ok = world.db.editGuildPost(guildId, postId, title, body);
+        }
       }
     }
   }

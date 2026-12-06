@@ -277,8 +277,16 @@ export class ClientFrameCodec {
   }
 
   public pushServerBytes(chunk: Uint8Array): Array<{ isConnect: boolean; payload: Uint8Array }> {
+    const maxClientRxBuf = MAX_RX_BUFFER_BYTES * 2;
     if (chunk.length > 0) {
-      const merged = new Uint8Array(this.rxBuf.length + chunk.length);
+      const pendingLen = this.rxBuf.length + chunk.length;
+      if (pendingLen > maxClientRxBuf) {
+        this.rxBuf = new Uint8Array(0);
+        throw new FramingError(
+          `S->C RX buffer limit exceeded (${pendingLen} > ${maxClientRxBuf})`,
+        );
+      }
+      const merged = new Uint8Array(pendingLen);
       merged.set(this.rxBuf, 0);
       merged.set(chunk, this.rxBuf.length);
       this.rxBuf = merged;
@@ -303,12 +311,17 @@ export class ClientFrameCodec {
       const lead = this.rxBuf[0]!;
       const expectedLead = computeLeadByte(SC_LEAD_BASE, this.recvSeq, this.sessionKey);
       if (lead !== expectedLead) {
+        this.rxBuf = new Uint8Array(0);
         throw new FramingError(
           `Invalid S->C lead byte: got 0x${lead.toString(16)}, expected 0x${expectedLead.toString(16)} (seq=${this.recvSeq}, key=${this.sessionKey})`,
         );
       }
       const dv = new DataView(this.rxBuf.buffer, this.rxBuf.byteOffset, this.rxBuf.byteLength);
       const len = (dv.getUint32(2, false) ^ LEN_MASK_32) >>> 0;
+      if (len < 2 || len > MAX_RX_PACKET_LEN) {
+        this.rxBuf = new Uint8Array(0);
+        throw new FramingError(`Invalid S->C Mode 3 payload length: ${len}`);
+      }
       const total = 7 + len;
       if (this.rxBuf.length < total) break;
 
@@ -317,6 +330,7 @@ export class ClientFrameCodec {
       const plain = xorCbcDecrypt(cipher, this.recvSeq);
       const calcCrc = crc8(this.recvSeq & 0xff, plain);
       if (wireCrc !== calcCrc) {
+        this.rxBuf = new Uint8Array(0);
         throw new FramingError(`S->C CRC-8 mismatch: wire=0x${wireCrc.toString(16)}, calc=0x${calcCrc.toString(16)}`);
       }
       this.recvSeq = (this.recvSeq + SEQ_STEP) >>> 0;

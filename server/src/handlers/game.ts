@@ -365,7 +365,7 @@ export function handleDestroyItem(world: WorldState, session: ClientSession, r: 
  */
 export function handlePlayerBattleEvent(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 5) return;
+  if (!room || room.matchSettled || r.remaining < 5) return;
 
   const packed = r.u8();
   const subType = (packed >> 4) & 0x0f;
@@ -1416,7 +1416,7 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
 export function handleMatchEndAck(world: WorldState, session: ClientSession, r?: PacketReader): void {
   if (r && r.remaining >= 1) r.u8(); // CA.exe sub_5167AB writes u8(1)
   if (session.roomId === null) return;
-  const room = world.getRoom(session.channelId, session.roomId);
+  const room = world.getRoom(session.roomChannelId ?? session.channelId, session.roomId);
   if (!room || !room.isPlaying || !room.matchSettled) return;
 
   for (const sl of room.slots) {
@@ -1428,7 +1428,7 @@ export function handleMatchEndAck(world: WorldState, session: ClientSession, r?:
 
 function getPlayingRoom(world: WorldState, session: ClientSession): GameRoom | null {
   if (session.roomId === null) return null;
-  const room = world.getRoom(session.channelId, session.roomId);
+  const room = world.getRoom(session.roomChannelId ?? session.channelId, session.roomId);
   if (!room || !room.isPlaying) return null;
   return room;
 }
