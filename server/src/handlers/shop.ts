@@ -38,6 +38,7 @@ import { encodeSingleShopItemStream, expandPackageItems, pickWeightedShopItem } 
 import { type GiftRow, type InventoryRow, MAX_U32, isInventoryEquipped, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
+import { pushShopLucci } from "./common.ts";
 import { sendFullInventory, sendFullMacros, sendItemCatalog, sendLobbySelfInfo } from "./login.ts";
 
 /**
@@ -941,6 +942,9 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
   world.dailyQmarkByCharId.set(p.character.id, { day: utcDay, count: claimed.count });
   p.character.lucci = claimed.lucci;
   world.syncCharacterCache(p.character.id);
+  if (session.service !== "shop" && claimed.gained > 0) {
+    pushShopLucci(world, p.character.id, claimed.lucci);
+  }
   const w = PacketWriter.withOpcode(214, 3);
   w.u32(2); // rewardKind 2 = Lucci (sub_58991E: adds field 1 to client Lucci + "QMarkSysMsgGetLucci")
   w.u32(claimed.gained);

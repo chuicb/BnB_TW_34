@@ -466,9 +466,9 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
         `Status    : ${banned ? `BANNED until ${formatIsoSafe(acc.ban_until!)}` : "ACTIVE"} (flag=${ch.status_flag})`,
         `Level/EXP : Lv.${ch.level} (EXP ${ch.exp})`,
         `Currency  : Lucci=${ch.lucci}, Cash=${acc.cash_balance}`,
-        `Record    : ${ch.wins}W / ${ch.losses}L / ${ch.draws}D (kills=${ch.kills})`,
+        `Record    : ${ch.wins}W / ${ch.losses}L / ${ch.draws}D (kills=${ch.kills}, points=${ch.points})`,
         `Guild     : ${guild ? `${guild.name} (#${guild.id}, grade=${ch.guild_grade})` : "none"}`,
-        `Couple    : ${couple ? `${couple.partner_name} (ringLv=${couple.ring_level})` : "none"}`,
+        `Couple    : ${couple ? `${couple.partner_name} (ringLv=${couple.ring_level}, points=${couple.points})` : "none"}`,
         `Emblems   : ${ch.emblem_a}, ${ch.emblem_b}, ${ch.emblem_c}`,
         `Inventory : ${inv.length} item(s)`,
       ];

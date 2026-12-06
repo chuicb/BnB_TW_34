@@ -101,6 +101,12 @@ import { parseMakeMultisvrArgs, parseMultiSvrSsd } from "../src/tools/makeMultis
 import { type RunningServer, startBnbServer } from "../src/server.ts";
 import { AUTH_TOKEN_TTL_MS, SQUARE_RESERVATION_TTL_MS } from "../src/state/world.ts";
 import { DOMINO_IGNITED_TTL_MS, pruneExpiredDominoes } from "../src/handlers/square.ts";
+import {
+  buildBanChiefWarningPacket,
+  HOST_IDLE_TRANSFER_GRACE_MS,
+  HOST_IDLE_WARN_MS,
+  sweepIdleRoomHosts,
+} from "../src/handlers/room.ts";
 import { runAdminCommand, runCheckConfig, runInspectAssets } from "../src/tools/adminCli.ts";
 import { buildMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
 
@@ -20114,6 +20120,281 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       }
     } finally {
       srv75.stop();
+    }
+  });
+
+  test("92) Phase 76: AFK host S->C 118 BanChiefWarning + auto host transfer (S->C 136), CS 87 team bounds/room-kind guard, CS 352 guild settings burst limit, full SC 281 Shop Lucci parity (exchange/couple/guild/QMark) & adminCli inspect points", async () => {
+    // (0) Exact CA.exe.c sub_502D04 wire layout for S->C 118 kinds 0..4
+    for (const kind of [0, 1] as const) {
+      const r = new PacketReader(buildBanChiefWarningPacket(kind, 15).toBytes(), 3);
+      expect(r.u16()).toBe(118);
+      expect(r.u8()).toBe(kind);
+      expect(r.u16()).toBe(15);
+      expect(r.remaining).toBe(0);
+    }
+    for (const kind of [2, 3, 4] as const) {
+      const r = new PacketReader(buildBanChiefWarningPacket(kind, 99).toBytes(), 3);
+      expect(r.u16()).toBe(118);
+      expect(r.u8()).toBe(kind);
+      expect(r.remaining).toBe(0);
+    }
+
+    const srv76 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        economy: {
+          coupleRingFee: 400,
+          guildCreateFee: 600,
+          qmarkLucciReward: 320,
+        },
+        rateLimits: {
+          socialWindowMs: 10_000,
+          maxMemosPerWindow: 2,
+          qmarkCooldownMs: 0,
+        },
+      }),
+    );
+    const drain = async (c: TestClient) => {
+      while (true) {
+        try { await c.nextPacket(15); } catch { break; }
+      }
+    };
+    const pingSync = async (c: TestClient) => {
+      const p = PacketWriter.withOpcode(13, 2); p.u32(76);
+      c.send(p);
+      await c.waitOpcode(18);
+    };
+    const openShop = async (nick: string, authKey: number): Promise<TestClient> => {
+      const sc = await TestClient.open(srv76.ports.shopTcp);
+      const s37 = PacketWriter.withOpcode(37, 2);
+      s37.u8(1); s37.u8(1); s37.str(nick); s37.u32(authKey); s37.u8(0);
+      s37.u32(srv76.world.itemCatalogStream.streamHash);
+      sc.send(s37);
+      await sc.waitOpcode(196);
+      await drain(sc);
+      return sc;
+    };
+    try {
+      // (1) AFK host warning (SC 118 kind=0, sec=15) & auto-transfer (SC 118 kind=2 + SC 136), plus CS 87 team bounds
+      const h = await loginAndEnterChannel(srv76, "p76_h", "pass1234", 1);
+      const g1 = await loginAndEnterChannel(srv76, "p76_g1", "pass1234", 1);
+      const g2 = await loginAndEnterChannel(srv76, "p76_g2", "pass1234", 1);
+      try {
+        const mk = PacketWriter.withOpcode(75, 2);
+        mk.str("P76Host"); mk.str(""); mk.u8(0); mk.u8(1); mk.u8(0); mk.u32(1);
+        h.chClient.send(mk);
+        const r82 = (await h.chClient.waitOpcode(82)).reader;
+        expect(r82.u8()).toBe(0);
+        const rid = r82.u16(); const rkey = r82.u32();
+
+        for (const cli of [g1, g2]) {
+          const jn = PacketWriter.withOpcode(76, 2);
+          jn.u16(rid); jn.u32(rkey); jn.u8(0); jn.u8(1); jn.u8(0);
+          cli.chClient.send(jn);
+          expect((await cli.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+        }
+        const room = srv76.world.getRoom(1, rid)!;
+        expect(room.hostSlot).toBe(0);
+        expect(room.allReadySinceMs).toBeUndefined();
+
+        // Only g1 ready -> allReadySinceMs must remain undefined
+        const rdy1 = PacketWriter.withOpcode(85, 2); rdy1.u8(1); g1.chClient.send(rdy1);
+        await pingSync(g1.chClient);
+        expect(room.allReadySinceMs).toBeUndefined();
+
+        // g2 also ready -> allReadySinceMs starts
+        const rdy2 = PacketWriter.withOpcode(85, 2); rdy2.u8(1); g2.chClient.send(rdy2);
+        await pingSync(g2.chClient);
+        expect(room.allReadySinceMs).toBeDefined();
+        const t0 = room.allReadySinceMs!;
+
+        // Unready clears timer; re-ready restarts it
+        const unrdy2 = PacketWriter.withOpcode(85, 2); unrdy2.u8(0); g2.chClient.send(unrdy2);
+        await pingSync(g2.chClient);
+        expect(room.allReadySinceMs).toBeUndefined();
+        const rdy2b = PacketWriter.withOpcode(85, 2); rdy2b.u8(1); g2.chClient.send(rdy2b);
+        await pingSync(g2.chClient);
+        expect(room.allReadySinceMs).toBeDefined();
+
+        // Host selecting map resets AFK warning clock
+        await drain(h.chClient);
+        room.allReadySinceMs = t0 - 25_000;
+        room.hostWarnedAtMs = t0 - 1_000;
+        const sm = PacketWriter.withOpcode(86, 2); sm.u16(2); sm.u32(2);
+        h.chClient.send(sm);
+        await h.chClient.waitOpcode(111);
+        expect(room.hostWarnedAtMs).toBeUndefined();
+        expect(room.allReadySinceMs!).toBeGreaterThanOrEqual(t0);
+
+        await drain(h.chClient); await drain(g1.chClient); await drain(g2.chClient);
+        const startT = room.allReadySinceMs!;
+
+        // Before 30s -> no warning
+        expect(sweepIdleRoomHosts(srv76.world, startT + HOST_IDLE_WARN_MS - 1)).toEqual({ warned: 0, transferred: 0 });
+        // At 30s -> host receives SC 118(0, 15) once; repeated sweep before +15s is a no-op
+        expect(sweepIdleRoomHosts(srv76.world, startT + HOST_IDLE_WARN_MS)).toEqual({ warned: 1, transferred: 0 });
+        const warnPkt = (await h.chClient.waitOpcode(118)).reader;
+        expect(warnPkt.u8()).toBe(0);
+        expect(warnPkt.u16()).toBe(15);
+        expect(warnPkt.remaining).toBe(0);
+        expect(sweepIdleRoomHosts(srv76.world, startT + HOST_IDLE_WARN_MS + 5_000)).toEqual({ warned: 0, transferred: 0 });
+        let guestGotWarn = false;
+        try { await g1.chClient.waitOpcode(118, 25); guestGotWarn = true; } catch { guestGotWarn = false; }
+        expect(guestGotWarn).toBe(false);
+
+        // At 30s + 15s -> old host gets SC 118(2) BanChiefNotStart; room gets SC 136(1); slot 1 ready=false
+        expect(
+          sweepIdleRoomHosts(srv76.world, startT + HOST_IDLE_WARN_MS + HOST_IDLE_TRANSFER_GRACE_MS),
+        ).toEqual({ warned: 0, transferred: 1 });
+        const kickPkt = (await h.chClient.waitOpcode(118)).reader;
+        expect(kickPkt.u8()).toBe(2);
+        expect(kickPkt.remaining).toBe(0);
+        expect((await h.chClient.waitOpcode(136)).reader.u8()).toBe(1);
+        expect((await g1.chClient.waitOpcode(136)).reader.u8()).toBe(1);
+        expect(room.hostSlot).toBe(1);
+        expect(room.slots[1]!.ready).toBe(false);
+        expect(room.allReadySinceMs).toBeUndefined();
+        expect(room.hostWarnedAtMs).toBeUndefined();
+
+        // Host leaving while other guest is already ready gives new host a fresh timer
+        const rdy0 = PacketWriter.withOpcode(85, 2); rdy0.u8(1); h.chClient.send(rdy0);
+        await pingSync(h.chClient);
+        expect(room.allReadySinceMs).toBeDefined();
+        room.allReadySinceMs = Date.now() - 28_000;
+        room.hostWarnedAtMs = Date.now() - 10_000;
+        g1.chClient.send(PacketWriter.withOpcode(78, 2)); // host g1 leaves -> slot 0 becomes host while slot 2 is ready
+        await pingSync(g1.chClient);
+        expect(room.hostSlot).toBe(0);
+        expect(room.hostWarnedAtMs).toBeUndefined();
+        expect(room.allReadySinceMs!).toBeGreaterThan(Date.now() - 5_000);
+
+        // 2P sibling on host's own session does NOT trigger AFK host transfer
+        g2.chClient.send(PacketWriter.withOpcode(78, 2));
+        await pingSync(g2.chClient);
+        const hostSess = room.slots[0]!.session!;
+        room.slots[1]!.state = "player";
+        room.slots[1]!.session = hostSess;
+        room.slots[1]!.ready = true;
+        expect(sweepIdleRoomHosts(srv76.world, Date.now() + 999_999)).toEqual({ warned: 0, transferred: 0 });
+        expect(room.hostSlot).toBe(0);
+        room.slots[1]!.state = "open";
+        room.slots[1]!.session = null;
+        room.slots[1]!.ready = false;
+
+        // C->S 87 team bounds: teamId 8..15 rejected, 0..7 accepted
+        await drain(h.chClient);
+        const badTeam = PacketWriter.withOpcode(87, 2); badTeam.u8(0x08); // playerIdx=0, team=8 (invalid!)
+        h.chClient.send(badTeam);
+        await pingSync(h.chClient);
+        expect(room.slots[0]!.teamId).toBe(0);
+        const okTeam = PacketWriter.withOpcode(87, 2); okTeam.u8(0x07); // playerIdx=0, team=7 (max valid)
+        h.chClient.send(okTeam);
+        expect((await h.chClient.waitOpcode(107)).reader.u8() & 0x0f).toBe(7);
+        expect(room.slots[0]!.teamId).toBe(7);
+      } finally {
+        h.chClient.close();
+        g1.chClient.close();
+        g2.chClient.close();
+      }
+
+      // (2) Live SC 281 Shop Lucci sync parity: guild create, couple accept, QMark (channel->shop), exchange trade + CS 87 exchange guard + CS 352 burst limit + adminCli inspect points
+      const a = await loginAndEnterChannel(srv76, "p76_a", "pass1234", 4); // exchange channel (type=128)
+      const b = await loginAndEnterChannel(srv76, "p76_b", "pass1234", 4);
+      const shopA = await openShop("p76_a", a.authKey);
+      const shopB = await openShop("p76_b", b.authKey);
+      try {
+        const chA = srv76.db.getCharacterByNickname("p76_a")!;
+        const chB = srv76.db.getCharacterByNickname("p76_b")!;
+
+        // 2a) Guild create fee (-600) pushes live SC 281 to shopA
+        const l0 = srv76.db.getCharacterById(chA.id)!.lucci;
+        const gc = PacketWriter.withOpcode(342, 2);
+        gc.str("p76_a"); gc.str("P76Clan"); gc.str("intro"); gc.str("notice"); gc.str("TW");
+        a.chClient.send(gc);
+        expect((await a.chClient.waitOpcode(296)).reader.u8()).toBe(1);
+        expect((await shopA.waitOpcode(281)).reader.u32()).toBe(l0 - 600);
+        const gId = srv76.db.getCharacterById(chA.id)!.guild_id;
+
+        // 2b) C->S 352 (guild update settings) obeys allowMemoBurst (maxMemosPerWindow=2)
+        for (let i = 1; i <= 3; i++) {
+          const us = PacketWriter.withOpcode(352, 2);
+          us.u32(gId); us.u8(0); us.str(`I${i}`); us.u32(1); us.str(`N${i}`);
+          a.chClient.send(us);
+          const r312 = (await a.chClient.waitOpcode(312)).reader;
+          expect(r312.u8()).toBe(i <= 2 ? 1 : 0);
+        }
+
+        // 2c) Couple accept fee (-400 charged to proposer chA) pushes live SC 281 to shopA
+        const l1 = srv76.db.getCharacterById(chA.id)!.lucci;
+        const sessB = [...srv76.world.sessions].find((s) => !s.closed && s.service === "channel" && s.players[0]?.character.id === chB.id)!;
+        sessB.pendingProposals.set(chB.id, { fromCharId: chA.id, fromName: "p76_a", fromPlayerIdx: 0, ringType: 1, message: "hi" });
+        const acc = PacketWriter.withOpcode(308, 2); acc.u8(0); acc.u8(1);
+        b.chClient.send(acc);
+        await b.chClient.waitOpcode(252);
+        await a.chClient.waitOpcode(252);
+        expect((await shopA.waitOpcode(281)).reader.u32()).toBe(l1 - 400);
+
+        // 2d) Cross-service QMark C->S 288 on channel pushes live SC 281 (+320) to shopA
+        const l2 = srv76.db.getCharacterById(chA.id)!.lucci;
+        a.chClient.send(PacketWriter.withOpcode(288, 2));
+        expect((await a.chClient.waitOpcode(214)).reader.u32()).toBe(2);
+        expect((await shopA.waitOpcode(281)).reader.u32()).toBe(l2 + 320);
+
+        // 2e) Exchange room C->S 100 Lucci swap pushes live SC 281 to BOTH shopA and shopB; C->S 87 blocked in exchange room
+        const mkEx = PacketWriter.withOpcode(75, 2);
+        mkEx.u8(0); mkEx.str("P76Ex"); mkEx.u8(1); mkEx.u8(0);
+        a.chClient.send(mkEx);
+        const ex82 = (await a.chClient.waitOpcode(82)).reader;
+        expect(ex82.u8()).toBe(0);
+        expect(ex82.u8()).toBe(0); // subFlag=0 (exchange)
+        const exId = ex82.u16(); const exKey = ex82.u32();
+        const jnEx = PacketWriter.withOpcode(76, 2);
+        jnEx.u16(exId); jnEx.u32(exKey); jnEx.u8(0); jnEx.u8(1); jnEx.u8(0);
+        b.chClient.send(jnEx);
+        expect((await b.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+        const exRoom = srv76.world.getRoom(4, exId)!;
+        const exTeam = PacketWriter.withOpcode(87, 2); exTeam.u8(0x03);
+        a.chClient.send(exTeam);
+        await pingSync(a.chClient);
+        expect(exRoom.slots[0]!.teamId).toBe(0);
+
+        const lA0 = srv76.db.getCharacterById(chA.id)!.lucci;
+        const lB0 = srv76.db.getCharacterById(chB.id)!.lucci;
+        const oa = PacketWriter.withOpcode(100, 2); oa.u8(3); oa.u32(500); oa.u8(0);
+        a.chClient.send(oa);
+        await a.chClient.waitOpcode(130); await b.chClient.waitOpcode(130);
+        const ob = PacketWriter.withOpcode(100, 2); ob.u8(3); ob.u32(100); ob.u8(0);
+        b.chClient.send(ob);
+        await a.chClient.waitOpcode(130); await b.chClient.waitOpcode(130);
+        const ca = PacketWriter.withOpcode(100, 2); ca.u8(4); a.chClient.send(ca);
+        await a.chClient.waitOpcode(129); await b.chClient.waitOpcode(129);
+        const cb = PacketWriter.withOpcode(100, 2); cb.u8(4); b.chClient.send(cb);
+        expect((await b.chClient.waitOpcode(129)).reader.u8()).toBe(10);
+        expect((await shopA.waitOpcode(281)).reader.u32()).toBe(lA0 - 400);
+        expect((await shopB.waitOpcode(281)).reader.u32()).toBe(lB0 + 400);
+
+        // 2f) adminCli `inspect` prints live characters.points and couples.points
+        srv76.db.applyMatchReward(chA.id, "win", 0, 0, 2, 9);
+        const cp = srv76.db.getCouple(chA.id)!;
+        srv76.db.addCouplePoints(cp.id, 120);
+        const out = await runAdminCommand(srv76.db, ["inspect", "p76_a"]);
+        expect(out).toContain("kills=2, points=9");
+        expect(out).toContain("ringLv=2, points=120");
+      } finally {
+        shopA.close();
+        shopB.close();
+        a.chClient.close();
+        b.chClient.close();
+      }
+    } finally {
+      srv76.stop();
     }
   });
 });

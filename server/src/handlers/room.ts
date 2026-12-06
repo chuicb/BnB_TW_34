@@ -51,6 +51,7 @@ import {
 import { isInventoryEquipped, isInventoryExpired, MAX_U32 } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import { type GameRoom, type RoomSlot, SQUARE_RESERVATION_TTL_MS, type WorldState } from "../state/world.ts";
+import { pushShopLucci } from "./common.ts";
 import { checkAndSettleMatch, maybeEmitMatchStart, maybeFinishMatchReturn } from "./game.ts";
 import { sendRoomListPage } from "./lobby.ts";
 import { leaveSquare } from "./square.ts";
@@ -58,6 +59,119 @@ import { leaveSquare } from "./square.ts";
 type EnterReplyKind = "create" | "join" | "quick" | "practice";
 
 /** Build S->C 105 (SlotState3 update) matching the active CA.exe room stage class. */
+/** Delay after all non-host guests ready up before sending `S->C 118` (`BanChiefWarning`). */
+export const HOST_IDLE_WARN_MS = 30_000;
+/** Grace period after `S->C 118(0)` before emitting `S->C 118(2)` and transferring host (`S->C 136`). */
+export const HOST_IDLE_TRANSFER_GRACE_MS = 15_000;
+
+/**
+ * Build byte-exact `S->C 118` (`sub_502D04` `BanChiefWarning`, TW v34 `CA.exe.c:227093`):
+ * - `0`: `BanChiefWarning` (`u16 sec`)
+ * - `1`: `BanChiefOddSlotWarning` (`u16 sec`)
+ * - `2`: `BanChiefNotStart` (no trailing bytes)
+ * - `3`: `BanChiefOddSlot` (no trailing bytes)
+ * - `4`: `BanChiefNoPlay` (no trailing bytes)
+ */
+export function buildBanChiefWarningPacket(kind: 0 | 1 | 2 | 3 | 4, sec = 0): PacketWriter {
+  const w = PacketWriter.withOpcode(118, 3);
+  w.u8(kind);
+  if (kind === 0 || kind === 1) {
+    w.u16(Math.max(0, Math.min(0xffff, Math.trunc(sec) || 0)));
+  }
+  return w;
+}
+
+function findIdleTransferCandidate(room: GameRoom): RoomSlot | null {
+  if (room.kind !== "battle" || room.isPlaying) return null;
+  const hostSlot = room.slots[room.hostSlot];
+  if (!hostSlot || hostSlot.state !== "player" || !hostSlot.session) return null;
+  let firstGuest: RoomSlot | null = null;
+  for (const sl of room.slots) {
+    if (sl.state !== "player" || sl.slotIdx === room.hostSlot) continue;
+    // Skip 2P sibling slot sharing the idle host's own TCP session.
+    if (sl.session === hostSlot.session) continue;
+    if (!sl.ready) return null;
+    if (!firstGuest) firstGuest = sl;
+  }
+  return firstGuest;
+}
+
+/** Reconcile `allReadySinceMs` / `hostWarnedAtMs` after room ready/roster/host mutations. */
+export function syncRoomAllReadyTimer(room: GameRoom, now = Date.now(), resetIfActive = false): void {
+  const candidate = findIdleTransferCandidate(room);
+  if (!candidate) {
+    room.allReadySinceMs = undefined;
+    room.hostWarnedAtMs = undefined;
+    return;
+  }
+  if (resetIfActive || room.allReadySinceMs === undefined) {
+    room.allReadySinceMs = now;
+    room.hostWarnedAtMs = undefined;
+  }
+}
+
+function transferRoomHost(world: WorldState, room: GameRoom, targetSlot: RoomSlot): void {
+  const prevHostSlot = room.slots[room.hostSlot];
+  room.hostSlot = targetSlot.slotIdx;
+  targetSlot.ready = false;
+  room.allReadySinceMs = undefined;
+  room.hostWarnedAtMs = undefined;
+  const w = PacketWriter.withOpcode(136, 3);
+  w.u8(room.hostSlot);
+  const pOld = prevHostSlot && prevHostSlot !== targetSlot ? buildSlotStatePacket(room, prevHostSlot) : null;
+  const pNew = buildSlotStatePacket(room, targetSlot);
+  for (const s of world.getRoomSessions(room)) {
+    s.send(w);
+    if (pOld) s.send(pOld);
+    s.send(pNew);
+  }
+}
+
+/**
+ * Periodically warn (`S->C 118(0, sec)`) and auto-transfer (`S->C 118(2)` + `S->C 136`)
+ * battle-room hosts who remain idle after all remote human guests are ready.
+ */
+export function sweepIdleRoomHosts(
+  world: WorldState,
+  now = Date.now(),
+): { warned: number; transferred: number } {
+  let warned = 0;
+  let transferred = 0;
+  for (const rooms of world.roomsByChannel.values()) {
+    for (const room of rooms.values()) {
+      const candidate = findIdleTransferCandidate(room);
+      if (!candidate) {
+        room.allReadySinceMs = undefined;
+        room.hostWarnedAtMs = undefined;
+        continue;
+      }
+      if (room.allReadySinceMs === undefined) {
+        room.allReadySinceMs = now;
+        room.hostWarnedAtMs = undefined;
+        continue;
+      }
+      const hostSess = room.slots[room.hostSlot]?.session;
+      const elapsed = now - room.allReadySinceMs;
+      if (room.hostWarnedAtMs === undefined) {
+        if (elapsed >= HOST_IDLE_WARN_MS) {
+          room.hostWarnedAtMs = now;
+          if (hostSess && !hostSess.closed) {
+            hostSess.send(buildBanChiefWarningPacket(0, Math.ceil(HOST_IDLE_TRANSFER_GRACE_MS / 1000)));
+          }
+          warned++;
+        }
+      } else if (now - room.hostWarnedAtMs >= HOST_IDLE_TRANSFER_GRACE_MS) {
+        if (hostSess && !hostSess.closed) {
+          hostSess.send(buildBanChiefWarningPacket(2));
+        }
+        transferRoomHost(world, room, candidate);
+        transferred++;
+      }
+    }
+  }
+  return { warned, transferred };
+}
+
 export function buildSlotStatePacket(room: GameRoom, sl: RoomSlot): PacketWriter {
   const w = PacketWriter.withOpcode(105, 3);
   w.u8(sl.slotIdx);
@@ -579,6 +693,7 @@ function placeSessionIntoRoom(
     }
   }
 
+  syncRoomAllReadyTimer(room);
   broadcastRoomUpdate(world, room);
 }
 
@@ -713,6 +828,7 @@ export function leaveCurrentRoom(world: WorldState, session: ClientSession, reas
   // Re-tighten battle room maxPlayers toward mapDef.maxPlayers if a player departed a previously clamped tail slot.
   if (freedSlots.length > 0 && !room.isPlaying) {
     syncBattleRoomMaxPlayers(world, room, false);
+    syncRoomAllReadyTimer(room, Date.now(), hostChanged);
   }
 
   broadcastRoomUpdate(world, room);
@@ -752,6 +868,7 @@ export function handleUpdateRoomTitle(world: WorldState, session: ClientSession,
     w.u8(room.gameMode);
   }
   for (const s of world.getRoomSessions(room)) s.send(w);
+  syncRoomAllReadyTimer(room, Date.now(), true);
   broadcastRoomUpdate(world, room);
 }
 
@@ -772,6 +889,7 @@ export function handleToggleReady(world: WorldState, session: ClientSession, r: 
       for (const s of world.getRoomSessions(room)) s.send(w);
     }
   }
+  syncRoomAllReadyTimer(room);
 }
 
 /**
@@ -833,6 +951,7 @@ export function handleSelectMap(world: WorldState, session: ClientSession, r: Pa
   for (const s of world.getRoomSessions(room)) s.send(w);
 
   syncBattleRoomMaxPlayers(world, room, true);
+  syncRoomAllReadyTimer(room, Date.now(), true);
   broadcastRoomUpdate(world, room);
 }
 
@@ -840,10 +959,12 @@ export function handleSelectMap(world: WorldState, session: ClientSession, r: Pa
 export function handleChangeTeam(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 1) return;
   const room = getSessionRoom(world, session);
-  if (!room || room.isPlaying) return;
+  if (!room || room.isPlaying || room.kind === "exchange" || room.kind === "chatting") return;
   const packed = r.u8();
   const playerIdx = (packed >> 4) & 0x0f;
   const teamId = packed & 0x0f;
+  // TW v34 defines 8 team/color indices (0..7); reject out-of-range nibbles 8..15.
+  if (teamId > 7) return;
 
   const slot = room.slots.find((s) => s.session === session && s.playerIdx === playerIdx);
   if (!slot) return;
@@ -996,18 +1117,7 @@ export function handleDelegateHost(world: WorldState, session: ClientSession, r:
     return ch?.nickname.toLowerCase() === targetName;
   });
   if (!targetSlot) return;
-  const prevHostSlot = room.slots[room.hostSlot];
-  room.hostSlot = targetSlot.slotIdx;
-  targetSlot.ready = false;
-  const w = PacketWriter.withOpcode(136, 3);
-  w.u8(room.hostSlot);
-  const pOld = prevHostSlot && prevHostSlot !== targetSlot ? buildSlotStatePacket(room, prevHostSlot) : null;
-  const pNew = buildSlotStatePacket(room, targetSlot);
-  for (const s of world.getRoomSessions(room)) {
-    s.send(w);
-    if (pOld) s.send(pOld);
-    s.send(pNew);
-  }
+  transferRoomHost(world, room, targetSlot);
 }
 
 /** C->S 95: Emoticon / motion in room -> S->C 117 (sub_4F9BD3, NOT 114!). */
@@ -1176,6 +1286,8 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
     }
   }
   room.captainTeamsAssigned = assignedCaptainTeams.size;
+  room.allReadySinceMs = undefined;
+  room.hostWarnedAtMs = undefined;
 
   // Schedule a map-load guard timer so a stalled/malicious client withholding C->S 130 cannot freeze the room forever.
   const startedRoundId = room.roundId;
@@ -1364,6 +1476,12 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
       if (ok) {
         world.syncCharacterCache(mySlot.charId);
         world.syncCharacterCache(otherSlot.charId);
+        if (offA.lucci !== offB.lucci) {
+          const balA = world.db.getCharacterById(mySlot.charId)?.lucci;
+          const balB = world.db.getCharacterById(otherSlot.charId)?.lucci;
+          if (balA !== undefined) pushShopLucci(world, mySlot.charId, balA);
+          if (balB !== undefined) pushShopLucci(world, otherSlot.charId, balB);
+        }
         // S->C 129 case 10 (sub_5C6916): u8 10 + slot-ordered StockContainer[] (slot 0 received, slot 1 received)
         const s0Offer = mySlot.slotIdx === 0 ? offB : offA;
         const s1Offer = mySlot.slotIdx === 0 ? offA : offB;

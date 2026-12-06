@@ -53,6 +53,7 @@ import {
 import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import type { AuthenticatedPlayer, ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
+import { pushShopLucci } from "./common.ts";
 
 /**
  * Resolve the acting local player on a 1P/2P session from a client-supplied nickname.
@@ -441,6 +442,10 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
         }
       }
       world.syncCharacterCache(prop.fromCharId);
+      if (coupleFee > 0) {
+        const proposerBal = world.db.getCharacterById(prop.fromCharId)?.lucci;
+        if (proposerBal !== undefined) pushShopLucci(world, prop.fromCharId, proposerBal);
+      }
       sendCoupleResult(session, playerIdx, 13, proposerNick, prop.ringType);
       if (proposer) {
         sendCoupleResult(proposer, proposerIdx, 13, p.character.nickname, prop.ringType);
@@ -551,6 +556,10 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
     return;
   }
   world.syncCharacterCache(p.character.id);
+  if (guildFee > 0) {
+    const creatorBal = world.db.getCharacterById(p.character.id)?.lucci;
+    if (creatorBal !== undefined) pushShopLucci(world, p.character.id, creatorBal);
+  }
   clearPendingGuildInvitesForChar(world, p.character.id);
   // sub_5AEFAE: if (R_u8 != 0) { R_strNew(name); R_u32(guildId); MakeGuildSuccess }
   w.u8(1);
@@ -1096,6 +1105,12 @@ export function handleGuildUpdateSettings(world: WorldState, session: ClientSess
   }
   const minLevel = Math.min(999, r.u32());
   const notice = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
+  if (!world.allowMemoBurst(p.account.id)) {
+    const fail = PacketWriter.withOpcode(312, 3);
+    fail.u8(0);
+    session.send(fail);
+    return;
+  }
   world.db.updateGuildSettings(guildId, joinMode, intro, minLevel, notice);
   const w = PacketWriter.withOpcode(312, 3);
   w.u8(1); // GuildInfoChangeSuccess (sub_5BD11B)

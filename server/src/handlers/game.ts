@@ -1627,6 +1627,8 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
   room.isPlaying = false;
   room.matchStarted = false;
   room.matchSettled = false;
+  room.allReadySinceMs = undefined;
+  room.hostWarnedAtMs = undefined;
   for (const sl of room.slots) {
     sl.isCaptain = false;
     if (sl.state === "player") {

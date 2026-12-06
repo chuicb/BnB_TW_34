@@ -153,6 +153,10 @@ export interface GameRoom {
   stageClearNpcKills: Set<number>;
   /** One-shot map-load timeout timer (auto-starts round if a player stalls without C->S 130). */
   matchLoadTimer?: ReturnType<typeof setTimeout>;
+  /** Wall-clock ms when all non-host human slots became ready in a waiting battle room (AFK host tracker). */
+  allReadySinceMs?: number;
+  /** Wall-clock ms when `S->C 118` (BanChiefWarning kind=0) was emitted to the idle host. */
+  hostWarnedAtMs?: number;
   /** One-shot round timeout timer (auto-draws when timeLimitSec elapses). */
   matchTimeoutTimer?: ReturnType<typeof setTimeout>;
   /** One-shot post-match S->C 185 probe timer (cleared on C->S 146 completion or room close). */

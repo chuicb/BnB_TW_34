@@ -16,10 +16,10 @@ import { PROTOCOL_VERSION, type ServerConfig } from "./config.ts";
 import { encodeMultisvrAsset } from "./data/catalogs.ts";
 import { GameDatabase } from "./db/database.ts";
 import { sendSystemNotice } from "./handlers/common.ts";
-import { broadcastRoomDelete, leaveCurrentRoom } from "./handlers/room.ts";
+import { broadcastRoomDelete, leaveCurrentRoom, sweepIdleRoomHosts } from "./handlers/room.ts";
 import { dispatchClientPacket } from "./handlers/router.ts";
 import { abortIncomingCoupleProposals } from "./handlers/social.ts";
-import { leaveSquare } from "./handlers/square.ts";
+import { leaveSquare, pruneExpiredDominoes } from "./handlers/square.ts";
 import { ClientSession, type ServiceKind, type SessionSocketData } from "./net/session.ts";
 import { startLoginUdpProbe, startUdpRelay, type UdpHandle } from "./net/udp.ts";
 import { SQUARE_RESERVATION_TTL_MS, WorldState } from "./state/world.ts";
@@ -371,6 +371,8 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
       });
       world.pruneStaleAuthTokens(now);
       world.pruneRateLimitTrackers(now);
+      pruneExpiredDominoes(world, now);
+      sweepIdleRoomHosts(world, now);
     }, 15_000);
     orphanReapTimer.unref();
 
