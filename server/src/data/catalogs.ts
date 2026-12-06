@@ -707,7 +707,8 @@ export function pickWeightedShopItem(
   rollFn: (maxExclusive: number) => number = (max) => randomInt(max),
 ): ShopItemDef {
   if (pool && pool.entries.length > 0 && pool.totalWeight > 0) {
-    let target = Math.max(0, Math.min(pool.totalWeight - 1, Math.trunc(rollFn(pool.totalWeight))));
+    const raw = rollFn(pool.totalWeight);
+    let target = Number.isFinite(raw) ? Math.max(0, Math.min(pool.totalWeight - 1, Math.trunc(raw))) : 0;
     for (const entry of pool.entries) {
       if (target < entry.weight) return entry.item;
       target -= entry.weight;
@@ -715,7 +716,12 @@ export function pickWeightedShopItem(
     return pool.entries[pool.entries.length - 1]!.item;
   }
   const uniform = fallbackShopItems.filter((it) => it.category <= 10);
-  return (uniform.length > 0 ? uniform[rollFn(uniform.length)] : undefined) ?? fallbackShopItems[0]!;
+  if (uniform.length > 0) {
+    const raw = rollFn(uniform.length);
+    const idx = Number.isFinite(raw) ? Math.max(0, Math.min(uniform.length - 1, Math.trunc(raw))) : 0;
+    return uniform[idx]!;
+  }
+  return fallbackShopItems[0]!;
 }
 
 /**
@@ -758,6 +764,11 @@ export function mergeServerCatalogs(overrides: {
     }
     if (!shopItemMap.has(extra.childItemId)) {
       throw new Error(`extraPackages: unknown childItemId ${extra.childItemId}`);
+    }
+    if (!Number.isInteger(extra.repeatCount) || extra.repeatCount < 1 || extra.repeatCount > 99) {
+      throw new Error(
+        `extraPackages: repeatCount for ${extra.packageItemId} -> ${extra.childItemId} must be an integer in 1..99`,
+      );
     }
     if (!overriddenPkgIds.has(extra.packageItemId)) {
       packageMap.set(extra.packageItemId, []);
@@ -829,8 +840,14 @@ export function expandPackageItems(
 ): ExpandedPackageItem[] | null {
   const root = packageMap.get(packageItemId);
   if (!root || root.length === 0) return null;
-  const maxDepth = opts?.maxDepth ?? MAX_PACKAGE_EXPAND_DEPTH;
-  const maxItems = opts?.maxItems ?? MAX_PACKAGE_EXPAND_ITEMS;
+  const maxDepth =
+    opts?.maxDepth !== undefined && Number.isFinite(opts.maxDepth)
+      ? Math.max(1, Math.trunc(opts.maxDepth))
+      : MAX_PACKAGE_EXPAND_DEPTH;
+  const maxItems =
+    opts?.maxItems !== undefined && Number.isFinite(opts.maxItems)
+      ? Math.max(1, Math.trunc(opts.maxItems))
+      : MAX_PACKAGE_EXPAND_ITEMS;
   const out: ExpandedPackageItem[] = [];
   const active = new Set<number>([packageItemId]);
 
@@ -839,7 +856,9 @@ export function expandPackageItems(
       throw new Error(`extraPackages: package ${packageItemId} exceeded max nesting depth (${maxDepth})`);
     }
     for (const entry of entries) {
-      const repeats = Math.max(1, Math.trunc(entry.repeatCount));
+      const repeats = Number.isFinite(entry.repeatCount)
+        ? Math.max(1, Math.min(maxItems + 1, Math.trunc(entry.repeatCount)))
+        : 1;
       const nested = packageMap.get(entry.childItemId);
       if (nested && nested.length > 0) {
         if (active.has(entry.childItemId)) {

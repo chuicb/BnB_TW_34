@@ -711,7 +711,7 @@ export function sendChannelUserCounts(world: WorldState, session: ClientSession)
   p12.u16(count);
   for (let i = 0; i < count; i++) {
     const ch = world.config.channels[i]!;
-    const users = ch.isSquare ? world.squarePlayers.size : world.countChannelUsers(ch.id);
+    const users = ch.isSquare ? world.countSquarePlayers() : world.countChannelUsers(ch.id);
     p12.u16(Math.max(0, Math.min(0xffff, users)));
   }
   session.send(p12);

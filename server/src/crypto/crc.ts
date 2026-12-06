@@ -23,10 +23,17 @@ for (let i = 0; i < 256; i++) {
   CRC8_TABLE[i] = c;
 }
 
+function checkSliceBounds(dataLen: number, offset: number, length: number): number {
+  if (!Number.isInteger(offset) || !Number.isInteger(length) || offset < 0 || length < 0 || offset + length > dataLen) {
+    throw new RangeError(`Checksum slice out of bounds: offset=${offset}, length=${length}, dataLen=${dataLen}`);
+  }
+  return offset + length;
+}
+
 /** MSB-first CRC-32 matching CA.exe sub_6F2400. */
 export function crc32(seed: number, data: Uint8Array, offset = 0, length = data.length - offset): number {
   let c = seed >>> 0;
-  const end = offset + length;
+  const end = checkSliceBounds(data.length, offset, length);
   for (let i = offset; i < end; i++) {
     const idx = ((c >>> 24) ^ data[i]!) & 0xff;
     c = (CRC32_TABLE[idx]! ^ (c << 8)) >>> 0;
@@ -37,7 +44,7 @@ export function crc32(seed: number, data: Uint8Array, offset = 0, length = data.
 /** MSB-first CRC-8 matching CA.exe sub_6F2590. */
 export function crc8(seed: number, data: Uint8Array, offset = 0, length = data.length - offset): number {
   let c = seed & 0xff;
-  const end = offset + length;
+  const end = checkSliceBounds(data.length, offset, length);
   for (let i = offset; i < end; i++) {
     c = CRC8_TABLE[c ^ data[i]!]!;
   }
@@ -52,7 +59,7 @@ export function adler32(data: Uint8Array, initial = 0, offset = 0, length = data
   const MOD = 65521;
   let s1 = initial & 0xffff;
   let s2 = (initial >>> 16) & 0xffff;
-  const end = offset + length;
+  const end = checkSliceBounds(data.length, offset, length);
   let i = offset;
   while (i < end) {
     const chunkEnd = Math.min(i + 5552, end);

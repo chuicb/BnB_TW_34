@@ -4,7 +4,7 @@
 
 import { loadConfig, PROTOCOL_VERSION } from "./config.ts";
 import { startBnbServer } from "./server.ts";
-import { formatUrlHost, normIp } from "./util/net.ts";
+import { formatUrlHost, normIp, stripIpv6Brackets } from "./util/net.ts";
 
 const config = loadConfig();
 const running = await startBnbServer(config);
@@ -44,7 +44,7 @@ if (config.logFormat === "json") {
 }
 
 const isLoopbackHost = (h: string): boolean => {
-  const n = normIp(h);
+  const n = stripIpv6Brackets(normIp(h)).toLowerCase();
   return n === "127.0.0.1" || n === "::1" || n === "localhost";
 };
 if (running.ports.metricsHttp !== undefined && !config.metricsToken && !isLoopbackHost(config.metricsHost)) {

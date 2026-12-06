@@ -16,7 +16,7 @@ import { PROTOCOL_VERSION, type ServerConfig } from "./config.ts";
 import { encodeMultisvrAsset } from "./data/catalogs.ts";
 import { GameDatabase } from "./db/database.ts";
 import { sendSystemNotice } from "./handlers/common.ts";
-import { leaveCurrentRoom } from "./handlers/room.ts";
+import { broadcastRoomDelete, leaveCurrentRoom } from "./handlers/room.ts";
 import { dispatchClientPacket } from "./handlers/router.ts";
 import { abortIncomingCoupleProposals } from "./handlers/social.ts";
 import { leaveSquare } from "./handlers/square.ts";
@@ -320,7 +320,12 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
                   headers: { ...securityHeaders, allow: "GET, HEAD" },
                 });
               }
-              const url = new URL(req.url);
+              let url: URL;
+              try {
+                url = new URL(req.url);
+              } catch {
+                return new Response("Bad Request", { status: 400, headers: securityHeaders });
+              }
               if (url.pathname === "/health" || url.pathname === "/healthz") {
                 const snap = world.getMetricsSnapshot();
                 const isDraining = draining || stopped;
@@ -361,10 +366,9 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     // Always reap orphaned empty rooms, stale reservations, auth tokens & rate-limit maps independent of idleTimeoutMs.
     orphanReapTimer = setInterval(() => {
       const now = Date.now();
-      world.reapOrphanRooms(SQUARE_RESERVATION_TTL_MS, now);
-      for (const [key, res] of world.squareReservedRooms) {
-        if (now - res.createdAt > SQUARE_RESERVATION_TTL_MS) world.squareReservedRooms.delete(key);
-      }
+      world.reapOrphanRooms(SQUARE_RESERVATION_TTL_MS, now, (rm) => {
+        broadcastRoomDelete(world, rm.channelId, rm.roomId, rm.roomKey);
+      });
       world.pruneStaleAuthTokens(now);
       world.pruneRateLimitTrackers(now);
     }, 15_000);

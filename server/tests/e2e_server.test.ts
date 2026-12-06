@@ -30,6 +30,7 @@ import {
   loadConfig,
   PROTOCOL_VERSION,
 } from "../src/config.ts";
+import { adler32, crc32, crc8 } from "../src/crypto/crc.ts";
 import {
   ClientFrameCodec,
   computeLeadByte,
@@ -54,6 +55,8 @@ import {
 import { sboxDec, sboxEnc } from "../src/crypto/sbox.ts";
 import { sendSystemNotice } from "../src/handlers/common.ts";
 import { sendRoomListPage } from "../src/handlers/lobby.ts";
+import { sendChannelUserCounts } from "../src/handlers/login.ts";
+import { broadcastRoomDelete } from "../src/handlers/room.ts";
 import {
   DEFAULT_SHOP_ITEMS,
   encodePackageMapStream,
@@ -17955,6 +17958,228 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       }
     } finally {
       srv67.stop();
+    }
+  });
+
+  test("84) Phase 68: CRC slice bounds, createRoom/package/pool NaN guards, countSquarePlayers, orphan reap S->C 89, metricsHost trim", async () => {
+    // (1) crc32 / crc8 / adler32 strict slice bounds (reject OOB / negative / NaN / Infinity / fractional)
+    const sample = new Uint8Array([0x11, 0x22, 0x33, 0x44]);
+    expect(crc32(0, sample, 1, 2)).toBe(crc32(0, sample.subarray(1, 3)));
+    expect(crc8(0, sample, 1, 2)).toBe(crc8(0, sample.subarray(1, 3)));
+    expect(adler32(sample, 0, 1, 2)).toBe(adler32(sample.subarray(1, 3), 0));
+    expect(crc32(0x1234, sample, 4, 0)).toBe(0x1234);
+    expect(crc8(0x5a, sample, 4, 0)).toBe(0x5a);
+    expect(adler32(sample, 1, 4, 0)).toBe(1);
+    const badSlices: Array<[number, number]> = [
+      [-1, 1],
+      [0, -1],
+      [2, 3],
+      [5, 0],
+      [Number.NaN, 1],
+      [0, Number.NaN],
+      [0, Number.POSITIVE_INFINITY],
+      [0.5, 1],
+      [0, 1.5],
+    ];
+    for (const [off, len] of badSlices) {
+      expect(() => crc32(0, sample, off, len)).toThrow(RangeError);
+      expect(() => crc8(0, sample, off, len)).toThrow(RangeError);
+      expect(() => adler32(sample, 0, off, len)).toThrow(RangeError);
+    }
+
+    // (2) loadConfig trims metricsHost
+    const trimmedCfg = loadConfig({ metricsHost: "  127.0.0.1  " });
+    expect(trimmedCfg.metricsHost).toBe("127.0.0.1");
+
+    // (3) pickWeightedShopItem handles non-finite rollFn in both weighted and uniform modes
+    const resolvedPool = validateAndResolveWeightedPool(
+      "gachaPool",
+      [
+        { itemId: 1001, weight: 10 },
+        { itemId: 1002, weight: 90 },
+      ],
+      SHOP_ITEM_MAP,
+      new Map(),
+    );
+    expect(pickWeightedShopItem(resolvedPool, DEFAULT_SHOP_ITEMS, () => Number.NaN).itemId).toBe(1001);
+    expect(pickWeightedShopItem(resolvedPool, DEFAULT_SHOP_ITEMS, () => Number.POSITIVE_INFINITY).itemId).toBe(1001);
+    expect(pickWeightedShopItem(resolvedPool, DEFAULT_SHOP_ITEMS, () => 999999).itemId).toBe(1002);
+    const firstUniform = DEFAULT_SHOP_ITEMS.find((it) => it.category <= 10)!;
+    const allUniform = DEFAULT_SHOP_ITEMS.filter((it) => it.category <= 10);
+    expect(pickWeightedShopItem(null, DEFAULT_SHOP_ITEMS, () => Number.NaN).itemId).toBe(firstUniform.itemId);
+    expect(pickWeightedShopItem(null, DEFAULT_SHOP_ITEMS, () => Number.NEGATIVE_INFINITY).itemId).toBe(firstUniform.itemId);
+    expect(pickWeightedShopItem(null, DEFAULT_SHOP_ITEMS, () => 999999).itemId).toBe(allUniform[allUniform.length - 1]!.itemId);
+
+    // (4) expandPackageItems guards NaN maxDepth/maxItems/repeatCount; mergeServerCatalogs validates repeatCount 1..99
+    const nanPkgMap = new Map([[8001, [{ packageItemId: 8001, childItemId: 1001, repeatCount: Number.NaN }]]]);
+    const expandedNan = expandPackageItems(nanPkgMap, SHOP_ITEM_MAP, 8001, {
+      maxDepth: Number.NaN,
+      maxItems: Number.NaN,
+    });
+    expect(expandedNan).not.toBeNull();
+    expect(expandedNan!.length).toBe(1);
+    expect(expandedNan![0]!.itemId).toBe(1001);
+
+    const infPkgMap = new Map([[8001, [{ packageItemId: 8001, childItemId: 1001, repeatCount: Number.POSITIVE_INFINITY }]]]);
+    expect(expandPackageItems(infPkgMap, SHOP_ITEM_MAP, 8001, { maxItems: 5 })?.length).toBe(1);
+    const hugePkgMap = new Map([[8001, [{ packageItemId: 8001, childItemId: 1001, repeatCount: 999 }]]]);
+    expect(() => expandPackageItems(hugePkgMap, SHOP_ITEM_MAP, 8001, { maxItems: 5 })).toThrow(/max expanded items/);
+
+    for (const badRepeat of [0, -1, 100, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() =>
+        mergeServerCatalogs({
+          extraPackages: [{ packageItemId: 8001, childItemId: 1001, repeatCount: badRepeat }],
+        }),
+      ).toThrow(/repeatCount/);
+    }
+
+    // (5) Live server: createRoom NaN/invalid guards, orphan reap callback + S->C 89 broadcast, countSquarePlayers closed filter
+    const srv68 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        metricsHost: "  127.0.0.1  ",
+        channels: [
+          { id: 1, name: "自由頻道 1", serverGroup: 0, channelType: 1, maxUsers: 50, minLevel: 0, maxLevel: 999, port: 0 },
+          { id: 2, name: "自由廣場", serverGroup: 0, channelType: 1, maxUsers: 50, minLevel: 0, maxLevel: 999, port: 0, isSquare: true },
+          { id: 3, name: "激戰頻道 1", serverGroup: 0, channelType: 43, maxUsers: 50, minLevel: 0, maxLevel: 999, port: 0 },
+          { id: 4, name: "交易頻道", serverGroup: 0, channelType: 128, maxUsers: 50, minLevel: 0, maxLevel: 999, port: 0 },
+        ],
+      }),
+    );
+    try {
+      expect(srv68.config.metricsHost).toBe("127.0.0.1");
+      const healthRes = await fetch(`http://127.0.0.1:${srv68.ports.metricsHttp}/health`);
+      expect(healthRes.status).toBe(200);
+      expect(healthRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+      // createRoom NaN maxPlayers / invalid mapId fall back cleanly
+      const rNan = srv68.world.createRoom({
+        channelId: 1,
+        channelType: 1,
+        kind: "battle",
+        title: "NaNGuard",
+        password: "",
+        gameMode: 0,
+        roomOption: 0,
+        mapId: Number.NaN,
+        maxPlayers: Number.NaN,
+      })!;
+      expect(rNan.maxPlayers).toBe(8);
+      expect(rNan.mapId).toBe(1);
+      expect(rNan.mapCode).toBe(1);
+      expect(rNan.slots.filter((s) => s.state === "open").length).toBe(8);
+
+      const rFrac = srv68.world.createRoom({
+        channelId: 1,
+        channelType: 1,
+        kind: "battle",
+        title: "FracGuard",
+        password: "",
+        gameMode: 0,
+        roomOption: 0,
+        mapId: -5,
+        maxPlayers: 3.9,
+      })!;
+      expect(rFrac.maxPlayers).toBe(3);
+      expect(rFrac.mapId).toBe(1);
+      expect(rFrac.slots.filter((s) => s.state === "open").length).toBe(3);
+
+      const rInf = srv68.world.createRoom({
+        channelId: 1,
+        channelType: 1,
+        kind: "exchange",
+        title: "InfGuard",
+        password: "",
+        gameMode: 0,
+        roomOption: 0,
+        mapId: Number.POSITIVE_INFINITY,
+        maxPlayers: Number.POSITIVE_INFINITY,
+      })!;
+      expect(rInf.maxPlayers).toBe(2);
+      expect(rInf.mapId).toBe(1);
+
+      // Clean up rFrac / rInf; keep rNan aged for orphan reap + S->C 89 check
+      srv68.world.deleteRoomIfEmpty(rFrac);
+      srv68.world.deleteRoomIfEmpty(rInf);
+
+      const uLobby = await loginAndEnterChannel(srv68, "p68lobby", "pass1234", 1);
+      const uSq = await loginAndEnterChannel(srv68, "p68sq", "pass1234", 1);
+      const sqClient = await TestClient.open(srv68.ports.squareTcp);
+      try {
+        // Reap aged orphan rNan with broadcastRoomDelete callback -> lobby receives S->C 89
+        rNan.createdAt = Date.now() - 120_000;
+        const freshRoom = srv68.world.createRoom({
+          channelId: 1,
+          channelType: 1,
+          kind: "battle",
+          title: "Fresh",
+          password: "",
+          gameMode: 0,
+          roomOption: 0,
+          mapId: 2,
+        })!;
+        const reapedIds: number[] = [];
+        const count = srv68.world.reapOrphanRooms(60_000, Date.now(), (rm) => {
+          reapedIds.push(rm.roomId);
+          broadcastRoomDelete(srv68.world, rm.channelId, rm.roomId, rm.roomKey);
+        });
+        expect(count).toBe(1);
+        expect(reapedIds).toEqual([rNan.roomId]);
+        expect(srv68.world.getRoom(1, rNan.roomId)).toBeUndefined();
+        expect(srv68.world.getRoom(1, freshRoom.roomId)).toBeDefined();
+        const delPkt = await uLobby.chClient.waitOpcode(89);
+        expect(delPkt.reader.u16()).toBe(rNan.roomId);
+        expect(delPkt.reader.u32()).toBe(rNan.roomKey);
+        srv68.world.deleteRoomIfEmpty(freshRoom);
+
+        // Square user enters -> countSquarePlayers=1; mark closed -> count=0 across snapshot, Prometheus & S->C 12
+        uSq.chClient.send(PacketWriter.withOpcode(388, 2));
+        expect((await uSq.chClient.waitOpcode(373)).reader.u8()).toBe(1);
+        const cs6 = PacketWriter.withOpcode(6, 2);
+        cs6.u8(1);
+        cs6.str("p68sq");
+        cs6.u32(uSq.authKey);
+        sqClient.send(cs6);
+        await sqClient.waitOpcode(327);
+        expect(srv68.world.countSquarePlayers()).toBe(1);
+        expect(srv68.world.getMetricsSnapshot().squarePlayers).toBe(1);
+        expect(srv68.world.getMetricsSnapshot().channels.find((c) => c.id === 2)?.users).toBe(1);
+
+        const sp = [...srv68.world.squarePlayers.values()][0]!;
+        sp.session.closed = true;
+        expect(srv68.world.countSquarePlayers()).toBe(0);
+        expect(srv68.world.getMetricsSnapshot().squarePlayers).toBe(0);
+        expect(srv68.world.getMetricsSnapshot().channels.find((c) => c.id === 2)?.users).toBe(0);
+        expect(srv68.world.formatPrometheusMetrics()).toContain("bnb_square_players 0\n");
+
+        // Verify live S->C 12 channel user counts reflect countSquarePlayers() (0 while closed, 1 when open)
+        const lobbySess = [...srv68.world.sessions].find((s) => !s.closed && s.service === "channel" && s.players[0]?.account.username === "p68lobby")!;
+        sendChannelUserCounts(srv68.world, lobbySess);
+        const sc12Closed = await uLobby.chClient.waitOpcode(12);
+        expect(sc12Closed.reader.u16()).toBe(4);
+        sc12Closed.reader.u16(); // ch 1
+        expect(sc12Closed.reader.u16()).toBe(0); // ch 2 (Square)
+
+        sp.session.closed = false;
+        sendChannelUserCounts(srv68.world, lobbySess);
+        const sc12Open = await uLobby.chClient.waitOpcode(12);
+        expect(sc12Open.reader.u16()).toBe(4);
+        sc12Open.reader.u16(); // ch 1
+        expect(sc12Open.reader.u16()).toBe(1); // ch 2 (Square)
+      } finally {
+        sqClient.close();
+        uSq.chClient.close();
+        uLobby.chClient.close();
+      }
+    } finally {
+      srv68.stop();
     }
   });
 });

@@ -625,7 +625,7 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     configFile,
     logFormat,
     metricsPort: overrides.metricsPort ?? parseIntEnv("BNB_METRICS_PORT", -1, -1, 65535),
-    metricsHost: overrides.metricsHost ?? nonEmptyEnv("BNB_METRICS_HOST") ?? "127.0.0.1",
+    metricsHost: (overrides.metricsHost ?? nonEmptyEnv("BNB_METRICS_HOST") ?? "127.0.0.1").trim(),
     metricsToken: (overrides.metricsToken ?? process.env.BNB_METRICS_TOKEN ?? "").trim(),
     economy,
     settlement,

@@ -361,10 +361,11 @@ export class WorldState {
         if (rm.isPlaying) activeMatches++;
       }
     }
+    const activeSquarePlayers = this.countSquarePlayers();
     const channels = this.config.channels.map((ch) => ({
       id: ch.id,
       name: ch.name,
-      users: ch.isSquare ? this.squarePlayers.size : this.countChannelUsers(ch.id),
+      users: ch.isSquare ? activeSquarePlayers : this.countChannelUsers(ch.id),
       maxUsers: ch.maxUsers,
       isSquare: Boolean(ch.isSquare),
     }));
@@ -375,7 +376,7 @@ export class WorldState {
       sessionsByService,
       rooms,
       activeMatches,
-      squarePlayers: this.squarePlayers.size,
+      squarePlayers: activeSquarePlayers,
       authTokens: this.authTokens.size,
       catalogItems: this.shopItems.length,
       catalogMaps: this.maps.length,
@@ -686,6 +687,14 @@ export class WorldState {
     return undefined;
   }
 
+  public countSquarePlayers(): number {
+    let count = 0;
+    for (const sp of this.squarePlayers.values()) {
+      if (!sp.session.closed) count++;
+    }
+    return count;
+  }
+
   public countChannelUsers(channelId: number): number {
     let count = 0;
     for (const s of this.sessions) {
@@ -778,7 +787,10 @@ export class WorldState {
 
     const defaultMax =
       opts.kind === "exchange" ? 2 : opts.kind === "chatting" ? 12 : 8;
-    const requestedMax = opts.maxPlayers ?? defaultMax;
+    const requestedMax =
+      opts.maxPlayers !== undefined && Number.isFinite(opts.maxPlayers)
+        ? Math.trunc(opts.maxPlayers)
+        : defaultMax;
     const slotCap =
       opts.kind === "exchange"
         ? 2
@@ -788,6 +800,8 @@ export class WorldState {
             ? 10
             : 8;
     const maxPlayers = Math.max(1, Math.min(slotCap, requestedMax));
+    const safeMapId =
+      Number.isInteger(opts.mapId) && opts.mapId >= 1 && opts.mapId <= 0xffff_ffff ? opts.mapId : 1;
     const slots: RoomSlot[] = [];
     for (let i = 0; i < Math.max(10, slotCap); i++) {
       slots.push({
@@ -825,8 +839,8 @@ export class WorldState {
       password: cleanPassword,
       gameMode: opts.gameMode,
       roomOption: opts.roomOption,
-      mapId: opts.mapId || 1,
-      mapCode: (opts.mapId || 1) & 0xffff,
+      mapId: safeMapId,
+      mapCode: safeMapId & 0xffff,
       maxPlayers,
       hostSlot: 0,
       isPlaying: false,
@@ -901,12 +915,19 @@ export class WorldState {
   }
 
   /** Reclaim 0-player non-playing rooms older than `maxEmptyAgeMs` and sweep expired Square PK reservations. */
-  public reapOrphanRooms(maxEmptyAgeMs = 60_000, now = Date.now()): number {
+  public reapOrphanRooms(
+    maxEmptyAgeMs = 60_000,
+    now = Date.now(),
+    onDeleted?: (room: GameRoom) => void,
+  ): number {
     let reaped = 0;
     for (const rooms of this.roomsByChannel.values()) {
       for (const room of [...rooms.values()]) {
         if (!room.isPlaying && this.countRoomPlayers(room) === 0 && now - room.createdAt >= maxEmptyAgeMs) {
-          if (this.deleteRoomIfEmpty(room)) reaped++;
+          if (this.deleteRoomIfEmpty(room)) {
+            reaped++;
+            onDeleted?.(room);
+          }
         }
       }
     }
