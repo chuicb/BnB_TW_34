@@ -1032,15 +1032,31 @@ export class WorldState {
   }
 
   /**
+   * Whether `s` is an active gameplay session eligible for live broadcasts, online indicators,
+   * and stage-scoped social/chat actions:
+   * - excludes closed, unauthenticated, and `login` sockets;
+   * - excludes detached `channel` sockets (`channelId <= 0 && roomId === null`, after `C->S 12`);
+   * - excludes detached `square` sockets (`squareSlot < 0 && roomId === null`, after `C->S 12` / `C->S 389`).
+   */
+  public isActiveGameplaySession(s: ClientSession): boolean {
+    if (s.closed || !s.isAuthenticated || s.service === "login") return false;
+    if (s.service === "channel") return s.channelId > 0 || s.roomId !== null;
+    if (s.service === "square") return s.squareSlot >= 0 || s.roomId !== null;
+    return true;
+  }
+
+  /**
    * Locate an active gameplay session suitable for live pushes and online indicators:
-   * skips detached `select_server` channel sockets (`channelId <= 0`), falling back to `shop` -> `square`.
+   * skips detached `channel` (`channelId <= 0 && roomId === null`) and detached `square`
+   * (`squareSlot < 0 && roomId === null`) sockets, preferring `channel` -> `shop` -> `square`.
    */
   public findActiveGameplay(charId: number): ClientSession | undefined {
     const ch = this.findOnlineOnService(charId, "channel");
+    const sq = this.findOnlineOnService(charId, "square");
     return (
-      (ch && ch.channelId > 0 ? ch : undefined) ??
+      (ch && this.isActiveGameplaySession(ch) ? ch : undefined) ??
       this.findOnlineOnService(charId, "shop") ??
-      this.findOnlineOnService(charId, "square")
+      (sq && this.isActiveGameplaySession(sq) ? sq : undefined)
     );
   }
 
@@ -1113,13 +1129,7 @@ export class WorldState {
     if (guildId <= 0) return [];
     const out: ClientSession[] = [];
     for (const s of this.sessions) {
-      if (
-        !s.closed &&
-        s.isAuthenticated &&
-        s.service !== "login" &&
-        !(s.service === "channel" && s.channelId <= 0) &&
-        s.players.some((p) => p.character.guild_id === guildId)
-      ) {
+      if (this.isActiveGameplaySession(s) && s.players.some((p) => p.character.guild_id === guildId)) {
         out.push(s);
       }
     }

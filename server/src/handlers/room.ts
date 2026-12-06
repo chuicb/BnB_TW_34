@@ -422,8 +422,16 @@ export function handleJoinRoom(world: WorldState, session: ClientSession, r: Pac
     for (let i = 0; i < pCnt && r.remaining >= 1; i++) charIds.push(r.u8());
   }
 
-  if (isSessionInPlayingRoom(world, session) || (session.service === "channel" && session.channelId <= 0)) {
-    sendJoinFail(session, 2); // CantJoinRoom (mid-match or detached select_server)
+  const isDetachedChannel = session.service === "channel" && session.channelId <= 0;
+  // Preserve post-kick PK room re-join on Square sockets (`stage === "square"`), while rejecting
+  // explicitly detached Square sockets (`C->S 12` select_server / `channelId <= 0` or `C->S 389` lobby).
+  const isDetachedSquare =
+    session.service === "square" &&
+    session.squareSlot < 0 &&
+    session.roomId === null &&
+    (session.channelId <= 0 || session.stage !== "square");
+  if (isSessionInPlayingRoom(world, session) || isDetachedChannel || isDetachedSquare) {
+    sendJoinFail(session, 2); // CantJoinRoom (mid-match or detached select_server/square)
     return;
   }
 

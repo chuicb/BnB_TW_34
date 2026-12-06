@@ -220,7 +220,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     if (!clean) return 0;
     let delivered = 0;
     for (const s of [...world.sessions]) {
-      if (s.closed || !s.isAuthenticated || s.service === "login" || (s.service === "channel" && s.channelId <= 0)) {
+      if (!world.isActiveGameplaySession(s)) {
         continue;
       }
       sendSystemNotice(s, clean, 0);

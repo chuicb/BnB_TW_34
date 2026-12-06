@@ -31370,4 +31370,257 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("130) Phase 114: unified isActiveGameplaySession detached square socket isolation (CS 388/6 maxUsers, CS 307/354 Square-busy poison, CS 12 channelId=0 & outbound pending cleanup, CS 16/22/47/70/72/76/307/354 sender guards & CS 20/68/SC 17/21/80 target isolation)", async () => {
+    const baseCfg = loadConfig({ dbPath: ":memory:" });
+    const srv114 = await startBnbServer({
+      ...baseCfg,
+      dbPath: ":memory:",
+      loginPort: 0,
+      loginUdpPort: 0,
+      channelPort: 0,
+      shopPort: 0,
+      squarePort: 0,
+      udpRelayPort: 0,
+      metricsPort: -1,
+      enableOpenGmCommands: true,
+      channels: [
+        ...baseCfg.channels.slice(0, 3).map((c) => ({ ...c, port: 0 })),
+        { id: 99, name: "P114Sq", serverGroup: 0, channelType: 120, maxUsers: 1, minLevel: 1, maxLevel: 999999, port: 0, isSquare: true },
+      ],
+    });
+    const openSockets: TestClient[] = [];
+    const expectNoOp = async (cli: TestClient, op: number, ms = 40) => {
+      const got = await cli.waitOpcode(op, ms).then(
+        () => true,
+        () => false,
+      );
+      expect(got).toBe(false);
+    };
+    const authSquare = async (username: string, authKey: number) => {
+      const cli = await TestClient.open(srv114.ports.squareTcp);
+      openSockets.push(cli);
+      const w = PacketWriter.withOpcode(6, 2);
+      w.u8(1).str(username).u32(authKey);
+      cli.send(w);
+      await cli.waitOpcode(327);
+      return cli;
+    };
+    try {
+      const uA = await loginAndEnterChannel(srv114, "p114_a", "pass1234", 1);
+      const uB = await loginAndEnterChannel(srv114, "p114_b", "pass1234", 1);
+      const uC = await loginAndEnterChannel(srv114, "p114_c", "pass1234", 1);
+      openSockets.push(uA.chClient, uB.chClient, uC.chClient);
+
+      const chA = srv114.db.getCharacterByNickname("p114_a")!;
+      const chB = srv114.db.getCharacterByNickname("p114_b")!;
+      const chC = srv114.db.getCharacterByNickname("p114_c")!;
+      const g114 = srv114.db.createGuild(chA.id, "P114Guild", "d", "n", "P114")!;
+      srv114.db.addGuildRequest(g114.id, chC.id);
+      srv114.db.approveGuildRequest(g114.id, "p114_c");
+      srv114.world.syncCharacterCache(chA.id);
+      srv114.world.syncCharacterCache(chC.id);
+
+      // uA creates a waiting room on Channel 1 for CS 76 detached-square test
+      const mkRoom = PacketWriter.withOpcode(75, 2);
+      mkRoom.str("P114Room").str("").u8(1).u8(0).u8(0).u32(1);
+      uA.chClient.send(mkRoom);
+      const r82 = (await uA.chClient.waitOpcode(82)).reader;
+      expect(r82.u8()).toBe(0);
+      const roomId = r82.u16();
+      const roomKey = r82.u32();
+
+      // 1) Square maxUsers=1: uB enters Square -> uC blocked on CS 388 (SC 373(0)) AND direct CS 6 (SC 14(2))
+      const sqB = await authSquare("p114_b", uB.authKey);
+      const sqSessB = srv114.world.findOnlineOnService(chB.id, "square")!;
+      expect(sqSessB.squareSlot).toBeGreaterThanOrEqual(0);
+
+      uC.chClient.send(PacketWriter.withOpcode(388, 2));
+      expect((await uC.chClient.waitOpcode(373)).reader.u8()).toBe(0);
+      const sqCDeny = await TestClient.open(srv114.ports.squareTcp);
+      openSockets.push(sqCDeny);
+      const sqCDenyAuth = PacketWriter.withOpcode(6, 2);
+      sqCDenyAuth.u8(1).str("p114_c").u32(uC.authKey);
+      sqCDeny.send(sqCDenyAuth);
+      expect((await sqCDeny.waitOpcode(14)).reader.u8()).toBe(2);
+      sqCDeny.close();
+
+      // While uB is actively standing on Square (squareSlot >= 0), CS 307 -> SC 253(12) & CS 354 -> SC 315(2)
+      const propB = () => {
+        const w = PacketWriter.withOpcode(307, 2);
+        w.u8(0).str("p114_b").str("hi").u8(1);
+        return w;
+      };
+      const gInvB = () => {
+        const w = PacketWriter.withOpcode(354, 2);
+        w.str("p114_a").str("p114_b").u32(g114.id).u32(0);
+        return w;
+      };
+      uA.chClient.send(propB());
+      const e12 = (await uA.chClient.waitOpcode(253)).reader;
+      e12.u8();
+      expect(e12.u8()).toBe(12); // CannotProposeToSquareUser
+
+      uA.chClient.send(gInvB());
+      const r315 = (await uA.chClient.waitOpcode(315)).reader;
+      expect(r315.u8()).toBe(2); // RefuseGuildInviteBySquare
+
+      // 2) uB leaves Square via CS 389 while KEEPING stale sqB TCP socket open (squareSlot=-1, channelId=1)!
+      sqB.send(PacketWriter.withOpcode(389, 2));
+      await sqB.waitOpcode(13);
+      await sqB.waitOpcode(85);
+      expect(sqSessB.squareSlot).toBe(-1);
+      expect(sqSessB.channelId).toBe(1);
+      expect(srv114.world.isActiveGameplaySession(sqSessB)).toBe(false);
+
+      // uC can now enter Square (stale detached sqB no longer squats maxUsers=1!)
+      uC.chClient.send(PacketWriter.withOpcode(388, 2));
+      expect((await uC.chClient.waitOpcode(373)).reader.u8()).toBe(1);
+      const sqC = await authSquare("p114_c", uC.authKey);
+      expect(srv114.world.squarePlayers.size).toBe(1);
+
+      // uA proposing & guild-inviting uB now SUCCEED on uB's active Channel 1 socket despite lingering sqB!
+      uA.chClient.send(propB());
+      const ok253 = (await uA.chClient.waitOpcode(253)).reader;
+      ok253.u8();
+      expect(ok253.u8()).toBe(2); // sent/pending
+      await uB.chClient.waitOpcode(251);
+
+      uA.chClient.send(gInvB());
+      await uB.chClient.waitOpcode(311);
+
+      // 3) Detached sqB sender isolation (even though sqB.channelId === 1 after CS 389!)
+      // CS 16 public chat & CS 22 speech bubble must NOT reach active sqC on Square floor
+      const pub16 = PacketWriter.withOpcode(16, 2);
+      pub16.u8(1).str("ghost_sq_chat");
+      sqB.send(pub16);
+      const bub22 = PacketWriter.withOpcode(22, 2);
+      bub22.u8(0).str("ghost_sq_bubble");
+      sqB.send(bub22);
+      await expectNoOp(sqC, 20, 40);
+      await expectNoOp(sqC, 25, 40);
+
+      // CS 47 guild chat & CS 72 megaphone dropped without charging Lucci
+      const lucciBefore = srv114.db.getCharacterById(chB.id)!.lucci;
+      const gChat47 = PacketWriter.withOpcode(47, 2);
+      gChat47.u32(g114.id).u8(1).str("ghost_guild");
+      sqB.send(gChat47);
+      const mega72 = PacketWriter.withOpcode(72, 2);
+      mega72.u8(0).u8(0).u8(1).str("ghost_mega");
+      sqB.send(mega72);
+      await expectNoOp(uA.chClient, 80, 40);
+      expect(srv114.db.getCharacterById(chB.id)!.lucci).toBe(lucciBefore);
+
+      // CS 70 direct invite -> SC 76(5) offline/rejected; CS 76 room join -> SC 83(2) CantJoinRoom; CS 307 -> SC 253(6)
+      const dir70 = PacketWriter.withOpcode(70, 2);
+      dir70.u8(0).str("p114_c");
+      sqB.send(dir70);
+      expect((await sqB.waitOpcode(76)).reader.u8()).toBe(5);
+
+      const join76 = PacketWriter.withOpcode(76, 2);
+      join76.u16(roomId).u32(roomKey).str("").u8(1).u8(0);
+      sqB.send(join76);
+      expect((await sqB.waitOpcode(83)).reader.u8()).toBe(2);
+
+      const prop307 = PacketWriter.withOpcode(307, 2);
+      prop307.u8(0).str("p114_c").str("ghost").u8(1);
+      sqB.send(prop307);
+      const p253Det = (await sqB.waitOpcode(253)).reader;
+      p253Det.u8();
+      expect(p253Det.u8()).toBe(6);
+
+      // 4) Close uB's Channel socket so ONLY detached sqB remains -> treated completely offline!
+      uB.chClient.close();
+      await Bun.sleep(25);
+      expect(srv114.world.findActiveGameplay(chB.id)).toBeUndefined();
+
+      // CS 68 /find -> SC 74(0) offline (not ghost state=1)
+      const find68 = PacketWriter.withOpcode(68, 2);
+      find68.str("p114_b");
+      uA.chClient.send(find68);
+      expect((await uA.chClient.waitOpcode(74)).reader.u8()).toBe(0);
+
+      // CS 20 whisper -> SC 23(0) offline (no ghost SC 22 on sqB)
+      const wh20 = PacketWriter.withOpcode(20, 2);
+      wh20.str("p114_b").str("are_you_there");
+      uA.chClient.send(wh20);
+      expect((await uA.chClient.waitOpcode(23)).reader.u8()).toBe(0);
+      await expectNoOp(sqB, 22, 40);
+
+      // broadcastNotice, GM /notice (SC 21), and megaphone (SC 80) skip detached sqB
+      // Active sessions right now: uA.chClient, uC.chClient, sqC (3 total; sqB excluded!)
+      expect(srv114.broadcastNotice("p114_srv_notice")).toBe(3);
+      await uA.chClient.waitOpcode(21);
+      await uC.chClient.waitOpcode(21);
+      await sqC.waitOpcode(21);
+      await expectNoOp(sqB, 21, 40);
+
+      const gmNotice = PacketWriter.withOpcode(364, 2);
+      gmNotice.str("/notice").str("p114_gm_notice");
+      uA.chClient.send(gmNotice);
+      await sqC.waitOpcode(21);
+      await expectNoOp(sqB, 21, 40);
+
+      const realMega = PacketWriter.withOpcode(72, 2);
+      realMega.u8(0).u8(0).u8(1).str("real_mega_114");
+      uA.chClient.send(realMega);
+      await sqC.waitOpcode(80);
+      await expectNoOp(sqB, 80, 40);
+
+      // Whisper falls back to open Shop socket over detached sqB
+      const shopB = await TestClient.open(srv114.ports.shopTcp);
+      openSockets.push(shopB);
+      const shAuth = PacketWriter.withOpcode(37, 2);
+      shAuth.u8(1).u8(1).str("p114_b").u32(uB.authKey);
+      shopB.send(shAuth);
+      await shopB.waitOpcode(199);
+      const whShop = PacketWriter.withOpcode(20, 2);
+      whShop.str("p114_b").str("to_shop");
+      uA.chClient.send(whShop);
+      expect((await uA.chClient.waitOpcode(23)).reader.u8()).toBe(1);
+      expect((await shopB.waitOpcode(22)).reader.str()).toContain("to_shop");
+      await expectNoOp(sqB, 22, 35);
+
+      // 5) CS 12 on sole Square socket zeroes channelId=0 & clears outbound pendingGuildInvite; detached CS 354 ignored
+      sqC.close();
+      await Bun.sleep(25);
+      // Close uA's channel socket, put uA on sole Square socket sqA, create fresh unguilded target uD on ch1
+      const uD = await loginAndEnterChannel(srv114, "p114_d", "pass1234", 1);
+      openSockets.push(uD.chClient);
+      const sessD = srv114.world.findOnlineOnService(srv114.db.getCharacterByNickname("p114_d")!.id, "channel")!;
+      uA.chClient.close();
+      await Bun.sleep(25);
+      const sqA = await authSquare("p114_a", uA.authKey);
+      const sqSessA = srv114.world.findOnlineOnService(chA.id, "square")!;
+
+      const invD = PacketWriter.withOpcode(354, 2);
+      invD.str("p114_a").str("p114_d").u32(g114.id).u32(0);
+      sqA.send(invD);
+      await uD.chClient.waitOpcode(311);
+      expect(sessD.pendingGuildInvite?.fromCharId).toBe(chA.id);
+
+      sqA.send(PacketWriter.withOpcode(12, 2));
+      await sqA.waitOpcode(12);
+      expect(sqSessA.squareSlot).toBe(-1);
+      expect(sqSessA.channelId).toBe(0);
+      expect(sessD.pendingGuildInvite).toBeNull();
+
+      // Guild chat SC 17 also skips detached sqA
+      const gChatC = PacketWriter.withOpcode(47, 2);
+      gChatC.u32(g114.id).u8(1).str("guild_only_active");
+      uC.chClient.send(gChatC);
+      await uC.chClient.waitOpcode(17);
+      await expectNoOp(sqA, 17, 40);
+
+      // Detached sqA CS 354 guild invite is silently ignored
+      const invD2 = PacketWriter.withOpcode(354, 2);
+      invD2.str("p114_a").str("p114_d").u32(g114.id).u32(0);
+      sqA.send(invD2);
+      await expectNoOp(uD.chClient, 311, 40);
+      expect(sessD.pendingGuildInvite).toBeNull();
+    } finally {
+      for (const s of openSockets) s.close();
+      srv114.stop();
+    }
+  });
 });

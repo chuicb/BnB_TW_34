@@ -147,7 +147,7 @@ export function handleDirectInvite(world: WorldState, session: ClientSession, r:
   if (!p || r.remaining < 3) return;
   const kind = r.u8();
   const targetName = r.str().trim();
-  if (!targetName || session.channelId <= 0) {
+  if (!targetName || !world.isActiveGameplaySession(session) || session.channelId <= 0) {
     const miss = PacketWriter.withOpcode(76, 3);
     miss.u8(5);
     miss.str(targetName);
@@ -324,7 +324,7 @@ export function handleRequestSquareRedirect(world: WorldState, session: ClientSe
     });
     let otherUsers = 0;
     for (const s of world.sessions) {
-      if (s === session || s.closed || s.service !== "square" || !s.isAuthenticated) continue;
+      if (s === session || s.closed || s.service !== "square" || !s.isAuthenticated || s.squareSlot < 0) continue;
       for (const sp of s.players) {
         if (!selfAccountIds.has(sp.account.id)) otherUsers++;
       }

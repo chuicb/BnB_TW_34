@@ -372,7 +372,7 @@ export function handleCouplePropose(world: WorldState, session: ClientSession, r
     sendCoupleProposeAck(session, playerIdx, 5, targetName); // CanNotProposeSelf
     return;
   }
-  if (session.channelId <= 0) {
+  if (!world.isActiveGameplaySession(session) || session.channelId <= 0) {
     sendCoupleProposeAck(session, playerIdx, 6, targetName); // NotSameChennel (detached socket; skip DB)
     return;
   }
@@ -386,7 +386,8 @@ export function handleCouplePropose(world: WorldState, session: ClientSession, r
     sendCoupleProposeAck(session, playerIdx, 5, targetChar.nickname); // CanNotProposeSelf
     return;
   }
-  if (world.findOnlineOnService(targetChar.id, "square")) {
+  const sqTarget = world.findOnlineOnService(targetChar.id, "square");
+  if (sqTarget && sqTarget.squareSlot >= 0) {
     sendCoupleProposeAck(session, playerIdx, 12, targetChar.nickname); // CannotProposeToSquareUser
     return;
   }
@@ -1299,7 +1300,7 @@ export function handleGuildUpdateSettings(world: WorldState, session: ClientSess
  * CA.exe sends `str selfNick, str targetNick, u32 guildId, u32 guildMark`; single `str targetNick` also accepted.
  */
 export function handleGuildInvite(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.primary) return;
+  if (!session.primary || !world.isActiveGameplaySession(session)) return;
   const first = r.remaining >= 2 ? r.str().trim() : "";
   const hasSecond = r.remaining >= 2;
   const second = hasSecond ? r.str().trim() : "";
@@ -1331,7 +1332,10 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
 
   // Strict exact-charId service lookup: prevents cross-player invite hijack across distinct-case
   // Unicode/fullwidth CP950 nicknames (SQLite COLLATE NOCASE is ASCII-only) and legacy BINARY rows.
-  if (world.findOnlineOnService(targetChar.id, "square")) {
+  // Only reject when target is actively standing on the Square floor (`squareSlot >= 0`), so a lingering
+  // detached Square socket after C->S 12 / C->S 389 cannot poison invites once the target is back in lobby.
+  const sqTarget = world.findOnlineOnService(targetChar.id, "square");
+  if (sqTarget && sqTarget.squareSlot >= 0) {
     const ref = PacketWriter.withOpcode(315, 3);
     ref.u8(2);
     ref.str(targetChar.nickname);

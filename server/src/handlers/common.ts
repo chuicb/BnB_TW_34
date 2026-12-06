@@ -26,7 +26,7 @@ export function handlePing(session: ClientSession, r: PacketReader): void {
 /** C->S 16: Public chat (lobby / room / square / shop) -> S->C 20 (sub_4D1115). */
 export function handlePublicChat(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p || (session.service === "channel" && session.channelId <= 0 && session.roomId === null) || r.remaining < 1) {
+  if (!p || !world.isActiveGameplaySession(session) || r.remaining < 1) {
     return;
   }
   const lineCount = Math.min(4, Math.max(0, r.u8()));
@@ -84,9 +84,10 @@ export function handleWhisper(world: WorldState, session: ClientSession, r: Pack
   if (!world.allowChatBurst(p.account.id)) return;
 
   const chTarget = world.findOnlineByNicknameOnService(targetName, "channel");
+  const sqTarget = world.findOnlineByNicknameOnService(targetName, "square");
   const target =
-    (chTarget && chTarget.channelId > 0 ? chTarget : undefined) ??
-    world.findOnlineByNicknameOnService(targetName, "square") ??
+    (chTarget && world.isActiveGameplaySession(chTarget) ? chTarget : undefined) ??
+    (sqTarget && world.isActiveGameplaySession(sqTarget) ? sqTarget : undefined) ??
     world.findOnlineByNicknameOnService(targetName, "shop");
   if (!target || target.closed) {
     const fail = PacketWriter.withOpcode(23, 3);
@@ -110,12 +111,7 @@ export function handleWhisper(world: WorldState, session: ClientSession, r: Pack
 /** C->S 22: Overhead speech bubble / status phrase -> S->C 25 (sub_4CB8F4: str text, u8 strMode; 0=literal, 1=csysstr, 2=csysqstr). */
 export function handleSpeechBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (
-    !p ||
-    !session.isAuthenticated ||
-    (session.service === "channel" && session.channelId <= 0 && session.roomId === null) ||
-    r.remaining < 3
-  ) {
+  if (!p || !world.isActiveGameplaySession(session) || r.remaining < 3) {
     return;
   }
   r.u8(); // slotIdx (sender)
@@ -132,7 +128,7 @@ export function handleSpeechBubble(world: WorldState, session: ClientSession, r:
 
 /** C->S 47: Guild channel chat -> S->C 17 (sub_4D146C: str formatted, u32 guildId, u8 flag). */
 export function handleGuildChat(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated || (session.service === "channel" && session.channelId <= 0) || r.remaining < 4) return;
+  if (!world.isActiveGameplaySession(session) || r.remaining < 4) return;
   const guildId = r.u32();
   const lineCount = r.remaining >= 1 ? r.u8() : 0;
   const lines: string[] = [];
@@ -181,7 +177,7 @@ export function handleGuildChat(world: WorldState, session: ClientSession, r: Pa
 /** C->S 72: Global megaphone broadcast -> S->C 80 (u8 megaType, u8 lineCnt, lineCnt * str). */
 export function handleMegaphone(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
-  if (!p || (session.service === "channel" && session.channelId <= 0) || r.remaining < 3) return;
+  if (!p || !world.isActiveGameplaySession(session) || r.remaining < 3) return;
   const playerIdx = r.u8();
   const megaType = r.u8();
   const lineCount = Math.min(3, r.u8());
@@ -228,12 +224,7 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
   w.u8(formatted.length);
   for (const line of formatted) w.str(line);
   for (const dst of world.sessions) {
-    if (
-      !dst.closed &&
-      dst.isAuthenticated &&
-      dst.service !== "login" &&
-      !(dst.service === "channel" && dst.channelId <= 0)
-    ) {
+    if (world.isActiveGameplaySession(dst)) {
       dst.send(w);
     }
   }
@@ -297,10 +288,11 @@ export function handleFindPlayer(world: WorldState, session: ClientSession, r: P
     session.send(w);
     return;
   }
-  const sqSess = world.findOnlineOnService(ch.id, "square");
+  const rawSqSess = world.findOnlineOnService(ch.id, "square");
+  const sqSess = rawSqSess && world.isActiveGameplaySession(rawSqSess) ? rawSqSess : undefined;
   const shSess = world.findOnlineOnService(ch.id, "shop");
   const rawChSess = world.findOnlineOnService(ch.id, "channel");
-  const chSess = rawChSess && rawChSess.channelId > 0 ? rawChSess : undefined;
+  const chSess = rawChSess && world.isActiveGameplaySession(rawChSess) ? rawChSess : undefined;
   const onlineSess = chSess ?? sqSess ?? shSess;
   if (!onlineSess) {
     w.u8(0);
@@ -618,7 +610,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
       let recipients = 0;
       for (const s of world.sessions) {
         // CStage::sub_4E01B6: ONLY noticeType=0 reads `str`; types 1 & 2 read `u32 mins` countdown!
-        if (!s.closed && s.isAuthenticated && s.service !== "login" && !(s.service === "channel" && s.channelId <= 0)) {
+        if (world.isActiveGameplaySession(s)) {
           sendSystemNotice(s, `[公告] ${cleanNotice}`, 0);
           recipients++;
         }
@@ -695,6 +687,7 @@ function getChatScopeRecipients(world: WorldState, session: ClientSession): Clie
     if (room) return world.getRoomSessions(room);
   }
   if (session.service === "square") {
+    if (session.squareSlot < 0) return [];
     const seen = new Set<ClientSession>();
     for (const p of world.squarePlayers.values()) {
       if (!p.session.closed) seen.add(p.session);

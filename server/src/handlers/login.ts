@@ -1104,7 +1104,7 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
       );
       let otherUsers = 0;
       for (const s of world.sessions) {
-        if (s === session || s.closed || s.service !== "square" || !s.isAuthenticated) continue;
+        if (s === session || s.closed || s.service !== "square" || !s.isAuthenticated || s.squareSlot < 0) continue;
         for (const sp of s.players) {
           if (!seenAccountIds.has(sp.account.id)) otherUsers++;
         }
@@ -1506,9 +1506,11 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
 export function handleLeaveChannel(world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated) return;
   const prevChannelId = session.channelId;
+  const prevSquareSlot = session.squareSlot;
+  const hadRoom = session.roomId !== null;
   const wasActive =
-    session.roomId !== null ||
-    session.squareSlot >= 0 ||
+    hadRoom ||
+    prevSquareSlot >= 0 ||
     (session.service === "channel" && prevChannelId > 0) ||
     session.stage !== "select_server";
   if (!wasActive && session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
@@ -1522,6 +1524,14 @@ export function handleLeaveChannel(world: WorldState, session: ClientSession): v
     session.channelId = 0;
     session.channelInitSynced = false;
     const departedIds = new Set(session.players.map((pl) => pl.character.id));
+    clearOutboundSocialPending(world, departedIds, session);
+  } else if (session.service === "square" && (prevSquareSlot >= 0 || hadRoom || prevChannelId > 0)) {
+    session.channelId = 0;
+    session.channelInitSynced = false;
+    const departedIds = new Set<number>();
+    for (const pl of session.players) {
+      if (!world.findActiveGameplay(pl.character.id)) departedIds.add(pl.character.id);
+    }
     clearOutboundSocialPending(world, departedIds, session);
   }
   session.stage = "select_server";
