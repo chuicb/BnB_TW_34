@@ -1,4 +1,5 @@
 {
+  "_comment": "Optional keys omitted below: 'channels' (array overriding default 4 channels) and 'extraMaps' (array merging onto DEFAULT_MAPS; checked against Fx.idx).",
   "motd": "歡迎來到爆爆王 TW v34 自訂伺服器！",
   "chargeUrl": "",
   "economy": {
@@ -7,6 +8,8 @@
     "megaphoneFee": 100,
     "coupleRingFee": 500,
     "guildCreateFee": 1000,
+    "guildExpandStep": 10,
+    "guildMaxMemberLimit": 100,
     "marketTaxBps": 500,
     "giftExpireDays": 30,
     "expRate": 1.0,
@@ -85,5 +88,20 @@
   ],
   "extraQuests": [
     { "questId": 9001, "rewardLucci": 800, "rewardExp": 120 }
+  ],
+  "guildTierThresholds": [2000, 10000, 30000, 100000],
+  "gachaPool": [
+    { "itemId": 1001, "weight": 40 },
+    { "itemId": 1002, "weight": 30 },
+    { "itemId": 2001, "weight": 15 },
+    { "itemId": 2002, "weight": 5 },
+    { "itemId": 9001, "weight": 10 }
+  ],
+  "eggPool": [
+    { "itemId": 1001, "weight": 35 },
+    { "itemId": 1003, "weight": 30 },
+    { "itemId": 2003, "weight": 15 },
+    { "itemId": 5001, "weight": 10 },
+    { "itemId": 9001, "weight": 10 }
   ]
 }

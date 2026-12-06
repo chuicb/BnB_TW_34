@@ -15,6 +15,7 @@ import type { TCPSocketListener } from "bun";
 import { PROTOCOL_VERSION, type ServerConfig } from "./config.ts";
 import { encodeMultisvrAsset } from "./data/catalogs.ts";
 import { GameDatabase } from "./db/database.ts";
+import { sendSystemNotice } from "./handlers/common.ts";
 import { leaveCurrentRoom } from "./handlers/room.ts";
 import { dispatchClientPacket } from "./handlers/router.ts";
 import { abortIncomingCoupleProposals } from "./handlers/social.ts";
@@ -37,6 +38,11 @@ export interface RunningServer {
     udpRelay: number;
     metricsHttp?: number;
   };
+  /** Broadcast a sanitized S->C 21(0) system notice to all active authenticated non-login sessions. */
+  broadcastNotice(text: string): number;
+  /** Broadcast optional notice, flush pending TX queues, wait briefly if clients are active, then stop. */
+  gracefulStop(opts?: { notice?: string; drainMs?: number }): Promise<void>;
+  /** Immediately tear down all listeners, sessions, timers, and WAL checkpoint + close DB (idempotent). */
   stop(): void;
 }
 
@@ -191,10 +197,31 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
   let maintenanceTimer: ReturnType<typeof setInterval> | null = null;
   let metricsServer: ReturnType<typeof Bun.serve> | null = null;
   let stopped = false;
+  let gracefulStopPromise: Promise<void> | null = null;
+  let gracefulDrainTimer: ReturnType<typeof setTimeout> | null = null;
+  let resolveGracefulStop: (() => void) | null = null;
+
+  const broadcastNotice = (text: string): number => {
+    if (stopped) return 0;
+    const clean = text.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 240);
+    if (!clean) return 0;
+    let delivered = 0;
+    for (const s of [...world.sessions]) {
+      if (s.closed || !s.isAuthenticated || s.service === "login") continue;
+      sendSystemNotice(s, clean, 0);
+      s.flushPending();
+      delivered++;
+    }
+    return delivered;
+  };
 
   const stopAll = (): void => {
     if (stopped) return;
     stopped = true;
+    if (gracefulDrainTimer) {
+      clearTimeout(gracefulDrainTimer);
+      gracefulDrainTimer = null;
+    }
     if (orphanReapTimer) clearInterval(orphanReapTimer);
     if (idleTimer) clearInterval(idleTimer);
     if (maintenanceTimer) clearInterval(maintenanceTimer);
@@ -231,6 +258,9 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     } catch {
       // ignore close race
     }
+    const done = resolveGracefulStop;
+    resolveGracefulStop = null;
+    done?.();
   };
 
   try {
@@ -365,6 +395,35 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
         : null;
     maintenanceTimer?.unref();
 
+    const gracefulStop = (opts?: { notice?: string; drainMs?: number }): Promise<void> => {
+      if (stopped) return Promise.resolve();
+      if (gracefulStopPromise) return gracefulStopPromise;
+      const drainMs = Number.isFinite(opts?.drainMs)
+        ? Math.min(5_000, Math.max(0, Math.trunc(opts!.drainMs!)))
+        : 150;
+      const notified = opts?.notice ? broadcastNotice(opts.notice) : 0;
+      let hasActiveSession = notified > 0;
+      for (const s of [...world.sessions]) {
+        if (s.closed) continue;
+        s.flushPending();
+        hasActiveSession = true;
+      }
+      if (!hasActiveSession || drainMs === 0) {
+        stopAll();
+        gracefulStopPromise = Promise.resolve();
+        return gracefulStopPromise;
+      }
+      gracefulStopPromise = new Promise<void>((resolve) => {
+        resolveGracefulStop = resolve;
+        gracefulDrainTimer = setTimeout(() => {
+          gracefulDrainTimer = null;
+          stopAll();
+        }, drainMs);
+        gracefulDrainTimer.unref?.();
+      });
+      return gracefulStopPromise;
+    };
+
     return {
       config,
       db,
@@ -378,6 +437,8 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
         udpRelay: udpRelay.port,
         ...(metricsServer?.port !== undefined ? { metricsHttp: metricsServer.port } : {}),
       },
+      broadcastNotice,
+      gracefulStop,
       stop: stopAll,
     };
   } catch (err) {

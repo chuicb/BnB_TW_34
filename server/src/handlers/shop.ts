@@ -32,10 +32,9 @@
  *   S->C 353  (sub_596A60): u8 err (0=ok: u32 itemUid, u8 playerIdx) (C->S 377 guild mark item)
  */
 
-import { randomInt } from "node:crypto";
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { TW_TZ_OFFSET_MS, writeSlotAppearanceCompact } from "../codec/structs.ts";
-import { encodeSingleShopItemStream, expandPackageItems } from "../data/catalogs.ts";
+import { encodeSingleShopItemStream, expandPackageItems, pickWeightedShopItem } from "../data/catalogs.ts";
 import { type GiftRow, type InventoryRow, MAX_U32, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
@@ -999,8 +998,7 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
     session.send(w);
     return;
   }
-  const pool = world.shopItems.filter((it) => it.category <= 10);
-  const picked = (pool.length > 0 ? pool[randomInt(pool.length)] : undefined) ?? world.shopItems[0]!;
+  const picked = pickWeightedShopItem(world.gachaPool, world.shopItems);
   const now = Date.now();
   const expireMs = picked.days > 0 ? now + picked.days * 86_400_000 : 0;
 
@@ -1101,8 +1099,7 @@ export function handleShopExtQuery(
       session.send(w);
       return;
     }
-    const pool = world.shopItems.filter((it) => it.category <= 10);
-    const prize = (pool.length > 0 ? pool[randomInt(pool.length)] : undefined) ?? world.shopItems[0]!;
+    const prize = pickWeightedShopItem(world.eggPool, world.shopItems);
     const now = Date.now();
     const expireMs = prize.days > 0 ? now + prize.days * 86_400_000 : 0;
     const ok = world.db.db.transaction((): boolean => {
@@ -1129,7 +1126,12 @@ export function handleShopExtQuery(
     // CBasketDlg::sub_6451E1 (L516127, empty request sent on dialog open right before C->S 317)
     // -> S->C 259 (sub_64436D -> sub_644346 sets loaded flag this[52]=1): u32 cnt, cnt*(u32 itemId, u32 qty)
     const w = PacketWriter.withOpcode(259, 3);
-    w.u32(0);
+    const entries = world.eggPool?.entries ?? [];
+    w.u32(entries.length);
+    for (const entry of entries) {
+      w.u32(entry.item.itemId);
+      w.u32(Math.max(1, entry.item.quantity));
+    }
     session.send(w);
   } else if (opcode === 317) {
     // CBasketDlg::sub_6451E1 (L516130: u8 playerIdx) -> S->C 258 (sub_646C3A)
@@ -1263,9 +1265,6 @@ export function handleUseGuildMarkItem(world: WorldState, session: ClientSession
  * -> S->C 356 (sub_596D8D: u8 err [0=ok, 24=NotGuildMember, 25=NotGuildMaster, 27=UseInvalidItem],
  *    [if 0: u32 itemId (sub_606E15 compares *(entry+0)), u8 playerIdx (0=1P, 1=2P)]).
  */
-const GUILD_MEMBER_LIMIT_STEP = 10;
-const GUILD_MEMBER_LIMIT_MAX = 100;
-
 export function handleUseGuildLimitItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.isAuthenticated || r.remaining < 4) return;
   const idOrItemId = r.u32();
@@ -1276,15 +1275,13 @@ export function handleUseGuildLimitItem(world: WorldState, session: ClientSessio
     session.send(w);
     return;
   }
+  const expandStep = world.config.economy.guildExpandStep;
+  const maxMemberLimit = world.config.economy.guildMaxMemberLimit;
   const expandTx = world.db.db.transaction((): boolean => {
     const g = world.db.getGuildById(resolved.guildId);
-    if (!g || g.master_id !== resolved.charId || g.member_limit >= GUILD_MEMBER_LIMIT_MAX) return false;
+    if (!g || g.master_id !== resolved.charId || g.member_limit >= maxMemberLimit) return false;
     if (!world.db.consumeOneInventoryItem(resolved.charId, resolved.invUid)) return false;
-    const newLimit = world.db.expandGuildMemberLimit(
-      resolved.guildId,
-      GUILD_MEMBER_LIMIT_STEP,
-      GUILD_MEMBER_LIMIT_MAX,
-    );
+    const newLimit = world.db.expandGuildMemberLimit(resolved.guildId, expandStep, maxMemberLimit);
     if (newLimit === null) throw new Error("GUILD_LIMIT_MAX");
     return true;
   });

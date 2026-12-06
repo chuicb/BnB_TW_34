@@ -5,8 +5,18 @@
  */
 
 import { readFileSync } from "node:fs";
+import { validateGuildTierThresholds } from "../codec/structs.ts";
 import type { ChannelDef, EconomyConfig, RateLimitConfig, SettlementConfig, StarterItemDef } from "../config.ts";
-import type { MapDef, QuestDef, ShopItemDef, ShopItemRole, ShopPackageEntry } from "./catalogs.ts";
+import {
+  MAX_WEIGHTED_POOL_ENTRIES,
+  MAX_WEIGHTED_POOL_WEIGHT,
+  type MapDef,
+  type QuestDef,
+  type ShopItemDef,
+  type ShopItemRole,
+  type ShopPackageEntry,
+  type WeightedPoolEntry,
+} from "./catalogs.ts";
 
 const MAX_U32_VAL = 0xffff_ffff;
 const UNSAFE_URL_CHAR_RE = /[\x00-\x20\x7f"'`<>|\\^]/;
@@ -32,6 +42,9 @@ const ALLOWED_ROOT_KEYS = new Set([
   "extraMaps",
   "extraPackages",
   "extraQuests",
+  "gachaPool",
+  "eggPool",
+  "guildTierThresholds",
 ]);
 
 const ALLOWED_ECONOMY_KEYS = new Set([
@@ -40,6 +53,8 @@ const ALLOWED_ECONOMY_KEYS = new Set([
   "megaphoneFee",
   "coupleRingFee",
   "guildCreateFee",
+  "guildExpandStep",
+  "guildMaxMemberLimit",
   "marketTaxBps",
   "giftExpireDays",
   "expRate",
@@ -128,6 +143,7 @@ const ALLOWED_MAP_DEF_KEYS = new Set([
 const ALLOWED_PACKAGE_ENTRY_KEYS = new Set(["packageItemId", "childItemId", "repeatCount", "flags"]);
 const ALLOWED_QUEST_DEF_KEYS = new Set(["questId", "rewardLucci", "rewardExp"]);
 const ALLOWED_STARTER_ITEM_KEYS = new Set(["itemId", "quantity"]);
+const ALLOWED_WEIGHTED_POOL_ENTRY_KEYS = new Set(["itemId", "weight"]);
 
 const VALID_ROLES = new Set<string>([
   "gacha_ticket",
@@ -150,6 +166,9 @@ export interface ExternalConfigData {
   extraMaps?: MapDef[];
   extraPackages?: ShopPackageEntry[];
   extraQuests?: QuestDef[];
+  gachaPool?: WeightedPoolEntry[];
+  eggPool?: WeightedPoolEntry[];
+  guildTierThresholds?: [number, number, number, number];
 }
 
 /**
@@ -334,6 +353,26 @@ function parseQuestDef(raw: unknown, idx: number): QuestDef {
   };
 }
 
+function parseWeightedPool(raw: unknown, fieldName: "gachaPool" | "eggPool"): WeightedPoolEntry[] {
+  if (!Array.isArray(raw)) throw new Error(`root.${fieldName} must be an array`);
+  if (raw.length > MAX_WEIGHTED_POOL_ENTRIES) {
+    throw new Error(`root.${fieldName} exceeds max entries (${MAX_WEIGHTED_POOL_ENTRIES})`);
+  }
+  const seen = new Set<number>();
+  return raw.map((entry, i) => {
+    const p = `${fieldName}[${i}]`;
+    if (!isRecord(entry)) throw new Error(`${p} must be an object`);
+    assertAllowedKeys(entry, ALLOWED_WEIGHTED_POOL_ENTRY_KEYS, p);
+    const itemId = readInt(entry, "itemId", 1, MAX_U32_VAL, p);
+    const weight = readInt(entry, "weight", 1, MAX_WEIGHTED_POOL_WEIGHT, p);
+    if (seen.has(itemId)) {
+      throw new Error(`Duplicate itemId ${itemId} in root.${fieldName}`);
+    }
+    seen.add(itemId);
+    return { itemId, weight };
+  });
+}
+
 export function parseExternalConfigJson(
   jsonText: string,
   defaultChannelPort: number,
@@ -383,6 +422,8 @@ export function parseExternalConfigJson(
     const mf = readOptInt(root.economy, "megaphoneFee", 0, MAX_U32_VAL, "economy");
     const cf = readOptInt(root.economy, "coupleRingFee", 0, MAX_U32_VAL, "economy");
     const gf = readOptInt(root.economy, "guildCreateFee", 0, MAX_U32_VAL, "economy");
+    const ges = readOptInt(root.economy, "guildExpandStep", 1, 100, "economy");
+    const gml = readOptInt(root.economy, "guildMaxMemberLimit", 50, 500, "economy");
     const mt = readOptInt(root.economy, "marketTaxBps", 0, 5000, "economy");
     const ge = readOptInt(root.economy, "giftExpireDays", 0, 3650, "economy");
     const er = readOptNum(root.economy, "expRate", 0.1, 100, "economy");
@@ -401,6 +442,8 @@ export function parseExternalConfigJson(
     if (mf !== undefined) econ.megaphoneFee = mf;
     if (cf !== undefined) econ.coupleRingFee = cf;
     if (gf !== undefined) econ.guildCreateFee = gf;
+    if (ges !== undefined) econ.guildExpandStep = ges;
+    if (gml !== undefined) econ.guildMaxMemberLimit = gml;
     if (mt !== undefined) econ.marketTaxBps = mt;
     if (ge !== undefined) econ.giftExpireDays = ge;
     if (er !== undefined) econ.expRate = er;
@@ -540,6 +583,15 @@ export function parseExternalConfigJson(
       seenQuestIds.add(parsed.questId);
       return parsed;
     });
+  }
+  if (root.gachaPool !== undefined) {
+    out.gachaPool = parseWeightedPool(root.gachaPool, "gachaPool");
+  }
+  if (root.eggPool !== undefined) {
+    out.eggPool = parseWeightedPool(root.eggPool, "eggPool");
+  }
+  if (root.guildTierThresholds !== undefined) {
+    out.guildTierThresholds = validateGuildTierThresholds(root.guildTierThresholds, "root.guildTierThresholds");
   }
   return out;
 }

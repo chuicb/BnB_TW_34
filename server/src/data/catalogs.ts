@@ -5,6 +5,7 @@
  * - Shop / Item catalog (S->C 64, sub_61D6AF + sub_61C007)
  */
 
+import { randomInt } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -620,6 +621,23 @@ for (const entry of DEFAULT_SHOP_PACKAGES) {
 }
 export const MAP_DEF_MAP = new Map<number, MapDef>(DEFAULT_MAPS.map((m) => [m.id, m]));
 
+export interface WeightedPoolEntry {
+  itemId: number;
+  weight: number;
+}
+
+export interface ResolvedWeightedPool {
+  readonly entries: ReadonlyArray<{ readonly item: ShopItemDef; readonly weight: number }>;
+  readonly totalWeight: number;
+}
+
+/** Per-entry max weight in `gachaPool` / `eggPool`. */
+export const MAX_WEIGHTED_POOL_WEIGHT = 1_000_000;
+/** Max total pool weight supported by `node:crypto.randomInt` (`2^48 - 1`). */
+export const MAX_WEIGHTED_POOL_TOTAL = 0xffff_ffff_ffff;
+/** Max entries allowed in a single `gachaPool` / `eggPool` (also bounds S->C 259 preview size). */
+export const MAX_WEIGHTED_POOL_ENTRIES = 256;
+
 export interface MergedCatalogs {
   shopItems: readonly ShopItemDef[];
   shopItemMap: ReadonlyMap<number, ShopItemDef>;
@@ -629,17 +647,88 @@ export interface MergedCatalogs {
   packageMap: ReadonlyMap<number, readonly ShopPackageEntry[]>;
   quests: readonly QuestDef[];
   questMap: ReadonlyMap<number, QuestDef>;
+  gachaPool: ResolvedWeightedPool | null;
+  eggPool: ResolvedWeightedPool | null;
+}
+
+/**
+ * Validate and resolve an optional weighted prize pool (`gachaPool` / `eggPool`) against merged
+ * catalog items. Returns `null` when omitted or empty (signals default `category <= 10` uniform fallback).
+ * Rejects unknown item IDs, package wrappers, duplicate item IDs, and out-of-range weights.
+ */
+export function validateAndResolveWeightedPool(
+  label: string,
+  rawEntries: readonly WeightedPoolEntry[] | undefined,
+  shopItemMap: ReadonlyMap<number, ShopItemDef>,
+  packageMap: ReadonlyMap<number, readonly ShopPackageEntry[]>,
+): ResolvedWeightedPool | null {
+  if (!rawEntries || rawEntries.length === 0) return null;
+  if (rawEntries.length > MAX_WEIGHTED_POOL_ENTRIES) {
+    throw new Error(`${label}: exceeds max entries (${MAX_WEIGHTED_POOL_ENTRIES})`);
+  }
+  const seen = new Set<number>();
+  const resolved: Array<{ readonly item: ShopItemDef; readonly weight: number }> = [];
+  let totalWeight = 0;
+  for (let i = 0; i < rawEntries.length; i++) {
+    const entry = rawEntries[i]!;
+    if (!Number.isInteger(entry.itemId) || entry.itemId < 1 || entry.itemId > 0xffff_ffff) {
+      throw new Error(`${label}[${i}].itemId must be an integer in 1..4294967295`);
+    }
+    if (!Number.isInteger(entry.weight) || entry.weight < 1 || entry.weight > MAX_WEIGHTED_POOL_WEIGHT) {
+      throw new Error(`${label}[${i}].weight must be an integer in 1..${MAX_WEIGHTED_POOL_WEIGHT}`);
+    }
+    if (seen.has(entry.itemId)) {
+      throw new Error(`${label}: duplicate itemId ${entry.itemId}`);
+    }
+    const item = shopItemMap.get(entry.itemId);
+    if (!item) {
+      throw new Error(`${label}: unknown itemId ${entry.itemId}`);
+    }
+    if (packageMap.has(entry.itemId)) {
+      throw new Error(`${label}: package wrapper itemId ${entry.itemId} cannot be placed directly in prize pool`);
+    }
+    seen.add(entry.itemId);
+    totalWeight += entry.weight;
+    if (totalWeight > MAX_WEIGHTED_POOL_TOTAL) {
+      throw new Error(`${label}: total weight exceeds ${MAX_WEIGHTED_POOL_TOTAL}`);
+    }
+    resolved.push({ item, weight: entry.weight });
+  }
+  return { entries: resolved, totalWeight };
+}
+
+/**
+ * Draw one `ShopItemDef` from an optional weighted pool using CSPRNG `randomInt` (or injected `rollFn` for tests).
+ * Falls back to uniform selection across `category <= 10` items when `pool` is `null`.
+ */
+export function pickWeightedShopItem(
+  pool: ResolvedWeightedPool | null,
+  fallbackShopItems: readonly ShopItemDef[],
+  rollFn: (maxExclusive: number) => number = (max) => randomInt(max),
+): ShopItemDef {
+  if (pool && pool.entries.length > 0 && pool.totalWeight > 0) {
+    let target = Math.max(0, Math.min(pool.totalWeight - 1, Math.trunc(rollFn(pool.totalWeight))));
+    for (const entry of pool.entries) {
+      if (target < entry.weight) return entry.item;
+      target -= entry.weight;
+    }
+    return pool.entries[pool.entries.length - 1]!.item;
+  }
+  const uniform = fallbackShopItems.filter((it) => it.category <= 10);
+  return (uniform.length > 0 ? uniform[rollFn(uniform.length)] : undefined) ?? fallbackShopItems[0]!;
 }
 
 /**
  * Merge built-in catalogs with optional per-instance overrides (`BNB_CONFIG_FILE` / `ServerConfig`)
- * without mutating module-level globals. Validates package parent/child references loudly.
+ * without mutating module-level globals. Validates package parent/child references & weighted pools loudly.
  */
 export function mergeServerCatalogs(overrides: {
   extraShopItems?: readonly ShopItemDef[];
   extraMaps?: readonly MapDef[];
   extraPackages?: readonly ShopPackageEntry[];
   extraQuests?: readonly QuestDef[];
+  gachaPool?: readonly WeightedPoolEntry[];
+  eggPool?: readonly WeightedPoolEntry[];
 }): MergedCatalogs {
   const shopItemMap = new Map<number, ShopItemDef>(DEFAULT_SHOP_ITEMS.map((i) => [i.itemId, i]));
   for (const extra of overrides.extraShopItems ?? []) {
@@ -710,7 +799,10 @@ export function mergeServerCatalogs(overrides: {
   }
   const quests = [...questMap.values()];
 
-  return { shopItems, shopItemMap, maps, mapDefMap, packages, packageMap, quests, questMap };
+  const gachaPool = validateAndResolveWeightedPool("gachaPool", overrides.gachaPool, shopItemMap, packageMap);
+  const eggPool = validateAndResolveWeightedPool("eggPool", overrides.eggPool, shopItemMap, packageMap);
+
+  return { shopItems, shopItemMap, maps, mapDefMap, packages, packageMap, quests, questMap, gachaPool, eggPool };
 }
 
 /** Max recursive nesting depth for multi-hop package DAG expansion (`A -> B -> C ...`). */

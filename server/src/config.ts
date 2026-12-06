@@ -2,7 +2,17 @@
  * Central configuration for the BnB TW v34 server.
  */
 
-import type { MapDef, QuestDef, ShopItemDef, ShopPackageEntry } from "./data/catalogs.ts";
+import {
+  DEFAULT_GUILD_TIER_THRESHOLDS,
+  validateGuildTierThresholds,
+} from "./codec/structs.ts";
+import type {
+  MapDef,
+  QuestDef,
+  ShopItemDef,
+  ShopPackageEntry,
+  WeightedPoolEntry,
+} from "./data/catalogs.ts";
 import { loadExternalConfigFile, validateChargeUrl } from "./data/externalConfig.ts";
 import type { LogFormat } from "./util/logger.ts";
 
@@ -77,6 +87,10 @@ export interface EconomyConfig {
   coupleRingFee: number;
   /** Lucci fee for creating a guild C->S 342 (default 1,000). */
   guildCreateFee: number;
+  /** Additional member slots granted per C->S 383 guild-limit item (1..100; default 10). */
+  guildExpandStep: number;
+  /** Maximum guild member limit reachable via C->S 383 expansion (50..500; default 100). */
+  guildMaxMemberLimit: number;
   /** UserMarket seller proceeds tax in basis points (0..5000 = 0%..50%; default 0). */
   marketTaxBps: number;
   /** Default gift expiration window in days (0 = never expire, 1..3650; default 0). */
@@ -111,6 +125,8 @@ export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
   megaphoneFee: 100,
   coupleRingFee: 500,
   guildCreateFee: 1_000,
+  guildExpandStep: 10,
+  guildMaxMemberLimit: 100,
   marketTaxBps: 0,
   giftExpireDays: 0,
   expRate: 1,
@@ -238,6 +254,12 @@ export interface ServerConfig {
   extraPackages: ShopPackageEntry[];
   /** Optional extra/override quest reward entries merged onto DEFAULT_QUESTS per server instance. */
   extraQuests: QuestDef[];
+  /** Optional weighted prize pool for C->S 310 gachapon spins (empty = uniform category <= 10 fallback). */
+  gachaPool: WeightedPoolEntry[];
+  /** Optional weighted prize pool for C->S 315 surprise eggs & C->S 316 preview (empty = uniform fallback / empty preview). */
+  eggPool: WeightedPoolEntry[];
+  /** Strictly ascending guild points thresholds for tiers 2..5 (`GuildGrade0..4`; default [2000, 10000, 30000, 100000]). */
+  guildTierThresholds: [number, number, number, number];
   /** Optional safe http(s) cash-charge URL passed in S->C 16 / S->C 224 (`BNB_CHARGE_URL`, default ""). */
   chargeUrl: string;
   motd: string;
@@ -431,6 +453,23 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
         30,
         3600,
       ),
+    guildExpandStep: (() => {
+      const v = overrides.economy?.guildExpandStep ?? extEcon.guildExpandStep ?? DEFAULT_ECONOMY_CONFIG.guildExpandStep;
+      if (!Number.isInteger(v) || v < 1 || v > 100) {
+        throw new RangeError(`economy.guildExpandStep must be an integer in 1..100 (got ${v})`);
+      }
+      return v;
+    })(),
+    guildMaxMemberLimit: (() => {
+      const v =
+        overrides.economy?.guildMaxMemberLimit ??
+        extEcon.guildMaxMemberLimit ??
+        DEFAULT_ECONOMY_CONFIG.guildMaxMemberLimit;
+      if (!Number.isInteger(v) || v < 50 || v > 500) {
+        throw new RangeError(`economy.guildMaxMemberLimit must be an integer in 50..500 (got ${v})`);
+      }
+      return v;
+    })(),
   };
 
   const extSettle = ext?.settlement ?? {};
@@ -564,6 +603,12 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     extraMaps: overrides.extraMaps ?? ext?.extraMaps ?? [],
     extraPackages: overrides.extraPackages ?? ext?.extraPackages ?? [],
     extraQuests: overrides.extraQuests ?? ext?.extraQuests ?? [],
+    gachaPool: (overrides.gachaPool ?? ext?.gachaPool ?? []).map((e) => ({ itemId: e.itemId, weight: e.weight })),
+    eggPool: (overrides.eggPool ?? ext?.eggPool ?? []).map((e) => ({ itemId: e.itemId, weight: e.weight })),
+    guildTierThresholds: validateGuildTierThresholds(
+      overrides.guildTierThresholds ?? ext?.guildTierThresholds ?? [...DEFAULT_GUILD_TIER_THRESHOLDS],
+      "guildTierThresholds",
+    ),
     chargeUrl: validateChargeUrl(
       overrides.chargeUrl ?? nonEmptyEnv("BNB_CHARGE_URL") ?? ext?.chargeUrl ?? "",
       "chargeUrl",

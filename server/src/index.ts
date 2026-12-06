@@ -57,11 +57,24 @@ if (running.ports.metricsHttp !== undefined && !config.metricsToken && !isLoopba
 
 let stopping = false;
 const shutdown = (sig: string) => {
-  if (stopping) return;
+  if (stopping) {
+    running.world.logger.warn("server.force_stopping", { signal: sig });
+    running.stop();
+    process.exit(sig === "SIGINT" ? 130 : 143);
+  }
   stopping = true;
   running.world.logger.info("server.stopping", { signal: sig });
-  running.stop();
-  process.exit(0);
+  void running
+    .gracefulStop({
+      notice: "[系統] 伺服器即將關閉維護，請稍後再連線。",
+      drainMs: 150,
+    })
+    .catch(() => {
+      running.stop();
+    })
+    .finally(() => {
+      process.exit(0);
+    });
 };
 
 process.on("SIGINT", () => shutdown("SIGINT"));

@@ -9,6 +9,7 @@ import {
   type ClientSsdBundle,
   type MapDef,
   type QuestDef,
+  type ResolvedWeightedPool,
   type ShopItemDef,
   type ShopItemRole,
   type ShopPackageEntry,
@@ -247,6 +248,10 @@ export class WorldState {
   public readonly quests: readonly QuestDef[];
   /** Per-instance quest reward lookup map keyed by `questId`. */
   public readonly questMap: ReadonlyMap<number, QuestDef>;
+  /** Optional validated weighted pool for C->S 310 gachapon spins (`null` = default category <= 10 uniform). */
+  public readonly gachaPool: ResolvedWeightedPool | null;
+  /** Optional validated weighted pool for C->S 315 surprise eggs & C->S 316 preview (`null` = default uniform / empty). */
+  public readonly eggPool: ResolvedWeightedPool | null;
   /** Structured logger (`text` or `json` NDJSON via `BNB_LOG_FORMAT`). */
   public readonly logger: Logger;
   /** Runtime operational counters served on `/metrics`. */
@@ -292,6 +297,8 @@ export class WorldState {
     this.packageMap = merged.packageMap;
     this.quests = merged.quests;
     this.questMap = merged.questMap;
+    this.gachaPool = merged.gachaPool;
+    this.eggPool = merged.eggPool;
 
     this.channelListStream = encodeChannelListStream(config.channels);
     this.mapListStream = encodeMapListStream([...this.maps]);

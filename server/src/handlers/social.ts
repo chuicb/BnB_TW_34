@@ -554,7 +554,7 @@ export function handleGuildBasicInfo(
     return;
   }
   w.u8(1);
-  writeGuildStageInfo(w, g, myGrade);
+  writeGuildStageInfo(w, g, myGrade, 1, world.config.guildTierThresholds);
   session.send(w);
 }
 
@@ -586,7 +586,7 @@ export function handleGuildInfo(world: WorldState, session: ClientSession, guild
   const g = guildId > 0 ? world.db.getGuildById(guildId) : null;
   if (!g) return;
   const w = PacketWriter.withOpcode(306, 3);
-  writeGuildDetail(w, g);
+  writeGuildDetail(w, g, world.config.guildTierThresholds);
   session.send(w);
 }
 
@@ -639,7 +639,7 @@ export function handleGuildList(world: WorldState, session: ClientSession, r: Pa
   const w = PacketWriter.withOpcode(292, 3);
   w.u16(items.length);
   for (let i = 0; i < items.length; i++) {
-    writeGuildBrief(w, items[i]!, page * 10 + i + 1);
+    writeGuildBrief(w, items[i]!, page * 10 + i + 1, world.config.guildTierThresholds);
   }
   w.u32(total); // sub_5AC6F9 reads totalCount AFTER the GuildBrief loop!
   session.send(w);
@@ -654,7 +654,7 @@ export function handleGuildSearch(world: WorldState, session: ClientSession, r: 
   const w = PacketWriter.withOpcode(293, 3);
   w.u16(items.length);
   for (let i = 0; i < items.length; i++) {
-    writeGuildBrief(w, items[i]!, i + 1);
+    writeGuildBrief(w, items[i]!, i + 1, world.config.guildTierThresholds);
   }
   session.send(w);
 }

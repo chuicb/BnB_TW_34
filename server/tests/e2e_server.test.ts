@@ -11,7 +11,10 @@ import {
   buildSlotAccessoryFromInventory,
   formatDateStr,
   formatDateTimeTw,
+  computeGuildTier,
+  DEFAULT_GUILD_TIER_THRESHOLDS,
   type PlayerResultEntry,
+  validateGuildTierThresholds,
   writeGameResultForMode,
   writeGameResultStandard,
   writeInventoryItem,
@@ -55,8 +58,11 @@ import {
   itemCategoryToMarketTab,
   MAX_PACKAGE_EXPAND_DEPTH,
   MAX_PACKAGE_EXPAND_ITEMS,
+  MAX_WEIGHTED_POOL_ENTRIES,
   mergeServerCatalogs,
+  pickWeightedShopItem,
   SHOP_ITEM_MAP,
+  validateAndResolveWeightedPool,
 } from "../src/data/catalogs.ts";
 import { parseExternalConfigJson, validateChargeUrl } from "../src/data/externalConfig.ts";
 import { createLogger } from "../src/util/logger.ts";
@@ -16433,6 +16439,286 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       }
     } finally {
       srv61.stop();
+    }
+  });
+
+  test("78) Phase 62: weighted gachaPool/eggPool + live S->C 259 preview, configurable guild expand/tier thresholds, broadcastNotice & gracefulStop drain", async () => {
+    // (1) validateGuildTierThresholds & computeGuildTier
+    expect(DEFAULT_GUILD_TIER_THRESHOLDS).toEqual([2_000, 10_000, 30_000, 100_000]);
+    expect(validateGuildTierThresholds([10, 20, 30, 40])).toEqual([10, 20, 30, 40]);
+    for (const bad of [
+      [1, 2, 3],
+      [1, 2, 3, 4, 5],
+      [0, 10, 20, 30],
+      [10, 10, 20, 30],
+      [10, 30, 20, 40],
+      [1.5, 2, 3, 4],
+      "nope",
+    ]) {
+      expect(() => validateGuildTierThresholds(bad)).toThrow();
+    }
+    const customTiers = [10, 20, 30, 40] as const;
+    expect(computeGuildTier(0, customTiers)).toBe(1);
+    expect(computeGuildTier(9, customTiers)).toBe(1);
+    expect(computeGuildTier(10, customTiers)).toBe(2);
+    expect(computeGuildTier(20, customTiers)).toBe(3);
+    expect(computeGuildTier(30, customTiers)).toBe(4);
+    expect(computeGuildTier(40, customTiers)).toBe(5);
+
+    // (2) validateAndResolveWeightedPool & deterministic pickWeightedShopItem boundaries
+    const baseMerged = mergeServerCatalogs({});
+    expect(validateAndResolveWeightedPool("gachaPool", [], baseMerged.shopItemMap, baseMerged.packageMap)).toBeNull();
+    expect(() =>
+      validateAndResolveWeightedPool("gachaPool", [{ itemId: 99999, weight: 10 }], baseMerged.shopItemMap, baseMerged.packageMap),
+    ).toThrow(/unknown itemId/);
+    expect(() =>
+      validateAndResolveWeightedPool("gachaPool", [{ itemId: 8001, weight: 10 }], baseMerged.shopItemMap, baseMerged.packageMap),
+    ).toThrow(/package wrapper/);
+    expect(() =>
+      validateAndResolveWeightedPool(
+        "gachaPool",
+        [
+          { itemId: 1001, weight: 10 },
+          { itemId: 1001, weight: 5 },
+        ],
+        baseMerged.shopItemMap,
+        baseMerged.packageMap,
+      ),
+    ).toThrow(/duplicate itemId/);
+    expect(() =>
+      validateAndResolveWeightedPool("gachaPool", [{ itemId: 1001, weight: 0 }], baseMerged.shopItemMap, baseMerged.packageMap),
+    ).toThrow(/weight must be an integer/);
+    const tooMany = Array.from({ length: MAX_WEIGHTED_POOL_ENTRIES + 1 }, (_, i) => ({ itemId: 1001 + i, weight: 1 }));
+    expect(() =>
+      validateAndResolveWeightedPool("gachaPool", tooMany, baseMerged.shopItemMap, baseMerged.packageMap),
+    ).toThrow(/exceeds max entries/);
+
+    const resolvedPool = validateAndResolveWeightedPool(
+      "gachaPool",
+      [
+        { itemId: 1001, weight: 2 },
+        { itemId: 2002, weight: 3 },
+        { itemId: 5001, weight: 5 },
+      ],
+      baseMerged.shopItemMap,
+      baseMerged.packageMap,
+    )!;
+    expect(resolvedPool.totalWeight).toBe(10);
+    expect(pickWeightedShopItem(resolvedPool, baseMerged.shopItems, () => 0).itemId).toBe(1001);
+    expect(pickWeightedShopItem(resolvedPool, baseMerged.shopItems, () => 1).itemId).toBe(1001);
+    expect(pickWeightedShopItem(resolvedPool, baseMerged.shopItems, () => 2).itemId).toBe(2002);
+    expect(pickWeightedShopItem(resolvedPool, baseMerged.shopItems, () => 4).itemId).toBe(2002);
+    expect(pickWeightedShopItem(resolvedPool, baseMerged.shopItems, () => 5).itemId).toBe(5001);
+    expect(pickWeightedShopItem(resolvedPool, baseMerged.shopItems, () => 9).itemId).toBe(5001);
+
+    // (3) Strict externalConfig JSON whitelist & loadConfig override bounds
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ gachaPool: [{ itemId: 1001, weight: 10, extra: 1 }] }), 3840, 3842),
+    ).toThrow(/Unknown key gachaPool\[0\]\.extra/);
+    expect(() =>
+      parseExternalConfigJson(
+        JSON.stringify({ eggPool: [{ itemId: 1001, weight: 1 }, { itemId: 1001, weight: 2 }] }),
+        3840,
+        3842,
+      ),
+    ).toThrow(/Duplicate itemId 1001 in root\.eggPool/);
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ guildTierThresholds: [100, 50, 200, 300] }), 3840, 3842),
+    ).toThrow(/strictly ascending/);
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ economy: { guildExpandStep: 0 } }), 3840, 3842),
+    ).toThrow();
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ economy: { guildMaxMemberLimit: 49 } }), 3840, 3842),
+    ).toThrow();
+    for (const badStep of [0, 101, 1.5, Number.NaN]) {
+      expect(() => loadConfig({ economy: { guildExpandStep: badStep } })).toThrow(RangeError);
+    }
+    for (const badMax of [49, 501, 75.5, Number.NaN]) {
+      expect(() => loadConfig({ economy: { guildMaxMemberLimit: badMax } })).toThrow(RangeError);
+    }
+
+    // (4) Offline check-config prints guild & prizePools lines for config.example.json
+    const chk = runCheckConfig("config.example.json");
+    expect(chk).toContain("guild         : expand=+10 max=100 tiers=[2000,10000,30000,100000]");
+    expect(chk).toContain("prizePools    : gacha=5 items (w=100) egg=5 items (w=100)");
+
+    // (5) Live E2E server with custom gachaPool, eggPool, guildExpandStep=15, guildMaxMemberLimit=70, guildTierThresholds=[10,20,30,40]
+    const srv62 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        assetsDir: "..",
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        seedWelcomeCoupon: false,
+        economy: { guildExpandStep: 15, guildMaxMemberLimit: 70 },
+        guildTierThresholds: [10, 20, 30, 40],
+        gachaPool: [{ itemId: 2002, weight: 100 }],
+        eggPool: [
+          { itemId: 2003, weight: 70 },
+          { itemId: 5001, weight: 30 },
+        ],
+      }),
+    );
+    try {
+      const u = await loginAndEnterChannel(srv62, "p62_u", "pass1234");
+      const ch = srv62.db.getCharacterByNickname("p62_u")!;
+      // Login socket (should NOT receive broadcastNotice)
+      const loginSock = await TestClient.open(srv62.ports.loginTcp);
+      try {
+        // 5a) C->S 316 -> S->C 259 emits exact configured eggPool entries
+        u.chClient.send(PacketWriter.withOpcode(316, 2));
+        const p259 = (await u.chClient.waitOpcode(259)).reader;
+        expect(p259.u32()).toBe(2);
+        expect([p259.u32(), p259.u32()]).toEqual([2003, 1]);
+        expect([p259.u32(), p259.u32()]).toEqual([5001, 1]);
+        expect(p259.remaining).toBe(0);
+
+        // 5b) C->S 310 draws strictly from custom gachaPool (only itemId 2002)
+        srv62.db.addInventoryItem(ch.id, 4001, 2, 0);
+        for (let i = 0; i < 2; i++) {
+          const spin = PacketWriter.withOpcode(310, 2);
+          spin.u32(4001);
+          u.chClient.send(spin);
+          const p255 = (await u.chClient.waitOpcode(255)).reader;
+          expect(p255.u8()).toBe(1);
+          expect(p255.u32()).toBe(4001);
+          p255.str(); // name
+          p255.smartStream(); // ShopItem
+          expect(p255.u32()).toBe(2002);
+        }
+
+        // 5c) C->S 315 draws strictly from custom eggPool ({2003, 5001})
+        srv62.db.addInventoryItem(ch.id, 4002, 3, 0);
+        for (let i = 0; i < 3; i++) {
+          const brk = PacketWriter.withOpcode(315, 2);
+          brk.u8(0); brk.u32(1); brk.u32(4002); brk.u32(1); brk.u32(i);
+          u.chClient.send(brk);
+          const p257 = (await u.chClient.waitOpcode(257)).reader;
+          expect(p257.u8()).toBe(1);
+          expect(p257.u32()).toBe(4002);
+          const prizeName = p257.str();
+          expect(["愛心水球", "海盜船長帽"]).toContain(prizeName);
+          await u.chClient.waitOpcode(196);
+        }
+
+        // 5d) Custom guildExpandStep (+15) & guildMaxMemberLimit (70): 50 -> 65 -> 70 -> err 27
+        const mkG = PacketWriter.withOpcode(342, 2);
+        mkG.str(ch.nickname); mkG.str("P62公會"); mkG.str("intro"); mkG.str("notice"); mkG.str("P62"); mkG.u32(0);
+        u.chClient.send(mkG);
+        await u.chClient.waitOpcode(296);
+        const guildId = srv62.db.getCharacterById(ch.id)!.guild_id;
+        expect(srv62.db.getGuildById(guildId)!.member_limit).toBe(50);
+
+        srv62.db.addInventoryItem(ch.id, 3004, 3, 0);
+        for (const expectedLimit of [65, 70]) {
+          const ex = PacketWriter.withOpcode(383, 2);
+          ex.u32(3004);
+          u.chClient.send(ex);
+          expect((await u.chClient.waitOpcode(356)).reader.u8()).toBe(0);
+          expect(srv62.db.getGuildById(guildId)!.member_limit).toBe(expectedLimit);
+        }
+        const exMax = PacketWriter.withOpcode(383, 2);
+        exMax.u32(3004);
+        u.chClient.send(exMax);
+        expect((await u.chClient.waitOpcode(356)).reader.u8()).toBe(27);
+        expect(srv62.db.getInventoryByItemId(ch.id, 3004)!.quantity).toBe(1); // unconsumed!
+
+        // 5e) Custom guildTierThresholds [10,20,30,40] reflected in S->C 306 detail & S->C 292 list
+        srv62.db.db.query("UPDATE guilds SET points = 35 WHERE id = ?").run(guildId);
+        const qInfo = PacketWriter.withOpcode(350, 2);
+        qInfo.str(ch.nickname);
+        qInfo.u32(guildId);
+        u.chClient.send(qInfo);
+        const p306 = (await u.chClient.waitOpcode(306)).reader;
+        expect(p306.u32()).toBe(guildId);
+        p306.str(); p306.str(); p306.str(); // name, master, intro
+        p306.u8(); p306.u32(); p306.u16(); p306.str(); // join_mode, cnt, min_lv, notice
+        expect(p306.u32()).toBe(35);
+        expect(p306.u16()).toBe(4); // 35 >= 30 -> tier 4 under custom thresholds (would be tier 1 under defaults!)
+
+        const qList = PacketWriter.withOpcode(336, 2);
+        qList.str(ch.nickname);
+        qList.u32(0);
+        u.chClient.send(qList);
+        const p292 = (await u.chClient.waitOpcode(292)).reader;
+        expect(p292.u16()).toBe(1);
+        p292.u32(); p292.str(); p292.str(); p292.u8(); p292.u16(); p292.u32(); p292.str();
+        expect(p292.u32()).toBe(35);
+        p292.u32(); // rank
+        expect(p292.u16()).toBe(4);
+
+        const qSearch = PacketWriter.withOpcode(343, 2);
+        qSearch.str(ch.nickname);
+        qSearch.str("P62");
+        u.chClient.send(qSearch);
+        const p293 = (await u.chClient.waitOpcode(293)).reader;
+        expect(p293.u16()).toBe(1);
+        p293.u32(); p293.str(); p293.str(); p293.u8(); p293.u16(); p293.u32(); p293.str();
+        expect(p293.u32()).toBe(35);
+        p293.u32();
+        expect(p293.u16()).toBe(4);
+
+        // 5f) broadcastNotice strips control chars, skips login socket, delivers S->C 21(0) to channel client
+        expect(srv62.broadcastNotice("   \x00\x1f  ")).toBe(0);
+        expect(srv62.broadcastNotice("維護\x07公告")).toBe(1);
+        const p21 = (await u.chClient.waitOpcode(21)).reader;
+        expect(p21.u8()).toBe(0);
+        expect(p21.str()).toBe("維護公告");
+
+        // 5g) gracefulStop sends notice, shares promise idempotently, and completes after short drain
+        const g1 = srv62.gracefulStop({ notice: "關機倒數", drainMs: 40 });
+        const g2 = srv62.gracefulStop({ notice: "忽略重複", drainMs: 40 });
+        expect(g1).toBe(g2);
+        const p21Shut = (await u.chClient.waitOpcode(21)).reader;
+        expect(p21Shut.u8()).toBe(0);
+        expect(p21Shut.str()).toBe("關機倒數");
+        await g1;
+        // Post-stop broadcastNotice returns 0 & gracefulStop resolves immediately
+        expect(srv62.broadcastNotice("after-stop")).toBe(0);
+        await srv62.gracefulStop({ notice: "after", drainMs: 500 });
+      } finally {
+        loginSock.close();
+        u.chClient.close();
+      }
+    } finally {
+      srv62.stop();
+    }
+
+    // (6) Calling synchronous stop() during pending gracefulStop immediately resolves gracefulStop()
+    const srv62b = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        assetsDir: "",
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        seedWelcomeCoupon: false,
+      }),
+    );
+    const cli = await TestClient.open(srv62b.ports.channelTcp);
+    try {
+      const t0 = Date.now();
+      const pending = srv62b.gracefulStop({ drainMs: 4_000 });
+      srv62b.stop();
+      await pending;
+      expect(Date.now() - t0).toBeLessThan(1_000);
+    } finally {
+      cli.close();
+      srv62b.stop();
     }
   });
 });

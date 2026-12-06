@@ -537,7 +537,12 @@ export function writeSlotAppearanceCompact(w: PacketWriter, charId: number, item
  *   +0x5C (u32, L382962) = rank (`"%d"` at L382147)
  *   +0x60 (u16, L382963) = 1-based guildTier (`GuildGrade(tier - 1)`)
  */
-export function writeGuildBrief(w: PacketWriter, g: GuildRow, rank = 1): void {
+export function writeGuildBrief(
+  w: PacketWriter,
+  g: GuildRow,
+  rank = 1,
+  tierThresholds: GuildTierThresholds = DEFAULT_GUILD_TIER_THRESHOLDS,
+): void {
   w.u32(g.id);
   w.str(g.name);
   w.str(g.master_name);
@@ -547,7 +552,7 @@ export function writeGuildBrief(w: PacketWriter, g: GuildRow, rank = 1): void {
   w.str(g.intro);
   w.u32(g.points);
   w.u32(rank);
-  w.u16(computeGuildTier(g.points));
+  w.u16(computeGuildTier(g.points, tierThresholds));
 }
 
 /**
@@ -572,12 +577,42 @@ export function fromClientGuildGrade(clientGrade: number): number {
   return 5;
 }
 
+/** Strictly ascending point cutoffs for guild tiers 2, 3, 4, and 5 (`GuildGrade0..4`). */
+export type GuildTierThresholds = readonly [number, number, number, number];
+
+export const DEFAULT_GUILD_TIER_THRESHOLDS: GuildTierThresholds = [2_000, 10_000, 30_000, 100_000];
+
+/** Validate a 4-tuple of strictly ascending positive integer guild tier point thresholds. */
+export function validateGuildTierThresholds(
+  raw: unknown,
+  label = "guildTierThresholds",
+): [number, number, number, number] {
+  if (!Array.isArray(raw) || raw.length !== 4) {
+    throw new Error(`${label} must be an array of exactly 4 strictly ascending integers [tier2, tier3, tier4, tier5]`);
+  }
+  const out: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    const v = raw[i];
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 0xffff_ffff) {
+      throw new Error(`${label}[${i}] must be an integer in 1..4294967295`);
+    }
+    if (i > 0 && v <= out[i - 1]!) {
+      throw new Error(`${label} must be strictly ascending (${out[i - 1]} < ${v} failed at index ${i})`);
+    }
+    out.push(v);
+  }
+  return [out[0]!, out[1]!, out[2]!, out[3]!];
+}
+
 /** 1-based guild grade tier (CA.exe L392097 looks up `"GuildGrade%d", tier - 1` -> GuildGrade0..4). */
-export function computeGuildTier(points: number): number {
-  if (points >= 100_000) return 5;
-  if (points >= 30_000) return 4;
-  if (points >= 10_000) return 3;
-  if (points >= 2_000) return 2;
+export function computeGuildTier(
+  points: number,
+  thresholds: GuildTierThresholds = DEFAULT_GUILD_TIER_THRESHOLDS,
+): number {
+  if (points >= thresholds[3]) return 5;
+  if (points >= thresholds[2]) return 4;
+  if (points >= thresholds[1]) return 3;
+  if (points >= thresholds[0]) return 2;
   return 1;
 }
 
@@ -594,6 +629,7 @@ export function writeGuildStageInfo(
   g: GuildRow,
   myClientGrade: number,
   rank = 1,
+  tierThresholds: GuildTierThresholds = DEFAULT_GUILD_TIER_THRESHOLDS,
 ): void {
   w.u32(g.id);
   w.str(g.name);
@@ -605,7 +641,7 @@ export function writeGuildStageInfo(
   w.str(g.notice);
   w.u32(g.points);
   w.u8(0); // status/emblem flag (+4056)
-  w.u16(computeGuildTier(g.points)); // 1-based tier (+4096)
+  w.u16(computeGuildTier(g.points, tierThresholds)); // 1-based tier (+4096)
   w.u32(g.mark); // guild mark code (+4060)
   w.u32(rank); // rank (+4064)
   w.u32(myClientGrade); // checked == 3 for guild master admin controls (sub_5BDDF3 L55-67)
@@ -621,7 +657,11 @@ export function writeGuildStageInfo(
  *   +2384 (u16) = 1-based guildTier (`GuildGrade(tier - 1)` at L392097)
  *   +2392 (u32) = member_limit (`"%d / %d"` denominator at L392118)
  */
-export function writeGuildDetail(w: PacketWriter, g: GuildRow): void {
+export function writeGuildDetail(
+  w: PacketWriter,
+  g: GuildRow,
+  tierThresholds: GuildTierThresholds = DEFAULT_GUILD_TIER_THRESHOLDS,
+): void {
   w.u32(g.id);
   w.str(g.name);
   w.str(g.master_name);
@@ -631,7 +671,7 @@ export function writeGuildDetail(w: PacketWriter, g: GuildRow): void {
   w.u16(Math.min(0xffff, Math.max(0, g.min_level)));
   w.str(g.notice);
   w.u32(g.points);
-  w.u16(computeGuildTier(g.points));
+  w.u16(computeGuildTier(g.points, tierThresholds));
   w.u32(g.mark);
   w.u32(g.member_limit);
 }
