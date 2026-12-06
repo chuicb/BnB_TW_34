@@ -924,7 +924,7 @@ export async function runAdminCommand(
     }
 
     case "reclaim-expired-market": {
-      const count = db.reclaimExpiredMarketListings(Date.now(), stackableItemIds);
+      const count = db.reclaimExpiredMarketListings(Date.now(), stackableItemIds, 10);
       return `Reclaimed ${count} expired market listing(s)`;
     }
 

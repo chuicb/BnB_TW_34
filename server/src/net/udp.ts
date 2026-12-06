@@ -84,6 +84,8 @@ interface RelayPeer {
   address: string;
   port: number;
   lastSeen: number;
+  ppsWindowStartMs: number;
+  ppsCount: number;
 }
 
 const MAX_UDP_RELAY_PEERS = 8192;
@@ -196,11 +198,28 @@ export async function startUdpRelay(
             return;
           }
         }
+        const inSameWindow =
+          existingPeer !== undefined &&
+          now >= existingPeer.ppsWindowStartMs &&
+          now - existingPeer.ppsWindowStartMs < 1_000;
+        const ppsWindowStartMs = inSameWindow ? existingPeer.ppsWindowStartMs : now;
+        const ppsCount = inSameWindow ? existingPeer.ppsCount + 1 : 1;
+        const maxPps = world?.config.rateLimits.maxUdpPacketsPerSec ?? 0;
+        if (maxPps > 0 && ppsCount > maxPps) {
+          if (existingPeer) {
+            existingPeer.ppsWindowStartMs = ppsWindowStartMs;
+            existingPeer.ppsCount = ppsCount;
+          }
+          drop();
+          return;
+        }
         peersByAuthKey.set(srcAuthKey, {
           authKey: srcAuthKey,
           address: srcAddr,
           port: srcPort,
           lastSeen: now,
+          ppsWindowStartMs,
+          ppsCount,
         });
 
         // CUDPPeerManBase type=4 keep-alive: acknowledge silently after registering endpoint

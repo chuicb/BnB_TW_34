@@ -559,8 +559,9 @@ export function handleRequestFxStock(world: WorldState, session: ClientSession):
  * Note: actual `config.chargeUrl` string is delivered via S->C 16 (shop auth) and S->C 224 (MyPage sync);
  * this endpoint returns zeroed billing stub fields until an external payment gateway is integrated.
  */
-export function handleRequestChargeUrl(_world: WorldState, session: ClientSession): void {
+export function handleRequestChargeUrl(world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated) return;
+  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   const p202 = PacketWriter.withOpcode(202, 3);
   p202.u8(0);
   p202.u32(0);
@@ -571,6 +572,7 @@ export function handleRequestChargeUrl(_world: WorldState, session: ClientSessio
 /** C->S 282 (sub_61875C): Request stringtable.ini SmartStream -> S->C 201 (direct SmartStream). */
 export function handleRequestStringTable(world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated) return;
+  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   const p201 = PacketWriter.withOpcode(201, 3);
   p201.smartStream(world.shopStringTableStream.encoded);
   session.send(p201);
@@ -1094,8 +1096,13 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
   const p = session.primary;
   if (!p) return;
   const localPlayers = session.players.slice(0, 2);
-  const buckets = localPlayers.map((pl) => world.db.getUnclaimedGifts(pl.character.id).slice(0, MAX_UNCLAIMED_GIFTS_PER_CHAR));
-  if (buckets.some((list) => list.length > 0)) {
+  const giftCheckNow = Date.now();
+  const hasGifts = localPlayers.some((pl) => world.db.countUnclaimedGifts(pl.character.id, giftCheckNow) > 0);
+  if (hasGifts) {
+    if (!world.allowQueryBurst(p.account.id)) return;
+    const buckets = localPlayers.map((pl) =>
+      world.db.getUnclaimedGifts(pl.character.id, giftCheckNow).slice(0, MAX_UNCLAIMED_GIFTS_PER_CHAR),
+    );
     sendGiftBatch(world, session, buckets);
     return;
   }

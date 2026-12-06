@@ -168,6 +168,8 @@ const ALLOWED_RATE_LIMIT_KEYS = new Set([
   "maxInvitesPerWindow",
   "queryWindowMs",
   "maxQueriesPerWindow",
+  "maxPasswordChangesPerWindow",
+  "maxUdpPacketsPerSec",
 ]);
 
 const ALLOWED_CHANNEL_KEYS = new Set([
@@ -824,6 +826,8 @@ export function parseExternalConfigJson(
     const miw = readOptInt(root.rateLimits, "maxInvitesPerWindow", 0, 10_000, "rateLimits");
     const qwm = readOptInt(root.rateLimits, "queryWindowMs", 1_000, 3_600_000, "rateLimits");
     const mqw = readOptInt(root.rateLimits, "maxQueriesPerWindow", 0, 10_000, "rateLimits");
+    const mpw = readOptInt(root.rateLimits, "maxPasswordChangesPerWindow", 0, 1_000, "rateLimits");
+    const mup = readOptInt(root.rateLimits, "maxUdpPacketsPerSec", 0, 100_000, "rateLimits");
     if (lwm !== undefined) rl.loginWindowMs = lwm;
     if (mlf !== undefined) rl.maxLoginFailsPerIp = mlf;
     if (mrg !== undefined) rl.maxRegistersPerIp = mrg;
@@ -843,6 +847,8 @@ export function parseExternalConfigJson(
     if (miw !== undefined) rl.maxInvitesPerWindow = miw;
     if (qwm !== undefined) rl.queryWindowMs = qwm;
     if (mqw !== undefined) rl.maxQueriesPerWindow = mqw;
+    if (mpw !== undefined) rl.maxPasswordChangesPerWindow = mpw;
+    if (mup !== undefined) rl.maxUdpPacketsPerSec = mup;
     out.rateLimits = rl;
   }
   if (root.starterItems !== undefined) {

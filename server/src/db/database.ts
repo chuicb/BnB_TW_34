@@ -396,7 +396,7 @@ export class GameDatabase {
     twTzOffsetMs = TW_TZ_OFFSET_MS,
     stackableItemIds?: ReadonlySet<number>,
   ): MaintenanceSummary {
-    const marketReclaimed = this.reclaimExpiredMarketListings(now, stackableItemIds);
+    const marketReclaimed = this.reclaimExpiredMarketListings(now, stackableItemIds, 10);
     const expiredItemsPruned = this.pruneExpiredInventory(now);
     const expiredGiftsPruned = this.pruneExpiredGifts(now);
     const twDay = Math.floor((now + twTzOffsetMs) / 86_400_000);
@@ -1525,10 +1525,20 @@ export class GameDatabase {
   }
 
   public getGuildMemberIds(guildId: number): number[] {
-    const rows = this.db
-      .query("SELECT id FROM characters WHERE guild_id = ? ORDER BY id ASC LIMIT 500")
-      .all(guildId) as Array<{ id: number }>;
-    return rows.map((r) => r.id);
+    const ids: number[] = [];
+    let lastId = 0;
+    for (;;) {
+      const rows = this.db
+        .query("SELECT id FROM characters WHERE guild_id = ? AND id > ? ORDER BY id ASC LIMIT 500")
+        .all(guildId, lastId) as Array<{ id: number }>;
+      if (rows.length === 0) break;
+      for (const r of rows) {
+        ids.push(r.id);
+        lastId = r.id;
+      }
+      if (rows.length < 500) break;
+    }
+    return ids;
   }
 
   public searchGuildMembers(guildId: number, keyword: string): CharacterRow[] {
@@ -1812,37 +1822,50 @@ export class GameDatabase {
   // ---- User Market ----
 
   /** Return expired active listings (status = 0, expires_at <= now) back to sellers, preserving item_expire_ms. */
-  public reclaimExpiredMarketListings(now = Date.now(), stackableItemIds?: ReadonlySet<number>): number {
+  public reclaimExpiredMarketListings(
+    now = Date.now(),
+    stackableItemIds?: ReadonlySet<number>,
+    maxBatches = 1,
+  ): number {
     if (!Number.isFinite(now)) return 0;
     const safeNow = Math.trunc(now);
+    const safeBatches = clampInt(maxBatches, 1, 1, 100);
     return this.db.transaction(() => {
-      const expired = this.db
-        .query("SELECT * FROM market_listings WHERE status = 0 AND expires_at <= ? ORDER BY id ASC LIMIT 1000")
-        .all(safeNow) as Array<{
-        id: number;
-        seller_id: number;
-        item_id: number;
-        quantity: number;
-        item_expire_ms: number;
-        custom_text?: string;
-      }>;
       let count = 0;
-      for (const l of expired) {
-        const upd = this.db
-          .query("UPDATE market_listings SET status = 2 WHERE id = ? AND status = 0")
-          .run(l.id);
-        if (upd.changes > 0) {
-          this.addOrStackInventoryItem(
-            l.seller_id,
-            l.item_id,
-            l.quantity,
-            l.item_expire_ms,
-            l.custom_text ?? "",
-            0xff,
-            Boolean(stackableItemIds?.has(l.item_id)),
-          );
-          count++;
+      let lastId = 0;
+      for (let batch = 0; batch < safeBatches; batch++) {
+        const expired = this.db
+          .query(
+            "SELECT * FROM market_listings WHERE status = 0 AND expires_at <= ? AND id > ? ORDER BY id ASC LIMIT 1000",
+          )
+          .all(safeNow, lastId) as Array<{
+          id: number;
+          seller_id: number;
+          item_id: number;
+          quantity: number;
+          item_expire_ms: number;
+          custom_text?: string;
+        }>;
+        if (expired.length === 0) break;
+        for (const l of expired) {
+          lastId = l.id;
+          const upd = this.db
+            .query("UPDATE market_listings SET status = 2 WHERE id = ? AND status = 0")
+            .run(l.id);
+          if (upd.changes > 0) {
+            this.addOrStackInventoryItem(
+              l.seller_id,
+              l.item_id,
+              l.quantity,
+              l.item_expire_ms,
+              l.custom_text ?? "",
+              0xff,
+              Boolean(stackableItemIds?.has(l.item_id)),
+            );
+            count++;
+          }
         }
+        if (expired.length < 1000) break;
       }
       return count;
     })();

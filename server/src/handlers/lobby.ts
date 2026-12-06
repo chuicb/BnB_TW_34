@@ -291,7 +291,8 @@ export function handleRequestShopRedirect(world: WorldState, session: ClientSess
 
 /** C->S 326: Request entering UserMarket -> S->C 280 (sub_4DE88D: u8 1 = enter stage 19 CUserMarketStage). */
 export function handleRequestMarketRedirect(world: WorldState, session: ClientSession): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || !session.primary) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   if (session.roomId !== null) {
     const rm = world.getRoom(session.roomChannelId ?? session.channelId, session.roomId);
     if (rm?.isPlaying) {

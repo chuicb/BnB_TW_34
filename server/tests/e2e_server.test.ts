@@ -27694,4 +27694,293 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv100.stop();
     }
   });
+
+  test("117) Phase 101: CS 36 password-change Argon2id DoS guard, UDP relay per-authKey PPS cap, CS 281/282/288(gift)/326 allowQueryBurst & lossless guild/market cursor pagination", async () => {
+    // 1) RateLimitConfig defaults & external config validation (21 keys)
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    expect(defCfg.rateLimits.maxPasswordChangesPerWindow).toBe(5);
+    expect(defCfg.rateLimits.maxUdpPacketsPerSec).toBe(300);
+
+    const parsed101 = parseExternalConfigJson(
+      JSON.stringify({ rateLimits: { maxPasswordChangesPerWindow: 3, maxUdpPacketsPerSec: 120 } }),
+      3840,
+      3842,
+    );
+    expect(parsed101.rateLimits?.maxPasswordChangesPerWindow).toBe(3);
+    expect(parsed101.rateLimits?.maxUdpPacketsPerSec).toBe(120);
+    const parsedUnlimited = parseExternalConfigJson(
+      JSON.stringify({ rateLimits: { maxPasswordChangesPerWindow: 0, maxUdpPacketsPerSec: 0 } }),
+      3840,
+      3842,
+    );
+    expect(parsedUnlimited.rateLimits?.maxPasswordChangesPerWindow).toBe(0);
+    expect(parsedUnlimited.rateLimits?.maxUdpPacketsPerSec).toBe(0);
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ rateLimits: { maxPasswordChangesPerWindow: -1 } }), 3840, 3842),
+    ).toThrow();
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ rateLimits: { maxPasswordChangesPerWindow: 1_001 } }), 3840, 3842),
+    ).toThrow();
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ rateLimits: { maxUdpPacketsPerSec: -1 } }), 3840, 3842),
+    ).toThrow();
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ rateLimits: { maxUdpPacketsPerSec: 100_001 } }), 3840, 3842),
+    ).toThrow();
+
+    const nanCfg = loadConfig({
+      dbPath: ":memory:",
+      rateLimits: {
+        ...defCfg.rateLimits,
+        maxPasswordChangesPerWindow: Number.NaN,
+        maxUdpPacketsPerSec: Number.NaN,
+      },
+    });
+    expect(nanCfg.rateLimits.maxPasswordChangesPerWindow).toBe(5);
+    expect(nanCfg.rateLimits.maxUdpPacketsPerSec).toBe(300);
+
+    const srv101 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        minPasswordLength: 4,
+        rateLimits: {
+          ...defCfg.rateLimits,
+          loginWindowMs: 60_000,
+          queryWindowMs: 60_000,
+          maxQueriesPerWindow: 4,
+          maxPasswordChangesPerWindow: 2,
+          maxUdpPacketsPerSec: 3,
+          qmarkCooldownMs: 60_000,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    const udpSockets: Array<{ close(): void }> = [];
+    try {
+      const uA = await loginAndEnterChannel(srv101, "p101_a", "pw101", 1);
+      const uB = await loginAndEnterChannel(srv101, "p101_b", "pw101", 1);
+      openClients.push(uA.chClient, uB.chClient);
+      const accA = srv101.db.findAccountByUsername("p101_a")!;
+      const chA = srv101.db.getCharacterByNickname("p101_a")!;
+
+      // 2) CS 36 valid-password Argon2id DoS guard (maxPasswordChangesPerWindow=2)
+      const authRL0 = srv101.world.metrics.authRateLimited;
+      const sendChg = (oldP: string, newP: string) => {
+        const w = PacketWriter.withOpcode(36, 2);
+        w.str(oldP).str(newP);
+        uA.chClient.send(w);
+      };
+      // Format-invalid short password fails without consuming password-change quota or bumping authRateLimited
+      sendChg("pw101", "x");
+      expect((await uA.chClient.waitOpcode(37)).reader.u8()).toBe(1);
+      expect(srv101.world.passwordChangeAttemptsByAccount.get(accA.id)).toBeUndefined();
+      expect(srv101.world.metrics.authRateLimited).toBe(authRL0);
+
+      // First 2 valid password changes succeed
+      sendChg("pw101", "pw101_2");
+      expect((await uA.chClient.waitOpcode(37)).reader.u8()).toBe(0);
+      sendChg("pw101_2", "pw101_3");
+      expect((await uA.chClient.waitOpcode(37)).reader.u8()).toBe(0);
+      expect(srv101.world.metrics.authRateLimited).toBe(authRL0);
+
+      // 3rd valid password change in the same window is rejected before Argon2id & increments authRateLimited
+      sendChg("pw101_3", "pw101_4");
+      expect((await uA.chClient.waitOpcode(37)).reader.u8()).toBe(1);
+      expect(srv101.world.metrics.authRateLimited).toBe(authRL0 + 1);
+      expect(await srv101.db.verifyAccountPassword(accA.id, "pw101_3")).toBe(true);
+      expect(await srv101.db.verifyAccountPassword(accA.id, "pw101_4")).toBe(false);
+
+      // pruneRateLimitTrackers clears expired passwordChangeAttemptsByAccount entries
+      srv101.world.pruneRateLimitTrackers(Date.now() + 65_000);
+      expect(srv101.world.passwordChangeAttemptsByAccount.size).toBe(0);
+
+      // 3) Remaining 4 allowQueryBurst sites: CS 281, CS 282, CS 326, CS 288 (gift-list branch)
+      const gift = srv101.db.addGift(chA.id, "GM", 1001, 1, "hi", 200, 0, 0);
+      const q0 = srv101.world.metrics.queryRateLimited;
+      const send281 = () => uA.chClient.send(PacketWriter.withOpcode(281, 2));
+      const send282 = () => uA.chClient.send(PacketWriter.withOpcode(282, 2));
+      const send326 = () => uA.chClient.send(PacketWriter.withOpcode(326, 2));
+      const send288 = () => uA.chClient.send(PacketWriter.withOpcode(288, 2));
+
+      send281();
+      await uA.chClient.waitOpcode(202);
+      send282();
+      await uA.chClient.waitOpcode(201);
+      send326();
+      await uA.chClient.waitOpcode(280);
+      send288();
+      await uA.chClient.waitOpcode(204);
+      expect(srv101.world.metrics.queryRateLimited).toBe(q0);
+
+      // Quota (4/4) exhausted -> all 4 dropped (+4 queryRateLimited)
+      send281();
+      send282();
+      send326();
+      send288();
+      await new Promise((r) => setTimeout(r, 40));
+      expect(srv101.world.metrics.queryRateLimited).toBe(q0 + 4);
+
+      // Removing unclaimed gift -> CS 288 enters QMark roulette branch without hitting queryRateLimited
+      srv101.db.db.query("DELETE FROM gifts WHERE id = ?").run(gift.id);
+      const qm0 = srv101.world.metrics.qmarkRateLimited;
+      send288();
+      await uA.chClient.waitOpcode(214);
+      send288();
+      expect((await uA.chClient.waitOpcode(214)).reader.u32()).toBe(0);
+      expect(srv101.world.metrics.qmarkRateLimited).toBe(qm0 + 1);
+      expect(srv101.world.metrics.queryRateLimited).toBe(q0 + 4);
+
+      // 4) UDP relay per-authKey PPS cap (maxUdpPacketsPerSec=3)
+      const mk = PacketWriter.withOpcode(75, 2);
+      mk.str("p101 udp").str("").u8(0).u8(1).u8(0).u32(1);
+      uA.chClient.send(mk);
+      const r82 = (await uA.chClient.waitOpcode(82)).reader;
+      expect(r82.u8()).toBe(0);
+      const rid = r82.u16();
+      const rkey = r82.u32();
+      const jn = PacketWriter.withOpcode(76, 2);
+      jn.u16(rid).u32(rkey).u8(0).u8(1).u8(0);
+      uB.chClient.send(jn);
+      expect((await uB.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+      const gotA: Uint8Array[] = [];
+      const gotB: Uint8Array[] = [];
+      const sA = await Bun.udpSocket({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: {
+          data(_s, buf) {
+            const inner = decodeMtUdpFrame(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+            if (inner) gotA.push(new Uint8Array(inner));
+          },
+        },
+      });
+      const sB = await Bun.udpSocket({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: {
+          data(_s, buf) {
+            const inner = decodeMtUdpFrame(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+            if (inner) gotB.push(new Uint8Array(inner));
+          },
+        },
+      });
+      udpSockets.push(sA, sB);
+      const packUdp = (src: number, dst: number, body: number[]) => {
+        const inner = new Uint8Array(8 + body.length);
+        const dv = new DataView(inner.buffer);
+        dv.setUint32(0, src, false);
+        dv.setUint32(4, dst, false);
+        inner.set(body, 8);
+        return encodeMtUdpFrame(inner);
+      };
+      // Register both peers (1st packet in 1s window for each authKey)
+      sA.send(packUdp(uA.authKey, 0, [4]), srv101.ports.udpRelay, "127.0.0.1");
+      sB.send(packUdp(uB.authKey, 0, [4]), srv101.ports.udpRelay, "127.0.0.1");
+      await new Promise((r) => setTimeout(r, 25));
+      // uA sends 2 allowed relays (total=3/3), then 2 excess packets (1 relay + 1 keep-alive -> both dropped)
+      sA.send(packUdp(uA.authKey, uB.authKey, [7, 1]), srv101.ports.udpRelay, "127.0.0.1");
+      sA.send(packUdp(uA.authKey, uB.authKey, [7, 2]), srv101.ports.udpRelay, "127.0.0.1");
+      sA.send(packUdp(uA.authKey, uB.authKey, [7, 3]), srv101.ports.udpRelay, "127.0.0.1");
+      sA.send(packUdp(uA.authKey, 0, [4]), srv101.ports.udpRelay, "127.0.0.1");
+      // uB has an independent per-authKey budget (2/3) -> still relayed cleanly to uA
+      sB.send(packUdp(uB.authKey, uA.authKey, [7, 9]), srv101.ports.udpRelay, "127.0.0.1");
+      await new Promise((r) => setTimeout(r, 40));
+      expect(gotB.length).toBe(2);
+      expect(gotA.length).toBe(1);
+      expect(srv101.world.metrics.udpPacketsRelayed).toBe(3);
+      expect(srv101.world.metrics.udpPacketsDropped).toBe(2);
+
+      // After the 1-second fixed window rolls over, uA's relay quota resets cleanly
+      await new Promise((r) => setTimeout(r, 1_050));
+      sA.send(packUdp(uA.authKey, uB.authKey, [7, 4]), srv101.ports.udpRelay, "127.0.0.1");
+      await new Promise((r) => setTimeout(r, 40));
+      expect(gotB.length).toBe(3);
+      expect(srv101.world.metrics.udpPacketsRelayed).toBe(4);
+      expect(srv101.world.metrics.udpPacketsDropped).toBe(2);
+
+      // 5) db.getGuildMemberIds & disbandGuild cursor pagination beyond 500 members (525 total)
+      const g101 = srv101.db.createGuild(chA.id, "P101Mega", "intro", "notice", "M10", 500)!;
+      const now = Date.now();
+      srv101.db.db.transaction(() => {
+        const insAcc = srv101.db.db.query(
+          "INSERT INTO accounts (username, password_hash, created_at) VALUES (?, 'x', ?)",
+        );
+        const insCh = srv101.db.db.query(
+          "INSERT INTO characters (account_id, nickname, guild_id, guild_grade) VALUES (?, ?, ?, 5)",
+        );
+        for (let i = 0; i < 524; i++) {
+          const r = insAcc.run(`p101_m_${i}`, now);
+          insCh.run(Number(r.lastInsertRowid), `p101_m_${i}`, g101.id);
+        }
+      })();
+      expect(srv101.db.getGuildMemberIds(g101.id).length).toBe(525);
+      expect(srv101.db.disbandGuild(g101.id).length).toBe(525);
+      expect(srv101.db.getGuildMemberIds(g101.id).length).toBe(0);
+
+      // 6) db.reclaimExpiredMarketListings bounded batches: default/clamped 1*1000 vs runMaintenance & adminCli 10*1000
+      const seedExpired = (count: number) => {
+        srv101.db.db.transaction(() => {
+          const ins = srv101.db.db.query(
+            `INSERT INTO market_listings
+               (seller_id, item_id, main_cat, sub_cat, price, quantity, item_expire_ms, custom_text, status, expires_at, created_at)
+             VALUES (?, 1001, 0, 0, 100, 1, 0, '', 0, ?, ?)`,
+          );
+          for (let i = 0; i < count; i++) ins.run(chA.id, now - 10_000, now - 20_000);
+        })();
+      };
+      const stackSet = new Set([1001]);
+      const qtyBefore = srv101.db
+        .getInventory(chA.id)
+        .filter((it) => it.item_id === 1001)
+        .reduce((acc, it) => acc + it.quantity, 0);
+      seedExpired(1_150);
+      expect(srv101.db.reclaimExpiredMarketListings(now, stackSet)).toBe(1_000);
+      seedExpired(1_000); // 150 + 1,000 = 1,150 expired active rows pending
+      expect(srv101.db.reclaimExpiredMarketListings(now, stackSet, Number.NaN)).toBe(1_000); // clamps to 1 batch
+      seedExpired(1_000); // 150 + 1,000 = 1,150 expired active rows pending
+      const summary = srv101.db.runMaintenance(now, undefined, stackSet);
+      expect(summary.marketReclaimed).toBe(1_150);
+      seedExpired(1_050);
+      const cliOut = await runAdminCommand(srv101.db, ["reclaim-expired-market"], { stackableItemIds: stackSet });
+      expect(cliOut).toBe("Reclaimed 1050 expired market listing(s)");
+      const stillExpired = (
+        srv101.db.db
+          .query("SELECT COUNT(*) AS c FROM market_listings WHERE status = 0 AND expires_at <= ?")
+          .get(now) as { c: number }
+      ).c;
+      expect(stillExpired).toBe(0);
+      const qtyAfter = srv101.db
+        .getInventory(chA.id)
+        .filter((it) => it.item_id === 1001)
+        .reduce((acc, it) => acc + it.quantity, 0);
+      expect(qtyAfter - qtyBefore).toBe(4_200);
+    } finally {
+      for (const s of udpSockets) {
+        try {
+          s.close();
+        } catch {
+          // ignore
+        }
+      }
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv101.stop();
+    }
+  });
 });

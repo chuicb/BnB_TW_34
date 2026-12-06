@@ -270,6 +270,10 @@ export interface RateLimitConfig {
   queryWindowMs: number;
   /** Max paginated market/guild DB queries per account within `queryWindowMs` (0 = unlimited; 0..10_000; default 120). */
   maxQueriesPerWindow: number;
+  /** Max format-valid password-change (C->S 36) Argon2id attempts per account within `loginWindowMs` (0 = unlimited; 0..1_000; default 5). */
+  maxPasswordChangesPerWindow: number;
+  /** Max inbound UDP relay datagrams per authenticated `authKey` per 1-second window (0 = unlimited; 0..100_000; default 300). */
+  maxUdpPacketsPerSec: number;
 }
 
 export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
@@ -292,6 +296,8 @@ export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
   maxInvitesPerWindow: 20,
   queryWindowMs: 10_000,
   maxQueriesPerWindow: 120,
+  maxPasswordChangesPerWindow: 5,
+  maxUdpPacketsPerSec: 300,
 };
 
 export interface ServerConfig {
@@ -859,6 +865,24 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     maxQueriesPerWindow: (() => {
       const raw = overrides.rateLimits?.maxQueriesPerWindow ?? extRl.maxQueriesPerWindow ?? DEFAULT_RATE_LIMIT_CONFIG.maxQueriesPerWindow;
       return Number.isFinite(raw) ? Math.max(0, Math.min(10_000, Math.trunc(raw))) : DEFAULT_RATE_LIMIT_CONFIG.maxQueriesPerWindow;
+    })(),
+    maxPasswordChangesPerWindow: (() => {
+      const raw =
+        overrides.rateLimits?.maxPasswordChangesPerWindow ??
+        extRl.maxPasswordChangesPerWindow ??
+        DEFAULT_RATE_LIMIT_CONFIG.maxPasswordChangesPerWindow;
+      return Number.isFinite(raw)
+        ? Math.max(0, Math.min(1_000, Math.trunc(raw)))
+        : DEFAULT_RATE_LIMIT_CONFIG.maxPasswordChangesPerWindow;
+    })(),
+    maxUdpPacketsPerSec: (() => {
+      const raw =
+        overrides.rateLimits?.maxUdpPacketsPerSec ??
+        extRl.maxUdpPacketsPerSec ??
+        DEFAULT_RATE_LIMIT_CONFIG.maxUdpPacketsPerSec;
+      return Number.isFinite(raw)
+        ? Math.max(0, Math.min(100_000, Math.trunc(raw)))
+        : DEFAULT_RATE_LIMIT_CONFIG.maxUdpPacketsPerSec;
     })(),
   };
 

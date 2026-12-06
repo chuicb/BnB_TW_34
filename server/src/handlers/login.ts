@@ -698,6 +698,12 @@ export async function handleChangePassword(
   }
   const formatOk =
     newPwd.length >= world.config.minPasswordLength && newPwd.length <= 128 && oldPwd.length <= 128;
+  if (formatOk && !world.allowPasswordChange(p.account.id, now)) {
+    const w = PacketWriter.withOpcode(37, 3);
+    w.u8(1);
+    session.send(w);
+    return;
+  }
   const ok = formatOk && (await world.db.verifyAccountPassword(p.account.id, oldPwd));
   if (formatOk && !ok) {
     recordLoginFailure(world, clientIp, Date.now());
