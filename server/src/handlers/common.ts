@@ -551,6 +551,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
  *   type == 2: `u32 mins` ("TournamentWillSoonBegin")
  */
 export function sendSystemNotice(session: ClientSession, text: string, noticeType: 0 = 0): void {
+  if (session.closed) return;
   const w = PacketWriter.withOpcode(21, 3);
   w.u8(noticeType);
   w.str(text);
@@ -563,10 +564,14 @@ function getChatScopeRecipients(world: WorldState, session: ClientSession): Clie
     if (room) return world.getRoomSessions(room);
   }
   if (session.service === "square") {
-    return [...new Set([...world.squarePlayers.values()].map((p) => p.session))];
+    const seen = new Set<ClientSession>();
+    for (const p of world.squarePlayers.values()) {
+      if (!p.session.closed) seen.add(p.session);
+    }
+    return [...seen];
   }
   if (session.service === "shop") {
-    return [session];
+    return session.closed ? [] : [session];
   }
   return world.getLobbySessions(session.channelId);
 }

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import dgram from "node:dgram";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Socket } from "bun";
@@ -46,10 +46,13 @@ import {
   encryptPackIndex,
   inspectClientAssets,
   PACK_KEY_FX,
+  readPackEntriesRaw,
+  readPackEntryRaw,
   readZipMemberSlice,
   readZipMemberSlices,
 } from "../src/crypto/packArchive.ts";
 import { sboxDec, sboxEnc } from "../src/crypto/sbox.ts";
+import { sendSystemNotice } from "../src/handlers/common.ts";
 import { sendRoomListPage } from "../src/handlers/lobby.ts";
 import {
   DEFAULT_SHOP_ITEMS,
@@ -17697,6 +17700,261 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       }
     } finally {
       srv66.stop();
+    }
+  });
+
+  test("83) Phase 67: Square PK/shortcut avoids Exchange channel, CS 388 cap/level SC 373(0) + fresh DB level, truncateCp950 NaN, readPackEntryRaw NaN, DB gender/charId/statusFlag clamp & closed-session notice/chat guards", async () => {
+    // (1) truncateCp950 guards NaN / Infinity / fractional maxBytes
+    expect(truncateCp950("爆爆王abc", Number.NaN)).toBe("");
+    expect(truncateCp950("爆爆王abc", Number.POSITIVE_INFINITY)).toBe("");
+    expect(truncateCp950("爆爆王abc", Number.NEGATIVE_INFINITY)).toBe("");
+    expect(truncateCp950("abc", 0.9)).toBe("");
+    expect(truncateCp950("爆爆王", 3.9)).toBe("爆");
+    expect(truncateCp950("爆爆王", 4)).toBe("爆爆");
+
+    // (2) readPackEntryRaw / readPackEntriesRaw reject NaN / Infinity / fractional offset & size on .idd files
+    const tmpPackDir = mkdtempSync(join(tmpdir(), "bnb-p67-pack-"));
+    try {
+      writeFileSync(join(tmpPackDir, "Mini.idd"), new Uint8Array(64));
+      for (const bad of [
+        { name: "nan_off", offset: Number.NaN, size: 8, key: 0, crc: 0 },
+        { name: "nan_sz", offset: 0, size: Number.NaN, key: 0, crc: 0 },
+        { name: "inf_off", offset: Number.POSITIVE_INFINITY, size: 8, key: 0, crc: 0 },
+        { name: "frac_off", offset: 1.5, size: 4, key: 0, crc: 0 },
+        { name: "frac_sz", offset: 0, size: 2.5, key: 0, crc: 0 },
+      ]) {
+        await expect(readPackEntryRaw(tmpPackDir, "Mini", bad)).rejects.toThrow(/exceeds/);
+        await expect(readPackEntriesRaw(tmpPackDir, "Mini", [bad])).rejects.toThrow(/exceeds/);
+      }
+    } finally {
+      rmSync(tmpPackDir, { recursive: true, force: true });
+    }
+
+    const srv67 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        assetsDir: "",
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        seedWelcomeCoupon: false,
+        channels: [
+          {
+            id: 1,
+            name: "自由頻道 1",
+            serverGroup: 0,
+            channelType: 43,
+            maxUsers: 50,
+            minLevel: 1,
+            maxLevel: 99,
+            port: 0,
+            isSquare: false,
+          },
+          {
+            id: 2,
+            name: "交換頻道",
+            serverGroup: 0,
+            channelType: 128,
+            maxUsers: 50,
+            minLevel: 1,
+            maxLevel: 99,
+            port: 0,
+            isSquare: false,
+          },
+          {
+            id: 3,
+            name: "高手頻道",
+            serverGroup: 0,
+            channelType: 10,
+            maxUsers: 50,
+            minLevel: 5,
+            maxLevel: 99,
+            port: 0,
+            isSquare: false,
+          },
+          {
+            id: 99,
+            name: "Square1Cap",
+            serverGroup: 0,
+            channelType: 120,
+            maxUsers: 2,
+            minLevel: 5,
+            maxLevel: 99,
+            port: 0,
+            isSquare: true,
+          },
+        ],
+      }),
+    );
+    try {
+      // (3) DB createAccount gender clamp & updateCharacterCharId / updateCharacterStatusFlag NaN/clamp (no & 0xff wrap)
+      const gNan = await srv67.db.createAccount("p67_gnan", "pass1234", "p67_gnan", Number.NaN);
+      const gNeg = await srv67.db.createAccount("p67_gneg", "pass1234", "p67_gneg", -5);
+      const gBig = await srv67.db.createAccount("p67_gbig", "pass1234", "p67_gbig", 99);
+      expect(gNan.character.gender).toBe(0);
+      expect(gNeg.character.gender).toBe(0);
+      expect(gBig.character.gender).toBe(2);
+
+      srv67.db.updateCharacterCharId(gNan.character.id, 7);
+      srv67.db.updateCharacterCharId(gNan.character.id, Number.NaN);
+      srv67.db.updateCharacterCharId(gNan.character.id, Number.POSITIVE_INFINITY);
+      expect(srv67.db.getCharacterById(gNan.character.id)!.char_id).toBe(7);
+      srv67.db.updateCharacterCharId(gNan.character.id, 300);
+      expect(srv67.db.getCharacterById(gNan.character.id)!.char_id).toBe(255);
+      srv67.db.updateCharacterCharId(gNan.character.id, -3);
+      expect(srv67.db.getCharacterById(gNan.character.id)!.char_id).toBe(0);
+
+      srv67.db.updateCharacterStatusFlag(gNan.character.id, 3);
+      srv67.db.updateCharacterStatusFlag(gNan.character.id, Number.NaN);
+      expect(srv67.db.getCharacterById(gNan.character.id)!.status_flag).toBe(3);
+      srv67.db.updateCharacterStatusFlag(gNan.character.id, 260);
+      expect(srv67.db.getCharacterById(gNan.character.id)!.status_flag).toBe(255);
+      srv67.db.updateCharacterStatusFlag(gNan.character.id, -1);
+      expect(srv67.db.getCharacterById(gNan.character.id)!.status_flag).toBe(0);
+
+      // (4) C->S 5 fresh DB level check: lv1 user promoted via adminCli while on Login socket passes immediately
+      const lc = await TestClient.open(srv67.ports.loginTcp);
+      try {
+        const syn = PacketWriter.withOpcode(0, 2);
+        syn.u32(0); syn.u32(0); syn.u32(0); syn.u32(0);
+        lc.send(syn);
+        for (let i = 0; i < 4; i++) await lc.nextPacket();
+        const lg = PacketWriter.withOpcode(2, 2);
+        lg.u8(1);
+        lg.encStr("p67_gnan", ENC_STR_KEY_USER);
+        lg.encStr("pass1234", ENC_STR_KEY_PASS);
+        lg.raw(new Uint8Array(16));
+        lg.u32(0);
+        lg.u32(ipv4ToHostU32("127.0.0.1"));
+        lc.send(lg);
+        await lc.waitOpcode(12);
+        // lv1 denied on ch 3 (minLevel=5)
+        const s5a = PacketWriter.withOpcode(5, 2); s5a.u8(10); s5a.u32(3);
+        lc.send(s5a);
+        expect((await lc.waitOpcode(7)).reader.u8()).toBe(0);
+        // Promote via adminCli without re-login -> ch 3 now allowed!
+        await runAdminCommand(srv67.db, ["set-level", "p67_gnan", "10"]);
+        const s5b = PacketWriter.withOpcode(5, 2); s5b.u8(10); s5b.u32(3);
+        lc.send(s5b);
+        expect((await lc.waitOpcode(7)).reader.u8()).toBe(1);
+      } finally {
+        lc.close();
+      }
+
+      // (5) C->S 388 enforces Square minLevel & maxUsers with native S->C 373(0) without mutating authTokens
+      const uExA = await loginAndEnterChannel(srv67, "p67_exa", "pass1234", 2); // Exchange channelType=128!
+      const uExB = await loginAndEnterChannel(srv67, "p67_exb", "pass1234", 2); // Exchange channelType=128!
+      const uExC = await loginAndEnterChannel(srv67, "p67_exc", "pass1234", 1);
+      const sqA = await TestClient.open(srv67.ports.squareTcp);
+      const sqB = await TestClient.open(srv67.ports.squareTcp);
+      try {
+        // Low-level uExA (lv1 < 5) gets S->C 373(0) and keeps targetChannelId === 2
+        uExA.chClient.send(PacketWriter.withOpcode(388, 2));
+        expect((await uExA.chClient.waitOpcode(373)).reader.u8()).toBe(0);
+        expect(srv67.world.authTokens.get(uExA.authKey)!.targetChannelId).toBe(2);
+
+        // Promote all three via adminCli (tests fresh DB level read in C->S 388 without re-login!)
+        await runAdminCommand(srv67.db, ["set-level", "p67_exa", "10"]);
+        await runAdminCommand(srv67.db, ["set-level", "p67_exb", "10"]);
+        await runAdminCommand(srv67.db, ["set-level", "p67_exc", "10"]);
+
+        uExA.chClient.send(PacketWriter.withOpcode(388, 2));
+        expect((await uExA.chClient.waitOpcode(373)).reader.u8()).toBe(1);
+        expect(srv67.world.authTokens.get(uExA.authKey)!.previousChannelId).toBe(2);
+
+        uExB.chClient.send(PacketWriter.withOpcode(388, 2));
+        expect((await uExB.chClient.waitOpcode(373)).reader.u8()).toBe(1);
+        expect(srv67.world.authTokens.get(uExB.authKey)!.previousChannelId).toBe(2);
+
+        const sqAuth = (cli: TestClient, u: string, k: number) => {
+          const w = PacketWriter.withOpcode(6, 2);
+          w.u8(1); w.str(u); w.u32(k);
+          cli.send(w);
+        };
+        sqAuth(sqA, "p67_exa", uExA.authKey);
+        await sqA.waitOpcode(327);
+        sqAuth(sqB, "p67_exb", uExB.authKey);
+        await sqB.waitOpcode(327);
+        expect(srv67.world.squarePlayers.size).toBe(2);
+
+        // Square is now full (maxUsers=2): uExC gets S->C 373(0) and keeps targetChannelId === 1
+        uExC.chClient.send(PacketWriter.withOpcode(388, 2));
+        expect((await uExC.chClient.waitOpcode(373)).reader.u8()).toBe(0);
+        expect(srv67.world.authTokens.get(uExC.authKey)!.targetChannelId).toBe(1);
+
+        // Same-account reconnect (uExA already inside Square) is STILL allowed via C->S 388!
+        uExA.chClient.send(PacketWriter.withOpcode(388, 2));
+        expect((await uExA.chClient.waitOpcode(373)).reader.u8()).toBe(1);
+
+        // (6) Square players coming from Exchange channel (id=2, chType=128) MUST get battle rooms in ch 1 (chType=43)!
+        sqA.send(PacketWriter.withOpcode(390, 2));
+        const sc352Short = (await sqA.waitOpcode(352)).reader;
+        const shortRid = sc352Short.u16();
+        sc352Short.u32();
+        expect(srv67.world.getRoom(2, shortRid)).toBeUndefined();
+        const shortRoom = srv67.world.getRoom(1, shortRid)!;
+        expect(shortRoom.kind).toBe("battle");
+        expect(shortRoom.channelType).toBe(43);
+
+        // PK challenge accept (C->S 379 -> C->S 380 code=0) also lands in battle channel 1, NOT exchange channel 2!
+        const spA = [...srv67.world.squarePlayers.values()].find((s) => s.authKey === uExA.authKey)!;
+        const spB = [...srv67.world.squarePlayers.values()].find((s) => s.authKey === uExB.authKey)!;
+        const chal = PacketWriter.withOpcode(379, 2);
+        chal.u16(spA.slotIdx); chal.u16(spB.slotIdx);
+        sqA.send(chal);
+        await sqB.waitOpcode(350);
+        const acc = PacketWriter.withOpcode(380, 2);
+        acc.u16(spB.slotIdx); acc.u16(spA.slotIdx); acc.u8(0);
+        sqB.send(acc);
+        const pk352 = (await sqB.waitOpcode(352)).reader;
+        const pkRid = pk352.u16();
+        pk352.u32();
+        expect((await sqA.waitOpcode(352)).reader.u16()).toBe(pkRid);
+        expect(srv67.world.getRoom(2, pkRid)).toBeUndefined();
+        const pkRoom = srv67.world.getRoom(1, pkRid)!;
+        expect(pkRoom.kind).toBe("battle");
+        expect(pkRoom.channelType).toBe(43);
+
+        // (7) C->S 390 ignored when Square session already holds roomId !== null
+        spA.session.roomId = shortRid;
+        spA.session.lastSquareRoomAt = 0;
+        const roomsBefore = srv67.world.roomsByChannel.get(1)?.size ?? 0;
+        sqA.send(PacketWriter.withOpcode(390, 2));
+        expect(await sqA.waitOpcode(352, 40).then(() => true, () => false)).toBe(false);
+        expect(srv67.world.roomsByChannel.get(1)?.size ?? 0).toBe(roomsBefore);
+        spA.session.roomId = null;
+
+        // (8) Closed-session guard in sendSystemNotice & Square C->S 16 public chat
+        let sendCalled = false;
+        const origSend = spB.session.send.bind(spB.session);
+        spB.session.send = (pkt: PacketWriter) => {
+          sendCalled = true;
+          origSend(pkt);
+        };
+        spB.session.closed = true;
+        sendSystemNotice(spB.session, "should-skip");
+        const chat = PacketWriter.withOpcode(16, 2);
+        chat.u8(1); chat.str("hi square");
+        sqA.send(chat);
+        await sqA.waitOpcode(20);
+        expect(sendCalled).toBe(false);
+        spB.session.closed = false;
+        spB.session.send = origSend;
+      } finally {
+        sqA.close();
+        sqB.close();
+        uExA.chClient.close();
+        uExB.chClient.close();
+        uExC.chClient.close();
+      }
+    } finally {
+      srv67.stop();
     }
   });
 });

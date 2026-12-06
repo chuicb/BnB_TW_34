@@ -743,7 +743,10 @@ export function handleSelectChannel(world: WorldState, session: ClientSession, r
     }
   }
   const levelOk = ch
-    ? session.players.every((p) => p.character.level >= ch.minLevel && p.character.level <= ch.maxLevel)
+    ? session.players.every((p) => {
+        const level = world.db.getCharacterById(p.character.id)?.level ?? p.character.level;
+        return level >= ch.minLevel && level <= ch.maxLevel;
+      })
     : false;
   if (!ch || !session.isAuthenticated || otherUsers + session.players.length > ch.maxUsers || !levelOk) {
     const fail = PacketWriter.withOpcode(7, 3);

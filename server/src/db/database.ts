@@ -425,7 +425,7 @@ export class GameDatabase {
         `INSERT INTO characters (account_id, slot_index, nickname, gender, level, exp, lucci)
          VALUES (?, 0, ?, ?, 1, 0, ?)`,
       );
-      const charRes = insertChar.run(accountId, uniqueNick, gender & 0xff, this.starterLucci);
+      const charRes = insertChar.run(accountId, uniqueNick, clampInt(gender, 0, 0, 2), this.starterLucci);
       const charId = Number(charRes.lastInsertRowid);
 
       // Starter items (default: needle x20, shield x10, dart x10; equip_slot = 255 = unequipped)
@@ -554,7 +554,8 @@ export class GameDatabase {
   }
 
   public updateCharacterCharId(charId: number, selectedChar: number): void {
-    this.db.query("UPDATE characters SET char_id = ? WHERE id = ?").run(selectedChar & 0xff, charId);
+    if (!Number.isFinite(selectedChar)) return;
+    this.db.query("UPDATE characters SET char_id = ? WHERE id = ?").run(clampInt(selectedChar, 0, 0, 0xff), charId);
   }
 
   public updateCharacterProfile(
@@ -579,7 +580,8 @@ export class GameDatabase {
   }
 
   public updateCharacterStatusFlag(charId: number, flag: number): void {
-    this.db.query("UPDATE characters SET status_flag = ? WHERE id = ?").run(flag & 0xff, charId);
+    if (!Number.isFinite(flag)) return;
+    this.db.query("UPDATE characters SET status_flag = ? WHERE id = ?").run(clampInt(flag, 0, 0, 0xff), charId);
   }
 
   public adjustLucci(charId: number, delta: number): number {

@@ -693,7 +693,10 @@ function locateZipMember(zipPath: string, memberName: string): ZipMemberMeta {
     const tailLen = Math.min(fileSize, 65557);
     if (tailLen < 22) throw new Error(`ZIP too small: ${zipPath}`);
     const tail = new Uint8Array(tailLen);
-    readSync(fd, tail, 0, tailLen, fileSize - tailLen);
+    const tailRead = readSync(fd, tail, 0, tailLen, fileSize - tailLen);
+    if (tailRead !== tailLen) {
+      throw new Error(`Short read of ZIP tail in ${zipPath} (${tailRead}/${tailLen} B)`);
+    }
     const tdv = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
 
     let eocdPos = -1;
@@ -715,7 +718,10 @@ function locateZipMember(zipPath: string, memberName: string): ZipMemberMeta {
     }
 
     const cd = new Uint8Array(cdSize);
-    readSync(fd, cd, 0, cdSize, cdOffset);
+    const cdRead = readSync(fd, cd, 0, cdSize, cdOffset);
+    if (cdRead !== cdSize) {
+      throw new Error(`Short read of ZIP central directory in ${zipPath} (${cdRead}/${cdSize} B)`);
+    }
     const cdv = new DataView(cd.buffer, cd.byteOffset, cd.byteLength);
     const targetLower = memberName.toLowerCase();
 
@@ -1037,7 +1043,13 @@ export async function readPackEntriesRaw(
     const fd = openSync(iddPath, "r");
     try {
       return entries.map((entry) => {
-        if (entry.offset < 0 || entry.size < 0 || entry.offset + entry.size > fileSize) {
+        if (
+          !Number.isInteger(entry.offset) ||
+          !Number.isInteger(entry.size) ||
+          entry.offset < 0 ||
+          entry.size < 0 ||
+          entry.offset + entry.size > fileSize
+        ) {
           throw new Error(
             `Pack entry ${entry.name} [${entry.offset}+${entry.size}] exceeds ${iddPath} (${fileSize} B)`,
           );
@@ -1077,7 +1089,13 @@ export async function readPackEntryRaw(
   const iddPath = join(assetsDir, `${packName}.idd`);
   if (existsSync(iddPath)) {
     const size = statSync(iddPath).size;
-    if (entry.offset < 0 || entry.size < 0 || entry.offset + entry.size > size) {
+    if (
+      !Number.isInteger(entry.offset) ||
+      !Number.isInteger(entry.size) ||
+      entry.offset < 0 ||
+      entry.size < 0 ||
+      entry.offset + entry.size > size
+    ) {
       throw new Error(`Pack entry ${entry.name} [${entry.offset}+${entry.size}] exceeds ${iddPath} (${size} B)`);
     }
     const out = new Uint8Array(entry.size);

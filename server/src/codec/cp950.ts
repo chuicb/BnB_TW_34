@@ -20,13 +20,15 @@ export function decodeCp950(bytes: Uint8Array): string {
  * without splitting multi-byte Big5 sequences or UTF-16 surrogate pairs.
  */
 export function truncateCp950(text: string, maxBytes: number): string {
-  if (maxBytes <= 0 || text.length === 0) return "";
-  if (encodeCp950(text).length <= maxBytes) return text;
+  if (!Number.isFinite(maxBytes) || maxBytes <= 0 || text.length === 0) return "";
+  const limit = Math.floor(maxBytes);
+  if (limit <= 0) return "";
+  if (encodeCp950(text).length <= limit) return text;
   let out = "";
   let used = 0;
   for (const ch of text) {
     const len = encodeCp950(ch).length;
-    if (used + len > maxBytes) break;
+    if (used + len > limit) break;
     out += ch;
     used += len;
   }

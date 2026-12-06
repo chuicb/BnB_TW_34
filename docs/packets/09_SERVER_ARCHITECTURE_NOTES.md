@@ -2,7 +2,7 @@
 
 本文件原為 **TypeScript 7.1 + Bun 1.4.5 + `bun:sqlite`** 重寫 `BnB TW v34` 伺服器的實作藍圖與防雷手冊。
 
-> **實作狀態同步（Phase 66）**：`server/` 已完整實作並通過 `tsc --noEmit` 與全套自動化測試；實際檔案與 Schema 以程式碼為準：
+> **實作狀態同步（Phase 67）**：`server/` 已完整實作並通過 `tsc --noEmit` 與全套自動化測試；實際檔案與 Schema 以程式碼為準：
 > - **SQLite 共 18 張表、14 個索引**（`server/src/db/schema.sql`）：除下方 §4 藍圖所列 11 張核心表外，另包含 `coupons`、`coupon_redemptions`、`quests`、`reports`（含 `target_name` / `created_at` 索引）、`basket_items`、`qmark_daily`、`schema_meta`（`gifts` 含 `expire_at`、`guilds` 含 `member_limit`、`inventory.equip_slot` 預設 `255` = `0xFF`，並含過期維護複合索引）。
 > - **核心目錄**（`server/src/`）：`config.ts`、`index.ts`、`server.ts`、`util/{logger,net}.ts`、`crypto/{sbox,crc,xorCbc,framing,packArchive}.ts`、`codec/{cp950,packet,smartStream,structs}.ts`、`data/{catalogs,externalConfig}.ts`、`db/{schema.sql,database.ts}`、`net/{session,udp}.ts`、`state/world.ts`、`handlers/{router,login,lobby,common,room,game,shop,social,market,square}.ts`（`228` C→S `case` / `179` 靜態 S→C opcode）、`tools/{adminCli,makeMultisvr,smokeProbe}.ts`（35 項 WAL 離線／線上管理指令含嚴格 `--flag` 驗證、支援多節點 `--entry` 的 `.ssd` 產生器與支援 IPv4/IPv6 雙棧的 `bun run smoke [--json]` 線上部署探針）。
 > - **設定與維運**：完整環境變數清單（`47` 項 `BNB_*`）、全層級嚴格白名單外部 JSON 覆寫（`root` / `economy` / `settlement` / `rateLimits` / `channels` / `starterItems` / `extraShopItems` / `extraMaps` / `extraPackages` / `extraQuests` / `gachaPool` / `eggPool` / `guildTierThresholds`）、GM 指令結構化稽核日誌（`gm.command.denied` / `gm.lucci.grant` / `gm.cash.grant` / `gm.notice.broadcast`）、Captain 隊長早退／StageClear NPC+關卡計分／保留存活旗標之逾時結算、`gracefulStop` 關服系統公告與 TX 排空、`index.ts` 雙次訊號強制停機與未捕捉例外 WAL 安全關閉、Docker 安全預設與實機啟動前置條件見 [`server/README.md`](../../server/README.md)。

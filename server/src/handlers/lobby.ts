@@ -240,7 +240,7 @@ export function handleRoomInviteReply(world: WorldState, session: ClientSession,
   if (response !== 0) {
     session.invitedRooms.delete(inviteKey);
     const host = room.slots[room.hostSlot]?.session;
-    if (host && session.primary) {
+    if (host && !host.closed && session.primary) {
       sendSystemNotice(host, `${session.primary.character.nickname} 拒絕了房間邀請`);
     }
   }
@@ -278,6 +278,27 @@ export function handleRequestMarketRedirect(world: WorldState, session: ClientSe
 export function handleRequestSquareRedirect(world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated || session.roomId !== null) return;
   const sq = world.config.channels.find((c) => c.isSquare);
+  if (sq) {
+    const selfAccountIds = new Set(session.players.map((pl) => pl.account.id));
+    const levelOk = session.players.every((pl) => {
+      const level = world.db.getCharacterById(pl.character.id)?.level ?? pl.character.level;
+      return level >= sq.minLevel && level <= sq.maxLevel;
+    });
+    let otherUsers = 0;
+    for (const s of world.sessions) {
+      if (s === session || s.closed || s.service !== "square" || !s.isAuthenticated) continue;
+      for (const sp of s.players) {
+        if (!selfAccountIds.has(sp.account.id)) otherUsers++;
+      }
+    }
+    if (!levelOk || otherUsers + session.players.length > sq.maxUsers) {
+      // sub_4E789C: u8 0 -> SquareErrCannotConnect without mutating authTokens or kicking from lobby.
+      const deny = PacketWriter.withOpcode(373, 3);
+      deny.u8(0);
+      session.send(deny);
+      return;
+    }
+  }
   const sqId = sq?.id ?? 99;
   const sqType = sq?.channelType ?? 120;
   const curCh = world.getChannel(session.channelId);

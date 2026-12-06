@@ -23,7 +23,7 @@
  */
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
-import { buildSlotAccessoryFromInventory, writeSquarePlayer } from "../codec/structs.ts";
+import { buildSlotAccessoryFromInventory, isExchangeChannel, writeSquarePlayer } from "../codec/structs.ts";
 import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import { isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
@@ -33,13 +33,17 @@ const SQUARE_BOMB_FUSE_MS = 2_500;
 const MAX_SQUARE_BOMBS = 256;
 // Square room shortcut cooldown is read dynamically from `world.config.rateLimits.squareRoomCooldownMs`.
 
-/** Resolve the preferred real battle channel for a Square session (restoring pre-Square channel if valid). */
+/** Resolve the preferred real battle channel for a Square session (restoring pre-Square battle channel if valid). */
 function resolveSquareTargetChannel(world: WorldState, session: ClientSession) {
   const p = session.primary;
   const tok = p ? world.authTokens.get(p.authKey) : undefined;
   const prev = tok?.previousChannelId ? world.getChannel(tok.previousChannelId) : undefined;
-  if (prev && !prev.isSquare) return prev;
-  return world.config.channels.find((c) => !c.isSquare) ?? world.config.channels[0];
+  if (prev && !prev.isSquare && !isExchangeChannel(prev.channelType)) return prev;
+  return (
+    world.config.channels.find((c) => !c.isSquare && !isExchangeChannel(c.channelType)) ??
+    world.config.channels.find((c) => !c.isSquare) ??
+    world.config.channels[0]
+  );
 }
 
 /** Restore players' authToken targetChannelId to a concrete battle channel before leaving Square. */
@@ -580,7 +584,7 @@ export function handleSquareChallengeReply(world: WorldState, session: ClientSes
 
 /** C->S 390 / 391: Create/quick-join PK battle room directly from Square -> S->C 352. */
 export function handleSquareRoomShortcut(world: WorldState, session: ClientSession): void {
-  if (!session.isAuthenticated || session.squareSlot < 0) return;
+  if (!session.isAuthenticated || session.squareSlot < 0 || session.roomId !== null) return;
   const now = Date.now();
   if (session.lastSquareRoomAt > 0 && now - session.lastSquareRoomAt < world.config.rateLimits.squareRoomCooldownMs) {
     return;
@@ -643,7 +647,7 @@ function buildSquarePlayerPacket(world: WorldState, opcode: number, sp: SquarePl
     x: sp.x,
     y: sp.y,
     dir: sp.dir,
-    accessory: buildSlotAccessoryFromInventory(inv),
+    accessory: buildSlotAccessoryFromInventory(inv, now),
   });
   return w;
 }
