@@ -88,6 +88,8 @@ export interface RoomSlot {
   loaded: boolean;
   endAcked: boolean;
   lives: number;
+  /** Designated team captain for `gameMode === 12` (CCaptainComponent). */
+  isCaptain: boolean;
 }
 
 export interface RoomBomb {
@@ -143,6 +145,14 @@ export interface GameRoom {
   matchSettled: boolean;
   /** Deduplicates broken destructible bricks ("x,y") per round so CS 134 cannot farm unlimited items. */
   brokenBricks: Set<number>;
+  /** Number of distinct teams assigned a captain at round start (`gameMode === 12`). */
+  captainTeamsAssigned: number;
+  /** Last enemy slot (`0..7`) that eliminated a designated captain this round, or `0xffffffff`. */
+  captainKillerSlot: number;
+  /** Completed StageClear wave advances (`C->S 128`, `stageVal > 0`) this round (`gameMode === 14`). */
+  stageClearWave: number;
+  /** Deduplicated destroyed NPC sync object IDs (`C->S 138`) this round (`gameMode === 14`). */
+  stageClearNpcKills: Set<number>;
   /** One-shot map-load timeout timer (auto-starts round if a player stalls without C->S 130). */
   matchLoadTimer?: ReturnType<typeof setTimeout>;
   /** One-shot round timeout timer (auto-draws when timeLimitSec elapses). */
@@ -797,6 +807,7 @@ export class WorldState {
         loaded: false,
         endAcked: false,
         lives: 1,
+        isCaptain: false,
       });
     }
 
@@ -832,6 +843,10 @@ export class WorldState {
       matchStarted: false,
       matchSettled: false,
       brokenBricks: new Set(),
+      captainTeamsAssigned: 0,
+      captainKillerSlot: 0xffffffff,
+      stageClearWave: 0,
+      stageClearNpcKills: new Set(),
     };
     rooms.set(roomId, room);
     return room;

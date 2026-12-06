@@ -89,16 +89,14 @@ export function maybeEmitMatchStart(world: WorldState, room: GameRoom): boolean 
     member.send(w);
   }
 
-  // Schedule authoritative round timeout auto-draw so stalled matches always settle.
+  // Schedule authoritative round timeout auto-draw so stalled matches always settle
+  // without clobbering actual per-slot `alive` flags (preserves `survivalB` death indicator).
   if (room.matchTimeoutTimer) clearTimeout(room.matchTimeoutTimer);
   const roundId = room.roundId;
   room.matchTimeoutTimer = setTimeout(() => {
     room.matchTimeoutTimer = undefined;
     if (!room.isPlaying || room.matchSettled || room.roundId !== roundId) return;
-    for (const sl of room.slots) {
-      if (sl.state === "player" || sl.state === "ai") sl.alive = false;
-    }
-    checkAndSettleMatch(world, room, true);
+    checkAndSettleMatch(world, room, { forceSingleSurvivor: true, reason: "timeout" });
   }, Math.max(5, room.timeLimitSec) * 1000 + 2000);
   room.matchTimeoutTimer.unref?.();
   return true;
@@ -602,6 +600,9 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
         killer.teamId !== victim.teamId
       ) {
         killer.kills++;
+        if (room.gameMode === 12 && victim.isCaptain && killerSlot < 8) {
+          room.captainKillerSlot = killerSlot;
+        }
       }
     }
     checkAndSettleMatch(world, room);
@@ -682,6 +683,9 @@ export function handleNetSyncEvent(world: WorldState, session: ClientSession, r:
   if (!room || r.remaining < 6) return;
   const objId = r.u16();
   const eventVal = r.u32();
+  if (room.gameMode === 14 && !room.matchSettled && objId > 0 && room.stageClearNpcKills.size < 512) {
+    room.stageClearNpcKills.add(objId);
+  }
   const w = PacketWriter.withOpcode(180, 3);
   w.u16(objId);
   w.u32(eventVal);
@@ -1001,6 +1005,9 @@ export function handleNextStageRequest(world: WorldState, session: ClientSession
   const room = getPlayingRoom(world, session);
   if (!room || r.remaining < 1) return;
   const stageVal = r.u8();
+  if (room.gameMode === 14 && !room.matchSettled && stageVal > 0 && room.stageClearWave < 255) {
+    room.stageClearWave++;
+  }
   const mode = stageVal === 1 ? 1 : stageVal === 2 ? 2 : 0;
   const w = PacketWriter.withOpcode(169, 3);
   w.u8(mode);
@@ -1142,10 +1149,17 @@ export function handleTerritoryCapture(world: WorldState, session: ClientSession
 /**
  * C->S 141 (sub_53401D): Mode phase / timer completion signal (`u8 0`).
  * Never relay to S->C 182 (which expects 4+ B territory capture payload!).
+ * Accepts timeout settlement only once the authoritative round timer is within 2 seconds of expiry
+ * so malicious clients cannot prematurely force-draw an ongoing round.
  */
 export function handleModeTimerDone(world: WorldState, session: ClientSession): void {
   const room = getPlayingRoom(world, session);
   if (!room) return;
+  const minTimeoutMs = Math.max(5, room.timeLimitSec - 2) * 1000;
+  if (room.matchStarted && elapsedMatchMs(room) >= minTimeoutMs) {
+    checkAndSettleMatch(world, room, { forceSingleSurvivor: true, reason: "timeout" });
+    return;
+  }
   checkAndSettleMatch(world, room);
 }
 
@@ -1293,19 +1307,43 @@ export function handlePickLucciBrick(world: WorldState, session: ClientSession, 
   broadcastRoom(world, room, w);
 }
 
-/** Check team survival and emit S->C 151 (GameResultData) + persist EXP/Lucci/W-L-D. */
+export interface SettleMatchOptions {
+  /** Allow settling when only 1 active slot remains (e.g. opponent disconnected mid-match). */
+  forceSingleSurvivor?: boolean;
+  /** Settlement trigger reason (`"timeout"` preserves per-slot `alive` flags while resolving draws). */
+  reason?: "elimination" | "timeout";
+}
+
+/** Check team/captain survival or round timeout and emit S->C 151 (GameResultData) + persist EXP/Lucci/W-L-D. */
 export function checkAndSettleMatch(
   world: WorldState,
   room: GameRoom,
-  forceSingleSurvivor = false,
+  forceOrOpts: boolean | SettleMatchOptions = false,
 ): boolean {
   if (!room.isPlaying || room.matchSettled) return false;
+  const forceSingleSurvivor =
+    typeof forceOrOpts === "boolean" ? forceOrOpts : Boolean(forceOrOpts.forceSingleSurvivor);
+  const reason: "elimination" | "timeout" =
+    typeof forceOrOpts === "boolean" ? "elimination" : (forceOrOpts.reason ?? "elimination");
+  const isTimeout = reason === "timeout";
+
   const activeSlots = room.slots.filter((s) => s.state === "player" || s.state === "ai");
   const aliveSlots = activeSlots.filter((s) => s.alive);
   const aliveTeams = new Set(aliveSlots.map((s) => s.teamId));
+  // CCaptainComponent (gameMode === 12): when >= 2 teams started with captains, losing your team's captain ends the round.
+  const aliveCaptainTeams =
+    room.gameMode === 12 && room.captainTeamsAssigned > 1
+      ? new Set(aliveSlots.filter((s) => s.isCaptain).map((s) => s.teamId))
+      : null;
 
-  if (activeSlots.length > 1 && aliveTeams.size > 1) return false;
-  if (!forceSingleSurvivor && activeSlots.length === 1 && aliveSlots.length > 0) return false;
+  if (!isTimeout) {
+    if (aliveCaptainTeams !== null) {
+      if (aliveCaptainTeams.size > 1) return false;
+    } else {
+      if (activeSlots.length > 1 && aliveTeams.size > 1) return false;
+      if (!forceSingleSurvivor && activeSlots.length === 1 && aliveSlots.length > 0) return false;
+    }
+  }
 
   room.matchSettled = true;
   if (room.matchTimeoutTimer) {
@@ -1313,9 +1351,21 @@ export function checkAndSettleMatch(
     room.matchTimeoutTimer = undefined;
   }
 
-  const isDraw = aliveTeams.size === 0;
-  const winTeam = isDraw ? 0xff : ([...aliveTeams][0] ?? 0);
-  // Anti-suicide-farm: a solo single-player room dying immediately into a draw earns 0 EXP/Lucci.
+  let isDraw: boolean;
+  let winTeam: number;
+  if (aliveCaptainTeams !== null && aliveCaptainTeams.size <= 1) {
+    isDraw = aliveCaptainTeams.size === 0;
+    winTeam = isDraw ? 0xff : ([...aliveCaptainTeams][0] ?? 0);
+  } else if (isTimeout && (aliveTeams.size !== 1 || activeSlots.length <= 1)) {
+    // Classic BnB timeout with >= 2 surviving teams (or solo AFK timeout) ends in a draw
+    // without wiping actual `sl.alive` flags on survivors.
+    isDraw = true;
+    winTeam = 0xff;
+  } else {
+    isDraw = aliveTeams.size === 0;
+    winTeam = isDraw ? 0xff : ([...aliveTeams][0] ?? 0);
+  }
+  // Anti-suicide/AFK-farm: a solo single-player room dying or timing out into a draw earns 0 EXP/Lucci.
   const isSoloSuicide = activeSlots.length <= 1 && isDraw;
 
   const entries: PlayerResultEntry[] = [];
@@ -1385,7 +1435,14 @@ export function checkAndSettleMatch(
             tailByte: 0,
             survivalA: Math.min(0xff, Math.max(0, Math.trunc(sl.kills))),
             survivalB: sl.alive ? 0 : 1,
-            captainFlag: sl.alive && outcome === "win" ? 1 : 0,
+            captainFlag:
+              room.gameMode === 12
+                ? sl.isCaptain && sl.alive && outcome === "win"
+                  ? 1
+                  : 0
+                : sl.alive && outcome === "win"
+                  ? 1
+                  : 0,
           });
         }
       } else if (i < 8) {
@@ -1397,15 +1454,25 @@ export function checkAndSettleMatch(
     world.syncCharacterCache(charId);
   }
 
-  // CCaptainComponent (gameMode === 12, sub_444D64 L69002): highlight winning slot with most kills (or 0xFFFFFFFF).
+  // CCaptainComponent (gameMode === 12, sub_444D64 L69002): prefer the actual enemy slot that
+  // defeated an opposing captain (if on the winning team), else highest-kill winning player (or 0xFFFFFFFF).
   if (!isDraw && room.gameMode === 12) {
     let killerSlot = 0xffffffff;
-    let bestKills = -1;
-    for (let i = 0; i < entries.length; i++) {
-      const e = entries[i]!;
-      if (e.kind === 1 && e.isWinner && (e.kills ?? 0) > bestKills) {
-        bestKills = e.kills ?? 0;
-        killerSlot = i;
+    const recorded = room.captainKillerSlot;
+    if (recorded >= 0 && recorded < 8) {
+      const recEntry = entries[recorded];
+      if (recEntry && recEntry.kind !== 0 && recEntry.teamId === winTeam) {
+        killerSlot = recorded;
+      }
+    }
+    if (killerSlot === 0xffffffff) {
+      let bestKills = -1;
+      for (let i = 0; i < entries.length; i++) {
+        const e = entries[i]!;
+        if (e.kind === 1 && e.isWinner && (e.kills ?? 0) > bestKills) {
+          bestKills = e.kills ?? 0;
+          killerSlot = i;
+        }
       }
     }
     for (const e of entries) {
@@ -1413,10 +1480,15 @@ export function checkAndSettleMatch(
     }
   }
 
-  // CStageClearComponent (gameMode === 14, sub_444DED L69034): aggregate human kill score (saturating u32).
+  // CStageClearComponent (gameMode === 14, sub_444DED L69034): aggregate human kill, NPC kill & wave clear score (u32).
   const stageClearScore =
     !isDraw && room.gameMode === 14
-      ? Math.min(0xffffffff, entries.reduce((sum, e) => sum + (e.kind === 1 ? (e.kills ?? 0) * 100 : 0), 0))
+      ? Math.min(
+          0xffffffff,
+          entries.reduce((sum, e) => sum + (e.kind === 1 ? (e.kills ?? 0) * 100 : 0), 0) +
+            room.stageClearNpcKills.size * 100 +
+            room.stageClearWave * 500,
+        )
       : 0;
 
   const res = PacketWriter.withOpcode(151, 3);
@@ -1428,6 +1500,16 @@ export function checkAndSettleMatch(
   );
   broadcastRoom(world, room, res);
   world.metrics.matchesSettled++;
+  world.logger.debug("match.settled", {
+    channelId: room.channelId,
+    roomId: room.roomId,
+    gameMode: room.gameMode,
+    reason,
+    isDraw,
+    winTeam,
+    stageClearScore,
+    players: settledCharIds.length,
+  });
 
   // Schedule a single post-match S->C 185 probe (sub_5167AB -> client replies ONCE with C->S 146(u8 1))
   // so real CA.exe clients automatically transition past the result screen into S->C 156 waiting room,
@@ -1476,6 +1558,7 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
   room.matchStarted = false;
   room.matchSettled = false;
   for (const sl of room.slots) {
+    sl.isCaptain = false;
     if (sl.state === "player") {
       sl.ready = false;
       sl.loaded = false;

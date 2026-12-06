@@ -124,8 +124,11 @@ bun run admin -- give-lucci bazzi 100000
 bun run admin -- give-cash bazzi 5000
 bun run admin -- give-item bazzi 1001 --qty 1 --days 30
 bun run admin -- set-level bazzi 50 --exp 120000
+bun run admin -- set-emblem bazzi 1 2 3
+bun run admin -- set-ring-level bazzi 3
 bun run admin -- create-coupon SUMMER2026 2001 --qty 1 --days 7 --max-uses 500
 bun run admin -- list-coupons
+bun run admin -- list-coupon-redemptions SUMMER2026 --limit 20
 bun run admin -- delete-coupon WELCOME2026
 bun run admin -- send-memo bazzi "活動獎勵已發放！" --from GM
 bun run admin -- ban spammer --hours 24

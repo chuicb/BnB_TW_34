@@ -459,6 +459,14 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
     const freshAcc = world.db.getAccountById(p.account.id);
     if (freshAcc) p.account = freshAcc;
     if (!world.config.enableOpenGmCommands && freshAcc?.is_gm !== 1) {
+      world.logger.warn("gm.command.denied", {
+        cmd,
+        accountId: p.account.id,
+        username: p.account.username,
+        charId: p.character.id,
+        nickname: p.character.nickname,
+        remote: session.remoteAddress,
+      });
       sendSystemNotice(session, "權限不足：此指令僅限 GM 使用");
       return;
     }
@@ -470,6 +478,16 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
     if (amt > 0) {
       const bal = world.db.adjustLucci(p.character.id, amt);
       world.syncCharacterCache(p.character.id);
+      world.logger.info("gm.lucci.grant", {
+        accountId: p.account.id,
+        username: p.account.username,
+        charId: p.character.id,
+        nickname: p.character.nickname,
+        amount: amt,
+        balance: bal,
+        openGmMode: world.config.enableOpenGmCommands,
+        remote: session.remoteAddress,
+      });
       sendSystemNotice(session, `已增加 ${amt} 魯幣，目前餘額 ${bal}`);
     } else {
       sendSystemNotice(session, "用法：/lucci <正整數>");
@@ -480,6 +498,20 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
     if (amt > 0) {
       const bal = world.db.adjustCash(p.account.id, amt);
       world.syncAccountCache(p.account.id);
+      world.logger.info("gm.cash.grant", {
+        accountId: p.account.id,
+        username: p.account.username,
+        charId: p.character.id,
+        nickname: p.character.nickname,
+        amount: amt,
+        balance: bal,
+        openGmMode: world.config.enableOpenGmCommands,
+        remote: session.remoteAddress,
+      });
+      const balPkt = PacketWriter.withOpcode(199, 3);
+      balPkt.u32(bal);
+      balPkt.u8(1);
+      session.send(balPkt);
       sendSystemNotice(session, `已增加 ${amt} 點數，目前餘額 ${bal}`);
     } else {
       sendSystemNotice(session, "用法：/cash <正整數>");
@@ -487,10 +519,24 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
   } else if (cmd === "/notice" && args) {
     const cleanNotice = args.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 240);
     if (cleanNotice) {
+      let recipients = 0;
       for (const s of world.sessions) {
         // CStage::sub_4E01B6: ONLY noticeType=0 reads `str`; types 1 & 2 read `u32 mins` countdown!
-        if (!s.closed && s.isAuthenticated && s.service !== "login") sendSystemNotice(s, `[公告] ${cleanNotice}`, 0);
+        if (!s.closed && s.isAuthenticated && s.service !== "login") {
+          sendSystemNotice(s, `[公告] ${cleanNotice}`, 0);
+          recipients++;
+        }
       }
+      world.logger.info("gm.notice.broadcast", {
+        accountId: p.account.id,
+        username: p.account.username,
+        charId: p.character.id,
+        nickname: p.character.nickname,
+        recipients,
+        text: cleanNotice,
+        openGmMode: world.config.enableOpenGmCommands,
+        remote: session.remoteAddress,
+      });
     }
   } else {
     const cleanCmd = cmd.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 64);

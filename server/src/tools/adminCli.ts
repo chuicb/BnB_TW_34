@@ -47,9 +47,12 @@ Commands:
   give-cash <nickname> <delta>                       Add/subtract account Cash (clamped >= 0)
   give-item <nickname> <itemId> [--qty N] [--days D] Grant item to inventory (days=0 permanent)
   set-level <nickname> <level> [--exp N]             Set character level (and optional EXP)
+  set-emblem <nickname> <a> <b> <c>                  Set character profile emblem IDs (each 0..65535)
+  set-ring-level <nickname> <level>                  Update active couple ring level (1..6)
   create-coupon <code> <itemId> [--qty N] [--days D] [--max-uses N]
                                                      Create or update a redeemable coupon code
   list-coupons                                       List all configured coupon codes & usage
+  list-coupon-redemptions [code] [--limit N]         List coupon redemption history & timestamps (max 500)
   delete-coupon <code>                               Delete a coupon code (e.g. WELCOME2026)
   send-memo <nickname> <message> [--from GM]         Deliver an offline memo to a character
   ban <username> [--hours H]                         Ban account (omit --hours for permanent)
@@ -89,6 +92,7 @@ const COMMAND_FLAGS: Record<string, ReadonlySet<string>> = {
   "give-item": new Set(["qty", "days"]),
   "set-level": new Set(["exp"]),
   "create-coupon": new Set(["qty", "days", "max-uses"]),
+  "list-coupon-redemptions": new Set(["limit"]),
   "send-memo": new Set(["from"]),
   ban: new Set(["hours"]),
 };
@@ -403,6 +407,7 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
         `Record    : ${ch.wins}W / ${ch.losses}L / ${ch.draws}D (kills=${ch.kills})`,
         `Guild     : ${guild ? `${guild.name} (#${guild.id}, grade=${ch.guild_grade})` : "none"}`,
         `Couple    : ${couple ? `${couple.partner_name} (ringLv=${couple.ring_level})` : "none"}`,
+        `Emblems   : ${ch.emblem_a}, ${ch.emblem_b}, ${ch.emblem_c}`,
         `Inventory : ${inv.length} item(s)`,
       ];
       for (const it of inv.slice(0, 20)) {
@@ -458,6 +463,39 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       const exp = flags.has("exp") ? Math.max(0, Math.min(MAX_U32, optionalInt(flags, "exp", ch.exp))) : ch.exp;
       db.db.query("UPDATE characters SET level = ?, exp = ? WHERE id = ?").run(level, exp, ch.id);
       return `Updated ${ch.nickname}: Lv.${ch.level} -> Lv.${level} (EXP=${exp})`;
+    }
+
+    case "set-emblem": {
+      const nick = positional[1];
+      if (!nick || positional.length < 5) {
+        throw new Error("Usage: set-emblem <nickname> <a> <b> <c>");
+      }
+      const a = requireInt(positional[2], "emblem_a");
+      const b = requireInt(positional[3], "emblem_b");
+      const c = requireInt(positional[4], "emblem_c");
+      if (a < 0 || a > 0xffff || b < 0 || b > 0xffff || c < 0 || c > 0xffff) {
+        throw new Error("Emblem values must each be in 0..65535");
+      }
+      const ch = db.getCharacterByNickname(nick);
+      if (!ch) throw new Error(`Character not found: ${nick}`);
+      db.setCharacterEmblems(ch.id, a, b, c);
+      return `Updated ${ch.nickname} emblems: (${ch.emblem_a}, ${ch.emblem_b}, ${ch.emblem_c}) -> (${a}, ${b}, ${c})`;
+    }
+
+    case "set-ring-level": {
+      const nick = positional[1];
+      if (!nick || positional.length < 3) {
+        throw new Error("Usage: set-ring-level <nickname> <level>");
+      }
+      const ringLv = requireInt(positional[2], "level");
+      if (ringLv < 1 || ringLv > 6) {
+        throw new Error(`Invalid couple ring level (must be 1..6): ${ringLv}`);
+      }
+      const ch = db.getCharacterByNickname(nick);
+      if (!ch) throw new Error(`Character not found: ${nick}`);
+      const updated = db.setCoupleRingLevel(ch.id, ringLv);
+      if (!updated) throw new Error(`Character ${ch.nickname} does not have an active couple`);
+      return `Updated couple (${ch.nickname} & ${updated.partnerName}) ring level: ${updated.oldLevel} -> ${updated.newLevel}`;
     }
 
     case "create-coupon": {
@@ -552,6 +590,22 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
         .map(
           (c) =>
             `${c.code}\titem=${c.item_id}\tqty=${c.quantity}\tdays=${c.days}\tused=${c.used_count}/${c.max_uses}`,
+        )
+        .join("\n");
+    }
+
+    case "list-coupon-redemptions": {
+      const code = positional[1]?.trim();
+      const limit = optionalInt(flags, "limit", 50);
+      if (limit < 1 || limit > 500) {
+        throw new Error("Usage: list-coupon-redemptions [code] [--limit 1..500]");
+      }
+      const rows = db.listCouponRedemptions(code || undefined, limit);
+      if (rows.length === 0) return "(no coupon redemptions)";
+      return rows
+        .map(
+          (r) =>
+            `${r.code}\taccount=${r.username ?? "?"}#${r.account_id}\tredeemed=${formatIsoSafe(r.redeemed_at)}`,
         )
         .join("\n");
     }

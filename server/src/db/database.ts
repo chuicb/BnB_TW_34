@@ -178,6 +178,13 @@ export interface CouponRow {
   used_count: number;
 }
 
+export interface CouponRedemptionRow {
+  code: string;
+  account_id: number;
+  username: string | null;
+  redeemed_at: number;
+}
+
 export interface GameDatabaseOptions {
   seedWelcomeCoupon?: boolean;
   argon2MemoryKb?: number;
@@ -966,6 +973,45 @@ export class GameDatabase {
       if (!cp) return null;
       const del = this.db.query("DELETE FROM couples WHERE id = ?").run(cp.id);
       return del.changes > 0 ? cp.partner_id : null;
+    })();
+  }
+
+  /** Update a character's three profile emblem IDs (`emblem_a`, `emblem_b`, `emblem_c`, each `0..65535`). */
+  public setCharacterEmblems(charId: number, a: number, b: number, c: number): boolean {
+    if (
+      !Number.isInteger(charId) ||
+      charId < 1 ||
+      !Number.isInteger(a) ||
+      a < 0 ||
+      a > 0xffff ||
+      !Number.isInteger(b) ||
+      b < 0 ||
+      b > 0xffff ||
+      !Number.isInteger(c) ||
+      c < 0 ||
+      c > 0xffff
+    ) {
+      throw new RangeError("emblem values must be integers in 0..65535");
+    }
+    const res = this.db
+      .query("UPDATE characters SET emblem_a = ?, emblem_b = ?, emblem_c = ? WHERE id = ?")
+      .run(a, b, c, charId);
+    return res.changes > 0;
+  }
+
+  /** Update `couples.ring_level` (`1..6`) for the active couple containing `charId`. */
+  public setCoupleRingLevel(
+    charId: number,
+    ringLevel: number,
+  ): { partnerName: string; oldLevel: number; newLevel: number } | null {
+    if (!Number.isInteger(ringLevel) || ringLevel < 1 || ringLevel > 6) {
+      throw new RangeError(`ringLevel must be an integer in 1..6 (got ${ringLevel})`);
+    }
+    return this.db.transaction(() => {
+      const cp = this.getCouple(charId);
+      if (!cp) return null;
+      this.db.query("UPDATE couples SET ring_level = ? WHERE id = ?").run(ringLevel, cp.id);
+      return { partnerName: cp.partner_name, oldLevel: cp.ring_level, newLevel: ringLevel };
     })();
   }
 
@@ -1871,6 +1917,33 @@ export class GameDatabase {
     return this.db
       .query("SELECT code, item_id, quantity, days, max_uses, used_count FROM coupons ORDER BY code ASC")
       .all() as CouponRow[];
+  }
+
+  /** Query coupon redemption audit history (`coupon_redemptions.redeemed_at`), newest first. */
+  public listCouponRedemptions(code?: string, limit = 50): CouponRedemptionRow[] {
+    const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(500, limit)) : 50;
+    const trimmed = code?.trim();
+    if (trimmed) {
+      return this.db
+        .query(
+          `SELECT r.code, r.account_id, a.username, r.redeemed_at
+           FROM coupon_redemptions r
+           LEFT JOIN accounts a ON a.id = r.account_id
+           WHERE r.code = ? COLLATE NOCASE
+           ORDER BY r.redeemed_at DESC, r.account_id DESC
+           LIMIT ?`,
+        )
+        .all(trimmed, safeLimit) as CouponRedemptionRow[];
+    }
+    return this.db
+      .query(
+        `SELECT r.code, r.account_id, a.username, r.redeemed_at
+         FROM coupon_redemptions r
+         LEFT JOIN accounts a ON a.id = r.account_id
+         ORDER BY r.redeemed_at DESC, r.account_id DESC
+         LIMIT ?`,
+      )
+      .all(safeLimit) as CouponRedemptionRow[];
   }
 
   public deleteCoupon(code: string): boolean {

@@ -626,6 +626,7 @@ export function leaveCurrentRoom(world: WorldState, session: ClientSession, reas
       sl.ready = false;
       sl.alive = false;
       sl.loaded = false;
+      sl.isCaptain = false;
       sl.exchangeOffer = undefined;
     } else if (room.kind === "exchange" && sl.exchangeOffer) {
       // Clear partner's offer & confirmation when anyone departs an exchange room
@@ -1130,6 +1131,10 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
   room.bombs.clear();
   room.syncObjects.clear();
   room.brokenBricks.clear();
+  room.captainTeamsAssigned = 0;
+  room.captainKillerSlot = 0xffffffff;
+  room.stageClearWave = 0;
+  room.stageClearNpcKills.clear();
   world.clearRoomTimers(room);
   room.roundId = world.nextRoundNumber();
   room.randSeed = randomBytes(4).readUInt32LE(0);
@@ -1137,14 +1142,22 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
   room.matchStartedAt = Date.now();
   room.nextBombId = 1;
 
+  const assignedCaptainTeams = new Set<number>();
   for (const sl of room.slots) {
-    sl.alive = sl.state === "player" || sl.state === "ai";
+    const occupied = sl.state === "player" || sl.state === "ai";
+    sl.alive = occupied;
     sl.trapped = false;
     sl.kills = 0;
     sl.loaded = sl.state !== "player";
     sl.endAcked = sl.state !== "player";
     sl.lives = 1;
+    sl.isCaptain = false;
+    if (room.gameMode === 12 && occupied && !assignedCaptainTeams.has(sl.teamId)) {
+      sl.isCaptain = true;
+      assignedCaptainTeams.add(sl.teamId);
+    }
   }
+  room.captainTeamsAssigned = assignedCaptainTeams.size;
 
   // Schedule a map-load guard timer so a stalled/malicious client withholding C->S 130 cannot freeze the room forever.
   const startedRoundId = room.roundId;

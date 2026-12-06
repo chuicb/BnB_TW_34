@@ -16721,4 +16721,366 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv62b.stop();
     }
   });
+
+  test("79) Phase 63: GM slash audit logs + /cash SC 199, Captain 2v2 early victory, StageClear NPC+wave score, timeout survival preservation & adminCli emblem/ring/redemption commands", async () => {
+    const parseSc151 = (r: PacketReader, gameMode: number) => {
+      const winTeam = r.u8();
+      r.u8();
+      const isDraw = r.u8() !== 0;
+      r.u8();
+      r.u8();
+      const effective = isDraw ? 0 : gameMode;
+      const slots: Array<{
+        kind: number;
+        survivalA?: number;
+        survivalB?: number;
+        captainFlag?: number;
+        captainKillerSlot?: number;
+      }> = [];
+      for (let i = 0; i < 8; i++) {
+        const kind = r.u8();
+        if (kind === 2) {
+          r.u8(); r.bool(); r.u8(); r.u16();
+          slots.push({ kind });
+        } else if (kind === 1) {
+          r.u32(); r.u8(); r.bool(); r.u8(); r.u8();
+          r.u32(); r.bool(); r.u32();
+          r.u16(); r.u16(); r.u16(); r.u8();
+          r.u8(); r.u16(); r.u16(); r.u32(); r.u8();
+          let survivalA: number | undefined;
+          let survivalB: number | undefined;
+          let captainFlag: number | undefined;
+          let captainKillerSlot: number | undefined;
+          if (effective === 10) {
+            survivalA = r.u8();
+            survivalB = r.u8();
+          } else if (effective === 12) {
+            captainFlag = r.u8();
+            captainKillerSlot = r.u32();
+          }
+          slots.push({ kind, survivalA, survivalB, captainFlag, captainKillerSlot });
+        } else {
+          slots.push({ kind });
+        }
+      }
+      for (const s of slots) {
+        if (s.kind === 1) r.u8();
+      }
+      const stageClearScore = effective === 14 ? r.u32() : undefined;
+      expect(r.remaining).toBe(0);
+      return { winTeam, isDraw, slots, stageClearScore };
+    };
+
+    const srv63 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        assetsDir: "",
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        logFormat: "json",
+        seedWelcomeCoupon: true,
+        economy: { matchTimeLimitSec: 30 },
+      }),
+    );
+    const captured: Array<Record<string, unknown>> = [];
+    const origLog = console.log;
+    const origWarn = console.warn;
+    const hook = (fn: typeof console.log) => (...args: unknown[]) => {
+      if (typeof args[0] === "string" && args[0].startsWith("{")) {
+        try {
+          captured.push(JSON.parse(args[0]) as Record<string, unknown>);
+          return;
+        } catch {
+          // fall through
+        }
+      }
+      fn(...args);
+    };
+    console.log = hook(origLog);
+    console.warn = hook(origWarn);
+    try {
+      const cA = await loginAndEnterChannel(srv63, "p63_a", "pass1234");
+      const cB = await loginAndEnterChannel(srv63, "p63_b", "pass1234");
+      const cC = await loginAndEnterChannel(srv63, "p63_c", "pass1234");
+      const cD = await loginAndEnterChannel(srv63, "p63_d", "pass1234");
+      try {
+        const chA = srv63.db.getCharacterByNickname("p63_a")!;
+        const chB = srv63.db.getCharacterByNickname("p63_b")!;
+
+        // (1) GM audit logging (denied, /lucci, /cash + SC 199, /notice)
+        const deny = PacketWriter.withOpcode(364, 2);
+        deny.str("/lucci");
+        deny.str("500");
+        cA.chClient.send(deny);
+        await cA.chClient.waitOpcode(21);
+        expect(captured.some((e) => e.event === "gm.command.denied" && e.cmd === "/lucci" && e.level === "warn" && e.nickname === "p63_a")).toBe(true);
+
+        srv63.db.setAccountGm(chA.account_id, true);
+        const addL = PacketWriter.withOpcode(364, 2);
+        addL.str("/lucci");
+        addL.str("1234");
+        cA.chClient.send(addL);
+        await cA.chClient.waitOpcode(21);
+        const lucciLog = captured.find((e) => e.event === "gm.lucci.grant");
+        expect(lucciLog?.amount).toBe(1234);
+        expect(lucciLog?.balance).toBe(chA.lucci + 1234);
+        expect(lucciLog?.openGmMode).toBe(false);
+
+        const cashBefore = srv63.db.getAccountById(chA.account_id)!.cash_balance;
+        const addC = PacketWriter.withOpcode(364, 2);
+        addC.str("/cash");
+        addC.str("777");
+        cA.chClient.send(addC);
+        const p199 = (await cA.chClient.waitOpcode(199)).reader;
+        expect(p199.u32()).toBe(cashBefore + 777);
+        expect(p199.u8()).toBe(1);
+        await cA.chClient.waitOpcode(21);
+        expect(captured.some((e) => e.event === "gm.cash.grant" && e.amount === 777 && e.balance === cashBefore + 777)).toBe(true);
+
+        const ann = PacketWriter.withOpcode(364, 2);
+        ann.str("/notice");
+        ann.str("稽核公告");
+        cA.chClient.send(ann);
+        await cA.chClient.waitOpcode(21);
+        await cB.chClient.waitOpcode(21);
+        await cC.chClient.waitOpcode(21);
+        await cD.chClient.waitOpcode(21);
+        const noticeLog = captured.find((e) => e.event === "gm.notice.broadcast");
+        expect(noticeLog?.recipients).toBe(4);
+        expect(noticeLog?.text).toBe("稽核公告");
+
+        // (2) Captain 2v2 (gameMode === 12): Team 0 (slot 0 Captain, slot 1 Guard) vs Team 1 (slot 2 Captain, slot 3 Guard)
+        const crCap = PacketWriter.withOpcode(75, 2);
+        crCap.str("cap2v2"); crCap.str(""); crCap.u8(12); crCap.u8(1); crCap.u8(0); crCap.u32(1);
+        cA.chClient.send(crCap);
+        const r82Cap = (await cA.chClient.waitOpcode(82)).reader;
+        expect(r82Cap.u8()).toBe(0);
+        const capRoomId = r82Cap.u16();
+        const capRoomKey = r82Cap.u32();
+        for (const [cli, team] of [[cB, 0], [cC, 1], [cD, 1]] as const) {
+          const jn = PacketWriter.withOpcode(76, 2);
+          jn.u16(capRoomId); jn.u32(capRoomKey); jn.str("");
+          cli.chClient.send(jn);
+          expect((await cli.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+          const tm = PacketWriter.withOpcode(87, 2);
+          tm.u8((0 << 4) | team);
+          cli.chClient.send(tm);
+          const rdy = PacketWriter.withOpcode(85, 2);
+          rdy.u8(1); rdy.u32(0);
+          cli.chClient.send(rdy);
+        }
+        await Bun.sleep(25);
+        const stCap = PacketWriter.withOpcode(93, 2);
+        stCap.u32(1); stCap.u32(0); stCap.u8(0); stCap.u32(1);
+        cA.chClient.send(stCap);
+        for (const cli of [cA, cB, cC, cD]) {
+          await cli.chClient.waitOpcode(115);
+          cli.chClient.send(PacketWriter.withOpcode(130, 2));
+        }
+        for (const cli of [cA, cB, cC, cD]) await cli.chClient.waitOpcode(137);
+
+        const capRoom = srv63.world.getRoom(1, capRoomId)!;
+        expect(capRoom.captainTeamsAssigned).toBe(2);
+        expect(capRoom.slots[0]!.isCaptain).toBe(true);
+        expect(capRoom.slots[1]!.isCaptain).toBe(false);
+        expect(capRoom.slots[2]!.isCaptain).toBe(true);
+        expect(capRoom.slots[3]!.isCaptain).toBe(false);
+
+        // Guard slot 1 kills Enemy Captain slot 2 while Enemy Guard slot 3 is still alive -> immediate win for Team 0!
+        const killCap = PacketWriter.withOpcode(113, 2);
+        killCap.u8((0x4 << 4) | 2); killCap.u16(120); killCap.u16(160);
+        killCap.u8(1); // killerSlot = Guard slot 1
+        killCap.u8(0); // dropCnt
+        cC.chClient.send(killCap);
+        const capRes = parseSc151((await cA.chClient.waitOpcode(151)).reader, 12);
+        expect(capRes.isDraw).toBe(false);
+        expect(capRes.winTeam).toBe(0);
+        expect(capRes.slots[0]?.captainFlag).toBe(1); // Team 0 Captain
+        expect(capRes.slots[1]?.captainFlag).toBe(0); // Team 0 Guard (not captain)
+        expect(capRes.slots[0]?.captainKillerSlot).toBe(1); // Guard slot 1 struck the captain kill
+        expect(capRes.slots[2]?.captainFlag).toBe(0);
+        expect(capRoom.slots[3]!.alive).toBe(true);
+        for (const cli of [cA, cB, cC, cD]) {
+          cli.chClient.send(PacketWriter.withOpcode(78, 2));
+          await cli.chClient.waitOpcode(70);
+        }
+
+        // (3) Captain 2v2 mid-match captain disconnect settles immediately for opposing captain team
+        const crCap2 = PacketWriter.withOpcode(75, 2);
+        crCap2.str("capDc"); crCap2.str(""); crCap2.u8(12); crCap2.u8(1); crCap2.u8(0); crCap2.u32(1);
+        cA.chClient.send(crCap2);
+        const r82Cap2 = (await cA.chClient.waitOpcode(82)).reader;
+        expect(r82Cap2.u8()).toBe(0);
+        const cap2Id = r82Cap2.u16();
+        const cap2Key = r82Cap2.u32();
+        for (const [cli, team] of [[cB, 0], [cC, 1], [cD, 1]] as const) {
+          const jn = PacketWriter.withOpcode(76, 2);
+          jn.u16(cap2Id); jn.u32(cap2Key); jn.str("");
+          cli.chClient.send(jn);
+          await cli.chClient.waitOpcode(83);
+          const tm = PacketWriter.withOpcode(87, 2); tm.u8(team); cli.chClient.send(tm);
+          const rdy = PacketWriter.withOpcode(85, 2); rdy.u8(1); rdy.u32(0); cli.chClient.send(rdy);
+        }
+        await Bun.sleep(25);
+        const stCap2 = PacketWriter.withOpcode(93, 2);
+        stCap2.u32(1); stCap2.u32(0); stCap2.u8(0); stCap2.u32(1);
+        cA.chClient.send(stCap2);
+        for (const cli of [cA, cB, cC, cD]) {
+          await cli.chClient.waitOpcode(115);
+          cli.chClient.send(PacketWriter.withOpcode(130, 2));
+        }
+        for (const cli of [cA, cB, cC, cD]) await cli.chClient.waitOpcode(137);
+        // Team 1 Captain (cC) leaves while Team 1 Guard (cD) remains -> Team 0 immediately wins
+        cC.chClient.send(PacketWriter.withOpcode(78, 2));
+        await cC.chClient.waitOpcode(70);
+        const capDcRes = parseSc151((await cA.chClient.waitOpcode(151)).reader, 12);
+        expect(capDcRes.isDraw).toBe(false);
+        expect(capDcRes.winTeam).toBe(0);
+        for (const cli of [cA, cB, cD]) {
+          cli.chClient.send(PacketWriter.withOpcode(78, 2));
+          await cli.chClient.waitOpcode(70);
+        }
+
+        // (4) StageClear (gameMode === 14): NPC kill dedup (CS 138) + wave advance (CS 128) score
+        const crSc = PacketWriter.withOpcode(75, 2);
+        crSc.str("sc14"); crSc.str(""); crSc.u8(14); crSc.u8(1); crSc.u8(0); crSc.u32(1);
+        cA.chClient.send(crSc);
+        const r82Sc = (await cA.chClient.waitOpcode(82)).reader;
+        expect(r82Sc.u8()).toBe(0);
+        const scId = r82Sc.u16();
+        const scKey = r82Sc.u32();
+        const jnSc = PacketWriter.withOpcode(76, 2);
+        jnSc.u16(scId); jnSc.u32(scKey); jnSc.str("");
+        cB.chClient.send(jnSc);
+        await cB.chClient.waitOpcode(83);
+        const tmSc = PacketWriter.withOpcode(87, 2); tmSc.u8(1); cB.chClient.send(tmSc);
+        const rdySc = PacketWriter.withOpcode(85, 2); rdySc.u8(1); rdySc.u32(0); cB.chClient.send(rdySc);
+        await Bun.sleep(20);
+        const stSc = PacketWriter.withOpcode(93, 2);
+        stSc.u32(1); stSc.u32(0); stSc.u8(0); stSc.u32(1);
+        cA.chClient.send(stSc);
+        await cA.chClient.waitOpcode(115); await cB.chClient.waitOpcode(115);
+        cA.chClient.send(PacketWriter.withOpcode(130, 2));
+        cB.chClient.send(PacketWriter.withOpcode(130, 2));
+        await cA.chClient.waitOpcode(137); await cB.chClient.waitOpcode(137);
+
+        for (const objId of [101, 101, 102]) {
+          const npc = PacketWriter.withOpcode(138, 2);
+          npc.u16(objId); npc.u32(1);
+          cA.chClient.send(npc);
+          await cA.chClient.waitOpcode(180);
+        }
+        for (const stageVal of [0, 1, 2]) {
+          const wv = PacketWriter.withOpcode(128, 2);
+          wv.u8(stageVal);
+          cA.chClient.send(wv);
+          await cA.chClient.waitOpcode(169);
+        }
+        const dieSc = PacketWriter.withOpcode(113, 2);
+        dieSc.u8((0x4 << 4) | 1); dieSc.u16(80); dieSc.u16(80); dieSc.u8(0); dieSc.u8(0);
+        cB.chClient.send(dieSc);
+        const scRes = parseSc151((await cA.chClient.waitOpcode(151)).reader, 14);
+        // 1 human kill (100) + 2 unique NPC kills (200) + 2 wave advances (1000) = 1300
+        expect(scRes.stageClearScore).toBe(1300);
+        cA.chClient.send(PacketWriter.withOpcode(78, 2)); await cA.chClient.waitOpcode(70);
+        cB.chClient.send(PacketWriter.withOpcode(78, 2)); await cB.chClient.waitOpcode(70);
+
+        // (5) Timeout settlement preserves `alive` (`survivalB === 0`) & CS 141 rejects premature trigger
+        const crTo = PacketWriter.withOpcode(75, 2);
+        crTo.str("survTo"); crTo.str(""); crTo.u8(10); crTo.u8(1); crTo.u8(0); crTo.u32(1);
+        cA.chClient.send(crTo);
+        const r82To = (await cA.chClient.waitOpcode(82)).reader;
+        expect(r82To.u8()).toBe(0);
+        const toId = r82To.u16();
+        const toKey = r82To.u32();
+        const jnTo = PacketWriter.withOpcode(76, 2);
+        jnTo.u16(toId); jnTo.u32(toKey); jnTo.str("");
+        cB.chClient.send(jnTo);
+        await cB.chClient.waitOpcode(83);
+        const tmTo = PacketWriter.withOpcode(87, 2); tmTo.u8(1); cB.chClient.send(tmTo);
+        const rdyTo = PacketWriter.withOpcode(85, 2); rdyTo.u8(1); rdyTo.u32(0); cB.chClient.send(rdyTo);
+        await Bun.sleep(20);
+        const stTo = PacketWriter.withOpcode(93, 2);
+        stTo.u32(1); stTo.u32(0); stTo.u8(0); stTo.u32(1);
+        cA.chClient.send(stTo);
+        await cA.chClient.waitOpcode(115); await cB.chClient.waitOpcode(115);
+        cA.chClient.send(PacketWriter.withOpcode(130, 2));
+        cB.chClient.send(PacketWriter.withOpcode(130, 2));
+        await cA.chClient.waitOpcode(137); await cB.chClient.waitOpcode(137);
+
+        const toRoom = srv63.world.getRoom(1, toId)!;
+        const early141 = PacketWriter.withOpcode(141, 2); early141.u8(0);
+        cA.chClient.send(early141);
+        await Bun.sleep(25);
+        expect(toRoom.matchSettled).toBe(false);
+
+        toRoom.matchStartedAt = Date.now() - 29_000;
+        const late141 = PacketWriter.withOpcode(141, 2); late141.u8(0);
+        cA.chClient.send(late141);
+        const toRes = parseSc151((await cA.chClient.waitOpcode(151)).reader, 10);
+        expect(toRes.isDraw).toBe(true);
+        // Timeout draw must NOT wipe actual `alive` flags on survivors
+        expect(toRoom.slots[0]!.alive).toBe(true);
+        expect(toRoom.slots[1]!.alive).toBe(true);
+        cA.chClient.send(PacketWriter.withOpcode(78, 2)); await cA.chClient.waitOpcode(70);
+        cB.chClient.send(PacketWriter.withOpcode(78, 2)); await cB.chClient.waitOpcode(70);
+
+        // Solo room timeout yields draw with 0 EXP / 0 Lucci (anti-AFK-farm)
+        const crSolo = PacketWriter.withOpcode(75, 2);
+        crSolo.str("soloTo"); crSolo.str(""); crSolo.u8(0); crSolo.u8(1); crSolo.u8(0); crSolo.u32(1);
+        cA.chClient.send(crSolo);
+        const soloId = (await cA.chClient.waitOpcode(82)).reader;
+        expect(soloId.u8()).toBe(0);
+        const sRoom = srv63.world.getRoom(1, soloId.u16())!;
+        const stSolo = PacketWriter.withOpcode(93, 2);
+        stSolo.u32(1); stSolo.u32(0); stSolo.u8(0); stSolo.u32(1);
+        cA.chClient.send(stSolo);
+        await cA.chClient.waitOpcode(115);
+        const expBeforeSolo = srv63.db.getCharacterById(chA.id)!.exp;
+        const lucciBeforeSolo = srv63.db.getCharacterById(chA.id)!.lucci;
+        expect(checkAndSettleMatch(srv63.world, sRoom, { forceSingleSurvivor: true, reason: "timeout" })).toBe(true);
+        await cA.chClient.waitOpcode(151);
+        expect(srv63.db.getCharacterById(chA.id)!.exp).toBe(expBeforeSolo);
+        expect(srv63.db.getCharacterById(chA.id)!.lucci).toBe(lucciBeforeSolo);
+        cA.chClient.send(PacketWriter.withOpcode(78, 2)); await cA.chClient.waitOpcode(70);
+
+        // (6) adminCli: set-emblem, set-ring-level, list-coupon-redemptions & inspect Emblems line
+        expect(await runAdminCommand(srv63.db, ["set-emblem", "p63_a", "11", "22", "33"])).toContain("(11, 22, 33)");
+        expect(await runAdminCommand(srv63.db, ["inspect", "p63_a"])).toContain("Emblems   : 11, 22, 33");
+        await expect(runAdminCommand(srv63.db, ["set-emblem", "p63_a", "65536", "0", "0"])).rejects.toThrow();
+        await expect(runAdminCommand(srv63.db, ["set-emblem", "p63_a", "-1", "0", "0"])).rejects.toThrow();
+
+        await expect(runAdminCommand(srv63.db, ["set-ring-level", "p63_a", "3"])).rejects.toThrow(/active couple/);
+        expect(srv63.db.createCouple(chA.id, chB.id, 1)).toBe(true);
+        expect(await runAdminCommand(srv63.db, ["set-ring-level", "p63_a", "5"])).toContain("1 -> 5");
+        expect(await runAdminCommand(srv63.db, ["inspect", "p63_a"])).toContain("ringLv=5");
+        await expect(runAdminCommand(srv63.db, ["set-ring-level", "p63_a", "0"])).rejects.toThrow();
+        await expect(runAdminCommand(srv63.db, ["set-ring-level", "p63_a", "7"])).rejects.toThrow();
+
+        expect(await runAdminCommand(srv63.db, ["list-coupon-redemptions"])).toBe("(no coupon redemptions)");
+        expect(srv63.db.redeemCoupon(chA.account_id, chA.id, "WELCOME2026").ok).toBe(true);
+        const redOut = await runAdminCommand(srv63.db, ["list-coupon-redemptions", "welcome2026", "--limit", "10"]);
+        expect(redOut).toContain("WELCOME2026");
+        expect(redOut).toContain(`account=p63_a#${chA.account_id}`);
+        expect(redOut).toContain("redeemed=");
+        await expect(runAdminCommand(srv63.db, ["list-coupon-redemptions", "--limit", "0"])).rejects.toThrow();
+      } finally {
+        cA.chClient.close();
+        cB.chClient.close();
+        cC.chClient.close();
+        cD.chClient.close();
+      }
+    } finally {
+      console.log = origLog;
+      console.warn = origWarn;
+      srv63.stop();
+    }
+  });
 });
