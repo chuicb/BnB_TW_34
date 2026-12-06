@@ -17083,4 +17083,186 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv63.stop();
     }
   });
+
+  test("80) Phase 64: gracefulStop drain TCP reject + /health 503, eager loadConfig pool validation, DB NaN guards, Captain 0-kill killerSlot, StageClear pre-start guard & adminCli strict arity", async () => {
+    // (1) Eager loadConfig structural validation for gachaPool / eggPool overrides
+    for (const badPool of [
+      "nope",
+      [null],
+      [{ itemId: 0, weight: 10 }],
+      [{ itemId: 1001, weight: 0 }],
+      [{ itemId: 1001, weight: 1.5 }],
+      [{ itemId: 1001, weight: Number.NaN }],
+      [{ itemId: 1001, weight: 1 }, { itemId: 1001, weight: 2 }],
+      Array.from({ length: MAX_WEIGHTED_POOL_ENTRIES + 1 }, (_, i) => ({ itemId: i + 1, weight: 1 })),
+    ]) {
+      expect(() => loadConfig({ gachaPool: badPool as never })).toThrow(RangeError);
+      expect(() => loadConfig({ eggPool: badPool as never })).toThrow(RangeError);
+    }
+
+    // (2) GameDatabase NaN / Infinity / negative / float guards (no SQLITE_CONSTRAINT_NOTNULL)
+    const srv64 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        assetsDir: "",
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        metricsHost: "127.0.0.1",
+        seedWelcomeCoupon: false,
+      }),
+    );
+    try {
+      const u1 = await loginAndEnterChannel(srv64, "p64_a", "pass1234");
+      const u2 = await loginAndEnterChannel(srv64, "p64_b", "pass1234");
+      try {
+        const ch1 = srv64.db.getCharacterByNickname("p64_a")!;
+        const it = srv64.db.addInventoryItem(ch1.id, 2001, 1, 0);
+        srv64.db.updateInventoryEquip(ch1.id, it.uid, Number.NaN);
+        srv64.db.updateInventoryEquip(ch1.id, it.uid, 1.5);
+        srv64.db.updateInventoryEquip(ch1.id, it.uid, 256);
+        expect(srv64.db.getInventoryItem(ch1.id, it.uid)!.equip_slot).toBe(255);
+        srv64.db.updateInventoryEquip(ch1.id, it.uid, 2);
+        srv64.db.clearInventoryEquipSlot(ch1.id, Number.NaN);
+        expect(srv64.db.getInventoryItem(ch1.id, it.uid)!.equip_slot).toBe(2);
+        expect(srv64.db.updateInventoryExpire(ch1.id, it.uid, Number.NaN)).toBe(false);
+        expect(srv64.db.updateInventoryExpire(ch1.id, it.uid, -100)).toBe(false);
+        expect(srv64.db.updateInventoryExpire(ch1.id, it.uid, Number.POSITIVE_INFINITY)).toBe(false);
+
+        srv64.db.updateCharacterProfile(ch1.id, { gender: Number.NaN, titleStyle: Number.NaN });
+        const ch1After = srv64.db.getCharacterById(ch1.id)!;
+        expect(ch1After.gender).toBe(ch1.gender);
+        expect(ch1After.title_style).toBe(ch1.title_style);
+
+        const g = srv64.db.createGuild(ch1.id, "P64Guild", "i", "n", "P64")!;
+        srv64.db.updateGuildSettings(g.id, Number.NaN, "intro2", Number.NaN, "notice2");
+        const gAfter = srv64.db.getGuildById(g.id)!;
+        expect(gAfter.join_mode).toBe(0);
+        expect(gAfter.min_level).toBe(1);
+
+        expect(srv64.db.advanceQuest(ch1.id, Number.NaN, 1)).toBe(0);
+        expect(srv64.db.advanceQuest(ch1.id, 1, Number.NaN)).toBe(1);
+        expect(srv64.db.getQuest(ch1.id, 1)!.step).toBe(0);
+
+        const repId = srv64.db.addReport(ch1.id, "p64_b", Number.NaN, Number.POSITIVE_INFINITY, "desc");
+        expect(repId).not.toBeNull();
+        expect(srv64.db.addBasketItem(ch1.id, Number.NaN, "bad")).toBe(0);
+        const itM = srv64.db.addInventoryItem(ch1.id, 2002, 1, 0);
+        const ml = srv64.db.createMarketListing(ch1.id, itM.uid, 100, Number.NaN, Number.NaN, 3);
+        expect(ml).not.toBeNull();
+        expect(ml!.main_cat).toBe(0);
+        expect(ml!.sub_cat).toBe(0);
+
+        expect(srv64.db.reclaimExpiredMarketListings(Number.NaN)).toBe(0);
+        expect(srv64.db.pruneExpiredInventory(Number.NaN)).toBe(0);
+        expect(srv64.db.pruneStaleQmarkDaily(Number.NaN)).toBe(0);
+        expect(srv64.db.pruneExpiredGifts(Number.NaN)).toBe(0);
+
+        // (3) adminCli strict trailing positional arg rejection on Phase 63 commands
+        await expect(runAdminCommand(srv64.db, ["set-emblem", "p64_a", "1", "2", "3", "extra"])).rejects.toThrow();
+        await expect(runAdminCommand(srv64.db, ["set-ring-level", "p64_a", "2", "extra"])).rejects.toThrow();
+        await expect(runAdminCommand(srv64.db, ["list-coupon-redemptions", "CODE", "extra"])).rejects.toThrow();
+
+        // (4) Captain 0-kill victory (enemy captain disconnects with 0 kills) -> captainKillerSlot === 0xffffffff
+        const crCap = PacketWriter.withOpcode(75, 2);
+        crCap.str("cap0k"); crCap.str(""); crCap.u8(12); crCap.u8(1); crCap.u8(0); crCap.u32(1);
+        u1.chClient.send(crCap);
+        const r82c = (await u1.chClient.waitOpcode(82)).reader;
+        expect(r82c.u8()).toBe(0);
+        const capId = r82c.u16();
+        const capKey = r82c.u32();
+        const jnC = PacketWriter.withOpcode(76, 2);
+        jnC.u16(capId); jnC.u32(capKey); jnC.str("");
+        u2.chClient.send(jnC);
+        await u2.chClient.waitOpcode(83);
+        const tmC = PacketWriter.withOpcode(87, 2); tmC.u8(1); u2.chClient.send(tmC);
+        const rdC = PacketWriter.withOpcode(85, 2); rdC.u8(1); rdC.u32(0); u2.chClient.send(rdC);
+        await Bun.sleep(20);
+        const stC = PacketWriter.withOpcode(93, 2);
+        stC.u32(1); stC.u32(0); stC.u8(0); stC.u32(1);
+        u1.chClient.send(stC);
+        await u1.chClient.waitOpcode(115); await u2.chClient.waitOpcode(115);
+        u1.chClient.send(PacketWriter.withOpcode(130, 2));
+        u2.chClient.send(PacketWriter.withOpcode(130, 2));
+        await u1.chClient.waitOpcode(137); await u2.chClient.waitOpcode(137);
+        // u2 quits with 0 kills on either side
+        u2.chClient.send(PacketWriter.withOpcode(78, 2));
+        await u2.chClient.waitOpcode(70);
+        const p151 = (await u1.chClient.waitOpcode(151)).reader;
+        expect(p151.u8()).toBe(0); // winTeam
+        p151.u8();
+        expect(p151.u8()).toBe(0); // isDraw = false
+        p151.u8(); p151.u8();
+        expect(p151.u8()).toBe(1); // slot 0 kind=1
+        p151.u32(); p151.u8(); p151.bool(); p151.u8(); p151.u8();
+        p151.u32(); p151.bool(); p151.u32();
+        p151.u16(); p151.u16(); p151.u16(); p151.u8();
+        p151.u8(); p151.u16(); p151.u16(); p151.u32(); p151.u8();
+        expect(p151.u8()).toBe(1); // captainFlag
+        expect(p151.u32()).toBe(0xffffffff); // NO false killer badge on 0-kill win!
+        u1.chClient.send(PacketWriter.withOpcode(78, 2));
+        await u1.chClient.waitOpcode(70);
+
+        // (5) StageClear ignores pre-start (before C->S 130 / S->C 137) C->S 138 & C->S 128 packets
+        const crSc = PacketWriter.withOpcode(75, 2);
+        crSc.str("scPre"); crSc.str(""); crSc.u8(14); crSc.u8(1); crSc.u8(0); crSc.u32(1);
+        u1.chClient.send(crSc);
+        const r82s = (await u1.chClient.waitOpcode(82)).reader;
+        expect(r82s.u8()).toBe(0);
+        const scId = r82s.u16();
+        const scKey = r82s.u32();
+        const jnS = PacketWriter.withOpcode(76, 2);
+        jnS.u16(scId); jnS.u32(scKey); jnS.str("");
+        u2.chClient.send(jnS);
+        await u2.chClient.waitOpcode(83);
+        const rdS = PacketWriter.withOpcode(85, 2); rdS.u8(1); rdS.u32(0); u2.chClient.send(rdS);
+        await Bun.sleep(20);
+        const stS = PacketWriter.withOpcode(93, 2);
+        stS.u32(1); stS.u32(0); stS.u8(0); stS.u32(1);
+        u1.chClient.send(stS);
+        await u1.chClient.waitOpcode(115); await u2.chClient.waitOpcode(115);
+        const scRoom = srv64.world.getRoom(1, scId)!;
+        expect(scRoom.matchStarted).toBe(false);
+        const preNpc = PacketWriter.withOpcode(138, 2); preNpc.u16(55); preNpc.u32(1);
+        u1.chClient.send(preNpc);
+        const preWv = PacketWriter.withOpcode(128, 2); preWv.u8(1);
+        u1.chClient.send(preWv);
+        await Bun.sleep(25);
+        expect(scRoom.stageClearNpcKills.size).toBe(0);
+        expect(scRoom.stageClearWave).toBe(0);
+
+        // (6) gracefulStop sets /health -> 503 draining & rejects new TCP connections during drain window
+        const okRes = await fetch(`http://127.0.0.1:${srv64.ports.metricsHttp}/health`);
+        expect(okRes.status).toBe(200);
+        const rejectedBefore = srv64.world.metrics.tcpConnectionsRejected;
+        const drainPromise = srv64.gracefulStop({ notice: "draining", drainMs: 2_000 });
+        const drainRes = await fetch(`http://127.0.0.1:${srv64.ports.metricsHttp}/health`);
+        expect(drainRes.status).toBe(503);
+        const drainBody = (await drainRes.json()) as { status: string };
+        expect(drainBody.status).toBe("draining");
+
+        const probeSock = await Bun.connect({
+          hostname: "127.0.0.1",
+          port: srv64.ports.loginTcp,
+          socket: { data() {} },
+        });
+        await Bun.sleep(30);
+        probeSock.end();
+        expect(srv64.world.metrics.tcpConnectionsRejected).toBeGreaterThan(rejectedBefore);
+        srv64.stop();
+        await drainPromise;
+      } finally {
+        u1.chClient.close();
+        u2.chClient.close();
+      }
+    } finally {
+      srv64.stop();
+    }
+  });
 });

@@ -6,12 +6,14 @@ import {
   DEFAULT_GUILD_TIER_THRESHOLDS,
   validateGuildTierThresholds,
 } from "./codec/structs.ts";
-import type {
-  MapDef,
-  QuestDef,
-  ShopItemDef,
-  ShopPackageEntry,
-  WeightedPoolEntry,
+import {
+  MAX_WEIGHTED_POOL_ENTRIES,
+  MAX_WEIGHTED_POOL_WEIGHT,
+  type MapDef,
+  type QuestDef,
+  type ShopItemDef,
+  type ShopPackageEntry,
+  type WeightedPoolEntry,
 } from "./data/catalogs.ts";
 import { loadExternalConfigFile, validateChargeUrl } from "./data/externalConfig.ts";
 import type { LogFormat } from "./util/logger.ts";
@@ -329,6 +331,36 @@ function parseFloatEnv(name: string, fallback: number, min: number, max: number)
   return n;
 }
 
+function normalizeWeightedPoolConfig(raw: unknown, label: string): WeightedPoolEntry[] {
+  if (!Array.isArray(raw)) {
+    throw new RangeError(`${label} must be an array of { itemId, weight } objects`);
+  }
+  if (raw.length > MAX_WEIGHTED_POOL_ENTRIES) {
+    throw new RangeError(`${label} exceeds max entries (${MAX_WEIGHTED_POOL_ENTRIES})`);
+  }
+  const seen = new Set<number>();
+  const out: WeightedPoolEntry[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i];
+    if (typeof entry !== "object" || entry === null) {
+      throw new RangeError(`${label}[${i}] must be an object`);
+    }
+    const { itemId, weight } = entry as { itemId?: unknown; weight?: unknown };
+    if (typeof itemId !== "number" || !Number.isInteger(itemId) || itemId < 1 || itemId > 0xffff_ffff) {
+      throw new RangeError(`${label}[${i}].itemId must be an integer in 1..4294967295`);
+    }
+    if (typeof weight !== "number" || !Number.isInteger(weight) || weight < 1 || weight > MAX_WEIGHTED_POOL_WEIGHT) {
+      throw new RangeError(`${label}[${i}].weight must be an integer in 1..${MAX_WEIGHTED_POOL_WEIGHT}`);
+    }
+    if (seen.has(itemId)) {
+      throw new RangeError(`${label}: duplicate itemId ${itemId}`);
+    }
+    seen.add(itemId);
+    out.push({ itemId, weight });
+  }
+  return out;
+}
+
 export type ServerConfigOverrides = Omit<Partial<ServerConfig>, "economy" | "settlement" | "rateLimits"> & {
   economy?: Partial<EconomyConfig>;
   settlement?: Partial<SettlementConfig>;
@@ -603,8 +635,8 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     extraMaps: overrides.extraMaps ?? ext?.extraMaps ?? [],
     extraPackages: overrides.extraPackages ?? ext?.extraPackages ?? [],
     extraQuests: overrides.extraQuests ?? ext?.extraQuests ?? [],
-    gachaPool: (overrides.gachaPool ?? ext?.gachaPool ?? []).map((e) => ({ itemId: e.itemId, weight: e.weight })),
-    eggPool: (overrides.eggPool ?? ext?.eggPool ?? []).map((e) => ({ itemId: e.itemId, weight: e.weight })),
+    gachaPool: normalizeWeightedPoolConfig(overrides.gachaPool ?? ext?.gachaPool ?? [], "gachaPool"),
+    eggPool: normalizeWeightedPoolConfig(overrides.eggPool ?? ext?.eggPool ?? [], "eggPool"),
     guildTierThresholds: validateGuildTierThresholds(
       overrides.guildTierThresholds ?? ext?.guildTierThresholds ?? [...DEFAULT_GUILD_TIER_THRESHOLDS],
       "guildTierThresholds",

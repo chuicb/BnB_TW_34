@@ -683,7 +683,13 @@ export function handleNetSyncEvent(world: WorldState, session: ClientSession, r:
   if (!room || r.remaining < 6) return;
   const objId = r.u16();
   const eventVal = r.u32();
-  if (room.gameMode === 14 && !room.matchSettled && objId > 0 && room.stageClearNpcKills.size < 512) {
+  if (
+    room.gameMode === 14 &&
+    room.matchStarted &&
+    !room.matchSettled &&
+    objId > 0 &&
+    room.stageClearNpcKills.size < 512
+  ) {
     room.stageClearNpcKills.add(objId);
   }
   const w = PacketWriter.withOpcode(180, 3);
@@ -1005,7 +1011,7 @@ export function handleNextStageRequest(world: WorldState, session: ClientSession
   const room = getPlayingRoom(world, session);
   if (!room || r.remaining < 1) return;
   const stageVal = r.u8();
-  if (room.gameMode === 14 && !room.matchSettled && stageVal > 0 && room.stageClearWave < 255) {
+  if (room.gameMode === 14 && room.matchStarted && !room.matchSettled && stageVal > 0 && room.stageClearWave < 255) {
     room.stageClearWave++;
   }
   const mode = stageVal === 1 ? 1 : stageVal === 2 ? 2 : 0;
@@ -1466,7 +1472,7 @@ export function checkAndSettleMatch(
       }
     }
     if (killerSlot === 0xffffffff) {
-      let bestKills = -1;
+      let bestKills = 0;
       for (let i = 0; i < entries.length; i++) {
         const e = entries[i]!;
         if (e.kind === 1 && e.isWinner && (e.kills ?? 0) > bestKills) {

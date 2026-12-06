@@ -96,7 +96,7 @@ export function sendSquareBootstrap(world: WorldState, session: ClientSession): 
   const joinPkt = buildSquarePlayerPacket(world, 330, sp);
   if (joinPkt) {
     for (const other of world.squarePlayers.values()) {
-      if (other.slotIdx !== slotIdx) other.session.send(joinPkt);
+      if (other.slotIdx !== slotIdx && !other.session.closed) other.session.send(joinPkt);
     }
   }
 }
@@ -113,6 +113,7 @@ export function handleSquareSyncRequest(world: WorldState, session: ClientSessio
   }> = [];
   let estBytes = 16;
   for (const sp of world.squarePlayers.values()) {
+    if (sp.session.closed) continue;
     const ch = world.db.getCharacterById(sp.charId);
     if (!ch) continue;
     const guildName = world.db.getGuildName(ch.guild_id);
@@ -649,6 +650,6 @@ function buildSquarePlayerPacket(world: WorldState, opcode: number, sp: SquarePl
 
 function broadcastSquare(world: WorldState, w: PacketWriter, exclude?: ClientSession): void {
   for (const sp of world.squarePlayers.values()) {
-    if (sp.session !== exclude) sp.session.send(w);
+    if (sp.session !== exclude && !sp.session.closed) sp.session.send(w);
   }
 }

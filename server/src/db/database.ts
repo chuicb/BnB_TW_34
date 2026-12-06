@@ -568,12 +568,12 @@ export class GameDatabase {
         `UPDATE characters SET gender = ?, region = ?, email = ?, intro = ?, custom_title = ?, title_style = ? WHERE id = ?`,
       )
       .run(
-        fields.gender ?? cur.gender,
+        clampInt(fields.gender, cur.gender, 0, 2),
         fields.region ?? cur.region,
         fields.email ?? cur.email,
         fields.intro ?? cur.intro,
         fields.customTitle ?? cur.custom_title,
-        fields.titleStyle ?? cur.title_style,
+        clampInt(fields.titleStyle, cur.title_style, 0, MAX_U32),
         charId,
       );
   }
@@ -751,20 +751,23 @@ export class GameDatabase {
   }
 
   public updateInventoryEquip(charId: number, uid: number, equipSlot: number): void {
+    if (!Number.isInteger(equipSlot) || equipSlot < 0 || equipSlot > 0xff) return;
     this.db.query("UPDATE inventory SET equip_slot = ? WHERE char_id = ? AND uid = ?").run(equipSlot, charId, uid);
   }
 
   public clearInventoryEquipSlot(charId: number, equipSlot: number): void {
+    if (!Number.isInteger(equipSlot) || equipSlot < 0 || equipSlot > 0xff) return;
     this.db
       .query("UPDATE inventory SET equip_slot = 255 WHERE char_id = ? AND equip_slot = ?")
       .run(charId, equipSlot);
   }
 
   public updateInventoryExpire(charId: number, uid: number, expireMs: number): boolean {
+    if (!Number.isFinite(expireMs) || expireMs < 0) return false;
     return (
       this.db
         .query("UPDATE inventory SET expire_ms = ? WHERE uid = ? AND char_id = ?")
-        .run(expireMs, uid, charId).changes > 0
+        .run(Math.trunc(expireMs), uid, charId).changes > 0
     );
   }
 
@@ -1335,9 +1338,11 @@ export class GameDatabase {
   }
 
   public updateGuildSettings(guildId: number, joinMode: number, intro: string, minLevel: number, notice: string): void {
+    const safeMode = clampInt(joinMode, 0, 0, 2);
+    const safeMinLevel = clampInt(minLevel, 1, 0, 0xffff);
     this.db
       .query("UPDATE guilds SET join_mode = ?, intro = ?, min_level = ?, notice = ? WHERE id = ?")
-      .run(joinMode, intro, minLevel, notice, guildId);
+      .run(safeMode, intro, safeMinLevel, notice, guildId);
   }
 
   public updateGuildMark(guildId: number, mark: number): void {
@@ -1348,10 +1353,12 @@ export class GameDatabase {
 
   /** Return expired active listings (status = 0, expires_at <= now) back to sellers, preserving item_expire_ms. */
   public reclaimExpiredMarketListings(now = Date.now()): number {
+    if (!Number.isFinite(now)) return 0;
+    const safeNow = Math.trunc(now);
     return this.db.transaction(() => {
       const expired = this.db
         .query("SELECT * FROM market_listings WHERE status = 0 AND expires_at <= ?")
-        .all(now) as Array<{
+        .all(safeNow) as Array<{
         id: number;
         seller_id: number;
         item_id: number;
@@ -1406,8 +1413,8 @@ export class GameDatabase {
         .run(
           sellerId,
           item.item_id,
-          mainCat,
-          subCat,
+          clampInt(mainCat, 0, 0, 0xffff),
+          clampInt(subCat, 0, 0, 0xffff),
           cleanPrice,
           item.quantity,
           item.expire_ms,
@@ -1691,6 +1698,8 @@ export class GameDatabase {
   }
 
   public advanceQuest(charId: number, questId: number, step: number, complete = false): number {
+    if (!Number.isInteger(questId) || questId < 1 || questId > MAX_U32) return 0;
+    const safeStep = clampInt(step, 0, 0, MAX_U32);
     const now = Date.now();
     this.db
       .query(
@@ -1702,7 +1711,7 @@ export class GameDatabase {
            completed = MAX(completed, excluded.completed),
            updated_at = excluded.updated_at`,
       )
-      .run(charId, questId, step, complete ? 1 : 0, now);
+      .run(charId, questId, safeStep, complete ? 1 : 0, now);
     const row = this.getQuest(charId, questId);
     return row?.progress ?? 1;
   }
@@ -1716,18 +1725,22 @@ export class GameDatabase {
     maxPerReporter = 200,
     maxTotal = 10_000,
   ): number | null {
+    const safeReason = clampInt(reasonCode, 0, 0, MAX_U32);
+    const safeSub = clampInt(subCode, 0, 0, MAX_U32);
+    const safePerRep = clampInt(maxPerReporter, 200, 0, 1_000_000);
+    const safeMaxTotal = clampInt(maxTotal, 10_000, 0, 1_000_000);
     return this.db.transaction(() => {
       const ownCnt = (
         this.db.query("SELECT COUNT(*) AS c FROM reports WHERE reporter_id = ?").get(reporterId) as { c: number }
       ).c;
-      if (ownCnt >= maxPerReporter) return null;
+      if (ownCnt >= safePerRep) return null;
       const totalCnt = (this.db.query("SELECT COUNT(*) AS c FROM reports").get() as { c: number }).c;
-      if (totalCnt >= maxTotal) return null;
+      if (totalCnt >= safeMaxTotal) return null;
       const res = this.db
         .query(
           "INSERT INTO reports (reporter_id, target_name, reason_code, sub_code, description, created_at) VALUES (?, ?, ?, ?, ?, ?)",
         )
-        .run(reporterId, targetName, reasonCode, subCode, description, Date.now());
+        .run(reporterId, targetName, safeReason, safeSub, description, Date.now());
       return Number(res.lastInsertRowid);
     })();
   }
@@ -1874,6 +1887,7 @@ export class GameDatabase {
   }
 
   public addBasketItem(charId: number, itemId: number, label = "", maxItems = 64): number {
+    if (!Number.isInteger(itemId) || itemId < 1 || itemId > MAX_U32) return 0;
     const safeMax = clampInt(maxItems, 64, 0, 1000);
     return this.db.transaction(() => {
       const countRow = this.db
@@ -1952,9 +1966,10 @@ export class GameDatabase {
   }
 
   public pruneExpiredInventory(now = Date.now()): number {
+    if (!Number.isFinite(now)) return 0;
     const res = this.db
       .query("DELETE FROM inventory WHERE expire_ms > 0 AND expire_ms <= ?")
-      .run(now);
+      .run(Math.trunc(now));
     return res.changes;
   }
 
@@ -1968,16 +1983,18 @@ export class GameDatabase {
   }
 
   public pruneStaleQmarkDaily(currentTwDay: number): number {
+    if (!Number.isFinite(currentTwDay)) return 0;
     const res = this.db
       .query("DELETE FROM qmark_daily WHERE tw_day < ?")
-      .run(currentTwDay);
+      .run(Math.trunc(currentTwDay));
     return res.changes;
   }
 
   public pruneExpiredGifts(now = Date.now()): number {
+    if (!Number.isFinite(now)) return 0;
     const res = this.db
       .query("DELETE FROM gifts WHERE claimed = 0 AND expire_at > 0 AND expire_at <= ?")
-      .run(now);
+      .run(Math.trunc(now));
     return res.changes;
   }
 }

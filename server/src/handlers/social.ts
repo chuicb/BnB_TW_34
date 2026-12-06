@@ -518,6 +518,7 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
   }
   world.syncCharacterCache(p.character.id);
   for (const s of world.sessions) {
+    if (s.closed) continue;
     if (
       s.pendingGuildInvite &&
       (s.pendingGuildInvite.targetCharId === p.character.id ||

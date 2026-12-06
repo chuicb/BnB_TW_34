@@ -68,6 +68,8 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     throw err;
   }
   const listeners: Array<TCPSocketListener<SessionSocketData>> = [];
+  let draining = false;
+  let stopped = false;
 
   const listenTcp = (service: ServiceKind, port: number): TCPSocketListener<SessionSocketData> => {
     const listener = Bun.listen<SessionSocketData>({
@@ -75,6 +77,15 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
       port,
       socket: {
         open(socket) {
+          if (draining || stopped) {
+            world.metrics.tcpConnectionsRejected++;
+            try {
+              socket.end();
+            } catch {
+              // ignore close race
+            }
+            return;
+          }
           if (config.maxConnections > 0) {
             let activeConns = 0;
             for (const s of world.sessions) {
@@ -196,7 +207,6 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
   let idleTimer: ReturnType<typeof setInterval> | null = null;
   let maintenanceTimer: ReturnType<typeof setInterval> | null = null;
   let metricsServer: ReturnType<typeof Bun.serve> | null = null;
-  let stopped = false;
   let gracefulStopPromise: Promise<void> | null = null;
   let gracefulDrainTimer: ReturnType<typeof setTimeout> | null = null;
   let resolveGracefulStop: (() => void) | null = null;
@@ -313,16 +323,17 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
               const url = new URL(req.url);
               if (url.pathname === "/health" || url.pathname === "/healthz") {
                 const snap = world.getMetricsSnapshot();
+                const isDraining = draining || stopped;
                 return Response.json(
                   {
-                    status: snap.status,
+                    status: isDraining ? "draining" : snap.status,
                     protocolVersion: PROTOCOL_VERSION,
                     uptimeSec: snap.uptimeSec,
                     sessions: snap.sessions,
                     rooms: snap.rooms,
                     activeMatches: snap.activeMatches,
                   },
-                  { headers: securityHeaders },
+                  { status: isDraining ? 503 : 200, headers: securityHeaders },
                 );
               }
               if (url.pathname === "/metrics") {
@@ -398,6 +409,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     const gracefulStop = (opts?: { notice?: string; drainMs?: number }): Promise<void> => {
       if (stopped) return Promise.resolve();
       if (gracefulStopPromise) return gracefulStopPromise;
+      draining = true;
       const drainMs = Number.isFinite(opts?.drainMs)
         ? Math.min(5_000, Math.max(0, Math.trunc(opts!.drainMs!)))
         : 150;

@@ -467,7 +467,7 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
 
     case "set-emblem": {
       const nick = positional[1];
-      if (!nick || positional.length < 5) {
+      if (!nick || positional.length !== 5) {
         throw new Error("Usage: set-emblem <nickname> <a> <b> <c>");
       }
       const a = requireInt(positional[2], "emblem_a");
@@ -484,7 +484,7 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
 
     case "set-ring-level": {
       const nick = positional[1];
-      if (!nick || positional.length < 3) {
+      if (!nick || positional.length !== 3) {
         throw new Error("Usage: set-ring-level <nickname> <level>");
       }
       const ringLv = requireInt(positional[2], "level");
@@ -595,6 +595,9 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
     }
 
     case "list-coupon-redemptions": {
+      if (positional.length > 2) {
+        throw new Error("Usage: list-coupon-redemptions [code] [--limit 1..500]");
+      }
       const code = positional[1]?.trim();
       const limit = optionalInt(flags, "limit", 50);
       if (limit < 1 || limit > 500) {
