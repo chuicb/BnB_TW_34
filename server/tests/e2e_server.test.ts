@@ -20753,4 +20753,376 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv77.stop();
     }
   });
+
+  test("94) Phase 78: Mode 2 CBulaComponent tile-ownership timeout victory, Mode 10 CSurvivalComponent respawn/deaths/timeout kill-lead victory, cross-service Market SC 281/282 sync, CS 338 notice type separation & CS 295 intro burst limit", async () => {
+    const srv78 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        economy: {
+          starterLucci: 20_000,
+          marketTaxBps: 500, // 5%
+          guildCreateFee: 500,
+        },
+        rateLimits: {
+          socialWindowMs: 60_000,
+          maxMemosPerWindow: 2,
+        },
+      }),
+    );
+    const drain = async (c: TestClient) => {
+      for (let i = 0; i < 40; i++) {
+        try { await c.nextPacket(15); } catch { break; }
+      }
+    };
+    const pingSync = async (c: TestClient, tag: number) => {
+      const p = PacketWriter.withOpcode(13, 2); p.u32(tag);
+      c.send(p);
+      await c.waitOpcode(18);
+    };
+    const openShop = async (nick: string, authKey: number): Promise<TestClient> => {
+      const sc = await TestClient.open(srv78.ports.shopTcp);
+      const s37 = PacketWriter.withOpcode(37, 2);
+      s37.u8(1); s37.u8(1); s37.str(nick); s37.u32(authKey); s37.u8(0);
+      s37.u32(srv78.world.itemCatalogStream.streamHash);
+      sc.send(s37);
+      await sc.waitOpcode(196);
+      await drain(sc);
+      return sc;
+    };
+    const parseSurvivalSc151 = (r: PacketReader) => {
+      const winTeam = r.u8();
+      r.u8();
+      const isDraw = r.u8() !== 0;
+      r.u8();
+      r.u8();
+      const slots: Array<{ kind: number; teamId?: number; isWinner?: boolean; kills?: number; survivalA?: number; survivalB?: number }> = [];
+      for (let i = 0; i < 8; i++) {
+        const kind = r.u8();
+        if (kind === 1) {
+          r.u32(); // authKey
+          const teamId = r.u8();
+          const isWinner = r.u8() !== 0;
+          r.u8(); // rank
+          const kills = r.u8();
+          r.u32(); r.u8(); r.u32(); // exp, leveledUp, lucci
+          r.u16(); r.u16(); r.u16(); r.u8(); // gainedExp, bonusExp, gainedLucci, bonusFlags
+          r.u8(); r.u16(); r.u16(); r.u32(); // emblem
+          r.u8(); // guildBonus
+          const survivalA = !isDraw ? r.u8() : undefined;
+          const survivalB = !isDraw ? r.u8() : undefined;
+          slots.push({ kind, teamId, isWinner, kills, survivalA, survivalB });
+        } else {
+          slots.push({ kind });
+        }
+      }
+      return { winTeam, isDraw, slots };
+    };
+    try {
+      // (1) Mode 2 (CBulaComponent) tile ownership tracking (paint + overwrite capture), tie->draw, lead->win, cap & cleanup
+      const a = await loginAndEnterChannel(srv78, "p78_a", "pass1234", 1);
+      const b = await loginAndEnterChannel(srv78, "p78_b", "pass1234", 1);
+      try {
+        const cr = PacketWriter.withOpcode(75, 2);
+        cr.str("P78Bula"); cr.str(""); cr.u8(2); cr.u8(1); cr.u8(0); // gameMode=2 CBulaComponent
+        a.chClient.send(cr);
+        const r82 = (await a.chClient.waitOpcode(82)).reader;
+        expect(r82.u8()).toBe(0);
+        const rid = r82.u16();
+        const rkey = r82.u32();
+        const jn = PacketWriter.withOpcode(76, 2);
+        jn.u16(rid); jn.u32(rkey); jn.u8(0); jn.u8(1); jn.u8(0);
+        b.chClient.send(jn);
+        expect((await b.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+        const room = srv78.world.getRoom(1, rid)!;
+        expect(room.gameMode).toBe(2);
+        expect(room.slots[0]!.teamId).toBe(0);
+        expect(room.slots[1]!.teamId).toBe(1);
+
+        // Start Round 1
+        const rdy = PacketWriter.withOpcode(85, 2); rdy.u8(0); rdy.u8(1);
+        b.chClient.send(rdy);
+        await a.chClient.waitOpcode(105);
+        a.chClient.send(PacketWriter.withOpcode(93, 2));
+        await a.chClient.waitOpcode(115);
+        await b.chClient.waitOpcode(115);
+        await drain(a.chClient);
+        await drain(b.chClient);
+
+        // Team 0 paints 3 tiles via CS 139: (1,1), (2,1), (3,1)
+        const p139 = PacketWriter.withOpcode(139, 2);
+        p139.u8(0); p139.u8(3);
+        p139.u8(1); p139.u8(1);
+        p139.u8(2); p139.u8(1);
+        p139.u8(3); p139.u8(1);
+        a.chClient.send(p139);
+        await a.chClient.waitOpcode(181);
+        await b.chClient.waitOpcode(181);
+        expect(room.bulaTiles.size).toBe(3);
+
+        // Team 1 captures 2 tiles via CS 140 (wire order y, x): (y=1,x=2) [overwrites Team 0!] and (y=4,x=4) -> tied 2 vs 2!
+        const p140 = PacketWriter.withOpcode(140, 2);
+        p140.u8(1); p140.u8(2);
+        p140.u8(1); p140.u8(2);
+        p140.u8(4); p140.u8(4);
+        p140.u8(0);
+        b.chClient.send(p140);
+        await a.chClient.waitOpcode(182);
+        await b.chClient.waitOpcode(182);
+        expect(room.bulaTiles.size).toBe(4);
+        expect(room.bulaTiles.get((1 << 8) | 2)).toBe(1);
+
+        // Tied 2-2 on timeout -> draw (isDraw=1, wire winTeam=0)
+        expect(checkAndSettleMatch(srv78.world, room, { forceSingleSurvivor: true, reason: "timeout" })).toBe(true);
+        const r151Tie = (await a.chClient.waitOpcode(151)).reader;
+        expect(r151Tie.u8()).toBe(0);
+        r151Tie.u8();
+        expect(r151Tie.u8()).toBe(1);
+
+        // Both ack CS 146 -> return to prepare room clears bulaTiles
+        a.chClient.send(PacketWriter.withOpcode(146, 2));
+        b.chClient.send(PacketWriter.withOpcode(146, 2));
+        await a.chClient.waitOpcode(156);
+        await b.chClient.waitOpcode(156);
+        expect(room.bulaTiles.size).toBe(0);
+        await drain(a.chClient);
+        await drain(b.chClient);
+
+        // Start Round 2: Team 1 strictly leads 3 vs 1 -> Team 1 wins on timeout!
+        const rdy2 = PacketWriter.withOpcode(85, 2); rdy2.u8(0); rdy2.u8(1);
+        b.chClient.send(rdy2);
+        await a.chClient.waitOpcode(105);
+        a.chClient.send(PacketWriter.withOpcode(93, 2));
+        await a.chClient.waitOpcode(115);
+        await b.chClient.waitOpcode(115);
+        await drain(a.chClient);
+        await drain(b.chClient);
+
+        const aPaint = PacketWriter.withOpcode(139, 2);
+        aPaint.u8(0); aPaint.u8(1); aPaint.u8(0); aPaint.u8(0);
+        a.chClient.send(aPaint);
+        await a.chClient.waitOpcode(181);
+        await b.chClient.waitOpcode(181);
+
+        const bPaint = PacketWriter.withOpcode(139, 2);
+        bPaint.u8(1); bPaint.u8(3);
+        bPaint.u8(5); bPaint.u8(5);
+        bPaint.u8(6); bPaint.u8(5);
+        bPaint.u8(7); bPaint.u8(5);
+        b.chClient.send(bPaint);
+        await a.chClient.waitOpcode(181);
+        await b.chClient.waitOpcode(181);
+
+        // Verify 1024-tile cap allows overwriting existing tile while ignoring 1025th new tile
+        for (let k = 0; k < 1030; k++) {
+          if (room.bulaTiles.size >= 1024) break;
+          if (!room.bulaTiles.has(0x8000 + k)) room.bulaTiles.set(0x8000 + k, 9); // inactive team 9 ignored on tally!
+        }
+        expect(room.bulaTiles.size).toBe(1024);
+        const capTest = PacketWriter.withOpcode(139, 2);
+        capTest.u8(0); capTest.u8(2);
+        capTest.u8(99); capTest.u8(99); // new -> rejected by 1024 cap
+        capTest.u8(0); capTest.u8(0);   // existing -> allowed
+        a.chClient.send(capTest);
+        await b.chClient.waitOpcode(181);
+        expect(room.bulaTiles.size).toBe(1024);
+        expect(room.bulaTiles.has((99 << 8) | 99)).toBe(false);
+
+        expect(checkAndSettleMatch(srv78.world, room, { forceSingleSurvivor: true, reason: "timeout" })).toBe(true);
+        const r151Win = (await a.chClient.waitOpcode(151)).reader;
+        expect(r151Win.u8()).toBe(1); // Team 1 wins! (inactive team 9's tiles ignored)
+        r151Win.u8();
+        expect(r151Win.u8()).toBe(0); // NOT a draw
+      } finally {
+        a.chClient.close();
+        b.chClient.close();
+      }
+
+      // (2) Mode 10 (CSurvivalComponent): non-host respawn (CS 145 -> SC 155 death counter), SC 151 survivalB & timeout kill-lead victory
+      const s0 = await loginAndEnterChannel(srv78, "p78_s0", "pass1234", 1);
+      const s1 = await loginAndEnterChannel(srv78, "p78_s1", "pass1234", 1);
+      const s2 = await loginAndEnterChannel(srv78, "p78_s2", "pass1234", 1);
+      try {
+        const cr = PacketWriter.withOpcode(75, 2);
+        cr.str("P78Surv"); cr.str(""); cr.u8(10); cr.u8(1); cr.u8(0); // gameMode=10 CSurvivalComponent
+        s0.chClient.send(cr);
+        const r82 = (await s0.chClient.waitOpcode(82)).reader;
+        expect(r82.u8()).toBe(0);
+        const rid = r82.u16();
+        const rkey = r82.u32();
+        for (const g of [s1, s2]) {
+          const jn = PacketWriter.withOpcode(76, 2);
+          jn.u16(rid); jn.u32(rkey); jn.u8(0); jn.u8(1); jn.u8(0);
+          g.chClient.send(jn);
+          expect((await g.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+        }
+        // Put s2 on Team 1 as well so killing s1 leaves Team 1 alive during respawn
+        const tm = PacketWriter.withOpcode(87, 2); tm.u8(0x01);
+        s2.chClient.send(tm);
+        await s0.chClient.waitOpcode(107);
+        for (const g of [s1, s2]) {
+          const rdy = PacketWriter.withOpcode(85, 2); rdy.u8(0); rdy.u8(1);
+          g.chClient.send(rdy);
+        }
+        await pingSync(s2.chClient, 10);
+        s0.chClient.send(PacketWriter.withOpcode(93, 2));
+        await s0.chClient.waitOpcode(115);
+        await s1.chClient.waitOpcode(115);
+        await s2.chClient.waitOpcode(115);
+        await drain(s0.chClient); await drain(s1.chClient); await drain(s2.chClient);
+
+        const sRoom = srv78.world.getRoom(1, rid)!;
+        expect(sRoom.gameMode).toBe(10);
+        sRoom.matchStarted = true;
+
+        // Kill s1 (slot 1) by s0 (slot 0) TWICE; non-host s1 self-respawns via CS 145 each time
+        for (let d = 1; d <= 2; d++) {
+          const die = PacketWriter.withOpcode(113, 2);
+          die.u8((0x04 << 4) | 1); die.u16(100); die.u16(100); die.u8(0); die.u8(0);
+          s1.chClient.send(die);
+          await s0.chClient.waitOpcode(147);
+          expect(sRoom.slots[1]!.alive).toBe(false);
+          expect(sRoom.slots[1]!.deaths).toBe(d);
+
+          const resp = PacketWriter.withOpcode(145, 2); resp.u8(1);
+          s1.chClient.send(resp);
+          const p155 = (await s0.chClient.waitOpcode(155)).reader;
+          expect([p155.u8(), p155.u8(), p155.u8(), p155.u8(), p155.u8()]).toEqual([0xff, 1, 0, 0, d]);
+          expect(sRoom.slots[1]!.alive).toBe(true);
+        }
+
+        // Timeout with all 3 alive: Team 0 (2 kills) strictly beats Team 1 (0 kills)
+        expect(checkAndSettleMatch(srv78.world, sRoom, { forceSingleSurvivor: true, reason: "timeout" })).toBe(true);
+        const res10 = parseSurvivalSc151((await s0.chClient.waitOpcode(151)).reader);
+        expect(res10.isDraw).toBe(false);
+        expect(res10.winTeam).toBe(0);
+        expect(res10.slots[0]!.survivalA).toBe(2);
+        expect(res10.slots[0]!.survivalB).toBe(0);
+        expect(res10.slots[1]!.survivalA).toBe(0);
+        expect(res10.slots[1]!.survivalB).toBe(2);
+
+        // Return to prepare room clears sl.deaths
+        for (const c of [s0, s1, s2]) c.chClient.send(PacketWriter.withOpcode(146, 2));
+        await s0.chClient.waitOpcode(156);
+        expect(sRoom.slots[1]!.deaths).toBe(0);
+
+        // Round 2: tied kills (1-1) on timeout -> draw
+        await drain(s0.chClient); await drain(s1.chClient); await drain(s2.chClient);
+        for (const g of [s1, s2]) {
+          const rdy = PacketWriter.withOpcode(85, 2); rdy.u8(0); rdy.u8(1);
+          g.chClient.send(rdy);
+        }
+        await pingSync(s2.chClient, 11);
+        s0.chClient.send(PacketWriter.withOpcode(93, 2));
+        await s0.chClient.waitOpcode(115);
+        await drain(s0.chClient);
+        sRoom.slots[0]!.kills = 1;
+        sRoom.slots[2]!.kills = 1;
+        expect(checkAndSettleMatch(srv78.world, sRoom, { forceSingleSurvivor: true, reason: "timeout" })).toBe(true);
+        const tie10 = parseSurvivalSc151((await s0.chClient.waitOpcode(151)).reader);
+        expect(tie10.isDraw).toBe(true);
+        expect(tie10.winTeam).toBe(0);
+      } finally {
+        s0.chClient.close();
+        s1.chClient.close();
+        s2.chClient.close();
+      }
+
+      // (3) Cross-service Market SC 281/282 sync + CS 338 notice type separation + CS 295 intro burst limit
+      const seller = await loginAndEnterChannel(srv78, "p78_sel", "pass1234", 1);
+      const buyer = await loginAndEnterChannel(srv78, "p78_buy", "pass1234", 1);
+      const shopS = await openShop("p78_sel", seller.authKey);
+      const shopB = await openShop("p78_buy", buyer.authKey);
+      try {
+        const chS = srv78.db.getCharacterByNickname("p78_sel")!;
+        const chB = srv78.db.getCharacterByNickname("p78_buy")!;
+        const item = srv78.db.addInventoryItem(chS.id, 2001, 1, Date.now() + 86_400_000);
+
+        // Seller lists item via channel
+        const ls = PacketWriter.withOpcode(329, 2); ls.u32(item.uid); ls.u32(1000);
+        seller.chClient.send(ls);
+        expect((await seller.chClient.waitOpcode(284)).reader.u16()).toBe(0);
+        const listings = srv78.db.searchMarket("", [2001], 0, 10, 0);
+        expect(listings.length).toBe(1);
+        const listingId = listings[0]!.id;
+
+        // Buyer buys via channel -> buyer's open shopB gets live SC 281(19_000); seller's shopS gets SC 290 + SC 282(950)
+        const buy = PacketWriter.withOpcode(333, 2); buy.u32(listingId);
+        buyer.chClient.send(buy);
+        expect((await buyer.chClient.waitOpcode(288)).reader.u16()).toBe(0);
+        expect((await shopB.waitOpcode(281)).reader.u32()).toBe(19_000);
+        await shopS.waitOpcode(290);
+        expect((await shopS.waitOpcode(282)).reader.u32()).toBe(950);
+
+        // Seller claims proceeds via channel -> seller's open shopS gets live SC 281(20_950) + SC 282(0)
+        const cl = PacketWriter.withOpcode(332, 2); cl.u8(0); cl.u32(950);
+        seller.chClient.send(cl);
+        expect((await seller.chClient.waitOpcode(287)).reader.u16()).toBe(0);
+        expect((await shopS.waitOpcode(281)).reader.u32()).toBe(20_950);
+        expect((await shopS.waitOpcode(282)).reader.u32()).toBe(0);
+        expect(srv78.db.getCharacterById(chS.id)!.lucci).toBe(20_950);
+        expect(srv78.db.getCharacterById(chB.id)!.lucci).toBe(19_000);
+
+        // CS 338 notice type separation: action=4 (edit) and action=3 (delete) reject regular BBS post (is_notice=0)
+        const gc = PacketWriter.withOpcode(342, 2);
+        gc.str("p78_sel"); gc.str("P78Guild"); gc.str("intro"); gc.str("notice"); gc.str("TW");
+        seller.chClient.send(gc);
+        expect((await seller.chClient.waitOpcode(296)).reader.u8()).toBe(1);
+        const gId = srv78.db.getCharacterById(chS.id)!.guild_id;
+        const bbsId = srv78.db.addGuildPost(gId, false, "p78_sel", "", "regular bbs", 200, chS.id)!;
+        const noticeId = srv78.db.addGuildPost(gId, true, "p78_sel", "OrigT", "OrigB", 200, chS.id)!;
+
+        const badEdit = PacketWriter.withOpcode(338, 2);
+        badEdit.u8(4); badEdit.u32(gId); badEdit.u32(bbsId); badEdit.str("HackedT"); badEdit.str("HackedB");
+        seller.chClient.send(badEdit);
+        const rBadEdit = (await seller.chClient.waitOpcode(309)).reader;
+        expect([rBadEdit.u8(), rBadEdit.u8()]).toEqual([4, 0]);
+        expect(srv78.db.getGuildPostById(gId, bbsId)!.body).toBe("regular bbs");
+
+        const badDel = PacketWriter.withOpcode(338, 2);
+        badDel.u8(3); badDel.u32(gId); badDel.u32(bbsId);
+        seller.chClient.send(badDel);
+        const rBadDel = (await seller.chClient.waitOpcode(309)).reader;
+        expect([rBadDel.u8(), rBadDel.u8()]).toEqual([3, 0]);
+        expect(srv78.db.getGuildPostById(gId, bbsId)).not.toBeNull();
+
+        // Legitimate notice edit & delete succeed
+        const okEdit = PacketWriter.withOpcode(338, 2);
+        okEdit.u8(4); okEdit.u32(gId); okEdit.u32(noticeId); okEdit.str("NewT"); okEdit.str("NewB");
+        seller.chClient.send(okEdit);
+        const rOkEdit = (await seller.chClient.waitOpcode(309)).reader;
+        expect([rOkEdit.u8(), rOkEdit.u8()]).toEqual([4, 1]);
+        expect(srv78.db.getGuildPostById(gId, noticeId)!.title).toBe("NewT");
+
+        const okDel = PacketWriter.withOpcode(338, 2);
+        okDel.u8(3); okDel.u32(gId); okDel.u32(noticeId);
+        seller.chClient.send(okDel);
+        const rOkDel = (await seller.chClient.waitOpcode(309)).reader;
+        expect([rOkDel.u8(), rOkDel.u8()]).toEqual([3, 1]);
+        expect(srv78.db.getGuildPostById(gId, noticeId)).toBeNull();
+
+        // CS 295 handleUpdateIntro obeys allowMemoBurst (maxMemosPerWindow=2 on buyer account)
+        for (let i = 1; i <= 3; i++) {
+          const ui = PacketWriter.withOpcode(295, 2);
+          ui.u8(0); ui.str(`bio-${i}`);
+          buyer.chClient.send(ui);
+        }
+        await pingSync(buyer.chClient, 12);
+        expect(srv78.db.getCharacterById(chB.id)!.intro).toBe("bio-2");
+      } finally {
+        shopS.close();
+        shopB.close();
+        seller.chClient.close();
+        buyer.chClient.close();
+      }
+    } finally {
+      srv78.stop();
+    }
+  });
 });

@@ -1066,6 +1066,7 @@ export function handleUpdateIntro(world: WorldState, session: ClientSession, r: 
   const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
+  if (!world.allowMemoBurst(p.account.id)) return;
   world.db.updateCharacterProfile(p.character.id, { intro });
   p.character.intro = intro;
   world.syncCharacterCache(p.character.id);

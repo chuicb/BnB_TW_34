@@ -621,6 +621,7 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
   } else if (subType === 0x4 && victim && victim.alive) {
     victim.alive = false;
     victim.trapped = false;
+    victim.deaths++;
     if (killerSlot !== 0xff && killerSlot !== slotIdx) {
       const killer = room.slots[killerSlot];
       if (
@@ -736,8 +737,9 @@ export function handleRespawn(world: WorldState, session: ClientSession, r: Pack
   if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
   const isHost = room.slots[room.hostSlot]?.session === session;
   if (!canControlSlot(room, session, slotIdx) && !isHost) return;
-  // Disallow non-host dead players from self-resurrecting in single-life modes.
-  if (!sl.alive && !isHost && room.gameMode !== 1) return;
+  // Disallow non-host dead players from self-resurrecting in single-life modes
+  // (Kart mode=1 and Survival CSurvivalComponent mode=10 support mid-round respawn).
+  if (!sl.alive && !isHost && room.gameMode !== 1 && room.gameMode !== 10) return;
   sl.alive = true;
   sl.trapped = false;
   const w = PacketWriter.withOpcode(155, 3);
@@ -745,7 +747,7 @@ export function handleRespawn(world: WorldState, session: ClientSession, r: Pack
   w.u8(slotIdx); // victimSlot
   w.u8(0); // killerScore
   w.u8(0); // extra
-  w.u8(0); // victimDeaths
+  w.u8(Math.min(99, Math.max(0, Math.trunc(sl.deaths)))); // victimDeaths (sub_540C4B renders 1..99 sprite)
   broadcastRoom(world, room, w);
 }
 
@@ -1129,6 +1131,34 @@ export function handleBonusRewardDrop(world: WorldState, session: ClientSession,
   broadcastRoom(world, room, w);
 }
 
+const MAX_BULA_TILES = 1024;
+
+function recordBulaTile(room: GameRoom, slotIdx: number, x: number, y: number): void {
+  if (room.gameMode !== 2) return;
+  const owner = room.slots[slotIdx];
+  if (!owner || (owner.state !== "player" && owner.state !== "ai")) return;
+  const key = ((y & 0xff) << 8) | (x & 0xff);
+  if (room.bulaTiles.has(key) || room.bulaTiles.size < MAX_BULA_TILES) {
+    room.bulaTiles.set(key, owner.teamId);
+  }
+}
+
+function pickStrictLeadingTeam(scores: Map<number, number>): number | null {
+  let bestTeam: number | null = null;
+  let bestScore = 0;
+  let tied = false;
+  for (const [teamId, score] of scores) {
+    if (score > bestScore) {
+      bestTeam = teamId;
+      bestScore = score;
+      tied = false;
+    } else if (score === bestScore && score > 0) {
+      tied = true;
+    }
+  }
+  return !tied && bestTeam !== null && bestScore > 0 ? bestTeam : null;
+}
+
 /**
  * C->S 139 (sub_514BC6): Paint / Bula tile report: u8 slotIdx, u8 cnt, cnt*(u8 x, u8 y)
  * -> S->C 181 (CBulaComponent::sub_5310DF: u8 cnt, cnt*(u8 x, u8 y, u8 slotIdx)).
@@ -1142,8 +1172,11 @@ export function handlePaintTiles(world: WorldState, session: ClientSession, r: P
   const w = PacketWriter.withOpcode(181, 3);
   w.u8(cnt);
   for (let i = 0; i < cnt; i++) {
-    w.u8(r.u8()); // tileX
-    w.u8(r.u8()); // tileY
+    const tx = r.u8(); // tileX
+    const ty = r.u8(); // tileY
+    recordBulaTile(room, slotIdx, tx, ty);
+    w.u8(tx);
+    w.u8(ty);
     w.u8(slotIdx);
   }
   broadcastRoom(world, room, w);
@@ -1164,7 +1197,10 @@ export function handleTerritoryCapture(world: WorldState, session: ClientSession
   const tileCnt = Math.min(r.u8(), Math.floor(r.remaining / 2));
   const tiles: Array<[number, number]> = [];
   for (let i = 0; i < tileCnt; i++) {
-    tiles.push([r.u8(), r.u8()]);
+    const ty = r.u8();
+    const tx = r.u8();
+    recordBulaTile(room, slot, tx, ty);
+    tiles.push([ty, tx]);
   }
   const objCnt = r.remaining >= 1 ? Math.min(r.u8(), Math.floor(r.remaining / 3)) : 0;
   const objs: Array<[number, number, number]> = [];
@@ -1404,10 +1440,35 @@ export function checkAndSettleMatch(
     isDraw = aliveCaptainTeams.size === 0;
     winTeam = isDraw ? 0xff : ([...aliveCaptainTeams][0] ?? 0);
   } else if (isTimeout && (aliveTeams.size !== 1 || activeSlots.length <= 1)) {
-    // Classic BnB timeout with >= 2 surviving teams (or solo AFK timeout) ends in a draw
-    // without wiping actual `sl.alive` flags on survivors.
-    isDraw = true;
-    winTeam = 0xff;
+    const activeTeams = new Set(activeSlots.map((s) => s.teamId));
+    let timeoutWinner: number | null = null;
+    if (activeSlots.length > 1 && activeTeams.size > 1) {
+      if (room.gameMode === 2 && room.bulaTiles.size > 0) {
+        // CBulaComponent (mode=2): team owning strictly more painted/captured tiles wins on timeout.
+        const tileScores = new Map<number, number>();
+        for (const teamId of room.bulaTiles.values()) {
+          if (!activeTeams.has(teamId)) continue;
+          tileScores.set(teamId, (tileScores.get(teamId) ?? 0) + 1);
+        }
+        timeoutWinner = pickStrictLeadingTeam(tileScores);
+      } else if (room.gameMode === 10) {
+        // CSurvivalComponent (mode=10): team with strictly more kills wins on timeout.
+        const killScores = new Map<number, number>();
+        for (const sl of activeSlots) {
+          killScores.set(sl.teamId, (killScores.get(sl.teamId) ?? 0) + Math.max(0, sl.kills));
+        }
+        timeoutWinner = pickStrictLeadingTeam(killScores);
+      }
+    }
+    if (timeoutWinner !== null) {
+      isDraw = false;
+      winTeam = timeoutWinner;
+    } else {
+      // Classic BnB timeout with >= 2 surviving teams (or tied scores / solo AFK timeout) ends in a draw
+      // without wiping actual `sl.alive` flags on survivors.
+      isDraw = true;
+      winTeam = 0xff;
+    }
   } else {
     isDraw = aliveTeams.size === 0;
     winTeam = isDraw ? 0xff : ([...aliveTeams][0] ?? 0);
@@ -1489,7 +1550,7 @@ export function checkAndSettleMatch(
             guildBonus,
             tailByte: 0,
             survivalA: Math.min(0xff, Math.max(0, Math.trunc(sl.kills))),
-            survivalB: sl.alive ? 0 : 1,
+            survivalB: Math.min(0xff, Math.max(0, sl.deaths > 0 ? Math.trunc(sl.deaths) : sl.alive ? 0 : 1)),
             captainFlag:
               room.gameMode === 12
                 ? sl.isCaptain && sl.alive && outcome === "win"
@@ -1627,10 +1688,15 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
   room.isPlaying = false;
   room.matchStarted = false;
   room.matchSettled = false;
+  room.brokenBricks.clear();
+  room.stageClearWave = 0;
+  room.stageClearNpcKills.clear();
+  room.bulaTiles.clear();
   room.allReadySinceMs = undefined;
   room.hostWarnedAtMs = undefined;
   for (const sl of room.slots) {
     sl.isCaptain = false;
+    sl.deaths = 0;
     if (sl.state === "player") {
       sl.ready = false;
       sl.loaded = false;

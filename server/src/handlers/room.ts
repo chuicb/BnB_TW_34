@@ -1263,6 +1263,7 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
   room.captainKillerSlot = 0xffffffff;
   room.stageClearWave = 0;
   room.stageClearNpcKills.clear();
+  room.bulaTiles.clear();
   world.clearRoomTimers(room);
   room.roundId = world.nextRoundNumber();
   room.randSeed = randomBytes(4).readUInt32LE(0);
@@ -1276,6 +1277,7 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
     sl.alive = occupied;
     sl.trapped = false;
     sl.kills = 0;
+    sl.deaths = 0;
     sl.loaded = sl.state !== "player";
     sl.endAcked = sl.state !== "player";
     sl.lives = 1;

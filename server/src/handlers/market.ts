@@ -20,6 +20,7 @@ import { itemCategoryToMarketTab } from "../data/catalogs.ts";
 import { isInventoryEquipped, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
+import { pushShopLucci } from "./common.ts";
 import { sendFullInventory } from "./login.ts";
 
 /** C->S 321 / 327: Enter market -> S->C 281 (myLucci) + S->C 282 (claimable) + S->C 291 (active listings). */
@@ -180,6 +181,16 @@ export function handleMarketClaim(world: WorldState, session: ClientSession, r: 
   const p282 = PacketWriter.withOpcode(282, 3);
   p282.u32(remaining);
   session.send(p282);
+
+  if (session.service !== "shop" && claimed > 0) {
+    pushShopLucci(world, p.character.id, ch.lucci, session);
+    const otherShop = world.findOnlineOnService(p.character.id, "shop");
+    if (otherShop && otherShop !== session && !otherShop.closed) {
+      const s282 = PacketWriter.withOpcode(282, 3);
+      s282.u32(remaining);
+      otherShop.send(s282);
+    }
+  }
 }
 
 /**
@@ -223,10 +234,13 @@ export function handleMarketBuy(world: WorldState, session: ClientSession, r: Pa
   p281.u32(res.buyerLucci);
   session.send(p281);
   sendFullInventory(world, session);
+  if (session.service !== "shop") {
+    pushShopLucci(world, p.character.id, res.buyerLucci, session);
+  }
 
   // Live seller notification on Shop/Market stage (only CShopStageNew & CUserMarketStage handle SC 290)
   const sellerShop = world.findOnlineOnService(res.listing.seller_id, "shop");
-  if (sellerShop) {
+  if (sellerShop && !sellerShop.closed) {
     const p290 = PacketWriter.withOpcode(290, 3);
     p290.str(res.listing.seller_name);
     p290.u32(1);

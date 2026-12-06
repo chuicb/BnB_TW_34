@@ -85,6 +85,8 @@ export interface RoomSlot {
   alive: boolean;
   trapped: boolean;
   kills: number;
+  /** Number of eliminations suffered this round (CSurvivalComponent S->C 155 & S->C 151 survivalB). */
+  deaths: number;
   loaded: boolean;
   endAcked: boolean;
   lives: number;
@@ -151,6 +153,8 @@ export interface GameRoom {
   stageClearWave: number;
   /** Deduplicated destroyed NPC sync object IDs (`C->S 138`) this round (`gameMode === 14`). */
   stageClearNpcKills: Set<number>;
+  /** Painted/captured tile ownership `((y & 0xff) << 8) | (x & 0xff) -> teamId` (`gameMode === 2` CBulaComponent). */
+  bulaTiles: Map<number, number>;
   /** One-shot map-load timeout timer (auto-starts round if a player stalls without C->S 130). */
   matchLoadTimer?: ReturnType<typeof setTimeout>;
   /** Wall-clock ms when all non-host human slots became ready in a waiting battle room (AFK host tracker). */
@@ -886,6 +890,7 @@ export class WorldState {
         alive: false,
         trapped: false,
         kills: 0,
+        deaths: 0,
         loaded: false,
         endAcked: false,
         lives: 1,
@@ -929,6 +934,7 @@ export class WorldState {
       captainKillerSlot: 0xffffffff,
       stageClearWave: 0,
       stageClearNpcKills: new Set(),
+      bulaTiles: new Map(),
     };
     rooms.set(roomId, room);
     return room;

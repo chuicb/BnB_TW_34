@@ -801,13 +801,18 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
         }
       }
     } else if (action === 3 && isOfficer && r.remaining >= 4) {
-      ok = world.db.deleteGuildPost(guildId, r.u32());
+      const postId = r.u32();
+      const post = world.db.getGuildPostById(guildId, postId);
+      if (post && post.is_notice === 1) {
+        ok = world.db.deleteGuildPost(guildId, postId);
+      }
     } else if (action === 4 && isOfficer && r.remaining >= 8) {
       const postId = r.u32();
       const title = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60));
       if (r.remaining >= 2) {
         const body = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 400));
-        if ((title.length > 0 || body.length > 0) && world.allowMemoBurst(p.account.id)) {
+        const post = world.db.getGuildPostById(guildId, postId);
+        if (post && post.is_notice === 1 && (title.length > 0 || body.length > 0) && world.allowMemoBurst(p.account.id)) {
           ok = world.db.editGuildPost(guildId, postId, title, body);
         }
       }
