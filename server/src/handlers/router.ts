@@ -444,6 +444,7 @@ export async function dispatchClientPacket(
       shop.handleShopBanner(world, session);
       return;
     case 272:
+      if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
       shop.handleQueryBalance(world, session);
       return;
     case 273:

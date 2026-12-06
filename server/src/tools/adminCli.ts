@@ -653,19 +653,24 @@ export async function runAdminCommand(
         throw new Error(`Invalid --expire-hours (must be 0..${MAX_BAN_HOURS}): ${flags.get("expire-hours")}`);
       }
       const expiresAt = expireHours > 0 ? Date.now() + expireHours * 3_600_000 : 0;
-      db.db
-        .query(
-          `INSERT INTO coupons (code, item_id, quantity, days, max_uses, used_count, expires_at)
-           VALUES (?, ?, ?, ?, ?, 0, ?)
-           ON CONFLICT(code) DO UPDATE SET
-             item_id = excluded.item_id,
-             quantity = excluded.quantity,
-             days = excluded.days,
-             max_uses = excluded.max_uses,
-             expires_at = excluded.expires_at`,
-        )
-        .run(code, itemId, qty, days, maxUses, expiresAt);
-      const base = `Saved coupon ${code}: itemId=${itemId} qty=${qty} days=${days} maxUses=${maxUses}`;
+      const canonicalCode = db.db.transaction(() => {
+        const existing = db.getCouponByCode(code);
+        const targetCode = existing?.code ?? code;
+        db.db
+          .query(
+            `INSERT INTO coupons (code, item_id, quantity, days, max_uses, used_count, expires_at)
+             VALUES (?, ?, ?, ?, ?, 0, ?)
+             ON CONFLICT(code) DO UPDATE SET
+               item_id = excluded.item_id,
+               quantity = excluded.quantity,
+               days = excluded.days,
+               max_uses = excluded.max_uses,
+               expires_at = excluded.expires_at`,
+          )
+          .run(targetCode, itemId, qty, days, maxUses, expiresAt);
+        return targetCode;
+      })();
+      const base = `Saved coupon ${canonicalCode}: itemId=${itemId} qty=${qty} days=${days} maxUses=${maxUses}`;
       return expiresAt > 0 ? `${base} expiresAt=${formatIsoSafe(expiresAt)}` : base;
     }
 

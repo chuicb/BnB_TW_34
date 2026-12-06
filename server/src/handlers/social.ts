@@ -235,6 +235,7 @@ export function handleDeleteAllMemos(world: WorldState, session: ClientSession, 
 /** C->S 393: Mark memo read -> update DB + refresh unread S->C 246. */
 export function handleMarkMemoRead(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.primary || r.remaining < 6) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const userNick = r.str();
   const resolved = resolveSessionPlayerByNick(session, userNick);
   if (!resolved || r.remaining < 4) return;
@@ -520,6 +521,7 @@ export function handleCoupleBreak(world: WorldState, session: ClientSession, r: 
 /** C->S 349: Check guild name duplicate -> S->C 304 (sub_5AE71D: 1=IsExistGuild, 0=available). */
 export function handleGuildCheckName(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 4) return;
+  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   r.str(); // userName
   if (r.remaining < 2) return;
   const guildName = r.str().trim();

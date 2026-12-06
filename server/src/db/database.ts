@@ -609,6 +609,20 @@ export class GameDatabase {
     return row?.name ?? "";
   }
 
+  /** Create a short-lived per-snapshot cached guild-name lookup (skips `guildId <= 0`). */
+  public createGuildNameLookup(): (guildId: number) => string {
+    const cache = new Map<number, string>();
+    return (guildId: number): string => {
+      if (guildId <= 0) return "";
+      let name = cache.get(guildId);
+      if (name === undefined) {
+        name = this.getGuildName(guildId);
+        cache.set(guildId, name);
+      }
+      return name;
+    };
+  }
+
   public updateCharacterCharId(charId: number, selectedChar: number): void {
     if (!Number.isFinite(selectedChar)) return;
     this.db.query("UPDATE characters SET char_id = ? WHERE id = ?").run(clampInt(selectedChar, 0, 0, 0xff), charId);
@@ -905,10 +919,10 @@ export class GameDatabase {
         const rows = this.db
           .query(
             `SELECT quantity FROM inventory
-             WHERE char_id = ? AND item_id = ? AND equip_slot = 255 AND expire_ms = 0 AND custom_text = ''
+             WHERE char_id = ? AND item_id = ? AND equip_slot = 255 AND expire_ms = 0 AND custom_text = '' AND quantity < ?
              ORDER BY uid ASC LIMIT 256`,
           )
-          .all(charId, safeItemId) as Array<{ quantity: number }>;
+          .all(charId, safeItemId, MAX_U32) as Array<{ quantity: number }>;
         qtys = rows.map((r) => r.quantity);
         simStacks.set(safeItemId, qtys);
       }
@@ -1168,8 +1182,12 @@ export class GameDatabase {
   }
 
   public setCouponExpiry(code: string, expiresAt: number): boolean {
+    const trimmed = code.trim();
+    if (!trimmed) return false;
     const safeExp = Number.isFinite(expiresAt) ? Math.max(0, Math.trunc(expiresAt)) : 0;
-    const res = this.db.query("UPDATE coupons SET expires_at = ? WHERE code = ?").run(safeExp, code.trim());
+    const res = this.db
+      .query("UPDATE coupons SET expires_at = ? WHERE code = ? COLLATE NOCASE")
+      .run(safeExp, trimmed);
     return res.changes > 0;
   }
 
@@ -2123,22 +2141,33 @@ export class GameDatabase {
       }
       // Real CA.exe C->S 332 (sub_5DF3EA L422964): u8 playerIdx, u32 withdrawAmount (j__atol from edit box).
       // Always honor withdrawAmount first so listing id=1 never shadows withdrawing 1 Lucci!
-      const rows = this.db
-        .query("SELECT id, price FROM market_listings WHERE seller_id = ? AND status = 1 ORDER BY id ASC LIMIT 1000")
-        .all(sellerId) as Array<{ id: number; price: number }>;
+      // Drain in bounded 1,000-row cursor chunks and credit only `req - need` so >1,000 sold rows can never print Lucci.
       let need = req;
-      for (const row of rows) {
-        if (need <= 0) break;
-        if (row.price <= need) {
-          this.db.query("UPDATE market_listings SET status = 3 WHERE id = ?").run(row.id);
-          need -= row.price;
-        } else {
-          this.db.query("UPDATE market_listings SET price = ? WHERE id = ?").run(row.price - need, row.id);
-          need = 0;
+      let lastId = 0;
+      while (need > 0) {
+        const rows = this.db
+          .query(
+            "SELECT id, price FROM market_listings WHERE seller_id = ? AND status = 1 AND id > ? ORDER BY id ASC LIMIT 1000",
+          )
+          .all(sellerId, lastId) as Array<{ id: number; price: number }>;
+        if (rows.length === 0) break;
+        for (const row of rows) {
+          lastId = row.id;
+          if (need <= 0) break;
+          if (row.price <= need) {
+            this.db.query("UPDATE market_listings SET status = 3 WHERE id = ?").run(row.id);
+            need -= row.price;
+          } else {
+            this.db.query("UPDATE market_listings SET price = ? WHERE id = ?").run(row.price - need, row.id);
+            need = 0;
+          }
         }
       }
-      this.adjustLucci(sellerId, req);
-      return { claimed: req, remaining: this.getClaimableMarketLucci(sellerId) };
+      const claimed = req - need;
+      if (claimed > 0) {
+        this.adjustLucci(sellerId, claimed);
+      }
+      return { claimed, remaining: this.getClaimableMarketLucci(sellerId) };
     })();
   }
 

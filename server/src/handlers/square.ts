@@ -124,16 +124,7 @@ export function handleSquareSyncRequest(world: WorldState, session: ClientSessio
   if (!session.isAuthenticated || !session.primary) return;
   if (!world.allowQueryBurst(session.primary.account.id)) return;
   const now = Date.now();
-  const guildNameCache = new Map<number, string>();
-  const getGuildNameCached = (guildId: number): string => {
-    if (guildId <= 0) return "";
-    let name = guildNameCache.get(guildId);
-    if (name === undefined) {
-      name = world.db.getGuildName(guildId);
-      guildNameCache.set(guildId, name);
-    }
-    return name;
-  };
+  const getGuildNameCached = world.db.createGuildNameLookup();
   const entries: Array<{
     sp: SquarePlayerState;
     ch: NonNullable<ReturnType<WorldState["db"]["getCharacterById"]>>;

@@ -38,16 +38,7 @@ export function handleAllUsersPage(world: WorldState, session: ClientSession, r:
     .flatMap((s) => s.players.map((p) => p.character));
   const slice = entries.slice(pageIdx * USERS_PER_PAGE, pageIdx * USERS_PER_PAGE + USERS_PER_PAGE);
 
-  const guildNameCache = new Map<number, string>();
-  const getGuildNameCached = (guildId: number): string => {
-    if (guildId <= 0) return "";
-    let name = guildNameCache.get(guildId);
-    if (name === undefined) {
-      name = world.db.getGuildName(guildId);
-      guildNameCache.set(guildId, name);
-    }
-    return name;
-  };
+  const getGuildNameCached = world.db.createGuildNameLookup();
   const w = PacketWriter.withOpcode(72, 3);
   w.u16(pageIdx);
   w.u8(slice.length);
@@ -98,16 +89,7 @@ export function handleWaitingUserList(world: WorldState, session: ClientSession,
   const entries = lobbySessions.flatMap((s) => s.players.map((p) => p.character));
   const slice = entries.slice(pageIdx * USERS_PER_PAGE, pageIdx * USERS_PER_PAGE + USERS_PER_PAGE);
 
-  const guildNameCache = new Map<number, string>();
-  const getGuildNameCached = (guildId: number): string => {
-    if (guildId <= 0) return "";
-    let name = guildNameCache.get(guildId);
-    if (name === undefined) {
-      name = world.db.getGuildName(guildId);
-      guildNameCache.set(guildId, name);
-    }
-    return name;
-  };
+  const getGuildNameCached = world.db.createGuildNameLookup();
   const w = PacketWriter.withOpcode(69, 3);
   w.u16(pageIdx);
   w.u8(slice.length);
@@ -328,7 +310,8 @@ export function handleRequestMarketRedirect(world: WorldState, session: ClientSe
 
 /** C->S 388: Lobby requests redirect to Square server -> S->C 373 (sub_4E789C). */
 export function handleRequestSquareRedirect(world: WorldState, session: ClientSession): void {
-  if (!session.isAuthenticated || session.roomId !== null) return;
+  if (!session.isAuthenticated || !session.primary || session.roomId !== null) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const sq = world.config.channels.find((c) => c.isSquare);
   if (sq) {
     const selfAccountIds = new Set(session.players.map((pl) => pl.account.id));

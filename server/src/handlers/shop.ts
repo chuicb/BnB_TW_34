@@ -1384,6 +1384,7 @@ export function handleShopExtQuery(
     return;
   } else if (opcode === 314) {
     // C->S 314 (sub_4C48B5 L175140) sets CUserMap[2572]=1; S->C 256 (sub_4C51BC L175642) clears it!
+    if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
     sendLobbySelfInfo(world, session);
   } else if (opcode === 315) {
     // CBasketDlg::sub_646201 (L516785, "BasketDlgBreakingEgg"):
@@ -1462,6 +1463,7 @@ export function handleShopExtQuery(
   } else if (opcode === 316) {
     // CBasketDlg::sub_6451E1 (L516127, empty request sent on dialog open right before C->S 317)
     // -> S->C 259 (sub_64436D -> sub_644346 sets loaded flag this[52]=1): u32 cnt, cnt*(u32 itemId, u32 qty)
+    if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
     const w = PacketWriter.withOpcode(259, 3);
     const entries = world.eggPool?.entries ?? [];
     w.u32(entries.length);
@@ -1472,6 +1474,7 @@ export function handleShopExtQuery(
     session.send(w);
   } else if (opcode === 317) {
     // CBasketDlg::sub_6451E1 (L516130: u8 playerIdx) -> S->C 258 (sub_646C3A)
+    if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
     const playerIdx = r.remaining >= 1 ? r.u8() : 0;
     sendBasketList(world, session, playerIdx);
   } else if (opcode === 318) {
@@ -1510,6 +1513,7 @@ export function handleShopExtQuery(
 
 /** C->S 258 (sub_6186BD L474697): Request packagemap.ini SmartStream -> S->C 66 (direct SmartStream). */
 export function handleShopBanner(world: WorldState, session: ClientSession): void {
+  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   const p66 = PacketWriter.withOpcode(66, 3);
   p66.smartStream(world.packageMapStream.encoded);
   session.send(p66);

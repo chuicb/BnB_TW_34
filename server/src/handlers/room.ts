@@ -1416,6 +1416,7 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
   const w = PacketWriter.withOpcode(115, 3);
   if (isTenSlotChannel(room.channelType)) {
     const now = Date.now();
+    const getGuildNameCached = world.db.createGuildNameLookup();
     for (let i = 0; i < 10; i++) {
       const sl = room.slots[i]!;
       const ch = sl.state === "player" ? world.db.getCharacterById(sl.charId) : null;
@@ -1426,7 +1427,7 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
         const inv = world.db.getEquippedInventory(sl.charId, now);
         w.u8(0); // occupied player
         w.u32(sl.authKey);
-        writeUserSummary(w, ch, world.db.getGuildName(ch.guild_id), room.channelType);
+        writeUserSummary(w, ch, getGuildNameCached(ch.guild_id), room.channelType);
         w.raw(makeSlotState3(false, sl.selectedChar, sl.teamId, true, sl.slotIdx === room.hostSlot));
         w.u8(sl.teamId);
         // HasFlag(13) TW=True

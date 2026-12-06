@@ -27516,4 +27516,182 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv99.stop();
     }
   });
+
+  test("116) Phase 100: claimMarketProceeds >1000-row partial withdrawal conservation, case-insensitive setCouponExpiry/create-coupon, >256 saturated stacks slot count & final 9 allowQueryBurst sites", async () => {
+    const baseCfg = loadConfig({ dbPath: ":memory:" });
+    const srv100 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        rateLimits: {
+          ...baseCfg.rateLimits,
+          queryWindowMs: 60_000,
+          maxQueriesPerWindow: 9,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    try {
+      const u1 = await loginAndEnterChannel(srv100, "p100_u1", "pw100", 1);
+      openClients.push(u1.chClient);
+      const ch1 = srv100.db.getCharacterByNickname("p100_u1")!;
+
+      // 1) claimMarketProceeds partial withdrawal across >1,000 sold rows (1,050 * 10 = 10,500 Lucci)
+      const beforeLucci = ch1.lucci;
+      const now = Date.now();
+      srv100.db.db.transaction(() => {
+        const ins = srv100.db.db.query(
+          `INSERT INTO market_listings
+             (seller_id, item_id, main_cat, sub_cat, price, quantity, item_expire_ms, custom_text, status, expires_at, created_at)
+           VALUES (?, 1001, 0, 0, 10, 1, 0, '', 1, ?, ?)`,
+        );
+        for (let i = 0; i < 1_050; i++) {
+          ins.run(ch1.id, now + 86_400_000, now);
+        }
+      })();
+      expect(srv100.db.getClaimableMarketLucci(ch1.id)).toBe(10_500);
+      const partial = srv100.db.claimMarketProceeds(ch1.id, 10_495);
+      expect(partial).toEqual({ claimed: 10_495, remaining: 5 });
+      expect(srv100.db.getCharacterById(ch1.id)!.lucci).toBe(beforeLucci + 10_495);
+      const leftRows = srv100.db.db
+        .query("SELECT price FROM market_listings WHERE seller_id = ? AND status = 1")
+        .all(ch1.id) as Array<{ price: number }>;
+      expect(leftRows).toEqual([{ price: 5 }]);
+      // Withdraw final 5 Lucci -> exact conservation (10,495 + 5 = 10,500)
+      expect(srv100.db.claimMarketProceeds(ch1.id, 5)).toEqual({ claimed: 5, remaining: 0 });
+      expect(srv100.db.getCharacterById(ch1.id)!.lucci).toBe(beforeLucci + 10_500);
+
+      // 2) setCouponExpiry COLLATE NOCASE + empty-code rejection + adminCli create-coupon in-place mixed-case update
+      srv100.db.db
+        .query(
+          "INSERT INTO coupons (code, item_id, quantity, days, max_uses, used_count, expires_at) VALUES (?, 1001, 2, 0, 10, 0, 0)",
+        )
+        .run("MixedCase100");
+      expect(srv100.db.setCouponExpiry("   ", now + 60_000)).toBe(false);
+      expect(srv100.db.setCouponExpiry("mixedcase100", now + 123_456)).toBe(true);
+      expect(srv100.db.getCouponByCode("MIXEDCASE100")?.expires_at).toBe(now + 123_456);
+      const out = await runAdminCommand(srv100.db, [
+        "create-coupon",
+        "mixedcase100",
+        "1002",
+        "--qty",
+        "7",
+        "--max-uses",
+        "25",
+      ]);
+      expect(out).toContain("Saved coupon MixedCase100: itemId=1002 qty=7");
+      const matchingCoupons = srv100.db.db
+        .query("SELECT code, item_id, quantity FROM coupons WHERE code = ? COLLATE NOCASE")
+        .all("mixedcase100") as Array<{ code: string; item_id: number; quantity: number }>;
+      expect(matchingCoupons).toEqual([{ code: "MixedCase100", item_id: 1002, quantity: 7 }]);
+
+      // 3) countNewInventorySlotsNeeded skips >=256 saturated MAX_U32 stacks to find the 261st partial stack
+      srv100.db.db.query("DELETE FROM inventory WHERE char_id = ?").run(ch1.id);
+      srv100.db.db.transaction(() => {
+        const ins = srv100.db.db.query(
+          `INSERT INTO inventory (char_id, item_id, equip_slot, quantity, custom_text, expire_ms, flags)
+           VALUES (?, 1001, 255, ?, '', 0, 0)`,
+        );
+        for (let i = 0; i < 260; i++) ins.run(ch1.id, 0xffff_ffff);
+        ins.run(ch1.id, 10);
+      })();
+      const stackSet = new Set([1001]);
+      expect(srv100.db.countNewInventorySlotsNeeded(ch1.id, [{ itemId: 1001, quantity: 5 }], stackSet)).toBe(0);
+      expect(
+        srv100.db.countNewInventorySlotsNeeded(ch1.id, [{ itemId: 1001, quantity: 0xffff_fff6 }], stackSet),
+      ).toBe(1);
+      srv100.db.db.query("DELETE FROM inventory WHERE char_id = ?").run(ch1.id);
+
+      // 4) createGuildNameLookup caches repeated guild lookups & skips guildId <= 0
+      const g100 = srv100.db.createGuild(ch1.id, "P100Guild", "intro", "notice", "P00", 50)!;
+      const lookup = srv100.db.createGuildNameLookup();
+      expect(lookup(0)).toBe("");
+      expect(lookup(-5)).toBe("");
+      expect(lookup(g100.id)).toBe("P100Guild");
+      expect(lookup(g100.id)).toBe("P100Guild");
+
+      // 5) Final 9 allowQueryBurst sites: all 9 succeed once (quota=9), then all 9 are dropped (+9 queryRateLimited)
+      const send258 = () => u1.chClient.send(PacketWriter.withOpcode(258, 2));
+      const send272 = () => u1.chClient.send(PacketWriter.withOpcode(272, 2));
+      const send314 = () => u1.chClient.send(PacketWriter.withOpcode(314, 2));
+      const send316 = () => u1.chClient.send(PacketWriter.withOpcode(316, 2));
+      const send317 = () => {
+        const w = PacketWriter.withOpcode(317, 2);
+        w.u8(0);
+        u1.chClient.send(w);
+      };
+      const send321 = () => u1.chClient.send(PacketWriter.withOpcode(321, 2));
+      const send349 = () => {
+        const w = PacketWriter.withOpcode(349, 2);
+        w.str("p100_u1").str("P100Guild");
+        u1.chClient.send(w);
+      };
+      const send388 = () => u1.chClient.send(PacketWriter.withOpcode(388, 2));
+      const send393 = () => {
+        const w = PacketWriter.withOpcode(393, 2);
+        w.str("p100_u1").u32(0);
+        u1.chClient.send(w);
+      };
+
+      const q0 = srv100.world.metrics.queryRateLimited;
+      send258();
+      await u1.chClient.waitOpcode(66);
+      send272();
+      await u1.chClient.waitOpcode(199);
+      send314();
+      await u1.chClient.waitOpcode(256);
+      send316();
+      await u1.chClient.waitOpcode(259);
+      send317();
+      await u1.chClient.waitOpcode(258);
+      send321();
+      await u1.chClient.waitOpcode(291);
+      send349();
+      expect((await u1.chClient.waitOpcode(304)).reader.u8()).toBe(1);
+      send388();
+      await u1.chClient.waitOpcode(373);
+      send393();
+      await u1.chClient.waitOpcode(246);
+      expect(srv100.world.metrics.queryRateLimited).toBe(q0);
+
+      // Quota (9/9) exhausted -> all 9 dropped (+9)
+      send258();
+      send272();
+      send314();
+      send316();
+      send317();
+      send321();
+      send349();
+      send388();
+      send393();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(srv100.world.metrics.queryRateLimited).toBe(q0 + 9);
+
+      // Internal post-purchase handleQueryBalance push (S->C 199) remains unconditional even when CS 272 quota is exhausted!
+      const buy = PacketWriter.withOpcode(273, 2);
+      buy.u32(1001).u32(0);
+      u1.chClient.send(buy);
+      expect((await u1.chClient.waitOpcode(200)).reader.u8()).toBe(0);
+      await u1.chClient.waitOpcode(199);
+      expect(srv100.world.metrics.queryRateLimited).toBe(q0 + 9);
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv100.stop();
+    }
+  });
 });

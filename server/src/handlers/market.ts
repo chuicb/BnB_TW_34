@@ -27,6 +27,7 @@ import { sendFullInventory } from "./login.ts";
 export function handleMarketEnter(world: WorldState, session: ClientSession): void {
   const p = session.primary;
   if (!p) return;
+  if (!world.allowQueryBurst(p.account.id)) return;
   const reclaimed = world.db.reclaimExpiredMarketListings(Date.now(), world.stackableItemIds);
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
