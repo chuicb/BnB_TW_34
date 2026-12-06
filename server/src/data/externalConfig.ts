@@ -224,7 +224,10 @@ function parseChannel(raw: unknown, idx: number, defaultChannelPort: number, def
   const p = `channels[${idx}]`;
   if (!isRecord(raw)) throw new Error(`${p} must be an object`);
   assertAllowedKeys(raw, ALLOWED_CHANNEL_KEYS, p);
-  const isSquare = raw.isSquare === undefined ? undefined : Boolean(raw.isSquare);
+  if (raw.isSquare !== undefined && typeof raw.isSquare !== "boolean") {
+    throw new Error(`${p}.isSquare must be boolean`);
+  }
+  const isSquare = raw.isSquare;
   const minLevel = readInt(raw, "minLevel", 0, 999, p);
   const maxLevel = readInt(raw, "maxLevel", minLevel, 999, p);
   const port =
@@ -513,7 +516,18 @@ export function parseExternalConfigJson(
   }
   if (root.extraPackages !== undefined) {
     if (!Array.isArray(root.extraPackages)) throw new Error("root.extraPackages must be an array");
-    out.extraPackages = root.extraPackages.map((pkg, i) => parsePackageEntry(pkg, i));
+    const seenPkgPairs = new Set<string>();
+    out.extraPackages = root.extraPackages.map((pkg, i) => {
+      const parsed = parsePackageEntry(pkg, i);
+      const pairKey = `${parsed.packageItemId}:${parsed.childItemId}`;
+      if (seenPkgPairs.has(pairKey)) {
+        throw new Error(
+          `Duplicate package entry (${parsed.packageItemId} -> ${parsed.childItemId}) in root.extraPackages`,
+        );
+      }
+      seenPkgPairs.add(pairKey);
+      return parsed;
+    });
   }
   if (root.extraQuests !== undefined) {
     if (!Array.isArray(root.extraQuests)) throw new Error("root.extraQuests must be an array");

@@ -322,6 +322,8 @@ export function handleCheckDuplicate(world: WorldState, session: ClientSession, 
   const taken =
     !allowDupCheckForIp(world, clientIp, Date.now()) ||
     name.length === 0 ||
+    name.length > 24 ||
+    /[\x00-\x1f\x7f]/.test(name) ||
     world.containsFilteredWord(name) ||
     world.db.findAccountByUsername(name) !== null ||
     world.db.isNicknameTaken(name);
@@ -351,7 +353,11 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
           if (r.remaining >= 3) {
             n2 = r.str().trim();
             g2 = r.remaining >= 1 ? r.u8() : 0xff;
-            validTw = n2.length > 0 && n2.length <= 24 && !/[\x00-\x1f\x7f]/.test(n2) && g2 <= 1 && n2 !== n1;
+            validTw =
+              n2.length > 0 &&
+              n2.length <= 24 &&
+              !/[\x00-\x1f\x7f]/.test(n2) &&
+              g2 <= 1;
           } else {
             validTw = false;
           }
@@ -364,7 +370,8 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
             (!session.primary && world.db.findAccountByUsername(n1) !== null);
           const dup2 =
             mode === 2 &&
-            (world.containsFilteredWord(n2) ||
+            (n2.toLowerCase() === n1.toLowerCase() ||
+              world.containsFilteredWord(n2) ||
               world.db.isNicknameTaken(n2) ||
               (!session.players[1] && world.db.findAccountByUsername(n2) !== null));
           if (dup1 || dup2) {
@@ -375,6 +382,11 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
           const primary = session.primary;
           const secondary = mode === 2 ? session.players[1] : undefined;
           if (primary) {
+            if (mode === 2 && !secondary) {
+              w.u8(1);
+              session.send(w);
+              return;
+            }
             // Authenticated rename via C->S 4 requires and consumes an unexpired Rename Card per player atomically.
             const now = Date.now();
             const findValidRenameCard = (charId: number): InventoryRow | null => {
@@ -434,10 +446,20 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
               return;
             }
             // Beanfun TW nickname creation without password uses an unguessable CSPRNG password (never pwd === user).
+            // Roll back 1P if 2P creation fails (e.g. concurrent unique constraint race) so no orphan account leaks.
+            let created1Id: number | null = null;
             try {
-              await world.db.createAccount(n1, crypto.randomUUID(), n1, g1);
+              const acc1 = await world.db.createAccount(n1, crypto.randomUUID(), n1, g1);
+              created1Id = acc1.account.id;
               if (mode === 2) await world.db.createAccount(n2, crypto.randomUUID(), n2, g2);
             } catch {
+              if (created1Id !== null) {
+                try {
+                  world.db.db.query("DELETE FROM accounts WHERE id = ?").run(created1Id);
+                } catch {
+                  // best-effort rollback
+                }
+              }
               if (!session.closed) {
                 w.u8(1);
                 session.send(w);
@@ -464,7 +486,7 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
   if (r.remaining >= 2) r.str();
   if (r.remaining >= 2) r.str();
   if (r.remaining >= 2) r.str();
-  const gender = r.remaining >= 1 ? r.u8() : 0;
+  const gender = r.remaining >= 1 && r.u8() === 1 ? 1 : 0;
 
   const clientIp = normIp(session.remoteAddress) || "unknown";
   if (
@@ -534,7 +556,13 @@ export async function handleSecondaryAuth(
     sendCode(7); // NCFailed
     return;
   }
-  if (!username || !password) {
+  if (
+    !username ||
+    !password ||
+    username.length > 32 ||
+    /[\x00-\x1f\x7f]/.test(username) ||
+    password.length > 128
+  ) {
     sendCode(7); // NCFailed
     return;
   }
@@ -548,7 +576,8 @@ export async function handleSecondaryAuth(
     if (!session.closed) sendCode(auth.code === "not_found" ? 1 : 2); // 1=NCNotExistUser, 2=NCPWNotMatch
     return;
   }
-  world.loginFailuresByIp.delete(clientIp);
+  // Never clear loginFailuresByIp here: an attacker could otherwise reset their IP brute-force window
+  // with a single valid throwaway account on pre-auth C->S 29.
   if (session.closed) return;
   sendCode(0); // OK
 }
@@ -562,6 +591,8 @@ export function handleExtCheckDuplicate(world: WorldState, session: ClientSessio
   const taken =
     !allowDupCheckForIp(world, clientIp, Date.now()) ||
     value.length === 0 ||
+    value.length > 24 ||
+    /[\x00-\x1f\x7f]/.test(value) ||
     world.containsFilteredWord(value) ||
     world.db.findAccountByUsername(value) !== null ||
     world.db.isNicknameTaken(value);
@@ -578,7 +609,7 @@ export async function handleExtRegister(world: WorldState, session: ClientSessio
   if (r.remaining < 2) return;
   const pwd = r.str();
   for (let i = 0; i < 3 && r.remaining >= 2; i++) r.str();
-  const gender = r.remaining >= 1 ? r.u8() : 0;
+  const gender = r.remaining >= 1 && r.u8() === 1 ? 1 : 0;
   for (let i = 0; i < 2 && r.remaining >= 2; i++) r.str(); // trailing optional strings at L163788
   const clientIp = normIp(session.remoteAddress) || "unknown";
   if (

@@ -625,6 +625,7 @@ export class WorldState {
 
   public findOnlineByAccountId(accountId: number, service?: ClientSession["service"]): ClientSession | undefined {
     for (const s of this.sessions) {
+      if (s.closed) continue;
       if (service && s.service !== service) continue;
       if (s.players.some((p) => p.account.id === accountId)) return s;
     }
@@ -634,7 +635,7 @@ export class WorldState {
   /** Strict service lookup — never falls back to another TCP service. */
   public findOnlineOnService(charId: number, service: ClientSession["service"]): ClientSession | undefined {
     for (const s of this.sessions) {
-      if (s.service === service && s.players.some((p) => p.character.id === charId)) return s;
+      if (!s.closed && s.service === service && s.players.some((p) => p.character.id === charId)) return s;
     }
     return undefined;
   }
@@ -655,7 +656,9 @@ export class WorldState {
   ): ClientSession | undefined {
     const lower = nickname.toLowerCase();
     for (const s of this.sessions) {
-      if (s.service === service && s.players.some((p) => p.character.nickname.toLowerCase() === lower)) return s;
+      if (!s.closed && s.service === service && s.players.some((p) => p.character.nickname.toLowerCase() === lower)) {
+        return s;
+      }
     }
     return undefined;
   }
@@ -663,7 +666,7 @@ export class WorldState {
   public countChannelUsers(channelId: number): number {
     let count = 0;
     for (const s of this.sessions) {
-      if (s.service === "channel" && s.isAuthenticated && s.channelId === channelId) {
+      if (!s.closed && s.service === "channel" && s.isAuthenticated && s.channelId === channelId) {
         count += s.players.length;
       }
     }
@@ -673,7 +676,7 @@ export class WorldState {
   public getLobbySessions(channelId: number): ClientSession[] {
     const out: ClientSession[] = [];
     for (const s of this.sessions) {
-      if (s.service === "channel" && s.isAuthenticated && s.channelId === channelId && s.roomId === null) {
+      if (!s.closed && s.service === "channel" && s.isAuthenticated && s.channelId === channelId && s.roomId === null) {
         out.push(s);
       }
     }
@@ -683,7 +686,7 @@ export class WorldState {
   public getChannelSessions(channelId: number): ClientSession[] {
     const out: ClientSession[] = [];
     for (const s of this.sessions) {
-      if (s.service === "channel" && s.isAuthenticated && s.channelId === channelId) {
+      if (!s.closed && s.service === "channel" && s.isAuthenticated && s.channelId === channelId) {
         out.push(s);
       }
     }
@@ -695,6 +698,7 @@ export class WorldState {
     const out: ClientSession[] = [];
     for (const s of this.sessions) {
       if (
+        !s.closed &&
         s.isAuthenticated &&
         s.service !== "login" &&
         s.players.some((p) => p.character.guild_id === guildId)
@@ -785,9 +789,11 @@ export class WorldState {
 
     const cleanTitle = opts.title.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60);
     const cleanPassword = opts.password.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 24);
+    const roomKey = this.nextRoomKey;
+    this.nextRoomKey = this.nextRoomKey >= 0x7fffffff ? 0x500001 : this.nextRoomKey + 1;
     const room: GameRoom = {
       roomId,
-      roomKey: this.nextRoomKey++,
+      roomKey,
       channelId: opts.channelId,
       channelType: opts.channelType,
       kind: opts.kind,
@@ -824,8 +830,8 @@ export class WorldState {
 
   public countRoomPlayers(room: GameRoom): number {
     let n = 0;
-    for (let i = 0; i < room.maxPlayers; i++) {
-      if (room.slots[i]?.state === "player") n++;
+    for (const sl of room.slots) {
+      if (sl.state === "player") n++;
     }
     return n;
   }

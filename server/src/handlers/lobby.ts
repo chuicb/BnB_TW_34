@@ -189,10 +189,11 @@ export function handleRoomInvite(world: WorldState, session: ClientSession, r: P
 
   // Caller must actually be a member of the room they are inviting into.
   if (session.roomId !== roomId) return;
-  const room = world.getRoom(session.channelId, roomId);
+  const room = world.getRoom(session.roomChannelId ?? session.channelId, roomId);
   if (!room || (roomKey !== 0 && roomKey !== room.roomKey)) return;
   const target = world.findOnlineByNicknameOnService(targetName, "channel");
-  if (!target || target === session || target.channelId !== session.channelId) return;
+  if (!target || target === session || target.channelId !== room.channelId) return;
+  if (world.isRoomReservedForOther(room, target)) return;
 
   // Record invite so invited player can bypass room password on C->S 76.
   target.pendingInviteFrom = p.character.nickname;
@@ -241,7 +242,7 @@ export function handleRequestShopRedirect(world: WorldState, session: ClientSess
   if (!session.isAuthenticated) return;
   if (r.remaining >= 1) r.u8(); // subParam (0=shop, 1=market)
   if (session.roomId !== null) {
-    const rm = world.getRoom(session.channelId, session.roomId);
+    const rm = world.getRoom(session.roomChannelId ?? session.channelId, session.roomId);
     session.prevRoomId = session.roomId;
     session.prevRoomKey = rm?.roomKey ?? 0;
   }
@@ -255,7 +256,7 @@ export function handleRequestShopRedirect(world: WorldState, session: ClientSess
 export function handleRequestMarketRedirect(world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated) return;
   if (session.roomId !== null) {
-    const rm = world.getRoom(session.channelId, session.roomId);
+    const rm = world.getRoom(session.roomChannelId ?? session.channelId, session.roomId);
     session.prevRoomId = session.roomId;
     session.prevRoomKey = rm?.roomKey ?? 0;
   }
@@ -295,8 +296,7 @@ export function handleRequestSquareRedirect(world: WorldState, session: ClientSe
 
 /** C->S 389: Returning from Square back to Lobby -> S->C 13 (stage 11). */
 export function handleReturnFromSquare(world: WorldState, session: ClientSession): void {
-  if (!session.isAuthenticated) return;
-  if (session.service === "channel" && session.roomId !== null) return;
+  if (!session.isAuthenticated || session.roomId !== null) return;
   if (session.service === "square" || session.squareSlot >= 0) {
     leaveSquare(world, session);
   }
@@ -304,7 +304,10 @@ export function handleReturnFromSquare(world: WorldState, session: ClientSession
     const tok = world.authTokens.get(pl.authKey);
     if (tok) {
       const prevDef = tok.previousChannelId ? world.getChannel(tok.previousChannelId) : undefined;
-      const dest = prevDef && !prevDef.isSquare ? prevDef : world.config.channels[0];
+      const dest =
+        prevDef && !prevDef.isSquare
+          ? prevDef
+          : (world.config.channels.find((c) => !c.isSquare) ?? world.config.channels[0]);
       if (dest) {
         tok.targetChannelId = dest.id;
         tok.targetChannelType = dest.channelType;

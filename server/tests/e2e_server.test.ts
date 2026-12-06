@@ -8664,7 +8664,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       const bannedAcc = await p34Srv.db.createAccount("p34_banned", "banpw", "p34_banned");
       p34Srv.db.db.query("UPDATE accounts SET ban_until = ? WHERE id = ?").run(Date.now() + 3_600_000, bannedAcc.account.id);
       expect(await sendSec29("p34_banned", "banpw")).toBe(4); // NCBlockByWarning
-      expect(await sendSec29("p34_u1", "secret34")).toBe(0); // OK (clears IP fail window)
+      expect(await sendSec29("p34_u1", "secret34")).toBe(0); // OK (preserves IP fail window)
 
       // Rate-limit check -> SC 33(3) NCBlackByFail
       const ipKey = [...p34Srv.world.sessions].find((s) => s.primary?.character.id === ch1.id)?.remoteAddress || "unknown";
@@ -13625,6 +13625,358 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       }
     } finally {
       srv52.stop();
+    }
+  });
+
+  test("69) Phase 53: CS 29 rate-limit bypass & pwd cap, Beanfun TW mode=2 case-collision/1P/gender/CS 3+34, CS 389 Square-PK guard, CS 21 reserved-PK block, CS 324 stage guard, closed-session skip, externalConfig isSquare/extraPackages dup & PacketReader negative raw", async () => {
+    // (1) externalConfig strict boolean `isSquare` & duplicate `extraPackages` pair rejection
+    expect(() =>
+      parseExternalConfigJson(
+        JSON.stringify({
+          channels: [
+            {
+              id: 1,
+              name: "BadSq",
+              channelType: 120,
+              maxUsers: 50,
+              minLevel: 0,
+              maxLevel: 99,
+              isSquare: "false",
+            },
+          ],
+        }),
+        3840,
+        3842,
+      ),
+    ).toThrow(/channels\[0\]\.isSquare must be boolean/);
+
+    expect(() =>
+      parseExternalConfigJson(
+        JSON.stringify({
+          extraPackages: [
+            { packageItemId: 8001, childItemId: 1001, repeatCount: 1 },
+            { packageItemId: 8001, childItemId: 1001, repeatCount: 2 },
+          ],
+        }),
+        3840,
+        3842,
+      ),
+    ).toThrow(/Duplicate package entry \(8001 -> 1001\)/);
+
+    // (2) PacketReader.raw(-1) throws RangeError instead of backtracking offset
+    const pr = new PacketReader(new Uint8Array([1, 2, 3, 4]), 0);
+    pr.u16();
+    expect(() => pr.raw(-1)).toThrow(RangeError);
+    expect(pr.offset).toBe(2);
+
+    // (3) Boot server with Square channel first in channels[] to verify CS 389 non-Square fallback
+    const baseCfg = loadConfig({
+      bindHost: "127.0.0.1",
+      publicIp: "127.0.0.1",
+      loginPort: 0,
+      loginUdpPort: 0,
+      channelPort: 0,
+      shopPort: 0,
+      squarePort: 0,
+      dbPath: ":memory:",
+      assetsDir: "..",
+      autoRegister: false,
+      argon2MemoryKb: 1024,
+      argon2TimeCost: 1,
+    });
+    const sqDef = baseCfg.channels.find((c) => c.isSquare) ?? {
+      id: 99,
+      name: "秘密花園",
+      serverGroup: 0,
+      channelType: 120,
+      maxUsers: 200,
+      minLevel: 0,
+      maxLevel: 999,
+      port: 0,
+      isSquare: true,
+    };
+    const chDefs = baseCfg.channels.filter((c) => !c.isSquare);
+    baseCfg.channels = [sqDef, ...chDefs];
+    const srv53 = await startBnbServer(baseCfg);
+    try {
+      const a = await srv53.db.createAccount("p53_a", "pass1234", "P53Alpha");
+      const b = await srv53.db.createAccount("p53_b", "pass1234", "P53Beta");
+      const e = await srv53.db.createAccount("p53_e", "pass1234", "P53Eve");
+      const renameCardId = srv53.world.getShopItemIdsByRole("rename_card")[0]!;
+      srv53.db.addInventoryItem(a.character.id, renameCardId, 1, 0);
+
+      const loginCli = await TestClient.open(srv53.ports.loginTcp);
+      const sqA = await TestClient.open(srv53.ports.squareTcp);
+      const sqE = await TestClient.open(srv53.ports.squareTcp);
+      const chB = await TestClient.open(srv53.ports.channelTcp);
+      const chE = await TestClient.open(srv53.ports.channelTcp);
+      const shopB = await TestClient.open(srv53.ports.shopTcp);
+      try {
+        // (4) C->S 29 MUST NOT clear loginFailuresByIp on success, and rejects >128B pwd / control-char user
+        const send29 = async (user: string, pass: string): Promise<number> => {
+          const w = PacketWriter.withOpcode(29, 2);
+          w.str(user);
+          w.str(pass);
+          loginCli.send(w);
+          return (await loginCli.waitOpcode(33)).reader.u8();
+        };
+        expect(await send29("p53_a", "x".repeat(129))).toBe(7); // NCFailed (no Argon2id DoS)
+        expect(await send29("bad\nuser", "pass1234")).toBe(7);
+        expect(await send29("u".repeat(33), "pass1234")).toBe(7);
+
+        expect(await send29("p53_a", "wrong_pw")).toBe(2);
+        const failCountBefore = [...srv53.world.loginFailuresByIp.values()].reduce(
+          (sum, arr) => sum + arr.length,
+          0,
+        );
+        expect(failCountBefore).toBe(1);
+        expect(await send29("p53_a", "pass1234")).toBe(0); // valid auth succeeds
+        const failCountAfter = [...srv53.world.loginFailuresByIp.values()].reduce(
+          (sum, arr) => sum + arr.length,
+          0,
+        );
+        expect(failCountAfter).toBe(1); // failure window preserved!
+
+        // (5) C->S 3 & C->S 34 reject len > 24 & control characters (aligned with C->S 4 / 35)
+        for (const badName of ["a".repeat(25), "bad\nname"]) {
+          const dup3 = PacketWriter.withOpcode(3, 2);
+          dup3.str(badName);
+          loginCli.send(dup3);
+          expect((await loginCli.waitOpcode(5)).reader.u8()).toBe(1);
+
+          const dup34 = PacketWriter.withOpcode(34, 2);
+          dup34.u8(1);
+          dup34.str(badName);
+          loginCli.send(dup34);
+          const r35 = (await loginCli.waitOpcode(35)).reader;
+          expect(r35.u8()).toBe(1);
+          expect(r35.u8()).toBe(1);
+        }
+
+        // (6) Beanfun TW C->S 4 mode=2 case-insensitive collision rejects WITHOUT leaving orphan 1P account
+        const bfDup = PacketWriter.withOpcode(4, 2);
+        bfDup.u8(2);
+        bfDup.str("P53CaseDup");
+        bfDup.u8(0);
+        bfDup.str("p53casedup");
+        bfDup.u8(1);
+        loginCli.send(bfDup);
+        expect((await loginCli.waitOpcode(6)).reader.u8()).toBe(1);
+        expect(srv53.db.findAccountByUsername("P53CaseDup")).toBeNull();
+
+        // Standard C->S 4 & C->S 35 normalize out-of-range gender (0xff -> 0, 1 -> 1)
+        const reg4 = PacketWriter.withOpcode(4, 2);
+        reg4.str("p53_stdg");
+        reg4.str("pass1234");
+        reg4.str("");
+        reg4.str("");
+        reg4.str("");
+        reg4.u8(0xff);
+        loginCli.send(reg4);
+        expect((await loginCli.waitOpcode(6)).reader.u8()).toBe(0);
+        const stdAcc = srv53.db.findAccountByUsername("p53_stdg")!;
+        expect(
+          (srv53.db.db.query("SELECT gender FROM characters WHERE account_id = ?").get(stdAcc.id) as { gender: number })
+            .gender,
+        ).toBe(0);
+
+        const reg35 = PacketWriter.withOpcode(35, 2);
+        reg35.str("p53_extg");
+        reg35.str("pass1234");
+        reg35.str("");
+        reg35.str("");
+        reg35.str("");
+        reg35.u8(42);
+        loginCli.send(reg35);
+        expect((await loginCli.waitOpcode(36)).reader.u8()).toBe(0);
+        const extAcc = srv53.db.findAccountByUsername("p53_extg")!;
+        expect(
+          (srv53.db.db.query("SELECT gender FROM characters WHERE account_id = ?").get(extAcc.id) as { gender: number })
+            .gender,
+        ).toBe(0);
+
+        // Authenticated 1P session sending Beanfun TW C->S 4 mode=2 rejects & does NOT consume rename card
+        const lAuth = PacketWriter.withOpcode(2, 2);
+        lAuth.u8(1);
+        lAuth.encStr("p53_a", ENC_STR_KEY_USER);
+        lAuth.encStr("pass1234", ENC_STR_KEY_PASS);
+        lAuth.raw(new Uint8Array(16));
+        lAuth.u32(0);
+        lAuth.u32(ipv4ToHostU32("127.0.0.1"));
+        loginCli.send(lAuth);
+        const sc4 = await loginCli.waitOpcode(4);
+        expect(parseSc4LoginOk(sc4.reader).length).toBe(1);
+
+        const bf1pMode2 = PacketWriter.withOpcode(4, 2);
+        bf1pMode2.u8(2);
+        bf1pMode2.str("P53RenA");
+        bf1pMode2.u8(0);
+        bf1pMode2.str("P53RenB");
+        bf1pMode2.u8(1);
+        loginCli.send(bf1pMode2);
+        expect((await loginCli.waitOpcode(6)).reader.u8()).toBe(1);
+        expect(srv53.db.getCharacterById(a.character.id)?.nickname).toBe("P53Alpha");
+        expect(srv53.db.getInventoryByItemId(a.character.id, renameCardId)?.quantity).toBe(1);
+
+        // (7) Square PK room: CS 389 blocked while Square socket is inside PK room;
+        //     CS 21 blocks inviting uninvited outsider Eve; CS 324 preserves shop/in-room stage;
+        //     CS 389 on idle Square socket picks first non-Square channel even when channels[0] isSquare!
+        const sendC6 = (cli: TestClient, id: string, key: number) => {
+          const w = PacketWriter.withOpcode(6, 2);
+          w.u8(1);
+          w.str(id);
+          w.u32(key);
+          w.u32(0);
+          w.u8(0);
+          w.u32(0);
+          w.u32(0);
+          cli.send(w);
+        };
+        const tokA = srv53.world.issueAuthToken({
+          accountId: a.account.id,
+          charId: a.character.id,
+          username: "p53_a",
+          nickname: "P53Alpha",
+          targetChannelId: sqDef.id,
+          targetChannelType: sqDef.channelType,
+        });
+        const tokB = srv53.world.issueAuthToken({
+          accountId: b.account.id,
+          charId: b.character.id,
+          username: "p53_b",
+          nickname: "P53Beta",
+          targetChannelId: chDefs[0]!.id,
+          targetChannelType: chDefs[0]!.channelType,
+        });
+        const tokE = srv53.world.issueAuthToken({
+          accountId: e.account.id,
+          charId: e.character.id,
+          username: "p53_e",
+          nickname: "P53Eve",
+          targetChannelId: chDefs[0]!.id,
+          targetChannelType: chDefs[0]!.channelType,
+        });
+        const tokESq = srv53.world.issueAuthToken({
+          accountId: e.account.id,
+          charId: e.character.id,
+          username: "p53_e",
+          nickname: "P53Eve",
+          targetChannelId: sqDef.id,
+          targetChannelType: sqDef.channelType,
+        });
+
+        sendC6(sqA, "p53_a", tokA.authKey);
+        await sqA.waitOpcode(327);
+        sendC6(sqE, "p53_e", tokESq.authKey);
+        await sqE.waitOpcode(327);
+        sendC6(chB, "p53_b", tokB.authKey);
+        await chB.waitOpcode(78);
+        sendC6(chE, "p53_e", tokE.authKey);
+        await chE.waitOpcode(78);
+
+        const s37 = PacketWriter.withOpcode(37, 2);
+        s37.u8(1);
+        s37.u8(1);
+        s37.str("p53_b");
+        s37.u32(tokB.authKey);
+        s37.u8(0);
+        s37.u32(0);
+        shopB.send(s37);
+        await shopB.waitOpcode(16);
+
+        const pkRoom = srv53.world.createRoom({
+          channelId: chDefs[0]!.id,
+          channelType: chDefs[0]!.channelType,
+          kind: "battle",
+          title: "P53PK",
+          password: "",
+          gameMode: 0,
+          roomOption: 0,
+          mapId: 1,
+        })!;
+        srv53.world.squareReservedRooms.set(`${pkRoom.roomId}:${pkRoom.roomKey}`, {
+          channelId: chDefs[0]!.id,
+          allowedCharIds: new Set([a.character.id, b.character.id]),
+          createdAt: Date.now(),
+        });
+        const joinPk = (cli: TestClient) => {
+          const w = PacketWriter.withOpcode(76, 2);
+          w.u16(pkRoom.roomId);
+          w.u32(pkRoom.roomKey);
+          w.str("");
+          w.u8(1);
+          w.u8(0);
+          cli.send(w);
+        };
+        joinPk(sqA);
+        expect((await sqA.waitOpcode(83)).reader.u8()).toBe(0);
+        joinPk(chB);
+        expect((await chB.waitOpcode(83)).reader.u8()).toBe(0);
+
+        // CS 389 while Square socket sqA is inside PK room must be ignored (no S->C 13)
+        sqA.send(PacketWriter.withOpcode(389, 2));
+        let got13 = false;
+        try {
+          await sqA.waitOpcode(13, 80);
+          got13 = true;
+        } catch {
+          // expected
+        }
+        expect(got13).toBe(false);
+        expect(srv53.world.countRoomPlayers(pkRoom)).toBe(2);
+
+        // CS 389 on idle Square socket sqE updates token to first non-Square channel (not channels[0]=sqDef)
+        sqE.send(PacketWriter.withOpcode(389, 2));
+        await sqE.waitOpcode(13);
+        expect(srv53.world.authTokens.get(tokESq.authKey)?.targetChannelId).toBe(chDefs[0]!.id);
+
+        // CS 21 invite from B to uninvited outsider Eve for reserved PK room is dropped
+        const eveSess = srv53.world.findOnlineOnService(e.character.id, "channel")!;
+        const inv21 = PacketWriter.withOpcode(21, 2);
+        inv21.u16(pkRoom.roomId);
+        inv21.u32(pkRoom.roomKey);
+        inv21.str("P53Eve");
+        inv21.u8(0);
+        chB.send(inv21);
+        let got24 = false;
+        try {
+          await chE.waitOpcode(24, 80);
+          got24 = true;
+        } catch {
+          // expected
+        }
+        expect(got24).toBe(false);
+        expect(eveSess.invitedRooms.size).toBe(0);
+
+        // CS 324 does not corrupt stage on shop socket or in-room channel socket
+        const shopBSess = srv53.world.findOnlineOnService(b.character.id, "shop")!;
+        const chBSess = srv53.world.findOnlineOnService(b.character.id, "channel")!;
+        const origChBStage = chBSess.stage;
+        shopB.send(PacketWriter.withOpcode(324, 2));
+        chB.send(PacketWriter.withOpcode(324, 2));
+        await Bun.sleep(40);
+        expect(shopBSess.stage).toBe("shop");
+        expect(chBSess.stage).toBe(origChBStage);
+
+        // (8) WorldState skips half-closed sessions (`closed=true`) & countRoomPlayers scans all slots
+        eveSess.closed = true;
+        try {
+          expect(srv53.world.findOnlineOnService(e.character.id, "channel")).toBeUndefined();
+          expect(srv53.world.findOnlineByNicknameOnService("P53Eve", "channel")).toBeUndefined();
+          expect(srv53.world.countChannelUsers(chDefs[0]!.id)).toBe(1); // only B
+        } finally {
+          eveSess.closed = false;
+        }
+      } finally {
+        shopB.close();
+        chE.close();
+        chB.close();
+        sqE.close();
+        sqA.close();
+        loginCli.close();
+      }
+    } finally {
+      srv53.stop();
     }
   });
 });

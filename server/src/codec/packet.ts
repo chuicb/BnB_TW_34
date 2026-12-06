@@ -289,7 +289,7 @@ export class PacketReader {
   }
 
   private check(n: number): void {
-    if (this.pos + n > this.buf.length) {
+    if (n < 0 || this.pos + n > this.buf.length) {
       throw new RangeError(
         `Packet underflow: need ${n} bytes at offset ${this.pos}, length=${this.buf.length}`,
       );

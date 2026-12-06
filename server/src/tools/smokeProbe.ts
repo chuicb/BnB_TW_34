@@ -118,6 +118,10 @@ async function probeTcpService(
       port,
       socket: {
         open(sock) {
+          if (settled) {
+            sock.end();
+            return;
+          }
           sockRef = sock;
         },
         data(sock, chunk) {

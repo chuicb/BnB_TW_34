@@ -572,7 +572,9 @@ export async function dispatchClientPacket(
       market.handleMarketEnter(world, session);
       return;
     case 324:
-      session.stage = "lobby";
+      if (session.service === "channel" && session.roomId === null) {
+        session.stage = "lobby";
+      }
       return;
 
     // ---- UserMarket (328..333) ----
