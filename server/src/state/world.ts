@@ -330,7 +330,10 @@ export class WorldState {
 
   public getMetricsSnapshot(now = Date.now()) {
     const sessionsByService = { login: 0, channel: 0, shop: 0, square: 0 };
+    let activeSessions = 0;
     for (const s of this.sessions) {
+      if (s.closed) continue;
+      activeSessions++;
       sessionsByService[s.service]++;
     }
     let rooms = 0;
@@ -351,7 +354,7 @@ export class WorldState {
     return {
       status: "ok" as const,
       uptimeSec: Math.max(0, Math.floor((now - this.metrics.startedAt) / 1000)),
-      sessions: this.sessions.size,
+      sessions: activeSessions,
       sessionsByService,
       rooms,
       activeMatches,
@@ -519,16 +522,17 @@ export class WorldState {
     }
   }
 
-  /** Close any other live connection on the same TCP service holding the same authKey. */
+  /** Close any other live connection on the same TCP service holding the same authKey or accountId. */
   public closeDuplicateServiceSessions(
     service: ClientSession["service"],
     authKey: number,
     exceptSession: ClientSession,
+    accountId?: number,
   ): ClientSession[] {
     const dupes: ClientSession[] = [];
     for (const s of [...this.sessions]) {
       if (s === exceptSession || s.service !== service || s.closed) continue;
-      if (s.players.some((p) => p.authKey === authKey)) {
+      if (s.players.some((p) => p.authKey === authKey || (accountId !== undefined && p.account.id === accountId))) {
         dupes.push(s);
         s.close();
       }
@@ -825,7 +829,9 @@ export class WorldState {
   }
 
   public nextRoundNumber(): number {
-    return this.nextRoundId++;
+    const id = this.nextRoundId >= 1 && this.nextRoundId <= 0xffff_ffff ? this.nextRoundId : 1;
+    this.nextRoundId = id >= 0xffff_ffff ? 1 : id + 1;
+    return id;
   }
 
   public countRoomPlayers(room: GameRoom): number {
@@ -870,7 +876,7 @@ export class WorldState {
     return true;
   }
 
-  /** Reclaim 0-player non-playing rooms older than `maxEmptyAgeMs` (e.g. abandoned Square PK rooms). */
+  /** Reclaim 0-player non-playing rooms older than `maxEmptyAgeMs` and sweep expired Square PK reservations. */
   public reapOrphanRooms(maxEmptyAgeMs = 60_000, now = Date.now()): number {
     let reaped = 0;
     for (const rooms of this.roomsByChannel.values()) {
@@ -878,6 +884,11 @@ export class WorldState {
         if (!room.isPlaying && this.countRoomPlayers(room) === 0 && now - room.createdAt >= maxEmptyAgeMs) {
           if (this.deleteRoomIfEmpty(room)) reaped++;
         }
+      }
+    }
+    for (const [key, res] of this.squareReservedRooms) {
+      if (now - res.createdAt > SQUARE_RESERVATION_TTL_MS) {
+        this.squareReservedRooms.delete(key);
       }
     }
     return reaped;

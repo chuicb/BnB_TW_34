@@ -108,9 +108,11 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
           socket.data = { session };
           world.sessions.add(session);
           session.sendConnect(newSessionKey, service === "login" ? config.motd : "");
-          if (config.verbose) {
-            console.log(`[${service}#${session.id}] connected from ${session.remoteAddress}`);
-          }
+          world.logger.debug("tcp.connected", {
+            service,
+            sessionId: session.id,
+            remote: session.remoteAddress,
+          });
         },
         data(socket, chunk) {
           const session = socket.data?.session;
@@ -162,9 +164,11 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
           cleanupSession(world, socket.data?.session);
         },
         error(socket, err) {
-          if (config.verbose) {
-            console.warn(`[${service}#${socket.data?.session?.id}] socket error:`, err.message);
-          }
+          world.logger.debug("tcp.socket_error", {
+            service,
+            sessionId: socket.data?.session?.id ?? null,
+            error: err.message,
+          });
           cleanupSession(world, socket.data?.session);
         },
       },
@@ -411,7 +415,8 @@ function cleanupSession(world: WorldState, session: ClientSession | undefined): 
   if (session.service === "square" || session.squareSlot >= 0) {
     leaveSquare(world, session);
   }
-  if (world.config.verbose) {
-    console.log(`[${session.service}#${session.id}] disconnected`);
-  }
+  world.logger.debug("tcp.disconnected", {
+    service: session.service,
+    sessionId: session.id,
+  });
 }

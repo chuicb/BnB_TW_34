@@ -740,8 +740,11 @@ export async function dispatchClientPacket(
       return;
 
     default:
-      if (world.config.verbose) {
-        console.log(`[${session.service}#${session.id}] unhandled C->S opcode ${opcode} (${payload.length} B)`);
-      }
+      world.logger.debug("packet.unhandled", {
+        service: session.service,
+        sessionId: session.id,
+        opcode,
+        bytes: payload.length,
+      });
   }
 }

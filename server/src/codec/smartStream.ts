@@ -154,7 +154,8 @@ export class SmartStreamWriter {
   private pos = 0;
 
   constructor(initialCapacity = 256) {
-    this.buf = new Uint8Array(Math.max(0, Math.trunc(initialCapacity)));
+    const cap = Number.isFinite(initialCapacity) ? Math.max(0, Math.trunc(initialCapacity)) : 256;
+    this.buf = new Uint8Array(cap);
     this.dv = new DataView(this.buf.buffer);
   }
 
@@ -228,7 +229,7 @@ export class SmartStreamReader {
   }
 
   private ensure(n: number): void {
-    if (n < 0 || this.pos + n > this.buf.length) {
+    if (!Number.isInteger(n) || n < 0 || this.pos + n > this.buf.length) {
       throw new RangeError(
         `SmartStreamReader out of bounds: need ${n} byte(s) at offset ${this.pos}/${this.buf.length}`,
       );

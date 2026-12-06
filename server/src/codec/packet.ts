@@ -23,13 +23,13 @@ export const MASK_U64 = 0x0000000071b18589n;
 
 /** Convert a JS Date (or unix ms; 0 = permanent/zero) to OLE Automation DATE (days since 1899-12-30 UTC). */
 export function unixMsToOleDate(unixMs: number): number {
-  if (unixMs <= 0) return 0;
+  if (!Number.isFinite(unixMs) || unixMs <= 0) return 0;
   // 1899-12-30T00:00:00Z is -2209161600000 ms
   return (unixMs + 2209161600000) / 86400000;
 }
 
 export function oleDateToUnixMs(oleDate: number): number {
-  if (oleDate === 0) return 0;
+  if (!Number.isFinite(oleDate) || oleDate === 0) return 0;
   return Math.round(oleDate * 86400000 - 2209161600000);
 }
 
@@ -83,7 +83,8 @@ export class PacketWriter {
 
   constructor(mode: PacketMode = 3, initialCapacity = 128) {
     this.mode = mode;
-    this.buf = new Uint8Array(initialCapacity);
+    const cap = Number.isFinite(initialCapacity) ? Math.max(0, Math.trunc(initialCapacity)) : 128;
+    this.buf = new Uint8Array(cap);
     this.dv = new DataView(this.buf.buffer);
   }
 
@@ -186,7 +187,8 @@ export class PacketWriter {
   }
 
   public zeros(count: number): this {
-    return this.raw(new Uint8Array(count));
+    if (!Number.isFinite(count) || count <= 0) return this;
+    return this.raw(new Uint8Array(Math.trunc(count)));
   }
 
   public str(text: string): this {
@@ -223,7 +225,7 @@ export class PacketWriter {
 
   /** Write Win32 SYSTEMTIME (8 x u16 = 16 bytes; matches sub_720B20). */
   public systemTime(date: Date | null): this {
-    if (!date) {
+    if (!date || Number.isNaN(date.getTime())) {
       for (let i = 0; i < 8; i++) this.u16(0);
       return this;
     }
@@ -269,7 +271,8 @@ export class PacketReader {
   }
 
   public set offset(v: number) {
-    this.pos = Math.max(0, Math.min(v, this.buf.length));
+    if (!Number.isFinite(v)) return;
+    this.pos = Math.max(0, Math.min(Math.trunc(v), this.buf.length));
   }
 
   public get length(): number {
@@ -281,7 +284,8 @@ export class PacketReader {
   }
 
   public seek(pos: number): void {
-    this.pos = Math.max(0, Math.min(pos, this.buf.length));
+    if (!Number.isFinite(pos)) return;
+    this.pos = Math.max(0, Math.min(Math.trunc(pos), this.buf.length));
   }
 
   public reset(): void {
@@ -289,7 +293,7 @@ export class PacketReader {
   }
 
   private check(n: number): void {
-    if (n < 0 || this.pos + n > this.buf.length) {
+    if (!Number.isInteger(n) || n < 0 || this.pos + n > this.buf.length) {
       throw new RangeError(
         `Packet underflow: need ${n} bytes at offset ${this.pos}, length=${this.buf.length}`,
       );

@@ -75,7 +75,7 @@ export function writeUserSummary(
   w.u8(ch.gender);
   w.u8(extra?.flag1 ?? 0);
   w.u32(ch.exp);
-  w.u16(ch.level);
+  w.u16(Math.min(0xffff, Math.max(0, Math.trunc(ch.level))));
   w.u32(ch.wins);
   w.u32(ch.losses);
   w.u32(ch.draws);
@@ -103,9 +103,9 @@ export interface SlotAccessoryData {
 
 /** CSlotAccessoryPacket (0x0043801F). */
 export function writeSlotAccessory(w: PacketWriter, acc: SlotAccessoryData = {}): void {
-  const shorts = acc.shorts ?? [];
-  const equips = acc.equips ?? [];
-  const accessories = acc.accessories ?? [];
+  const shorts = (acc.shorts ?? []).slice(0, 255);
+  const equips = (acc.equips ?? []).slice(0, 255);
+  const accessories = (acc.accessories ?? []).slice(0, 255);
 
   w.u16(0); // unknownHeader (discarded)
   w.u8(shorts.length);
@@ -251,9 +251,10 @@ export function writeStockContainer(
   lucci: number,
   items: Array<{ itemId: number; expireDate?: Date | null }>,
 ): void {
+  const capped = items.slice(0, 255);
   w.u32(lucci);
-  w.u8(items.length);
-  for (const it of items) {
+  w.u8(capped.length);
+  for (const it of capped) {
     w.u32(it.itemId);
     w.systemTime(it.expireDate ?? null);
   }
@@ -518,11 +519,12 @@ export function writeUserInfoResult(
 
 /** SlotAppearanceCompact (sub_4BA9D3, S->C 220/221). */
 export function writeSlotAppearanceCompact(w: PacketWriter, charId: number, itemIds: number[] = []): void {
+  const capped = itemIds.length > 0xffff ? itemIds.slice(0, 0xffff) : itemIds;
   w.u8(0); // baseCount
   w.u16(charId);
   w.u8(0);
-  w.u16(itemIds.length);
-  for (const id of itemIds) w.u32(id);
+  w.u16(capped.length);
+  for (const id of capped) w.u32(id);
   w.u16(0);
 }
 
@@ -712,6 +714,7 @@ export const TW_TZ_OFFSET_MS = 8 * 3_600_000;
 
 /** Format timestamp as Taiwan (UTC+8) YYYY-MM-DD date string for Guild board/requests/bans. */
 export function formatDateStr(ms: number): string {
+  if (!Number.isFinite(ms)) return "1970-01-01";
   const d = new Date(ms + TW_TZ_OFFSET_MS);
   const yyyy = d.getUTCFullYear();
   const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
@@ -721,6 +724,7 @@ export function formatDateStr(ms: number): string {
 
 /** Format timestamp as Taiwan (UTC+8) YYYY-MM-DD HH:mm datetime string (e.g. memos). */
 export function formatDateTimeTw(ms: number): string {
+  if (!Number.isFinite(ms)) return "1970-01-01 00:00";
   const d = new Date(ms + TW_TZ_OFFSET_MS);
   const yyyy = d.getUTCFullYear();
   const mm = String(d.getUTCMonth() + 1).padStart(2, "0");

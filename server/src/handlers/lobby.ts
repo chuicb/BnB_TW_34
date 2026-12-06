@@ -119,7 +119,7 @@ export function handleRoomDetail(world: WorldState, session: ClientSession, r: P
       w.u8(1); // occupied
       w.u8(sl.selectedChar);
       w.str(ch?.nickname ?? "");
-      w.u16(ch?.level ?? 1);
+      w.u16(Math.min(0xffff, Math.max(0, Math.trunc(ch?.level ?? 1))));
       w.u8(sl.teamId);
       w.u8(sl.ready ? 1 : 0);
     } else {

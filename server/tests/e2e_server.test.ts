@@ -2,14 +2,18 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import dgram from "node:dgram";
 import type { Socket } from "bun";
 import { encodeCp950, truncateCp950 } from "../src/codec/cp950.ts";
-import { PacketReader, PacketWriter } from "../src/codec/packet.ts";
+import { oleDateToUnixMs, PacketReader, PacketWriter, unixMsToOleDate } from "../src/codec/packet.ts";
 import { decodeSmartStream, SmartStreamReader, SmartStreamWriter } from "../src/codec/smartStream.ts";
 import {
+  formatDateStr,
+  formatDateTimeTw,
   type PlayerResultEntry,
   writeGameResultForMode,
   writeGameResultStandard,
   writeInventoryItem,
   writeMarketItem,
+  writeSlotAccessory,
+  writeStockContainer,
 } from "../src/codec/structs.ts";
 import {
   ENC_STR_KEY_PASS,
@@ -63,7 +67,7 @@ import {
 import { formatSmokeReport, parseSmokeCliArgs, runSmokeProbe } from "../src/tools/smokeProbe.ts";
 import { parseMakeMultisvrArgs, parseMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
 import { type RunningServer, startBnbServer } from "../src/server.ts";
-import { AUTH_TOKEN_TTL_MS } from "../src/state/world.ts";
+import { AUTH_TOKEN_TTL_MS, SQUARE_RESERVATION_TTL_MS } from "../src/state/world.ts";
 import { runAdminCommand, runCheckConfig, runInspectAssets } from "../src/tools/adminCli.ts";
 import { buildMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
 
@@ -15343,5 +15347,295 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     } finally {
       srv57.stop();
     }
+  });
+
+  test("74) Phase 58: codec NaN/negative/invalid-Date guards, structs u8/u16 cap & date guard, Square-first channel fallback, same-account dual-token dupe kick, closed session metrics/capacity, nextRoundId wrap, expired reservation sweep, detached CS 390, full-channel CS 380 & structured NDJSON runtime logs", async () => {
+    // (1) PacketWriter / SmartStreamWriter / PacketReader edge guards
+    const pwNeg = new PacketWriter(3, -5);
+    pwNeg.u16(0x1234).zeros(-3).zeros(Number.NaN).systemTime(new Date(Number.NaN));
+    const prNeg = new PacketReader(pwNeg.toBytes(), 3);
+    expect(prNeg.u16()).toBe(0x1234);
+    expect(Array.from(prNeg.systemTime())).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(prNeg.remaining).toBe(0);
+
+    const pwNan = new PacketWriter(3, Number.NaN);
+    pwNan.u8(7);
+    expect(new PacketReader(pwNan.toBytes(), 3).u8()).toBe(7);
+
+    const sswNan = new SmartStreamWriter(Number.NaN);
+    sswNan.u32(42);
+    expect(sswNan.toRaw().length).toBe(4);
+    const ssrCheck = new SmartStreamReader(sswNan.toRaw());
+    expect(() => ssrCheck.raw(Number.NaN)).toThrow(RangeError);
+    expect(ssrCheck.u32()).toBe(42);
+
+    expect(unixMsToOleDate(Number.NaN)).toBe(0);
+    expect(unixMsToOleDate(Number.POSITIVE_INFINITY)).toBe(0);
+    expect(oleDateToUnixMs(Number.NaN)).toBe(0);
+    expect(oleDateToUnixMs(Number.NEGATIVE_INFINITY)).toBe(0);
+
+    const prCheck = new PacketReader(new Uint8Array([1, 2, 3, 4]), 0);
+    expect(() => prCheck.raw(Number.NaN)).toThrow(RangeError);
+    expect(() => prCheck.raw(1.5)).toThrow(RangeError);
+    expect(() => prCheck.raw(Number.POSITIVE_INFINITY)).toThrow(RangeError);
+    expect(prCheck.offset).toBe(0);
+    prCheck.offset = Number.NaN;
+    expect(prCheck.offset).toBe(0);
+    prCheck.seek(Number.POSITIVE_INFINITY);
+    expect(prCheck.offset).toBe(0);
+    prCheck.seek(2.9);
+    expect(prCheck.offset).toBe(2);
+
+    // (2) structs.ts u8 length capping & non-finite date formatting
+    const accW = new PacketWriter(0, 64);
+    const manyEquips = Array.from({ length: 260 }, (_, i) => ({ itemId: 1000 + i, paramA: 0, paramB: 0 }));
+    writeSlotAccessory(accW, { equips: manyEquips });
+    const accR = new PacketReader(accW.toBytes(), 0);
+    accR.u16(); // unknownHeader
+    expect(accR.u8()).toBe(0); // shorts
+    const eqCnt = accR.u8();
+    expect(eqCnt).toBe(255); // capped instead of wrapping 260 -> 4!
+    for (let i = 0; i < eqCnt; i++) {
+      accR.u32();
+      accR.u32();
+      accR.u32();
+    }
+    accR.u8();
+    accR.u8();
+    accR.u32();
+    expect(accR.u8()).toBe(0);
+    expect(accR.remaining).toBe(0);
+
+    const stW = new PacketWriter(0, 64);
+    const manyStock = Array.from({ length: 260 }, (_, i) => ({ itemId: i + 1 }));
+    writeStockContainer(stW, 500, manyStock);
+    const stR = new PacketReader(stW.toBytes(), 0);
+    expect(stR.u32()).toBe(500);
+    expect(stR.u8()).toBe(255); // capped at 255 matching exact body length
+    expect(stR.remaining).toBe(255 * 20);
+
+    expect(formatDateStr(Number.NaN)).toBe("1970-01-01");
+    expect(formatDateTimeTw(Number.POSITIVE_INFINITY)).toBe("1970-01-01 00:00");
+
+    // (3) Live server with Square at channels[0] + battle channel at channels[1], JSON verbose logger
+    const capturedLogs: string[] = [];
+    const origLog = console.log;
+    console.log = (...args: unknown[]) => {
+      capturedLogs.push(args.map(String).join(" "));
+    };
+    const srv58 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        assetsDir: "..",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        autoRegister: false,
+        logFormat: "json",
+        verbose: true,
+        channels: [
+          {
+            id: 99,
+            name: "廣場先排",
+            serverGroup: 0,
+            channelType: 120,
+            maxUsers: 100,
+            minLevel: 0,
+            maxLevel: 999,
+            port: 0,
+            isSquare: true,
+          },
+          {
+            id: 2,
+            name: "自由對戰",
+            serverGroup: 0,
+            channelType: 1,
+            maxUsers: 2,
+            minLevel: 0,
+            maxLevel: 999,
+            port: 0,
+          },
+        ],
+      }),
+    );
+    try {
+      // (3a) nextRoundNumber wraps cleanly 0xFFFF_FFFF -> 1 (never 0 or > u32)
+      (srv58.world as unknown as { nextRoundId: number }).nextRoundId = 0xffff_ffff;
+      expect(srv58.world.nextRoundNumber()).toBe(0xffff_ffff);
+      expect(srv58.world.nextRoundNumber()).toBe(1);
+
+      // (3b) reapOrphanRooms sweeps expired squareReservedRooms even when room is occupied/gone
+      const now = Date.now();
+      srv58.world.squareReservedRooms.set("9:999999", {
+        channelId: 2,
+        allowedCharIds: new Set([1]),
+        createdAt: now - SQUARE_RESERVATION_TTL_MS - 1_000,
+      });
+      srv58.world.squareReservedRooms.set("10:1000000", {
+        channelId: 2,
+        allowedCharIds: new Set([1]),
+        createdAt: now,
+      });
+      srv58.world.reapOrphanRooms(60_000, now);
+      expect(srv58.world.squareReservedRooms.has("9:999999")).toBe(false);
+      expect(srv58.world.squareReservedRooms.has("10:1000000")).toBe(true);
+      srv58.world.squareReservedRooms.clear();
+
+      // (3c) CS 6 with Square targetChannelId falls back to channels[1] (non-Square), NOT channels[0] (Square)!
+      const aAcc = await srv58.db.createAccount("p58a", "pass123", "p58a", 0);
+      const bAcc = await srv58.db.createAccount("p58b", "pass123", "p58b", 1);
+      // Issue TWO distinct tokens for p58a to test same-account different-authKey duplicate kick
+      const tokA1 = srv58.world.issueAuthToken({
+        accountId: aAcc.account.id,
+        charId: aAcc.character.id,
+        username: "p58a",
+        nickname: "p58a",
+        targetChannelId: 99, // Square sentinel
+        targetChannelType: 120,
+      });
+      const tokA2 = srv58.world.issueAuthToken({
+        accountId: aAcc.account.id,
+        charId: aAcc.character.id,
+        username: "p58a",
+        nickname: "p58a",
+        targetChannelId: 2,
+        targetChannelType: 1,
+      });
+      const tokB = srv58.world.issueAuthToken({
+        accountId: bAcc.account.id,
+        charId: bAcc.character.id,
+        username: "p58b",
+        nickname: "p58b",
+        targetChannelId: 99,
+        targetChannelType: 120,
+      });
+
+      const sendC6 = (cli: TestClient, u: string, k: number) => {
+        const w = PacketWriter.withOpcode(6, 2);
+        w.u8(1);
+        w.str(u);
+        w.u32(k);
+        w.u32(0);
+        w.u8(0);
+        w.u32(0);
+        w.u32(0);
+        cli.send(w);
+      };
+
+      const chA1 = await TestClient.open(srv58.ports.channelTcp);
+      const chA2 = await TestClient.open(srv58.ports.channelTcp);
+      const sqA = await TestClient.open(srv58.ports.squareTcp);
+      const sqB = await TestClient.open(srv58.ports.squareTcp);
+      try {
+        // Fallback from Square channel #99 (channels[0]) -> battle channel #2 (channels[1])!
+        sendC6(chA1, "p58a", tokA1.authKey);
+        await chA1.waitOpcode(78);
+        const sessA1 = [...srv58.world.sessions].find(
+          (s) => s.service === "channel" && s.primary?.authKey === tokA1.authKey,
+        )!;
+        expect(sessA1.channelId).toBe(2);
+
+        // Send an unhandled opcode to trigger structured NDJSON log in router.ts
+        chA1.send(PacketWriter.withOpcode(999, 2));
+
+        // Second socket with DIFFERENT authKey for SAME account MUST kick chA1 on channel service!
+        sendC6(chA2, "p58a", tokA2.authKey);
+        await chA2.waitOpcode(78);
+        expect(sessA1.closed).toBe(true);
+        expect(srv58.world.countChannelUsers(2)).toBe(1);
+
+        // getMetricsSnapshot skips closed sessions
+        const ghostSess = new ClientSession("channel", {
+          remoteAddress: "127.0.0.1",
+          write: () => 0,
+          end: () => {},
+          terminate: () => {},
+        } as unknown as Socket<SessionSocketData>);
+        ghostSess.close();
+        srv58.world.sessions.add(ghostSess);
+        const snapBefore = srv58.world.getMetricsSnapshot();
+        srv58.world.sessions.delete(ghostSess);
+        const snapAfter = srv58.world.getMetricsSnapshot();
+        expect(snapBefore.sessions).toBe(snapAfter.sessions);
+        expect(snapBefore.sessionsByService.channel).toBe(snapAfter.sessionsByService.channel);
+
+        // (3d) Square CS 380 returns S->C 351 code=1 when all 255 room slots are full (no hang!)
+        sendC6(sqA, "p58a", tokA2.authKey);
+        await sqA.waitOpcode(327);
+        sendC6(sqB, "p58b", tokB.authKey);
+        await sqB.waitOpcode(327);
+        const slotA = [...srv58.world.squarePlayers.values()].find((sp) => sp.charId === aAcc.character.id)!.slotIdx;
+        const slotB = [...srv58.world.squarePlayers.values()].find((sp) => sp.charId === bAcc.character.id)!.slotIdx;
+
+        // Fill all 255 room IDs on channel #2 with active rooms (createdAt=now so reaper won't reclaim)
+        const ch2Rooms = srv58.world.getChannelRooms(2);
+        for (let id = 1; id <= 255; id++) {
+          srv58.world.createRoom({
+            channelId: 2,
+            channelType: 1,
+            kind: "battle",
+            title: `Full${id}`,
+            password: "",
+            gameMode: 0,
+            roomOption: 0,
+            mapId: 1,
+          });
+        }
+        expect(ch2Rooms.size).toBe(255);
+
+        const chall = PacketWriter.withOpcode(379, 2);
+        chall.u16(slotA);
+        chall.u16(slotB);
+        sqA.send(chall);
+        await sqB.waitOpcode(350);
+
+        const accPk = PacketWriter.withOpcode(380, 2);
+        accPk.u16(slotB);
+        accPk.u16(slotA);
+        accPk.u8(0); // accept
+        sqB.send(accPk);
+        const r351 = (await sqB.waitOpcode(351)).reader;
+        expect(r351.u16()).toBe(slotB);
+        expect(r351.u8()).toBe(1); // code 1 instead of code 0 hang when channel has 0 free room IDs!
+        ch2Rooms.clear();
+
+        // (3e) Square socket that already left Square (CS 368) CANNOT trigger CS 390 room shortcut
+        sqA.send(PacketWriter.withOpcode(368, 2));
+        await sqB.waitOpcode(331);
+        sqA.send(PacketWriter.withOpcode(390, 2));
+        let got352 = false;
+        try {
+          await sqA.waitOpcode(352, 40);
+          got352 = true;
+        } catch {
+          // expected
+        }
+        expect(got352).toBe(false);
+        expect(ch2Rooms.size).toBe(0);
+      } finally {
+        chA1.close();
+        chA2.close();
+        sqA.close();
+        sqB.close();
+      }
+    } finally {
+      srv58.stop();
+      console.log = origLog;
+    }
+
+    // (4) Every single verbose runtime log emitted under logFormat="json" is valid NDJSON!
+    expect(capturedLogs.length).toBeGreaterThan(0);
+    const events = new Set<string>();
+    for (const line of capturedLogs) {
+      const obj = JSON.parse(line) as { event?: string; level?: string; ts?: string };
+      expect(typeof obj.ts).toBe("string");
+      expect(typeof obj.level).toBe("string");
+      if (obj.event) events.add(obj.event);
+    }
+    expect(events.has("tcp.connected")).toBe(true);
+    expect(events.has("packet.unhandled")).toBe(true);
   });
 });

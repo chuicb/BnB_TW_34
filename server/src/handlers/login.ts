@@ -818,8 +818,9 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
 
   const authed: ClientSession["players"] = [];
   const seenAccountIds = new Set<number>();
-  let targetChannelId = world.config.channels[0]?.id ?? 1;
-  let targetChannelType = world.config.channels[0]?.channelType ?? 1;
+  const defaultBattleCh = world.config.channels.find((c) => !c.isSquare) ?? world.config.channels[0];
+  let targetChannelId = defaultBattleCh?.id ?? 1;
+  let targetChannelType = defaultBattleCh?.channelType ?? 1;
   const now = Date.now();
   const clientIp = normIp(session.remoteAddress) || "unknown";
   if (isLoginRateLimited(world, clientIp, now)) {
@@ -873,7 +874,7 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
     const tgtDef = world.getChannel(tok.targetChannelId);
     if (session.service === "channel" && (!tgtDef || tgtDef.isSquare)) {
       const prevDef = tok.previousChannelId ? world.getChannel(tok.previousChannelId) : undefined;
-      const fallback = prevDef && !prevDef.isSquare ? prevDef : world.config.channels[0];
+      const fallback = prevDef && !prevDef.isSquare ? prevDef : defaultBattleCh;
       targetChannelId = fallback?.id ?? 1;
       targetChannelType = fallback?.channelType ?? 1;
       tok.targetChannelId = targetChannelId;
@@ -899,7 +900,7 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
     );
     let otherUsers = 0;
     for (const s of world.sessions) {
-      if (s === session || s.service !== "channel" || !s.isAuthenticated || s.channelId !== targetChannelId) {
+      if (s === session || s.closed || s.service !== "channel" || !s.isAuthenticated || s.channelId !== targetChannelId) {
         continue;
       }
       for (const sp of s.players) {
@@ -922,9 +923,9 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
     leaveSquare(world, session);
   }
   abortIncomingCoupleProposals(world, session);
-  // Kick any duplicate same-service session carrying the same authKey.
+  // Kick any duplicate same-service session carrying the same authKey or accountId.
   for (const pl of authed) {
-    for (const dupe of world.closeDuplicateServiceSessions(session.service, pl.authKey, session)) {
+    for (const dupe of world.closeDuplicateServiceSessions(session.service, pl.authKey, session, pl.account.id)) {
       if (dupe.roomId !== null) leaveCurrentRoom(world, dupe);
       if (dupe.service === "square" || dupe.squareSlot >= 0) leaveSquare(world, dupe);
       abortIncomingCoupleProposals(world, dupe);
@@ -966,7 +967,7 @@ export function sendChannelBootstrap(world: WorldState, session: ClientSession):
   for (const p of session.players) {
     const c = p.character;
     const couple = world.db.getCouple(c.id);
-    p19.u16(c.level); // f1: level (sub_676A5F)
+    p19.u16(Math.min(0xffff, Math.max(0, Math.trunc(c.level)))); // f1: level (sub_676A5F)
     p19.u8(c.gender); // f2: (sub_676879)
     p19.u32(c.exp); // f3: (sub_676895)
     p19.u8(0); // f4: (sub_6768B1)
@@ -1197,7 +1198,7 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
 
   abortIncomingCoupleProposals(world, session);
   for (const pl of authed) {
-    for (const dupe of world.closeDuplicateServiceSessions(session.service, pl.authKey, session)) {
+    for (const dupe of world.closeDuplicateServiceSessions(session.service, pl.authKey, session, pl.account.id)) {
       abortIncomingCoupleProposals(world, dupe);
       world.sessions.delete(dupe);
     }
