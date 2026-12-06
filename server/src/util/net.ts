@@ -34,3 +34,31 @@ export function isLoopbackHost(host: string): boolean {
   const n = stripIpv6Brackets(normIp(host)).toLowerCase();
   return n === "127.0.0.1" || n === "::1" || n === "localhost";
 }
+
+const IPV4_OCTET_RE = /^(?:0|[1-9]\d{0,2})$/;
+
+/** Parse a strict dotted-decimal IPv4 literal (no leading zeros, 0..255 per octet). Throws on invalid input. */
+export function parseIpv4Octets(ip: string): [number, number, number, number] {
+  const raw = ip.split(".");
+  if (raw.length !== 4 || raw.some((p) => !IPV4_OCTET_RE.test(p))) {
+    throw new Error(`Invalid IPv4 address: ${ip}`);
+  }
+  const parts = raw.map((p) => Number(p));
+  if (parts.some((n) => n < 0 || n > 255)) {
+    throw new Error(`Invalid IPv4 address: ${ip}`);
+  }
+  return [parts[0]!, parts[1]!, parts[2]!, parts[3]!];
+}
+
+/** True when `ip` is a strict dotted-decimal IPv4 literal (no leading zeros, 0..255 per octet). */
+export function isValidIpv4(ip: string): boolean {
+  const raw = ip.split(".");
+  if (raw.length !== 4) return false;
+  for (let i = 0; i < 4; i++) {
+    const part = raw[i]!;
+    if (!IPV4_OCTET_RE.test(part)) return false;
+    const n = Number(part);
+    if (n < 0 || n > 255) return false;
+  }
+  return true;
+}

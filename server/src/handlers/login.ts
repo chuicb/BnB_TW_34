@@ -112,11 +112,11 @@ function allowRegisterForIp(world: WorldState, ip: string, now: number, count = 
   const prev = world.registerAttemptsByIp.get(ip) ?? [];
   const recent = prev.filter((ts) => now - ts < loginWindowMs);
   if (recent.length + needed > maxRegistersPerIp) {
-    world.registerAttemptsByIp.set(ip, recent);
+    world.setBoundedIpWindow(world.registerAttemptsByIp, ip, recent, loginWindowMs, now);
     return false;
   }
   for (let i = 0; i < needed; i++) recent.push(now);
-  world.registerAttemptsByIp.set(ip, recent);
+  world.setBoundedIpWindow(world.registerAttemptsByIp, ip, recent, loginWindowMs, now);
   return true;
 }
 
@@ -125,11 +125,11 @@ function allowDupCheckForIp(world: WorldState, ip: string, now: number): boolean
   const prev = world.dupCheckAttemptsByIp.get(ip) ?? [];
   const recent = prev.filter((ts) => now - ts < loginWindowMs);
   if (recent.length >= maxDupChecksPerIp) {
-    world.dupCheckAttemptsByIp.set(ip, recent);
+    world.setBoundedIpWindow(world.dupCheckAttemptsByIp, ip, recent, loginWindowMs, now);
     return false;
   }
   recent.push(now);
-  world.dupCheckAttemptsByIp.set(ip, recent);
+  world.setBoundedIpWindow(world.dupCheckAttemptsByIp, ip, recent, loginWindowMs, now);
   return true;
 }
 
@@ -151,7 +151,7 @@ function recordLoginFailure(world: WorldState, ip: string, now: number): void {
   const prev = world.loginFailuresByIp.get(ip) ?? [];
   const recent = prev.filter((ts) => now - ts < loginWindowMs);
   recent.push(now);
-  world.loginFailuresByIp.set(ip, recent);
+  world.setBoundedIpWindow(world.loginFailuresByIp, ip, recent, loginWindowMs, now);
 }
 
 export async function handleLoginAuth(

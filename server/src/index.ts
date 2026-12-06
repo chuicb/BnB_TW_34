@@ -2,7 +2,7 @@
  * CLI entrypoint for the Crazy Arcade (爆爆王) TW v34 Server Suite.
  */
 
-import { collectInsecureConfigWarnings, loadConfig, PROTOCOL_VERSION } from "./config.ts";
+import { collectInsecureConfigWarnings, findShadowedServerConfigKeys, loadConfig, PROTOCOL_VERSION } from "./config.ts";
 import { startBnbServer } from "./server.ts";
 import { formatUrlHost, isLoopbackHost } from "./util/net.ts";
 
@@ -58,6 +58,18 @@ if (insecureWarnings.length > 0) {
     publicIp: config.publicIp,
     warnings: insecureWarnings,
   });
+}
+
+if (config.configFile) {
+  const shadowed = findShadowedServerConfigKeys(config.configFile);
+  if (shadowed.length > 0) {
+    running.world.logger.warn("config.server_keys_shadowed", {
+      configFile: config.configFile,
+      count: shadowed.length,
+      keys: shadowed.map((s) => ({ key: s.key, envVar: s.envVar })),
+      hint: "Non-empty BNB_* env vars (including Docker/compose defaults) take precedence over JSON server.*.",
+    });
+  }
 }
 
 let stopping = false;

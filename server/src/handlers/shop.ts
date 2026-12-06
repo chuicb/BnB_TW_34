@@ -425,16 +425,54 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
       }
     })();
   }
+  let isShopExit = false;
   if ((saveMode === 1 || saveMode === 3) && r.remaining >= 2) {
     r.u8(); // localPlayerCnt
-    r.u8(); // isShop (1=shop exit, 0=MyPage close)
+    const isShop = r.u8(); // 1=CShopStageNew::sub_584313 shop exit, 0=MyPage close
+    isShopExit = saveMode === 1 && isShop === 1;
   }
 
+  // Legacy ack retained for test compatibility (CA.exe CStage ignores unused opcode 197).
   const w = PacketWriter.withOpcode(197, 3);
   w.u8(0); // ok
   w.u8(saveMode);
   w.u8(replyIdx);
   session.send(w);
+
+  // Real CA.exe CShopStageNew::sub_584313 (L350723) expects S->C 100 (sub_584602, L350887):
+  //   u16 targetStage: sub_4DAC0B (12=CPrepareStage, 16=CChattingStage, 17=CExchangeStage, 18=CPracticeStage)
+  //   triggers C->S 81 (roomId, roomKey) auto-rejoin; other values (e.g. 11) switch to Square(20) or Lobby(11).
+  if (isShopExit) {
+    const returnStage = resolveShopExitStage(world, session, p);
+    if (session.service === "channel" && returnStage === 11 && session.roomId === null && session.channelId > 0) {
+      session.stage = "lobby";
+    }
+    const p100 = PacketWriter.withOpcode(100, 3);
+    p100.u16(returnStage);
+    session.send(p100);
+  }
+}
+
+/** Resolve CA.exe CShopStageNew exit stage ID for S->C 100 (sub_584602 / sub_4DAC0B). */
+function resolveShopExitStage(world: WorldState, session: ClientSession, p: AuthenticatedPlayer): number {
+  const chSess =
+    session.service === "shop"
+      ? (world.findOnlineByAccountId(p.account.id, "channel") ?? session)
+      : session;
+  const targetRoomId = chSess.roomId ?? chSess.prevRoomId;
+  const targetChId = chSess.roomChannelId ?? chSess.channelId;
+  if (targetRoomId !== null && targetRoomId > 0 && targetChId > 0) {
+    const rm = world.getRoom(targetChId, targetRoomId);
+    const keyMatches =
+      chSess.roomId !== null || chSess.prevRoomKey === 0 || (rm !== undefined && rm.roomKey === chSess.prevRoomKey);
+    if (rm && !rm.isPlaying && keyMatches) {
+      if (rm.kind === "chatting") return 16; // CExchangeLobbyStrategy::sub_4F0B66 isChatting != 0
+      if (rm.kind === "exchange") return 17; // CExchangeLobbyStrategy::sub_4F0B66 isChatting == 0
+      if (rm.kind === "practice") return 18; // CNormalLobbyStrategy::sub_4F2C80 (S->C 90)
+      return 12; // CPrepareStage (battle)
+    }
+  }
+  return 11; // CLobbyStage (CA.exe sub_584602 switches to 20 CSquareStage when sub_6214E5() is true)
 }
 
 /** C->S 278: Set quick-voice macro slot (0..7) -> S->C 198. */

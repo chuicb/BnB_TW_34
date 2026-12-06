@@ -24,7 +24,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TW_TZ_OFFSET_MS } from "../codec/structs.ts";
-import { loadConfig } from "../config.ts";
+import { findShadowedServerConfigKeys, loadConfig } from "../config.ts";
 import {
   crossCheckMapsAgainstFxIndex,
   inspectClientAssets,
@@ -256,6 +256,19 @@ export function runCheckConfig(configPath?: string): string {
     `guild         : expand=+${cfg.economy.guildExpandStep} max=${cfg.economy.guildMaxMemberLimit} tiers=[${cfg.guildTierThresholds.join(",")}]`,
     `prizePools    : gacha=${merged.gachaPool ? `${merged.gachaPool.entries.length} items (w=${merged.gachaPool.totalWeight})` : "default(cat<=10)"} egg=${merged.eggPool ? `${merged.eggPool.entries.length} items (w=${merged.eggPool.totalWeight})` : "default(cat<=10)"}`,
   ];
+  if (effectivePath) {
+    const shadowed = findShadowedServerConfigKeys(effectivePath);
+    if (shadowed.length > 0) {
+      const preview = shadowed
+        .slice(0, 8)
+        .map((s) => `${s.key}<-${s.envVar}`)
+        .join(", ");
+      const more = shadowed.length > 8 ? ` (+${shadowed.length - 8} more)` : "";
+      lines.push(
+        `envShadowed   : ${shadowed.length} server.* key(s) overridden by non-empty env: ${preview}${more}`,
+      );
+    }
+  }
   const fxIdxPath = join(cfg.assetsDir, "Fx.idx");
   if (existsSync(fxIdxPath)) {
     const fxIndex = parsePackIndex(new Uint8Array(readFileSync(fxIdxPath)), PACK_KEY_FX);

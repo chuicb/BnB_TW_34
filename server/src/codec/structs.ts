@@ -504,17 +504,7 @@ export function writeUserInfoResult(
   w.str(info.couple?.partner_name ?? "");
   w.u32(0);
   w.str(info.guild?.name ?? "");
-  w.str(
-    info.guild
-      ? c.guild_grade === 1
-        ? "會長"
-        : c.guild_grade === 2
-          ? "副會長"
-          : c.guild_grade === 3
-            ? "幹部"
-            : "成員"
-      : "",
-  );
+  w.str(info.guild ? guildGradeLabel(c.guild_grade) : "");
   // HasFlag(30) TW=True: guildId + guildMark
   w.u32(info.guild?.id ?? 0);
   w.u32(info.guild?.mark ?? 0);
@@ -720,19 +710,25 @@ export function writeGuildDetail(
   w.u32(g.member_limit);
 }
 
+/** Localized TW guild grade label shared by `S->C 73` (`writeUserInfoResult`) and `S->C 297/301/302` (`writeGuildMember`). */
+export function guildGradeLabel(dbGrade: number): string {
+  switch (dbGrade) {
+    case 1:
+      return "會長";
+    case 2:
+      return "副會長";
+    case 3:
+      return "幹部";
+    default:
+      return "成員";
+  }
+}
+
 /** GuildMember (S->C 297/301/302). */
 export function writeGuildMember(w: PacketWriter, m: CharacterRow, online: boolean): void {
   w.str(m.nickname);
   w.u32(m.level);
-  w.str(
-    m.guild_grade === 1
-      ? "會長"
-      : m.guild_grade === 2
-        ? "副會長"
-        : m.guild_grade === 3
-          ? "幹部"
-          : "成員",
-  );
+  w.str(guildGradeLabel(m.guild_grade));
   w.u32(m.points);
   w.bool(online);
   w.str("");

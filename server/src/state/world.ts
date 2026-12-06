@@ -34,6 +34,8 @@ import { type Logger, createLogger } from "../util/logger.ts";
 export const AUTH_TOKEN_TTL_MS = 86_400_000; // 24 hours
 /** Hard ceiling on cached auth tokens to prevent unbounded memory growth under login floods. */
 export const MAX_AUTH_TOKENS = 16_384;
+/** Hard ceiling on distinct IP keys per sliding-window rate-limit map (bounds memory under IP rotation floods). */
+export const MAX_IP_RATE_TRACKERS = 16_384;
 /** TTL for Square PK / shortcut room reservations before expiry. */
 export const SQUARE_RESERVATION_TTL_MS = 60_000;
 
@@ -245,7 +247,10 @@ export class WorldState {
   public readonly squareBombOwnerById = new Map<number, number>();
   /** Per-character QMark roulette anti-farm tracker (survives socket reconnect). */
   public readonly lastQmarkByCharId = new Map<number, number>();
-  /** Per-character daily QMark roulette claim count ("charId" -> { day, count }). */
+  /**
+   * In-memory mirror of daily QMark roulette count (`charId -> { day, count }`) retained for observability/tests.
+   * Authoritative daily cap enforcement lives in SQLite table `qmark_daily` (`db.tryConsumeDailyQmark`).
+   */
   public readonly dailyQmarkByCharId = new Map<number, { day: number; count: number }>();
   /** Per-character megaphone cooldown tracker (survives socket reconnect). */
   public readonly lastMegaphoneByCharId = new Map<number, number>();
@@ -638,7 +643,39 @@ export class WorldState {
     return removed;
   }
 
-  /** Prune expired entries from per-character/account/IP rate-limit trackers to keep memory bounded. */
+  /**
+   * Ensure inserting a new `ip` key into a per-IP sliding-window tracker stays within `maxEntries`
+   * (prunes expired windows first, then evicts oldest insertion-order keys under distributed IP floods).
+   */
+  public setBoundedIpWindow(
+    tracker: Map<string, number[]>,
+    ip: string,
+    timestamps: number[],
+    windowMs: number,
+    now = Date.now(),
+    maxEntries = MAX_IP_RATE_TRACKERS,
+  ): void {
+    if (timestamps.length === 0) {
+      tracker.delete(ip);
+      return;
+    }
+    if (!tracker.has(ip) && tracker.size >= maxEntries) {
+      const cutoff = now - Math.max(1, windowMs);
+      for (const [k, arr] of tracker) {
+        const kept = arr.filter((ts) => ts > cutoff);
+        if (kept.length === 0) tracker.delete(k);
+        else if (kept.length !== arr.length) tracker.set(k, kept);
+      }
+      if (tracker.size >= maxEntries) {
+        for (const k of tracker.keys()) {
+          tracker.delete(k);
+          if (tracker.size < maxEntries) break;
+        }
+      }
+    }
+    tracker.set(ip, timestamps);
+  }
+
   /** Consume one slot in a per-account sliding-window limiter (`maxCount <= 0` disables limiting). */
   public consumeSlidingWindow(
     tracker: Map<number, number[]>,

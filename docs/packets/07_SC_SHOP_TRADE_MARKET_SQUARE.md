@@ -14,7 +14,7 @@
 
 | Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
 |---|---|---|---|---|
-| `100` | `0x0064` | `sub_584602` | `u16 result` | 離開商場確認（自動送 `C→S 81` 返回原房） |
+| `100` | `0x0064` | `sub_584602` | `u16 targetStage`（`sub_4DAC0B`：`12`=`CPrepareStage`、`16`=`CChattingStage`、`17`=`CExchangeStage`、`18`=`CPracticeStage`；其餘如 `11` 依 `sub_6214E5()` 切 `20` `CSquareStage` 或 `11` `CLobbyStage`） | **離開商場確認**（對應 `C→S 277 saveMode=1, isShop=1`；房間 stage 會自動送 `C→S 81(roomId, roomKey)` 返回原房；另伺服器於 `100` 前保留歷史相容空號 `197` 供既有測試使用，`CA.exe` 會直接忽略 `197`） |
 | `104` | `0x0068` | `sub_5845A7` | `u8 slot, u32 authKey` | 原房間成員離房同步 |
 | `118` | `0x0076` | `sub_58662A` | `u8 code` | 商場狀態提示 |
 | `199` | `0x00C7` | `sub_586535` / `595C4A` | `u32 cashBalance`, `u8 okFlag`（TW 須送 **`1`**；送 **`0`** 會觸發 `Sleep(5)` + 重送 `C→S 272(1)` 迴圈！） *(CN `IsNation(4)` 另接 `str`)* | **點數餘額查詢回覆**（對應 `C→S 272`） |

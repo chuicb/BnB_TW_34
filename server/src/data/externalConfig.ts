@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { validateCoupleRingThresholds, validateGuildTierThresholds } from "../codec/structs.ts";
 import type { ChannelDef, EconomyConfig, RateLimitConfig, SettlementConfig, StarterItemDef } from "../config.ts";
 import type { LogFormat } from "../util/logger.ts";
+import { isValidIpv4 } from "../util/net.ts";
 import {
   MAX_WEIGHTED_POOL_ENTRIES,
   MAX_WEIGHTED_POOL_WEIGHT,
@@ -362,17 +363,38 @@ function readOptCleanStr(obj: Record<string, unknown>, key: string, maxLen: numb
   return trimmed;
 }
 
-function isStrictIpv4(ip: string): boolean {
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
-  if (!m) return false;
-  for (let i = 1; i <= 4; i++) {
-    const part = m[i]!;
-    if (part.length > 1 && part.startsWith("0")) return false;
-    const n = Number(part);
-    if (!Number.isInteger(n) || n < 0 || n > 255) return false;
-  }
-  return true;
-}
+/** Maps each whitelisted `root.server.*` key to its overriding `BNB_*` environment variable name(s). */
+export const SERVER_KEY_TO_ENV: Readonly<Record<keyof ServerRuntimeConfigOverrides, readonly string[]>> = {
+  bindHost: ["BNB_BIND_HOST"],
+  publicIp: ["BNB_PUBLIC_IP", "BNB_PUBLIC_HOST"],
+  loginPort: ["BNB_LOGIN_PORT"],
+  loginUdpPort: ["BNB_LOGIN_UDP_PORT"],
+  channelPort: ["BNB_CHANNEL_PORT"],
+  shopPort: ["BNB_SHOP_PORT"],
+  squarePort: ["BNB_SQUARE_PORT"],
+  udpRelayPort: ["BNB_UDP_RELAY_PORT"],
+  dbPath: ["BNB_DB_PATH"],
+  assetsDir: ["BNB_ASSETS_DIR"],
+  autoRegister: ["BNB_AUTO_REGISTER"],
+  enableOpenGmCommands: ["BNB_OPEN_GM_COMMANDS"],
+  maxConnections: ["BNB_MAX_CONNECTIONS"],
+  maxConnectionsPerIp: ["BNB_MAX_CONNECTIONS_PER_IP"],
+  idleTimeoutMs: ["BNB_IDLE_TIMEOUT_MS"],
+  maintenanceIntervalMs: ["BNB_MAINTENANCE_INTERVAL_MS"],
+  seedWelcomeCoupon: ["BNB_SEED_WELCOME_COUPON"],
+  matchLoadTimeoutMs: ["BNB_MATCH_LOAD_TIMEOUT_MS"],
+  matchReturnProbeMs: ["BNB_MATCH_RETURN_PROBE_MS"],
+  matchForceReturnMs: ["BNB_MATCH_FORCE_RETURN_MS"],
+  minPasswordLength: ["BNB_MIN_PASSWORD_LEN"],
+  argon2MemoryKb: ["BNB_ARGON2_MEMORY_KB"],
+  argon2TimeCost: ["BNB_ARGON2_TIME_COST"],
+  enableChatFilter: ["BNB_ENABLE_CHAT_FILTER"],
+  strictMapValidation: ["BNB_STRICT_MAP_VALIDATION"],
+  logFormat: ["BNB_LOG_FORMAT"],
+  metricsPort: ["BNB_METRICS_PORT"],
+  metricsHost: ["BNB_METRICS_HOST"],
+  verbose: ["BNB_VERBOSE"],
+};
 
 function parseServerRuntime(raw: unknown): ServerRuntimeConfigOverrides {
   if (!isRecord(raw)) throw new Error("root.server must be an object");
@@ -380,7 +402,7 @@ function parseServerRuntime(raw: unknown): ServerRuntimeConfigOverrides {
   const srv: ServerRuntimeConfigOverrides = {};
   const bindHost = readOptCleanStr(raw, "bindHost", 255, "server");
   const publicIp = readOptCleanStr(raw, "publicIp", 64, "server");
-  if (publicIp !== undefined && !isStrictIpv4(publicIp)) {
+  if (publicIp !== undefined && !isValidIpv4(publicIp)) {
     throw new Error(`server.publicIp must be a valid IPv4 address (got ${JSON.stringify(publicIp)})`);
   }
   const loginPort = readOptInt(raw, "loginPort", 0, 65535, "server");

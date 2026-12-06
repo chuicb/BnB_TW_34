@@ -8,7 +8,7 @@ import {
   validateCoupleRingThresholds,
   validateGuildTierThresholds,
 } from "./codec/structs.ts";
-import { isLoopbackHost } from "./util/net.ts";
+import { isLoopbackHost, parseIpv4Octets } from "./util/net.ts";
 import {
   MAX_WEIGHTED_POOL_ENTRIES,
   MAX_WEIGHTED_POOL_WEIGHT,
@@ -18,7 +18,12 @@ import {
   type ShopPackageEntry,
   type WeightedPoolEntry,
 } from "./data/catalogs.ts";
-import { loadExternalConfigFile, validateChargeUrl } from "./data/externalConfig.ts";
+import {
+  loadExternalConfigFile,
+  SERVER_KEY_TO_ENV,
+  type ServerRuntimeConfigOverrides,
+  validateChargeUrl,
+} from "./data/externalConfig.ts";
 import type { LogFormat } from "./util/logger.ts";
 
 export const PROTOCOL_VERSION = 34; // TW v34 (verified in CA.exe sub_62EE5B)
@@ -314,20 +319,6 @@ export interface ServerConfig {
   channels: ChannelDef[];
 }
 
-const IPV4_OCTET_RE = /^(?:0|[1-9]\d{0,2})$/;
-
-function parseIpv4Octets(ip: string): [number, number, number, number] {
-  const raw = ip.split(".");
-  if (raw.length !== 4 || raw.some((p) => !IPV4_OCTET_RE.test(p))) {
-    throw new Error(`Invalid IPv4 address: ${ip}`);
-  }
-  const parts = raw.map((p) => Number(p));
-  if (parts.some((n) => n < 0 || n > 255)) {
-    throw new Error(`Invalid IPv4 address: ${ip}`);
-  }
-  return [parts[0]!, parts[1]!, parts[2]!, parts[3]!];
-}
-
 export function ipv4ToHostU32(ip: string): number {
   const [a, b, c, d] = parseIpv4Octets(ip);
   return (((a << 24) | (b << 16) | (c << 8) | d) >>> 0);
@@ -337,16 +328,31 @@ export function ipv4ToNetBytes(ip: string): Uint8Array {
   return new Uint8Array(parseIpv4Octets(ip));
 }
 
-function nonEmptyEnv(name: string): string | undefined {
-  const raw = process.env[name];
+function nonEmptyEnv(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const raw = env[name];
   if (raw === undefined || raw.trim() === "") return undefined;
   return raw;
 }
 
+function warnConfig(event: string, fields: Record<string, unknown>, textMsg: string): void {
+  if ((process.env.BNB_LOG_FORMAT ?? "").trim().toLowerCase() === "json") {
+    console.warn(JSON.stringify({ ts: new Date().toISOString(), level: "warn", event, ...fields }));
+    return;
+  }
+  console.warn(textMsg);
+}
+
 function parseBoolEnv(name: string, fallback: boolean): boolean {
-  const raw = nonEmptyEnv(name)?.trim().toLowerCase();
-  if (raw === "true") return true;
-  if (raw === "false") return false;
+  const raw = nonEmptyEnv(name);
+  if (raw === undefined) return fallback;
+  const norm = raw.trim().toLowerCase();
+  if (norm === "true") return true;
+  if (norm === "false") return false;
+  warnConfig(
+    "config.invalid_env",
+    { env: name, raw, expected: "true|false", fallback },
+    `[config] Ignoring invalid ${name}=${JSON.stringify(raw)} (expected "true" or "false"); using fallback ${fallback}`,
+  );
   return fallback;
 }
 
@@ -355,7 +361,9 @@ function parseIntEnv(name: string, fallback: number, min = 0, max = 0x7fffffff):
   if (raw === undefined || raw.trim() === "") return fallback;
   const n = Number(raw);
   if (!Number.isInteger(n) || n < min || n > max) {
-    console.warn(
+    warnConfig(
+      "config.invalid_env",
+      { env: name, raw, expected: `integer in ${min}..${max}`, fallback },
       `[config] Ignoring invalid ${name}=${JSON.stringify(raw)} (expected integer in ${min}..${max}); using fallback ${fallback}`,
     );
     return fallback;
@@ -368,7 +376,9 @@ function parseFloatEnv(name: string, fallback: number, min: number, max: number)
   if (raw === undefined || raw.trim() === "") return fallback;
   const n = Number(raw);
   if (!Number.isFinite(n) || n < min || n > max) {
-    console.warn(
+    warnConfig(
+      "config.invalid_env",
+      { env: name, raw, expected: `number in ${min}..${max}`, fallback },
       `[config] Ignoring invalid ${name}=${JSON.stringify(raw)} (expected number in ${min}..${max}); using fallback ${fallback}`,
     );
     return fallback;
@@ -443,15 +453,22 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
   // Validate eagerly at startup so hostnames fail fast with a clear message (CA.exe wire fields require IPv4).
   ipv4ToHostU32(publicIp);
 
-  const rawLogFormat = (
-    overrides.logFormat ??
-    nonEmptyEnv("BNB_LOG_FORMAT") ??
-    extSrv.logFormat ??
-    "text"
-  )
-    .trim()
-    .toLowerCase();
-  const logFormat: LogFormat = rawLogFormat === "json" ? "json" : "text";
+  const envLogFormat = nonEmptyEnv("BNB_LOG_FORMAT");
+  let logFormat: LogFormat = extSrv.logFormat ?? "text";
+  if (overrides.logFormat !== undefined) {
+    logFormat = overrides.logFormat === "json" ? "json" : "text";
+  } else if (envLogFormat !== undefined) {
+    const normFmt = envLogFormat.trim().toLowerCase();
+    if (normFmt === "json" || normFmt === "text") {
+      logFormat = normFmt;
+    } else {
+      warnConfig(
+        "config.invalid_env",
+        { env: "BNB_LOG_FORMAT", raw: envLogFormat, expected: "text|json", fallback: logFormat },
+        `[config] Ignoring invalid BNB_LOG_FORMAT=${JSON.stringify(envLogFormat)} (expected "text" or "json"); using fallback ${JSON.stringify(logFormat)}`,
+      );
+    }
+  }
   const extEcon = ext?.economy ?? {};
   const economy: EconomyConfig = {
     starterLucci: overrides.economy?.starterLucci ?? extEcon.starterLucci ?? DEFAULT_ECONOMY_CONFIG.starterLucci,
@@ -860,4 +877,40 @@ export function collectInsecureConfigWarnings(config: ServerConfig): string[] {
     }
   }
   return warnings;
+}
+
+export interface ShadowedServerConfigKey {
+  key: keyof ServerRuntimeConfigOverrides;
+  envVar: string;
+  jsonValue: string | number | boolean;
+  envValue: string;
+}
+
+/**
+ * Detect `BNB_CONFIG_FILE` `server.*` entries that are shadowed by non-empty `BNB_*` environment variables
+ * (common inside Docker / docker-compose containers where default `ENV` values are set).
+ */
+export function findShadowedServerConfigKeys(
+  configFile: string,
+  env: NodeJS.ProcessEnv = process.env,
+): ShadowedServerConfigKey[] {
+  const trimmed = configFile.trim();
+  if (!trimmed) return [];
+  const ext = loadExternalConfigFile(trimmed, 3840, 3842);
+  const srv = ext.server;
+  if (!srv) return [];
+  const shadowed: ShadowedServerConfigKey[] = [];
+  for (const key of Object.keys(srv) as Array<keyof ServerRuntimeConfigOverrides>) {
+    const jsonValue = srv[key];
+    if (jsonValue === undefined) continue;
+    const envNames = SERVER_KEY_TO_ENV[key];
+    for (const envVar of envNames) {
+      const envValue = nonEmptyEnv(envVar, env);
+      if (envValue !== undefined) {
+        shadowed.push({ key, envVar, jsonValue, envValue: envValue.trim() });
+        break;
+      }
+    }
+  }
+  return shadowed;
 }

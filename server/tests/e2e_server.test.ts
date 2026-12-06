@@ -25584,4 +25584,252 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv92.stop();
     }
   });
+
+  test("109) Phase 93: CS 277 shop-exit S->C 100 stage routing (11/12/16/17/18), bounded per-IP rate trackers, findShadowedServerConfigKeys & check-config warning, JSON invalid-env warnings, shared IPv4 validator & guildGradeLabel", async () => {
+    const { findShadowedServerConfigKeys } = await import("../src/config.ts");
+    const { isValidIpv4, parseIpv4Octets } = await import("../src/util/net.ts");
+    const { guildGradeLabel } = await import("../src/codec/structs.ts");
+    const { MAX_IP_RATE_TRACKERS } = await import("../src/state/world.ts");
+
+    // 1) Shared strict IPv4 helpers (util/net.ts reused by config.ts & externalConfig.ts)
+    expect(isValidIpv4("127.0.0.1")).toBe(true);
+    expect(isValidIpv4("0.0.0.0")).toBe(true);
+    expect(isValidIpv4("255.255.255.255")).toBe(true);
+    expect(isValidIpv4("01.2.3.4")).toBe(false);
+    expect(isValidIpv4("256.0.0.1")).toBe(false);
+    expect(isValidIpv4("example.com")).toBe(false);
+    expect(parseIpv4Octets("203.0.113.9")).toEqual([203, 0, 113, 9]);
+    expect(() => parseIpv4Octets("1.2.3")).toThrow(/Invalid IPv4/);
+
+    // 2) Shared guildGradeLabel helper
+    expect(guildGradeLabel(1)).toBe("會長");
+    expect(guildGradeLabel(2)).toBe("副會長");
+    expect(guildGradeLabel(3)).toBe("幹部");
+    expect(guildGradeLabel(4)).toBe("成員");
+    expect(guildGradeLabel(0)).toBe("成員");
+
+    // 3) findShadowedServerConfigKeys + runCheckConfig `envShadowed` warning (silent when unshadowed)
+    const tmpDir = mkdtempSync(join(tmpdir(), "bnb-p93-"));
+    const cfgPath = join(tmpDir, "srv-shadow.json");
+    writeFileSync(
+      cfgPath,
+      JSON.stringify({
+        server: { publicIp: "203.0.113.5", autoRegister: false, loginPort: 4838, logFormat: "json" },
+      }),
+    );
+    const savedEnv: Record<string, string | undefined> = {
+      BNB_PUBLIC_IP: process.env.BNB_PUBLIC_IP,
+      BNB_PUBLIC_HOST: process.env.BNB_PUBLIC_HOST,
+      BNB_AUTO_REGISTER: process.env.BNB_AUTO_REGISTER,
+      BNB_LOGIN_PORT: process.env.BNB_LOGIN_PORT,
+      BNB_LOG_FORMAT: process.env.BNB_LOG_FORMAT,
+    };
+    const origWarn = console.warn;
+    try {
+      for (const k of Object.keys(savedEnv)) delete process.env[k];
+      expect(findShadowedServerConfigKeys(cfgPath, {})).toEqual([]);
+      const cleanChk = runCheckConfig(cfgPath);
+      expect(cleanChk).not.toContain("envShadowed");
+
+      // Legacy alias BNB_PUBLIC_HOST also reported
+      const aliasShadow = findShadowedServerConfigKeys(cfgPath, { BNB_PUBLIC_HOST: "198.51.100.2" });
+      expect(aliasShadow).toEqual([
+        { key: "publicIp", envVar: "BNB_PUBLIC_HOST", jsonValue: "203.0.113.5", envValue: "198.51.100.2" },
+      ]);
+
+      process.env.BNB_PUBLIC_IP = "198.51.100.1";
+      process.env.BNB_AUTO_REGISTER = "true";
+      const shadowedChk = runCheckConfig(cfgPath);
+      expect(shadowedChk).toContain("envShadowed   : 2 server.* key(s) overridden by non-empty env");
+      expect(shadowedChk).toContain("publicIp<-BNB_PUBLIC_IP");
+      expect(shadowedChk).toContain("autoRegister<-BNB_AUTO_REGISTER");
+
+      // 4) Invalid boolean / integer / logFormat env warnings respect BNB_LOG_FORMAT=json
+      const captured: string[] = [];
+      console.warn = (...args: unknown[]) => {
+        captured.push(args.map((a) => String(a)).join(" "));
+      };
+      process.env.BNB_LOG_FORMAT = "json";
+      process.env.BNB_AUTO_REGISTER = "maybe";
+      process.env.BNB_LOGIN_PORT = "notaport";
+      const cfgBadJson = loadConfig({ configFile: cfgPath });
+      expect(cfgBadJson.autoRegister).toBe(false); // falls back to JSON server.autoRegister
+      expect(cfgBadJson.loginPort).toBe(4838); // falls back to JSON server.loginPort
+      expect(captured.length).toBeGreaterThanOrEqual(2);
+      for (const line of captured) {
+        const parsed = JSON.parse(line) as { level: string; event: string; env: string };
+        expect(parsed.level).toBe("warn");
+        expect(parsed.event).toBe("config.invalid_env");
+      }
+
+      // Invalid BNB_LOG_FORMAT warns and preserves JSON server.logFormat fallback
+      captured.length = 0;
+      delete process.env.BNB_AUTO_REGISTER;
+      delete process.env.BNB_LOGIN_PORT;
+      process.env.BNB_LOG_FORMAT = "yaml";
+      const cfgBadFmt = loadConfig({ configFile: cfgPath });
+      expect(cfgBadFmt.logFormat).toBe("json");
+      expect(captured.some((l) => l.includes("BNB_LOG_FORMAT"))).toBe(true);
+    } finally {
+      console.warn = origWarn;
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // 5) Bounded per-IP rate tracker ceiling (prunes expired first, then evicts oldest)
+    const srv93 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        seedWelcomeCoupon: false,
+      }),
+    );
+    const openClients: TestClient[] = [];
+    try {
+      expect(MAX_IP_RATE_TRACKERS).toBe(16_384);
+      const tracker = new Map<string, number[]>();
+      const t0 = 1_000_000;
+      srv93.world.setBoundedIpWindow(tracker, "10.0.0.1", [t0 - 120_000], 60_000, t0, 3); // expired relative to t0
+      srv93.world.setBoundedIpWindow(tracker, "10.0.0.2", [t0], 60_000, t0, 3);
+      srv93.world.setBoundedIpWindow(tracker, "10.0.0.3", [t0], 60_000, t0, 3);
+      // Inserting 4th prunes expired 10.0.0.1 while preserving live 10.0.0.2 & 10.0.0.3
+      srv93.world.setBoundedIpWindow(tracker, "10.0.0.4", [t0], 60_000, t0, 3);
+      expect(tracker.size).toBe(3);
+      expect(tracker.has("10.0.0.1")).toBe(false);
+      expect(tracker.has("10.0.0.2")).toBe(true);
+      expect(tracker.has("10.0.0.4")).toBe(true);
+      // Inserting 5th when all 3 are live evicts oldest (10.0.0.2)
+      srv93.world.setBoundedIpWindow(tracker, "10.0.0.5", [t0], 60_000, t0, 3);
+      expect(tracker.size).toBe(3);
+      expect(tracker.has("10.0.0.2")).toBe(false);
+      expect(tracker.has("10.0.0.5")).toBe(true);
+      // Empty timestamps delete key
+      srv93.world.setBoundedIpWindow(tracker, "10.0.0.5", [], 60_000, t0, 3);
+      expect(tracker.has("10.0.0.5")).toBe(false);
+
+      // 6) C->S 277 saveMode=1, isShop=1 emits S->C 100 (u16 targetStage) matching CA.exe sub_584602 / sub_4DAC0B
+      const sendExit277 = (cli: TestClient, saveMode: number, isShop: number) => {
+        const w = PacketWriter.withOpcode(277, 2);
+        w.u8(saveMode);
+        w.u8(0); // playerIdx
+        w.u16(0); // dirtyCnt
+        w.u8(1); // localPlayerCnt
+        w.u8(isShop);
+        cli.send(w);
+      };
+
+      const u = await loginAndEnterChannel(srv93, "p93_shop", "pw93", 1);
+      openClients.push(u.chClient);
+
+      // (6a) From lobby -> S->C 100 (11 = CLobbyStage)
+      sendExit277(u.chClient, 1, 1);
+      expect((await u.chClient.waitOpcode(197)).reader.u8()).toBe(0);
+      expect((await u.chClient.waitOpcode(100)).reader.u16()).toBe(11);
+
+      // (6b) MyPage close (saveMode=3, isShop=0) must NOT emit S->C 100
+      sendExit277(u.chClient, 3, 0);
+      expect((await u.chClient.waitOpcode(197)).reader.u8()).toBe(0);
+      await expect(u.chClient.waitOpcode(100, 80)).rejects.toThrow();
+
+      // (6c) From dedicated Shop socket while player holds a battle room -> S->C 100 (12 = CPrepareStage)
+      const acc93 = srv93.db.findAccountByUsername("p93_shop")!;
+      const chSess = srv93.world.findOnlineByAccountId(acc93.id, "channel")!;
+      const battleRm = srv93.world.createRoom({
+        channelId: 1,
+        channelType: 1,
+        kind: "battle",
+        title: "p93 battle",
+        password: "",
+        gameMode: 0,
+        roomOption: 0,
+        mapId: 1,
+      })!;
+      chSess.roomId = battleRm.roomId;
+      chSess.roomChannelId = 1;
+      const shopCli = await TestClient.open(srv93.ports.shopTcp);
+      openClients.push(shopCli);
+      const s37 = PacketWriter.withOpcode(37, 2);
+      s37.u8(1); // shop destType
+      s37.u8(1); // count
+      s37.str("p93_shop");
+      s37.u32(u.authKey);
+      s37.u8(0);
+      s37.u32(0);
+      shopCli.send(s37);
+      await shopCli.waitOpcode(16);
+
+      sendExit277(shopCli, 1, 1);
+      expect((await shopCli.waitOpcode(197)).reader.u8()).toBe(0);
+      expect((await shopCli.waitOpcode(100)).reader.u16()).toBe(12);
+
+      // (6d) Practice room -> 18, Chatting room -> 16, Exchange room -> 17
+      const pracRm = srv93.world.createRoom({
+        channelId: 1,
+        channelType: 1,
+        kind: "practice",
+        title: "p93 prac",
+        password: "",
+        gameMode: 15,
+        roomOption: 0,
+        mapId: 1,
+      })!;
+      chSess.roomId = pracRm.roomId;
+      sendExit277(shopCli, 1, 1);
+      expect((await shopCli.waitOpcode(100)).reader.u16()).toBe(18);
+
+      const chatRm = srv93.world.createRoom({
+        channelId: 4,
+        channelType: 128,
+        kind: "chatting",
+        title: "p93 chat",
+        password: "",
+        gameMode: 0,
+        roomOption: 0,
+        mapId: 1,
+      })!;
+      chSess.roomId = chatRm.roomId;
+      chSess.roomChannelId = 4;
+      sendExit277(shopCli, 1, 1);
+      expect((await shopCli.waitOpcode(100)).reader.u16()).toBe(16);
+
+      const exchRm = srv93.world.createRoom({
+        channelId: 4,
+        channelType: 128,
+        kind: "exchange",
+        title: "p93 exch",
+        password: "",
+        gameMode: 0,
+        roomOption: 0,
+        mapId: 1,
+      })!;
+      chSess.roomId = exchRm.roomId;
+      sendExit277(shopCli, 1, 1);
+      expect((await shopCli.waitOpcode(100)).reader.u16()).toBe(17);
+
+      // (6e) Mid-match room falls back to 11 (never auto-rejoins active game via CS 81)
+      exchRm.isPlaying = true;
+      sendExit277(shopCli, 1, 1);
+      expect((await shopCli.waitOpcode(100)).reader.u16()).toBe(11);
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv93.stop();
+    }
+  });
 });
