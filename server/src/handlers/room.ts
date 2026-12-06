@@ -1556,24 +1556,37 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
         });
         if (verifiedA.some((v) => !v) || verifiedB.some((v) => !v)) return false;
         const maxCap = world.config.economy.maxInventoryItems;
-        if (
-          world.db.countInventoryItems(chA.id) - verifiedA.length + verifiedB.length > maxCap ||
-          world.db.countInventoryItems(chB.id) - verifiedB.length + verifiedA.length > maxCap
-        ) {
-          return false;
-        }
 
         world.db.adjustLucci(chA.id, offB.lucci - offA.lucci);
         world.db.adjustLucci(chB.id, offA.lucci - offB.lucci);
         for (const row of verifiedA) {
           if (!row) continue;
           if (!world.db.deleteInventoryItem(chA.id, row.uid)) throw new Error("exchange item vanished");
-          world.db.addInventoryItem(chB.id, row.item_id, Math.max(1, row.quantity), row.expire_ms, row.custom_text);
+          world.db.addOrStackInventoryItem(
+            chB.id,
+            row.item_id,
+            Math.max(1, row.quantity),
+            row.expire_ms,
+            row.custom_text,
+            0xff,
+            world.isConsumableStackable(row.item_id),
+          );
         }
         for (const row of verifiedB) {
           if (!row) continue;
           if (!world.db.deleteInventoryItem(chB.id, row.uid)) throw new Error("exchange item vanished");
-          world.db.addInventoryItem(chA.id, row.item_id, Math.max(1, row.quantity), row.expire_ms, row.custom_text);
+          world.db.addOrStackInventoryItem(
+            chA.id,
+            row.item_id,
+            Math.max(1, row.quantity),
+            row.expire_ms,
+            row.custom_text,
+            0xff,
+            world.isConsumableStackable(row.item_id),
+          );
+        }
+        if (world.db.countInventoryItems(chA.id) > maxCap || world.db.countInventoryItems(chB.id) > maxCap) {
+          throw new Error("exchange inventory full");
         }
         return true;
       });

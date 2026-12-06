@@ -25832,4 +25832,393 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv93.stop();
     }
   });
+
+  test("110) Phase 94: opt-in consumable stacking, guild/brick economy caps, DB query burst limiter, and bounded account/char maps", async () => {
+    const { MAX_ACCOUNT_RATE_TRACKERS } = await import("../src/state/world.ts");
+    const { parseExternalConfigJson } = await import("../src/data/externalConfig.ts");
+
+    // 1) External config + loadConfig validation for new economy & rateLimits keys
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    expect(defCfg.economy.stackConsumables).toBe(false);
+    expect(defCfg.economy.guildInitialMemberLimit).toBe(50);
+    expect(defCfg.economy.maxBrickRewardsPerRound).toBe(40);
+    expect(defCfg.rateLimits.queryWindowMs).toBe(10_000);
+    expect(defCfg.rateLimits.maxQueriesPerWindow).toBe(120);
+
+    const parsed94 = parseExternalConfigJson(
+      JSON.stringify({
+        economy: {
+          stackConsumables: true,
+          guildInitialMemberLimit: 20,
+          guildMaxMemberLimit: 40,
+          maxBrickRewardsPerRound: 2,
+        },
+        rateLimits: {
+          queryWindowMs: 15_000,
+          maxQueriesPerWindow: 25,
+        },
+      }),
+      3840,
+      3842,
+    );
+    expect(parsed94.economy?.stackConsumables).toBe(true);
+    expect(parsed94.economy?.guildInitialMemberLimit).toBe(20);
+    expect(parsed94.economy?.guildMaxMemberLimit).toBe(40);
+    expect(parsed94.economy?.maxBrickRewardsPerRound).toBe(2);
+    expect(parsed94.rateLimits?.queryWindowMs).toBe(15_000);
+    expect(parsed94.rateLimits?.maxQueriesPerWindow).toBe(25);
+
+    // Invalid types / cross-field bounds rejected
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ economy: { stackConsumables: "yes" } }), 3840, 3842),
+    ).toThrow();
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ economy: { guildMaxMemberLimit: 49 } }), 3840, 3842),
+    ).toThrow();
+    expect(() =>
+      parseExternalConfigJson(
+        JSON.stringify({ economy: { guildInitialMemberLimit: 30, guildMaxMemberLimit: 25 } }),
+        3840,
+        3842,
+      ),
+    ).toThrow();
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ economy: { maxBrickRewardsPerRound: 513 } }), 3840, 3842),
+    ).toThrow();
+    expect(() =>
+      loadConfig({
+        dbPath: ":memory:",
+        economy: { ...defCfg.economy, guildInitialMemberLimit: 30, guildMaxMemberLimit: 25 },
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      loadConfig({
+        dbPath: ":memory:",
+        economy: { ...defCfg.economy, maxBrickRewardsPerRound: -1 },
+      }),
+    ).toThrow(RangeError);
+
+    // 2) Live server with stackConsumables=true, guildInitialMemberLimit=20, maxBrickRewardsPerRound=2, maxQueriesPerWindow=3
+    const srv94 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        seedWelcomeCoupon: false,
+        economy: {
+          ...defCfg.economy,
+          starterLucci: 500_000,
+          starterCash: 50_000,
+          stackConsumables: true,
+          guildInitialMemberLimit: 20,
+          guildMaxMemberLimit: 40,
+          lucciBrickReward: 15,
+          maxBrickRewardsPerRound: 2,
+          maxInventoryItems: 5,
+        },
+        rateLimits: {
+          ...defCfg.rateLimits,
+          queryWindowMs: 60_000,
+          maxQueriesPerWindow: 3,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    try {
+      expect(srv94.world.isConsumableStackable(1001)).toBe(true); // needle (category 1)
+      expect(srv94.world.isConsumableStackable(1002)).toBe(true); // shield (category 1)
+      const nonConsumable = srv94.world.shopItems.find((it) => it.category !== 1 && it.days === 0 && !srv94.world.packageMap.has(it.itemId));
+      expect(nonConsumable).toBeDefined();
+      expect(srv94.world.isConsumableStackable(nonConsumable!.itemId)).toBe(false);
+
+      // (2a) DB-level addOrStackInventoryItem guards (timed, equipped, customText, MAX_U32 overflow)
+      const u1 = await loginAndEnterChannel(srv94, "p94_buyer", "pw94", 1);
+      openClients.push(u1.chClient);
+      const ch1 = srv94.db.getCharacterByNickname("p94_buyer")!;
+      const starterNeedle = srv94.db.getInventoryByItemId(ch1.id, 1001)!;
+      expect(starterNeedle.quantity).toBe(20);
+      expect(srv94.db.countInventoryItems(ch1.id)).toBe(3); // starter 1001, 1002, 1003
+
+      // Shop C->S 273 buying needle (1001) merges into starter row (same uid, row count stays 3)
+      const sendBuy273 = (cli: TestClient, itemId: number) => {
+        const w = PacketWriter.withOpcode(273, 2);
+        w.u32(itemId);
+        w.u32(0);
+        cli.send(w);
+      };
+      sendBuy273(u1.chClient, 1001);
+      expect((await u1.chClient.waitOpcode(200)).reader.u8()).toBe(0);
+      const needleDef = srv94.world.shopItemMap.get(1001)!;
+      const afterBuy1 = srv94.db.getInventory(ch1.id).filter((r) => r.item_id === 1001);
+      expect(afterBuy1.length).toBe(1);
+      expect(afterBuy1[0]!.uid).toBe(starterNeedle.uid);
+      expect(afterBuy1[0]!.quantity).toBe(20 + needleDef.quantity);
+      expect(srv94.db.countInventoryItems(ch1.id)).toBe(3);
+
+      // Fill inventory to exact maxInventoryItems (5) with 2 timed / custom_text needles (must NOT merge!)
+      const timedRow = srv94.db.addOrStackInventoryItem(ch1.id, 1001, 5, Date.now() + 86_400_000, "", 0xff, true);
+      const customRow = srv94.db.addOrStackInventoryItem(ch1.id, 1001, 5, 0, "tagged", 0xff, true);
+      expect(timedRow.uid).not.toBe(starterNeedle.uid);
+      expect(customRow.uid).not.toBe(starterNeedle.uid);
+      expect(srv94.db.countInventoryItems(ch1.id)).toBe(5);
+
+      // At cap (5/5): buying stackable 1001 STILL succeeds (neededSlots === 0)!
+      sendBuy273(u1.chClient, 1001);
+      expect((await u1.chClient.waitOpcode(200)).reader.u8()).toBe(0);
+      expect(srv94.db.countInventoryItems(ch1.id)).toBe(5);
+      expect(srv94.db.getInventoryItem(ch1.id, starterNeedle.uid)!.quantity).toBe(20 + 2 * needleDef.quantity);
+
+      // At cap (5/5): buying non-stackable item fails with err 1
+      sendBuy273(u1.chClient, nonConsumable!.itemId);
+      expect((await u1.chClient.waitOpcode(200)).reader.u8()).toBe(1);
+      expect(srv94.db.countInventoryItems(ch1.id)).toBe(5);
+
+      // At cap (5/5): claimGift, redeemCoupon, buyMarketListing merge permanent 1001 without hitting cap
+      const gRow = srv94.db.addGift(ch1.id, "sys", 1001, 7, "stack gift");
+      expect(
+        srv94.db.claimGift(ch1.id, gRow.id, {
+          maxInventoryItems: 5,
+          stackableItemIds: srv94.world.stackableItemIds,
+        }),
+      ).not.toBeNull();
+      expect(srv94.db.countInventoryItems(ch1.id)).toBe(5);
+      expect(srv94.db.getInventoryItem(ch1.id, starterNeedle.uid)!.quantity).toBe(20 + 2 * needleDef.quantity + 7);
+
+      srv94.db.db
+        .query("INSERT INTO coupons (code, item_id, quantity, days, max_uses, used_count, expires_at) VALUES (?, ?, ?, ?, ?, 0, 0)")
+        .run("P94STACK", 1001, 3, 0, 10);
+      const cpnRes = srv94.db.redeemCoupon(ch1.account_id, ch1.id, "P94STACK", {
+        maxInventoryItems: 5,
+        stackableItemIds: srv94.world.stackableItemIds,
+      });
+      expect(cpnRes.ok).toBe(true);
+      expect(srv94.db.countInventoryItems(ch1.id)).toBe(5);
+      expect(srv94.db.getInventoryItem(ch1.id, starterNeedle.uid)!.quantity).toBe(20 + 2 * needleDef.quantity + 10);
+
+      // Clean out the 2 extra rows so we can test MAX_U32 overflow, equipped guard, cancel & maintenance reclaim
+      srv94.db.deleteInventoryItem(ch1.id, timedRow.uid);
+      srv94.db.deleteInventoryItem(ch1.id, customRow.uid);
+
+      // Equipped stack is never merged into
+      srv94.db.db.query("UPDATE inventory SET equip_slot = 1 WHERE uid = ?").run(starterNeedle.uid);
+      const uneqNeedle = srv94.db.addOrStackInventoryItem(ch1.id, 1001, 4, 0, "", 0xff, true);
+      expect(uneqNeedle.uid).not.toBe(starterNeedle.uid);
+      srv94.db.db.query("UPDATE inventory SET equip_slot = 255 WHERE uid = ?").run(starterNeedle.uid);
+
+      // MAX_U32 overflow creates a new row instead of wrapping
+      const nearMax = srv94.db.addInventoryItem(ch1.id, 1002, 0xffff_fffe, 0);
+      const shieldStarter = srv94.db.getInventoryByItemId(ch1.id, 1002)!;
+      srv94.db.deleteInventoryItem(ch1.id, shieldStarter.uid);
+      const overflowed = srv94.db.addOrStackInventoryItem(ch1.id, 1002, 5, 0, "", 0xff, true);
+      expect(overflowed.uid).not.toBe(nearMax.uid);
+      expect(overflowed.quantity).toBe(5);
+      expect(srv94.db.getInventoryItem(ch1.id, nearMax.uid)!.quantity).toBe(0xffff_fffe);
+      srv94.db.deleteInventoryItem(ch1.id, nearMax.uid);
+      srv94.db.deleteInventoryItem(ch1.id, overflowed.uid);
+
+      // Market cancel & expired maintenance reclaim merge back into existing unequipped stack
+      const qtyBeforeList = srv94.db.getInventoryItem(ch1.id, starterNeedle.uid)!.quantity;
+      const listed = srv94.db.createMarketListing(ch1.id, uneqNeedle.uid, 100, 1, 1, 3)!;
+      expect(
+        srv94.db.cancelMarketListing(ch1.id, listed.id, false, srv94.world.stackableItemIds).ok,
+      ).toBe(true);
+      expect(srv94.db.getInventoryItem(ch1.id, starterNeedle.uid)!.quantity).toBe(qtyBeforeList + 4);
+
+      const expStack = srv94.db.addInventoryItem(ch1.id, 1001, 6, 0);
+      const expList = srv94.db.createMarketListing(ch1.id, expStack.uid, 100, 1, 1, 1)!;
+      const maint = srv94.db.runMaintenance(expList.expires_at + 1000, undefined, srv94.world.stackableItemIds);
+      expect(maint.marketReclaimed).toBe(1);
+      expect(srv94.db.getInventoryItem(ch1.id, starterNeedle.uid)!.quantity).toBe(qtyBeforeList + 10);
+
+      // Market buy by buyer at cap (5/5) merges into buyer's existing 1001 stack
+      const u2 = await loginAndEnterChannel(srv94, "p94_seller", "pw94", 1);
+      openClients.push(u2.chClient);
+      const ch2 = srv94.db.getCharacterByNickname("p94_seller")!;
+      const sNeedle = srv94.db.getInventoryByItemId(ch2.id, 1001)!; // qty 20
+      const mList = srv94.db.createMarketListing(ch2.id, sNeedle.uid, 50, 1, 1, 3)!;
+      const fill1 = srv94.db.addInventoryItem(ch1.id, 99901, 1, 0);
+      const fill2 = srv94.db.addInventoryItem(ch1.id, 99902, 1, 0);
+      const fill3 = srv94.db.addInventoryItem(ch1.id, 99903, 1, 0);
+      expect(srv94.db.countInventoryItems(ch1.id)).toBe(5);
+      const buyRes = srv94.db.buyMarketListing(ch1.id, mList.id, 0, 5, srv94.world.stackableItemIds);
+      expect(buyRes.ok).toBe(true);
+      expect(srv94.db.countInventoryItems(ch1.id)).toBe(5);
+      expect(srv94.db.getInventoryItem(ch1.id, starterNeedle.uid)!.quantity).toBe(qtyBeforeList + 30);
+      srv94.db.deleteInventoryItem(ch1.id, fill1.uid);
+      srv94.db.deleteInventoryItem(ch1.id, fill2.uid);
+      srv94.db.deleteInventoryItem(ch1.id, fill3.uid);
+
+      // 3) guildInitialMemberLimit = 20 applied on C->S 342 create guild -> S->C 296
+      const cg = PacketWriter.withOpcode(342, 2);
+      cg.str("p94_buyer");
+      cg.str("P94Guild");
+      cg.str("intro");
+      cg.str("notice");
+      cg.str("P94");
+      u1.chClient.send(cg);
+      const cgReply = await u1.chClient.waitOpcode(296);
+      expect(cgReply.reader.u8()).toBe(1);
+      const createdGuild = srv94.db.searchGuilds("P94Guild")[0]!;
+      expect(createdGuild).toBeDefined();
+      expect(createdGuild.member_limit).toBe(20);
+
+      // 4) maxQueriesPerWindow = 3 caps C->S 328/331/336/343 DB list/search burst
+      const sendGuildList = (cli: TestClient) => {
+        const w = PacketWriter.withOpcode(336, 2);
+        w.str("p94_buyer");
+        w.u32(0);
+        cli.send(w);
+      };
+      sendGuildList(u1.chClient);
+      await u1.chClient.waitOpcode(292);
+      const mb = PacketWriter.withOpcode(328, 2);
+      mb.u8(0);
+      mb.u8(0);
+      mb.u16(0);
+      mb.u8(0);
+      u1.chClient.send(mb);
+      await u1.chClient.waitOpcode(283);
+      const ms = PacketWriter.withOpcode(331, 2);
+      ms.str("needle");
+      ms.u16(0);
+      ms.u8(0);
+      u1.chClient.send(ms);
+      await u1.chClient.waitOpcode(286);
+      // 4th query within window is silently dropped across both market & guild endpoints
+      sendGuildList(u1.chClient);
+      await expect(u1.chClient.waitOpcode(292, 80)).rejects.toThrow();
+      const gs = PacketWriter.withOpcode(343, 2);
+      gs.str("p94_buyer");
+      gs.str("P94");
+      u1.chClient.send(gs);
+      await expect(u1.chClient.waitOpcode(293, 80)).rejects.toThrow();
+      // Pruning past queryWindowMs restores quota cleanly
+      srv94.world.pruneRateLimitTrackers(Date.now() + 120_000);
+      expect(srv94.world.queryAttemptsByAccount.size).toBe(0);
+      sendGuildList(u1.chClient);
+      await u1.chClient.waitOpcode(292);
+
+      // 5) Remaining guild query handlers (CS 337/344/345/347/348) also share allowQueryBurst
+      // (1/3 consumed above by sendGuildList; 2 more fill the quota)
+      const gm345 = PacketWriter.withOpcode(345, 2);
+      gm345.u32(createdGuild.id);
+      gm345.u32(0);
+      gm345.u32(10);
+      u1.chClient.send(gm345);
+      await u1.chClient.waitOpcode(301);
+      const gb337 = PacketWriter.withOpcode(337, 2);
+      gb337.u32(createdGuild.id);
+      gb337.u16(0);
+      u1.chClient.send(gb337);
+      await u1.chClient.waitOpcode(294);
+      // 4th..6th queries in the same window are silently dropped
+      const gq344 = PacketWriter.withOpcode(344, 2);
+      gq344.u32(createdGuild.id);
+      gq344.str("p94");
+      u1.chClient.send(gq344);
+      await expect(u1.chClient.waitOpcode(297, 60)).rejects.toThrow();
+      const gq348 = PacketWriter.withOpcode(348, 2);
+      gq348.str("p94_buyer");
+      gq348.u32(createdGuild.id);
+      gq348.u16(0);
+      u1.chClient.send(gq348);
+      await expect(u1.chClient.waitOpcode(305, 60)).rejects.toThrow();
+      const gq347 = PacketWriter.withOpcode(347, 2);
+      gq347.str("p94_buyer");
+      gq347.u32(createdGuild.id);
+      gq347.u16(0);
+      u1.chClient.send(gq347);
+      await expect(u1.chClient.waitOpcode(303, 60)).rejects.toThrow();
+
+      // 6) Package C->S 273 (8001) merges permanent category-1 consumable children into existing stacks
+      // (Bump maxInventoryItems transiently? Or test countNewInventorySlotsNeeded intra-batch stacking directly!)
+      const intraBatchNeeded = srv94.db.countNewInventorySlotsNeeded(
+        ch1.id,
+        [
+          { itemId: 1002, quantity: 5, expireMs: 0 }, // new stack (we deleted 1002 earlier)
+          { itemId: 1002, quantity: 7, expireMs: 0 }, // merges into intra-batch 1002 stack!
+          { itemId: 1001, quantity: 3, expireMs: 0 }, // merges into existing starterNeedle row!
+          { itemId: 1001, quantity: 3, expireMs: Date.now() + 60_000 }, // timed -> new row
+        ],
+        srv94.world.stackableItemIds,
+      );
+      expect(intraBatchNeeded).toBe(2);
+
+      // 7) maxBrickRewardsPerRound = 2 caps C->S 134 Lucci brick rewards per match round
+      const mkRoom = PacketWriter.withOpcode(75, 2);
+      mkRoom.str("p94 bricks");
+      mkRoom.str("");
+      mkRoom.u8(0); // mode 0
+      mkRoom.u8(1); // playerCnt
+      mkRoom.u8(0); // charId
+      mkRoom.u32(1); // map 1
+      u1.chClient.send(mkRoom);
+      expect((await u1.chClient.waitOpcode(82)).reader.u8()).toBe(0);
+      const sess1 = srv94.world.findOnlineByAccountId(ch1.account_id, "channel")!;
+      const rm94 = srv94.world.getRoom(1, sess1.roomId!)!;
+      rm94.isPlaying = true;
+      rm94.matchSettled = false;
+      rm94.slots[0]!.alive = true;
+      const lucciBeforeBricks = srv94.db.getCharacterById(ch1.id)!.lucci;
+      for (let tx = 1; tx <= 4; tx++) {
+        const b = PacketWriter.withOpcode(134, 2);
+        b.u8(1); // kind
+        b.u32(0);
+        b.u32(0);
+        b.u8(1); // tileY
+        b.u8(tx); // distinct tileX
+        u1.chClient.send(b);
+      }
+      await new Promise((res) => setTimeout(res, 60));
+      expect(rm94.brokenBricks.size).toBe(2);
+      expect(srv94.db.getCharacterById(ch1.id)!.lucci).toBe(lucciBeforeBricks + 2 * 15);
+      rm94.isPlaying = false;
+
+      // 8) Bounded per-account sliding-window & per-character cooldown maps (MAX_ACCOUNT_RATE_TRACKERS)
+      expect(MAX_ACCOUNT_RATE_TRACKERS).toBe(16_384);
+      const accMap = new Map<number, number[]>();
+      const baseT = 5_000_000;
+      expect(srv94.world.consumeSlidingWindow(accMap, 1, 60_000, 5, baseT - 120_000, 3)).toBe(true); // expired vs baseT
+      expect(srv94.world.consumeSlidingWindow(accMap, 2, 60_000, 5, baseT, 3)).toBe(true);
+      expect(srv94.world.consumeSlidingWindow(accMap, 3, 60_000, 5, baseT, 3)).toBe(true);
+      // 4th key prunes expired key 1 first
+      expect(srv94.world.consumeSlidingWindow(accMap, 4, 60_000, 5, baseT, 3)).toBe(true);
+      expect(accMap.size).toBe(3);
+      expect(accMap.has(1)).toBe(false);
+      expect(accMap.has(2)).toBe(true);
+      // 5th key when all 3 live evicts oldest (key 2)
+      expect(srv94.world.consumeSlidingWindow(accMap, 5, 60_000, 5, baseT, 3)).toBe(true);
+      expect(accMap.size).toBe(3);
+      expect(accMap.has(2)).toBe(false);
+      expect(accMap.has(5)).toBe(true);
+
+      const charMap = new Map<number, number>();
+      srv94.world.setBoundedCharEntry(charMap, 10, 100, 3);
+      srv94.world.setBoundedCharEntry(charMap, 20, 200, 3);
+      srv94.world.setBoundedCharEntry(charMap, 30, 300, 3);
+      srv94.world.setBoundedCharEntry(charMap, 20, 250, 3); // in-place update keeps size 3
+      expect(charMap.size).toBe(3);
+      expect(charMap.get(20)).toBe(250);
+      srv94.world.setBoundedCharEntry(charMap, 40, 400, 3); // evicts oldest (10)
+      expect(charMap.size).toBe(3);
+      expect(charMap.has(10)).toBe(false);
+      expect(charMap.get(40)).toBe(400);
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv94.stop();
+    }
+  });
 });

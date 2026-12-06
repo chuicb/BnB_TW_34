@@ -220,8 +220,24 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
     if (!freshAcc || !freshCh) return 1;
     // Re-verify guild master requirement inside the transaction to prevent TOCTOU charges.
     if (def.category === 39 && (freshCh.guild_id <= 0 || freshCh.guild_grade !== 1)) return 1;
-    const grantCount = expandedPkg && expandedPkg.length > 0 ? expandedPkg.length : 1;
-    if (world.db.countInventoryItems(freshCh.id) + grantCount > world.config.economy.maxInventoryItems) return 1;
+    const plannedGrants =
+      expandedPkg && expandedPkg.length > 0
+        ? expandedPkg.map((item) => ({
+            itemId: item.itemId,
+            quantity: item.quantity,
+            expireMs: item.days > 0 ? now + item.days * 86_400_000 : 0,
+            customText: "",
+          }))
+        : [
+            {
+              itemId: def.itemId,
+              quantity: Math.max(1, def.quantity),
+              expireMs,
+              customText: customTitle,
+            },
+          ];
+    const neededSlots = world.db.countNewInventorySlotsNeeded(freshCh.id, plannedGrants, world.stackableItemIds);
+    if (world.db.countInventoryItems(freshCh.id) + neededSlots > world.config.economy.maxInventoryItems) return 1;
     if (def.currency === "cash") {
       if (freshAcc.cash_balance < def.price) return 5;
       world.db.adjustCash(freshAcc.id, -def.price);
@@ -231,18 +247,27 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
     }
     if (expandedPkg && expandedPkg.length > 0) {
       // Recursively expand package DAG atomically matching S->C 66 packagemap.ini (sub_60FDFE L467932)
-      for (const item of expandedPkg) {
-        const childExp = item.days > 0 ? now + item.days * 86_400_000 : 0;
-        world.db.addInventoryItem(freshCh.id, item.itemId, item.quantity, childExp);
-        if (childExp > replyExpireMs) replyExpireMs = childExp;
+      for (const g of plannedGrants) {
+        world.db.addOrStackInventoryItem(
+          freshCh.id,
+          g.itemId,
+          g.quantity,
+          g.expireMs,
+          "",
+          0xff,
+          world.isConsumableStackable(g.itemId),
+        );
+        if (g.expireMs > replyExpireMs) replyExpireMs = g.expireMs;
       }
     } else {
-      const created = world.db.addInventoryItem(
+      const created = world.db.addOrStackInventoryItem(
         freshCh.id,
         def.itemId,
         Math.max(1, def.quantity),
         expireMs,
         customTitle,
+        0xff,
+        world.isConsumableStackable(def.itemId),
       );
       replyExpireMs = created.expire_ms;
     }
@@ -342,6 +367,7 @@ function claimPendingGift(world: WorldState, charId: number, giftId: number): bo
       quantity: def?.quantity ?? 1,
       bundleItems: bundleItems ?? undefined,
       maxInventoryItems: world.config.economy.maxInventoryItems,
+      stackableItemIds: world.stackableItemIds,
     }) !== null
   );
 }
@@ -700,17 +726,20 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
   const p = session.primary;
   if (!p || r.remaining < 2) return;
   const now = Date.now();
-  const prev = world.couponAttemptsByAccount.get(p.account.id) ?? [];
-  const recent = prev.filter((ts) => now - ts < world.config.rateLimits.couponWindowMs);
-  if (recent.length >= world.config.rateLimits.maxCouponsPerWindow) {
-    world.couponAttemptsByAccount.set(p.account.id, recent);
+  if (
+    !world.consumeSlidingWindow(
+      world.couponAttemptsByAccount,
+      p.account.id,
+      world.config.rateLimits.couponWindowMs,
+      world.config.rateLimits.maxCouponsPerWindow,
+      now,
+    )
+  ) {
     const throttled = PacketWriter.withOpcode(205, 3);
     throttled.u8(3); // InvalidForAWhileCoupon
     session.send(throttled);
     return;
   }
-  recent.push(now);
-  world.couponAttemptsByAccount.set(p.account.id, recent);
   session.lastCouponAt = now;
   const code = r.str().trim().slice(0, 64);
   const targetName = r.remaining >= 2 ? r.str().trim().slice(0, 32) : "";
@@ -739,6 +768,7 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
     bundleItems,
     now,
     maxInventoryItems: world.config.economy.maxInventoryItems,
+    stackableItemIds: world.stackableItemIds,
   });
   if (!res.ok) {
     // Map DB errCode (1=not found, 2=exhausted/expired, 3=already redeemed) -> TW sub_588A62 dialog code
@@ -1076,8 +1106,8 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
     return;
   }
   session.lastQmarkAt = now;
-  world.lastQmarkByCharId.set(p.character.id, now);
-  world.dailyQmarkByCharId.set(p.character.id, { day: utcDay, count: claimed.count });
+  world.setBoundedCharEntry(world.lastQmarkByCharId, p.character.id, now);
+  world.setBoundedCharEntry(world.dailyQmarkByCharId, p.character.id, { day: utcDay, count: claimed.count });
   p.character.lucci = claimed.lucci;
   world.syncCharacterCache(p.character.id);
   if (session.service !== "shop" && claimed.gained > 0) {
@@ -1222,8 +1252,21 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
     if (ticket && (isInventoryEquipped(ticket) || isInventoryExpired(ticket, now))) {
       return null;
     }
+    const rewardQty = Math.max(1, picked.quantity);
+    const neededRewardSlots = world.db.countNewInventorySlotsNeeded(
+      p.character.id,
+      [{ itemId: picked.itemId, quantity: rewardQty, expireMs }],
+      world.stackableItemIds,
+    );
     const isValidTicket = Boolean(ticket);
-    const netDelta = isValidTicket && ticket!.quantity <= 1 ? 0 : 1;
+    const freedTicketSlot = isValidTicket && ticket!.quantity <= 1 ? 1 : 0;
+    const netDelta =
+      freedTicketSlot === 1 &&
+      neededRewardSlots === 0 &&
+      ticket!.item_id === picked.itemId &&
+      world.isConsumableStackable(picked.itemId)
+        ? 0
+        : neededRewardSlots - freedTicketSlot;
     if (world.db.countInventoryItems(p.character.id) + netDelta > world.config.economy.maxInventoryItems) {
       return null;
     }
@@ -1237,7 +1280,15 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
       world.db.adjustCash(acc.id, -cashPrice);
       usedCash = true;
     }
-    return world.db.addInventoryItem(p.character.id, picked.itemId, Math.max(1, picked.quantity), expireMs);
+    return world.db.addOrStackInventoryItem(
+      p.character.id,
+      picked.itemId,
+      rewardQty,
+      expireMs,
+      "",
+      0xff,
+      world.isConsumableStackable(picked.itemId),
+    );
   })();
   if (!reward) {
     // sub_58739C L353369: R_u8 == 0 (when gacha dlg open) -> "ErrorBuying" (no trailing bytes!)
@@ -1332,12 +1383,33 @@ export function handleShopExtQuery(
         world.db.getUnequippedInventoryByItemId(target.character.id, hammerItemId, now) ??
         world.db.getInventoryByItemId(target.character.id, hammerItemId, now);
       if (!hammerInv || isInventoryEquipped(hammerInv) || isInventoryExpired(hammerInv, now)) return false;
-      const netDelta = hammerInv.quantity <= 1 ? 0 : 1;
+      const prizeQty = Math.max(1, prize.quantity);
+      const neededPrizeSlots = world.db.countNewInventorySlotsNeeded(
+        target.character.id,
+        [{ itemId: prize.itemId, quantity: prizeQty, expireMs }],
+        world.stackableItemIds,
+      );
+      const freedHammerSlot = hammerInv.quantity <= 1 ? 1 : 0;
+      const netDelta =
+        freedHammerSlot === 1 &&
+        neededPrizeSlots === 0 &&
+        hammerInv.item_id === prize.itemId &&
+        world.isConsumableStackable(prize.itemId)
+          ? 0
+          : neededPrizeSlots - freedHammerSlot;
       if (world.db.countInventoryItems(target.character.id) + netDelta > world.config.economy.maxInventoryItems) {
         return false;
       }
       if (!world.db.consumeOneInventoryItem(target.character.id, hammerInv.uid)) return false;
-      world.db.addInventoryItem(target.character.id, prize.itemId, Math.max(1, prize.quantity), expireMs);
+      world.db.addOrStackInventoryItem(
+        target.character.id,
+        prize.itemId,
+        prizeQty,
+        expireMs,
+        "",
+        0xff,
+        world.isConsumableStackable(prize.itemId),
+      );
       return true;
     })();
     if (!ok) {

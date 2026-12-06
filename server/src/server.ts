@@ -393,7 +393,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
       config.maintenanceIntervalMs > 0
         ? setInterval(() => {
             try {
-              const summary = db.runMaintenance();
+              const summary = db.runMaintenance(Date.now(), undefined, world.stackableItemIds);
               world.metrics.maintenanceRuns++;
               if (
                 summary.marketReclaimed > 0 ||

@@ -36,6 +36,8 @@ export const AUTH_TOKEN_TTL_MS = 86_400_000; // 24 hours
 export const MAX_AUTH_TOKENS = 16_384;
 /** Hard ceiling on distinct IP keys per sliding-window rate-limit map (bounds memory under IP rotation floods). */
 export const MAX_IP_RATE_TRACKERS = 16_384;
+/** Hard ceiling on distinct account/character keys per rate-limit or cooldown map (bounds memory under churn). */
+export const MAX_ACCOUNT_RATE_TRACKERS = 16_384;
 /** TTL for Square PK / shortcut room reservations before expiry. */
 export const SQUARE_RESERVATION_TTL_MS = 60_000;
 
@@ -261,6 +263,8 @@ export class WorldState {
   public readonly chatAttemptsByAccount = new Map<number, number[]>();
   public readonly memoAttemptsByAccount = new Map<number, number[]>();
   public readonly inviteAttemptsByAccount = new Map<number, number[]>();
+  /** Per-account paginated market/guild DB query timestamps (sliding window against LIKE/list flood). */
+  public readonly queryAttemptsByAccount = new Map<number, number[]>();
   /** Per-IP failed login attempt timestamps (sliding window against password stuffing). */
   public readonly loginFailuresByIp = new Map<string, number[]>();
   /** Per-IP unauthenticated account registration timestamps (sliding window against account flood). */
@@ -290,6 +294,8 @@ export class WorldState {
   public readonly gachaPool: ResolvedWeightedPool | null;
   /** Optional validated weighted pool for C->S 315 surprise eggs & C->S 316 preview (`null` = default uniform / empty). */
   public readonly eggPool: ResolvedWeightedPool | null;
+  /** Item IDs eligible for permanent consumable stacking (`category === 1` when `config.economy.stackConsumables` is true; empty otherwise). */
+  public readonly stackableItemIds: ReadonlySet<number>;
   /** Structured logger (`text` or `json` NDJSON via `BNB_LOG_FORMAT`). */
   public readonly logger: Logger;
   /** Runtime operational counters served on `/metrics`. */
@@ -337,6 +343,13 @@ export class WorldState {
     this.questMap = merged.questMap;
     this.gachaPool = merged.gachaPool;
     this.eggPool = merged.eggPool;
+    const stackSet = new Set<number>();
+    if (config.economy.stackConsumables) {
+      for (const it of this.shopItems) {
+        if (it.category === 1) stackSet.add(it.itemId);
+      }
+    }
+    this.stackableItemIds = stackSet;
 
     this.channelListStream = encodeChannelListStream(config.channels);
     this.mapListStream = encodeMapListStream([...this.maps]);
@@ -676,6 +689,27 @@ export class WorldState {
     tracker.set(ip, timestamps);
   }
 
+  /** Return true when `itemId` should merge into an existing permanent unequipped consumable stack. */
+  public isConsumableStackable(itemId: number): boolean {
+    return this.stackableItemIds.has(itemId);
+  }
+
+  /** Store a per-character cooldown/mirror entry with bounded map cardinality (evicts oldest keys when full). */
+  public setBoundedCharEntry<V>(
+    tracker: Map<number, V>,
+    charId: number,
+    value: V,
+    maxEntries = MAX_ACCOUNT_RATE_TRACKERS,
+  ): void {
+    if (!tracker.has(charId) && tracker.size >= maxEntries) {
+      for (const k of tracker.keys()) {
+        tracker.delete(k);
+        if (tracker.size < maxEntries) break;
+      }
+    }
+    tracker.set(charId, value);
+  }
+
   /** Consume one slot in a per-account sliding-window limiter (`maxCount <= 0` disables limiting). */
   public consumeSlidingWindow(
     tracker: Map<number, number[]>,
@@ -683,6 +717,7 @@ export class WorldState {
     windowMs: number,
     maxCount: number,
     now = Date.now(),
+    maxEntries = MAX_ACCOUNT_RATE_TRACKERS,
   ): boolean {
     if (maxCount <= 0) return true;
     const cutoff = now - Math.max(1, windowMs);
@@ -691,6 +726,19 @@ export class WorldState {
     if (recent.length >= maxCount) {
       tracker.set(key, recent);
       return false;
+    }
+    if (!tracker.has(key) && tracker.size >= maxEntries) {
+      for (const [k, arr] of tracker) {
+        const kept = arr.filter((ts) => ts > cutoff && ts <= now);
+        if (kept.length === 0) tracker.delete(k);
+        else if (kept.length !== arr.length) tracker.set(k, kept);
+      }
+      if (tracker.size >= maxEntries) {
+        for (const k of tracker.keys()) {
+          tracker.delete(k);
+          if (tracker.size < maxEntries) break;
+        }
+      }
     }
     recent.push(now);
     tracker.set(key, recent);
@@ -714,6 +762,17 @@ export class WorldState {
       accountId,
       rl.socialWindowMs,
       rl.maxInvitesPerWindow,
+      now,
+    );
+  }
+
+  public allowQueryBurst(accountId: number, now = Date.now()): boolean {
+    const rl = this.config.rateLimits;
+    return this.consumeSlidingWindow(
+      this.queryAttemptsByAccount,
+      accountId,
+      rl.queryWindowMs,
+      rl.maxQueriesPerWindow,
       now,
     );
   }
@@ -755,6 +814,12 @@ export class WorldState {
         if (kept.length === 0) map.delete(k);
         else if (kept.length !== arr.length) map.set(k, kept);
       }
+    }
+    const queryCutoff = now - rl.queryWindowMs;
+    for (const [k, arr] of this.queryAttemptsByAccount) {
+      const kept = arr.filter((ts) => ts >= queryCutoff);
+      if (kept.length === 0) this.queryAttemptsByAccount.delete(k);
+      else if (kept.length !== arr.length) this.queryAttemptsByAccount.set(k, kept);
     }
     const loginCutoff = now - rl.loginWindowMs;
     for (const [ip, arr] of this.loginFailuresByIp) {

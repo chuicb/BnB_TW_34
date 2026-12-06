@@ -373,8 +373,12 @@ export class GameDatabase {
   }
 
   /** Run a combined online maintenance sweep (reclaim expired market, prune expired items/gifts/qmark, passive WAL checkpoint). */
-  public runMaintenance(now = Date.now(), twTzOffsetMs = TW_TZ_OFFSET_MS): MaintenanceSummary {
-    const marketReclaimed = this.reclaimExpiredMarketListings(now);
+  public runMaintenance(
+    now = Date.now(),
+    twTzOffsetMs = TW_TZ_OFFSET_MS,
+    stackableItemIds?: ReadonlySet<number>,
+  ): MaintenanceSummary {
+    const marketReclaimed = this.reclaimExpiredMarketListings(now, stackableItemIds);
     const expiredItemsPruned = this.pruneExpiredInventory(now);
     const expiredGiftsPruned = this.pruneExpiredGifts(now);
     const twDay = Math.floor((now + twTzOffsetMs) / 86_400_000);
@@ -804,6 +808,89 @@ export class GameDatabase {
       .get(Number(res.lastInsertRowid)) as InventoryRow;
   }
 
+  /**
+   * Add an inventory grant, optionally merging into an existing permanent (`expire_ms = 0`),
+   * unequipped (`equip_slot = 255`), empty-`custom_text` stack when `allowStack` is true and
+   * `existing.quantity + quantity <= MAX_U32`. Falls back to inserting a new row otherwise.
+   */
+  public addOrStackInventoryItem(
+    charId: number,
+    itemId: number,
+    quantity = 1,
+    expireMs = 0,
+    customText = "",
+    equipSlot = 0xff,
+    allowStack = false,
+  ): InventoryRow {
+    const safeItemId = clampInt(itemId, 0, 0, MAX_U32);
+    const safeEquipSlot = Number.isInteger(equipSlot) && equipSlot >= 0 && equipSlot <= 0xff ? equipSlot : 0xff;
+    const safeQty = clampInt(quantity, 1, 1, MAX_U32);
+    const safeExpire = Number.isFinite(expireMs) ? Math.max(0, Math.trunc(expireMs)) : 0;
+    if (allowStack && safeExpire === 0 && customText === "" && safeEquipSlot === 0xff) {
+      const maxExisting = MAX_U32 - safeQty;
+      const existing = this.db
+        .query(
+          `SELECT uid FROM inventory
+           WHERE char_id = ? AND item_id = ? AND equip_slot = 255 AND expire_ms = 0 AND custom_text = '' AND quantity <= ?
+           ORDER BY uid ASC LIMIT 1`,
+        )
+        .get(charId, safeItemId, maxExisting) as { uid: number } | null;
+      if (existing) {
+        this.db
+          .query("UPDATE inventory SET quantity = quantity + ? WHERE char_id = ? AND uid = ?")
+          .run(safeQty, charId, existing.uid);
+        return this.db
+          .query("SELECT * FROM inventory WHERE uid = ?")
+          .get(existing.uid) as InventoryRow;
+      }
+    }
+    return this.addInventoryItem(charId, safeItemId, safeQty, safeExpire, customText, safeEquipSlot);
+  }
+
+  /**
+   * Compute exact net new `inventory` rows required to grant `grants` to `charId`, accounting for
+   * stackable permanent unequipped empty-`custom_text` merges (both against DB rows and intra-batch).
+   */
+  public countNewInventorySlotsNeeded(
+    charId: number,
+    grants: ReadonlyArray<{ itemId: number; quantity: number; expireMs?: number; customText?: string }>,
+    stackableItemIds?: ReadonlySet<number>,
+  ): number {
+    if (!stackableItemIds || stackableItemIds.size === 0) return grants.length;
+    const simStacks = new Map<number, number[]>();
+    let newRows = 0;
+    for (const g of grants) {
+      const safeItemId = clampInt(g.itemId, 0, 0, MAX_U32);
+      const safeQty = clampInt(g.quantity, 1, 1, MAX_U32);
+      const safeExp = g.expireMs !== undefined && Number.isFinite(g.expireMs) ? Math.max(0, Math.trunc(g.expireMs)) : 0;
+      const customText = g.customText ?? "";
+      if (safeExp !== 0 || customText !== "" || !stackableItemIds.has(safeItemId)) {
+        newRows++;
+        continue;
+      }
+      let qtys = simStacks.get(safeItemId);
+      if (!qtys) {
+        const rows = this.db
+          .query(
+            `SELECT quantity FROM inventory
+             WHERE char_id = ? AND item_id = ? AND equip_slot = 255 AND expire_ms = 0 AND custom_text = ''
+             ORDER BY uid ASC LIMIT 256`,
+          )
+          .all(charId, safeItemId) as Array<{ quantity: number }>;
+        qtys = rows.map((r) => r.quantity);
+        simStacks.set(safeItemId, qtys);
+      }
+      const idx = qtys.findIndex((q) => q + safeQty <= MAX_U32);
+      if (idx >= 0) {
+        qtys[idx] = qtys[idx]! + safeQty;
+      } else {
+        qtys.push(safeQty);
+        newRows++;
+      }
+    }
+    return newRows;
+  }
+
   public deleteInventoryItem(charId: number, uid: number): boolean {
     const res = this.db.query("DELETE FROM inventory WHERE char_id = ? AND uid = ?").run(charId, uid);
     return res.changes > 0;
@@ -976,6 +1063,7 @@ export class GameDatabase {
       quantity?: number;
       bundleItems?: Array<{ itemId: number; quantity: number; days: number }>;
       maxInventoryItems?: number;
+      stackableItemIds?: ReadonlySet<number>;
     },
   ): GiftRow | null {
     return this.db.transaction(() => {
@@ -986,28 +1074,52 @@ export class GameDatabase {
         )
         .get(giftId, charId, now) as GiftRow | null;
       if (!gift) return null;
-      const grantCount = opts?.bundleItems && opts.bundleItems.length > 0 ? opts.bundleItems.length : 1;
+      const stackSet = opts?.stackableItemIds;
+      const planned =
+        opts?.bundleItems && opts.bundleItems.length > 0
+          ? opts.bundleItems.map((sub) => {
+              const days = clampInt(sub.days, 0, 0, 36_500);
+              return {
+                itemId: sub.itemId,
+                quantity: clampInt(sub.quantity, 1, 1, MAX_U32),
+                expireMs: days > 0 ? now + days * 86_400_000 : 0,
+              };
+            })
+          : opts?.isTimed
+            ? [
+                {
+                  itemId: gift.item_id,
+                  quantity: clampInt(opts.quantity ?? 1, 1, 1, MAX_U32),
+                  expireMs: now + clampInt(gift.qty_or_days, 1, 1, 36_500) * 86_400_000,
+                },
+              ]
+            : [
+                {
+                  itemId: gift.item_id,
+                  quantity: clampInt(gift.qty_or_days, 1, 1, MAX_U32),
+                  expireMs: 0,
+                },
+              ];
       const maxCap =
         opts?.maxInventoryItems !== undefined && Number.isFinite(opts.maxInventoryItems)
           ? Math.max(0, Math.trunc(opts.maxInventoryItems))
           : 0;
-      if (maxCap > 0 && this.countInventoryItems(charId) + grantCount > maxCap) return null;
+      const neededSlots = this.countNewInventorySlotsNeeded(charId, planned, stackSet);
+      if (maxCap > 0 && this.countInventoryItems(charId) + neededSlots > maxCap) return null;
       const upd = this.db
         .query("UPDATE gifts SET claimed = 1 WHERE id = ? AND to_char_id = ? AND claimed = 0")
         .run(giftId, charId);
       if (upd.changes === 0) return null;
-      if (opts?.bundleItems && opts.bundleItems.length > 0) {
-        for (const sub of opts.bundleItems) {
-          const days = clampInt(sub.days, 0, 0, 36_500);
-          const exp = days > 0 ? now + days * 86_400_000 : 0;
-          this.addInventoryItem(charId, sub.itemId, clampInt(sub.quantity, 1, 1, MAX_U32), exp);
-        }
-      } else if (opts?.isTimed) {
-        const days = clampInt(gift.qty_or_days, 1, 1, 36_500);
-        const qty = clampInt(opts.quantity ?? 1, 1, 1, MAX_U32);
-        this.addInventoryItem(charId, gift.item_id, qty, now + days * 86_400_000);
-      } else {
-        this.addInventoryItem(charId, gift.item_id, clampInt(gift.qty_or_days, 1, 1, MAX_U32));
+      for (const g of planned) {
+        this.addOrStackInventoryItem(
+          charId,
+          g.itemId,
+          g.quantity,
+          g.expireMs,
+          "",
+          0xff,
+          Boolean(stackSet?.has(g.itemId)),
+        );
       }
       return gift;
     })();
@@ -1037,6 +1149,7 @@ export class GameDatabase {
       bundleItems?: Array<{ itemId: number; quantity: number; days: number }>;
       now?: number;
       maxInventoryItems?: number;
+      stackableItemIds?: ReadonlySet<number>;
     },
   ): { ok: true; item: InventoryRow; items: InventoryRow[]; days: number } | { ok: false; errCode: number } {
     return this.db.transaction(() => {
@@ -1053,12 +1166,29 @@ export class GameDatabase {
         .query("SELECT 1 FROM coupon_redemptions WHERE code = ? AND account_id = ?")
         .get(coupon.code, accountId);
       if (already) return { ok: false, errCode: 3 } as const;
-      const grantCount = opts?.bundleItems && opts.bundleItems.length > 0 ? opts.bundleItems.length : 1;
+      const clampedDays = Math.max(0, Math.min(36_500, Math.trunc(coupon.days)));
+      const stackSet = opts?.stackableItemIds;
+      const planned =
+        opts?.bundleItems && opts.bundleItems.length > 0
+          ? opts.bundleItems.map((child) => {
+              const multiplier = Math.max(1, clampInt(coupon.quantity, 1, 1, MAX_U32));
+              const childDays = clampInt(child.days > 0 ? child.days : clampedDays, 0, 0, 36_500);
+              const childQty = Math.min(MAX_U32, Math.max(1, clampInt(child.quantity, 1, 1, MAX_U32)) * multiplier);
+              return { itemId: child.itemId, quantity: childQty, expireMs: childDays > 0 ? now + childDays * 86_400_000 : 0 };
+            })
+          : [
+              {
+                itemId: coupon.item_id,
+                quantity: Math.max(1, coupon.quantity),
+                expireMs: clampedDays > 0 ? now + clampedDays * 86_400_000 : 0,
+              },
+            ];
       const maxCap =
         opts?.maxInventoryItems !== undefined && Number.isFinite(opts.maxInventoryItems)
           ? Math.max(0, Math.trunc(opts.maxInventoryItems))
           : 0;
-      if (maxCap > 0 && this.countInventoryItems(targetCharId) + grantCount > maxCap) {
+      const neededSlots = this.countNewInventorySlotsNeeded(targetCharId, planned, stackSet);
+      if (maxCap > 0 && this.countInventoryItems(targetCharId) + neededSlots > maxCap) {
         return { ok: false, errCode: 4 } as const;
       }
 
@@ -1066,19 +1196,19 @@ export class GameDatabase {
         .query("INSERT INTO coupon_redemptions (code, account_id, redeemed_at) VALUES (?, ?, ?)")
         .run(coupon.code, accountId, now);
       this.db.query("UPDATE coupons SET used_count = MIN(?, used_count + 1) WHERE code = ?").run(MAX_U32, coupon.code);
-      const clampedDays = Math.max(0, Math.min(36_500, Math.trunc(coupon.days)));
       const items: InventoryRow[] = [];
-      if (opts?.bundleItems && opts.bundleItems.length > 0) {
-        const multiplier = Math.max(1, clampInt(coupon.quantity, 1, 1, MAX_U32));
-        for (const child of opts.bundleItems) {
-          const childDays = clampInt(child.days > 0 ? child.days : clampedDays, 0, 0, 36_500);
-          const childQty = Math.min(MAX_U32, Math.max(1, clampInt(child.quantity, 1, 1, MAX_U32)) * multiplier);
-          const childExp = childDays > 0 ? now + childDays * 86_400_000 : 0;
-          items.push(this.addInventoryItem(targetCharId, child.itemId, childQty, childExp));
-        }
-      } else {
-        const expireMs = clampedDays > 0 ? now + clampedDays * 86_400_000 : 0;
-        items.push(this.addInventoryItem(targetCharId, coupon.item_id, Math.max(1, coupon.quantity), expireMs));
+      for (const g of planned) {
+        items.push(
+          this.addOrStackInventoryItem(
+            targetCharId,
+            g.itemId,
+            g.quantity,
+            g.expireMs,
+            "",
+            0xff,
+            Boolean(stackSet?.has(g.itemId)),
+          ),
+        );
       }
       return { ok: true, item: items[0]!, items, days: clampedDays } as const;
     })();
@@ -1266,16 +1396,18 @@ export class GameDatabase {
     intro: string,
     notice: string,
     tag: string,
+    initialMemberLimit = 50,
   ): GuildRow | null {
+    const safeLimit = clampInt(initialMemberLimit, 50, 1, 500);
     return this.db.transaction(() => {
       const master = this.getCharacterById(masterCharId);
       if (!master || master.guild_id > 0 || this.isGuildNameTaken(name)) return null;
       const res = this.db
         .query(
           `INSERT INTO guilds (name, master_id, join_mode, min_level, member_limit, mark, tag, intro, notice, points, created_at)
-           VALUES (?, ?, 0, 1, 50, 0, ?, ?, ?, 0, ?)`,
+           VALUES (?, ?, 0, 1, ?, 0, ?, ?, ?, 0, ?)`,
         )
-        .run(name, masterCharId, tag, intro, notice, Date.now());
+        .run(name, masterCharId, safeLimit, tag, intro, notice, Date.now());
       const guildId = Number(res.lastInsertRowid);
       this.db.query("UPDATE characters SET guild_id = ?, guild_grade = 1 WHERE id = ?").run(guildId, masterCharId);
       this.db.query("DELETE FROM guild_requests WHERE char_id = ?").run(masterCharId);
@@ -1618,7 +1750,7 @@ export class GameDatabase {
   // ---- User Market ----
 
   /** Return expired active listings (status = 0, expires_at <= now) back to sellers, preserving item_expire_ms. */
-  public reclaimExpiredMarketListings(now = Date.now()): number {
+  public reclaimExpiredMarketListings(now = Date.now(), stackableItemIds?: ReadonlySet<number>): number {
     if (!Number.isFinite(now)) return 0;
     const safeNow = Math.trunc(now);
     return this.db.transaction(() => {
@@ -1638,7 +1770,15 @@ export class GameDatabase {
           .query("UPDATE market_listings SET status = 2 WHERE id = ? AND status = 0")
           .run(l.id);
         if (upd.changes > 0) {
-          this.addInventoryItem(l.seller_id, l.item_id, l.quantity, l.item_expire_ms, l.custom_text ?? "");
+          this.addOrStackInventoryItem(
+            l.seller_id,
+            l.item_id,
+            l.quantity,
+            l.item_expire_ms,
+            l.custom_text ?? "",
+            0xff,
+            Boolean(stackableItemIds?.has(l.item_id)),
+          );
           count++;
         }
       }
@@ -1795,6 +1935,7 @@ export class GameDatabase {
     sellerId: number,
     listingOrItemId: number,
     allowItemIdFallback = true,
+    stackableItemIds?: ReadonlySet<number>,
   ): { ok: boolean; itemId: number } {
     return this.db.transaction(() => {
       let l = this.getMarketListingById(listingOrItemId);
@@ -1816,7 +1957,15 @@ export class GameDatabase {
         .query("UPDATE market_listings SET status = 3 WHERE id = ? AND seller_id = ? AND status = 0")
         .run(l.id, sellerId);
       if (upd.changes === 0) return { ok: false, itemId: 0 };
-      this.addInventoryItem(sellerId, l.item_id, l.quantity, l.item_expire_ms, l.custom_text ?? "");
+      this.addOrStackInventoryItem(
+        sellerId,
+        l.item_id,
+        l.quantity,
+        l.item_expire_ms,
+        l.custom_text ?? "",
+        0xff,
+        Boolean(stackableItemIds?.has(l.item_id)),
+      );
       return { ok: true, itemId: l.item_id };
     })();
   }
@@ -1844,6 +1993,7 @@ export class GameDatabase {
     listingId: number,
     taxBps = 0,
     maxInventoryItems = 0,
+    stackableItemIds?: ReadonlySet<number>,
   ):
     | { ok: true; listing: MarketListingRow; item: InventoryRow; buyerLucci: number; tax: number; netProceeds: number }
     | { ok: false; code: number } {
@@ -1856,7 +2006,12 @@ export class GameDatabase {
       const l = this.getMarketListingById(listingId);
       if (!l || l.status !== 0 || l.expires_at <= now) return { ok: false, code: -45 } as const;
       if (l.seller_id === buyerId) return { ok: false, code: -41 } as const;
-      if (maxCap > 0 && this.countInventoryItems(buyerId) + 1 > maxCap) return { ok: false, code: -14 } as const;
+      const neededSlots = this.countNewInventorySlotsNeeded(
+        buyerId,
+        [{ itemId: l.item_id, quantity: l.quantity, expireMs: l.item_expire_ms, customText: l.custom_text ?? "" }],
+        stackableItemIds,
+      );
+      if (maxCap > 0 && this.countInventoryItems(buyerId) + neededSlots > maxCap) return { ok: false, code: -14 } as const;
       const buyer = this.getCharacterById(buyerId);
       if (!buyer || buyer.lucci < l.price) return { ok: false, code: -43 } as const;
       const tax = clampedBps > 0 ? Math.floor((l.price * clampedBps) / 10_000) : 0;
@@ -1866,7 +2021,15 @@ export class GameDatabase {
         .run(netProceeds, listingId, now);
       if (upd.changes === 0) return { ok: false, code: -45 } as const;
       const buyerLucci = this.adjustLucci(buyerId, -l.price);
-      const item = this.addInventoryItem(buyerId, l.item_id, l.quantity, l.item_expire_ms, l.custom_text ?? "");
+      const item = this.addOrStackInventoryItem(
+        buyerId,
+        l.item_id,
+        l.quantity,
+        l.item_expire_ms,
+        l.custom_text ?? "",
+        0xff,
+        Boolean(stackableItemIds?.has(l.item_id)),
+      );
       return { ok: true, listing: l, item, buyerLucci, tax, netProceeds } as const;
     })();
   }

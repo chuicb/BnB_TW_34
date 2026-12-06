@@ -585,7 +585,14 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
   const created = world.db.db.transaction(() => {
     const fresh = world.db.getCharacterById(p.character.id);
     if (!fresh || fresh.guild_id > 0 || fresh.lucci < guildFee) return null;
-    const g = world.db.createGuild(fresh.id, guildName, intro, notice, tag);
+    const g = world.db.createGuild(
+      fresh.id,
+      guildName,
+      intro,
+      notice,
+      tag,
+      world.config.economy.guildInitialMemberLimit,
+    );
     if (!g) return null;
     if (guildFee > 0) world.db.adjustLucci(fresh.id, -guildFee);
     if (optMark !== 0) {
@@ -639,6 +646,7 @@ export function handleGuildBasicInfo(
 /** C->S 348 (sub_5BCA52 L395578 / sub_5BC7C1 L395401): List guild notices -> S->C 305 (sub_5BE8B7 -> this+4187). */
 export function handleGuildNoticeList(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.primary) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const selfNick = r.remaining >= 2 ? r.str() : "";
   const resolved = resolveSessionPlayerByNick(session, selfNick);
   if (!resolved) return;
@@ -710,6 +718,7 @@ export function handleGuildCancelWait(world: WorldState, session: ClientSession,
 /** C->S 336: Browse guild list -> S->C 292 (sub_5AC6F9: u16 cnt, cnt*GuildBrief, u32 totalCount AT END!). */
 export function handleGuildList(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 6) return;
+  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   r.str(); // userName
   if (r.remaining < 4) return;
   const page = Math.min(r.u32(), 100_000);
@@ -726,6 +735,7 @@ export function handleGuildList(world: WorldState, session: ClientSession, r: Pa
 /** C->S 343: Search guilds by name -> S->C 293 (sub_5AC8D6: u16 cnt, cnt*GuildBrief, NO trailing total!). */
 export function handleGuildSearch(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 2) return;
+  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   const first = r.str();
   const keyword = (r.remaining >= 2 ? r.str() : first).trim().slice(0, 64);
   const items = world.db.searchGuilds(keyword);
@@ -745,6 +755,7 @@ export function handleGuildMembers(
   replyOpcode: 301 | 302 = 301,
 ): void {
   if (!session.primary || r.remaining < 12) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const guildId = r.u32();
   const page = Math.min(r.u32(), 100_000);
   const pageSize = Math.min(20, Math.max(1, r.u32()));
@@ -763,6 +774,7 @@ export function handleGuildMembers(
 /** C->S 344: Search guild members -> S->C 297 (sub_5BB9A0, NOT 302!). */
 export function handleGuildSearchMembers(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.primary || r.remaining < 6) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const guildId = r.u32();
   const keyword = r.str().trim().slice(0, 64);
   const p = resolveSessionPlayerByGuild(world, session, guildId);
@@ -780,6 +792,7 @@ export function handleGuildSearchMembers(world: WorldState, session: ClientSessi
 /** C->S 337: Guild board / notices -> S->C 294 (sub_5B735C: u32 total, u16 cnt, cnt*(u32, str author, str titleOrBody, str date)). */
 export function handleGuildBoardList(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.primary || r.remaining < 6) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const guildId = r.u32();
   const page = r.u16();
   const p = resolveSessionPlayerByGuild(world, session, guildId);
@@ -1099,6 +1112,7 @@ export function handleGuildQuit(world: WorldState, session: ClientSession, r: Pa
 /** C->S 347: List pending join requests (officers+ only) -> S->C 303 (sub_5B57E1). */
 export function handleGuildRequestList(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.primary || r.remaining < 6) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const selfNick = r.str();
   const resolved = resolveSessionPlayerByNick(session, selfNick);
   if (!resolved || r.remaining < 4) return;

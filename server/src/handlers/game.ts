@@ -1463,10 +1463,10 @@ export function handlePickLucciBrick(world: WorldState, session: ClientSession, 
   const tileX = r.remaining >= 1 ? r.u8() : 0;
   if (tileX >= 32 || tileY >= 32) return;
   const brickKey = ((tileY & 0xff) << 8) | (tileX & 0xff);
-  const MAX_BRICK_REWARDS_PER_ROUND = 40;
+  const maxBrickRewards = world.config.economy.maxBrickRewardsPerRound;
   const p = session.primary;
   const hasAliveSlot = room.slots.some((sl) => sl.state === "player" && sl.session === session && sl.alive);
-  if (p && hasAliveSlot && !room.brokenBricks.has(brickKey) && room.brokenBricks.size < MAX_BRICK_REWARDS_PER_ROUND) {
+  if (p && hasAliveSlot && !room.brokenBricks.has(brickKey) && room.brokenBricks.size < maxBrickRewards) {
     room.brokenBricks.add(brickKey);
     const brickReward = Math.max(
       0,

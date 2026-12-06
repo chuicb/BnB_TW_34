@@ -194,7 +194,7 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
     if (freshBal !== undefined) pushShopLucci(world, sender.character.id, freshBal);
   }
   session.lastMegaphoneAt = now;
-  world.lastMegaphoneByCharId.set(sender.character.id, now);
+    world.setBoundedCharEntry(world.lastMegaphoneByCharId, sender.character.id, now);
 
   const formatted = lines.map((l, idx) => (idx === 0 ? `${sender.character.nickname} : ${l}` : l));
   const w = PacketWriter.withOpcode(80, 3);
@@ -474,7 +474,7 @@ export function handleReportPlayer(world: WorldState, session: ClientSession, r:
   const description = r.remaining >= 2 ? r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 400) : "";
   if (r.remaining >= 1) r.u8(); // hasFlag32
   session.lastReportAt = now;
-  world.lastReportByCharId.set(p.character.id, now);
+  world.setBoundedCharEntry(world.lastReportByCharId, p.character.id, now);
   const targetCharId = targetName ? (world.db.getCharacterByNickname(targetName)?.id ?? 0) : 0;
   const id = world.db.addReport(
     p.character.id,

@@ -153,6 +153,16 @@ export interface EconomyConfig {
   matchTimeLimitSec: number;
   /** Max inventory rows per character for player-facing acquisitions (1..5000; default 2000, safely fits 1P & 2P S->C 196). */
   maxInventoryItems: number;
+  /**
+   * When true, permanent (`expire_ms = 0`), unequipped (`equip_slot = 255`), empty-`custom_text` consumable
+   * acquisitions (`category === 1`) merge into an existing stack instead of inserting a new inventory row
+   * (capped at `MAX_U32` per row; default `false` preserves distinct row `uid`s).
+   */
+  stackConsumables: boolean;
+  /** Initial member capacity for newly created guilds (1..500, must be <= `guildMaxMemberLimit`; default 50). */
+  guildInitialMemberLimit: number;
+  /** Max Lucci brick rewards (`C->S 134`) granted per battle round (0..512; default 40). */
+  maxBrickRewardsPerRound: number;
 }
 
 export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
@@ -161,6 +171,7 @@ export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
   megaphoneFee: 100,
   coupleRingFee: 500,
   guildCreateFee: 1_000,
+  guildInitialMemberLimit: 50,
   guildExpandStep: 10,
   guildMaxMemberLimit: 100,
   marketTaxBps: 0,
@@ -173,10 +184,12 @@ export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
   gachaCashPrice: 50,
   qmarkLucciReward: 500,
   lucciBrickReward: 10,
+  maxBrickRewardsPerRound: 40,
   marketListingDays: 3,
   expPerLevel: 1_000,
   matchTimeLimitSec: 180,
   maxInventoryItems: 2_000,
+  stackConsumables: false,
 };
 
 export interface RateLimitConfig {
@@ -214,6 +227,10 @@ export interface RateLimitConfig {
   maxMemosPerWindow: number;
   /** Max direct/guild/couple invites sent per account within `socialWindowMs` (0 = unlimited; 0..10_000; default 20). */
   maxInvitesPerWindow: number;
+  /** Sliding window in ms for per-account paginated market/guild DB list & search queries (1_000..3_600_000; default 10_000). */
+  queryWindowMs: number;
+  /** Max paginated market/guild DB queries per account within `queryWindowMs` (0 = unlimited; 0..10_000; default 120). */
+  maxQueriesPerWindow: number;
 }
 
 export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
@@ -234,6 +251,8 @@ export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
   socialWindowMs: 10_000,
   maxMemosPerWindow: 15,
   maxInvitesPerWindow: 20,
+  queryWindowMs: 10_000,
+  maxQueriesPerWindow: 120,
 };
 
 export interface ServerConfig {
@@ -573,6 +592,30 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
         DEFAULT_ECONOMY_CONFIG.maxInventoryItems;
       return Number.isFinite(raw) ? Math.max(1, Math.min(5_000, Math.trunc(raw))) : DEFAULT_ECONOMY_CONFIG.maxInventoryItems;
     })(),
+    stackConsumables:
+      overrides.economy?.stackConsumables ??
+      extEcon.stackConsumables ??
+      DEFAULT_ECONOMY_CONFIG.stackConsumables,
+    maxBrickRewardsPerRound: (() => {
+      const v =
+        overrides.economy?.maxBrickRewardsPerRound ??
+        extEcon.maxBrickRewardsPerRound ??
+        DEFAULT_ECONOMY_CONFIG.maxBrickRewardsPerRound;
+      if (!Number.isInteger(v) || v < 0 || v > 512) {
+        throw new RangeError(`economy.maxBrickRewardsPerRound must be an integer in 0..512 (got ${v})`);
+      }
+      return v;
+    })(),
+    guildInitialMemberLimit: (() => {
+      const v =
+        overrides.economy?.guildInitialMemberLimit ??
+        extEcon.guildInitialMemberLimit ??
+        DEFAULT_ECONOMY_CONFIG.guildInitialMemberLimit;
+      if (!Number.isInteger(v) || v < 1 || v > 500) {
+        throw new RangeError(`economy.guildInitialMemberLimit must be an integer in 1..500 (got ${v})`);
+      }
+      return v;
+    })(),
     guildExpandStep: (() => {
       const v = overrides.economy?.guildExpandStep ?? extEcon.guildExpandStep ?? DEFAULT_ECONOMY_CONFIG.guildExpandStep;
       if (!Number.isInteger(v) || v < 1 || v > 100) {
@@ -581,12 +624,18 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       return v;
     })(),
     guildMaxMemberLimit: (() => {
+      const initLim =
+        overrides.economy?.guildInitialMemberLimit ??
+        extEcon.guildInitialMemberLimit ??
+        DEFAULT_ECONOMY_CONFIG.guildInitialMemberLimit;
       const v =
         overrides.economy?.guildMaxMemberLimit ??
         extEcon.guildMaxMemberLimit ??
         DEFAULT_ECONOMY_CONFIG.guildMaxMemberLimit;
-      if (!Number.isInteger(v) || v < 50 || v > 500) {
-        throw new RangeError(`economy.guildMaxMemberLimit must be an integer in 50..500 (got ${v})`);
+      if (!Number.isInteger(v) || v < 1 || v > 500 || (Number.isInteger(initLim) && v < initLim)) {
+        throw new RangeError(
+          `economy.guildMaxMemberLimit must be an integer in ${initLim}..500 (got ${v})`,
+        );
       }
       return v;
     })(),
@@ -701,6 +750,14 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     maxInvitesPerWindow: (() => {
       const raw = overrides.rateLimits?.maxInvitesPerWindow ?? extRl.maxInvitesPerWindow ?? DEFAULT_RATE_LIMIT_CONFIG.maxInvitesPerWindow;
       return Number.isFinite(raw) ? Math.max(0, Math.min(10_000, Math.trunc(raw))) : DEFAULT_RATE_LIMIT_CONFIG.maxInvitesPerWindow;
+    })(),
+    queryWindowMs: (() => {
+      const raw = overrides.rateLimits?.queryWindowMs ?? extRl.queryWindowMs ?? DEFAULT_RATE_LIMIT_CONFIG.queryWindowMs;
+      return Number.isFinite(raw) ? Math.max(1_000, Math.min(3_600_000, Math.trunc(raw))) : DEFAULT_RATE_LIMIT_CONFIG.queryWindowMs;
+    })(),
+    maxQueriesPerWindow: (() => {
+      const raw = overrides.rateLimits?.maxQueriesPerWindow ?? extRl.maxQueriesPerWindow ?? DEFAULT_RATE_LIMIT_CONFIG.maxQueriesPerWindow;
+      return Number.isFinite(raw) ? Math.max(0, Math.min(10_000, Math.trunc(raw))) : DEFAULT_RATE_LIMIT_CONFIG.maxQueriesPerWindow;
     })(),
   };
 

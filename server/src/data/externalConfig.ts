@@ -89,6 +89,7 @@ const ALLOWED_ECONOMY_KEYS = new Set([
   "megaphoneFee",
   "coupleRingFee",
   "guildCreateFee",
+  "guildInitialMemberLimit",
   "guildExpandStep",
   "guildMaxMemberLimit",
   "marketTaxBps",
@@ -101,10 +102,12 @@ const ALLOWED_ECONOMY_KEYS = new Set([
   "gachaCashPrice",
   "qmarkLucciReward",
   "lucciBrickReward",
+  "maxBrickRewardsPerRound",
   "marketListingDays",
   "expPerLevel",
   "matchTimeLimitSec",
   "maxInventoryItems",
+  "stackConsumables",
 ]);
 
 const ALLOWED_SETTLEMENT_KEYS = new Set([
@@ -147,6 +150,8 @@ const ALLOWED_RATE_LIMIT_KEYS = new Set([
   "socialWindowMs",
   "maxMemosPerWindow",
   "maxInvitesPerWindow",
+  "queryWindowMs",
+  "maxQueriesPerWindow",
 ]);
 
 const ALLOWED_CHANNEL_KEYS = new Set([
@@ -670,8 +675,13 @@ export function parseExternalConfigJson(
     const mf = readOptInt(root.economy, "megaphoneFee", 0, MAX_U32_VAL, "economy");
     const cf = readOptInt(root.economy, "coupleRingFee", 0, MAX_U32_VAL, "economy");
     const gf = readOptInt(root.economy, "guildCreateFee", 0, MAX_U32_VAL, "economy");
+    const gil = readOptInt(root.economy, "guildInitialMemberLimit", 1, 500, "economy");
     const ges = readOptInt(root.economy, "guildExpandStep", 1, 100, "economy");
-    const gml = readOptInt(root.economy, "guildMaxMemberLimit", 50, 500, "economy");
+    const gml = readOptInt(root.economy, "guildMaxMemberLimit", 1, 500, "economy");
+    const effectiveInit = gil ?? 50;
+    if (gml !== undefined && gml < effectiveInit) {
+      throw new Error(`economy.guildMaxMemberLimit must be >= ${effectiveInit} (got ${gml})`);
+    }
     const mt = readOptInt(root.economy, "marketTaxBps", 0, 5000, "economy");
     const ge = readOptInt(root.economy, "giftExpireDays", 0, 3650, "economy");
     const er = readOptNum(root.economy, "expRate", 0.1, 100, "economy");
@@ -682,15 +692,18 @@ export function parseExternalConfigJson(
     const gcp = readOptInt(root.economy, "gachaCashPrice", 0, MAX_U32_VAL, "economy");
     const qlr = readOptInt(root.economy, "qmarkLucciReward", 0, MAX_U32_VAL, "economy");
     const lbr = readOptInt(root.economy, "lucciBrickReward", 0, MAX_U32_VAL, "economy");
+    const mbr = readOptInt(root.economy, "maxBrickRewardsPerRound", 0, 512, "economy");
     const mld = readOptInt(root.economy, "marketListingDays", 1, 365, "economy");
     const epl = readOptInt(root.economy, "expPerLevel", 100, 1_000_000, "economy");
     const mtl = readOptInt(root.economy, "matchTimeLimitSec", 30, 3600, "economy");
     const mii = readOptInt(root.economy, "maxInventoryItems", 1, 5_000, "economy");
+    const stc = readOptBool(root.economy, "stackConsumables", "economy");
     if (sl !== undefined) econ.starterLucci = sl;
     if (sc !== undefined) econ.starterCash = sc;
     if (mf !== undefined) econ.megaphoneFee = mf;
     if (cf !== undefined) econ.coupleRingFee = cf;
     if (gf !== undefined) econ.guildCreateFee = gf;
+    if (gil !== undefined) econ.guildInitialMemberLimit = gil;
     if (ges !== undefined) econ.guildExpandStep = ges;
     if (gml !== undefined) econ.guildMaxMemberLimit = gml;
     if (mt !== undefined) econ.marketTaxBps = mt;
@@ -703,10 +716,12 @@ export function parseExternalConfigJson(
     if (gcp !== undefined) econ.gachaCashPrice = gcp;
     if (qlr !== undefined) econ.qmarkLucciReward = qlr;
     if (lbr !== undefined) econ.lucciBrickReward = lbr;
+    if (mbr !== undefined) econ.maxBrickRewardsPerRound = mbr;
     if (mld !== undefined) econ.marketListingDays = mld;
     if (epl !== undefined) econ.expPerLevel = epl;
     if (mtl !== undefined) econ.matchTimeLimitSec = mtl;
     if (mii !== undefined) econ.maxInventoryItems = mii;
+    if (stc !== undefined) econ.stackConsumables = stc;
     out.economy = econ;
   }
   if (root.settlement !== undefined) {
@@ -778,6 +793,8 @@ export function parseExternalConfigJson(
     const scw = readOptInt(root.rateLimits, "socialWindowMs", 1_000, 3_600_000, "rateLimits");
     const mmw = readOptInt(root.rateLimits, "maxMemosPerWindow", 0, 10_000, "rateLimits");
     const miw = readOptInt(root.rateLimits, "maxInvitesPerWindow", 0, 10_000, "rateLimits");
+    const qwm = readOptInt(root.rateLimits, "queryWindowMs", 1_000, 3_600_000, "rateLimits");
+    const mqw = readOptInt(root.rateLimits, "maxQueriesPerWindow", 0, 10_000, "rateLimits");
     if (lwm !== undefined) rl.loginWindowMs = lwm;
     if (mlf !== undefined) rl.maxLoginFailsPerIp = mlf;
     if (mrg !== undefined) rl.maxRegistersPerIp = mrg;
@@ -795,6 +812,8 @@ export function parseExternalConfigJson(
     if (scw !== undefined) rl.socialWindowMs = scw;
     if (mmw !== undefined) rl.maxMemosPerWindow = mmw;
     if (miw !== undefined) rl.maxInvitesPerWindow = miw;
+    if (qwm !== undefined) rl.queryWindowMs = qwm;
+    if (mqw !== undefined) rl.maxQueriesPerWindow = mqw;
     out.rateLimits = rl;
   }
   if (root.starterItems !== undefined) {

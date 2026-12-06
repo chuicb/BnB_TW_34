@@ -27,7 +27,7 @@ import { sendFullInventory } from "./login.ts";
 export function handleMarketEnter(world: WorldState, session: ClientSession): void {
   const p = session.primary;
   if (!p) return;
-  const reclaimed = world.db.reclaimExpiredMarketListings();
+  const reclaimed = world.db.reclaimExpiredMarketListings(Date.now(), world.stackableItemIds);
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
 
@@ -52,7 +52,9 @@ export function handleMarketEnter(world: WorldState, session: ClientSession): vo
 
 /** C->S 328 (L421575: u8 mainCat, u8 subCat, u16 page, u8 sortType): Browse market -> S->C 283. */
 export function handleMarketBrowse(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated || r.remaining < 4) return;
+  const p = session.primary;
+  if (!p || r.remaining < 4) return;
+  if (!world.allowQueryBurst(p.account.id)) return;
   const mainCat = r.u8();
   const subCat = r.u8();
   const page = r.u16();
@@ -134,7 +136,12 @@ export function handleMarketCancel(world: WorldState, session: ClientSession, r:
   let cancelled: { ok: boolean; itemId: number } = { ok: false, itemId: 0 };
   for (const allowFallback of [false, true]) {
     for (const pl of session.players) {
-      const attempt = world.db.cancelMarketListing(pl.character.id, listingOrItemId, allowFallback);
+      const attempt = world.db.cancelMarketListing(
+        pl.character.id,
+        listingOrItemId,
+        allowFallback,
+        world.stackableItemIds,
+      );
       if (attempt.ok) {
         cancelled = attempt;
         break;
@@ -151,7 +158,9 @@ export function handleMarketCancel(world: WorldState, session: ClientSession, r:
 
 /** C->S 331 (L420132: str keyword, u16 page, u8 sortType): Search market -> S->C 286. */
 export function handleMarketSearch(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated || r.remaining < 2) return;
+  const p = session.primary;
+  if (!p || r.remaining < 2) return;
+  if (!world.allowQueryBurst(p.account.id)) return;
   const keyword = r.str().trim().toLowerCase().slice(0, 64);
   const page = r.remaining >= 2 ? r.u16() : 0;
   const sortType = r.remaining >= 1 ? r.u8() : 0;
@@ -221,6 +230,7 @@ export function handleMarketBuy(world: WorldState, session: ClientSession, r: Pa
     listingId,
     world.config.economy.marketTaxBps,
     world.config.economy.maxInventoryItems,
+    world.stackableItemIds,
   );
   const w = PacketWriter.withOpcode(288, 3);
   if (!res.ok) {
