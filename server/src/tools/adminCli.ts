@@ -97,6 +97,48 @@ const COMMAND_FLAGS: Record<string, ReadonlySet<string>> = {
   ban: new Set(["hours"]),
 };
 
+/**
+ * Max positional token count (including command name at index 0) for every fixed-arity admin command.
+ * Prevents silent operator mistakes such as `ban alice 12` (missing `--hours`, which would permanently ban!)
+ * or `give-item alice 1001 5` (missing `--qty`). Only `send-memo` intentionally joins variadic body tokens.
+ */
+const COMMAND_MAX_POSITIONAL: Record<string, number> = {
+  stats: 1,
+  "list-users": 1,
+  inspect: 2,
+  "give-lucci": 3,
+  "give-cash": 3,
+  "give-item": 3,
+  "set-level": 3,
+  "set-emblem": 5,
+  "set-ring-level": 3,
+  "create-coupon": 3,
+  "list-coupons": 1,
+  "list-coupon-redemptions": 2,
+  "delete-coupon": 2,
+  ban: 2,
+  unban: 2,
+  "set-gm": 3,
+  "reset-password": 3,
+  "list-guilds": 2,
+  "disband-guild": 2,
+  "list-market": 2,
+  "cancel-market": 2,
+  "list-reports": 3,
+  "delete-report": 2,
+  "prune-old-reports": 2,
+  "prune-expired-items": 1,
+  "prune-old-memos": 2,
+  "prune-qmark": 1,
+  "prune-expired-gifts": 1,
+  "reclaim-expired-market": 1,
+  "run-maintenance": 1,
+  "db-check": 1,
+  backup: 2,
+  "check-config": 2,
+  "inspect-assets": 2,
+};
+
 function parseFlags(argv: string[]): ParsedArgs {
   const positional: string[] = [];
   const flags = new Map<string, string>();
@@ -143,6 +185,16 @@ function assertCommandFlags(cmd: string, flags: Map<string, string>): void {
     if (key !== "help" && !allowed.has(key)) {
       throw new Error(`Flag --${key} is not supported for command '${cmd}'`);
     }
+  }
+}
+
+function assertCommandMaxPositional(cmd: string, positional: readonly string[]): void {
+  const max = COMMAND_MAX_POSITIONAL[cmd];
+  if (max !== undefined && positional.length > max) {
+    const extra = positional.slice(max).join(" ");
+    throw new Error(
+      `Too many arguments for '${cmd}' (unexpected: ${extra}; Usage: ${cmd} — run 'help' for exact flags/syntax)`,
+    );
   }
 }
 
@@ -317,16 +369,11 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
     return HELP_TEXT;
   }
   assertCommandFlags(cmd, flags);
+  assertCommandMaxPositional(cmd, positional);
   if (cmd === "check-config") {
-    if (positional.length > 2) {
-      throw new Error("Usage: check-config [config.json]");
-    }
     return runCheckConfig(positional[1]);
   }
   if (cmd === "inspect-assets") {
-    if (positional.length > 2) {
-      throw new Error("Usage: inspect-assets [assetsDir] [--config <path>] [--maps] [--all-maps] [--json]");
-    }
     const res = await runInspectAssets(positional[1], {
       json: flags.has("json"),
       configPath: flags.get("config"),
@@ -833,9 +880,7 @@ if (import.meta.main) {
         console.log(HELP_TEXT);
       } else {
         assertCommandFlags("check-config", flags);
-        if (positional.length > 2) {
-          throw new Error("Usage: check-config [config.json]");
-        }
+        assertCommandMaxPositional("check-config", positional);
         console.log(runCheckConfig(positional[1]));
       }
     } catch (err) {
@@ -851,9 +896,7 @@ if (import.meta.main) {
         console.log(HELP_TEXT);
       } else {
         assertCommandFlags("inspect-assets", flags);
-        if (positional.length > 2) {
-          throw new Error("Usage: inspect-assets [assetsDir] [--config <path>] [--maps] [--all-maps] [--json]");
-        }
+        assertCommandMaxPositional("inspect-assets", positional);
         const res = await runInspectAssets(positional[1], {
           json: flags.has("json"),
           configPath: flags.get("config"),

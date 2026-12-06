@@ -917,6 +917,27 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
       session.send(deny);
       return;
     }
+  } else if (session.service === "square") {
+    // Re-validate Square channel capacity & level bounds on direct Square TCP auth (prevents bypassing C->S 5).
+    const sqDef = world.config.channels.find((c) => c.isSquare);
+    if (sqDef) {
+      const levelOk = authed.every(
+        (pl) => pl.character.level >= sqDef.minLevel && pl.character.level <= sqDef.maxLevel,
+      );
+      let otherUsers = 0;
+      for (const s of world.sessions) {
+        if (s === session || s.closed || s.service !== "square" || !s.isAuthenticated) continue;
+        for (const sp of s.players) {
+          if (!seenAccountIds.has(sp.account.id)) otherUsers++;
+        }
+      }
+      if (!levelOk || otherUsers + authed.length > sqDef.maxUsers) {
+        const deny = PacketWriter.withOpcode(14, 3);
+        deny.u8(2);
+        session.send(deny);
+        return;
+      }
+    }
   }
 
   // Clean up prior slot/room/proposal state if C->S 6 is sent twice on the same socket.

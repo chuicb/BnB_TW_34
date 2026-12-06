@@ -259,7 +259,14 @@ export function handleJoinRoom(world: WorldState, session: ClientSession, r: Pac
 
   if (isExchangeChannel(session.channelType) && r.remaining >= 1) {
     const mode = r.u8();
-    if (mode !== 0) password = r.str();
+    if (mode !== 0) {
+      if (r.remaining < 2) return;
+      try {
+        password = r.str();
+      } catch {
+        return;
+      }
+    }
   } else {
     const mark = r.offset;
     const maybePwd = tryReadPasswordJoin(r);
@@ -458,9 +465,18 @@ function placeSessionIntoRoom(
     slot.kills = 0;
     slot.loaded = false;
     slot.endAcked = false;
+    slot.isCaptain = false;
+    slot.exchangeOffer = undefined;
     assigned.push(slot);
   }
   if (assigned.length === 0) return;
+
+  // Clear any prior pending exchange offer/confirmation when a new participant joins an exchange room.
+  if (room.kind === "exchange") {
+    for (const sl of room.slots) {
+      sl.exchangeOffer = undefined;
+    }
+  }
 
   if (isCreator) {
     room.hostSlot = assigned[0]!.slotIdx;
@@ -1281,6 +1297,7 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
   }
 
   if (action === 4 && mySlot.exchangeOffer) {
+    if (!otherSlot) return;
     mySlot.exchangeOffer.confirmed = true;
     const myChar = world.db.getCharacterById(mySlot.charId);
     if (otherSlot?.exchangeOffer?.confirmed && otherSlot.charId !== mySlot.charId) {

@@ -495,7 +495,7 @@ export function handleSquareChallenge(world: WorldState, session: ClientSession,
   const targetSlot = r.u16();
   if (targetSlot === mySlot) return;
   const target = world.squarePlayers.get(targetSlot);
-  if (!target) return;
+  if (!target || target.session.closed) return;
   target.session.pendingPkChallenges.add(mySlot);
   if (target.session.pendingPkChallenges.size > 32) {
     const oldest = target.session.pendingPkChallenges.values().next().value;

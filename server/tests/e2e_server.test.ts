@@ -17452,4 +17452,251 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv65.stop();
     }
   });
+
+  test("82) Phase 66: Square C->S 6 maxUsers/level guard, exchange pre-confirm & join reset, dead CS 134 anti-farm, settled CS 108/109, truncated CS 147 str & adminCli global arity", async () => {
+    const srv66 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        assetsDir: "",
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        seedWelcomeCoupon: false,
+        channels: [
+          {
+            id: 1,
+            name: "自由頻道 1",
+            serverGroup: 0,
+            channelType: 43,
+            maxUsers: 50,
+            minLevel: 1,
+            maxLevel: 99,
+            port: 0,
+            isSquare: false,
+          },
+          {
+            id: 2,
+            name: "Trade",
+            serverGroup: 0,
+            channelType: 128,
+            maxUsers: 50,
+            minLevel: 1,
+            maxLevel: 99,
+            port: 0,
+            isSquare: false,
+          },
+          {
+            id: 3,
+            name: "Ch3",
+            serverGroup: 0,
+            channelType: 10,
+            maxUsers: 50,
+            minLevel: 1,
+            maxLevel: 99,
+            port: 0,
+            isSquare: false,
+          },
+          {
+            id: 99,
+            name: "Square1Cap",
+            serverGroup: 0,
+            channelType: 120,
+            maxUsers: 1,
+            minLevel: 5,
+            maxLevel: 99,
+            port: 0,
+            isSquare: true,
+          },
+        ],
+      }),
+    );
+    try {
+      // (1) Global adminCli positional arity catches dangerous missing-flag typos (e.g. `ban alice 12`!)
+      await srv66.db.createAccount("p66_adm", "pass1234", "p66_adm", 0);
+      for (const badArgs of [
+        ["stats", "extra"],
+        ["list-users", "10"],
+        ["inspect", "p66_adm", "extra"],
+        ["give-lucci", "p66_adm", "100", "200"],
+        ["give-cash", "p66_adm", "100", "200"],
+        ["give-item", "p66_adm", "1001", "5"],
+        ["set-level", "p66_adm", "10", "9999"],
+        ["create-coupon", "CP66", "1001", "10"],
+        ["list-coupons", "extra"],
+        ["delete-coupon", "CP66", "extra"],
+        ["ban", "p66_adm", "12"],
+        ["unban", "p66_adm", "extra"],
+        ["set-gm", "p66_adm", "1", "extra"],
+        ["reset-password", "p66_adm", "newpw123", "extra"],
+        ["list-guilds", "10", "extra"],
+        ["disband-guild", "1", "extra"],
+        ["list-market", "10", "extra"],
+        ["cancel-market", "1", "extra"],
+        ["list-reports", "10", "nick", "extra"],
+        ["delete-report", "1", "extra"],
+        ["prune-old-reports", "30", "extra"],
+        ["prune-expired-items", "extra"],
+        ["prune-old-memos", "30", "extra"],
+        ["prune-qmark", "extra"],
+        ["prune-expired-gifts", "extra"],
+        ["reclaim-expired-market", "extra"],
+        ["run-maintenance", "extra"],
+        ["db-check", "extra"],
+        ["backup", "/tmp/p66.db", "extra"],
+      ]) {
+        await expect(runAdminCommand(srv66.db, badArgs)).rejects.toThrow(/Too many arguments/);
+      }
+      // Verify `ban p66_adm 12` did NOT silently apply a permanent ban!
+      expect(srv66.db.findAccountByUsername("p66_adm")!.ban_until).toBeNull();
+      // Multi-word `send-memo` MUST continue to work!
+      expect(await runAdminCommand(srv66.db, ["send-memo", "p66_adm", "hello", "multi", "word"])).toContain(
+        "Delivered memo",
+      );
+
+      // (2) Direct Square TCP C->S 6 enforces minLevel & maxUsers (blocks bypassing C->S 5)
+      const uLow = await loginAndEnterChannel(srv66, "p66_low", "pass1234", 1);
+      const uHi1 = await loginAndEnterChannel(srv66, "p66_hi1", "pass1234", 1);
+      const uHi2 = await loginAndEnterChannel(srv66, "p66_hi2", "pass1234", 1);
+      const sqLow = await TestClient.open(srv66.ports.squareTcp);
+      const sqHi1 = await TestClient.open(srv66.ports.squareTcp);
+      const sqHi2 = await TestClient.open(srv66.ports.squareTcp);
+      try {
+        const sendSqAuth = (cli: TestClient, user: string, key: number) => {
+          const w = PacketWriter.withOpcode(6, 2);
+          w.u8(1); w.str(user); w.u32(key);
+          cli.send(w);
+        };
+        // Level 1 < minLevel 5 -> denied with S->C 14(2)
+        sendSqAuth(sqLow, "p66_low", uLow.authKey);
+        expect((await sqLow.waitOpcode(14)).reader.u8()).toBe(2);
+
+        // Promote hi1 & hi2 to level 10; hi1 enters Square (cap=1), hi2 is denied S->C 14(2)
+        const cHi2 = srv66.db.getCharacterByNickname("p66_hi2")!;
+        await runAdminCommand(srv66.db, ["set-level", "p66_hi1", "10"]);
+        await runAdminCommand(srv66.db, ["set-level", "p66_hi2", "10"]);
+        sendSqAuth(sqHi1, "p66_hi1", uHi1.authKey);
+        await sqHi1.waitOpcode(327);
+        expect(srv66.world.squarePlayers.size).toBe(1);
+
+        sendSqAuth(sqHi2, "p66_hi2", uHi2.authKey);
+        expect((await sqHi2.waitOpcode(14)).reader.u8()).toBe(2);
+        expect(srv66.world.squarePlayers.size).toBe(1);
+
+        // (3) Exchange room: cannot pre-confirm without a partner, and joining resets prior stale offer
+        const trA = await loginAndEnterChannel(srv66, "p66_ta", "pass1234", 2);
+        const trB = await loginAndEnterChannel(srv66, "p66_tb", "pass1234", 2);
+        try {
+          const crEx = PacketWriter.withOpcode(75, 2);
+          crEx.u8(0); crEx.str("ex66"); crEx.u8(1); crEx.u8(0); // CExchangeLobbyStrategy: subFlag=0, title, pCnt=1, charId=0
+          trA.chClient.send(crEx);
+          const r82e = (await trA.chClient.waitOpcode(82)).reader;
+          expect(r82e.u8()).toBe(0);
+          const exRoom = srv66.world.getRoom(2, 1)!;
+          expect(exRoom.kind).toBe("exchange");
+          const exId = exRoom.roomId;
+          const exKey = exRoom.roomKey;
+          // Offer 100 Lucci while alone
+          const off = PacketWriter.withOpcode(100, 2);
+          off.u8(3); off.u32(100); off.u8(0);
+          trA.chClient.send(off);
+          await Bun.sleep(20);
+          expect(exRoom.slots[0]!.exchangeOffer?.lucci).toBe(100);
+          // Attempt confirm (action=4) while alone -> MUST remain unconfirmed!
+          const cfm = PacketWriter.withOpcode(100, 2); cfm.u8(4);
+          trA.chClient.send(cfm);
+          await Bun.sleep(20);
+          expect(exRoom.slots[0]!.exchangeOffer?.confirmed).toBe(false);
+          // Truncated exchange C->S 76 (mode=1 without password str) must NOT increment handlerErrors
+          const errEx0 = srv66.world.metrics.handlerErrors + srv66.world.metrics.malformedPackets;
+          const badJnEx = PacketWriter.withOpcode(76, 2);
+          badJnEx.u16(exId); badJnEx.u32(exKey); badJnEx.u8(1);
+          trB.chClient.send(badJnEx);
+          await Bun.sleep(15);
+          expect(srv66.world.metrics.handlerErrors + srv66.world.metrics.malformedPackets).toBe(errEx0);
+
+          // When trB joins via CExchangeLobbyStrategy CS 76 (mode=0, pCnt=1, charId=0), trA's stale offer MUST be cleared!
+          const jnEx = PacketWriter.withOpcode(76, 2);
+          jnEx.u16(exId); jnEx.u32(exKey); jnEx.u8(0); jnEx.u8(1); jnEx.u8(0);
+          trB.chClient.send(jnEx);
+          await trB.chClient.waitOpcode(83);
+          expect(exRoom.slots[0]!.exchangeOffer).toBeUndefined();
+          expect(exRoom.slots[1]!.exchangeOffer).toBeUndefined();
+        } finally {
+          trA.chClient.close();
+          trB.chClient.close();
+        }
+
+        // (4) Dead player C->S 134 does NOT earn free Lucci; truncated C->S 147 subType=6 string does not throw;
+        //     settled C->S 108/109 bomb packets are dropped.
+        const crB = PacketWriter.withOpcode(75, 2);
+        crB.str("b66"); crB.str(""); crB.u8(0); crB.u8(1); crB.u8(0); crB.u32(1);
+        uHi1.chClient.send(crB);
+        const r82b = (await uHi1.chClient.waitOpcode(82)).reader;
+        expect(r82b.u8()).toBe(0);
+        const bid = r82b.u16();
+        const bkey = r82b.u32();
+        const jnB = PacketWriter.withOpcode(76, 2);
+        jnB.u16(bid); jnB.u32(bkey); jnB.str("");
+        uHi2.chClient.send(jnB);
+        await uHi2.chClient.waitOpcode(83);
+        const tmB = PacketWriter.withOpcode(87, 2); tmB.u8(1); uHi2.chClient.send(tmB);
+        const rdB = PacketWriter.withOpcode(85, 2); rdB.u8(1); rdB.u32(0); uHi2.chClient.send(rdB);
+        await Bun.sleep(20);
+        const stB = PacketWriter.withOpcode(93, 2);
+        stB.u32(1); stB.u32(0); stB.u8(0); stB.u32(1);
+        uHi1.chClient.send(stB);
+        await uHi1.chClient.waitOpcode(115); await uHi2.chClient.waitOpcode(115);
+        uHi1.chClient.send(PacketWriter.withOpcode(130, 2));
+        uHi2.chClient.send(PacketWriter.withOpcode(130, 2));
+        await uHi1.chClient.waitOpcode(137); await uHi2.chClient.waitOpcode(137);
+
+        const bRoom = srv66.world.getRoom(1, bid)!;
+        // Mark hi2 slot 1 dead; CS 134 must NOT credit hi2 Lucci or mark tile broken!
+        bRoom.slots[1]!.alive = false;
+        const hi2LucciBefore = srv66.db.getCharacterById(cHi2.id)!.lucci;
+        const deadBrk = PacketWriter.withOpcode(134, 2);
+        deadBrk.u8(1); deadBrk.u32(10); deadBrk.u32(0); deadBrk.u8(4); deadBrk.u8(5);
+        uHi2.chClient.send(deadBrk);
+        await uHi1.chClient.waitOpcode(173);
+        await uHi2.chClient.waitOpcode(173);
+        expect(srv66.db.getCharacterById(cHi2.id)!.lucci).toBe(hi2LucciBefore);
+        expect(bRoom.brokenBricks.size).toBe(0);
+
+        // Truncated CS 147 subType=6 string safely relays SC 186 without throwing packet error
+        const errBefore = srv66.world.metrics.handlerErrors + srv66.world.metrics.malformedPackets;
+        const tb = PacketWriter.withOpcode(147, 2);
+        tb.u8(6); tb.u16(99); // claims 99-byte string with 0 bytes following
+        uHi1.chClient.send(tb);
+        await uHi1.chClient.waitOpcode(186);
+        expect(srv66.world.metrics.handlerErrors + srv66.world.metrics.malformedPackets).toBe(errBefore);
+
+        // Settled CS 108/109 bomb kick/explode dropped (no mutation to room.bombs)
+        bRoom.bombs.set(7, { bombId: 7, ownerSlot: 0, x: 1, y: 1, style: 0, flags: 0, placedAt: Date.now() });
+        bRoom.matchSettled = true;
+        const kick = PacketWriter.withOpcode(108, 2);
+        kick.u8(0); kick.u16(7); kick.u8(1); kick.u8(1); kick.u8(9); kick.u8(9);
+        uHi1.chClient.send(kick);
+        const expB = PacketWriter.withOpcode(109, 2);
+        expB.u16(7);
+        uHi1.chClient.send(expB);
+        await Bun.sleep(25);
+        expect(bRoom.bombs.get(7)?.x).toBe(1);
+      } finally {
+        sqLow.close();
+        sqHi1.close();
+        sqHi2.close();
+        uLow.chClient.close();
+        uHi1.chClient.close();
+        uHi2.chClient.close();
+      }
+    } finally {
+      srv66.stop();
+    }
+  });
 });

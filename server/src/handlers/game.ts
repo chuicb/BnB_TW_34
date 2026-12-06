@@ -201,7 +201,7 @@ export function handlePlaceBomb(world: WorldState, session: ClientSession, r: Pa
 /** C->S 108: Kick / throw bomb -> S->C 142 (sub_519BF3). */
 export function handleKickBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 7) return;
+  if (!room || room.matchSettled || r.remaining < 7) return;
 
   const packed = r.u8();
   const bombId = r.u16();
@@ -234,7 +234,7 @@ export function handleKickBomb(world: WorldState, session: ClientSession, r: Pac
  */
 export function handleExplodeBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 2) return;
+  if (!room || room.matchSettled || r.remaining < 2) return;
 
   const bombId = r.u16();
   const bomb = room.bombs.get(bombId);
@@ -760,7 +760,13 @@ export function handleTimebombEvent(world: WorldState, session: ClientSession, r
       } else if (b0 === 5) {
         param = r.remaining >= 4 ? r.u32() : fallbackSlot;
       } else if (b0 === 6) {
-        if (r.remaining >= 2) r.str();
+        if (r.remaining >= 2) {
+          try {
+            r.str();
+          } catch {
+            // ignore truncated optional timebomb text
+          }
+        }
       } else if (b0 === 1 || b0 === 2) {
         param = r.remaining >= 4 ? r.u32() : r.remaining >= 1 ? r.u8() : fallbackSlot;
       }
@@ -1304,7 +1310,8 @@ export function handlePickLucciBrick(world: WorldState, session: ClientSession, 
   const brickKey = ((tileY & 0xff) << 8) | (tileX & 0xff);
   const MAX_BRICK_REWARDS_PER_ROUND = 40;
   const p = session.primary;
-  if (p && !room.brokenBricks.has(brickKey) && room.brokenBricks.size < MAX_BRICK_REWARDS_PER_ROUND) {
+  const hasAliveSlot = room.slots.some((sl) => sl.state === "player" && sl.session === session && sl.alive);
+  if (p && hasAliveSlot && !room.brokenBricks.has(brickKey) && room.brokenBricks.size < MAX_BRICK_REWARDS_PER_ROUND) {
     room.brokenBricks.add(brickKey);
     const brickReward = Math.max(
       0,
