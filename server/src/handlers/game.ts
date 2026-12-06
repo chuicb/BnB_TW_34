@@ -1297,6 +1297,8 @@ export function handleBattleSyncGeneric(world: WorldState, session: ClientSessio
   if (!room || room.matchSettled || r.remaining < 4) return;
   const slot = r.u16();
   if (!canControlSlot(room, session, slot) && !isRoomHost(room, session)) return;
+  const sl = room.slots[slot];
+  if (!sl || (sl.state !== "player" && sl.state !== "ai") || !sl.alive) return;
   const subType = r.u16();
   if (subType === 4 && r.remaining < 2) return; // sub_523AB4 unconditionally reads u16 cnt when subType === 4
   const w = PacketWriter.withOpcode(278, 3);

@@ -329,6 +329,7 @@ export function handleUpdateStatusFlag(world: WorldState, session: ClientSession
   const p = session.primary;
   if (!p || r.remaining < 1) return;
   const flag = r.u8();
+  if (p.character.status_flag === flag) return;
   world.db.updateCharacterStatusFlag(p.character.id, flag);
   world.syncCharacterCache(p.character.id);
 }
@@ -340,7 +341,7 @@ export function handleSyncSelectedChar(world: WorldState, session: ClientSession
   for (let i = 0; i < count; i++) {
     const cid = r.u8() & 0x3f;
     const p = session.players[i];
-    if (p) {
+    if (p && p.character.char_id !== cid) {
       world.db.updateCharacterCharId(p.character.id, cid);
       p.character.char_id = cid;
       world.syncCharacterCache(p.character.id);

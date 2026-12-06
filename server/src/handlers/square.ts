@@ -598,7 +598,9 @@ export function handleSquareChallengeReply(world: WorldState, session: ClientSes
   }
 
   // If accept (code=0) couldn't allocate a battle room (busy in room or all 255 slots full), emit code=1 instead of hanging on S->C 352.
-  const outCode = !targetAlive ? 1 : code === 0 && !pkRoom ? 1 : code;
+  // Normalize non-zero codes to CA.exe sub_5EEA6F (L435389..435604) range 1..7 (defaulting unknown values to 3 = PlayWithReject).
+  const safeReplyCode = code === 0 ? 0 : code >= 1 && code <= 7 ? code : 3;
+  const outCode = !targetAlive ? 1 : safeReplyCode === 0 && !pkRoom ? 1 : safeReplyCode;
 
   const w = PacketWriter.withOpcode(351, 3);
   w.u16(mySlot);
@@ -607,6 +609,9 @@ export function handleSquareChallengeReply(world: WorldState, session: ClientSes
   targetAlive?.session.send(w);
 
   if (code === 0 && targetAlive && pkRoom) {
+    // Clear any reciprocal pending PK challenge between the same pair so mutual simultaneous accepts
+    // cannot allocate a duplicate orphaned reserved PK room.
+    targetAlive.session.pendingPkChallenges.delete(mySlot);
     const allowedCharIds = new Set<number>();
     for (const pl of session.players) allowedCharIds.add(pl.character.id);
     for (const pl of targetAlive.session.players) allowedCharIds.add(pl.character.id);

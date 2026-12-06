@@ -352,7 +352,7 @@ export function handleCouplePropose(world: WorldState, session: ClientSession, r
     return;
   }
   const target = world.findOnlineOnService(targetChar.id, "channel");
-  if (!target || target.channelId !== session.channelId) {
+  if (!target || target.closed || target.channelId !== session.channelId) {
     sendCoupleProposeAck(session, playerIdx, 6, targetChar.nickname); // NotSameChennel
     return;
   }
@@ -367,6 +367,17 @@ export function handleCouplePropose(world: WorldState, session: ClientSession, r
   if (world.db.getCouple(targetChar.id)) {
     sendCoupleProposeAck(session, playerIdx, 7, targetChar.nickname); // AlreadyCouple
     return;
+  }
+
+  // Enforce a single active outgoing proposal per proposer: clear any earlier unanswered proposal
+  // from this proposer to a different target so one client cannot shotgun proposals to many targets.
+  for (const s of world.sessions) {
+    if (s.closed || s.pendingProposals.size === 0) continue;
+    for (const [prevTargetId, pr] of s.pendingProposals.entries()) {
+      if (pr.fromCharId === p.character.id && prevTargetId !== targetChar.id) {
+        s.pendingProposals.delete(prevTargetId);
+      }
+    }
   }
 
   // If a different player already had an unanswered proposal pending on this target, notify them
@@ -427,7 +438,8 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
       return true;
     })();
     if (married) {
-      // Purge any remaining stale inbound/outbound couple proposals for either newlywed across all sessions.
+      // Purge any remaining stale inbound/outbound couple proposals for either newlywed across all sessions,
+      // and notify displaced third-party proposers with S->C 252(15) so their CA.exe pending flag unlocks.
       for (const s of world.sessions) {
         if (s.closed || s.pendingProposals.size === 0) continue;
         for (const [targetId, pr] of s.pendingProposals.entries()) {
@@ -438,6 +450,19 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
             pr.fromCharId === p.character.id
           ) {
             s.pendingProposals.delete(targetId);
+            if (pr.fromCharId !== prop.fromCharId && pr.fromCharId !== p.character.id) {
+              const otherProposer = world.findOnlineGameplay(pr.fromCharId);
+              if (otherProposer && !otherProposer.closed) {
+                const otherIdx = otherProposer.players.findIndex((pl) => pl.character.id === pr.fromCharId);
+                const targetNick = targetId === p.character.id ? p.character.nickname : proposerNick;
+                sendCoupleResult(
+                  otherProposer,
+                  otherIdx >= 0 ? otherIdx : pr.fromPlayerIdx,
+                  15,
+                  targetNick,
+                );
+              }
+            }
           }
         }
       }
@@ -447,16 +472,16 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
         if (proposerBal !== undefined) pushShopLucci(world, prop.fromCharId, proposerBal);
       }
       sendCoupleResult(session, playerIdx, 13, proposerNick, prop.ringType);
-      if (proposer) {
+      if (proposer && !proposer.closed) {
         sendCoupleResult(proposer, proposerIdx, 13, p.character.nickname, prop.ringType);
       }
     } else {
       sendCoupleResult(session, playerIdx, 10, proposerNick);
-      if (proposer) {
+      if (proposer && !proposer.closed) {
         sendCoupleResult(proposer, proposerIdx, 7, p.character.nickname);
       }
     }
-  } else if (proposer) {
+  } else if (proposer && !proposer.closed) {
     sendCoupleResult(proposer, proposerIdx, 15, p.character.nickname); // 15 = ProposeRejected (no trailing u8!)
   }
 }
@@ -475,7 +500,7 @@ export function handleCoupleBreak(world: WorldState, session: ClientSession, r: 
   session.send(selfPkt);
 
   const partner = world.findOnlineGameplay(partnerId);
-  if (partner) {
+  if (partner && !partner.closed) {
     const partnerIdx = partner.players.findIndex((pl) => pl.character.id === partnerId);
     const partnerPkt = PacketWriter.withOpcode(254, 3);
     partnerPkt.u8(partnerIdx >= 0 ? partnerIdx : 0);
@@ -1197,7 +1222,7 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
   }
 
   const target = world.findOnlineByNicknameOnService(targetName, "channel");
-  if (target) {
+  if (target && !target.closed) {
     target.pendingGuildInvite = {
       guildId: g.id,
       fromCharId: fresh.id,

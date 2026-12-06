@@ -554,6 +554,16 @@ export class WorldState {
     for (const tok of this.authTokens.values()) {
       if (tok.charId === charId) tok.nickname = newNickname;
     }
+    for (const s of this.sessions) {
+      if (s.closed) continue;
+      if (s.pendingGuildInvite) {
+        if (s.pendingGuildInvite.fromCharId === charId) s.pendingGuildInvite.fromName = newNickname;
+        if (s.pendingGuildInvite.targetCharId === charId) s.pendingGuildInvite.targetName = newNickname;
+      }
+      for (const prop of s.pendingProposals.values()) {
+        if (prop.fromCharId === charId) prop.fromName = newNickname;
+      }
+    }
   }
 
   /** Close any other live connection on the same TCP service holding the same authKey or accountId. */

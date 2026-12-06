@@ -21720,4 +21720,335 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv80.stop();
     }
   });
+
+  test("97) Phase 81: rename social propagation, couple single-outgoing & 3rd-party unlock, equipped-item guard, Square PK code/dedup, CS 154 alive guard & pref write dedup", async () => {
+    const srv81 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        economy: { starterLucci: 10_000, starterCash: 500, gachaCashPrice: 100 },
+        rateLimits: { maxInvitesPerWindow: 0, maxMemosPerWindow: 0, maxChatPerWindow: 0 },
+      }),
+    );
+    const pingSync = async (cli: TestClient, seq = 81): Promise<number[]> => {
+      const p = PacketWriter.withOpcode(13, 2);
+      p.u32(seq);
+      cli.send(p);
+      const ops: number[] = [];
+      for (let i = 0; i < 40; i++) {
+        const pkt = await cli.nextPacket(1000);
+        if (pkt.opcode === 18) break;
+        ops.push(pkt.opcode);
+      }
+      return ops;
+    };
+    const drainOps = async (cli: TestClient): Promise<void> => {
+      await pingSync(cli, 8199);
+    };
+    try {
+      const a = await loginAndEnterChannel(srv81, "p81_a", "pw1234", 1);
+      const b = await loginAndEnterChannel(srv81, "p81_b", "pw1234", 1);
+      const c = await loginAndEnterChannel(srv81, "p81_c", "pw1234", 1);
+      const chA = srv81.db.getCharacterByNickname("p81_a")!;
+      const chB = srv81.db.getCharacterByNickname("p81_b")!;
+      const chC = srv81.db.getCharacterByNickname("p81_c")!;
+      const sessA = [...srv81.world.sessions].find((s) => !s.closed && s.service === "channel" && s.primary?.character.id === chA.id)!;
+      const sessB = [...srv81.world.sessions].find((s) => !s.closed && s.service === "channel" && s.primary?.character.id === chB.id)!;
+      const sessC = [...srv81.world.sessions].find((s) => !s.closed && s.service === "channel" && s.primary?.character.id === chC.id)!;
+
+      let sq1: TestClient | null = null;
+      let sq2: TestClient | null = null;
+      try {
+        // A) Guild invite + couple proposal nickname propagation across CS 287 rename & equipped rename_card guard
+        const guild = srv81.db.createGuild(chA.id, "p81G", "desc", "", "P81")!;
+        const origMemberLimit = guild.member_limit;
+        srv81.world.syncCharacterCache(chA.id);
+
+        const gInv = PacketWriter.withOpcode(354, 2);
+        gInv.str("p81_a"); gInv.str("p81_b"); gInv.u32(guild.id); gInv.u32(0);
+        a.chClient.send(gInv);
+        await b.chClient.waitOpcode(311, 1000);
+        expect(sessB.pendingGuildInvite?.fromName).toBe("p81_a");
+        expect(sessB.pendingGuildInvite?.targetName).toBe("p81_b");
+
+        const propAC = PacketWriter.withOpcode(307, 2);
+        propAC.u8(0); propAC.str("p81_c"); propAC.str("marry me"); propAC.u8(1);
+        a.chClient.send(propAC);
+        expect((await a.chClient.waitOpcode(253, 1000)).reader.u8()).toBe(0);
+        await c.chClient.waitOpcode(251, 1000);
+        expect(sessC.pendingProposals.get(chC.id)?.fromName).toBe("p81_a");
+
+        // Equipped Rename Card (3003) MUST be rejected without consumption
+        const rcA = srv81.db.addInventoryItem(chA.id, 3003, 1, 0);
+        srv81.db.db.query("UPDATE inventory SET equip_slot = 1 WHERE uid = ?").run(rcA.uid);
+        const renFail = PacketWriter.withOpcode(287, 2);
+        renFail.u8(0); renFail.str("p81_a2");
+        a.chClient.send(renFail);
+        const r213f = (await a.chClient.waitOpcode(213, 1000)).reader;
+        expect(r213f.u8()).toBe(0);
+        expect(srv81.db.getCharacterById(chA.id)!.nickname).toBe("p81_a");
+        expect(srv81.db.getInventoryItem(chA.id, rcA.uid)?.quantity).toBe(1);
+
+        // Unequip and rename p81_a -> p81_a2: pending guild invite & couple proposal update live
+        srv81.db.db.query("UPDATE inventory SET equip_slot = 255 WHERE uid = ?").run(rcA.uid);
+        const renOkA = PacketWriter.withOpcode(287, 2);
+        renOkA.u8(0); renOkA.str("p81_a2");
+        a.chClient.send(renOkA);
+        const r213a = (await a.chClient.waitOpcode(213, 1000)).reader;
+        expect(r213a.u8()).toBe(1);
+        expect(r213a.u8()).toBe(0);
+        expect(r213a.str()).toBe("p81_a2");
+        expect(sessB.pendingGuildInvite?.fromName).toBe("p81_a2");
+        expect(sessC.pendingProposals.get(chC.id)?.fromName).toBe("p81_a2");
+
+        // Rename p81_b -> p81_b2 and decline guild invite -> SC 315 delivers fresh "p81_b2"
+        srv81.db.addInventoryItem(chB.id, 3003, 1, 0);
+        const renOkB = PacketWriter.withOpcode(287, 2);
+        renOkB.u8(0); renOkB.str("p81_b2");
+        b.chClient.send(renOkB);
+        expect((await b.chClient.waitOpcode(213, 1000)).reader.u8()).toBe(1);
+        expect(sessB.pendingGuildInvite?.targetName).toBe("p81_b2");
+
+        const gRef = PacketWriter.withOpcode(357, 2);
+        gRef.u8(1); gRef.str("p81_b2"); gRef.str("p81_a2");
+        b.chClient.send(gRef);
+        const p315 = (await a.chClient.waitOpcode(315, 1000)).reader;
+        expect(p315.u8()).toBe(1);
+        expect(p315.str()).toBe("p81_b2");
+
+        // B) Single active outgoing couple proposal per proposer + third-party SC 252(15) unblock on marriage
+        const propAB = PacketWriter.withOpcode(307, 2);
+        propAB.u8(0); propAB.str("p81_b2"); propAB.str("now you"); propAB.u8(2);
+        a.chClient.send(propAB);
+        await a.chClient.waitOpcode(253, 1000);
+        await b.chClient.waitOpcode(251, 1000);
+        // Earlier outgoing proposal from a -> c MUST be cleared
+        expect(sessC.pendingProposals.has(chC.id)).toBe(false);
+        expect(sessB.pendingProposals.get(chB.id)?.fromCharId).toBe(chA.id);
+
+        // Third-party c proposes to a while a -> b is pending
+        const propCA = PacketWriter.withOpcode(307, 2);
+        propCA.u8(0); propCA.str("p81_a2"); propCA.str("wait!"); propCA.u8(1);
+        c.chClient.send(propCA);
+        await c.chClient.waitOpcode(253, 1000);
+        await a.chClient.waitOpcode(251, 1000);
+        expect(sessA.pendingProposals.get(chA.id)?.fromCharId).toBe(chC.id);
+
+        await drainOps(a.chClient);
+        await drainOps(b.chClient);
+        await drainOps(c.chClient);
+
+        // b accepts a's proposal -> a & b marry (13), AND displaced third-party c receives SC 252(0, 15, "p81_a2")
+        const accB = PacketWriter.withOpcode(308, 2);
+        accB.u8(0); accB.u8(1);
+        b.chClient.send(accB);
+        const r252b = (await b.chClient.waitOpcode(252, 1000)).reader;
+        expect(r252b.u8()).toBe(0);
+        expect(r252b.u8()).toBe(13);
+        const r252a = (await a.chClient.waitOpcode(252, 1000)).reader;
+        expect(r252a.u8()).toBe(0);
+        expect(r252a.u8()).toBe(13);
+        const r252c = (await c.chClient.waitOpcode(252, 1000)).reader;
+        expect(r252c.u8()).toBe(0);
+        expect(r252c.u8()).toBe(15);
+        expect(r252c.str()).toBe("p81_a2");
+        expect(sessA.pendingProposals.size).toBe(0);
+
+        // C) Equipped consumable guards on CS 310 (gacha_ticket), CS 315 (egg_hammer), CS 377 (guild_mark), CS 383 (guild_limit)
+        const cashBefore = srv81.db.getAccountById(chA.account_id)!.cash_balance;
+        expect(cashBefore).toBe(500);
+
+        const gt = srv81.db.addInventoryItem(chA.id, 4001, 1, 0);
+        srv81.db.db.query("UPDATE inventory SET equip_slot = 2 WHERE uid = ?").run(gt.uid);
+        const gSpin = PacketWriter.withOpcode(310, 2); gSpin.u32(4001);
+        a.chClient.send(gSpin);
+        expect((await a.chClient.waitOpcode(255, 1000)).reader.u8()).toBe(0);
+        expect(srv81.db.getInventoryItem(chA.id, gt.uid)?.quantity).toBe(1);
+        expect(srv81.db.getAccountById(chA.account_id)!.cash_balance).toBe(500); // must NOT charge cash fallback
+
+        const eh = srv81.db.addInventoryItem(chA.id, 4002, 1, 0);
+        srv81.db.db.query("UPDATE inventory SET equip_slot = 3 WHERE uid = ?").run(eh.uid);
+        const eBrk = PacketWriter.withOpcode(315, 2);
+        eBrk.u8(0); eBrk.u32(1); eBrk.u32(4002); eBrk.u32(1); eBrk.u32(1);
+        a.chClient.send(eBrk);
+        expect((await a.chClient.waitOpcode(257, 1000)).reader.u8()).toBe(0);
+        expect(srv81.db.getInventoryItem(chA.id, eh.uid)?.quantity).toBe(1);
+
+        const gm = srv81.db.addInventoryItem(chA.id, 3002, 1, 0);
+        srv81.db.db.query("UPDATE inventory SET equip_slot = 4 WHERE uid = ?").run(gm.uid);
+        const useMarkBad = PacketWriter.withOpcode(377, 2); useMarkBad.u32(3002); useMarkBad.u32(0x1234);
+        a.chClient.send(useMarkBad);
+        expect((await a.chClient.waitOpcode(353, 1000)).reader.u8()).toBe(27);
+        expect(srv81.db.getGuildById(guild.id)!.mark).toBe(0);
+
+        const gl = srv81.db.addInventoryItem(chA.id, 3004, 1, 0);
+        srv81.db.db.query("UPDATE inventory SET equip_slot = 5 WHERE uid = ?").run(gl.uid);
+        const useLimBad = PacketWriter.withOpcode(383, 2); useLimBad.u32(3004);
+        a.chClient.send(useLimBad);
+        expect((await a.chClient.waitOpcode(356, 1000)).reader.u8()).toBe(27);
+        expect(srv81.db.getGuildById(guild.id)!.member_limit).toBe(origMemberLimit);
+
+        // Unequip guild_mark ticket -> CS 377 succeeds normally
+        srv81.db.db.query("UPDATE inventory SET equip_slot = 255 WHERE uid = ?").run(gm.uid);
+        const useMarkOk = PacketWriter.withOpcode(377, 2); useMarkOk.u32(3002); useMarkOk.u32(0x1234);
+        a.chClient.send(useMarkOk);
+        const r353ok = (await a.chClient.waitOpcode(353, 1000)).reader;
+        expect(r353ok.u8()).toBe(0);
+        expect(r353ok.u32()).toBe(3002);
+        expect(srv81.db.getGuildById(guild.id)!.mark).toBe(0x1234);
+
+        // D) Square PK CS 380 reply code normalization (>7 -> 3) & reciprocal challenge clear on mutual accept
+        sq1 = await TestClient.open(srv81.ports.squareTcp);
+        sq2 = await TestClient.open(srv81.ports.squareTcp);
+        const mkSq = (user: string, key: number) => {
+          const w = PacketWriter.withOpcode(6, 2);
+          w.u8(1); w.str(user); w.u32(key);
+          return w;
+        };
+        sq1.send(mkSq("p81_a", a.authKey));
+        sq2.send(mkSq("p81_b", b.authKey));
+        await sq1.waitOpcode(327, 1000);
+        await sq2.waitOpcode(327, 1000);
+        const sqSp1 = [...srv81.world.squarePlayers.values()].find((sp) => sp.charId === chA.id)!;
+        const sqSp2 = [...srv81.world.squarePlayers.values()].find((sp) => sp.charId === chB.id)!;
+        const slot1 = sqSp1.slotIdx;
+        const slot2 = sqSp2.slotIdx;
+
+        // Invalid code=99 normalized to 3 (PlayWithReject)
+        const pk12 = PacketWriter.withOpcode(379, 2); pk12.u16(slot1); pk12.u16(slot2);
+        sq1.send(pk12);
+        expect((await sq2.waitOpcode(350, 1000)).reader.u16()).toBe(slot1);
+        const pkBad = PacketWriter.withOpcode(380, 2); pkBad.u16(slot2); pkBad.u16(slot1); pkBad.u8(99);
+        sq2.send(pkBad);
+        const r351norm = (await sq1.waitOpcode(351, 1000)).reader;
+        expect(r351norm.u16()).toBe(slot2);
+        expect(r351norm.u8()).toBe(3);
+        await sq2.waitOpcode(351, 1000);
+
+        // Mutual PK challenges: sq2 accepts first -> reciprocal entry on sq1 cleared, no duplicate reserved room
+        const beforeRes = srv81.world.squareReservedRooms.size;
+        const pk12b = PacketWriter.withOpcode(379, 2); pk12b.u16(slot1); pk12b.u16(slot2);
+        const pk21b = PacketWriter.withOpcode(379, 2); pk21b.u16(slot2); pk21b.u16(slot1);
+        sq1.send(pk12b);
+        sq2.send(pk21b);
+        await sq2.waitOpcode(350, 1000);
+        await sq1.waitOpcode(350, 1000);
+        expect(sqSp1.session.pendingPkChallenges.has(slot2)).toBe(true);
+        expect(sqSp2.session.pendingPkChallenges.has(slot1)).toBe(true);
+
+        const accSq2 = PacketWriter.withOpcode(380, 2); accSq2.u16(slot2); accSq2.u16(slot1); accSq2.u8(0);
+        sq2.send(accSq2);
+        await sq1.waitOpcode(352, 1000);
+        await sq2.waitOpcode(352, 1000);
+        expect(srv81.world.squareReservedRooms.size).toBe(beforeRes + 1);
+        expect(sqSp1.session.pendingPkChallenges.has(slot2)).toBe(false);
+
+        // Simultaneous second accept from sq1 -> SC 351(slot1, 2) without allocating a duplicate room
+        await drainOps(sq1);
+        const accSq1 = PacketWriter.withOpcode(380, 2); accSq1.u16(slot1); accSq1.u16(slot2); accSq1.u8(0);
+        sq1.send(accSq1);
+        const r351dup = (await sq1.waitOpcode(351, 1000)).reader;
+        expect(r351dup.u16()).toBe(slot1);
+        expect(r351dup.u8()).toBe(2);
+        expect(srv81.world.squareReservedRooms.size).toBe(beforeRes + 1);
+
+        // E) CS 154 handleBattleSyncGeneric rejects out-of-range & dead slots while relaying alive slots
+        const mkRoom = PacketWriter.withOpcode(75, 2);
+        mkRoom.str("P81戰鬥"); mkRoom.str(""); mkRoom.u8(0); mkRoom.u8(1); mkRoom.u8(0);
+        a.chClient.send(mkRoom);
+        const s82 = (await a.chClient.waitOpcode(82, 1000)).reader;
+        expect(s82.u8()).toBe(0);
+        const rid = s82.u16();
+        const rkey = s82.u32();
+        const joinB = PacketWriter.withOpcode(76, 2);
+        joinB.u16(rid); joinB.u32(rkey); joinB.u8(0); joinB.u8(1); joinB.u8(0);
+        b.chClient.send(joinB);
+        expect((await b.chClient.waitOpcode(83, 1000)).reader.u8()).toBe(0);
+        await a.chClient.waitOpcode(103, 1000);
+        const rdyB = PacketWriter.withOpcode(85, 2); rdyB.u8(1);
+        b.chClient.send(rdyB);
+        await drainOps(a.chClient);
+        await drainOps(b.chClient);
+        const startP = PacketWriter.withOpcode(93, 2); startP.u32(1);
+        a.chClient.send(startP);
+        await a.chClient.waitOpcode(115, 1000);
+        await b.chClient.waitOpcode(115, 1000);
+        a.chClient.send(PacketWriter.withOpcode(130, 2));
+        b.chClient.send(PacketWriter.withOpcode(130, 2));
+        await a.chClient.waitOpcode(137, 1000);
+        await b.chClient.waitOpcode(137, 1000);
+        await drainOps(a.chClient);
+        await drainOps(b.chClient);
+
+        const room = srv81.world.getRoom(1, rid)!;
+        // Out-of-range slot 99 by host -> dropped
+        const badSlot154 = PacketWriter.withOpcode(154, 2);
+        badSlot154.u16(99); badSlot154.u16(4); badSlot154.u16(0);
+        a.chClient.send(badSlot154);
+        await drainOps(a.chClient);
+        expect(await pingSync(b.chClient, 811)).not.toContain(278);
+
+        // Dead guest slot 1 -> dropped
+        room.slots[1]!.alive = false;
+        const dead154 = PacketWriter.withOpcode(154, 2);
+        dead154.u16(1); dead154.u16(4); dead154.u16(0);
+        b.chClient.send(dead154);
+        await drainOps(b.chClient);
+        expect(await pingSync(a.chClient, 812)).not.toContain(278);
+
+        // Alive host slot 0 -> relayed cleanly as SC 278(0, 4, 0)
+        const ok154 = PacketWriter.withOpcode(154, 2);
+        ok154.u16(0); ok154.u16(4); ok154.u16(0);
+        a.chClient.send(ok154);
+        const p278 = (await b.chClient.waitOpcode(278, 1000)).reader;
+        expect(p278.u16()).toBe(0);
+        expect(p278.u16()).toBe(4);
+        expect(p278.u16()).toBe(0);
+
+        // F) No-op preference write deduplication on CS 71, CS 73, and CS 103
+        let statusWrites = 0;
+        let charWrites = 0;
+        const origStatus = srv81.db.updateCharacterStatusFlag.bind(srv81.db);
+        const origChar = srv81.db.updateCharacterCharId.bind(srv81.db);
+        srv81.db.updateCharacterStatusFlag = (cid: number, flag: number) => {
+          statusWrites++;
+          return origStatus(cid, flag);
+        };
+        srv81.db.updateCharacterCharId = (cid: number, charId: number) => {
+          charWrites++;
+          return origChar(cid, charId);
+        };
+        for (let i = 0; i < 3; i++) {
+          const s71 = PacketWriter.withOpcode(71, 2); s71.u8(7);
+          c.chClient.send(s71);
+        }
+        const s103same = PacketWriter.withOpcode(103, 2); s103same.u8(0); s103same.u8(7);
+        c.chClient.send(s103same);
+        const s103new = PacketWriter.withOpcode(103, 2); s103new.u8(0); s103new.u8(9);
+        c.chClient.send(s103new);
+        for (let i = 0; i < 3; i++) {
+          const s73 = PacketWriter.withOpcode(73, 2); s73.u8(1); s73.u8(4);
+          c.chClient.send(s73);
+        }
+        await drainOps(c.chClient);
+        expect(statusWrites).toBe(2); // 0->7 (once), 7->9 (once); repeated 7 skipped on both CS 71 & CS 103
+        expect(charWrites).toBe(1); // 0->4 (once); repeats skipped
+        expect(srv81.db.getCharacterById(chC.id)!.status_flag).toBe(9);
+        expect(srv81.db.getCharacterById(chC.id)!.char_id).toBe(4);
+      } finally {
+        sq1?.close();
+        sq2?.close();
+        a.chClient.close();
+        b.chClient.close();
+        c.chClient.close();
+      }
+    } finally {
+      srv81.stop();
+    }
+  });
 });

@@ -1235,6 +1235,7 @@ export function handleRoomMiscAction(world: WorldState, session: ClientSession, 
   const optionVal = r.u8();
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
+  if (p.character.status_flag === optionVal) return;
   p.character.status_flag = optionVal;
   world.db.updateCharacterStatusFlag(p.character.id, optionVal);
   world.syncCharacterCache(p.character.id);
