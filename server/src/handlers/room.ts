@@ -1232,13 +1232,18 @@ export function handleVoteReply(world: WorldState, session: ClientSession, r: Pa
   r.u8(); // accept
 }
 
+/** Fold ASCII `A-Z` to `a-z` only, matching SQLite's built-in `COLLATE NOCASE` (preserving CP950 fullwidth `Ａ`/`ａ`). */
+function foldAsciiLower(s: string): string {
+  return s.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
+}
+
 /** C->S 94: Host delegates host to target nickname -> S->C 136 (NOT 113!). */
 export function handleDelegateHost(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
   if (!room || room.isPlaying || r.remaining < 2) return;
   const rawTarget = r.str().trim();
   if (!rawTarget) return;
-  const targetLower = rawTarget.toLowerCase();
+  const targetLower = foldAsciiLower(rawTarget);
   let ciSlot: (typeof room.slots)[number] | undefined;
   let exactSlot: (typeof room.slots)[number] | undefined;
   for (const sl of room.slots) {
@@ -1253,7 +1258,7 @@ export function handleDelegateHost(world: WorldState, session: ClientSession, r:
       exactSlot = sl;
       break;
     }
-    if (!ciSlot && nick?.toLowerCase() === targetLower) {
+    if (!ciSlot && nick !== undefined && foldAsciiLower(nick) === targetLower) {
       ciSlot = sl;
     }
   }

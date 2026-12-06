@@ -30906,4 +30906,293 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv111.stop();
     }
   });
+
+  test("128) Phase 112: full ASCII-only COLLATE NOCASE parity across findOnlineByNicknameOnService (CS 20/21/70 offline & cross-service), CS 94 delegate, 2P resolveSessionPlayerByNick, CS 331 market seller search & adminCli create-coupon; complete detached channelId=0 isolation (SC 80/21/196 & CS 16/22/47/72 senders)", async () => {
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    const srv112 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        squarePort: 0,
+        shopPort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        minPasswordLength: 4,
+        enableOpenGmCommands: true,
+        economy: { ...defCfg.economy, megaphoneFee: 100 },
+        rateLimits: {
+          ...defCfg.rateLimits,
+          megaphoneCooldownMs: 0,
+          chatWindowMs: 60_000,
+          maxChatPerWindow: 20,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    const waitNone = async (cli: TestClient, opcode: number, ms = 45) => {
+      expect(await cli.waitOpcode(opcode, ms).then(() => true, () => false)).toBe(false);
+    };
+    const drainAll = async (cli: TestClient) => {
+      while (true) {
+        try {
+          await cli.nextPacket(15);
+        } catch {
+          break;
+        }
+      }
+    };
+    try {
+      const fwUp = "\uff21p112";
+      const fwLo = "\uff41p112";
+      await srv112.db.createAccount(fwUp, "pw112u", fwUp);
+      const uSender = await loginAndEnterChannel(srv112, "p112_snd", "pw112s", 1);
+      const uFwLo = await loginAndEnterChannel(srv112, fwLo, "pw112l", 1);
+      const uAsc = await loginAndEnterChannel(srv112, "P112_Asc", "pw112a", 1);
+      openClients.push(uSender.chClient, uFwLo.chClient, uAsc.chClient);
+      const chSnd = srv112.db.getCharacterByNickname("p112_snd")!;
+      const chFwUp = srv112.db.getCharacterByNickname(fwUp)!;
+      const chFwLo = srv112.db.getCharacterByNickname(fwLo)!;
+      const chAsc = srv112.db.getCharacterByNickname("P112_Asc")!;
+      const sessFwLo = srv112.world.findActiveGameplay(chFwLo.id)!;
+
+      // 1a) Offline fullwidth "Ａp112" must NOT hijack online "ａp112" on CS 20 whisper
+      const wOff = PacketWriter.withOpcode(20, 2);
+      wOff.str(fwUp).str("secret_for_upper");
+      uSender.chClient.send(wOff);
+      expect((await uSender.chClient.waitOpcode(23)).reader.u8()).toBe(0);
+      await waitNone(uFwLo.chClient, 22);
+
+      // 1b) Cross-service: "Ａp112" online on Shop while "ａp112" is in Channel 1 -> whisper routes to Shop!
+      const lcUp = await TestClient.open(srv112.ports.loginTcp);
+      openClients.push(lcUp);
+      const au = PacketWriter.withOpcode(2, 2);
+      au.u8(1)
+        .encStr(fwUp, ENC_STR_KEY_USER)
+        .encStr("pw112u", ENC_STR_KEY_PASS)
+        .raw(new Uint8Array(16))
+        .u32(0)
+        .u32(ipv4ToHostU32("127.0.0.1"));
+      lcUp.send(au);
+      const upTok = parseSc4LoginOk((await lcUp.waitOpcode(4)).reader)[0]!;
+      lcUp.close();
+
+      const shFwUp = await TestClient.open(srv112.ports.shopTcp);
+      openClients.push(shFwUp);
+      const s37 = PacketWriter.withOpcode(37, 2);
+      s37.u8(1).u8(1).str(fwUp).u32(upTok.authKey).u8(0).u32(0);
+      shFwUp.send(s37);
+      await shFwUp.waitOpcode(199);
+      await drainAll(shFwUp);
+
+      const wShop = PacketWriter.withOpcode(20, 2);
+      wShop.str(fwUp).str("for_upper_shop");
+      uSender.chClient.send(wShop);
+      expect((await uSender.chClient.waitOpcode(23)).reader.u8()).toBe(1);
+      expect((await shFwUp.waitOpcode(22)).reader.str()).toContain("for_upper_shop");
+      await waitNone(uFwLo.chClient, 22);
+
+      // 1c) CS 70 direct invite & CS 21 private-room password-bypass invite must NOT hijack "ａp112"
+      const inv70 = PacketWriter.withOpcode(70, 2);
+      inv70.u8(0).str(fwUp);
+      uSender.chClient.send(inv70);
+      expect((await uSender.chClient.waitOpcode(76)).reader.u8()).toBe(5); // AskExNoUser
+      await waitNone(uFwLo.chClient, 75);
+
+      const mk = PacketWriter.withOpcode(75, 2);
+      mk.str("P112Priv").str("s3cr3t").u8(1).u8(0).u8(0).u32(1);
+      uSender.chClient.send(mk);
+      expect((await uSender.chClient.waitOpcode(82)).reader.u8()).toBe(0);
+      const sessSnd = srv112.world.findActiveGameplay(chSnd.id)!;
+      const rm = srv112.world.getRoom(sessSnd.channelId, sessSnd.roomId!)!;
+
+      const inv21 = PacketWriter.withOpcode(21, 2);
+      inv21.u16(rm.roomId).u32(rm.roomKey).str(fwUp).u8(0);
+      uSender.chClient.send(inv21);
+      await waitNone(uFwLo.chClient, 24);
+      expect(sessFwLo.invitedRooms.size).toBe(0);
+
+      // 1d) CS 94 delegate host to absent "Ａp112" must NOT delegate to "ａp112", while ASCII "p112_asc" DOES delegate to "P112_Asc"
+      const joinWithPwd = () => {
+        const j = PacketWriter.withOpcode(76, 2);
+        j.u16(rm.roomId).u32(rm.roomKey).str("s3cr3t").u8(1).u8(0);
+        return j;
+      };
+      uFwLo.chClient.send(joinWithPwd());
+      expect((await uFwLo.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+      uAsc.chClient.send(joinWithPwd());
+      expect((await uAsc.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+      await drainAll(uSender.chClient);
+      const hostBefore = rm.hostSlot;
+
+      const delFw = PacketWriter.withOpcode(94, 2);
+      delFw.str(fwUp);
+      uSender.chClient.send(delFw);
+      await waitNone(uSender.chClient, 136);
+      expect(rm.hostSlot).toBe(hostBefore);
+
+      const delAsc = PacketWriter.withOpcode(94, 2);
+      delAsc.str("p112_asc");
+      uSender.chClient.send(delAsc);
+      await uSender.chClient.waitOpcode(136);
+      expect(rm.slots[rm.hostSlot]!.charId).toBe(chAsc.id);
+
+      // 1e) 2P resolveSessionPlayerByNick: CS 303 with "Ａp112" on (p112_2p1, ａp112) must NOT wipe ａp112's memos!
+      await srv112.db.createAccount("p112_2p1", "pw112p", "p112_2p1");
+      const ch2p1 = srv112.db.getCharacterByNickname("p112_2p1")!;
+      srv112.db.addMemo(ch2p1.id, "sys", "memo_p1");
+      srv112.db.addMemo(chFwLo.id, "sys", "keep_lower_memo");
+      uFwLo.chClient.close();
+      await Bun.sleep(20);
+
+      const lc2p = await TestClient.open(srv112.ports.loginTcp);
+      openClients.push(lc2p);
+      const a2 = PacketWriter.withOpcode(2, 2);
+      a2.u8(2)
+        .encStr("p112_2p1", ENC_STR_KEY_USER)
+        .encStr("pw112p", ENC_STR_KEY_PASS)
+        .encStr(fwLo, ENC_STR_KEY_USER)
+        .encStr("pw112l", ENC_STR_KEY_PASS)
+        .raw(new Uint8Array(16))
+        .u32(0)
+        .u32(ipv4ToHostU32("127.0.0.1"));
+      lc2p.send(a2);
+      const toks2p = parseSc4LoginOk((await lc2p.waitOpcode(4)).reader);
+      lc2p.close();
+
+      const ch2p = await TestClient.open(srv112.ports.channelTcp);
+      openClients.push(ch2p);
+      const c6 = PacketWriter.withOpcode(6, 2);
+      c6.u8(2).str("p112_2p1").u32(toks2p[0]!.authKey).str(fwLo).u32(toks2p[1]!.authKey);
+      ch2p.send(c6);
+      await ch2p.waitOpcode(78);
+      await drainAll(ch2p);
+
+      const delAll = PacketWriter.withOpcode(303, 2);
+      delAll.str(fwUp); // does NOT match "ａp112" -> falls back to primary p112_2p1
+      ch2p.send(delAll);
+      expect((await ch2p.waitOpcode(245)).reader.u8()).toBe(0);
+      expect(srv112.db.countMemos(ch2p1.id)).toBe(0);
+      expect(srv112.db.countMemos(chFwLo.id)).toBe(1);
+      ch2p.close();
+      await Bun.sleep(20);
+
+      // 2) CS 331 UserMarket seller search preserves fullwidth CP950 case (no JS .toLowerCase() mismatch with SQLite LOWER())
+      const itUp = srv112.db.addInventoryItem(chFwUp.id, 1001, 1);
+      const itLo = srv112.db.addInventoryItem(chFwLo.id, 1001, 1);
+      srv112.db.createMarketListing(chFwUp.id, itUp.uid, 1234, 1, 1, 3);
+      srv112.db.createMarketListing(chFwLo.id, itLo.uid, 5678, 1, 1, 3);
+      const searchPrices = async (kw: string): Promise<number[]> => {
+        const s = PacketWriter.withOpcode(331, 2);
+        s.str(kw).u16(0).u8(0);
+        shFwUp.send(s);
+        const r = (await shFwUp.waitOpcode(286)).reader;
+        const cnt = r.u16();
+        const prices: number[] = [];
+        for (let i = 0; i < cnt; i++) {
+          r.u32(); r.u32(); r.str();
+          prices.push(r.u32());
+          r.u16();
+        }
+        expect(r.remaining).toBe(0);
+        return prices;
+      };
+      expect(await searchPrices(fwUp)).toEqual([1234]);
+      expect(await searchPrices(fwLo)).toEqual([5678]);
+      // ASCII case-insensitive search still finds ASCII seller
+      const itAsc = srv112.db.addInventoryItem(chAsc.id, 1001, 1);
+      srv112.db.createMarketListing(chAsc.id, itAsc.uid, 3456, 1, 1, 3);
+      expect(await searchPrices("p112_asc")).toEqual([3456]);
+
+      // 3) adminCli create-coupon folds ASCII a-z -> A-Z only, keeping fullwidth CP950 codes redeemable!
+      await runAdminCommand(srv112.db, ["create-coupon", "\uff41p112x", "1001", "--qty", "2"]);
+      expect(srv112.db.getCouponByCode("\uff41p112x")?.code).toBe("\uff41P112X");
+      expect(srv112.db.getCouponByCode("\uff21p112x")).toBeNull();
+
+      // Uppercase fullwidth coupon code fails (code 6 = NotFound)
+      const badCpn = PacketWriter.withOpcode(284, 2);
+      badCpn.str("\uff21p112x");
+      shFwUp.send(badCpn);
+      expect((await shFwUp.waitOpcode(205)).reader.u8()).toBe(6);
+
+      // 4) Complete detached channelId=0 isolation: SC 80 megaphone, SC 21 GM /notice & broadcastNotice,
+      //    SC 196 cross-player coupon push, and detached CS 16/22/47/72 sender short-circuit
+      const uDet = await loginAndEnterChannel(srv112, "p112_det", "pw112d", 1);
+      openClients.push(uDet.chClient);
+      const chDet = srv112.db.getCharacterByNickname("p112_det")!;
+      const g112 = srv112.db.createGuild(chSnd.id, "P112Gld", "d", "n", "P112")!;
+      srv112.db.addGuildRequest(g112.id, chDet.id);
+      srv112.db.approveGuildRequest(g112.id, "p112_det");
+      srv112.world.syncCharacterCache(chDet.id);
+
+      // Also open a Shop socket for uDet to prove cross-player CS 284 pushes SC 196 to Shop while skipping detached channel!
+      const shDet = await TestClient.open(srv112.ports.shopTcp);
+      openClients.push(shDet);
+      const sd37 = PacketWriter.withOpcode(37, 2);
+      sd37.u8(1).u8(1).str("p112_det").u32(uDet.authKey).u8(0).u32(0);
+      shDet.send(sd37);
+      await shDet.waitOpcode(199);
+      await drainAll(shDet);
+
+      // Detach uDet channel socket -> channelId = 0
+      uDet.chClient.send(PacketWriter.withOpcode(12, 2));
+      await uDet.chClient.waitOpcode(10);
+      await drainAll(uDet.chClient);
+      await drainAll(uSender.chClient);
+
+      // 4a) Detached CS 16 / 22 / 47 / 72 senders consume 0 chat quota and 0 megaphone Lucci!
+      srv112.world.chatAttemptsByAccount.clear();
+      const detLucciBefore = srv112.db.getCharacterById(chDet.id)!.lucci;
+      const d16 = PacketWriter.withOpcode(16, 2); d16.u8(1).str("detached_pub"); uDet.chClient.send(d16);
+      const d22 = PacketWriter.withOpcode(22, 2); d22.u8(0).str("detached_bub"); uDet.chClient.send(d22);
+      const d47 = PacketWriter.withOpcode(47, 2); d47.u32(g112.id).u8(1).str("detached_gld"); uDet.chClient.send(d47);
+      const d72 = PacketWriter.withOpcode(72, 2); d72.u8(0).u8(0).u8(1).str("detached_mega"); uDet.chClient.send(d72);
+      await waitNone(uSender.chClient, 80, 50);
+      expect(srv112.world.chatAttemptsByAccount.get(chDet.account_id)?.length ?? 0).toBe(0);
+      expect(srv112.db.getCharacterById(chDet.id)!.lucci).toBe(detLucciBefore);
+
+      // 4b) Active CS 72 megaphone -> active receives SC 80, detached channel receives NO SC 80
+      const a72 = PacketWriter.withOpcode(72, 2);
+      a72.u8(0).u8(0).u8(1).str("active_mega_112");
+      uSender.chClient.send(a72);
+      await uSender.chClient.waitOpcode(80);
+      await waitNone(uDet.chClient, 80);
+
+      // 4c) Active GM /notice -> active receives SC 21, detached channel receives NO SC 21
+      const gmN = PacketWriter.withOpcode(364, 2);
+      gmN.str("/notice").str("gm_notice_112");
+      uSender.chClient.send(gmN);
+      await uSender.chClient.waitOpcode(21);
+      await waitNone(uDet.chClient, 21);
+
+      // 4d) srv.broadcastNotice excludes detached channel socket (active: uSender, uAsc, shFwUp, shDet = 4)
+      expect(srv112.broadcastNotice("sys_notice_112")).toBe(4);
+      await uSender.chClient.waitOpcode(21);
+      await waitNone(uDet.chClient, 21);
+
+      // 4e) Cross-player CS 284 fullwidth coupon redeem targeting p112_det:
+      //     succeeds (SC 205(1)), pushes SC 196 to shDet (Shop), skips detached uDet.chClient!
+      await drainAll(shDet);
+      await drainAll(uDet.chClient);
+      const okCpn = PacketWriter.withOpcode(284, 2);
+      okCpn.str("\uff41p112x").str("p112_det");
+      shFwUp.send(okCpn);
+      expect((await shFwUp.waitOpcode(205)).reader.u8()).toBe(1);
+      await shDet.waitOpcode(196);
+      await waitNone(uDet.chClient, 196);
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv112.stop();
+    }
+  });
 });

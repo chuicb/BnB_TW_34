@@ -231,6 +231,11 @@ export interface DominoState {
   ignitedAtMs?: number;
 }
 
+/** Fold ASCII `A-Z` to `a-z` only, matching SQLite's built-in `COLLATE NOCASE` (preserving CP950 fullwidth `Ａ`/`ａ`). */
+function foldAsciiLower(s: string): string {
+  return s.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
+}
+
 export class WorldState {
   public readonly config: ServerConfig;
   public readonly db: GameDatabase;
@@ -1041,20 +1046,22 @@ export class WorldState {
 
   /**
    * Strict service nickname lookup — never falls back to another TCP service.
-   * Prefers exact match before case-insensitive fallback so distinct-case non-ASCII nicknames
-   * (e.g. TW CP950 fullwidth `Ａ`/`ａ` under SQLite's ASCII-only `COLLATE NOCASE`) or legacy
-   * `BINARY` rows online simultaneously cannot hijack each other's whispers or invites.
+   * Prefers exact match before ASCII-only case-insensitive fallback (`foldAsciiLower`, matching
+   * SQLite's built-in `COLLATE NOCASE`) so distinct-case non-ASCII nicknames (e.g. TW CP950
+   * fullwidth `Ａ`/`ａ`) can never hijack whispers, room password-bypass invites, or direct invites
+   * even when the intended recipient is offline or on another service, while legacy `BINARY` rows
+   * online simultaneously still resolve exact matches first.
    */
   public findOnlineByNicknameOnService(
     nickname: string,
     service: ClientSession["service"],
   ): ClientSession | undefined {
-    const lower = nickname.toLowerCase();
+    const lower = foldAsciiLower(nickname);
     let ciMatch: ClientSession | undefined;
     for (const s of this.sessions) {
       if (s.closed || s.service !== service) continue;
       if (s.players.some((p) => p.character.nickname === nickname)) return s;
-      if (!ciMatch && s.players.some((p) => p.character.nickname.toLowerCase() === lower)) {
+      if (!ciMatch && s.players.some((p) => foldAsciiLower(p.character.nickname) === lower)) {
         ciMatch = s;
       }
     }

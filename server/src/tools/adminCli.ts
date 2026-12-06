@@ -635,7 +635,8 @@ export async function runAdminCommand(
     }
 
     case "create-coupon": {
-      const code = positional[1]?.trim().toUpperCase();
+      // Fold ASCII a-z -> A-Z only so fullwidth CP950 codes remain redeemable under SQLite's ASCII-only COLLATE NOCASE.
+      const code = positional[1]?.trim().replace(/[a-z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 32));
       if (!code) {
         throw new Error("Usage: create-coupon <code> <itemId> [--qty N] [--days D] [--max-uses N] [--expire-hours H]");
       }

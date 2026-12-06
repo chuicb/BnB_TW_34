@@ -812,8 +812,9 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
     for (const s of world.sessions) {
       if (
         !s.closed &&
+        s.isAuthenticated &&
         s !== session &&
-        (s.service === "channel" || s.service === "shop") &&
+        ((s.service === "channel" && s.channelId > 0) || s.service === "shop") &&
         s.players.some((pl) => pl.character.id === target.id)
       ) {
         sendFullInventory(world, s);

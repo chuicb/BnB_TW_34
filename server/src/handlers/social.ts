@@ -72,10 +72,10 @@ function resolveSessionPlayerByNick(
         return { player: pl, playerIdx: i };
       }
     }
-    const lower = trimmed.toLowerCase();
+    const lower = trimmed.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
     for (let i = 0; i < session.players.length; i++) {
       const pl = session.players[i]!;
-      if (pl.character.nickname.toLowerCase() === lower) {
+      if (pl.character.nickname.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32)) === lower) {
         return { player: pl, playerIdx: i };
       }
     }

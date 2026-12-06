@@ -166,13 +166,16 @@ export function handleMarketSearch(world: WorldState, session: ClientSession, r:
   const p = session.primary;
   if (!p || r.remaining < 2) return;
   if (!world.allowQueryBurst(p.account.id)) return;
-  const keyword = r.str().trim().toLowerCase().slice(0, 64);
+  // Preserve raw case for SQLite searchMarket (ASCII-only LOWER() matches CP950 fullwidth `Ａ`/`ａ`
+  // distinctly instead of folding uppercase fullwidth seller nicknames to zero results / wrong seller).
+  const rawKeyword = r.str().trim().slice(0, 64);
+  const itemKeyword = rawKeyword.toLowerCase();
   const page = r.remaining >= 2 ? r.u16() : 0;
   const sortType = r.remaining >= 1 ? r.u8() : 0;
-  const matchingItemIds = world.shopItems.filter((it) => it.name.toLowerCase().includes(keyword)).map(
+  const matchingItemIds = world.shopItems.filter((it) => it.name.toLowerCase().includes(itemKeyword)).map(
     (it) => it.itemId,
   );
-  const listings = world.db.searchMarket(keyword, matchingItemIds, page, 20, sortType, world.stackableItemIds);
+  const listings = world.db.searchMarket(rawKeyword, matchingItemIds, page, 20, sortType, world.stackableItemIds);
   const w = PacketWriter.withOpcode(286, 3);
   w.u16(listings.length);
   for (const l of listings) writeMarketItem(w, l);
