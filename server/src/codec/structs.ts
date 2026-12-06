@@ -619,6 +619,47 @@ export function computeGuildTier(
   return 1;
 }
 
+/** Strictly ascending point cutoffs for couple ring levels 2, 3, 4, 5, and 6. */
+export type CoupleRingThresholds = readonly [number, number, number, number, number];
+
+export const DEFAULT_COUPLE_RING_THRESHOLDS: CoupleRingThresholds = [100, 300, 700, 1_500, 3_000];
+
+/** Validate a 5-tuple of strictly ascending positive integer couple ring point thresholds. */
+export function validateCoupleRingThresholds(
+  raw: unknown,
+  label = "settlement.coupleRingThresholds",
+): [number, number, number, number, number] {
+  if (!Array.isArray(raw) || raw.length !== 5) {
+    throw new Error(
+      `${label} must be an array of exactly 5 strictly ascending integers [ring2, ring3, ring4, ring5, ring6]`,
+    );
+  }
+  const out: number[] = [];
+  for (let i = 0; i < 5; i++) {
+    const v = raw[i];
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 0xffff_ffff) {
+      throw new Error(`${label}[${i}] must be an integer in 1..4294967295`);
+    }
+    if (i > 0 && v <= out[i - 1]!) {
+      throw new Error(`${label} must be strictly ascending (${out[i - 1]} < ${v} failed at index ${i})`);
+    }
+    out.push(v);
+  }
+  return [out[0]!, out[1]!, out[2]!, out[3]!, out[4]!];
+}
+
+/** Compute 1..6 couple ring tier for accumulated `points` (matches default `[100, 300, 700, 1500, 3000]`). */
+export function computeCoupleRingLevel(
+  points: number,
+  thresholds: CoupleRingThresholds = DEFAULT_COUPLE_RING_THRESHOLDS,
+): number {
+  const safe = Number.isFinite(points) ? points : 0;
+  for (let i = thresholds.length - 1; i >= 0; i--) {
+    if (safe >= thresholds[i]!) return i + 2;
+  }
+  return 1;
+}
+
 /**
  * GuildStageInfo (S->C 295, sub_5BDDF3 L396449, 16 fields when hasGuild != 0).
  * Verified offsets against CGuildStage display (L395719..395839):

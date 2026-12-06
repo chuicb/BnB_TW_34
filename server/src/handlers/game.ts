@@ -1554,7 +1554,13 @@ export function checkAndSettleMatch(
           sl.kills * st.killLucci;
         const gainedExp = isSoloSuicide ? 0 : Math.max(0, Math.round(baseExp * world.config.economy.expRate));
         const gainedLucci = isSoloSuicide ? 0 : Math.max(0, Math.round(baseLucci * world.config.economy.lucciRate));
-        const gainedPoints = isSoloSuicide ? 0 : outcome === "win" ? 3 : outcome === "draw" ? 1 : 0;
+        const gainedPoints = isSoloSuicide
+          ? 0
+          : outcome === "win"
+            ? st.winPoints
+            : outcome === "draw"
+              ? st.drawPoints
+              : st.losePoints;
         const reward = world.db.applyMatchReward(
           sl.charId,
           outcome,
@@ -1618,8 +1624,14 @@ export function checkAndSettleMatch(
       const partnerInfo = teamOutcomeByChar.get(cp.partner_id);
       if (!partnerInfo || partnerInfo.teamId !== info.teamId) continue;
       creditedCoupleIds.add(cp.id);
-      const cpDelta = info.outcome === "win" ? 20 : info.outcome === "draw" ? 10 : 5;
-      world.db.addCouplePoints(cp.id, cpDelta);
+      const stCouple = world.config.settlement;
+      const cpDelta =
+        info.outcome === "win"
+          ? stCouple.coupleWinPoints
+          : info.outcome === "draw"
+            ? stCouple.coupleDrawPoints
+            : stCouple.coupleLosePoints;
+      world.db.addCouplePoints(cp.id, cpDelta, stCouple.coupleRingThresholds);
     }
   })();
   for (const charId of settledCharIds) {
@@ -1657,13 +1669,14 @@ export function checkAndSettleMatch(
   }
 
   // CStageClearComponent (gameMode === 14, sub_444DED L69034): aggregate human kill, NPC kill & wave clear score (u32).
+  const stScore = world.config.settlement;
   const stageClearScore =
     !isDraw && room.gameMode === 14
       ? Math.min(
           0xffffffff,
-          entries.reduce((sum, e) => sum + (e.kind === 1 ? (e.kills ?? 0) * 100 : 0), 0) +
-            room.stageClearNpcKills.size * 100 +
-            room.stageClearWave * 500,
+          entries.reduce((sum, e) => sum + (e.kind === 1 ? (e.kills ?? 0) * stScore.stageClearKillScore : 0), 0) +
+            room.stageClearNpcKills.size * stScore.stageClearNpcScore +
+            room.stageClearWave * stScore.stageClearWaveScore,
         )
       : 0;
 

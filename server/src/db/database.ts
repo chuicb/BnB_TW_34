@@ -5,7 +5,12 @@
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { TW_TZ_OFFSET_MS } from "../codec/structs.ts";
+import {
+  computeCoupleRingLevel,
+  type CoupleRingThresholds,
+  DEFAULT_COUPLE_RING_THRESHOLDS,
+  TW_TZ_OFFSET_MS,
+} from "../codec/structs.ts";
 import { DEFAULT_STARTER_ITEMS } from "../config.ts";
 
 export const MAX_U32 = 0xffffffff;
@@ -96,6 +101,7 @@ export interface MacroRow {
 export interface GiftRow {
   id: number;
   to_char_id: number;
+  sender_char_id: number;
   sender_name: string;
   gift_type: number;
   item_id: number;
@@ -109,6 +115,7 @@ export interface GiftRow {
 export interface MemoRow {
   id: number;
   to_char_id: number;
+  from_char_id: number;
   from_name: string;
   body: string;
   is_read: number;
@@ -288,6 +295,15 @@ export class GameDatabase {
     }
     if (!this.hasColumn("coupons", "expires_at")) {
       this.db.exec("ALTER TABLE coupons ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0;");
+    }
+    if (!this.hasColumn("gifts", "sender_char_id")) {
+      this.db.exec("ALTER TABLE gifts ADD COLUMN sender_char_id INTEGER NOT NULL DEFAULT 0;");
+    }
+    if (!this.hasColumn("memos", "from_char_id")) {
+      this.db.exec("ALTER TABLE memos ADD COLUMN from_char_id INTEGER NOT NULL DEFAULT 0;");
+    }
+    if (!this.hasColumn("reports", "target_char_id")) {
+      this.db.exec("ALTER TABLE reports ADD COLUMN target_char_id INTEGER NOT NULL DEFAULT 0;");
     }
     // One-time migration from legacy equip_slot=0 (unequipped) to 255 (0xFF = CA.exe unequipped sentinel),
     // freeing slot 0 so all 24 equipment slots (0..23) work properly.
@@ -879,17 +895,19 @@ export class GameDatabase {
     message: string,
     giftType = 200,
     expireAt = 0,
+    senderCharId = 0,
   ): GiftRow {
     const cleanItemId = clampInt(itemId, 0, 0, MAX_U32);
     const cleanGiftType = clampInt(giftType, 200, 0, 0xffff);
     const cleanExpire = Number.isFinite(expireAt) ? Math.max(0, Math.trunc(expireAt)) : 0;
     const cleanQtyOrDays = clampInt(qtyOrDays, 1, 1, MAX_U32);
+    const cleanSenderId = clampInt(senderCharId, 0, 0, MAX_U32);
     const res = this.db
       .query(
-        `INSERT INTO gifts (to_char_id, sender_name, gift_type, item_id, qty_or_days, message, claimed, expire_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+        `INSERT INTO gifts (to_char_id, sender_char_id, sender_name, gift_type, item_id, qty_or_days, message, claimed, expire_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       )
-      .run(toCharId, senderName, cleanGiftType, cleanItemId, cleanQtyOrDays, message, cleanExpire, Date.now());
+      .run(toCharId, cleanSenderId, senderName, cleanGiftType, cleanItemId, cleanQtyOrDays, message, cleanExpire, Date.now());
     return this.db.query("SELECT * FROM gifts WHERE id = ?").get(Number(res.lastInsertRowid)) as GiftRow;
   }
 
@@ -917,11 +935,12 @@ export class GameDatabase {
     expireAt = 0,
     maxUnclaimed = MAX_UNCLAIMED_GIFTS_PER_CHAR,
     now = Date.now(),
+    senderCharId = 0,
   ): GiftRow | null {
     const safeMax = clampInt(maxUnclaimed, MAX_UNCLAIMED_GIFTS_PER_CHAR, 0, 10_000);
     return this.db.transaction(() => {
       if (this.countUnclaimedGifts(toCharId, now) >= safeMax) return null;
-      return this.addGift(toCharId, senderName, itemId, qtyOrDays, message, giftType, expireAt);
+      return this.addGift(toCharId, senderName, itemId, qtyOrDays, message, giftType, expireAt, senderCharId);
     })();
   }
 
@@ -929,7 +948,14 @@ export class GameDatabase {
     const safeNow = Number.isFinite(now) ? Math.trunc(now) : Date.now();
     return this.db
       .query(
-        "SELECT * FROM gifts WHERE to_char_id = ? AND claimed = 0 AND (expire_at = 0 OR expire_at > ?) ORDER BY id DESC LIMIT 512",
+        `SELECT g.id, g.to_char_id, g.sender_char_id,
+                COALESCE(c.nickname, g.sender_name) AS sender_name,
+                g.gift_type, g.item_id, g.qty_or_days, g.message, g.claimed, g.expire_at, g.created_at
+           FROM gifts g
+           LEFT JOIN characters c ON g.sender_char_id > 0 AND c.id = g.sender_char_id
+          WHERE g.to_char_id = ? AND g.claimed = 0 AND (g.expire_at = 0 OR g.expire_at > ?)
+          ORDER BY g.id DESC
+          LIMIT 512`,
       )
       .all(charId, safeNow) as GiftRow[];
   }
@@ -1060,10 +1086,13 @@ export class GameDatabase {
 
   // ---- Memos ----
 
-  public addMemo(toCharId: number, fromName: string, body: string): MemoRow {
+  public addMemo(toCharId: number, fromName: string, body: string, fromCharId = 0): MemoRow {
+    const cleanFromId = clampInt(fromCharId, 0, 0, MAX_U32);
     const res = this.db
-      .query("INSERT INTO memos (to_char_id, from_name, body, is_read, created_at) VALUES (?, ?, ?, 0, ?)")
-      .run(toCharId, fromName, body, Date.now());
+      .query(
+        "INSERT INTO memos (to_char_id, from_char_id, from_name, body, is_read, created_at) VALUES (?, ?, ?, ?, 0, ?)",
+      )
+      .run(toCharId, cleanFromId, fromName, body, Date.now());
     return this.db.query("SELECT * FROM memos WHERE id = ?").get(Number(res.lastInsertRowid)) as MemoRow;
   }
 
@@ -1076,17 +1105,27 @@ export class GameDatabase {
     fromName: string,
     body: string,
     maxMemos = MAX_MEMOS_PER_CHAR,
+    fromCharId = 0,
   ): MemoRow | null {
     const safeMax = clampInt(maxMemos, MAX_MEMOS_PER_CHAR, 0, 10_000);
     return this.db.transaction(() => {
       if (this.countMemos(toCharId) >= safeMax) return null;
-      return this.addMemo(toCharId, fromName, body);
+      return this.addMemo(toCharId, fromName, body, fromCharId);
     })();
   }
 
   public getMemos(charId: number): MemoRow[] {
     return this.db
-      .query("SELECT * FROM memos WHERE to_char_id = ? ORDER BY id DESC LIMIT 100")
+      .query(
+        `SELECT m.id, m.to_char_id, m.from_char_id,
+                COALESCE(c.nickname, m.from_name) AS from_name,
+                m.body, m.is_read, m.created_at
+           FROM memos m
+           LEFT JOIN characters c ON m.from_char_id > 0 AND c.id = m.from_char_id
+          WHERE m.to_char_id = ?
+          ORDER BY m.id DESC
+          LIMIT 100`,
+      )
       .all(charId) as MemoRow[];
   }
 
@@ -1192,9 +1231,13 @@ export class GameDatabase {
 
   /**
    * Add `delta` points to an active couple row (saturated at `MAX_U32`) and monotonically upgrade
-   * `ring_level` across `1..6` (`[0, 100, 300, 700, 1500, 3000]`) without demoting higher admin-set tiers.
+   * `ring_level` across `1..6` using `thresholds` (default `[100, 300, 700, 1500, 3000]`) without demoting higher admin-set tiers.
    */
-  public addCouplePoints(coupleId: number, delta: number): { points: number; ringLevel: number } | null {
+  public addCouplePoints(
+    coupleId: number,
+    delta: number,
+    thresholds: CoupleRingThresholds = DEFAULT_COUPLE_RING_THRESHOLDS,
+  ): { points: number; ringLevel: number } | null {
     if (!Number.isInteger(coupleId) || coupleId <= 0 || !Number.isFinite(delta)) return null;
     const safeDelta = clampInt(delta, 0, 0, MAX_U32);
     if (safeDelta <= 0) return null;
@@ -1204,14 +1247,7 @@ export class GameDatabase {
         .get(coupleId) as { id: number; points: number; ring_level: number } | null;
       if (!row) return null;
       const newPoints = Math.min(MAX_U32, Math.max(0, row.points + safeDelta));
-      const thresholds = [0, 100, 300, 700, 1500, 3000];
-      let computedRing = 1;
-      for (let t = thresholds.length - 1; t >= 0; t--) {
-        if (newPoints >= thresholds[t]!) {
-          computedRing = t + 1;
-          break;
-        }
-      }
+      const computedRing = computeCoupleRingLevel(newPoints, thresholds);
       const newRing = Math.max(1, Math.min(6, Math.max(row.ring_level, computedRing)));
       this.db.query("UPDATE couples SET points = ?, ring_level = ? WHERE id = ?").run(newPoints, newRing, coupleId);
       return { points: newPoints, ringLevel: newRing };
@@ -1958,11 +1994,13 @@ export class GameDatabase {
     description: string,
     maxPerReporter = 200,
     maxTotal = 10_000,
+    targetCharId = 0,
   ): number | null {
     const safeReason = clampInt(reasonCode, 0, 0, MAX_U32);
     const safeSub = clampInt(subCode, 0, 0, MAX_U32);
     const safePerRep = clampInt(maxPerReporter, 200, 0, 1_000_000);
     const safeMaxTotal = clampInt(maxTotal, 10_000, 0, 1_000_000);
+    const safeTargetId = clampInt(targetCharId, 0, 0, MAX_U32);
     return this.db.transaction(() => {
       const ownCnt = (
         this.db.query("SELECT COUNT(*) AS c FROM reports WHERE reporter_id = ?").get(reporterId) as { c: number }
@@ -1972,9 +2010,9 @@ export class GameDatabase {
       if (totalCnt >= safeMaxTotal) return null;
       const res = this.db
         .query(
-          "INSERT INTO reports (reporter_id, target_name, reason_code, sub_code, description, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+          "INSERT INTO reports (reporter_id, target_char_id, target_name, reason_code, sub_code, description, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
-        .run(reporterId, targetName, safeReason, safeSub, description, Date.now());
+        .run(reporterId, safeTargetId, targetName, safeReason, safeSub, description, Date.now());
       return Number(res.lastInsertRowid);
     })();
   }
@@ -1986,6 +2024,7 @@ export class GameDatabase {
     id: number;
     reporter_id: number;
     reporter_nick: string;
+    target_char_id: number;
     target_name: string;
     reason_code: number;
     sub_code: number;
@@ -1994,20 +2033,24 @@ export class GameDatabase {
   }> {
     const cap = clampInt(limit, 50, 1, 500);
     if (targetName && targetName.trim().length > 0) {
+      const q = targetName.trim();
       return this.db
         .query(
-          `SELECT r.id, r.reporter_id, c.nickname AS reporter_nick, r.target_name,
+          `SELECT r.id, r.reporter_id, c.nickname AS reporter_nick, r.target_char_id,
+                  COALESCE(tc.nickname, r.target_name) AS target_name,
                   r.reason_code, r.sub_code, r.description, r.created_at
              FROM reports r
              JOIN characters c ON c.id = r.reporter_id
-            WHERE r.target_name = ?
+             LEFT JOIN characters tc ON r.target_char_id > 0 AND tc.id = r.target_char_id
+            WHERE COALESCE(tc.nickname, r.target_name) = ? OR r.target_name = ?
             ORDER BY r.id DESC
             LIMIT ?`,
         )
-        .all(targetName.trim(), cap) as Array<{
+        .all(q, q, cap) as Array<{
         id: number;
         reporter_id: number;
         reporter_nick: string;
+        target_char_id: number;
         target_name: string;
         reason_code: number;
         sub_code: number;
@@ -2017,10 +2060,12 @@ export class GameDatabase {
     }
     return this.db
       .query(
-        `SELECT r.id, r.reporter_id, c.nickname AS reporter_nick, r.target_name,
+        `SELECT r.id, r.reporter_id, c.nickname AS reporter_nick, r.target_char_id,
+                COALESCE(tc.nickname, r.target_name) AS target_name,
                 r.reason_code, r.sub_code, r.description, r.created_at
            FROM reports r
            JOIN characters c ON c.id = r.reporter_id
+           LEFT JOIN characters tc ON r.target_char_id > 0 AND tc.id = r.target_char_id
           ORDER BY r.id DESC
           LIMIT ?`,
       )
@@ -2028,6 +2073,7 @@ export class GameDatabase {
       id: number;
       reporter_id: number;
       reporter_nick: string;
+      target_char_id: number;
       target_name: string;
       reason_code: number;
       sub_code: number;

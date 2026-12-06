@@ -61,21 +61,23 @@ CREATE TABLE IF NOT EXISTS macros (
 );
 
 CREATE TABLE IF NOT EXISTS gifts (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  to_char_id    INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
-  sender_name   TEXT NOT NULL,
-  gift_type     INTEGER NOT NULL DEFAULT 200,
-  item_id       INTEGER NOT NULL,
-  qty_or_days   INTEGER NOT NULL DEFAULT 1,
-  message       TEXT NOT NULL DEFAULT '',
-  claimed       INTEGER NOT NULL DEFAULT 0,
-  expire_at     INTEGER NOT NULL DEFAULT 0,
-  created_at    INTEGER NOT NULL
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  to_char_id     INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  sender_char_id INTEGER NOT NULL DEFAULT 0,
+  sender_name    TEXT NOT NULL,
+  gift_type      INTEGER NOT NULL DEFAULT 200,
+  item_id        INTEGER NOT NULL,
+  qty_or_days    INTEGER NOT NULL DEFAULT 1,
+  message        TEXT NOT NULL DEFAULT '',
+  claimed        INTEGER NOT NULL DEFAULT 0,
+  expire_at      INTEGER NOT NULL DEFAULT 0,
+  created_at     INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS memos (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   to_char_id    INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  from_char_id  INTEGER NOT NULL DEFAULT 0,
   from_name     TEXT NOT NULL,
   body          TEXT NOT NULL,
   is_read       INTEGER NOT NULL DEFAULT 0,
@@ -168,13 +170,14 @@ CREATE TABLE IF NOT EXISTS quests (
 );
 
 CREATE TABLE IF NOT EXISTS reports (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  reporter_id   INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
-  target_name   TEXT NOT NULL,
-  reason_code   INTEGER NOT NULL,
-  sub_code      INTEGER NOT NULL,
-  description   TEXT NOT NULL,
-  created_at    INTEGER NOT NULL
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  reporter_id    INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  target_char_id INTEGER NOT NULL DEFAULT 0,
+  target_name    TEXT NOT NULL,
+  reason_code    INTEGER NOT NULL,
+  sub_code       INTEGER NOT NULL,
+  description    TEXT NOT NULL,
+  created_at     INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS basket_items (

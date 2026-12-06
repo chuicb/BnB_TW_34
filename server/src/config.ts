@@ -3,7 +3,9 @@
  */
 
 import {
+  type CoupleRingThresholds,
   DEFAULT_GUILD_TIER_THRESHOLDS,
+  validateCoupleRingThresholds,
   validateGuildTierThresholds,
 } from "./codec/structs.ts";
 import { isLoopbackHost } from "./util/net.ts";
@@ -59,6 +61,20 @@ export interface SettlementConfig {
   killLucci: number;
   /** Guild points granted per non-solo-suicide player belonging to a guild (default 10). */
   guildMatchBonus: number;
+  /** Ladder/character points (`characters.points`) earned on win / draw / loss (0..10_000; default 3 / 1 / 0). */
+  winPoints: number;
+  drawPoints: number;
+  losePoints: number;
+  /** Couple love points (`couples.points`) earned when partners finish on the same team (0..10_000; default 20 / 10 / 5). */
+  coupleWinPoints: number;
+  coupleDrawPoints: number;
+  coupleLosePoints: number;
+  /** Mode 14 (`CStageClearComponent`) aggregate score weights per human kill, NPC kill & wave clear (0..1_000_000; default 100 / 100 / 500). */
+  stageClearKillScore: number;
+  stageClearNpcScore: number;
+  stageClearWaveScore: number;
+  /** Strictly ascending couple point cutoffs for ring levels 2..6 (default `[100, 300, 700, 1500, 3000]`). */
+  coupleRingThresholds: CoupleRingThresholds;
 }
 
 export const DEFAULT_STARTER_ITEMS: readonly StarterItemDef[] = [
@@ -77,6 +93,16 @@ export const DEFAULT_SETTLEMENT_CONFIG: SettlementConfig = {
   loseLucci: 80,
   killLucci: 50,
   guildMatchBonus: 10,
+  winPoints: 3,
+  drawPoints: 1,
+  losePoints: 0,
+  coupleWinPoints: 20,
+  coupleDrawPoints: 10,
+  coupleLosePoints: 5,
+  stageClearKillScore: 100,
+  stageClearNpcScore: 100,
+  stageClearWaveScore: 500,
+  coupleRingThresholds: [100, 300, 700, 1_500, 3_000],
 };
 
 export interface EconomyConfig {
@@ -544,6 +570,39 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       overrides.settlement?.guildMatchBonus ??
       extSettle.guildMatchBonus ??
       DEFAULT_SETTLEMENT_CONFIG.guildMatchBonus,
+    winPoints: overrides.settlement?.winPoints ?? extSettle.winPoints ?? DEFAULT_SETTLEMENT_CONFIG.winPoints,
+    drawPoints: overrides.settlement?.drawPoints ?? extSettle.drawPoints ?? DEFAULT_SETTLEMENT_CONFIG.drawPoints,
+    losePoints: overrides.settlement?.losePoints ?? extSettle.losePoints ?? DEFAULT_SETTLEMENT_CONFIG.losePoints,
+    coupleWinPoints:
+      overrides.settlement?.coupleWinPoints ??
+      extSettle.coupleWinPoints ??
+      DEFAULT_SETTLEMENT_CONFIG.coupleWinPoints,
+    coupleDrawPoints:
+      overrides.settlement?.coupleDrawPoints ??
+      extSettle.coupleDrawPoints ??
+      DEFAULT_SETTLEMENT_CONFIG.coupleDrawPoints,
+    coupleLosePoints:
+      overrides.settlement?.coupleLosePoints ??
+      extSettle.coupleLosePoints ??
+      DEFAULT_SETTLEMENT_CONFIG.coupleLosePoints,
+    stageClearKillScore:
+      overrides.settlement?.stageClearKillScore ??
+      extSettle.stageClearKillScore ??
+      DEFAULT_SETTLEMENT_CONFIG.stageClearKillScore,
+    stageClearNpcScore:
+      overrides.settlement?.stageClearNpcScore ??
+      extSettle.stageClearNpcScore ??
+      DEFAULT_SETTLEMENT_CONFIG.stageClearNpcScore,
+    stageClearWaveScore:
+      overrides.settlement?.stageClearWaveScore ??
+      extSettle.stageClearWaveScore ??
+      DEFAULT_SETTLEMENT_CONFIG.stageClearWaveScore,
+    coupleRingThresholds: validateCoupleRingThresholds(
+      overrides.settlement?.coupleRingThresholds ??
+        extSettle.coupleRingThresholds ??
+        DEFAULT_SETTLEMENT_CONFIG.coupleRingThresholds,
+      "settlement.coupleRingThresholds",
+    ),
   };
 
   const extRl = ext?.rateLimits ?? {};

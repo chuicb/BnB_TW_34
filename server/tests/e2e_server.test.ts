@@ -9,11 +9,14 @@ import { oleDateToUnixMs, PacketReader, PacketWriter, unixMsToOleDate } from "..
 import { decodeSmartStream, SmartStreamReader, SmartStreamWriter } from "../src/codec/smartStream.ts";
 import {
   buildSlotAccessoryFromInventory,
+  computeCoupleRingLevel,
   formatDateStr,
   formatDateTimeTw,
   computeGuildTier,
+  DEFAULT_COUPLE_RING_THRESHOLDS,
   DEFAULT_GUILD_TIER_THRESHOLDS,
   type PlayerResultEntry,
+  validateCoupleRingThresholds,
   validateGuildTierThresholds,
   writeGameResultForMode,
   writeGameResultStandard,
@@ -24,6 +27,7 @@ import {
 } from "../src/codec/structs.ts";
 import {
   collectInsecureConfigWarnings,
+  DEFAULT_SETTLEMENT_CONFIG,
   ENC_STR_KEY_PASS,
   ENC_STR_KEY_USER,
   ipv4ToHostU32,
@@ -24209,6 +24213,368 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(csDoc).toContain("### `119` (`0x0077`)");
     } finally {
       srv89.stop();
+    }
+  });
+
+  test("106) Phase 90: externalized settlement points/couple/StageClear/ring thresholds + live nickname LEFT JOIN & migration for gifts/memos/reports", async () => {
+    // 1) Couple ring threshold validator, tier computation & config.example.json 19/19 symmetry
+    expect(DEFAULT_COUPLE_RING_THRESHOLDS).toEqual([100, 300, 700, 1_500, 3_000]);
+    expect(validateCoupleRingThresholds([10, 25, 50, 100, 200])).toEqual([10, 25, 50, 100, 200]);
+    for (const bad of [
+      "nope",
+      [10, 20, 30, 40],
+      [10, 20, 30, 40, 50, 60],
+      [0, 10, 20, 30, 40],
+      [-1, 10, 20, 30, 40],
+      [10, 20.5, 30, 40, 50],
+      [10, Number.NaN, 30, 40, 50],
+      [10, 20, 20, 40, 50],
+      [10, 30, 20, 40, 50],
+      [10, 20, 30, 40, 0x1_0000_0000],
+    ]) {
+      expect(() => validateCoupleRingThresholds(bad)).toThrow();
+    }
+    expect(computeCoupleRingLevel(0, [10, 25, 50, 100, 200])).toBe(1);
+    expect(computeCoupleRingLevel(9, [10, 25, 50, 100, 200])).toBe(1);
+    expect(computeCoupleRingLevel(10, [10, 25, 50, 100, 200])).toBe(2);
+    expect(computeCoupleRingLevel(25, [10, 25, 50, 100, 200])).toBe(3);
+    expect(computeCoupleRingLevel(50, [10, 25, 50, 100, 200])).toBe(4);
+    expect(computeCoupleRingLevel(100, [10, 25, 50, 100, 200])).toBe(5);
+    expect(computeCoupleRingLevel(200, [10, 25, 50, 100, 200])).toBe(6);
+    expect(computeCoupleRingLevel(Number.NaN, [10, 25, 50, 100, 200])).toBe(1);
+
+    const parsedSt = parseExternalConfigJson(
+      JSON.stringify({
+        settlement: {
+          winPoints: 11,
+          drawPoints: 4,
+          losePoints: 2,
+          coupleWinPoints: 30,
+          coupleDrawPoints: 12,
+          coupleLosePoints: 7,
+          stageClearKillScore: 250,
+          stageClearNpcScore: 333,
+          stageClearWaveScore: 777,
+          coupleRingThresholds: [10, 25, 50, 100, 200],
+        },
+      }),
+      3840,
+      3842,
+    );
+    expect(parsedSt.settlement).toEqual({
+      winPoints: 11,
+      drawPoints: 4,
+      losePoints: 2,
+      coupleWinPoints: 30,
+      coupleDrawPoints: 12,
+      coupleLosePoints: 7,
+      stageClearKillScore: 250,
+      stageClearNpcScore: 333,
+      stageClearWaveScore: 777,
+      coupleRingThresholds: [10, 25, 50, 100, 200],
+    });
+    for (const badSt of [
+      { winPoints: 10_001 },
+      { drawPoints: -1 },
+      { losePoints: 1.5 },
+      { coupleWinPoints: -1 },
+      { coupleDrawPoints: 10_001 },
+      { coupleLosePoints: 10_001 },
+      { stageClearKillScore: 1_000_001 },
+      { stageClearNpcScore: -1 },
+      { stageClearWaveScore: 1_000_001 },
+      { coupleRingThresholds: [100, 50, 300, 700, 1500] },
+    ]) {
+      expect(() => parseExternalConfigJson(JSON.stringify({ settlement: badSt }), 3840, 3842)).toThrow();
+    }
+    expect(() =>
+      loadConfig({ settlement: { coupleRingThresholds: [1, 1, 2, 3, 4] as unknown as [number, number, number, number, number] } }),
+    ).toThrow(/strictly ascending/);
+
+    const exampleJson = JSON.parse(readFileSync(join(import.meta.dir, "..", "config.example.json"), "utf8")) as {
+      settlement: Record<string, unknown>;
+    };
+    expect(Object.keys(exampleJson).length).toBe(13);
+    expect(Object.keys(exampleJson.settlement).sort()).toEqual(Object.keys(DEFAULT_SETTLEMENT_CONFIG).sort());
+    expect(Object.keys(DEFAULT_SETTLEMENT_CONFIG).length).toBe(19);
+
+    const chkOut = runCheckConfig("config.example.json");
+    expect(chkOut).toContain("settlement    : exp=120/60/40+25/k lucci=250/120/80+50/k guildBonus=10");
+    expect(chkOut).toContain("pts=3/1/0 couple=20/10/5 rings=[100,300,700,1500,3000] stageClear=100/100/500");
+
+    // 2) Live match settlement uses custom character points, couple points/ring thresholds & Mode 14 stageClearScore
+    const srv90 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        settlement: {
+          winPoints: 11,
+          drawPoints: 4,
+          losePoints: 2,
+          coupleWinPoints: 30,
+          coupleDrawPoints: 12,
+          coupleLosePoints: 7,
+          stageClearKillScore: 250,
+          stageClearNpcScore: 333,
+          stageClearWaveScore: 777,
+          coupleRingThresholds: [10, 25, 50, 100, 200],
+        },
+      }),
+    );
+
+    try {
+      const a = await loginAndEnterChannel(srv90, "p90_a", "pw1", 1);
+      const b = await loginAndEnterChannel(srv90, "p90_b", "pw2", 1);
+      const c = await loginAndEnterChannel(srv90, "p90_c", "pw3", 1);
+      try {
+        const chA = srv90.db.getCharacterByNickname("p90_a")!;
+        const chB = srv90.db.getCharacterByNickname("p90_b")!;
+        const chC = srv90.db.getCharacterByNickname("p90_c")!;
+        expect(srv90.db.createCouple(chA.id, chB.id, 1)).toBe(true);
+
+        // Create Mode 14 (StageClear) battle room: A + B on team 0, C on team 1
+        const mk = PacketWriter.withOpcode(75, 2);
+        mk.str("P90Mode14");
+        mk.str("");
+        mk.u8(14); // StageClear
+        mk.u8(1);
+        mk.u8(0);
+        mk.u32(1);
+        a.chClient.send(mk);
+        const s82 = await a.chClient.waitOpcode(82);
+        expect(s82.reader.u8()).toBe(0);
+        const roomId = s82.reader.u16();
+        const roomKey = s82.reader.u32();
+        const room = srv90.world.getRoom(1, roomId)!;
+
+        const joinRoom = async (cli: TestClient) => {
+          const j = PacketWriter.withOpcode(76, 2);
+          j.u16(roomId);
+          j.u32(roomKey);
+          j.u8(0);
+          j.u8(1);
+          j.u8(0);
+          cli.send(j);
+          expect((await cli.waitOpcode(83)).reader.u8()).toBe(0);
+        };
+        await joinRoom(b.chClient);
+        await joinRoom(c.chClient);
+
+        // Configure team assignment & active match state, settle team 0 victory
+        room.slots[0]!.teamId = 0;
+        room.slots[1]!.teamId = 0;
+        room.slots[2]!.teamId = 1;
+        room.isPlaying = true;
+        room.matchStarted = true;
+        room.matchSettled = false;
+        room.roundId = 1;
+        room.slots[0]!.alive = true;
+        room.slots[0]!.kills = 1;
+        room.slots[1]!.alive = true;
+        room.slots[1]!.kills = 0;
+        room.slots[2]!.alive = false;
+        room.slots[2]!.deaths = 1;
+        room.stageClearNpcKills.add(10);
+        room.stageClearNpcKills.add(11);
+        room.stageClearWave = 3;
+
+        checkAndSettleMatch(srv90.world, room);
+        const p151 = await a.chClient.waitOpcode(151);
+        p151.reader.raw(p151.reader.remaining - 4);
+        const wireStageScore = p151.reader.u32();
+        expect(wireStageScore).toBe(1 * 250 + 2 * 333 + 3 * 777); // 3247
+
+        expect(srv90.db.getCharacterById(chA.id)!.points).toBe(11);
+        expect(srv90.db.getCharacterById(chB.id)!.points).toBe(11);
+        expect(srv90.db.getCharacterById(chC.id)!.points).toBe(2);
+        const cpAfterWin = srv90.db.getCouple(chA.id)!;
+        expect(cpAfterWin.points).toBe(30);
+        expect(cpAfterWin.ring_level).toBe(3); // 30 >= custom threshold[1]=25 (default [100,...] would be 1)
+
+        // Draw settlement credits drawPoints=4 and coupleDrawPoints=12 (30+12=42, still ring 3)
+        room.isPlaying = true;
+        room.matchSettled = false;
+        room.roundId = 2;
+        room.slots[0]!.alive = false;
+        room.slots[1]!.alive = false;
+        room.slots[2]!.alive = false;
+        room.slots[0]!.kills = 0;
+        checkAndSettleMatch(srv90.world, room);
+        await a.chClient.waitOpcode(151);
+        expect(srv90.db.getCharacterById(chA.id)!.points).toBe(15);
+        expect(srv90.db.getCharacterById(chC.id)!.points).toBe(6);
+        const cpAfterDraw = srv90.db.getCouple(chA.id)!;
+        expect(cpAfterDraw.points).toBe(42);
+        expect(cpAfterDraw.ring_level).toBe(3);
+
+        // Higher admin-set ring_level (5) is never demoted by lower points
+        srv90.db.setCoupleRingLevel(chA.id, 5);
+        const mono = srv90.db.addCouplePoints(cpAfterDraw.id, 1, [10, 25, 50, 100, 200])!;
+        expect(mono.points).toBe(43);
+        expect(mono.ringLevel).toBe(5);
+
+        // Leave room back to lobby for gift/memo/report flows
+        room.isPlaying = false;
+        room.matchSettled = false;
+
+        // 3) Live nickname LEFT JOIN & rename/delete handling for gifts, memos, and reports
+        // Send gift p90_a -> p90_b via CS 283
+        const gPkt = PacketWriter.withOpcode(283, 2);
+        gPkt.u32(1001);
+        gPkt.str("p90_b");
+        gPkt.str("gift-hello");
+        a.chClient.send(gPkt);
+        await a.chClient.waitOpcode(238);
+        await b.chClient.waitOpcode(204);
+
+        // Send memo p90_a -> p90_b via CS 300
+        const mPkt = PacketWriter.withOpcode(300, 2);
+        mPkt.str("p90_a");
+        mPkt.str("p90_b");
+        mPkt.str("memo-hello");
+        a.chClient.send(mPkt);
+        expect((await a.chClient.waitOpcode(242)).reader.u8()).toBe(10);
+
+        // Seed char_id=0 system gift & memo to confirm snapshot preservation
+        srv90.db.addGift(chB.id, "GM", 1001, 1, "sys-gift");
+        srv90.db.addMemo(chB.id, "GM", "sys-memo");
+
+        // Report p90_c by p90_b via CS 105
+        const rPkt = PacketWriter.withOpcode(105, 2);
+        rPkt.str("p90_c");
+        rPkt.u16(1);
+        rPkt.u8(2);
+        rPkt.str("bad behavior");
+        rPkt.u8(0);
+        b.chClient.send(rPkt);
+        await b.chClient.waitOpcode(21);
+
+        expect(srv90.db.getUnclaimedGifts(chB.id).find((g) => g.message === "gift-hello")?.sender_char_id).toBe(chA.id);
+        expect(srv90.db.getMemos(chB.id).find((m) => m.body === "memo-hello")?.from_char_id).toBe(chA.id);
+        expect(srv90.db.listReports(10)[0]?.target_char_id).toBe(chC.id);
+
+        // Rename p90_a -> p90_a_new and p90_c -> p90_c_new
+        await runAdminCommand(srv90.db, ["rename-char", "p90_a", "p90_a_new"]);
+        await runAdminCommand(srv90.db, ["rename-char", "p90_c", "p90_c_new"]);
+
+        // Gifts & memos resolve live sender nickname while GM rows stay "GM"
+        const giftsRenamed = srv90.db.getUnclaimedGifts(chB.id);
+        expect(giftsRenamed.find((g) => g.message === "gift-hello")?.sender_name).toBe("p90_a_new");
+        expect(giftsRenamed.find((g) => g.message === "sys-gift")?.sender_name).toBe("GM");
+        const memosRenamed = srv90.db.getMemos(chB.id);
+        expect(memosRenamed.find((m) => m.body === "memo-hello")?.from_name).toBe("p90_a_new");
+        expect(memosRenamed.find((m) => m.body === "sys-memo")?.from_name).toBe("GM");
+
+        // Reports resolve live target_name AND remain searchable by BOTH new & legacy nickname
+        const repAll = srv90.db.listReports(10);
+        expect(repAll[0]?.target_name).toBe("p90_c_new");
+        expect(srv90.db.listReports(10, "p90_c_new").length).toBe(1);
+        expect(srv90.db.listReports(10, "p90_c").length).toBe(1);
+        expect(srv90.db.listReports(10, "p90_c")[0]?.target_name).toBe("p90_c_new");
+
+        // Wire check: CS 288 -> S->C 204 and CS 301 -> S->C 243 emit live renamed sender
+        b.chClient.send(PacketWriter.withOpcode(288, 2));
+        const g204 = await b.chClient.waitOpcode(204);
+        const g204CntPlayers = g204.reader.u8();
+        expect(g204CntPlayers).toBe(1);
+        const g204Cnt = g204.reader.u8();
+        const wireGiftSenders: string[] = [];
+        for (let i = 0; i < g204Cnt; i++) {
+          g204.reader.u32(); // giftId
+          g204.reader.u8(); // giftType
+          g204.reader.u32(); // itemId
+          g204.reader.u32(); // days
+          g204.reader.u8();
+          g204.reader.u8();
+          g204.reader.u16(); // qty
+          wireGiftSenders.push(g204.reader.str());
+          g204.reader.str(); // msg
+        }
+        expect(wireGiftSenders).toContain("p90_a_new");
+        expect(wireGiftSenders).toContain("GM");
+
+        const reqMemo = PacketWriter.withOpcode(301, 2);
+        reqMemo.str("p90_b");
+        reqMemo.u8(0);
+        b.chClient.send(reqMemo);
+        const m243 = await b.chClient.waitOpcode(243);
+        expect(m243.reader.u8()).toBe(15); // inbox tag
+        const mCnt = m243.reader.u8();
+        const wireMemoSenders: string[] = [];
+        for (let i = 0; i < mCnt; i++) {
+          m243.reader.u32(); // id
+          wireMemoSenders.push(m243.reader.str());
+          m243.reader.str(); // body
+          m243.reader.u16(); // Y
+          m243.reader.u16(); // M
+          m243.reader.u16(); // D
+          m243.reader.u16(); // H
+          m243.reader.u8(); // isRead
+        }
+        expect(wireMemoSenders).toContain("p90_a_new");
+        expect(wireMemoSenders).toContain("GM");
+
+        // Delete sender p90_a & target p90_c -> COALESCE preserves historical snapshots
+        await runAdminCommand(srv90.db, ["delete-account", "p90_a", "--confirm"]);
+        await runAdminCommand(srv90.db, ["delete-account", "p90_c", "--confirm"]);
+        expect(srv90.db.getUnclaimedGifts(chB.id).find((g) => g.message === "gift-hello")?.sender_name).toBe("p90_a");
+        expect(srv90.db.getMemos(chB.id).find((m) => m.body === "memo-hello")?.from_name).toBe("p90_a");
+        expect(srv90.db.listReports(10)[0]?.target_name).toBe("p90_c");
+      } finally {
+        a.chClient.close();
+        b.chClient.close();
+        c.chClient.close();
+      }
+    } finally {
+      srv90.stop();
+    }
+
+    // 4) Idempotent upgrade migration on a legacy DB missing sender_char_id / from_char_id / target_char_id
+    const tmpDir = mkdtempSync(join(tmpdir(), "bnb-p90-"));
+    try {
+      const dbFile = join(tmpDir, "legacy.db");
+      const { Database } = await import("bun:sqlite");
+      const raw = new Database(dbFile, { create: true });
+      raw.exec(`
+        CREATE TABLE accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE, password_hash TEXT NOT NULL, cash_balance INTEGER NOT NULL DEFAULT 10000, is_gm INTEGER NOT NULL DEFAULT 0, ban_until INTEGER, created_at INTEGER NOT NULL);
+        CREATE TABLE characters (id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, slot_index INTEGER NOT NULL DEFAULT 0, nickname TEXT NOT NULL UNIQUE COLLATE NOCASE, gender INTEGER NOT NULL DEFAULT 0, level INTEGER NOT NULL DEFAULT 1, exp INTEGER NOT NULL DEFAULT 0, lucci INTEGER NOT NULL DEFAULT 50000, wins INTEGER NOT NULL DEFAULT 0, losses INTEGER NOT NULL DEFAULT 0, draws INTEGER NOT NULL DEFAULT 0, kills INTEGER NOT NULL DEFAULT 0, points INTEGER NOT NULL DEFAULT 0, selected_char INTEGER NOT NULL DEFAULT 0, region TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', show_email INTEGER NOT NULL DEFAULT 0, intro TEXT NOT NULL DEFAULT '', custom_title TEXT NOT NULL DEFAULT '', title_style INTEGER NOT NULL DEFAULT 0, status_flag INTEGER NOT NULL DEFAULT 0, emblem_a INTEGER NOT NULL DEFAULT 0, emblem_b INTEGER NOT NULL DEFAULT 0, emblem_c INTEGER NOT NULL DEFAULT 0, guild_id INTEGER NOT NULL DEFAULT 0, guild_grade INTEGER NOT NULL DEFAULT 0, UNIQUE(account_id, slot_index));
+        CREATE TABLE gifts (id INTEGER PRIMARY KEY AUTOINCREMENT, to_char_id INTEGER NOT NULL, sender_name TEXT NOT NULL, gift_type INTEGER NOT NULL DEFAULT 200, item_id INTEGER NOT NULL, qty_or_days INTEGER NOT NULL DEFAULT 1, message TEXT NOT NULL DEFAULT '', claimed INTEGER NOT NULL DEFAULT 0, expire_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+        CREATE TABLE memos (id INTEGER PRIMARY KEY AUTOINCREMENT, to_char_id INTEGER NOT NULL, from_name TEXT NOT NULL, body TEXT NOT NULL, is_read INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+        CREATE TABLE reports (id INTEGER PRIMARY KEY AUTOINCREMENT, reporter_id INTEGER NOT NULL, target_name TEXT NOT NULL, reason_code INTEGER NOT NULL, sub_code INTEGER NOT NULL, description TEXT NOT NULL, created_at INTEGER NOT NULL);
+        INSERT INTO accounts (username, password_hash, created_at) VALUES ('leg', 'x', 1);
+        INSERT INTO characters (account_id, nickname) VALUES (1, 'LegacyU');
+        INSERT INTO gifts (to_char_id, sender_name, item_id, message, created_at) VALUES (1, 'OldGiftSender', 1001, 'hi', 1);
+        INSERT INTO memos (to_char_id, from_name, body, created_at) VALUES (1, 'OldMemoSender', 'yo', 1);
+        INSERT INTO reports (reporter_id, target_name, reason_code, sub_code, description, created_at) VALUES (1, 'OldTarget', 1, 0, 'd', 1);
+      `);
+      raw.close();
+
+      const upgraded = new GameDatabase(dbFile, { seedWelcomeCoupon: false });
+      try {
+        const gRow = upgraded.getUnclaimedGifts(1)[0]!;
+        expect(gRow.sender_char_id).toBe(0);
+        expect(gRow.sender_name).toBe("OldGiftSender");
+        const mRow = upgraded.getMemos(1)[0]!;
+        expect(mRow.from_char_id).toBe(0);
+        expect(mRow.from_name).toBe("OldMemoSender");
+        const rRow = upgraded.listReports(10)[0]!;
+        expect(rRow.target_char_id).toBe(0);
+        expect(rRow.target_name).toBe("OldTarget");
+      } finally {
+        upgraded.close();
+      }
+      // Second open is strictly idempotent
+      const reopened = new GameDatabase(dbFile, { seedWelcomeCoupon: false });
+      reopened.close();
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

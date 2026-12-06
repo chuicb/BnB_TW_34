@@ -5,7 +5,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { validateGuildTierThresholds } from "../codec/structs.ts";
+import { validateCoupleRingThresholds, validateGuildTierThresholds } from "../codec/structs.ts";
 import type { ChannelDef, EconomyConfig, RateLimitConfig, SettlementConfig, StarterItemDef } from "../config.ts";
 import {
   MAX_WEIGHTED_POOL_ENTRIES,
@@ -81,6 +81,16 @@ const ALLOWED_SETTLEMENT_KEYS = new Set([
   "loseLucci",
   "killLucci",
   "guildMatchBonus",
+  "winPoints",
+  "drawPoints",
+  "losePoints",
+  "coupleWinPoints",
+  "coupleDrawPoints",
+  "coupleLosePoints",
+  "stageClearKillScore",
+  "stageClearNpcScore",
+  "stageClearWaveScore",
+  "coupleRingThresholds",
 ]);
 
 const ALLOWED_RATE_LIMIT_KEYS = new Set([
@@ -502,6 +512,15 @@ export function parseExternalConfigJson(
     const ll = readOptInt(root.settlement, "loseLucci", 0, 1_000_000, "settlement");
     const kl = readOptInt(root.settlement, "killLucci", 0, 1_000_000, "settlement");
     const gb = readOptInt(root.settlement, "guildMatchBonus", 0, 255, "settlement");
+    const wp = readOptInt(root.settlement, "winPoints", 0, 10_000, "settlement");
+    const dp = readOptInt(root.settlement, "drawPoints", 0, 10_000, "settlement");
+    const lp = readOptInt(root.settlement, "losePoints", 0, 10_000, "settlement");
+    const cwp = readOptInt(root.settlement, "coupleWinPoints", 0, 10_000, "settlement");
+    const cdp = readOptInt(root.settlement, "coupleDrawPoints", 0, 10_000, "settlement");
+    const clp = readOptInt(root.settlement, "coupleLosePoints", 0, 10_000, "settlement");
+    const sck = readOptInt(root.settlement, "stageClearKillScore", 0, 1_000_000, "settlement");
+    const scn = readOptInt(root.settlement, "stageClearNpcScore", 0, 1_000_000, "settlement");
+    const scw = readOptInt(root.settlement, "stageClearWaveScore", 0, 1_000_000, "settlement");
     if (we !== undefined) st.winExp = we;
     if (de !== undefined) st.drawExp = de;
     if (le !== undefined) st.loseExp = le;
@@ -511,6 +530,21 @@ export function parseExternalConfigJson(
     if (ll !== undefined) st.loseLucci = ll;
     if (kl !== undefined) st.killLucci = kl;
     if (gb !== undefined) st.guildMatchBonus = gb;
+    if (wp !== undefined) st.winPoints = wp;
+    if (dp !== undefined) st.drawPoints = dp;
+    if (lp !== undefined) st.losePoints = lp;
+    if (cwp !== undefined) st.coupleWinPoints = cwp;
+    if (cdp !== undefined) st.coupleDrawPoints = cdp;
+    if (clp !== undefined) st.coupleLosePoints = clp;
+    if (sck !== undefined) st.stageClearKillScore = sck;
+    if (scn !== undefined) st.stageClearNpcScore = scn;
+    if (scw !== undefined) st.stageClearWaveScore = scw;
+    if (root.settlement.coupleRingThresholds !== undefined) {
+      st.coupleRingThresholds = validateCoupleRingThresholds(
+        root.settlement.coupleRingThresholds,
+        "settlement.coupleRingThresholds",
+      );
+    }
     out.settlement = st;
   }
   if (root.rateLimits !== undefined) {

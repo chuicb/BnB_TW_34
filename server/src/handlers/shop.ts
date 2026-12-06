@@ -528,7 +528,7 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
       }
       const giftExpireDays = world.config.economy.giftExpireDays;
       const expireAt = giftExpireDays > 0 ? now + giftExpireDays * 86_400_000 : 0;
-      const created = world.db.addGift(target.id, ch.nickname, def.itemId, qtyOrDays, giftMsg, 200, expireAt);
+      const created = world.db.addGift(target.id, ch.nickname, def.itemId, qtyOrDays, giftMsg, 200, expireAt, ch.id);
       return { ok: true, gift: created };
     },
   )();

@@ -138,7 +138,7 @@ export function handleSendMemo(world: WorldState, session: ClientSession, r: Pac
     session.send(w);
     return;
   }
-  if (!world.db.tryAddMemo(receiver.id, p.character.nickname, body)) {
+  if (!world.db.tryAddMemo(receiver.id, p.character.nickname, body, undefined, p.character.id)) {
     w.u8(14); // BoxFull
     session.send(w);
     return;

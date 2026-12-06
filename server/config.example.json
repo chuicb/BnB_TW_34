@@ -34,7 +34,17 @@
     "drawLucci": 120,
     "loseLucci": 80,
     "killLucci": 50,
-    "guildMatchBonus": 10
+    "guildMatchBonus": 10,
+    "winPoints": 3,
+    "drawPoints": 1,
+    "losePoints": 0,
+    "coupleWinPoints": 20,
+    "coupleDrawPoints": 10,
+    "coupleLosePoints": 5,
+    "stageClearKillScore": 100,
+    "stageClearNpcScore": 100,
+    "stageClearWaveScore": 500,
+    "coupleRingThresholds": [100, 300, 700, 1500, 3000]
   },
   "rateLimits": {
     "loginWindowMs": 60000,

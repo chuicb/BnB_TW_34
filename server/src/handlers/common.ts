@@ -474,7 +474,17 @@ export function handleReportPlayer(world: WorldState, session: ClientSession, r:
   if (r.remaining >= 1) r.u8(); // hasFlag32
   session.lastReportAt = now;
   world.lastReportByCharId.set(p.character.id, now);
-  const id = world.db.addReport(p.character.id, targetName, reasonCode, subCode, description);
+  const targetCharId = targetName ? (world.db.getCharacterByNickname(targetName)?.id ?? 0) : 0;
+  const id = world.db.addReport(
+    p.character.id,
+    targetName,
+    reasonCode,
+    subCode,
+    description,
+    undefined,
+    undefined,
+    targetCharId,
+  );
   if (id !== null) {
     sendSystemNotice(session, `已收到檢舉回報 (${targetName || "未知"})`);
   }
