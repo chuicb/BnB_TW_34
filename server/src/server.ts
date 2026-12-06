@@ -158,8 +158,8 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
             return;
           }
           for (const payload of payloads) {
-            world.metrics.packetsDispatched++;
-            session.enqueueDispatch(
+            if (session.closed) break;
+            const enqueued = session.enqueueDispatch(
               () => dispatchClientPacket(world, session, payload),
               (err) => {
                 // Malformed length prefixes in client packets raise RangeError; suppress noisy stack floods unless verbose.
@@ -180,6 +180,8 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
                 });
               },
             );
+            if (!enqueued) break;
+            world.metrics.packetsDispatched++;
           }
         },
         drain(socket) {
@@ -497,6 +499,9 @@ function cleanupSession(world: WorldState, session: ClientSession | undefined): 
   }
   session.pendingGuildInvite = null;
   session.pendingPkChallenges.clear();
+  session.invitedRooms.clear();
+  session.prevRoomId = 0;
+  session.prevRoomKey = 0;
   if (session.roomId !== null) {
     leaveCurrentRoom(world, session);
   }

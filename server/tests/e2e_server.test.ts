@@ -29053,4 +29053,273 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv105.stop();
     }
   });
+
+  test("122) Phase 106: CS 6/37 cross-account ACL & outbound pending sweep, CS 12 outbound guild invite sweep & CS 357 detached guard, atomic 2P CS 2 autoRegister (zero orphans), disconnect ACL cleanup & dispatch-overflow metric accuracy", async () => {
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    const srv106 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        minPasswordLength: 4,
+        rateLimits: {
+          ...defCfg.rateLimits,
+          loginWindowMs: 60_000,
+          maxLoginFailsPerIp: 100,
+          maxRegistersPerIp: 100,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    const waitNone = async (cli: TestClient, opcode: number, ms = 40) => {
+      expect(await cli.waitOpcode(opcode, ms).then(() => true, () => false)).toBe(false);
+    };
+    const send2pLogin = (cli: TestClient, u1: string, p1: string, u2: string, p2: string) => {
+      const w = PacketWriter.withOpcode(2, 2);
+      w.u8(2)
+        .encStr(u1, ENC_STR_KEY_USER)
+        .encStr(p1, ENC_STR_KEY_PASS)
+        .encStr(u2, ENC_STR_KEY_USER)
+        .encStr(p2, ENC_STR_KEY_PASS)
+        .raw(new Uint8Array(16))
+        .u32(0)
+        .u32(ipv4ToHostU32("127.0.0.1"));
+      cli.send(w);
+    };
+    try {
+      // 1) Atomic 2P autoRegister: failing 2P slot MUST NOT orphan newly created 1P account in SQLite!
+      await srv106.db.createAccount("p106_exist", "goodpw", "p106_exist");
+      const { account: ban2 } = await srv106.db.createAccount("p106_ban2", "goodpw", "p106_ban2");
+      srv106.db.db.query("UPDATE accounts SET ban_until = ? WHERE id = ?").run(Date.now() + 86_400_000, ban2.id);
+
+      const lc = await TestClient.open(srv106.ports.loginTcp);
+      openClients.push(lc);
+
+      // (a) [new 1P, existing 2P wrong password] -> SC 4(1), 1P NOT created
+      send2pLogin(lc, "p106_orphan_a", "goodpw", "p106_exist", "wrongpw");
+      expect((await lc.waitOpcode(4)).reader.u8()).toBe(1);
+      expect(srv106.db.findAccountByUsername("p106_orphan_a")).toBeNull();
+
+      // (b) [new 1P, banned 2P] -> wire-exact SC 4(4, slotIdx=1, ...), 1P NOT created
+      send2pLogin(lc, "p106_orphan_b", "goodpw", "p106_ban2", "goodpw");
+      const rBan = (await lc.waitOpcode(4)).reader;
+      expect(rBan.u8()).toBe(4);
+      expect(rBan.u8()).toBe(1); // exact 2P slot index preserved in two-pass check!
+      expect(srv106.db.findAccountByUsername("p106_orphan_b")).toBeNull();
+
+      // (c) [new 1P, invalid short-pwd 2P] -> SC 4(1), 1P NOT created
+      send2pLogin(lc, "p106_orphan_c", "goodpw", "p106_short2", "ab");
+      expect((await lc.waitOpcode(4)).reader.u8()).toBe(1);
+      expect(srv106.db.findAccountByUsername("p106_orphan_c")).toBeNull();
+
+      // (d) [new 1P, case-insensitive duplicate new 2P] -> SC 4(2), neither created!
+      send2pLogin(lc, "p106_orphan_d", "goodpw", "P106_ORPHAN_D", "goodpw");
+      expect((await lc.waitOpcode(4)).reader.u8()).toBe(2);
+      expect(srv106.db.findAccountByUsername("p106_orphan_d")).toBeNull();
+
+      // (e) Valid mixed 2P [new 1P, existing 2P right password] -> succeeds AND preserves [1P=new, 2P=exist] order!
+      send2pLogin(lc, "p106_mix1", "goodpw", "p106_exist", "goodpw");
+      const rOk = (await lc.waitOpcode(4)).reader;
+      expect(rOk.u8()).toBe(0);
+      expect(rOk.u16()).toBe(1);
+      expect(rOk.u8()).toBe(2);
+      const skipToNick = (rd: PacketReader) => {
+        rd.u32(); rd.u32(); rd.u16(); rd.u16(); rd.u32(); rd.u32();
+        return rd.str();
+      };
+      expect(skipToNick(rOk)).toBe("p106_mix1");
+      expect(srv106.db.findAccountByUsername("p106_mix1")).not.toBeNull();
+
+      // 2) CS 6 cross-account re-auth MUST clear invitedRooms, prevRoomId/prevRoomKey, AND Alice's outbound invites/proposals!
+      const host = await loginAndEnterChannel(srv106, "p106_host", "goodpw", 1);
+      const alice = await loginAndEnterChannel(srv106, "p106_alice", "goodpw", 1);
+      const bob = await loginAndEnterChannel(srv106, "p106_bob", "goodpw", 1);
+      const eve = await loginAndEnterChannel(srv106, "p106_eve", "goodpw", 1);
+      openClients.push(host.chClient, alice.chClient, bob.chClient, eve.chClient);
+
+      // Host creates private passworded room & invites Alice
+      const mkPwd = PacketWriter.withOpcode(75, 2);
+      mkPwd.str("Private106").str("topsecret").u8(1).u8(0).u8(0).u32(1);
+      host.chClient.send(mkPwd);
+      await host.chClient.waitOpcode(82);
+      const privRoom = [...srv106.world.roomsByChannel.get(1)!.values()][0]!;
+
+      const chAlice = srv106.db.getCharacterByNickname("p106_alice")!;
+      const chBob = srv106.db.getCharacterByNickname("p106_bob")!;
+      const aliceSess = srv106.world.findOnlineOnService(chAlice.id, "channel")!;
+      const bobSess = srv106.world.findOnlineOnService(chBob.id, "channel")!;
+      const invKey = `${privRoom.channelId}:${privRoom.roomId}:${privRoom.roomKey}`;
+      aliceSess.invitedRooms.add(invKey);
+      aliceSess.prevRoomId = privRoom.roomId;
+      aliceSess.prevRoomKey = privRoom.roomKey;
+
+      // Alice also leaves an outbound guild invite & couple proposal on Bob
+      const gAlice = srv106.db.createGuild(chAlice.id, "P106G", "", "", "")!;
+      srv106.world.syncCharacterCache(chAlice.id);
+      bobSess.pendingGuildInvite = {
+        guildId: gAlice.id,
+        fromCharId: chAlice.id,
+        fromName: "p106_alice",
+        targetCharId: chBob.id,
+        targetName: "p106_bob",
+        issuedAt: Date.now(),
+      };
+      bobSess.pendingProposals.set(chBob.id, {
+        fromCharId: chAlice.id,
+        fromPlayerIdx: 0,
+        fromName: "p106_alice",
+        ringType: 1,
+        message: "hi",
+      });
+
+      // Re-authenticate Alice's socket as Eve via CS 6!
+      const reAuthEve = PacketWriter.withOpcode(6, 2);
+      reAuthEve.u8(1).str("p106_eve").u32(eve.authKey);
+      alice.chClient.send(reAuthEve);
+      await alice.chClient.waitOpcode(78);
+
+      // ACL tokens on socket MUST be cleared AND Alice's outbound proposals/guild invites on Bob swept!
+      expect(aliceSess.invitedRooms.size).toBe(0);
+      expect(aliceSess.prevRoomId).toBe(0);
+      expect(aliceSess.prevRoomKey).toBe(0);
+      expect(bobSess.pendingGuildInvite).toBeNull();
+      expect(bobSess.pendingProposals.size).toBe(0);
+
+      // Eve on that socket tries joining Host's passworded room without password (CS 76) -> MUST fail WrongPassword (1)!
+      const try76 = PacketWriter.withOpcode(76, 2);
+      try76.u16(privRoom.roomId).u32(privRoom.roomKey).str("").u8(1).u8(0);
+      alice.chClient.send(try76);
+      expect((await alice.chClient.waitOpcode(83)).reader.u8()).toBe(1);
+
+      // Eve also tries CS 81 return-to-room using Host's roomId/roomKey -> MUST NOT bypass password!
+      const try81 = PacketWriter.withOpcode(81, 2);
+      try81.u16(privRoom.roomId).u32(privRoom.roomKey);
+      alice.chClient.send(try81);
+      await waitNone(alice.chClient, 82, 35);
+      expect(aliceSess.roomId).toBeNull();
+
+      // 3) CS 12 clears outbound pendingGuildInvite & CS 357 skips detached channelId <= 0 inviters
+      const gm2 = await loginAndEnterChannel(srv106, "p106_gm2", "goodpw", 1);
+      const chGm2 = srv106.db.getCharacterByNickname("p106_gm2")!;
+      const gm2Sess = srv106.world.findOnlineOnService(chGm2.id, "channel")!;
+      openClients.push(gm2.chClient);
+      const g2 = srv106.db.createGuild(chGm2.id, "P106G2", "", "", "")!;
+      srv106.world.syncCharacterCache(chGm2.id);
+
+      // Empty target CS 354 ignored without error or state change
+      const empty354 = PacketWriter.withOpcode(354, 2);
+      empty354.str("p106_gm2").str("   ");
+      gm2.chClient.send(empty354);
+
+      const inv354 = PacketWriter.withOpcode(354, 2);
+      inv354.str("p106_gm2").str("p106_bob").u32(g2.id).u32(0);
+      gm2.chClient.send(inv354);
+      await bob.chClient.waitOpcode(311);
+      expect(bobSess.pendingGuildInvite?.fromCharId).toBe(chGm2.id);
+
+      // gm2 departs channel via CS 12 -> Bob's pendingGuildInvite MUST be cleared!
+      gm2.chClient.send(PacketWriter.withOpcode(12, 2));
+      await gm2.chClient.waitOpcode(10);
+      expect(gm2Sess.channelId).toBe(0);
+      expect(bobSess.pendingGuildInvite).toBeNull();
+
+      // Even if a stale pendingGuildInvite exists pointing at detached gm2 (channelId=0), CS 357 skips emitting SC 315!
+      bobSess.pendingGuildInvite = {
+        guildId: g2.id,
+        fromCharId: chGm2.id,
+        fromName: "p106_gm2",
+        targetCharId: chBob.id,
+        targetName: "p106_bob",
+        issuedAt: Date.now(),
+      };
+      const dec357 = PacketWriter.withOpcode(357, 2);
+      dec357.u8(1).str("p106_bob").str("p106_gm2");
+      bob.chClient.send(dec357);
+      await waitNone(gm2.chClient, 315, 40);
+      expect(bobSess.pendingGuildInvite).toBeNull();
+
+      // 4) CS 37 cross-account shop re-auth & TCP disconnect cleanup clear invitedRooms, prevRoomId/prevRoomKey & outbound invites
+      const shU1 = await loginAndEnterChannel(srv106, "p106_sh1", "goodpw", 1);
+      const shU2 = await loginAndEnterChannel(srv106, "p106_sh2", "goodpw", 1);
+      openClients.push(shU1.chClient, shU2.chClient);
+      const chSh1 = srv106.db.getCharacterByNickname("p106_sh1")!;
+      const sh1ChSess = srv106.world.findOnlineOnService(chSh1.id, "channel")!;
+      // Close shU1's channel socket -> disconnect cleanupSession MUST clear invitedRooms & prevRoom*
+      sh1ChSess.invitedRooms.add(invKey);
+      sh1ChSess.prevRoomId = privRoom.roomId;
+      sh1ChSess.prevRoomKey = privRoom.roomKey;
+      shU1.chClient.close();
+      await new Promise((r) => setTimeout(r, 40));
+      expect(sh1ChSess.invitedRooms.size).toBe(0);
+      expect(sh1ChSess.prevRoomId).toBe(0);
+      expect(sh1ChSess.prevRoomKey).toBe(0);
+
+      // Auth shop socket as shU1, attach stale ACL & outbound guild invite on bob, then re-auth as shU2 via CS 37
+      const shopCli = await TestClient.open(srv106.ports.shopTcp);
+      openClients.push(shopCli);
+      const send37 = (name: string, key: number) => {
+        const w = PacketWriter.withOpcode(37, 2);
+        w.u8(1).u8(1).str(name).u32(key).u8(0).u32(srv106.world.itemCatalogStream.streamHash);
+        shopCli.send(w);
+      };
+      send37("p106_sh1", shU1.authKey);
+      await shopCli.waitOpcode(196);
+      const shopSess = srv106.world.findOnlineOnService(chSh1.id, "shop")!;
+      shopSess.invitedRooms.add(invKey);
+      shopSess.prevRoomId = privRoom.roomId;
+      shopSess.prevRoomKey = privRoom.roomKey;
+      bobSess.pendingGuildInvite = {
+        guildId: g2.id,
+        fromCharId: chSh1.id,
+        fromName: "p106_sh1",
+        targetCharId: chBob.id,
+        targetName: "p106_bob",
+        issuedAt: Date.now(),
+      };
+      send37("p106_sh2", shU2.authKey);
+      await shopCli.waitOpcode(196);
+      expect(shopSess.invitedRooms.size).toBe(0);
+      expect(shopSess.prevRoomId).toBe(0);
+      expect(shopSess.prevRoomKey).toBe(0);
+      expect(bobSess.pendingGuildInvite).toBeNull();
+
+      // 5) enqueueDispatch returns false on overflow (closes session without over-counting packetsDispatched)
+      const fakeSock = {
+        remoteAddress: "127.0.0.1",
+        write: () => 1,
+        end: () => {},
+      } as unknown as ConstructorParameters<typeof ClientSession>[1];
+      const testSess = new ClientSession("login", fakeSock, 0);
+      let releaseFirst!: () => void;
+      const blocker = new Promise<void>((res) => { releaseFirst = res; });
+      expect(testSess.enqueueDispatch(() => blocker, () => {})).toBe(true);
+      for (let i = 1; i < 256; i++) {
+        expect(testSess.enqueueDispatch(() => {}, () => {})).toBe(true);
+      }
+      expect(testSess.closed).toBe(false);
+      // 257th call exceeds MAX_DISPATCH_QUEUE_DEPTH -> returns false & closes session
+      expect(testSess.enqueueDispatch(() => {}, () => {})).toBe(false);
+      expect(testSess.closed).toBe(true);
+      expect(testSess.enqueueDispatch(() => {}, () => {})).toBe(false);
+      releaseFirst();
+      await blocker;
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv106.stop();
+    }
+  });
 });

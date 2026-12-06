@@ -1267,11 +1267,11 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
   const selfNick = hasSecond ? first : "";
   const targetName = hasSecond ? second : first;
   const resolved = resolveSessionPlayerByNick(session, selfNick);
-  if (!resolved) return;
+  if (!resolved || !targetName) return;
   const p = resolved.player;
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
-  if (!targetName || fresh.guild_id <= 0 || fresh.guild_grade <= 0 || fresh.guild_grade > 2) return;
+  if (fresh.guild_id <= 0 || fresh.guild_grade <= 0 || fresh.guild_grade > 2) return;
   if (!world.allowInviteBurst(p.account.id)) return;
   if (r.remaining >= 8) {
     r.u32();
@@ -1357,7 +1357,7 @@ export function handleGuildInviteReply(world: WorldState, session: ClientSession
   if (!pending || Date.now() - pending.issuedAt > world.config.rateLimits.guildInviteTtlMs) return;
 
   const inviter = world.findOnlineGameplay(pending.fromCharId);
-  if (!inviter || inviter.closed) return;
+  if (!inviter || inviter.closed || (inviter.service === "channel" && inviter.channelId <= 0)) return;
   const ref = PacketWriter.withOpcode(315, 3);
   ref.u8(reason);
   ref.str(pending.targetName ?? p.character.nickname);

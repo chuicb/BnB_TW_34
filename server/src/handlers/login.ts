@@ -37,6 +37,37 @@ import { leaveCurrentRoom } from "./room.ts";
 import { abortIncomingCoupleProposals } from "./social.ts";
 import { leaveSquare, sendSquareBootstrap } from "./square.ts";
 
+/** Clear transient per-socket invite / return-to-room ACL state so re-auth or kicks never leak bypass tokens. */
+function clearSessionInviteAcl(s: ClientSession): void {
+  s.pendingGuildInvite = null;
+  s.pendingPkChallenges.clear();
+  s.invitedRooms.clear();
+  s.prevRoomId = 0;
+  s.prevRoomKey = 0;
+}
+
+/** Clear outbound pending couple proposals & guild invites left on other sessions by departed characters. */
+function clearOutboundSocialPending(
+  world: WorldState,
+  departedCharIds: ReadonlySet<number>,
+  excludeSession?: ClientSession,
+): void {
+  if (departedCharIds.size === 0) return;
+  for (const other of world.sessions) {
+    if (other === excludeSession || other.closed) continue;
+    if (other.pendingGuildInvite && departedCharIds.has(other.pendingGuildInvite.fromCharId)) {
+      other.pendingGuildInvite = null;
+    }
+    if (other.pendingProposals.size > 0) {
+      for (const [targetId, prop] of other.pendingProposals.entries()) {
+        if (departedCharIds.has(prop.fromCharId)) {
+          other.pendingProposals.delete(targetId);
+        }
+      }
+    }
+  }
+}
+
 function kickDuplicateSessions(world: WorldState, accountId: number, except: ClientSession): void {
   for (const s of [...world.sessions]) {
     if (s === except || s.closed) continue;
@@ -47,8 +78,7 @@ function kickDuplicateSessions(world: WorldState, accountId: number, except: Cli
     if (s.roomId !== null) leaveCurrentRoom(world, s);
     if (s.service === "square" || s.squareSlot >= 0) leaveSquare(world, s);
     abortIncomingCoupleProposals(world, s);
-    s.pendingGuildInvite = null;
-    s.pendingPkChallenges.clear();
+    clearSessionInviteAcl(s);
     s.close();
   }
 }
@@ -193,11 +223,6 @@ export async function handleLoginAuth(
 
   // Verify ALL credentials first before kicking duplicate sessions or issuing authTokens,
   // so a failed 2P Player-2 login never leaks Player-1's token or kicks Player-1's live session.
-  const verified: Array<{
-    account: ClientSession["players"][number]["account"];
-    character: ClientSession["players"][number]["character"];
-  }> = [];
-
   const MAX_PASSWORD_LEN = 128;
   // Validate syntax for all credentials up front so a malformed 2P entry never auto-registers 1P first.
   for (const c of creds) {
@@ -226,49 +251,110 @@ export async function handleLoginAuth(
   const autoRegQuotaOk =
     pendingAutoRegs.size === 0 || allowRegisterForIp(world, clientIp, Date.now(), pendingAutoRegs.size);
 
-  for (const c of creds) {
-    const allowAutoReg = autoRegQuotaOk && pendingAutoRegs.has(c.username.toLowerCase());
-    const res = await world.db.verifyLogin(c.username, c.password, allowAutoReg);
+  type VerifiedEntry = {
+    account: ClientSession["players"][number]["account"];
+    character: ClientSession["players"][number]["character"];
+  };
+  const emitAuthFailure = (
+    slotIdx: number,
+    res: { code: "not_found" | "wrong_password" | "banned"; banUntil?: number },
+  ): void => {
+    // Banned accounts still pass full Argon2id verification inside verifyLogin to prevent ban enumeration;
+    // record all failure codes against per-IP login failure window so banned credentials cannot CPU-DoS Argon2id.
+    recordLoginFailure(world, clientIp, Date.now());
+    if (session.closed) return;
+    if (res.code === "not_found" || res.code === "wrong_password") {
+      // CA.exe sub_5D5042: code 1 = ErrLoginNotRegistered ("帳號或密碼錯誤")
+      sendLoginFail(session, 1);
+      return;
+    }
+    // code 4 = ErrLoginConnectionForbidden / ErrLoginConnectionForbiddenUntil (sub_5D5042)
+    // Reads u8 playerIdx, u16 month, u16 day (0, 0 = permanent ban; else %d月%d號後解除鎖定)
+    const ban = PacketWriter.withOpcode(4, 3);
+    ban.u8(4);
+    ban.u8(slotIdx); // banned player slot index (0 or 1)
+    const until = res.banUntil;
+    // Treat far-future bans (>= PERMANENT_BAN_THRESHOLD_MS) as permanent (0, 0); display month/day in TW time (UTC+8).
+    if (until && Number.isFinite(until) && until - Date.now() < PERMANENT_BAN_THRESHOLD_MS) {
+      const dt = new Date(until + TW_TZ_OFFSET_MS);
+      ban.u16(dt.getUTCMonth() + 1);
+      ban.u16(dt.getUTCDate());
+    } else {
+      ban.u16(0);
+      ban.u16(0);
+    }
+    session.send(ban);
+  };
+
+  // Two-pass 2P verification: verify all existing / non-auto-register slots FIRST so a failing 2P
+  // slot (wrong password, banned, short password, quota exceeded) never orphans a newly created 1P account.
+  const verifiedBySlot: Array<VerifiedEntry | undefined> = new Array(creds.length);
+  const existingIndices: number[] = [];
+  const autoRegIndices: number[] = [];
+  for (let i = 0; i < creds.length; i++) {
+    if (autoRegQuotaOk && pendingAutoRegs.has(creds[i]!.username.toLowerCase())) {
+      autoRegIndices.push(i);
+    } else {
+      existingIndices.push(i);
+    }
+  }
+
+  for (const idx of existingIndices) {
+    const c = creds[idx]!;
+    const res = await world.db.verifyLogin(c.username, c.password, false);
     if (!res.ok) {
-      if (res.code === "not_found" || res.code === "wrong_password") {
-        recordLoginFailure(world, clientIp, Date.now());
-        if (session.closed) return;
-        // CA.exe sub_5D5042: code 1 = ErrLoginNotRegistered ("帳號或密碼錯誤")
-        sendLoginFail(session, 1);
-      } else {
-        // Banned accounts still pass full Argon2id verification above to prevent ban enumeration;
-        // record against per-IP login failure window so banned credentials cannot CPU-DoS Argon2id.
-        recordLoginFailure(world, clientIp, Date.now());
-        if (session.closed) return;
-        // code 4 = ErrLoginConnectionForbidden / ErrLoginConnectionForbiddenUntil (sub_5D5042)
-        // Reads u8 playerIdx, u16 month, u16 day (0, 0 = permanent ban; else %d月%d號後解除鎖定)
-        const ban = PacketWriter.withOpcode(4, 3);
-        ban.u8(4);
-        ban.u8(verified.length); // banned player slot index (0 or 1)
-        const until = res.banUntil;
-        // Treat far-future bans (>= PERMANENT_BAN_THRESHOLD_MS) as permanent (0, 0); display month/day in TW time (UTC+8).
-        if (until && Number.isFinite(until) && until - Date.now() < PERMANENT_BAN_THRESHOLD_MS) {
-          const dt = new Date(until + TW_TZ_OFFSET_MS);
-          ban.u16(dt.getUTCMonth() + 1);
-          ban.u16(dt.getUTCDate());
-        } else {
-          ban.u16(0);
-          ban.u16(0);
-        }
-        session.send(ban);
-      }
+      emitAuthFailure(idx, res);
       return;
     }
     if (session.closed) return;
-
-    // Prevent the same account from being bound to both 1P and 2P on one session.
-    if (verified.some((a) => a.account.id === res.account.id)) {
+    if (verifiedBySlot.some((a) => a && a.account.id === res.account.id)) {
       recordLoginFailure(world, clientIp, Date.now());
       sendLoginFail(session, 2);
       return;
     }
-    verified.push({ account: res.account, character: res.character });
+    verifiedBySlot[idx] = { account: res.account, character: res.character };
   }
+
+  // Reject case-insensitive duplicate new usernames in 2P before inserting either row into SQLite.
+  if (autoRegIndices.length === 2 && creds[0]!.username.toLowerCase() === creds[1]!.username.toLowerCase()) {
+    recordLoginFailure(world, clientIp, Date.now());
+    sendLoginFail(session, 2);
+    return;
+  }
+
+  const createdAccountIds: number[] = [];
+  const rollbackCreated = (): void => {
+    for (const accId of createdAccountIds) {
+      try {
+        world.db.db.query("DELETE FROM accounts WHERE id = ?").run(accId);
+      } catch {
+        // best-effort rollback
+      }
+    }
+  };
+  for (const idx of autoRegIndices) {
+    const c = creds[idx]!;
+    const res = await world.db.verifyLogin(c.username, c.password, true);
+    if (!res.ok) {
+      rollbackCreated();
+      emitAuthFailure(idx, res);
+      return;
+    }
+    if (res.created) createdAccountIds.push(res.account.id);
+    if (session.closed) {
+      if (creds.length > 1) rollbackCreated();
+      return;
+    }
+    // Prevent the same account from being bound to both 1P and 2P on one session (e.g. concurrent race).
+    if (verifiedBySlot.some((a) => a && a.account.id === res.account.id)) {
+      rollbackCreated();
+      recordLoginFailure(world, clientIp, Date.now());
+      sendLoginFail(session, 2);
+      return;
+    }
+    verifiedBySlot[idx] = { account: res.account, character: res.character };
+  }
+  const verified = verifiedBySlot as VerifiedEntry[];
 
   const defaultBattleCh = world.config.channels.find((c) => !c.isSquare) ?? world.config.channels[0];
   const authed: ClientSession["players"] = [];
@@ -1002,7 +1088,9 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
     }
   }
 
-  // Clean up prior slot/room/proposal state if C->S 6 is sent twice on the same socket.
+  // Clean up prior slot/room/proposal/invite ACL state if C->S 6 is sent twice on the same socket
+  // (prevents cross-account re-auth from inheriting prior room invitations or prevRoom rejoin tokens).
+  const prevCharIds = session.players.map((pl) => pl.character.id);
   if (session.roomId !== null) {
     leaveCurrentRoom(world, session);
   }
@@ -1010,21 +1098,29 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
     leaveSquare(world, session);
   }
   abortIncomingCoupleProposals(world, session);
-  session.pendingGuildInvite = null;
-  session.pendingPkChallenges.clear();
+  clearSessionInviteAcl(session);
   // Kick any duplicate same-service session carrying the same authKey or accountId.
   for (const pl of authed) {
     for (const dupe of world.closeDuplicateServiceSessions(session.service, pl.authKey, session, pl.account.id)) {
       if (dupe.roomId !== null) leaveCurrentRoom(world, dupe);
       if (dupe.service === "square" || dupe.squareSlot >= 0) leaveSquare(world, dupe);
       abortIncomingCoupleProposals(world, dupe);
-      dupe.pendingGuildInvite = null;
-      dupe.pendingPkChallenges.clear();
+      clearSessionInviteAcl(dupe);
       world.removeSession(dupe);
     }
   }
 
   world.setSessionPlayers(session, authed);
+  if (prevCharIds.length > 0) {
+    const newCharIds = new Set(authed.map((pl) => pl.character.id));
+    const offlineReplaced = new Set<number>();
+    for (const cid of prevCharIds) {
+      if (!newCharIds.has(cid) && !world.findOnlineGameplay(cid)) {
+        offlineReplaced.add(cid);
+      }
+    }
+    clearOutboundSocialPending(world, offlineReplaced, session);
+  }
   if (session.service === "square") {
     const sq = world.config.channels.find((c) => c.isSquare);
     session.channelId = sq?.id ?? 99;
@@ -1289,14 +1385,13 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
   if (r.remaining >= 1) r.u8(); // subParam
   const shopVer = r.remaining >= 4 ? r.u32() : 0;
 
+  const prevShopCharIds = session.players.map((pl) => pl.character.id);
   abortIncomingCoupleProposals(world, session);
-  session.pendingGuildInvite = null;
-  session.pendingPkChallenges.clear();
+  clearSessionInviteAcl(session);
   for (const pl of authed) {
     for (const dupe of world.closeDuplicateServiceSessions(session.service, pl.authKey, session, pl.account.id)) {
       abortIncomingCoupleProposals(world, dupe);
-      dupe.pendingGuildInvite = null;
-      dupe.pendingPkChallenges.clear();
+      clearSessionInviteAcl(dupe);
       world.removeSession(dupe);
     }
   }
@@ -1304,6 +1399,16 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
   session.channelId = targetChannelId;
   session.channelType = targetChannelType;
   world.setSessionPlayers(session, authed);
+  if (prevShopCharIds.length > 0) {
+    const newCharIds = new Set(authed.map((pl) => pl.character.id));
+    const offlineReplaced = new Set<number>();
+    for (const cid of prevShopCharIds) {
+      if (!newCharIds.has(cid) && !world.findOnlineGameplay(cid)) {
+        offlineReplaced.add(cid);
+      }
+    }
+    clearOutboundSocialPending(world, offlineReplaced, session);
+  }
   session.stage = destType === 2 ? "market" : "shop";
 
   // Send S->C 64 item catalog when client hash differs from current catalog
@@ -1377,24 +1482,11 @@ export function handleLeaveChannel(world: WorldState, session: ClientSession): v
     leaveSquare(world, session);
   }
   abortIncomingCoupleProposals(world, session);
-  session.pendingGuildInvite = null;
-  session.pendingPkChallenges.clear();
-  session.invitedRooms.clear();
-  session.prevRoomId = 0;
-  session.prevRoomKey = 0;
+  clearSessionInviteAcl(session);
   if (session.service === "channel" && prevChannelId > 0) {
     session.channelId = 0;
     const departedIds = new Set(session.players.map((pl) => pl.character.id));
-    if (departedIds.size > 0) {
-      for (const other of world.sessions) {
-        if (other === session || other.closed || other.pendingProposals.size === 0) continue;
-        for (const [targetId, prop] of other.pendingProposals.entries()) {
-          if (departedIds.has(prop.fromCharId)) {
-            other.pendingProposals.delete(targetId);
-          }
-        }
-      }
-    }
+    clearOutboundSocialPending(world, departedIds, session);
   }
   session.stage = "select_server";
   sendServerList(world, session, false);

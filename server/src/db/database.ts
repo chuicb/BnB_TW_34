@@ -512,7 +512,7 @@ export class GameDatabase {
     password: string,
     autoRegister: boolean,
   ): Promise<
-    | { ok: true; account: AccountRow; character: CharacterRow }
+    | { ok: true; account: AccountRow; character: CharacterRow; created?: true }
     | { ok: false; code: "not_found" | "wrong_password" | "banned"; banUntil?: number }
   > {
     let existing = this.findAccountByUsername(username);
@@ -524,7 +524,7 @@ export class GameDatabase {
       }
       try {
         const created = await this.createAccount(username, password, username, 0);
-        return { ok: true, ...created };
+        return { ok: true, ...created, created: true };
       } catch (err) {
         // Handle concurrent auto-register TOCTOU race across async Argon2id hashing.
         const raced = this.findAccountByUsername(username);

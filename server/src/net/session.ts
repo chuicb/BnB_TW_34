@@ -186,11 +186,11 @@ export class ClientSession {
    * never overtake an async handler (e.g. Argon2id password verification on C->S 2 / 4 / 31 / 35).
    * Disconnects stalled/flooding peers exceeding MAX_DISPATCH_QUEUE_DEPTH.
    */
-  public enqueueDispatch(fn: () => Promise<void> | void, onError: (err: unknown) => void): void {
-    if (this.closed) return;
+  public enqueueDispatch(fn: () => Promise<void> | void, onError: (err: unknown) => void): boolean {
+    if (this.closed) return false;
     if (this.dispatchDepth >= MAX_DISPATCH_QUEUE_DEPTH) {
       this.close();
-      return;
+      return false;
     }
     this.dispatchDepth++;
     const run = async () => {
@@ -206,6 +206,7 @@ export class ClientSession {
       if (this.dispatchChain === next) this.dispatchChain = null;
     });
     this.dispatchChain = next;
+    return true;
   }
 
   /** Flush queued partial-write chunks when Bun invokes the socket `drain` callback. */
