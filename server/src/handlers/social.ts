@@ -328,12 +328,11 @@ export function handleCouplePropose(world: WorldState, session: ClientSession, r
   const ringType = Math.max(1, Math.min(6, rawRing || 1));
   const p = session.players[playerIdx];
   if (!p) return;
-  if (!world.allowInviteBurst(p.account.id)) return;
-
   if (!targetName) {
     sendCoupleProposeAck(session, playerIdx, 4, targetName); // InvalidID
     return;
   }
+  if (!world.allowInviteBurst(p.account.id)) return;
   if (targetName.toLowerCase() === p.character.nickname.toLowerCase()) {
     sendCoupleProposeAck(session, playerIdx, 5, targetName); // CanNotProposeSelf
     return;
@@ -936,11 +935,15 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
           const allowed =
             fresh.guild_grade === 1 ||
             (target.guild_grade > fresh.guild_grade && newDbGrade > fresh.guild_grade);
-          if (allowed && world.db.setGuildMemberGrade(guildId, name, newDbGrade)) {
-            ok = true;
-            world.syncCharacterCache(target.id);
-            if (newDbGrade > 2) {
-              clearPendingGuildInvitesFromChar(world, target.id, guildId);
+          if (allowed) {
+            if (target.guild_grade === newDbGrade) {
+              ok = true;
+            } else if (world.db.setGuildMemberGrade(guildId, name, newDbGrade)) {
+              ok = true;
+              world.syncCharacterCache(target.id);
+              if (newDbGrade > 2) {
+                clearPendingGuildInvitesFromChar(world, target.id, guildId);
+              }
             }
           }
         }
@@ -1194,15 +1197,16 @@ export function handleGuildUpdateSettings(world: WorldState, session: ClientSess
 export function handleGuildInvite(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.primary) return;
   const first = r.remaining >= 2 ? r.str().trim() : "";
-  const second = r.remaining >= 2 ? r.str().trim() : "";
-  const selfNick = second.length > 0 ? first : "";
-  const targetName = second.length > 0 ? second : first;
+  const hasSecond = r.remaining >= 2;
+  const second = hasSecond ? r.str().trim() : "";
+  const selfNick = hasSecond ? first : "";
+  const targetName = hasSecond ? second : first;
   const resolved = resolveSessionPlayerByNick(session, selfNick);
   if (!resolved) return;
   const p = resolved.player;
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
-  if (fresh.guild_id <= 0 || fresh.guild_grade <= 0 || fresh.guild_grade > 2) return;
+  if (!targetName || fresh.guild_id <= 0 || fresh.guild_grade <= 0 || fresh.guild_grade > 2) return;
   if (!world.allowInviteBurst(p.account.id)) return;
   if (r.remaining >= 8) {
     r.u32();

@@ -23084,4 +23084,270 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv85.stop();
     }
   });
+
+  test("102) Phase 86: channelId=0 isolation, CS 22 blank bubble quota, CS 389 channelId restore, CS 12 ACL clear, CS 283 gift routing, empty invite/basket quota & CS 277/278/279/339 write dedup", async () => {
+    const srv86 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        rateLimits: {
+          chatWindowMs: 60_000,
+          maxChatPerWindow: 1,
+          socialWindowMs: 60_000,
+          maxInvitesPerWindow: 1,
+          maxMemosPerWindow: 1,
+        },
+      }),
+    );
+    const pingSync = async (cli: TestClient, seq = 86): Promise<number[]> => {
+      const p = PacketWriter.withOpcode(13, 2);
+      p.u32(seq);
+      cli.send(p);
+      const ops: number[] = [];
+      for (let i = 0; i < 60; i++) {
+        const pkt = await cli.nextPacket(1000);
+        if (pkt.opcode === 18) break;
+        ops.push(pkt.opcode);
+      }
+      return ops;
+    };
+    try {
+      const a = await loginAndEnterChannel(srv86, "p86_a", "pw1234", 1);
+      const b = await loginAndEnterChannel(srv86, "p86_b", "pw1234", 1);
+      const c = await loginAndEnterChannel(srv86, "p86_c", "pw1234", 1);
+      const d = await loginAndEnterChannel(srv86, "p86_d", "pw1234", 1);
+      const chA = srv86.db.getCharacterByNickname("p86_a")!;
+      const chB = srv86.db.getCharacterByNickname("p86_b")!;
+      const chC = srv86.db.getCharacterByNickname("p86_c")!;
+      const chD = srv86.db.getCharacterByNickname("p86_d")!;
+      const sessA = [...srv86.world.sessions].find((s) => !s.closed && s.service === "channel" && s.primary?.character.id === chA.id)!;
+      const sessB = [...srv86.world.sessions].find((s) => !s.closed && s.service === "channel" && s.primary?.character.id === chB.id)!;
+      let sqB: TestClient | null = null;
+      let shopB: TestClient | null = null;
+      try {
+        // 1) CS 22 blank overhead speech bubble does not burn allowChatBurst (maxChatPerWindow=1)
+        await pingSync(b.chClient, 8600);
+        for (let i = 0; i < 3; i++) {
+          const blank = PacketWriter.withOpcode(22, 2);
+          blank.u8(0); blank.str("   \t ");
+          a.chClient.send(blank);
+        }
+        await pingSync(a.chClient, 8601);
+        expect(await pingSync(b.chClient, 8602)).not.toContain(25);
+        const okBub = PacketWriter.withOpcode(22, 2);
+        okBub.u8(0); okBub.str("HI86");
+        a.chClient.send(okBub);
+        expect((await b.chClient.waitOpcode(25, 1000)).reader.str()).toBe("HI86");
+        const overBub = PacketWriter.withOpcode(22, 2);
+        overBub.u8(0); overBub.str("throttled");
+        a.chClient.send(overBub);
+        await pingSync(a.chClient, 8603);
+        expect(await pingSync(b.chClient, 8604)).not.toContain(25);
+
+        // 2) CS 389 handleReturnFromSquare restores session.channelId & returns channel rooms via SC 85
+        const mk = PacketWriter.withOpcode(75, 2);
+        mk.str("P86見證房"); mk.str(""); mk.u8(0); mk.u8(1); mk.u8(0);
+        a.chClient.send(mk);
+        const r82 = (await a.chClient.waitOpcode(82, 1000)).reader;
+        expect(r82.u8()).toBe(0);
+        const rid = r82.u16();
+        const rkey = r82.u32();
+
+        b.chClient.send(PacketWriter.withOpcode(388, 2));
+        expect((await b.chClient.waitOpcode(373, 1000)).reader.u8()).toBe(1);
+        sqB = await TestClient.open(srv86.ports.squareTcp);
+        const sqAuth = PacketWriter.withOpcode(6, 2);
+        sqAuth.u8(1); sqAuth.str("p86_b"); sqAuth.u32(b.authKey);
+        sqB.send(sqAuth);
+        await sqB.waitOpcode(327, 1000);
+        const sqSessB = [...srv86.world.sessions].find((s) => !s.closed && s.service === "square" && s.primary?.character.id === chB.id)!;
+        expect(sqSessB.channelId).toBe(99);
+        sqB.send(PacketWriter.withOpcode(389, 2));
+        await sqB.waitOpcode(13, 1000);
+        expect(sqSessB.channelId).toBe(1);
+        expect(sqSessB.channelType).toBe(1);
+        const p85 = await sqB.waitOpcode(85, 1000);
+        expect(p85.reader.u16()).toBe(rid);
+        expect(p85.reader.u32()).toBe(rkey);
+        expect(p85.reader.str()).toBe("P86見證房");
+        sqB.close();
+        sqB = null;
+
+        // 3) CS 12 clears invitedRooms/prevRoom*, CS 283 routes live SC 204 to open Shop over detached channelId=0,
+        //    CS 70 rejects detached sender/target, and channelId=0 sessions are completely isolated.
+        const rInv = PacketWriter.withOpcode(21, 2);
+        rInv.u16(rid); rInv.u32(rkey); rInv.str("p86_b"); rInv.u8(0);
+        a.chClient.send(rInv);
+        await b.chClient.waitOpcode(24, 1000);
+        sessB.prevRoomId = rid;
+        sessB.prevRoomKey = rkey;
+        expect(sessB.invitedRooms.size).toBe(1);
+
+        // Open Shop socket for b before detaching channel socket
+        shopB = await TestClient.open(srv86.ports.shopTcp);
+        const shAuth = PacketWriter.withOpcode(37, 2);
+        shAuth.u8(1); shAuth.u8(1); shAuth.str("p86_b"); shAuth.u32(b.authKey);
+        shopB.send(shAuth);
+        await shopB.waitOpcode(16, 1000);
+        await pingSync(shopB, 8605);
+
+        b.chClient.send(PacketWriter.withOpcode(12, 2));
+        await b.chClient.waitOpcode(10, 1000);
+        expect(sessB.channelId).toBe(0);
+        expect(sessB.invitedRooms.size).toBe(0);
+        expect(sessB.prevRoomId).toBe(0);
+        expect(sessB.prevRoomKey).toBe(0);
+        await pingSync(b.chClient, 8606);
+
+        // Gift from a -> b goes live to shopB (NOT detached select_server b.chClient)
+        const gift = PacketWriter.withOpcode(283, 2);
+        gift.u32(1001); gift.str("p86_b"); gift.str("enjoy!");
+        a.chClient.send(gift);
+        await a.chClient.waitOpcode(238, 1000);
+        const g204 = await shopB.waitOpcode(204, 1000);
+        expect(g204.reader.u8()).toBe(1);
+        expect(g204.reader.u8()).toBe(1);
+        expect(await pingSync(b.chClient, 8607)).not.toContain(204);
+        shopB.close();
+        shopB = null;
+
+        // Direct invite from active d -> detached b fails with SC 76(5, "p86_b")
+        const dInvB = PacketWriter.withOpcode(70, 2);
+        dInvB.u8(0); dInvB.str("p86_b");
+        d.chClient.send(dInvB);
+        const r76miss = (await d.chClient.waitOpcode(76, 1000)).reader;
+        expect(r76miss.u8()).toBe(5);
+        expect(r76miss.str()).toBe("p86_b");
+        expect(await pingSync(b.chClient, 8608)).not.toContain(76);
+
+        // Detach a too: world helpers return 0 / [] / undefined for channelId <= 0; CS 64/79/16/22/70 stay isolated
+        a.chClient.send(PacketWriter.withOpcode(12, 2));
+        await a.chClient.waitOpcode(10, 1000);
+        expect(sessA.channelId).toBe(0);
+        expect(srv86.world.countChannelUsers(0)).toBe(0);
+        expect(srv86.world.getLobbySessions(0)).toEqual([]);
+        expect(srv86.world.getChannelSessions(0)).toEqual([]);
+        expect(srv86.world.getRoom(0, rid)).toBeUndefined();
+
+        const q64 = PacketWriter.withOpcode(64, 2); q64.u16(0);
+        a.chClient.send(q64);
+        const r72 = (await a.chClient.waitOpcode(72, 1000)).reader;
+        expect([r72.u16(), r72.u8()]).toEqual([0, 0]);
+        const q79 = PacketWriter.withOpcode(79, 2); q79.u16(0);
+        a.chClient.send(q79);
+        const r69 = (await a.chClient.waitOpcode(69, 1000)).reader;
+        expect([r69.u16(), r69.u8()]).toEqual([0, 0]);
+
+        const pub0 = PacketWriter.withOpcode(16, 2); pub0.u8(1); pub0.str("ghostChat");
+        a.chClient.send(pub0);
+        const detInv = PacketWriter.withOpcode(70, 2); detInv.u8(0); detInv.str("p86_b");
+        a.chClient.send(detInv);
+        expect((await a.chClient.waitOpcode(76, 1000)).reader.u8()).toBe(5);
+        const bOps = await pingSync(b.chClient, 8609);
+        expect(bOps).not.toContain(20);
+        expect(bOps).not.toContain(76);
+
+        // 4) Empty targetName (CS 70/307/354) & unknown catalog itemId (CS 318) do NOT burn burst quota
+        const g86 = srv86.db.createGuild(chC.id, "P86Guild", "i", "n", "G86")!;
+        srv86.db.addGuildMemberDirect(g86.id, chD.id);
+        srv86.world.syncCharacterCache(chC.id);
+        srv86.world.syncCharacterCache(chD.id);
+
+        for (let i = 0; i < 3; i++) {
+          const e70 = PacketWriter.withOpcode(70, 2); e70.u8(0); e70.str("  ");
+          c.chClient.send(e70);
+          expect((await c.chClient.waitOpcode(76, 1000)).reader.u8()).toBe(5);
+
+          const e307 = PacketWriter.withOpcode(307, 2); e307.u8(0); e307.str("   "); e307.str("hi"); e307.u8(1);
+          c.chClient.send(e307);
+          const r253 = (await c.chClient.waitOpcode(253, 1000)).reader;
+          expect([r253.u8(), r253.u8()]).toEqual([0, 4]);
+
+          const e354 = PacketWriter.withOpcode(354, 2); e354.str("p86_c"); e354.str("  ");
+          c.chClient.send(e354);
+        }
+        // Real CS 307 to d still succeeds (maxInvitesPerWindow=1 was untouched by empty targets!)
+        const real307 = PacketWriter.withOpcode(307, 2);
+        real307.u8(0); real307.str("p86_d"); real307.str("marry86"); real307.u8(1);
+        c.chClient.send(real307);
+        await d.chClient.waitOpcode(251, 1000);
+
+        for (let i = 0; i < 3; i++) {
+          const unk318 = PacketWriter.withOpcode(318, 2); unk318.u32(999_999); unk318.u8(0);
+          c.chClient.send(unk318);
+          expect((await c.chClient.waitOpcode(258, 1000)).reader.u32()).toBe(0);
+        }
+        const ok318 = PacketWriter.withOpcode(318, 2); ok318.u32(1001); ok318.u8(0);
+        c.chClient.send(ok318);
+        expect((await c.chClient.waitOpcode(258, 1000)).reader.u32()).toBe(1);
+        const over318 = PacketWriter.withOpcode(318, 2); over318.u32(1001); over318.u8(0);
+        c.chClient.send(over318);
+        expect((await c.chClient.waitOpcode(258, 1000)).reader.u32()).toBe(1);
+
+        // 5) No-op SQLite write dedup: CS 277 unequip, CS 278 macro, CS 279 item text, CS 339 action=2 grade
+        const invC = srv86.db.addInventoryItem(chC.id, 1001, 1, 0, "sameTxt");
+        let eqWrites = 0;
+        let macroWrites = 0;
+        let textWrites = 0;
+        let gradeWrites = 0;
+        const origEq = srv86.db.updateInventoryEquip.bind(srv86.db);
+        const origMac = srv86.db.setMacro.bind(srv86.db);
+        const origTxt = srv86.db.updateInventoryText.bind(srv86.db);
+        const origGrd = srv86.db.setGuildMemberGrade.bind(srv86.db);
+        srv86.db.updateInventoryEquip = (...args) => { eqWrites++; return origEq(...args); };
+        srv86.db.setMacro = (...args) => { macroWrites++; return origMac(...args); };
+        srv86.db.updateInventoryText = (...args) => { textWrites++; return origTxt(...args); };
+        srv86.db.setGuildMemberGrade = (...args) => { gradeWrites++; return origGrd(...args); };
+
+        // CS 277 unequip already-unequipped item -> 0 DB writes
+        const u277 = PacketWriter.withOpcode(277, 2);
+        u277.u8(0); u277.u8(0); u277.u16(1); u277.u8(0xff); u277.u32(invC.uid);
+        c.chClient.send(u277);
+        expect((await c.chClient.waitOpcode(197, 1000)).reader.u8()).toBe(0);
+        expect(eqWrites).toBe(0);
+
+        // CS 278 same macro twice -> 1 DB write
+        for (let i = 0; i < 2; i++) {
+          const m278 = PacketWriter.withOpcode(278, 2);
+          m278.u8(0); m278.u8(2); m278.u32(1001); m278.str("衝呀86");
+          c.chClient.send(m278);
+          await c.chClient.waitOpcode(198, 1000);
+        }
+        expect(macroWrites).toBe(1);
+
+        // CS 279 same text twice -> 0 writes (already "sameTxt"), then new text twice -> 1 write
+        for (const txt of ["sameTxt", "newTxt86", "newTxt86"]) {
+          const t279 = PacketWriter.withOpcode(279, 2);
+          t279.u8(0); t279.u8(1); t279.u32(invC.uid); t279.str(txt);
+          c.chClient.send(t279);
+          await c.chClient.waitOpcode(196, 1000);
+        }
+        expect(textWrites).toBe(1);
+
+        // CS 339 action=2 same grade twice -> 1 DB write, both reply SC 300(1, 2, 0)
+        for (let i = 0; i < 2; i++) {
+          const g339 = PacketWriter.withOpcode(339, 2);
+          g339.u8(2); g339.u32(g86.id); g339.str("p86_d"); g339.u16(2); // client submaster
+          c.chClient.send(g339);
+          const r300 = (await c.chClient.waitOpcode(300, 1000)).reader;
+          expect([r300.u8(), r300.u8(), r300.u8()]).toEqual([1, 2, 0]);
+        }
+        expect(gradeWrites).toBe(1);
+      } finally {
+        sqB?.close();
+        shopB?.close();
+        a.chClient.close();
+        b.chClient.close();
+        c.chClient.close();
+        d.chClient.close();
+      }
+    } finally {
+      srv86.stop();
+    }
+  });
 });

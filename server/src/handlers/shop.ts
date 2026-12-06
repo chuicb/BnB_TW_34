@@ -360,7 +360,7 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
               : world.db.resolveInventoryItem(p.character.id, idOrItemId, now)
             : null;
         if (isUnequip) {
-          if (item) {
+          if (item && item.equip_slot !== 0xff) {
             world.db.updateInventoryEquip(p.character.id, item.uid, 0xff);
           }
         } else {
@@ -396,7 +396,10 @@ export function handleSetMacro(world: WorldState, session: ClientSession, r: Pac
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
 
-  world.db.setMacro(p.character.id, macroSlot, itemUid, text);
+  const existing = world.db.getMacros(p.character.id)[macroSlot];
+  if (!existing || existing.item_id !== itemUid || existing.text !== text) {
+    world.db.setMacro(p.character.id, macroSlot, itemUid, text);
+  }
   sendFullMacros(world, session);
 }
 
@@ -418,7 +421,7 @@ export function handleBatchUpdateItemText(world: WorldState, session: ClientSess
     world.db.db.transaction(() => {
       for (const u of updates) {
         const inv = world.db.resolveInventoryItem(p.character.id, u.idOrItemId, now);
-        if (inv && !isInventoryExpired(inv, now)) {
+        if (inv && !isInventoryExpired(inv, now) && inv.custom_text !== u.text) {
           world.db.updateInventoryText(p.character.id, inv.uid, u.text);
         }
       }
@@ -535,8 +538,10 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
   // Push S->C 204 (sub_4DB643 -> sub_619D29 L476242..477408) if recipient is online on Channel or Shop (never Square!).
   // Outer u8 MUST be localPlayerCount (1|2), placing the gift under recipientIdx so 2P dual-account
   // clients show the popup for playerIdx=1 and reply C->S 275(playerIdx=1, ...) rather than playerIdx=0.
+  const chOnline = world.findOnlineOnService(target.id, "channel");
   const online =
-    world.findOnlineOnService(target.id, "channel") ?? world.findOnlineOnService(target.id, "shop");
+    (chOnline && chOnline.channelId > 0 ? chOnline : undefined) ??
+    world.findOnlineOnService(target.id, "shop");
   if (online && !online.closed) {
     const localCount = Math.min(2, Math.max(1, online.players.length));
     const recipientIdx = online.players.findIndex((pl) => pl.character.id === target.id);
@@ -1271,14 +1276,12 @@ export function handleShopExtQuery(
       const itemId = r.u32();
       playerIdx = r.remaining >= 1 ? r.u8() : 0;
       const target = session.players[playerIdx] ?? session.primary;
-      if (world.allowMemoBurst(session.primary.account.id)) {
+      const def = itemId === 0 ? undefined : world.shopItemMap.get(itemId);
+      if ((itemId === 0 || def) && world.allowMemoBurst(session.primary.account.id)) {
         if (itemId === 0) {
           world.db.clearBasket(target.character.id);
-        } else {
-          const def = world.shopItemMap.get(itemId);
-          if (def) {
-            world.db.addBasketItem(target.character.id, itemId, def.name);
-          }
+        } else if (def) {
+          world.db.addBasketItem(target.character.id, itemId, def.name);
         }
       }
     }

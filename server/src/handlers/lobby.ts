@@ -142,9 +142,16 @@ export function handleDirectInvite(world: WorldState, session: ClientSession, r:
   if (!p || r.remaining < 3) return;
   const kind = r.u8();
   const targetName = r.str().trim();
+  if (!targetName || session.channelId <= 0) {
+    const miss = PacketWriter.withOpcode(76, 3);
+    miss.u8(5);
+    miss.str(targetName);
+    session.send(miss);
+    return;
+  }
   if (!world.allowInviteBurst(p.account.id)) return;
   const target = world.findOnlineByNicknameOnService(targetName, "channel");
-  if (!target || target.closed || target === session) {
+  if (!target || target.closed || target === session || target.channelId <= 0) {
     // sub_4D185E case 5: AskExNoUser (str targetName)
     const miss = PacketWriter.withOpcode(76, 3);
     miss.u8(5);
@@ -352,6 +359,7 @@ export function handleReturnFromSquare(world: WorldState, session: ClientSession
   if (session.service === "square" || session.squareSlot >= 0) {
     leaveSquare(world, session);
   }
+  let restoredDest: ReturnType<WorldState["getChannel"]> = undefined;
   for (const pl of session.players) {
     const tok = world.authTokens.get(pl.authKey);
     if (tok) {
@@ -363,8 +371,20 @@ export function handleReturnFromSquare(world: WorldState, session: ClientSession
       if (dest) {
         tok.targetChannelId = dest.id;
         tok.targetChannelType = dest.channelType;
+        if (!restoredDest) restoredDest = dest;
       }
     }
+  }
+  if (!restoredDest) {
+    const curDef = world.getChannel(session.channelId);
+    restoredDest =
+      curDef && !curDef.isSquare
+        ? curDef
+        : (world.config.channels.find((c) => !c.isSquare) ?? world.config.channels[0]);
+  }
+  if (restoredDest) {
+    session.channelId = restoredDest.id;
+    session.channelType = restoredDest.channelType;
   }
   const p13 = PacketWriter.withOpcode(13, 3);
   p13.u8(1);

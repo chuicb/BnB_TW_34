@@ -778,6 +778,7 @@ export class WorldState {
   }
 
   public countChannelUsers(channelId: number): number {
+    if (channelId <= 0) return 0;
     let count = 0;
     for (const s of this.sessions) {
       if (!s.closed && s.service === "channel" && s.isAuthenticated && s.channelId === channelId) {
@@ -788,6 +789,7 @@ export class WorldState {
   }
 
   public getLobbySessions(channelId: number): ClientSession[] {
+    if (channelId <= 0) return [];
     const out: ClientSession[] = [];
     for (const s of this.sessions) {
       if (!s.closed && s.service === "channel" && s.isAuthenticated && s.channelId === channelId && s.roomId === null) {
@@ -798,6 +800,7 @@ export class WorldState {
   }
 
   public getChannelSessions(channelId: number): ClientSession[] {
+    if (channelId <= 0) return [];
     const out: ClientSession[] = [];
     for (const s of this.sessions) {
       if (!s.closed && s.service === "channel" && s.isAuthenticated && s.channelId === channelId) {
@@ -833,6 +836,7 @@ export class WorldState {
   }
 
   public getRoom(channelId: number, roomId: number): GameRoom | undefined {
+    if (channelId <= 0) return undefined;
     return this.roomsByChannel.get(channelId)?.get(roomId);
   }
 

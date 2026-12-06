@@ -109,7 +109,8 @@ export function handleSpeechBubble(world: WorldState, session: ClientSession, r:
   const p = session.primary;
   if (!p || !session.isAuthenticated || r.remaining < 3) return;
   r.u8(); // slotIdx (sender)
-  const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120));
+  const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120)).trim();
+  if (!text) return;
   if (!world.allowChatBurst(p.account.id)) return;
   const w = PacketWriter.withOpcode(25, 3);
   w.str(text);

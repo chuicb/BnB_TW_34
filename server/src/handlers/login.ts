@@ -1328,6 +1328,9 @@ export function handleLeaveChannel(world: WorldState, session: ClientSession): v
   abortIncomingCoupleProposals(world, session);
   session.pendingGuildInvite = null;
   session.pendingPkChallenges.clear();
+  session.invitedRooms.clear();
+  session.prevRoomId = 0;
+  session.prevRoomKey = 0;
   if (session.service === "channel" && prevChannelId > 0) {
     session.channelId = 0;
     const departedIds = new Set(session.players.map((pl) => pl.character.id));
