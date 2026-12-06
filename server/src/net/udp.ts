@@ -132,23 +132,38 @@ export async function startUdpRelay(
     port,
     socket: {
       data(sock, buf, srcPort, srcAddr) {
-        if (buf.byteLength < 11 || buf.byteLength > 2048) return;
+        const drop = (): void => {
+          if (world) world.metrics.udpPacketsDropped++;
+        };
+        if (buf.byteLength < 11 || buf.byteLength > 2048) {
+          drop();
+          return;
+        }
         const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
         const frameInner = decodeMtUdpFrame(bytes);
-        if (!frameInner || frameInner.length < 9) return;
+        if (!frameInner || frameInner.length < 9) {
+          drop();
+          return;
+        }
 
         const dv = new DataView(frameInner.buffer, frameInner.byteOffset, frameInner.byteLength);
         const srcAuthKey = dv.getUint32(0, false); // big-endian (sub_6F2630)
         const dstAuthKey = dv.getUint32(4, false); // big-endian (sub_6F2630)
         const payload = frameInner.subarray(8);
-        if (srcAuthKey === 0) return;
+        if (srcAuthKey === 0) {
+          drop();
+          return;
+        }
 
         const now = Date.now();
         const srcIp = normIp(srcAddr);
         let srcRoom: { channelId: number; roomId: number } | null = null;
         if (world) {
           const srcTok = world.getValidAuthToken(srcAuthKey, now);
-          if (!srcTok) return;
+          if (!srcTok) {
+            drop();
+            return;
+          }
           // O(1) indexed lookup: require an active non-closed TCP session holding srcAuthKey matching UDP source IP.
           // Rejecting unattached/logged-out tokens prevents both 24h open-relay tunneling and peer-table pollution.
           const srcSessions = world.getActiveSessionsByAuthKey(srcAuthKey);
@@ -161,18 +176,25 @@ export async function startUdpRelay(
               srcRoom = { channelId: s.roomChannelId ?? s.channelId, roomId: s.roomId };
             }
           }
-          if (!matchedSessionIp) return;
+          if (!matchedSessionIp) {
+            drop();
+            return;
+          }
         }
 
         const existingPeer = peersByAuthKey.get(srcAuthKey);
         if (existingPeer && now - existingPeer.lastSeen <= PEER_TTL_MS && normIp(existingPeer.address) !== srcIp) {
+          drop();
           return;
         }
         if (!existingPeer && peersByAuthKey.size >= MAX_UDP_RELAY_PEERS) {
           for (const [k, p] of peersByAuthKey) {
             if (now - p.lastSeen > PEER_TTL_MS) peersByAuthKey.delete(k);
           }
-          if (peersByAuthKey.size >= MAX_UDP_RELAY_PEERS) return;
+          if (peersByAuthKey.size >= MAX_UDP_RELAY_PEERS) {
+            drop();
+            return;
+          }
         }
         peersByAuthKey.set(srcAuthKey, {
           authKey: srcAuthKey,
@@ -186,16 +208,29 @@ export async function startUdpRelay(
           return;
         }
 
-        if (dstAuthKey === 0 || dstAuthKey === srcAuthKey) return;
-        if (world && !world.getValidAuthToken(dstAuthKey, now)) return;
-
-        const dst = peersByAuthKey.get(dstAuthKey);
-        if (!dst) return;
-        if (now - dst.lastSeen > PEER_TTL_MS) {
-          peersByAuthKey.delete(dstAuthKey);
+        if (dstAuthKey === 0 || dstAuthKey === srcAuthKey) {
+          drop();
           return;
         }
-        if (normIp(dst.address) === srcIp && dst.port === srcPort) return;
+        if (world && !world.getValidAuthToken(dstAuthKey, now)) {
+          drop();
+          return;
+        }
+
+        const dst = peersByAuthKey.get(dstAuthKey);
+        if (!dst) {
+          drop();
+          return;
+        }
+        if (now - dst.lastSeen > PEER_TTL_MS) {
+          peersByAuthKey.delete(dstAuthKey);
+          drop();
+          return;
+        }
+        if (normIp(dst.address) === srcIp && dst.port === srcPort) {
+          drop();
+          return;
+        }
 
         if (world) {
           const dstRoom = findRoomForAuthKey(dstAuthKey);
@@ -205,6 +240,7 @@ export async function startUdpRelay(
             srcRoom.channelId !== dstRoom.channelId ||
             srcRoom.roomId !== dstRoom.roomId
           ) {
+            drop();
             return;
           }
         }
@@ -212,8 +248,9 @@ export async function startUdpRelay(
         // Strip 8-byte routing header and wrap payload in outer MTUDPBase frame (sub_675FE5)
         try {
           sock.send(encodeMtUdpFrame(payload), dst.port, dst.address);
+          if (world) world.metrics.udpPacketsRelayed++;
         } catch {
-          // ignore transient send errors
+          drop();
         }
       },
     },

@@ -49,6 +49,7 @@ export interface RunningServer {
 export async function startBnbServer(config: ServerConfig): Promise<RunningServer> {
   const db = new GameDatabase(config.dbPath, {
     seedWelcomeCoupon: config.seedWelcomeCoupon,
+    welcomeCoupon: config.welcomeCoupon,
     argon2MemoryKb: config.argon2MemoryKb,
     argon2TimeCost: config.argon2TimeCost,
     starterLucci: config.economy.starterLucci,

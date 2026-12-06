@@ -6,7 +6,14 @@
 
 import { readFileSync } from "node:fs";
 import { validateCoupleRingThresholds, validateGuildTierThresholds } from "../codec/structs.ts";
-import type { ChannelDef, EconomyConfig, RateLimitConfig, SettlementConfig, StarterItemDef } from "../config.ts";
+import type {
+  ChannelDef,
+  EconomyConfig,
+  RateLimitConfig,
+  SettlementConfig,
+  StarterItemDef,
+  WelcomeCouponConfig,
+} from "../config.ts";
 import type { LogFormat } from "../util/logger.ts";
 import { isValidIpv4 } from "../util/net.ts";
 import {
@@ -48,7 +55,10 @@ const ALLOWED_ROOT_KEYS = new Set([
   "gachaPool",
   "eggPool",
   "guildTierThresholds",
+  "welcomeCoupon",
 ]);
+
+const ALLOWED_WELCOME_COUPON_KEYS = new Set(["code", "itemId", "quantity", "days", "maxUses"]);
 
 /** Non-secret runtime/network/policy fields accepted in optional `root.server` (`metricsToken` & `configFile` are intentionally excluded). */
 const ALLOWED_SERVER_KEYS = new Set([
@@ -282,6 +292,7 @@ export interface ExternalConfigData {
   gachaPool?: WeightedPoolEntry[];
   eggPool?: WeightedPoolEntry[];
   guildTierThresholds?: [number, number, number, number];
+  welcomeCoupon?: Partial<WelcomeCouponConfig>;
 }
 
 /**
@@ -913,6 +924,27 @@ export function parseExternalConfigJson(
   }
   if (root.guildTierThresholds !== undefined) {
     out.guildTierThresholds = validateGuildTierThresholds(root.guildTierThresholds, "root.guildTierThresholds");
+  }
+  if (root.welcomeCoupon !== undefined) {
+    if (!isRecord(root.welcomeCoupon)) throw new Error("root.welcomeCoupon must be an object");
+    assertAllowedKeys(root.welcomeCoupon, ALLOWED_WELCOME_COUPON_KEYS, "welcomeCoupon");
+    const wc: Partial<WelcomeCouponConfig> = {};
+    const code = readOptCleanStr(root.welcomeCoupon, "code", 64, "welcomeCoupon");
+    if (code !== undefined) {
+      if (/\s/.test(code)) {
+        throw new Error("welcomeCoupon.code must not contain whitespace");
+      }
+      wc.code = code;
+    }
+    const itemId = readOptInt(root.welcomeCoupon, "itemId", 1, MAX_U32_VAL, "welcomeCoupon");
+    const quantity = readOptInt(root.welcomeCoupon, "quantity", 1, MAX_U32_VAL, "welcomeCoupon");
+    const days = readOptInt(root.welcomeCoupon, "days", 0, 36_500, "welcomeCoupon");
+    const maxUses = readOptInt(root.welcomeCoupon, "maxUses", 1, MAX_U32_VAL, "welcomeCoupon");
+    if (itemId !== undefined) wc.itemId = itemId;
+    if (quantity !== undefined) wc.quantity = quantity;
+    if (days !== undefined) wc.days = days;
+    if (maxUses !== undefined) wc.maxUses = maxUses;
+    out.welcomeCoupon = wc;
   }
   return out;
 }

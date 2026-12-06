@@ -205,6 +205,13 @@ export interface CouponRedemptionRow {
 
 export interface GameDatabaseOptions {
   seedWelcomeCoupon?: boolean;
+  welcomeCoupon?: {
+    code?: string;
+    itemId?: number;
+    quantity?: number;
+    days?: number;
+    maxUses?: number;
+  };
   argon2MemoryKb?: number;
   argon2TimeCost?: number;
   starterLucci?: number;
@@ -238,6 +245,7 @@ export class GameDatabase {
   private readonly starterCash: number;
   private readonly expPerLevel: number;
   private readonly starterItems: ReadonlyArray<{ itemId: number; quantity: number }>;
+  private readonly welcomeCoupon: { code: string; itemId: number; quantity: number; days: number; maxUses: number };
   private dummyHashPromise: Promise<string> | null = null;
 
   constructor(dbPath: string, opts?: GameDatabaseOptions) {
@@ -248,6 +256,16 @@ export class GameDatabase {
     this.starterLucci = clampInt(opts?.starterLucci, 50_000, 0, MAX_U32);
     this.starterCash = clampInt(opts?.starterCash, 10_000, 0, MAX_U32);
     this.expPerLevel = clampInt(opts?.expPerLevel, 1_000, 100, 1_000_000);
+    const rawCode = typeof opts?.welcomeCoupon?.code === "string" ? opts.welcomeCoupon.code.trim() : "";
+    const safeCode =
+      rawCode.length > 0 && rawCode.length <= 64 && !/[\x00-\x20\x7f]/.test(rawCode) ? rawCode : "WELCOME2026";
+    this.welcomeCoupon = {
+      code: safeCode,
+      itemId: clampInt(opts?.welcomeCoupon?.itemId, 1001, 1, MAX_U32),
+      quantity: clampInt(opts?.welcomeCoupon?.quantity, 10, 1, MAX_U32),
+      days: clampInt(opts?.welcomeCoupon?.days, 0, 0, 36_500),
+      maxUses: clampInt(opts?.welcomeCoupon?.maxUses, 10_000, 1, MAX_U32),
+    };
     this.starterItems = (opts?.starterItems ?? DEFAULT_STARTER_ITEMS)
       .filter((it) => Number.isFinite(it.itemId) && it.itemId >= 1)
       .map((it) => ({
@@ -409,13 +427,14 @@ export class GameDatabase {
   }
 
   private seedDefaults(): void {
-    // Seed a welcome coupon code for easy testing
+    // Seed the configured welcome coupon code (default WELCOME2026) when seedWelcomeCoupon is enabled.
+    const wc = this.welcomeCoupon;
     this.db
       .query(
         `INSERT OR IGNORE INTO coupons (code, item_id, quantity, days, max_uses, used_count)
-         VALUES ('WELCOME2026', 1001, 10, 0, 10000, 0)`,
+         VALUES (?, ?, ?, ?, ?, 0)`,
       )
-      .run();
+      .run(wc.code, wc.itemId, wc.quantity, wc.days, wc.maxUses);
   }
 
   // ---- Accounts & Auth ----

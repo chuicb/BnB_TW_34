@@ -55,6 +55,27 @@ export interface StarterItemDef {
   quantity: number;
 }
 
+export interface WelcomeCouponConfig {
+  /** Coupon code seeded when `seedWelcomeCoupon` is true (1..64 printable non-whitespace chars; default `"WELCOME2026"`). */
+  code: string;
+  /** Reward shop item ID (1..MAX_U32; default `1001` Needle). */
+  itemId: number;
+  /** Reward quantity (1..MAX_U32; default `10`). */
+  quantity: number;
+  /** Reward duration in days (`0` = permanent, `0..36_500`; default `0`). */
+  days: number;
+  /** Maximum total redemptions across accounts (`1..MAX_U32`; default `10_000`). */
+  maxUses: number;
+}
+
+export const DEFAULT_WELCOME_COUPON_CONFIG: WelcomeCouponConfig = {
+  code: "WELCOME2026",
+  itemId: 1001,
+  quantity: 10,
+  days: 0,
+  maxUses: 10_000,
+};
+
 export interface SettlementConfig {
   winExp: number;
   drawExp: number;
@@ -299,8 +320,10 @@ export interface ServerConfig {
   idleTimeoutMs: number;
   /** Optional periodic background DB maintenance sweep interval in ms (0 = disabled; `BNB_MAINTENANCE_INTERVAL_MS`). */
   maintenanceIntervalMs: number;
-  /** Seed the default WELCOME2026 coupon on database startup (set false in production if removed). */
+  /** Seed the default welcome coupon on database startup (set false in production if removed). */
   seedWelcomeCoupon: boolean;
+  /** Coupon seeded when `seedWelcomeCoupon` is true (customizable via `BNB_CONFIG_FILE` `welcomeCoupon`). */
+  welcomeCoupon: WelcomeCouponConfig;
   /** Wait timeout (ms) before starting a round if a player stalls without sending C->S 130. */
   matchLoadTimeoutMs: number;
   /** Delay (ms) after match settlement before broadcasting S->C 185 return probe. */
@@ -889,6 +912,43 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       parseIntEnv("BNB_MAINTENANCE_INTERVAL_MS", extSrv.maintenanceIntervalMs ?? 0, 0, 86_400_000),
     seedWelcomeCoupon:
       overrides.seedWelcomeCoupon ?? parseBoolEnv("BNB_SEED_WELCOME_COUPON", extSrv.seedWelcomeCoupon ?? true),
+    welcomeCoupon: (() => {
+      const extWc = ext?.welcomeCoupon ?? {};
+      const ovWc = overrides.welcomeCoupon;
+      const rawCode = ovWc?.code ?? extWc.code ?? DEFAULT_WELCOME_COUPON_CONFIG.code;
+      if (typeof rawCode !== "string") {
+        throw new RangeError("welcomeCoupon.code must be a string");
+      }
+      const code = rawCode.trim();
+      if (code.length === 0 || code.length > 64 || /[\x00-\x20\x7f]/.test(code)) {
+        throw new RangeError(
+          `welcomeCoupon.code must be 1..64 printable non-whitespace characters (got ${JSON.stringify(rawCode)})`,
+        );
+      }
+      const checkInt = (name: string, val: number, min: number, max: number): number => {
+        if (!Number.isInteger(val) || val < min || val > max) {
+          throw new RangeError(`welcomeCoupon.${name} must be an integer in ${min}..${max} (got ${val})`);
+        }
+        return val;
+      };
+      return {
+        code,
+        itemId: checkInt("itemId", ovWc?.itemId ?? extWc.itemId ?? DEFAULT_WELCOME_COUPON_CONFIG.itemId, 1, 0xffff_ffff),
+        quantity: checkInt(
+          "quantity",
+          ovWc?.quantity ?? extWc.quantity ?? DEFAULT_WELCOME_COUPON_CONFIG.quantity,
+          1,
+          0xffff_ffff,
+        ),
+        days: checkInt("days", ovWc?.days ?? extWc.days ?? DEFAULT_WELCOME_COUPON_CONFIG.days, 0, 36_500),
+        maxUses: checkInt(
+          "maxUses",
+          ovWc?.maxUses ?? extWc.maxUses ?? DEFAULT_WELCOME_COUPON_CONFIG.maxUses,
+          1,
+          0xffff_ffff,
+        ),
+      };
+    })(),
     matchLoadTimeoutMs:
       overrides.matchLoadTimeoutMs ??
       parseIntEnv("BNB_MATCH_LOAD_TIMEOUT_MS", extSrv.matchLoadTimeoutMs ?? 30_000, 100, 300_000),
@@ -1002,7 +1062,9 @@ export function collectInsecureConfigWarnings(config: ServerConfig): string[] {
       );
     }
     if (config.seedWelcomeCoupon) {
-      warnings.push("BNB_SEED_WELCOME_COUPON=true seeds the default WELCOME2026 coupon on startup");
+      warnings.push(
+        `BNB_SEED_WELCOME_COUPON=true seeds the default ${config.welcomeCoupon.code} coupon on startup`,
+      );
     }
     if (config.idleTimeoutMs === 0) {
       warnings.push("BNB_IDLE_TIMEOUT_MS=0 disables idle TCP session reaping");

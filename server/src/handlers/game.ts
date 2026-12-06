@@ -1578,6 +1578,21 @@ export function checkAndSettleMatch(
             timeoutWinner = [...remainingTeams][0] ?? null;
           }
         }
+      } else if (room.gameMode === 3 || room.gameMode === 11 || room.gameMode === 16) {
+        // CEvent2004Component (mode=3), CHedgehogComponent (mode=11) & CAIBattleComponent (mode=16):
+        // when multiple teams survive to timeout, award strict survivor-count leader, then strict kill leader; else draw.
+        const aliveCounts = new Map<number, number>();
+        for (const sl of aliveSlots) {
+          aliveCounts.set(sl.teamId, (aliveCounts.get(sl.teamId) ?? 0) + 1);
+        }
+        timeoutWinner = pickStrictLeadingTeam(aliveCounts);
+        if (timeoutWinner === null) {
+          const killScores = new Map<number, number>();
+          for (const sl of activeSlots) {
+            killScores.set(sl.teamId, (killScores.get(sl.teamId) ?? 0) + Math.max(0, sl.kills));
+          }
+          timeoutWinner = pickStrictLeadingTeam(killScores);
+        }
       }
     }
     if (timeoutWinner !== null) {

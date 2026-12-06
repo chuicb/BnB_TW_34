@@ -54,6 +54,10 @@ export interface WorldMetrics {
   marketTrades: number;
   marketTaxCollectedLucci: number;
   maintenanceRuns: number;
+  udpPacketsRelayed: number;
+  udpPacketsDropped: number;
+  queryRateLimited: number;
+  chatRateLimited: number;
 }
 
 export interface AuthTokenEntry {
@@ -314,6 +318,10 @@ export class WorldState {
     marketTrades: 0,
     marketTaxCollectedLucci: 0,
     maintenanceRuns: 0,
+    udpPacketsRelayed: 0,
+    udpPacketsDropped: 0,
+    queryRateLimited: 0,
+    chatRateLimited: 0,
   };
   /** Square PK / shortcut room reservations: "roomId:roomKey" -> { channelId, allowedCharIds (empty = open) }. */
   public readonly squareReservedRooms = new Map<
@@ -470,6 +478,14 @@ export class WorldState {
       `bnb_market_tax_collected_lucci_total ${snap.counters.marketTaxCollectedLucci}`,
       `# TYPE bnb_maintenance_runs_total counter`,
       `bnb_maintenance_runs_total ${snap.counters.maintenanceRuns}`,
+      `# TYPE bnb_udp_packets_relayed_total counter`,
+      `bnb_udp_packets_relayed_total ${snap.counters.udpPacketsRelayed}`,
+      `# TYPE bnb_udp_packets_dropped_total counter`,
+      `bnb_udp_packets_dropped_total ${snap.counters.udpPacketsDropped}`,
+      `# TYPE bnb_query_rate_limited_total counter`,
+      `bnb_query_rate_limited_total ${snap.counters.queryRateLimited}`,
+      `# TYPE bnb_chat_rate_limited_total counter`,
+      `bnb_chat_rate_limited_total ${snap.counters.chatRateLimited}`,
     ];
     return `${lines.join("\n")}\n`;
   }
@@ -796,7 +812,9 @@ export class WorldState {
 
   public allowChatBurst(accountId: number, now = Date.now()): boolean {
     const rl = this.config.rateLimits;
-    return this.consumeSlidingWindow(this.chatAttemptsByAccount, accountId, rl.chatWindowMs, rl.maxChatPerWindow, now);
+    const ok = this.consumeSlidingWindow(this.chatAttemptsByAccount, accountId, rl.chatWindowMs, rl.maxChatPerWindow, now);
+    if (!ok) this.metrics.chatRateLimited++;
+    return ok;
   }
 
   public allowMemoBurst(accountId: number, now = Date.now()): boolean {
@@ -817,13 +835,15 @@ export class WorldState {
 
   public allowQueryBurst(accountId: number, now = Date.now()): boolean {
     const rl = this.config.rateLimits;
-    return this.consumeSlidingWindow(
+    const ok = this.consumeSlidingWindow(
       this.queryAttemptsByAccount,
       accountId,
       rl.queryWindowMs,
       rl.maxQueriesPerWindow,
       now,
     );
+    if (!ok) this.metrics.queryRateLimited++;
+    return ok;
   }
 
   public pruneRateLimitTrackers(now = Date.now()): void {

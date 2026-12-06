@@ -26564,4 +26564,281 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv95.stop();
     }
   });
+
+  test("112) Phase 96: externalized welcomeCoupon, Prometheus UDP/rate-limit counters & Mode 3/11/16 timeout scoring", async () => {
+    const { parseExternalConfigJson } = await import("../src/data/externalConfig.ts");
+    const { DEFAULT_WELCOME_COUPON_CONFIG, collectInsecureConfigWarnings } = await import("../src/config.ts");
+    const { encodeMtUdpFrame, decodeMtUdpFrame } = await import("../src/net/udp.ts");
+    const { checkAndSettleMatch } = await import("../src/handlers/game.ts");
+
+    // 1) Default welcomeCoupon + strict external JSON & loadConfig validation
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    expect(defCfg.welcomeCoupon).toEqual(DEFAULT_WELCOME_COUPON_CONFIG);
+    expect(defCfg.welcomeCoupon).toEqual({
+      code: "WELCOME2026",
+      itemId: 1001,
+      quantity: 10,
+      days: 0,
+      maxUses: 10_000,
+    });
+
+    const parsed96 = parseExternalConfigJson(
+      JSON.stringify({
+        welcomeCoupon: {
+          code: "SPRING_TW34",
+          itemId: 1002,
+          quantity: 25,
+          days: 7,
+          maxUses: 500,
+        },
+      }),
+      3840,
+      3842,
+    );
+    expect(parsed96.welcomeCoupon).toEqual({
+      code: "SPRING_TW34",
+      itemId: 1002,
+      quantity: 25,
+      days: 7,
+      maxUses: 500,
+    });
+
+    for (const badWc of [
+      "not-an-object",
+      { extraKey: 1 },
+      { code: "" },
+      { code: "HAS SPACE" },
+      { code: "BAD\nCTRL" },
+      { itemId: 0 },
+      { quantity: 0 },
+      { days: -1 },
+      { days: 36_501 },
+      { maxUses: 0 },
+    ]) {
+      expect(() =>
+        parseExternalConfigJson(JSON.stringify({ welcomeCoupon: badWc }), 3840, 3842),
+      ).toThrow();
+    }
+    expect(() =>
+      loadConfig({ dbPath: ":memory:", welcomeCoupon: { ...DEFAULT_WELCOME_COUPON_CONFIG, code: "A B" } }),
+    ).toThrow(RangeError);
+    expect(() =>
+      loadConfig({ dbPath: ":memory:", welcomeCoupon: { ...DEFAULT_WELCOME_COUPON_CONFIG, maxUses: 0 } }),
+    ).toThrow(RangeError);
+
+    // collectInsecureConfigWarnings dynamically cites configured welcomeCoupon.code
+    const warnCfg = loadConfig({
+      bindHost: "0.0.0.0",
+      publicIp: "203.0.113.20",
+      dbPath: ":memory:",
+      autoRegister: false,
+      minPasswordLength: 8,
+      argon2MemoryKb: 19456,
+      argon2TimeCost: 2,
+      seedWelcomeCoupon: true,
+      welcomeCoupon: { code: "LAUNCH96", itemId: 1002, quantity: 5, days: 0, maxUses: 50 },
+      idleTimeoutMs: 60_000,
+      maintenanceIntervalMs: 60_000,
+    });
+    const warns = collectInsecureConfigWarnings(warnCfg);
+    expect(warns.length).toBe(1);
+    expect(warns[0]).toContain("LAUNCH96");
+
+    // 2) Live server seeds custom welcomeCoupon (NOT WELCOME2026) and exposes new Prometheus metrics
+    const srv96 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        seedWelcomeCoupon: true,
+        welcomeCoupon: { code: "LAUNCH96", itemId: 1002, quantity: 15, days: 3, maxUses: 42 },
+        rateLimits: {
+          ...defCfg.rateLimits,
+          chatWindowMs: 60_000,
+          maxChatPerWindow: 2,
+          queryWindowMs: 60_000,
+          maxQueriesPerWindow: 2,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    const udpSockets: Array<{ close(): void }> = [];
+    try {
+      expect(srv96.db.getCouponByCode("WELCOME2026")).toBeNull();
+      const seeded = srv96.db.getCouponByCode("launch96")!;
+      expect(seeded).not.toBeNull();
+      expect(seeded.code).toBe("LAUNCH96");
+      expect(seeded.item_id).toBe(1002);
+      expect(seeded.quantity).toBe(15);
+      expect(seeded.days).toBe(3);
+      expect(seeded.max_uses).toBe(42);
+
+      // Rate-limit metric counters (chatRateLimited & queryRateLimited)
+      expect(srv96.world.allowChatBurst(9001)).toBe(true);
+      expect(srv96.world.allowChatBurst(9001)).toBe(true);
+      expect(srv96.world.allowChatBurst(9001)).toBe(false);
+      expect(srv96.world.metrics.chatRateLimited).toBe(1);
+      expect(srv96.world.allowQueryBurst(9001)).toBe(true);
+      expect(srv96.world.allowQueryBurst(9001)).toBe(true);
+      expect(srv96.world.allowQueryBurst(9001)).toBe(false);
+      expect(srv96.world.allowQueryBurst(9001)).toBe(false);
+      expect(srv96.world.metrics.queryRateLimited).toBe(2);
+
+      // UDP relay metric counters (udpPacketsRelayed & udpPacketsDropped; keep-alive type=4 is NOT dropped)
+      const uA = await loginAndEnterChannel(srv96, "p96_a", "pw96", 1);
+      const uB = await loginAndEnterChannel(srv96, "p96_b", "pw96", 1);
+      openClients.push(uA.chClient, uB.chClient);
+      const mk = PacketWriter.withOpcode(75, 2);
+      mk.str("p96 udp").str("").u8(16).u8(1).u8(0).u32(1);
+      uA.chClient.send(mk);
+      const r82 = (await uA.chClient.waitOpcode(82)).reader;
+      expect(r82.u8()).toBe(0);
+      const rid = r82.u16();
+      const rkey = r82.u32();
+      const jn = PacketWriter.withOpcode(76, 2);
+      jn.u16(rid).u32(rkey).u8(0).u8(1).u8(0);
+      uB.chClient.send(jn);
+      expect((await uB.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+      const gotB: Uint8Array[] = [];
+      const sA = await Bun.udpSocket({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+      const sB = await Bun.udpSocket({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: {
+          data(_s, buf) {
+            const inner = decodeMtUdpFrame(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+            if (inner) gotB.push(new Uint8Array(inner));
+          },
+        },
+      });
+      udpSockets.push(sA, sB);
+      const packUdp = (src: number, dst: number, body: number[]) => {
+        const inner = new Uint8Array(8 + body.length);
+        const dv = new DataView(inner.buffer);
+        dv.setUint32(0, src, false);
+        dv.setUint32(4, dst, false);
+        inner.set(body, 8);
+        return encodeMtUdpFrame(inner);
+      };
+      // Valid keep-alives do not increment dropped or relayed
+      sA.send(packUdp(uA.authKey, 0, [4]), srv96.ports.udpRelay, "127.0.0.1");
+      sB.send(packUdp(uB.authKey, 0, [4]), srv96.ports.udpRelay, "127.0.0.1");
+      await new Promise((r) => setTimeout(r, 30));
+      expect(srv96.world.metrics.udpPacketsRelayed).toBe(0);
+      expect(srv96.world.metrics.udpPacketsDropped).toBe(0);
+      // Valid relay packet increments udpPacketsRelayed
+      sA.send(packUdp(uA.authKey, uB.authKey, [7, 1, 2]), srv96.ports.udpRelay, "127.0.0.1");
+      // Bogus / unauthorized packets increment udpPacketsDropped
+      sA.send(new Uint8Array([1, 2, 3]), srv96.ports.udpRelay, "127.0.0.1");
+      sA.send(packUdp(0xdeadbeef, uB.authKey, [7, 3]), srv96.ports.udpRelay, "127.0.0.1");
+      await new Promise((r) => setTimeout(r, 40));
+      expect(gotB.length).toBe(1);
+      expect(srv96.world.metrics.udpPacketsRelayed).toBe(1);
+      expect(srv96.world.metrics.udpPacketsDropped).toBe(2);
+
+      // Prometheus HTTP endpoint renders all 4 new counters
+      const prom = await (await fetch(`http://127.0.0.1:${srv96.ports.metricsHttp}/metrics?format=prom`)).text();
+      expect(prom).toContain("bnb_udp_packets_relayed_total 1");
+      expect(prom).toContain("bnb_udp_packets_dropped_total 2");
+      expect(prom).toContain("bnb_query_rate_limited_total 2");
+      expect(prom).toContain("bnb_chat_rate_limited_total 1");
+
+      // 3) Mode 3 (CEvent2004), Mode 11 (CHedgehog) & Mode 16 (CAIBattle) timeout settlement:
+      //    strict survivor count -> tie-break strict kill lead -> tie draw
+      const chA = srv96.db.getCharacterByNickname("p96_a")!;
+      const chB = srv96.db.getCharacterByNickname("p96_b")!;
+      const rm = srv96.world.getRoom(1, rid)!;
+      const runTimeoutCase = (
+        mode: 3 | 11 | 16,
+        setup: () => void,
+      ): { dWinA: number; dWinB: number; dDrawA: number; dLossB: number } => {
+        const beforeA = srv96.db.getCharacterById(chA.id)!;
+        const beforeB = srv96.db.getCharacterById(chB.id)!;
+        rm.gameMode = mode;
+        rm.isPlaying = true;
+        rm.matchSettled = false;
+        rm.slots[0]!.teamId = 0;
+        rm.slots[0]!.alive = true;
+        rm.slots[0]!.kills = 0;
+        rm.slots[1]!.teamId = 1;
+        rm.slots[1]!.alive = true;
+        rm.slots[1]!.kills = 0;
+        // Clear any AI slot 2 from prior iteration
+        rm.slots[2]!.state = "open";
+        rm.slots[2]!.alive = false;
+        rm.slots[2]!.kills = 0;
+        setup();
+        expect(checkAndSettleMatch(srv96.world, rm, { reason: "timeout" })).toBe(true);
+        const afterA = srv96.db.getCharacterById(chA.id)!;
+        const afterB = srv96.db.getCharacterById(chB.id)!;
+        rm.isPlaying = false;
+        return {
+          dWinA: afterA.wins - beforeA.wins,
+          dWinB: afterB.wins - beforeB.wins,
+          dDrawA: afterA.draws - beforeA.draws,
+          dLossB: afterB.losses - beforeB.losses,
+        };
+      };
+
+      // Mode 16: team 0 has 2 alive (player + AI) vs team 1 has 1 alive -> team 0 wins on timeout
+      expect(
+        runTimeoutCase(16, () => {
+          rm.slots[2]!.state = "ai";
+          rm.slots[2]!.teamId = 0;
+          rm.slots[2]!.alive = true;
+        }),
+      ).toEqual({ dWinA: 1, dWinB: 0, dDrawA: 0, dLossB: 1 });
+
+      // Mode 11: equal alive (1 vs 1), team 1 leads on kills (3 vs 1) -> team 1 wins on timeout
+      expect(
+        runTimeoutCase(11, () => {
+          rm.slots[0]!.kills = 1;
+          rm.slots[1]!.kills = 3;
+        }),
+      ).toEqual({ dWinA: 0, dWinB: 1, dDrawA: 0, dLossB: 0 });
+
+      // Mode 3: equal alive (1 vs 1) and equal kills (2 vs 2) -> draw
+      expect(
+        runTimeoutCase(3, () => {
+          rm.slots[0]!.kills = 2;
+          rm.slots[1]!.kills = 2;
+        }),
+      ).toEqual({ dWinA: 0, dWinB: 0, dDrawA: 1, dLossB: 0 });
+
+      // Mode 3: team 0 leads alive (2 vs 1) even if team 1 has more kills -> survivor count takes precedence
+      expect(
+        runTimeoutCase(3, () => {
+          rm.slots[2]!.state = "ai";
+          rm.slots[2]!.teamId = 0;
+          rm.slots[2]!.alive = true;
+          rm.slots[1]!.kills = 5;
+        }),
+      ).toEqual({ dWinA: 1, dWinB: 0, dDrawA: 0, dLossB: 1 });
+    } finally {
+      for (const s of udpSockets) {
+        try {
+          s.close();
+        } catch {
+          // ignore
+        }
+      }
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv96.stop();
+    }
+  });
 });
