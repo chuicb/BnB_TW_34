@@ -1489,9 +1489,9 @@ export function handlePickLucciBrick(world: WorldState, session: ClientSession, 
   const hasAliveSlot = room.slots.some((sl) => sl.state === "player" && sl.session === session && sl.alive);
   if (p && hasAliveSlot && !room.brokenBricks.has(brickKey) && room.brokenBricks.size < maxBrickRewards) {
     room.brokenBricks.add(brickKey);
-    const brickReward = Math.max(
-      0,
-      Math.round(world.config.economy.lucciBrickReward * world.config.economy.lucciRate),
+    const brickReward = Math.min(
+      0xffffffff,
+      Math.max(0, Math.round(world.config.economy.lucciBrickReward * world.config.economy.lucciRate)),
     );
     if (brickReward > 0) {
       p.character.lucci = world.db.adjustLucci(p.character.id, brickReward);
@@ -1663,8 +1663,12 @@ export function checkAndSettleMatch(
         const baseLucci =
           (outcome === "win" ? st.winLucci : outcome === "draw" ? st.drawLucci : st.loseLucci) +
           sl.kills * st.killLucci;
-        const gainedExp = isSoloSuicide ? 0 : Math.max(0, Math.round(baseExp * world.config.economy.expRate));
-        const gainedLucci = isSoloSuicide ? 0 : Math.max(0, Math.round(baseLucci * world.config.economy.lucciRate));
+        const gainedExp = isSoloSuicide
+          ? 0
+          : Math.min(0xffffffff, Math.max(0, Math.round(baseExp * world.config.economy.expRate)));
+        const gainedLucci = isSoloSuicide
+          ? 0
+          : Math.min(0xffffffff, Math.max(0, Math.round(baseLucci * world.config.economy.lucciRate)));
         const gainedPoints = isSoloSuicide
           ? 0
           : outcome === "win"

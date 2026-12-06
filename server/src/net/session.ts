@@ -90,8 +90,7 @@ export class ClientSession {
   /** Pending incoming couple proposals keyed by target character id (supports 1P & 2P independently). */
   public pendingProposals = new Map<number, PendingCoupleProposal>();
 
-  /** Pending incoming room/exchange invite sender nickname & allowed room keys ("chId:roomId:roomKey"). */
-  public pendingInviteFrom: string | null = null;
+  /** Allowed room-invite keys ("chId:roomId:roomKey") for password bypass on C->S 76. */
   public invitedRooms = new Set<string>();
 
   /** Pending guild invite sent via C->S 354. */

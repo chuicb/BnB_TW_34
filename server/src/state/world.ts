@@ -1036,26 +1036,29 @@ export class WorldState {
    * and stage-scoped social/chat actions:
    * - excludes closed, unauthenticated, and `login` sockets;
    * - excludes detached `channel` sockets (`channelId <= 0 && roomId === null`, after `C->S 12`);
-   * - excludes detached `square` sockets (`squareSlot < 0 && roomId === null`, after `C->S 12` / `C->S 389`).
+   * - excludes detached `square` sockets (`squareSlot < 0 && roomId === null`, after `C->S 12` / `C->S 389`);
+   * - excludes detached `shop` sockets (`stage === "select_server"`, after `C->S 12`).
    */
   public isActiveGameplaySession(s: ClientSession): boolean {
     if (s.closed || !s.isAuthenticated || s.service === "login") return false;
     if (s.service === "channel") return s.channelId > 0 || s.roomId !== null;
     if (s.service === "square") return s.squareSlot >= 0 || s.roomId !== null;
-    return true;
+    return s.stage !== "select_server";
   }
 
   /**
    * Locate an active gameplay session suitable for live pushes and online indicators:
-   * skips detached `channel` (`channelId <= 0 && roomId === null`) and detached `square`
-   * (`squareSlot < 0 && roomId === null`) sockets, preferring `channel` -> `shop` -> `square`.
+   * skips detached `channel` (`channelId <= 0 && roomId === null`), detached `shop`
+   * (`stage === "select_server"`), and detached `square` (`squareSlot < 0 && roomId === null`)
+   * sockets, preferring `channel` -> `shop` -> `square`.
    */
   public findActiveGameplay(charId: number): ClientSession | undefined {
     const ch = this.findOnlineOnService(charId, "channel");
+    const sh = this.findOnlineOnService(charId, "shop");
     const sq = this.findOnlineOnService(charId, "square");
     return (
       (ch && this.isActiveGameplaySession(ch) ? ch : undefined) ??
-      this.findOnlineOnService(charId, "shop") ??
+      (sh && this.isActiveGameplaySession(sh) ? sh : undefined) ??
       (sq && this.isActiveGameplaySession(sq) ? sq : undefined)
     );
   }

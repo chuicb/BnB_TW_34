@@ -1801,10 +1801,20 @@ export class GameDatabase {
   public setGuildMemberGrade(guildId: number, nickname: string, grade: number): boolean {
     // Only non-master grades (2..5) may be assigned directly; master transfer must go through transferGuildMaster.
     if (!Number.isInteger(grade) || grade < 2 || grade > 5) return false;
-    const res = this.db
-      .query("UPDATE characters SET guild_grade = ? WHERE guild_id = ? AND nickname = ? AND guild_grade != 1")
-      .run(grade, guildId, nickname);
-    return res.changes > 0;
+    return this.db.transaction(() => {
+      const ch =
+        this.getCharacterByNickname(nickname) ??
+        (this.db
+          .query(
+            "SELECT * FROM characters WHERE guild_id = ? AND nickname = ? COLLATE NOCASE ORDER BY id ASC LIMIT 1",
+          )
+          .get(guildId, nickname) as CharacterRow | null);
+      if (!ch || ch.guild_id !== guildId || ch.guild_grade === 1) return false;
+      const res = this.db
+        .query("UPDATE characters SET guild_grade = ? WHERE id = ? AND guild_id = ? AND guild_grade != 1")
+        .run(grade, ch.id, guildId);
+      return res.changes > 0;
+    })();
   }
 
   public removeGuildMember(guildId: number, nickname: string): CharacterRow | null {

@@ -1014,7 +1014,7 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
       const target = world.db.getCharacterByNickname(name);
       if (target && target.guild_id === guildId && target.id !== fresh.id) {
         if (clientGrade === 3 && fresh.guild_grade === 1) {
-          if (world.db.transferGuildMaster(guildId, fresh.id, name)) {
+          if (world.db.transferGuildMaster(guildId, fresh.id, target.nickname)) {
             ok = true;
             world.syncCharacterCache(fresh.id);
             world.syncCharacterCache(target.id);
@@ -1028,7 +1028,7 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
           if (allowed) {
             if (target.guild_grade === newDbGrade) {
               ok = true;
-            } else if (world.db.setGuildMemberGrade(guildId, name, newDbGrade)) {
+            } else if (world.db.setGuildMemberGrade(guildId, target.nickname, newDbGrade)) {
               ok = true;
               world.syncCharacterCache(target.id);
               if (newDbGrade > 2) {
@@ -1050,7 +1050,7 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
       target.guild_grade !== 1 &&
       target.guild_grade > fresh.guild_grade
     ) {
-      const removed = world.db.removeGuildMember(guildId, name);
+      const removed = world.db.removeGuildMember(guildId, target.nickname);
       if (removed) {
         ok = true;
         world.syncCharacterCache(removed.id);
@@ -1402,8 +1402,14 @@ export function handleGuildInviteReply(world: WorldState, session: ClientSession
 
   const inviter = world.findActiveGameplay(pending.fromCharId);
   if (!inviter || inviter.closed) return;
+  const liveTargetNick =
+    (pending.targetCharId !== undefined && pending.targetCharId > 0
+      ? world.db.getCharacterById(pending.targetCharId)?.nickname
+      : undefined) ??
+    pending.targetName ??
+    p.character.nickname;
   const ref = PacketWriter.withOpcode(315, 3);
   ref.u8(reason);
-  ref.str(pending.targetName ?? p.character.nickname);
+  ref.str(liveTargetNick);
   inviter.send(ref);
 }

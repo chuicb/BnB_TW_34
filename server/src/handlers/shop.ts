@@ -672,9 +672,10 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
   // Outer u8 MUST be localPlayerCount (1|2), placing the gift under recipientIdx so 2P dual-account
   // clients show the popup for playerIdx=1 and reply C->S 275(playerIdx=1, ...) rather than playerIdx=0.
   const chOnline = world.findOnlineOnService(target.id, "channel");
+  const shOnline = world.findOnlineOnService(target.id, "shop");
   const online =
-    (chOnline && chOnline.channelId > 0 ? chOnline : undefined) ??
-    world.findOnlineOnService(target.id, "shop");
+    (chOnline && world.isActiveGameplaySession(chOnline) ? chOnline : undefined) ??
+    (shOnline && world.isActiveGameplaySession(shOnline) ? shOnline : undefined);
   if (online && !online.closed) {
     const localCount = Math.min(2, Math.max(1, online.players.length));
     const recipientIdx = online.players.findIndex((pl) => pl.character.id === target.id);
@@ -811,10 +812,9 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
   if (target.id !== p.character.id) {
     for (const s of world.sessions) {
       if (
-        !s.closed &&
-        s.isAuthenticated &&
         s !== session &&
-        ((s.service === "channel" && s.channelId > 0) || s.service === "shop") &&
+        (s.service === "channel" || s.service === "shop") &&
+        world.isActiveGameplaySession(s) &&
         s.players.some((pl) => pl.character.id === target.id)
       ) {
         sendFullInventory(world, s);

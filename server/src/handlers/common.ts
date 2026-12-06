@@ -85,10 +85,11 @@ export function handleWhisper(world: WorldState, session: ClientSession, r: Pack
 
   const chTarget = world.findOnlineByNicknameOnService(targetName, "channel");
   const sqTarget = world.findOnlineByNicknameOnService(targetName, "square");
+  const shTarget = world.findOnlineByNicknameOnService(targetName, "shop");
   const target =
     (chTarget && world.isActiveGameplaySession(chTarget) ? chTarget : undefined) ??
     (sqTarget && world.isActiveGameplaySession(sqTarget) ? sqTarget : undefined) ??
-    world.findOnlineByNicknameOnService(targetName, "shop");
+    (shTarget && world.isActiveGameplaySession(shTarget) ? shTarget : undefined);
   if (!target || target.closed) {
     const fail = PacketWriter.withOpcode(23, 3);
     fail.u8(0); // failed / offline
@@ -290,7 +291,8 @@ export function handleFindPlayer(world: WorldState, session: ClientSession, r: P
   }
   const rawSqSess = world.findOnlineOnService(ch.id, "square");
   const sqSess = rawSqSess && world.isActiveGameplaySession(rawSqSess) ? rawSqSess : undefined;
-  const shSess = world.findOnlineOnService(ch.id, "shop");
+  const rawShSess = world.findOnlineOnService(ch.id, "shop");
+  const shSess = rawShSess && world.isActiveGameplaySession(rawShSess) ? rawShSess : undefined;
   const rawChSess = world.findOnlineOnService(ch.id, "channel");
   const chSess = rawChSess && world.isActiveGameplaySession(rawChSess) ? rawChSess : undefined;
   const onlineSess = chSess ?? sqSess ?? shSess;
@@ -646,7 +648,7 @@ export function pushShopLucci(
   excludeSession?: ClientSession,
 ): void {
   const shopSess = world.findOnlineOnService(charId, "shop");
-  if (!shopSess || shopSess === excludeSession || shopSess.closed) return;
+  if (!shopSess || shopSess === excludeSession || !world.isActiveGameplaySession(shopSess)) return;
   const p281 = PacketWriter.withOpcode(281, 3);
   p281.u32(balance >>> 0);
   shopSess.send(p281);
@@ -663,7 +665,7 @@ export function pushShopCash(
   p199.u32(balance >>> 0);
   p199.u8(1);
   for (const s of world.sessions) {
-    if (s === excludeSession || s.closed || s.service !== "shop" || !s.isAuthenticated) continue;
+    if (s === excludeSession || s.service !== "shop" || !world.isActiveGameplaySession(s)) continue;
     if (s.players.some((pl) => pl.account.id === accountId)) {
       s.send(p199);
     }
@@ -695,7 +697,7 @@ function getChatScopeRecipients(world: WorldState, session: ClientSession): Clie
     return [...seen];
   }
   if (session.service === "shop") {
-    return session.closed ? [] : [session];
+    return world.isActiveGameplaySession(session) ? [session] : [];
   }
   return world.getLobbySessions(session.channelId);
 }

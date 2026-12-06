@@ -228,7 +228,6 @@ export function handleRoomInvite(world: WorldState, session: ClientSession, r: P
   if (!world.allowInviteBurst(p.account.id)) return;
 
   // Record invite so invited player can bypass room password on C->S 76.
-  target.pendingInviteFrom = p.character.nickname;
   target.invitedRooms.add(`${room.channelId}:${room.roomId}:${room.roomKey}`);
   if (target.invitedRooms.size > 32) {
     const first = target.invitedRooms.values().next().value;
@@ -313,7 +312,7 @@ export function handleRequestMarketRedirect(world: WorldState, session: ClientSe
 
 /** C->S 388: Lobby requests redirect to Square server -> S->C 373 (sub_4E789C). */
 export function handleRequestSquareRedirect(world: WorldState, session: ClientSession): void {
-  if (!session.isAuthenticated || !session.primary || session.roomId !== null) return;
+  if (!session.isAuthenticated || !session.primary || session.roomId !== null || session.channelId <= 0) return;
   if (!world.allowQueryBurst(session.primary.account.id)) return;
   const sq = world.config.channels.find((c) => c.isSquare);
   if (sq) {
@@ -364,33 +363,51 @@ export function handleRequestSquareRedirect(world: WorldState, session: ClientSe
 
 /** C->S 389: Returning from Square back to Lobby -> S->C 13 (stage 11). */
 export function handleReturnFromSquare(world: WorldState, session: ClientSession): void {
-  if (!session.isAuthenticated || !session.primary || session.roomId !== null) return;
+  if (!session.isAuthenticated || !session.primary || session.roomId !== null || session.channelId <= 0) return;
   if (!world.allowQueryBurst(session.primary.account.id)) return;
   if (session.service === "square" || session.squareSlot >= 0) {
     leaveSquare(world, session);
   }
   let restoredDest: ReturnType<WorldState["getChannel"]> = undefined;
-  for (const pl of session.players) {
-    const tok = world.authTokens.get(pl.authKey);
-    if (tok) {
-      const prevDef = tok.previousChannelId ? world.getChannel(tok.previousChannelId) : undefined;
-      const dest =
-        prevDef && !prevDef.isSquare
-          ? prevDef
-          : (world.config.channels.find((c) => !c.isSquare) ?? world.config.channels[0]);
-      if (dest) {
-        tok.targetChannelId = dest.id;
-        tok.targetChannelType = dest.channelType;
-        if (!restoredDest) restoredDest = dest;
+  if (session.service === "channel") {
+    // Keep an active channel socket pinned to its already-authorized channel so a prior C->S 5
+    // previousChannelId cannot teleport across channels bypassing C->S 6 maxUsers/level ACLs.
+    const curDef = world.getChannel(session.channelId);
+    if (!curDef || curDef.isSquare) return;
+    restoredDest = curDef;
+    for (const pl of session.players) {
+      const tok = world.authTokens.get(pl.authKey);
+      if (tok) {
+        const tgt = world.getChannel(tok.targetChannelId);
+        if (!tgt || tgt.isSquare) {
+          tok.targetChannelId = curDef.id;
+          tok.targetChannelType = curDef.channelType;
+        }
       }
     }
-  }
-  if (!restoredDest) {
-    const curDef = world.getChannel(session.channelId);
-    restoredDest =
-      curDef && !curDef.isSquare
-        ? curDef
-        : (world.config.channels.find((c) => !c.isSquare) ?? world.config.channels[0]);
+  } else {
+    for (const pl of session.players) {
+      const tok = world.authTokens.get(pl.authKey);
+      if (tok) {
+        const prevDef = tok.previousChannelId ? world.getChannel(tok.previousChannelId) : undefined;
+        const dest =
+          prevDef && !prevDef.isSquare
+            ? prevDef
+            : (world.config.channels.find((c) => !c.isSquare) ?? world.config.channels[0]);
+        if (dest) {
+          tok.targetChannelId = dest.id;
+          tok.targetChannelType = dest.channelType;
+          if (!restoredDest) restoredDest = dest;
+        }
+      }
+    }
+    if (!restoredDest) {
+      const curDef = world.getChannel(session.channelId);
+      restoredDest =
+        curDef && !curDef.isSquare
+          ? curDef
+          : (world.config.channels.find((c) => !c.isSquare) ?? world.config.channels[0]);
+    }
   }
   if (restoredDest) {
     session.channelId = restoredDest.id;

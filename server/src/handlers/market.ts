@@ -216,7 +216,7 @@ export function handleMarketClaim(world: WorldState, session: ClientSession, r: 
   if (session.service !== "shop" && claimed > 0) {
     pushShopLucci(world, p.character.id, ch.lucci, session);
     const otherShop = world.findOnlineOnService(p.character.id, "shop");
-    if (otherShop && otherShop !== session && !otherShop.closed) {
+    if (otherShop && otherShop !== session && world.isActiveGameplaySession(otherShop)) {
       const s282 = PacketWriter.withOpcode(282, 3);
       s282.u32(remaining);
       otherShop.send(s282);
@@ -273,7 +273,7 @@ export function handleMarketBuy(world: WorldState, session: ClientSession, r: Pa
 
   // Live seller notification on Shop/Market stage (only CShopStageNew & CUserMarketStage handle SC 290)
   const sellerShop = world.findOnlineOnService(res.listing.seller_id, "shop");
-  if (sellerShop && !sellerShop.closed) {
+  if (sellerShop && world.isActiveGameplaySession(sellerShop)) {
     const p290 = PacketWriter.withOpcode(290, 3);
     p290.str(res.listing.seller_name);
     p290.u32(1);

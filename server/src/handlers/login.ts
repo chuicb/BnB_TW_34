@@ -917,8 +917,9 @@ export function handleSelectChannel(world: WorldState, session: ClientSession, r
       continue;
     }
     // Square is a single shared plaza TCP service whose direct C->S 6 sessions may retain their
-    // origin channelId; match handleSessionAuth & countSquarePlayers by omitting channelId filter.
-    if (!ch.isSquare && s.channelId !== ch.id) {
+    // origin channelId; match handleSessionAuth (CS 6), CS 388 & countSquarePlayers by checking
+    // `squareSlot < 0` so detached Square sockets after CS 368 / CS 389 / CS 12 do not block entry.
+    if (ch.isSquare ? s.squareSlot < 0 : s.channelId !== ch.id) {
       continue;
     }
     for (const sp of s.players) {
@@ -1520,12 +1521,12 @@ export function handleLeaveChannel(world: WorldState, session: ClientSession): v
   }
   abortIncomingCoupleProposals(world, session);
   clearSessionInviteAcl(session);
-  if (session.service === "channel" && prevChannelId > 0) {
-    session.channelId = 0;
-    session.channelInitSynced = false;
-    const departedIds = new Set(session.players.map((pl) => pl.character.id));
-    clearOutboundSocialPending(world, departedIds, session);
-  } else if (session.service === "square" && (prevSquareSlot >= 0 || hadRoom || prevChannelId > 0)) {
+  const shouldDetach =
+    (session.service === "channel" && prevChannelId > 0) ||
+    (session.service === "square" && (prevSquareSlot >= 0 || hadRoom || prevChannelId > 0)) ||
+    (session.service === "shop" && (session.stage !== "select_server" || prevChannelId > 0));
+  session.stage = "select_server";
+  if (shouldDetach) {
     session.channelId = 0;
     session.channelInitSynced = false;
     const departedIds = new Set<number>();
@@ -1534,6 +1535,5 @@ export function handleLeaveChannel(world: WorldState, session: ClientSession): v
     }
     clearOutboundSocialPending(world, departedIds, session);
   }
-  session.stage = "select_server";
   sendServerList(world, session, false);
 }
