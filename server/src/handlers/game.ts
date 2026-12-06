@@ -387,11 +387,23 @@ export function handleDestroyItem(world: WorldState, session: ClientSession, r: 
   broadcastRoom(world, room, w);
 }
 
+/** Resolve owning accountId for a room slot (2P-accurate, matching slot charId before fallback). */
+function resolveSlotAccountId(slot: GameRoom["slots"][number], fallbackSession: ClientSession): number | undefined {
+  const cachedPl = slot.session?.players[slot.playerIdx];
+  if (cachedPl && cachedPl.character.id === slot.charId) return cachedPl.account.id;
+  return (
+    slot.session?.players.find((pl) => pl.character.id === slot.charId)?.account.id ??
+    fallbackSession.primary?.account.id
+  );
+}
+
 /**
  * Atomically consume `count` units of an active battle consumable (`itemId`) across unexpired
  * inventory stack(s). Cataloged non-consumables (`category !== 1` or special `role` items such as
  * hats/flags/rename/guild/gacha tickets) and timed uncataloged cosmetics are strictly rejected.
- * When `requireFull` is true, returns `0` without mutating inventory if fewer than `count` units exist.
+ * Returns `-1` when throttled by `allowWriteBurst` (before opening a SQLite transaction), `0` when
+ * invalid or insufficient stock (without mutating inventory when `requireFull` is true), or `> 0`
+ * consumed units.
  */
 function consumeBattleConsumable(
   world: WorldState,
@@ -399,11 +411,13 @@ function consumeBattleConsumable(
   itemId: number,
   count: number,
   requireFull: boolean,
+  accountId?: number,
   now = Date.now(),
 ): number {
   if (!Number.isInteger(itemId) || itemId <= 0 || !Number.isInteger(count) || count <= 0) return 0;
   const def = world.shopItemMap.get(itemId);
   if (def && (def.category !== 1 || def.role !== undefined)) return 0;
+  if (accountId !== undefined && !world.allowWriteBurst(accountId)) return -1;
   return world.db.db.transaction((): number => {
     const rows = world.db.db
       .query(
@@ -490,8 +504,9 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
       // CA.exe.c:77276: when shopCnt > 0, client appends real u32 catalog itemId (*(v28 + 8)).
       const shopItemId = shopCnt > 0 && r.remaining >= 4 ? r.u32() : 0;
       if (victim.state === "player" && shopCnt > 0 && shopItemId > 0) {
-        const taken = consumeBattleConsumable(world, victim.charId, shopItemId, shopCnt, freeCnt === 0);
-        if (freeCnt === 0 && taken < shopCnt) return;
+        const ownerAccId = resolveSlotAccountId(victim, session);
+        const taken = consumeBattleConsumable(world, victim.charId, shopItemId, shopCnt, freeCnt === 0, ownerAccId);
+        if (taken < 0 || (freeCnt === 0 && taken < shopCnt)) return;
       }
       relay.u8(freeCnt);
       relay.u8(itemSlot);
@@ -553,8 +568,9 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
       const partnerSlot = r.remaining >= 1 ? r.u8() : 0xff;
       const itemId = r.remaining >= 4 ? r.u32() : 0;
       if (victim.state === "player" && itemId > 0) {
-        const taken = consumeBattleConsumable(world, victim.charId, itemId, 1, true);
-        if (taken === 0) return;
+        const ownerAccId = resolveSlotAccountId(victim, session);
+        const taken = consumeBattleConsumable(world, victim.charId, itemId, 1, true, ownerAccId);
+        if (taken <= 0) return;
       }
       coupleRescuedSlot = partnerSlot;
       relay.u8(partnerSlot);
@@ -588,8 +604,9 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
         }
         let taken = 0;
         if (victim.state === "player" && shopCnt > 0 && itemId > 0) {
-          taken = consumeBattleConsumable(world, victim.charId, itemId, shopCnt, freeCnt === 0);
-          if (freeCnt === 0 && taken < shopCnt) return;
+          const ownerAccId = resolveSlotAccountId(victim, session);
+          taken = consumeBattleConsumable(world, victim.charId, itemId, shopCnt, freeCnt === 0, ownerAccId);
+          if (taken < 0 || (freeCnt === 0 && taken < shopCnt)) return;
         }
         const deductClient = shopCnt > 0 && itemId > 0 && (victim.state !== "player" || taken > 0);
         relay.u8(deductClient ? 1 : 0);

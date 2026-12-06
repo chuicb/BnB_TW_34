@@ -37,6 +37,11 @@ import { leaveCurrentRoom } from "./room.ts";
 import { abortIncomingCoupleProposals } from "./social.ts";
 import { leaveSquare, sendSquareBootstrap } from "./square.ts";
 
+/** Fold ASCII `A-Z` to `a-z` only, matching SQLite's built-in `COLLATE NOCASE` (preserving CP950 fullwidth `Ａ`/`ａ`). */
+function foldAsciiLower(s: string): string {
+  return s.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
+}
+
 /** Clear transient per-socket invite / return-to-room ACL state so re-auth or kicks never leak bypass tokens. */
 function clearSessionInviteAcl(s: ClientSession): void {
   s.pendingGuildInvite = null;
@@ -244,7 +249,7 @@ export async function handleLoginAuth(
         !world.containsFilteredWord(c.username) &&
         world.db.findAccountByUsername(c.username) === null
       ) {
-        pendingAutoRegs.add(c.username.toLowerCase());
+        pendingAutoRegs.add(foldAsciiLower(c.username));
       }
     }
   }
@@ -292,7 +297,7 @@ export async function handleLoginAuth(
   const existingIndices: number[] = [];
   const autoRegIndices: number[] = [];
   for (let i = 0; i < creds.length; i++) {
-    if (autoRegQuotaOk && pendingAutoRegs.has(creds[i]!.username.toLowerCase())) {
+    if (autoRegQuotaOk && pendingAutoRegs.has(foldAsciiLower(creds[i]!.username))) {
       autoRegIndices.push(i);
     } else {
       existingIndices.push(i);
@@ -315,8 +320,8 @@ export async function handleLoginAuth(
     verifiedBySlot[idx] = { account: res.account, character: res.character };
   }
 
-  // Reject case-insensitive duplicate new usernames in 2P before inserting either row into SQLite.
-  if (autoRegIndices.length === 2 && creds[0]!.username.toLowerCase() === creds[1]!.username.toLowerCase()) {
+  // Reject ASCII case-insensitive duplicate new usernames in 2P before inserting either row into SQLite.
+  if (autoRegIndices.length === 2 && foldAsciiLower(creds[0]!.username) === foldAsciiLower(creds[1]!.username)) {
     recordLoginFailure(world, clientIp, Date.now());
     sendLoginFail(session, 2);
     return;
@@ -488,6 +493,11 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
         if (validTw && r.remaining === 0) {
           const w = PacketWriter.withOpcode(6, 3);
           if (session.primary) {
+            if (mode === 2 && !session.players[1]) {
+              w.u8(1);
+              session.send(w);
+              return;
+            }
             if (!world.allowWriteBurst(session.primary.account.id)) {
               w.u8(1);
               session.send(w);
@@ -507,7 +517,7 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
             (!session.primary && world.db.findAccountByUsername(n1) !== null);
           const dup2 =
             mode === 2 &&
-            (n2.toLowerCase() === n1.toLowerCase() ||
+            (foldAsciiLower(n2) === foldAsciiLower(n1) ||
               world.containsFilteredWord(n2) ||
               world.db.isNicknameTaken(n2) ||
               (!session.players[1] && world.db.findAccountByUsername(n2) !== null));
@@ -1013,11 +1023,11 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
       session.send(deny);
       return;
     }
-    const cleanUid = e.userId.trim().toLowerCase();
+    const cleanUid = foldAsciiLower(e.userId.trim());
     if (
       cleanUid.length > 0 &&
-      cleanUid !== tok.username.toLowerCase() &&
-      cleanUid !== tok.nickname.toLowerCase()
+      cleanUid !== foldAsciiLower(tok.username) &&
+      cleanUid !== foldAsciiLower(tok.nickname)
     ) {
       recordLoginFailure(world, clientIp, now);
       const deny = PacketWriter.withOpcode(14, 3);
@@ -1034,9 +1044,7 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
     const account = world.db.getAccountById(tok.accountId);
     const character = world.db.getCharacterById(tok.charId);
     if (!account || !character || (account.ban_until !== null && account.ban_until > now)) {
-      if (account && account.ban_until !== null && account.ban_until > now) {
-        world.revokeAuthTokensForAccount(account.id);
-      }
+      world.revokeAuthTokensForAccount(tok.accountId);
       const deny = PacketWriter.withOpcode(14, 3);
       deny.u8(2);
       session.send(deny);
@@ -1377,11 +1385,11 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
       session.send(deny);
       return;
     }
-    const cleanUid = userId.trim().toLowerCase();
+    const cleanUid = foldAsciiLower(userId.trim());
     if (
       cleanUid.length > 0 &&
-      cleanUid !== tok.username.toLowerCase() &&
-      cleanUid !== tok.nickname.toLowerCase()
+      cleanUid !== foldAsciiLower(tok.username) &&
+      cleanUid !== foldAsciiLower(tok.nickname)
     ) {
       recordLoginFailure(world, clientIp, now);
       const deny = PacketWriter.withOpcode(14, 3);
@@ -1398,9 +1406,7 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
     const account = world.db.getAccountById(tok.accountId);
     const character = world.db.getCharacterById(tok.charId);
     if (!account || !character || (account.ban_until !== null && account.ban_until > now)) {
-      if (account && account.ban_until !== null && account.ban_until > now) {
-        world.revokeAuthTokensForAccount(account.id);
-      }
+      world.revokeAuthTokensForAccount(tok.accountId);
       const deny = PacketWriter.withOpcode(14, 3);
       deny.u8(2);
       session.send(deny);

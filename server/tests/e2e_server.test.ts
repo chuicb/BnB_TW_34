@@ -30631,4 +30631,279 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv110.stop();
     }
   });
+
+  test("127) Phase 111: CS 113 battle-consumable allowWriteBurst (subType 0/11/14 zero-stock SQLite DoS), null-safe & guild-cached buildSetPlayerOnPreparePacket, ASCII-only foldAsciiLower across CS 2/4/6/37 for fullwidth CP950 accounts, CS 4 1P mode=2 early skip & deleted-account authToken purge", async () => {
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    const srv111 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        squarePort: 0,
+        shopPort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        minPasswordLength: 4,
+        rateLimits: {
+          ...defCfg.rateLimits,
+          loginWindowMs: 60_000,
+          maxLoginFailsPerIp: 20,
+          maxRegistersPerIp: 20,
+          maxDupChecksPerIp: 30,
+          writeWindowMs: 60_000,
+          maxWritesPerWindow: 2,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    const waitNone = async (cli: TestClient, opcode: number, ms = 45) => {
+      expect(await cli.waitOpcode(opcode, ms).then(() => true, () => false)).toBe(false);
+    };
+    const drainAll = async (cli: TestClient) => {
+      while (true) {
+        try {
+          await cli.nextPacket(15);
+        } catch {
+          break;
+        }
+      }
+    };
+    try {
+      // 1) ASCII-only foldAsciiLower on CS 2 2P autoRegister: fullwidth "Ａp111" & "ａp111" are DISTINCT accounts!
+      const fwUp = "\uff21p111";
+      const fwLo = "\uff41p111";
+      const lc2p = await TestClient.open(srv111.ports.loginTcp);
+      openClients.push(lc2p);
+      const reg2p = PacketWriter.withOpcode(2, 2);
+      reg2p
+        .u8(2)
+        .encStr(fwUp, ENC_STR_KEY_USER)
+        .encStr("pw111a", ENC_STR_KEY_PASS)
+        .encStr(fwLo, ENC_STR_KEY_USER)
+        .encStr("pw111b", ENC_STR_KEY_PASS)
+        .raw(new Uint8Array(16))
+        .u32(0)
+        .u32(ipv4ToHostU32("127.0.0.1"));
+      lc2p.send(reg2p);
+      const sc4Fw = await lc2p.waitOpcode(4);
+      const fwTokens = parseSc4LoginOk(sc4Fw.reader);
+      expect(fwTokens).toHaveLength(2);
+      expect(srv111.db.findAccountByUsername(fwUp)?.username).toBe(fwUp);
+      expect(srv111.db.findAccountByUsername(fwLo)?.username).toBe(fwLo);
+      expect(srv111.world.registerAttemptsByIp.get("127.0.0.1")?.length).toBe(2);
+      lc2p.close();
+
+      // CS 6 handoff rejects cross-case fullwidth userId ("ａp111" with "Ａp111"'s authKey)
+      const chBad = await TestClient.open(srv111.ports.channelTcp);
+      openClients.push(chBad);
+      const bad6 = PacketWriter.withOpcode(6, 2);
+      bad6.u8(1).str(fwLo).u32(fwTokens[0]!.authKey);
+      chBad.send(bad6);
+      expect((await chBad.waitOpcode(14)).reader.u8()).toBe(2);
+      chBad.close();
+
+      // CS 6 handoff accepts deleted account check AND immediately revokes orphaned authToken!
+      const fwAccUp = srv111.db.findAccountByUsername(fwUp)!;
+      expect(srv111.world.authTokens.has(fwTokens[0]!.authKey)).toBe(true);
+      srv111.db.deleteAccount(fwAccUp.id);
+      const chDel = await TestClient.open(srv111.ports.channelTcp);
+      openClients.push(chDel);
+      const del6 = PacketWriter.withOpcode(6, 2);
+      del6.u8(1).str(fwUp).u32(fwTokens[0]!.authKey);
+      chDel.send(del6);
+      expect((await chDel.waitOpcode(14)).reader.u8()).toBe(2);
+      expect(srv111.world.authTokens.has(fwTokens[0]!.authKey)).toBe(false);
+      chDel.close();
+
+      // CS 37 shop handoff rejects cross-case fullwidth userId ("Ａp111" with "ａp111"'s authKey),
+      // then also revokes orphaned authToken on deleted account!
+      const shBad = await TestClient.open(srv111.ports.shopTcp);
+      openClients.push(shBad);
+      const bad37 = PacketWriter.withOpcode(37, 2);
+      bad37.u8(1).u8(1).str(fwUp).u32(fwTokens[1]!.authKey).u8(0).u32(0);
+      shBad.send(bad37);
+      expect((await shBad.waitOpcode(14)).reader.u8()).toBe(2);
+      shBad.close();
+
+      const fwAccLo = srv111.db.findAccountByUsername(fwLo)!;
+      expect(srv111.world.authTokens.has(fwTokens[1]!.authKey)).toBe(true);
+      srv111.db.deleteAccount(fwAccLo.id);
+      const shDel = await TestClient.open(srv111.ports.shopTcp);
+      openClients.push(shDel);
+      const del37 = PacketWriter.withOpcode(37, 2);
+      del37.u8(1).u8(1).str(fwLo).u32(fwTokens[1]!.authKey).u8(0).u32(0);
+      shDel.send(del37);
+      expect((await shDel.waitOpcode(14)).reader.u8()).toBe(2);
+      expect(srv111.world.authTokens.has(fwTokens[1]!.authKey)).toBe(false);
+      shDel.close();
+
+      // CS 4 Beanfun 2P registration allows distinct fullwidth ("Ａbf1" vs "ａbf1"), still rejects ASCII dup ("AscBf" vs "ascbf")
+      const lcBf = await TestClient.open(srv111.ports.loginTcp);
+      openClients.push(lcBf);
+      const bfAscDup = PacketWriter.withOpcode(4, 2);
+      bfAscDup.u8(2).str("AscBf").u8(0).str("ascbf").u8(1);
+      lcBf.send(bfAscDup);
+      expect((await lcBf.waitOpcode(6)).reader.u8()).toBe(1);
+
+      const bfFwOk = PacketWriter.withOpcode(4, 2);
+      bfFwOk.u8(2).str("\uff21bf1").u8(0).str("\uff41bf1").u8(1);
+      lcBf.send(bfFwOk);
+      expect((await lcBf.waitOpcode(6)).reader.u8()).toBe(0);
+      expect(srv111.db.findAccountByUsername("\uff21bf1")).not.toBeNull();
+      expect(srv111.db.findAccountByUsername("\uff41bf1")).not.toBeNull();
+
+      // 2) Authenticated 1P CS 4 mode=2 returns SC 6(1) BEFORE allowWriteBurst & DB nickname checks
+      await srv111.db.createAccount("p111_1p", "pw111", "p111_1p");
+      const auth1p = PacketWriter.withOpcode(2, 2);
+      auth1p
+        .u8(1)
+        .encStr("p111_1p", ENC_STR_KEY_USER)
+        .encStr("pw111", ENC_STR_KEY_PASS)
+        .raw(new Uint8Array(16))
+        .u32(0)
+        .u32(ipv4ToHostU32("127.0.0.1"));
+      lcBf.send(auth1p);
+      expect((await lcBf.waitOpcode(4)).reader.u8()).toBe(0);
+
+      let nickChecks = 0;
+      const origNickTaken = srv111.db.isNicknameTaken.bind(srv111.db);
+      srv111.db.isNicknameTaken = (n: string) => {
+        nickChecks++;
+        return origNickTaken(n);
+      };
+      const wRlBefore1p = srv111.world.metrics.writeRateLimited;
+      for (let i = 0; i < 4; i++) {
+        const m2 = PacketWriter.withOpcode(4, 2);
+        m2.u8(2).str(`p111_ra${i}`).u8(0).str(`p111_rb${i}`).u8(1);
+        lcBf.send(m2);
+        expect((await lcBf.waitOpcode(6)).reader.u8()).toBe(1);
+      }
+      expect(nickChecks).toBe(0);
+      expect(srv111.world.metrics.writeRateLimited).toBe(wRlBefore1p);
+      srv111.db.isNicknameTaken = origNickTaken;
+      lcBf.close();
+
+      // 3) Null-safe & guild-cached buildSetPlayerOnPreparePacket (room join + CS 151 resync)
+      const uH = await loginAndEnterChannel(srv111, "p111_h", "pw111h", 1);
+      const uG = await loginAndEnterChannel(srv111, "p111_g", "pw111g", 1);
+      const uGhost = await loginAndEnterChannel(srv111, "p111_ghost", "pw111x", 1);
+      openClients.push(uH.chClient, uG.chClient, uGhost.chClient);
+      const chH = srv111.db.getCharacterByNickname("p111_h")!;
+      const chG = srv111.db.getCharacterByNickname("p111_g")!;
+      const chGhost = srv111.db.getCharacterByNickname("p111_ghost")!;
+      const g111 = srv111.db.createGuild(chH.id, "P111Gld", "d", "n", "P111")!;
+      srv111.db.addGuildRequest(g111.id, chG.id);
+      srv111.db.approveGuildRequest(g111.id, "p111_g");
+      srv111.world.syncCharacterCache(chH.id);
+      srv111.world.syncCharacterCache(chG.id);
+
+      const mk = PacketWriter.withOpcode(75, 2);
+      mk.str("P111Rm").str("").u8(1).u8(0).u8(0).u32(1);
+      uH.chClient.send(mk);
+      expect((await uH.chClient.waitOpcode(82)).reader.u8()).toBe(0);
+      const sessH = srv111.world.findActiveGameplay(chH.id)!;
+      const rm = srv111.world.getRoom(sessH.channelId, sessH.roomId!)!;
+
+      const joinPkt = () => {
+        const j = PacketWriter.withOpcode(76, 2);
+        j.u16(rm.roomId).u32(rm.roomKey).str("").u8(1).u8(0);
+        return j;
+      };
+      uG.chClient.send(joinPkt());
+      expect((await uG.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+      uGhost.chClient.send(joinPkt());
+      expect((await uGhost.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+      await drainAll(uH.chClient);
+      await drainAll(uG.chClient);
+
+      // Simulate admin deleting uGhost's account while uGhost is still slotted in the waiting room
+      srv111.db.deleteAccount(chGhost.account_id);
+      const errBefore = srv111.world.metrics.handlerErrors;
+      let guildNameQueries = 0;
+      const origGetGuildName = srv111.db.getGuildName.bind(srv111.db);
+      srv111.db.getGuildName = (gid: number) => {
+        guildNameQueries++;
+        return origGetGuildName(gid);
+      };
+      // (a) CS 151 resync skips deleted ghost slot without throwing & caches guild name across shared-guild slots
+      uH.chClient.send(PacketWriter.withOpcode(151, 2));
+      await uH.chClient.waitOpcode(103); // host slot
+      await uH.chClient.waitOpcode(103); // guest slot (deleted ghost slot skipped without throwing!)
+      await waitNone(uH.chClient, 103, 40);
+      expect(srv111.world.metrics.handlerErrors).toBe(errBefore);
+      expect(guildNameQueries).toBeLessThanOrEqual(1);
+
+      // (b) New joiner entering while deleted ghost slot occupies room also succeeds null-safely with guild lookup cached
+      const uJoiner = await loginAndEnterChannel(srv111, "p111_j", "pw111j", 1);
+      openClients.push(uJoiner.chClient);
+      guildNameQueries = 0;
+      uJoiner.chClient.send(joinPkt());
+      expect((await uJoiner.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+      await uJoiner.chClient.waitOpcode(103);
+      await uJoiner.chClient.waitOpcode(103);
+      await uJoiner.chClient.waitOpcode(103); // joiner's own slot
+      await waitNone(uJoiner.chClient, 103, 40);
+      expect(srv111.world.metrics.handlerErrors).toBe(errBefore);
+      expect(guildNameQueries).toBeLessThanOrEqual(1);
+      srv111.db.getGuildName = origGetGuildName;
+      uJoiner.chClient.close();
+      uGhost.chClient.close();
+      await Bun.sleep(25);
+
+      // 4) CS 113 battle-consumable allowWriteBurst (subType 0 / 11 / 14 zero-stock SQLite tx throttle)
+      const rdy = PacketWriter.withOpcode(84, 2);
+      rdy.u8(1);
+      uG.chClient.send(rdy);
+      await Bun.sleep(20);
+      const st = PacketWriter.withOpcode(93, 2);
+      st.u32(1).u32(0).u8(0).u32(1);
+      uH.chClient.send(st);
+      await uH.chClient.waitOpcode(115);
+      await uG.chClient.waitOpcode(115);
+      uH.chClient.send(PacketWriter.withOpcode(130, 2));
+      uG.chClient.send(PacketWriter.withOpcode(130, 2));
+      await uH.chClient.waitOpcode(137);
+      await drainAll(uH.chClient);
+
+      srv111.world.writeAttemptsByAccount.clear();
+      const wRlBattle0 = srv111.world.metrics.writeRateLimited;
+      // 1st: subType=0 (freeCnt=0, shopCnt=1, unowned itemId=999999) -> consumes write slot 1/2 (returns 0 -> no SC 147)
+      const b0 = PacketWriter.withOpcode(113, 2);
+      b0.u8((0 << 4) | 0).u16(10).u16(10).u8(0).u8(0).u8(1).u32(999_999);
+      uH.chClient.send(b0);
+      // 2nd: subType=11 (couple needle, unowned itemId=999999) -> consumes write slot 2/2 (returns 0 -> no SC 147)
+      const b11 = PacketWriter.withOpcode(113, 2);
+      b11.u8((11 << 4) | 0).u16(10).u16(10).u8(1).u32(999_999);
+      uH.chClient.send(b11);
+      // 3rd: subType=14 (rescue coin with freeCnt=1 AND shopCnt=1) -> throttled (-1), must NOT relay SC 147!
+      const b14 = PacketWriter.withOpcode(113, 2);
+      b14.u8((14 << 4) | 0).u16(10).u16(10).u8(1).u8(0).u8(1).u32(999_999);
+      uH.chClient.send(b14);
+      // 4th: subType=0 with freeCnt=1, shopCnt=1 -> also throttled (-1)!
+      const b0Free = PacketWriter.withOpcode(113, 2);
+      b0Free.u8((0 << 4) | 0).u16(10).u16(10).u8(1).u8(0).u8(1).u32(999_999);
+      uH.chClient.send(b0Free);
+      await waitNone(uH.chClient, 147, 60);
+      expect(srv111.world.metrics.writeRateLimited).toBe(wRlBattle0 + 2);
+      // Pure free item (shopCnt=0) still works immediately without touching allowWriteBurst!
+      const b0PureFree = PacketWriter.withOpcode(113, 2);
+      b0PureFree.u8((0 << 4) | 0).u16(10).u16(10).u8(1).u8(0).u8(0);
+      uH.chClient.send(b0PureFree);
+      await uH.chClient.waitOpcode(147);
+      expect(srv111.world.metrics.writeRateLimited).toBe(wRlBattle0 + 2);
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv111.stop();
+    }
+  });
 });

@@ -714,9 +714,11 @@ function placeSessionIntoRoom(
   session.send(p111);
 
   // 3. Send existing occupied, closed, and AI slots to the joiner so slot views match server state
+  const getGuildNameCached = world.db.createGuildNameLookup();
   for (const sl of room.slots) {
     if (sl.state === "player" && !assigned.includes(sl)) {
-      session.send(buildSetPlayerOnPreparePacket(world, room, sl));
+      const pkt = buildSetPlayerOnPreparePacket(world, room, sl, getGuildNameCached);
+      if (pkt) session.send(pkt);
     } else if (sl.slotIdx < room.maxPlayers && sl.state === "closed") {
       const p109 = PacketWriter.withOpcode(109, 3);
       p109.u8(((sl.slotIdx & 0x0f) << 4) | 1);
@@ -733,7 +735,8 @@ function placeSessionIntoRoom(
 
   // 4. Broadcast the newly assigned slot(s) to everyone in the room (including joiner!)
   for (const sl of assigned) {
-    const pkt = buildSetPlayerOnPreparePacket(world, room, sl);
+    const pkt = buildSetPlayerOnPreparePacket(world, room, sl, getGuildNameCached);
+    if (!pkt) continue;
     for (const member of world.getRoomSessions(room)) {
       member.send(pkt);
     }
@@ -743,8 +746,14 @@ function placeSessionIntoRoom(
   broadcastRoomUpdate(world, room);
 }
 
-export function buildSetPlayerOnPreparePacket(world: WorldState, room: GameRoom, sl: RoomSlot): PacketWriter {
-  const ch = world.db.getCharacterById(sl.charId)!;
+export function buildSetPlayerOnPreparePacket(
+  world: WorldState,
+  room: GameRoom,
+  sl: RoomSlot,
+  getGuildName?: (guildId: number) => string,
+): PacketWriter | null {
+  const ch = world.db.getCharacterById(sl.charId);
+  if (!ch) return null;
   const now = Date.now();
   const inv = world.db.getEquippedInventory(sl.charId, now);
   const w = PacketWriter.withOpcode(103, 3);
@@ -756,7 +765,7 @@ export function buildSetPlayerOnPreparePacket(world: WorldState, room: GameRoom,
     ready: sl.ready,
     isHost: sl.slotIdx === room.hostSlot,
     character: ch,
-    guildName: world.db.getGuildName(ch.guild_id),
+    guildName: getGuildName ? getGuildName(ch.guild_id) : world.db.getGuildName(ch.guild_id),
     channelType: room.channelType,
     accessory: buildSlotAccessoryFromInventory(inv, now),
   });
@@ -1493,9 +1502,11 @@ export function handleResyncRoom(world: WorldState, session: ClientSession): voi
   const room = getSessionRoom(world, session);
   if (!room || room.isPlaying || !session.primary) return;
   if (!world.allowQueryBurst(session.primary.account.id)) return;
+  const getGuildNameCached = world.db.createGuildNameLookup();
   for (const sl of room.slots) {
     if (sl.state === "player") {
-      session.send(buildSetPlayerOnPreparePacket(world, room, sl));
+      const pkt = buildSetPlayerOnPreparePacket(world, room, sl, getGuildNameCached);
+      if (pkt) session.send(pkt);
     }
   }
 }
