@@ -278,6 +278,7 @@ export function handleCreateRoom(world: WorldState, session: ClientSession, r: P
 
   title = world.filterChat(title.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 40));
   password = password.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 16);
+  if (!VALID_GAME_MODES.has(gameMode)) gameMode = 0;
 
   const kind: GameRoom["kind"] = isExchangeChannel(session.channelType)
     ? exchangeSubFlag !== 0
@@ -298,9 +299,9 @@ export function handleCreateRoom(world: WorldState, session: ClientSession, r: P
     return;
   }
   const curCh = world.getChannel(session.channelId);
-  if (!curCh || curCh.isSquare) {
+  if (!curCh || curCh.isSquare || isSessionInPlayingRoom(world, session)) {
     const err = PacketWriter.withOpcode(82, 3);
-    err.u8(1); // not attached to a room-hosting channel (e.g. post C->S 12 select_server)
+    err.u8(1); // not attached to a room-hosting channel or currently inside an active match
     session.send(err);
     return;
   }
@@ -348,9 +349,9 @@ export function handleCreatePracticeRoom(world: WorldState, session: ClientSessi
     return;
   }
   const curCh = world.getChannel(session.channelId);
-  if (!curCh || curCh.isSquare || isExchangeChannel(session.channelType)) {
+  if (!curCh || curCh.isSquare || isExchangeChannel(session.channelType) || isSessionInPlayingRoom(world, session)) {
     const err = PacketWriter.withOpcode(90, 3);
-    err.u8(1); // practice rooms only allowed on active battle channels
+    err.u8(1); // practice rooms only allowed on active battle channels outside active matches
     session.send(err);
     return;
   }
@@ -415,6 +416,11 @@ export function handleJoinRoom(world: WorldState, session: ClientSession, r: Pac
   if (charIds.length === 0 && r.remaining >= 1) {
     const pCnt = Math.min(2, Math.max(1, r.u8()));
     for (let i = 0; i < pCnt && r.remaining >= 1; i++) charIds.push(r.u8());
+  }
+
+  if (isSessionInPlayingRoom(world, session) || (session.service === "channel" && session.channelId <= 0)) {
+    sendJoinFail(session, 2); // CantJoinRoom (mid-match or detached select_server)
+    return;
   }
 
   const now = Date.now();
@@ -508,7 +514,7 @@ export function handleQuickJoin(world: WorldState, session: ClientSession, r: Pa
   for (let i = 0; i < pCnt && r.remaining >= 1; i++) charIds.push(r.u8());
   const preferredMode = r.remaining >= 1 ? r.u8() : 0xff;
   const curCh = world.getChannel(session.channelId);
-  if (!curCh || curCh.isSquare) {
+  if (!curCh || curCh.isSquare || isSessionInPlayingRoom(world, session)) {
     const fail = PacketWriter.withOpcode(84, 3);
     fail.u8(2); // CantFindEmptyRoom
     session.send(fail);
@@ -541,11 +547,8 @@ export function handleQuickJoin(world: WorldState, session: ClientSession, r: Pa
 
 /** C->S 81: Return from shop/market to previous room if still open. */
 export function handleReturnToRoom(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated || r.remaining < 6) return;
-  if (
-    session.roomId !== null &&
-    world.getRoom(session.roomChannelId ?? session.channelId, session.roomId)?.isPlaying
-  ) {
+  if (!session.isAuthenticated || session.channelId <= 0 || r.remaining < 6) return;
+  if (isSessionInPlayingRoom(world, session)) {
     return; // Never teleport out of an active match or emit lobby S->C 70/85 into CGameStage
   }
   const prevId = r.u16();
@@ -605,6 +608,7 @@ function placeSessionIntoRoom(
     slot.alive = true;
     slot.trapped = false;
     slot.kills = 0;
+    slot.deaths = 0;
     slot.loaded = false;
     slot.endAcked = false;
     slot.isCaptain = false;
@@ -747,6 +751,7 @@ export function buildSetPlayerOnPreparePacket(world: WorldState, room: GameRoom,
 
 /** C->S 78: Leave current room back to lobby (or square for Square PK sockets). */
 export function handleLeaveRoom(world: WorldState, session: ClientSession): void {
+  if (session.service === "channel" && session.channelId <= 0 && session.roomId === null) return;
   leaveCurrentRoom(world, session);
   session.stage = session.service === "square" ? "square" : "lobby";
   if (session.service !== "square") {
@@ -784,7 +789,11 @@ export function leaveCurrentRoom(world: WorldState, session: ClientSession, reas
       sl.charId = 0;
       sl.ready = false;
       sl.alive = false;
+      sl.trapped = false;
+      sl.kills = 0;
+      sl.deaths = 0;
       sl.loaded = false;
+      sl.endAcked = false;
       sl.isCaptain = false;
       sl.exchangeOffer = undefined;
     } else if (room.kind === "exchange" && sl.exchangeOffer) {
@@ -964,7 +973,7 @@ export function syncBattleRoomMaxPlayers(world: WorldState, room: GameRoom, allo
 /** C->S 86: Host changes selected map -> S->C 111 (sub_4FA2E6: u16 mapCode, u32 mapId). */
 export function handleSelectMap(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
-  if (!room || room.isPlaying || r.remaining < 2) return;
+  if (!room || room.isPlaying || room.kind === "exchange" || room.kind === "chatting" || r.remaining < 2) return;
   const mapCode = r.u16();
   const mapId = r.remaining >= 4 ? r.u32() : mapCode;
   if (world.config.strictMapValidation && !world.mapDefMap.has(mapId)) {
@@ -1057,8 +1066,14 @@ export function handleSetAiSlot(world: WorldState, session: ClientSession, r: Pa
     if (sl.state !== "ai") return;
     sl.state = "open";
     sl.ready = false;
+    sl.kills = 0;
+    sl.deaths = 0;
+    sl.trapped = false;
   } else {
     sl.state = "ai";
+    sl.kills = 0;
+    sl.deaths = 0;
+    sl.trapped = false;
     sl.selectedChar = levelOrAction & 0x3f;
     sl.teamId = teamOrPrev & 0x07;
     sl.aiDifficulty = Math.max(1, ((teamOrPrev >> 4) & 0x0f) || levelOrAction || 1);
@@ -1571,6 +1586,10 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
   cancel.u8(6);
   cancel.str(myChar?.nickname ?? "");
   for (const s of world.getRoomSessions(room)) s.send(cancel);
+}
+
+function isSessionInPlayingRoom(world: WorldState, session: ClientSession): boolean {
+  return Boolean(getSessionRoom(world, session)?.isPlaying);
 }
 
 function getSessionRoom(world: WorldState, session: ClientSession): GameRoom | null {

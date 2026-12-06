@@ -1874,19 +1874,19 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     const a = await loginAndEnterChannel(srv, "exA", "pwA");
     const b = await loginAndEnterChannel(srv, "exB", "pwB");
 
-    // Quick join with specific unused mode 9 -> S->C 84 code 2 (CantFindEmptyRoom)
+    // Quick join with specific unused valid mode 11 (CHedgehogComponent) -> S->C 84 code 2 (CantFindEmptyRoom)
     const qf = PacketWriter.withOpcode(77, 2);
     qf.u8(1);
     qf.u8(0);
-    qf.u8(9);
+    qf.u8(11);
     b.chClient.send(qf);
     expect((await b.chClient.waitOpcode(84)).reader.u8()).toBe(2);
 
-    // exA creates mode-9 open room
+    // exA creates mode-11 open room
     const cr = PacketWriter.withOpcode(75, 2);
     cr.str("交易測試房");
     cr.str("");
-    cr.u8(9);
+    cr.u8(11);
     cr.u8(1);
     cr.u8(0);
     cr.u32(1);
@@ -1896,17 +1896,17 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     const rid = p82.reader.u16();
     const rkey = p82.reader.u32();
 
-    // exB quick-joins mode 9 -> S->C 84 (u8 0, u16 id, u32 key, u8 mode, u8 hostSlot)
+    // exB quick-joins mode 11 -> S->C 84 (u8 0, u16 id, u32 key, u8 mode, u8 hostSlot)
     const qok = PacketWriter.withOpcode(77, 2);
     qok.u8(1);
     qok.u8(1);
-    qok.u8(9);
+    qok.u8(11);
     b.chClient.send(qok);
     const p84 = await b.chClient.waitOpcode(84);
     expect(p84.reader.u8()).toBe(0);
     expect(p84.reader.u16()).toBe(rid);
     expect(p84.reader.u32()).toBe(rkey);
-    expect(p84.reader.u8()).toBe(9);
+    expect(p84.reader.u8()).toBe(11);
     expect(p84.reader.u8()).toBe(0);
 
     // Atomic CExchangeStage swap: exA offers 500 lucci + 1 item, exB offers 200 lucci
@@ -23348,6 +23348,226 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       }
     } finally {
       srv86.stop();
+    }
+  });
+
+  test("103) Phase 87: shop CS 6 stage=\"shop\", CS 75 gameMode whitelist, mid-match CS 75/76/77/80 block, detached CS 76/78/81/82/324 guards, exchange CS 86 block, slot deaths/AI reset & case-insensitive coupon APIs", async () => {
+    const srv87 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+      }),
+    );
+    const pingSync = async (cli: TestClient, seq = 87): Promise<number[]> => {
+      const p = PacketWriter.withOpcode(13, 2);
+      p.u32(seq);
+      cli.send(p);
+      const ops: number[] = [];
+      for (let i = 0; i < 60; i++) {
+        const pkt = await cli.nextPacket(1000);
+        if (pkt.opcode === 18) break;
+        ops.push(pkt.opcode);
+      }
+      return ops;
+    };
+    try {
+      const a = await loginAndEnterChannel(srv87, "p87_a", "pw1234", 1);
+      const b = await loginAndEnterChannel(srv87, "p87_b", "pw1234", 1);
+      const c = await loginAndEnterChannel(srv87, "p87_c", "pw1234", 1);
+      const ex = await loginAndEnterChannel(srv87, "p87_ex", "pw1234", 4);
+      const chA = srv87.db.getCharacterByNickname("p87_a")!;
+      const chC = srv87.db.getCharacterByNickname("p87_c")!;
+      const sessA = [...srv87.world.sessions].find((s) => !s.closed && s.service === "channel" && s.primary?.character.id === chA.id)!;
+      const sessC = [...srv87.world.sessions].find((s) => !s.closed && s.service === "channel" && s.primary?.character.id === chC.id)!;
+      let badShop: TestClient | null = null;
+      try {
+        // 1) Legacy C->S 6 auth (CA.exe sub_6619F7) on Shop TCP sets stage === "shop" (NOT "lobby")
+        badShop = await TestClient.open(srv87.ports.shopTcp);
+        const cs6 = PacketWriter.withOpcode(6, 2);
+        cs6.u8(1); cs6.str("p87_a"); cs6.u32(a.authKey);
+        badShop.send(cs6);
+        await badShop.waitOpcode(78, 1000);
+        const shopSess = [...srv87.world.sessions].find((s) => !s.closed && s.service === "shop");
+        expect(shopSess?.isAuthenticated).toBe(true);
+        expect(shopSess?.stage).toBe("shop");
+        badShop.close();
+        badShop = null;
+
+        // 2) CS 75 unknown gameMode (99) normalized to 0 (VALID_GAME_MODES)
+        const mkBad = PacketWriter.withOpcode(75, 2);
+        mkBad.str("P87模式"); mkBad.str(""); mkBad.u8(99); mkBad.u8(1); mkBad.u8(0);
+        c.chClient.send(mkBad);
+        const r82c = (await c.chClient.waitOpcode(82, 1000)).reader;
+        expect(r82c.u8()).toBe(0);
+        const openRid = r82c.u16();
+        const openRkey = r82c.u32();
+        const openRoom = srv87.world.getRoom(1, openRid)!;
+        expect(openRoom.gameMode).toBe(0);
+
+        // 3) Exchange/chatting room blocks CS 86 handleSelectMap
+        const mkEx = PacketWriter.withOpcode(75, 2);
+        mkEx.u8(0); mkEx.str("P87交易"); mkEx.u8(1); mkEx.u8(0);
+        ex.chClient.send(mkEx);
+        const r82ex = (await ex.chClient.waitOpcode(82, 1000)).reader;
+        expect(r82ex.u8()).toBe(0);
+        r82ex.u8(); // isChatting
+        const exRid = r82ex.u16();
+        const exRoom = srv87.world.getRoom(4, exRid)!;
+        const origMapId = exRoom.mapId;
+        await pingSync(ex.chClient, 871);
+        const selEx = PacketWriter.withOpcode(86, 2); selEx.u16(9); selEx.u32(9);
+        ex.chClient.send(selEx);
+        expect(await pingSync(ex.chClient, 872)).not.toContain(111);
+        expect(exRoom.mapId).toBe(origMapId);
+
+        // 4) Mid-match CS 75/76/77/80 are all rejected without teleporting player out of active match
+        const mk = PacketWriter.withOpcode(75, 2);
+        mk.str("P87對戰"); mk.str(""); mk.u8(0); mk.u8(1); mk.u8(0);
+        a.chClient.send(mk);
+        const r82a = (await a.chClient.waitOpcode(82, 1000)).reader;
+        expect(r82a.u8()).toBe(0);
+        const rid = r82a.u16();
+        const rkey = r82a.u32();
+        const jb = PacketWriter.withOpcode(76, 2);
+        jb.u16(rid); jb.u32(rkey); jb.str(""); jb.u8(1); jb.u8(0);
+        b.chClient.send(jb);
+        expect((await b.chClient.waitOpcode(83, 1000)).reader.u8()).toBe(0);
+        const tmb = PacketWriter.withOpcode(87, 2); tmb.u8(1);
+        b.chClient.send(tmb);
+        const rdb = PacketWriter.withOpcode(85, 2); rdb.u8(1);
+        b.chClient.send(rdb);
+        await pingSync(b.chClient, 873);
+        const st = PacketWriter.withOpcode(93, 2); st.u32(1);
+        a.chClient.send(st);
+        await a.chClient.waitOpcode(115, 1000);
+        await b.chClient.waitOpcode(115, 1000);
+
+        const battleRoom = srv87.world.getRoom(1, rid)!;
+        battleRoom.slots[1]!.deaths = 7;
+        battleRoom.slots[1]!.kills = 3;
+        battleRoom.slots[1]!.trapped = true;
+
+        const m75 = PacketWriter.withOpcode(75, 2);
+        m75.str("escape"); m75.str(""); m75.u8(0); m75.u8(1); m75.u8(0);
+        a.chClient.send(m75);
+        expect((await a.chClient.waitOpcode(82, 1000)).reader.u8()).toBe(1);
+
+        const m76 = PacketWriter.withOpcode(76, 2);
+        m76.u16(openRid); m76.u32(openRkey); m76.str(""); m76.u8(1); m76.u8(0);
+        a.chClient.send(m76);
+        expect((await a.chClient.waitOpcode(83, 1000)).reader.u8()).toBe(2);
+
+        const m77 = PacketWriter.withOpcode(77, 2); m77.u8(1); m77.u8(0); m77.u8(0xff);
+        a.chClient.send(m77);
+        expect((await a.chClient.waitOpcode(84, 1000)).reader.u8()).toBe(2);
+
+        const m80 = PacketWriter.withOpcode(80, 2); m80.u8(1); m80.u8(0); m80.u32(1);
+        a.chClient.send(m80);
+        expect((await a.chClient.waitOpcode(90, 1000)).reader.u8()).toBe(1);
+
+        expect(sessA.roomId).toBe(rid);
+        expect(battleRoom.isPlaying).toBe(true);
+
+        // 5) Explicit CS 78 leave clears slot kills/deaths/trapped/endAcked immediately
+        b.chClient.send(PacketWriter.withOpcode(78, 2));
+        await b.chClient.waitOpcode(70, 1000);
+        expect(battleRoom.slots[1]!.deaths).toBe(0);
+        expect(battleRoom.slots[1]!.kills).toBe(0);
+        expect(battleRoom.slots[1]!.trapped).toBe(false);
+        expect(battleRoom.slots[1]!.endAcked).toBe(false);
+
+        // placeSessionIntoRoom & CS 89 handleSetAiSlot also zero stale kills/deaths/trapped
+        openRoom.slots[1]!.deaths = 9;
+        const jb2 = PacketWriter.withOpcode(76, 2);
+        jb2.u16(openRid); jb2.u32(openRkey); jb2.str(""); jb2.u8(1); jb2.u8(0);
+        b.chClient.send(jb2);
+        expect((await b.chClient.waitOpcode(83, 1000)).reader.u8()).toBe(0);
+        expect(openRoom.slots[1]!.deaths).toBe(0);
+
+        openRoom.slots[2]!.kills = 4;
+        openRoom.slots[2]!.deaths = 5;
+        openRoom.slots[2]!.trapped = true;
+        const addAi = PacketWriter.withOpcode(89, 2); addAi.u8(0); addAi.u8(2); addAi.u8(1); addAi.u8(0x11);
+        c.chClient.send(addAi);
+        await pingSync(c.chClient, 8735);
+        expect(openRoom.slots[2]!.state).toBe("ai");
+        expect(openRoom.slots[2]!.kills).toBe(0);
+        expect(openRoom.slots[2]!.deaths).toBe(0);
+        expect(openRoom.slots[2]!.trapped).toBe(false);
+
+        openRoom.slots[2]!.kills = 2;
+        openRoom.slots[2]!.deaths = 3;
+        openRoom.slots[2]!.trapped = true;
+        const rmAi = PacketWriter.withOpcode(89, 2); rmAi.u8(0); rmAi.u8(2); rmAi.u8(0xff); rmAi.u8(0);
+        c.chClient.send(rmAi);
+        await pingSync(c.chClient, 8736);
+        expect(openRoom.slots[2]!.state).toBe("open");
+        expect(openRoom.slots[2]!.kills).toBe(0);
+        expect(openRoom.slots[2]!.deaths).toBe(0);
+        expect(openRoom.slots[2]!.trapped).toBe(false);
+
+        // 6) Detached channelId=0 blocks CS 76 (even with Square reservation!), CS 78, CS 81, CS 82 & CS 324 stage flip
+        srv87.world.squareReservedRooms.set(`${openRid}:${openRkey}`, {
+          channelId: 1,
+          allowedCharIds: new Set([chC.id]),
+          createdAt: Date.now(),
+        });
+        c.chClient.send(PacketWriter.withOpcode(12, 2));
+        await c.chClient.waitOpcode(10, 1000);
+        expect(sessC.channelId).toBe(0);
+        expect(sessC.stage).toBe("select_server");
+        await pingSync(c.chClient, 874);
+
+        const d76 = PacketWriter.withOpcode(76, 2);
+        d76.u16(openRid); d76.u32(openRkey); d76.str(""); d76.u8(1); d76.u8(0);
+        c.chClient.send(d76);
+        expect((await c.chClient.waitOpcode(83, 1000)).reader.u8()).toBe(2);
+        expect(sessC.roomId).toBeNull();
+
+        c.chClient.send(PacketWriter.withOpcode(78, 2));
+        const d81 = PacketWriter.withOpcode(81, 2); d81.u16(openRid); d81.u32(openRkey);
+        c.chClient.send(d81);
+        c.chClient.send(PacketWriter.withOpcode(82, 2));
+        c.chClient.send(PacketWriter.withOpcode(324, 2));
+        const detOps = await pingSync(c.chClient, 875);
+        expect(detOps).not.toContain(70);
+        expect(detOps).not.toContain(256);
+        expect(detOps).not.toContain(21);
+        expect(sessC.stage).toBe("select_server");
+
+        // 7) Case-insensitive coupon DB APIs (getCouponByCode, redeemCoupon, deleteCoupon & adminCli delete-coupon)
+        await runAdminCommand(srv87.db, ["create-coupon", "mixedCode87", "1001", "--qty", "2", "--max-uses", "5"]);
+        expect(srv87.db.getCouponByCode("mixedcode87")?.code).toBe("MIXEDCODE87");
+        const red1 = srv87.db.redeemCoupon(chA.account_id, chA.id, "  mixedCode87 ");
+        expect(red1.ok).toBe(true);
+        // Same account cannot redeem again under different casing (canonical coupon.code recorded)
+        const redDup = srv87.db.redeemCoupon(chA.account_id, chA.id, "MIXEDCODE87");
+        expect(redDup.ok).toBe(false);
+        if (!redDup.ok) expect(redDup.errCode).toBe(3);
+        expect(await runAdminCommand(srv87.db, ["delete-coupon", "mixedcode87"])).toContain("Deleted");
+        expect(srv87.db.getCouponByCode("MIXEDCODE87")).toBeNull();
+        expect(srv87.db.getCouponByCode("   ")).toBeNull();
+        expect(srv87.db.deleteCoupon("   ")).toBe(false);
+        const redBlank = srv87.db.redeemCoupon(chA.account_id, chA.id, "   ");
+        expect(redBlank.ok).toBe(false);
+        await runAdminCommand(srv87.db, ["create-coupon", "pkgMix87", "8001", "--max-uses", "2"]);
+        const pkgRed = srv87.db.redeemCoupon(chC.account_id, chC.id, "pkgmix87");
+        expect(pkgRed.ok).toBe(true);
+        expect(srv87.db.deleteCoupon("pkgMix87")).toBe(true);
+      } finally {
+        badShop?.close();
+        a.chClient.close();
+        b.chClient.close();
+        c.chClient.close();
+        ex.chClient.close();
+      }
+    } finally {
+      srv87.stop();
     }
   });
 });

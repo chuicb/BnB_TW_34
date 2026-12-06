@@ -956,7 +956,7 @@ export class GameDatabase {
     if (!trimmed) return null;
     return (
       (this.db
-        .query("SELECT code, item_id, quantity, days, max_uses, used_count, expires_at FROM coupons WHERE code = ?")
+        .query("SELECT code, item_id, quantity, days, max_uses, used_count, expires_at FROM coupons WHERE code = ? COLLATE NOCASE")
         .get(trimmed) as CouponRow | null) ?? null
     );
   }
@@ -979,9 +979,11 @@ export class GameDatabase {
   ): { ok: true; item: InventoryRow; items: InventoryRow[]; days: number } | { ok: false; errCode: number } {
     return this.db.transaction(() => {
       const now = opts?.now !== undefined && Number.isFinite(opts.now) ? Math.trunc(opts.now) : Date.now();
+      const trimmed = code.trim();
+      if (!trimmed) return { ok: false, errCode: 1 } as const;
       const coupon = this.db
-        .query("SELECT code, item_id, quantity, days, max_uses, used_count, expires_at FROM coupons WHERE code = ?")
-        .get(code) as CouponRow | null;
+        .query("SELECT code, item_id, quantity, days, max_uses, used_count, expires_at FROM coupons WHERE code = ? COLLATE NOCASE")
+        .get(trimmed) as CouponRow | null;
       if (!coupon) return { ok: false, errCode: 1 } as const;
       if (coupon.used_count >= coupon.max_uses) return { ok: false, errCode: 2 } as const;
       if (coupon.expires_at > 0 && now >= coupon.expires_at) return { ok: false, errCode: 2 } as const;
@@ -2186,7 +2188,9 @@ export class GameDatabase {
   }
 
   public deleteCoupon(code: string): boolean {
-    const res = this.db.query("DELETE FROM coupons WHERE code = ?").run(code.trim());
+    const trimmed = code.trim();
+    if (!trimmed) return false;
+    const res = this.db.query("DELETE FROM coupons WHERE code = ? COLLATE NOCASE").run(trimmed);
     return res.changes > 0;
   }
 

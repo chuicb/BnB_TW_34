@@ -1078,7 +1078,7 @@ export function sendChannelBootstrap(world: WorldState, session: ClientSession):
   p78.u32(0);
   session.send(p78);
 
-  session.stage = ch.isSquare ? "square" : "lobby";
+  session.stage = session.service === "shop" ? "shop" : ch.isSquare ? "square" : "lobby";
 }
 
 /** S->C 64 (sub_61D6AF): direct SmartStream (no preceding u32 version). */
@@ -1129,7 +1129,7 @@ export function sendFullMacros(world: WorldState, session: ClientSession): void 
 
 /** C->S 82: client requests initial lobby room list & self-info after S->C 78. */
 export function handleChannelInitReady(world: WorldState, session: ClientSession): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || session.channelId <= 0) return;
   sendLobbySelfInfo(world, session);
   sendRoomListPage(world, session, 0);
 
