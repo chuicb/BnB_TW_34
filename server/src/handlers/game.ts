@@ -1179,9 +1179,9 @@ export function handleTerritoryCapture(world: WorldState, session: ClientSession
  */
 export function handleModeTimerDone(world: WorldState, session: ClientSession): void {
   const room = getPlayingRoom(world, session);
-  if (!room) return;
+  if (!room || !room.matchStarted || room.matchSettled) return;
   const minTimeoutMs = Math.max(5, room.timeLimitSec - 2) * 1000;
-  if (room.matchStarted && elapsedMatchMs(room) >= minTimeoutMs) {
+  if (elapsedMatchMs(room) >= minTimeoutMs) {
     checkAndSettleMatch(world, room, { forceSingleSurvivor: true, reason: "timeout" });
     return;
   }

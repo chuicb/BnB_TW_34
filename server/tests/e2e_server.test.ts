@@ -18384,4 +18384,224 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv69.stop();
     }
   });
+
+  test("86) Phase 70: timed stackable gift qty, non-giftable package child block, join_mode=1 invite clear, post-marriage proposal purge, pre-start CS 141 anti-farm & resolveInventoryItem(now)", async () => {
+    const srv70 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        extraShopItems: [
+          {
+            itemId: 9701,
+            category: 1,
+            name: "限時水球包",
+            resourceName: "Icon/Slot000",
+            desc: "timed stackable gift test",
+            price: 100,
+            currency: "lucci",
+            quantity: 12,
+            days: 7,
+            marketable: false,
+            sellBackLucci: 0,
+          },
+          {
+            itemId: 9702,
+            category: 39,
+            name: "公會徽章券",
+            resourceName: "Icon/Slot000",
+            role: "guild_mark",
+            desc: "non-giftable guild mark",
+            price: 100,
+            currency: "lucci",
+            quantity: 1,
+            days: 0,
+            marketable: false,
+            sellBackLucci: 0,
+          },
+          {
+            itemId: 9703,
+            category: 11,
+            name: "含公會券禮包",
+            resourceName: "Icon/Set_defaulticon",
+            desc: "wrapper containing non-giftable guild mark",
+            price: 200,
+            currency: "lucci",
+            quantity: 1,
+            days: 0,
+            marketable: false,
+            sellBackLucci: 0,
+          },
+        ],
+        extraPackages: [
+          { packageItemId: 9703, childItemId: 1001, repeatCount: 1, flags: 0 },
+          { packageItemId: 9703, childItemId: 9702, repeatCount: 1, flags: 0 },
+        ],
+        channels: [
+          { id: 1, name: "自由頻道 1", serverGroup: 0, channelType: 1, maxUsers: 50, minLevel: 0, maxLevel: 999, port: 0 },
+          { id: 2, name: "自由廣場", serverGroup: 0, channelType: 1, maxUsers: 50, minLevel: 0, maxLevel: 999, port: 0, isSquare: true },
+          { id: 3, name: "激戰頻道 1", serverGroup: 0, channelType: 43, maxUsers: 50, minLevel: 0, maxLevel: 999, port: 0 },
+          { id: 4, name: "交易頻道", serverGroup: 0, channelType: 128, maxUsers: 50, minLevel: 0, maxLevel: 999, port: 0 },
+        ],
+      }),
+    );
+    try {
+      const uA = await loginAndEnterChannel(srv70, "p70_a", "pass1234", 1);
+      const uB = await loginAndEnterChannel(srv70, "p70_b", "pass1234", 1);
+      const uC = await loginAndEnterChannel(srv70, "p70_c", "pass1234", 1);
+      const sqB = await TestClient.open(srv70.ports.squareTcp);
+      try {
+        const chA = srv70.db.getCharacterByNickname("p70_a")!;
+        const chB = srv70.db.getCharacterByNickname("p70_b")!;
+        const chC = srv70.db.getCharacterByNickname("p70_c")!;
+
+        // (1) resolveInventoryItem forwards explicit `now` timestamp to prefer unexpired stack at that instant
+        const tBase = 1_700_000_000_000;
+        const expRow = srv70.db.addInventoryItem(chA.id, 9701, 1, tBase - 1_000);
+        const liveRow = srv70.db.addInventoryItem(chA.id, 9701, 5, tBase + 60_000);
+        expect(srv70.db.resolveInventoryItem(chA.id, 9701, tBase)?.uid).toBe(liveRow.uid);
+        expect(srv70.db.resolveInventoryItem(chA.id, 9701, tBase - 5_000)?.uid).toBe(expRow.uid);
+        expect(srv70.db.resolveInventoryItem(chA.id, 0, tBase)).toBeNull();
+
+        // (2) Timed stackable gift preserves full def.quantity (12, not 1) on C->S 275 claim
+        const giftOk = PacketWriter.withOpcode(283, 2);
+        giftOk.u32(9701); giftOk.str(chB.nickname); giftOk.str("enjoy 12x");
+        uA.chClient.send(giftOk);
+        const sc238Ok = await uA.chClient.waitOpcode(238);
+        expect(sc238Ok.reader.str()).toBe(chB.nickname);
+        expect(sc238Ok.reader.u32()).toBe(9701);
+        sc238Ok.reader.raw(8);
+        expect(sc238Ok.reader.u8()).toBe(0);
+
+        await uB.chClient.waitOpcode(204);
+        const pendingGifts = srv70.db.getUnclaimedGifts(chB.id);
+        expect(pendingGifts.length).toBe(1);
+        const claim = PacketWriter.withOpcode(275, 2);
+        claim.u8(0); claim.u16(1); claim.u32(pendingGifts[0]!.id); claim.u32(1);
+        uB.chClient.send(claim);
+        await uB.chClient.waitOpcode(196);
+        const claimedInv = srv70.db.getInventory(chB.id).find((i) => i.item_id === 9701)!;
+        expect(claimedInv.quantity).toBe(12);
+        expect(claimedInv.expire_ms).toBeGreaterThan(Date.now());
+
+        // (3) Package wrapping a non-giftable guild_mark child (9703 -> 9702) is blocked by C->S 283 (status=1)
+        const lucciBeforeBadGift = srv70.db.getCharacterById(chA.id)!.lucci;
+        const giftBadPkg = PacketWriter.withOpcode(283, 2);
+        giftBadPkg.u32(9703); giftBadPkg.str(chB.nickname); giftBadPkg.str("sneak");
+        uA.chClient.send(giftBadPkg);
+        const sc238Bad = await uA.chClient.waitOpcode(238);
+        expect(sc238Bad.reader.str()).toBe(chB.nickname);
+        expect(sc238Bad.reader.u32()).toBe(9703);
+        sc238Bad.reader.raw(8);
+        expect(sc238Bad.reader.u8()).toBe(1);
+        expect(srv70.db.getCharacterById(chA.id)!.lucci).toBe(lucciBeforeBadGift);
+        expect(srv70.db.getUnclaimedGifts(chB.id).length).toBe(0);
+
+        // (4) Open-recruitment guild join (join_mode=1) clears pendingGuildInvite across ALL active sessions (incl. Square)
+        uB.chClient.send(PacketWriter.withOpcode(388, 2));
+        expect((await uB.chClient.waitOpcode(373)).reader.u8()).toBe(1);
+        const sqAuth = PacketWriter.withOpcode(6, 2);
+        sqAuth.u8(1); sqAuth.str("p70_b"); sqAuth.u32(uB.authKey);
+        sqB.send(sqAuth);
+        await sqB.waitOpcode(327);
+        const spB = [...srv70.world.squarePlayers.values()][0]!;
+        const openGuild = srv70.db.createGuild(chA.id, "P70開放公會", "hi", "note", "P70")!;
+        srv70.db.db.query("UPDATE guilds SET join_mode = 1 WHERE id = ?").run(openGuild.id);
+        srv70.world.syncCharacterCache(chA.id);
+        spB.session.pendingGuildInvite = {
+          guildId: openGuild.id + 55,
+          fromCharId: chC.id,
+          fromName: chC.nickname,
+          targetCharId: chB.id,
+          issuedAt: Date.now(),
+        };
+        const applyOpen = PacketWriter.withOpcode(340, 2);
+        applyOpen.str(chB.nickname); applyOpen.u32(openGuild.id);
+        uB.chClient.send(applyOpen);
+        const sc298 = await uB.chClient.waitOpcode(298);
+        expect(sc298.reader.u8()).toBe(1);
+        expect(spB.session.pendingGuildInvite).toBeNull();
+
+        // (5) Accepting a couple proposal (C->S 308) purges stale inbound/outbound proposals for both newlyweds
+        const sessA = [...srv70.world.sessions].find((s) => !s.closed && s.service === "channel" && s.players[0]?.character.id === chA.id)!;
+        const sessB = [...srv70.world.sessions].find((s) => !s.closed && s.service === "channel" && s.players[0]?.character.id === chB.id)!;
+        const sessC = [...srv70.world.sessions].find((s) => !s.closed && s.service === "channel" && s.players[0]?.character.id === chC.id)!;
+        sessB.pendingProposals.set(chB.id, { fromCharId: chA.id, fromName: chA.nickname, fromPlayerIdx: 0, ringType: 1, message: "marry" });
+        sessC.pendingProposals.set(chC.id, { fromCharId: chA.id, fromName: chA.nickname, fromPlayerIdx: 0, ringType: 1, message: "stale-out" });
+        sessA.pendingProposals.set(chA.id, { fromCharId: chC.id, fromName: chC.nickname, fromPlayerIdx: 0, ringType: 1, message: "stale-in" });
+        const accCouple = PacketWriter.withOpcode(308, 2);
+        accCouple.u8(0); accCouple.u8(1);
+        uB.chClient.send(accCouple);
+        await uB.chClient.waitOpcode(252);
+        await uA.chClient.waitOpcode(252);
+        expect(sessB.pendingProposals.size).toBe(0);
+        expect(sessC.pendingProposals.size).toBe(0);
+        expect(sessA.pendingProposals.size).toBe(0);
+
+        // (1b) Direct DB claimGift with isTimed clamps default / NaN quantity to 1
+        const gDef = srv70.db.addGift(chC.id, chA.nickname, 9701, 5, "default qty", 200, Date.now() + 86_400_000);
+        expect(srv70.db.claimGift(chC.id, gDef.id, { isTimed: true })?.id).toBe(gDef.id);
+        expect(srv70.db.getInventory(chC.id).find((i) => i.item_id === 9701)?.quantity).toBe(1);
+        const gNan = srv70.db.addGift(chC.id, chA.nickname, 1001, 3, "nan qty", 200, Date.now() + 86_400_000);
+        expect(srv70.db.claimGift(chC.id, gNan.id, { isTimed: true, quantity: Number.NaN })?.id).toBe(gNan.id);
+        expect(
+          srv70.db
+            .getInventory(chC.id)
+            .some((i) => i.item_id === 1001 && i.expire_ms > 0 && i.quantity === 1),
+        ).toBe(true);
+
+        // (6) Pre-match-start (before S->C 137) C->S 141 must NOT prematurely settle same-team co-op room
+        const cr = PacketWriter.withOpcode(75, 2);
+        cr.str("P70Coop"); cr.str(""); cr.u8(14); cr.u8(1); cr.u8(0); cr.u32(1);
+        uA.chClient.send(cr);
+        const sc82 = await uA.chClient.waitOpcode(82);
+        expect(sc82.reader.u8()).toBe(0);
+        const rid = sc82.reader.u16();
+        const rkey = sc82.reader.u32();
+
+        const jr = PacketWriter.withOpcode(76, 2);
+        jr.u16(rid); jr.u32(rkey); jr.str(""); jr.u8(0);
+        uC.chClient.send(jr);
+        await uC.chClient.waitOpcode(83);
+
+        // Put both on team 0 (same team), mark C ready, start game (do NOT send C->S 104 map loaded yet)
+        const room = srv70.world.getRoom(1, rid)!;
+        room.slots[0]!.teamId = 0;
+        room.slots[1]!.teamId = 0;
+        room.slots[1]!.ready = true;
+        const st93 = PacketWriter.withOpcode(93, 2);
+        st93.u8(1);
+        uA.chClient.send(st93);
+        await uA.chClient.waitOpcode(115);
+        expect(room.isPlaying).toBe(true);
+        expect(room.matchStarted).toBe(false);
+
+        const expBefore = srv70.db.getCharacterById(chA.id)!.exp;
+        const lucciBefore = srv70.db.getCharacterById(chA.id)!.lucci;
+        const pre141 = PacketWriter.withOpcode(141, 2); pre141.u8(0);
+        uA.chClient.send(pre141);
+        await Bun.sleep(40);
+        expect(room.matchSettled).toBe(false);
+        expect(srv70.db.getCharacterById(chA.id)!.exp).toBe(expBefore);
+        expect(srv70.db.getCharacterById(chA.id)!.lucci).toBe(lucciBefore);
+
+        // Once both finish map load (C->S 130 -> S->C 137), matchStarted becomes true
+        uA.chClient.send(PacketWriter.withOpcode(130, 2));
+        uC.chClient.send(PacketWriter.withOpcode(130, 2));
+        await uA.chClient.waitOpcode(137);
+        expect(room.matchStarted).toBe(true);
+      } finally {
+        sqB.close();
+        uA.chClient.close();
+        uB.chClient.close();
+        uC.chClient.close();
+      }
+    } finally {
+      srv70.stop();
+    }
+  });
 });

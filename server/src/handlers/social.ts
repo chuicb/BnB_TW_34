@@ -420,6 +420,20 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
       return true;
     })();
     if (married) {
+      // Purge any remaining stale inbound/outbound couple proposals for either newlywed across all sessions.
+      for (const s of world.sessions) {
+        if (s.closed || s.pendingProposals.size === 0) continue;
+        for (const [targetId, pr] of s.pendingProposals.entries()) {
+          if (
+            targetId === prop.fromCharId ||
+            targetId === p.character.id ||
+            pr.fromCharId === prop.fromCharId ||
+            pr.fromCharId === p.character.id
+          ) {
+            s.pendingProposals.delete(targetId);
+          }
+        }
+      }
       world.syncCharacterCache(prop.fromCharId);
       sendCoupleResult(session, playerIdx, 13, proposerNick, prop.ringType);
       if (proposer) {
@@ -478,6 +492,19 @@ export function handleGuildCheckName(world: WorldState, session: ClientSession, 
 }
 
 /** C->S 342 (L384356: 5*str, u32 optMark): Create guild -> S->C 296 (sub_5AEFAE: u8 1=ok + str + u32; 0=fail). */
+function clearPendingGuildInvitesForChar(world: WorldState, charId: number): void {
+  for (const s of world.sessions) {
+    if (s.closed) continue;
+    if (
+      s.pendingGuildInvite &&
+      (s.pendingGuildInvite.targetCharId === charId ||
+        (!s.pendingGuildInvite.targetCharId && s.players.some((pl) => pl.character.id === charId)))
+    ) {
+      s.pendingGuildInvite = null;
+    }
+  }
+}
+
 export function handleGuildCreate(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.primary || r.remaining < 8) return;
   const creatorNick = r.str(); // userName (restricted to session.players)
@@ -518,16 +545,7 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
     return;
   }
   world.syncCharacterCache(p.character.id);
-  for (const s of world.sessions) {
-    if (s.closed) continue;
-    if (
-      s.pendingGuildInvite &&
-      (s.pendingGuildInvite.targetCharId === p.character.id ||
-        (!s.pendingGuildInvite.targetCharId && s.players.some((pl) => pl.character.id === p.character.id)))
-    ) {
-      s.pendingGuildInvite = null;
-    }
-  }
+  clearPendingGuildInvitesForChar(world, p.character.id);
   // sub_5AEFAE: if (R_u8 != 0) { R_strNew(name); R_u32(guildId); MakeGuildSuccess }
   w.u8(1);
   w.str(created.name);
@@ -809,16 +827,7 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
       if (approved) {
         ok = true;
         world.syncCharacterCache(approved.id);
-        for (const s of world.sessions) {
-          if (s.closed) continue;
-          if (
-            s.pendingGuildInvite &&
-            (s.pendingGuildInvite.targetCharId === approved.id ||
-              (!s.pendingGuildInvite.targetCharId && s.players.some((pl) => pl.character.id === approved.id)))
-          ) {
-            s.pendingGuildInvite = null;
-          }
-        }
+        clearPendingGuildInvitesForChar(world, approved.id);
         const chSess = world.findOnlineOnService(approved.id, "channel");
         if (chSess && g) {
           const approvedIdx = Math.max(0, chSess.players.findIndex((pl) => pl.character.id === approved.id));
@@ -946,9 +955,7 @@ export function handleGuildApply(world: WorldState, session: ClientSession, r: P
       session.send(w);
       return;
     }
-    if (!session.pendingGuildInvite?.targetCharId || session.pendingGuildInvite.targetCharId === fresh.id) {
-      session.pendingGuildInvite = null;
-    }
+    clearPendingGuildInvitesForChar(world, fresh.id);
     world.syncCharacterCache(fresh.id);
     w.u8(1); // GuildJoinSuccess
     w.u8(playerIdx);

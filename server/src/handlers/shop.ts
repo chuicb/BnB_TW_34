@@ -51,6 +51,7 @@ function resolveItemPair(
   charId: number,
   first: number,
   second: number,
+  now = Date.now(),
 ): InventoryRow | null {
   if (second > 0) {
     const bySecond = world.db.getInventoryItem(charId, second);
@@ -59,7 +60,7 @@ function resolveItemPair(
     }
   }
   if (first > 0) {
-    const byItemId = world.db.getInventoryByItemId(charId, first);
+    const byItemId = world.db.getInventoryByItemId(charId, first, now);
     if (byItemId) return byItemId;
     // Allow legacy single-uid lookup only when `first` is NOT a known catalog itemId
     // (prevents uid=1001 from matching a request for missing catalog item 1001).
@@ -253,6 +254,7 @@ function claimPendingGift(world: WorldState, charId: number, giftId: number): bo
   return (
     world.db.claimGift(charId, giftId, {
       isTimed: Boolean(def && def.days > 0),
+      quantity: def?.quantity ?? 1,
       bundleItems: bundleItems ?? undefined,
     }) !== null
   );
@@ -315,7 +317,7 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
       for (const { rawSlot, idOrItemId } of changes) {
         const isUnequip = rawSlot === 0xff;
         if (!isUnequip && rawSlot > 23) continue; // CA.exe valid equip tab slots: 0..23 (sub_6082BE)
-        const item = idOrItemId !== 0 ? world.db.resolveInventoryItem(p.character.id, idOrItemId) : null;
+        const item = idOrItemId !== 0 ? world.db.resolveInventoryItem(p.character.id, idOrItemId, now) : null;
         if (isUnequip) {
           if (item) {
             world.db.updateInventoryEquip(p.character.id, item.uid, 0xff);
@@ -420,14 +422,24 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
     session.send(w);
     return;
   }
-  if (
-    !def ||
-    target.id === p.character.id ||
-    def.category === 39 ||
-    def.role === "guild_mark" ||
-    def.role === "guild_limit"
-  ) {
-    w.u8(1); // sub_612C03 case 1: ErrorBuying (invalid item, self-gift, or non-giftable guild ticket)
+  const isNonGiftableItem = (itemDef: { category: number; role?: string } | undefined): boolean =>
+    !itemDef ||
+    itemDef.category === 39 ||
+    itemDef.role === "guild_mark" ||
+    itemDef.role === "guild_limit";
+  let hasNonGiftableChild = false;
+  if (def) {
+    try {
+      const expanded = expandPackageItems(world.packageMap, world.shopItemMap, def.itemId);
+      if (expanded) {
+        hasNonGiftableChild = expanded.some((child) => isNonGiftableItem(world.shopItemMap.get(child.itemId)));
+      }
+    } catch {
+      hasNonGiftableChild = true;
+    }
+  }
+  if (!def || isNonGiftableItem(def) || target.id === p.character.id || hasNonGiftableChild) {
+    w.u8(1); // sub_612C03 case 1: ErrorBuying (invalid item, self-gift, or non-giftable guild ticket/bundle)
     session.send(w);
     return;
   }
@@ -662,9 +674,9 @@ export function handleSellItem(world: WorldState, session: ClientSession, r: Pac
   if (!p || r.remaining < 4) return;
   const first = r.u32();
   const second = r.remaining >= 4 ? r.u32() : 0;
-  const inv = resolveItemPair(world, p.character.id, first, second);
-  const w = PacketWriter.withOpcode(212, 3);
   const now = Date.now();
+  const inv = resolveItemPair(world, p.character.id, first, second, now);
+  const w = PacketWriter.withOpcode(212, 3);
   if (!inv || isInventoryExpired(inv, now)) {
     w.u8(1); // fail ("ResellItemFail")
     session.send(w);
@@ -1210,7 +1222,7 @@ function resolveGuildMasterItemUser(
     const guild = world.db.getGuildById(pl.character.guild_id);
     if (!guild || guild.master_id !== pl.character.id) continue;
     anyMaster = true;
-    const inv = world.db.resolveInventoryItem(pl.character.id, idOrItemId);
+    const inv = world.db.resolveInventoryItem(pl.character.id, idOrItemId, now);
     if (inv && world.shopItemMap.get(inv.item_id)?.role === role && !isInventoryExpired(inv, now)) {
       return {
         ok: true,

@@ -694,9 +694,9 @@ export class GameDatabase {
    * sub_6047F4, sub_604DAE, sub_606E15), while older clients/tests pass `uid`.
    * Checking `item_id` first prevents long-running DB `uid`s (>= 1001) from colliding with `item_id`s.
    */
-  public resolveInventoryItem(charId: number, idOrItemId: number): InventoryRow | null {
+  public resolveInventoryItem(charId: number, idOrItemId: number, now = Date.now()): InventoryRow | null {
     if (idOrItemId <= 0) return null;
-    return this.getInventoryByItemId(charId, idOrItemId) ?? this.getInventoryItem(charId, idOrItemId);
+    return this.getInventoryByItemId(charId, idOrItemId, now) ?? this.getInventoryItem(charId, idOrItemId);
   }
 
   public addInventoryItem(
@@ -849,6 +849,7 @@ export class GameDatabase {
     giftId: number,
     opts?: {
       isTimed?: boolean;
+      quantity?: number;
       bundleItems?: Array<{ itemId: number; quantity: number; days: number }>;
     },
   ): GiftRow | null {
@@ -872,7 +873,8 @@ export class GameDatabase {
         }
       } else if (opts?.isTimed) {
         const days = clampInt(gift.qty_or_days, 1, 1, 36_500);
-        this.addInventoryItem(charId, gift.item_id, 1, now + days * 86_400_000);
+        const qty = clampInt(opts.quantity ?? 1, 1, 1, MAX_U32);
+        this.addInventoryItem(charId, gift.item_id, qty, now + days * 86_400_000);
       } else {
         this.addInventoryItem(charId, gift.item_id, clampInt(gift.qty_or_days, 1, 1, MAX_U32));
       }

@@ -78,10 +78,11 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
     session.send(w);
     return;
   }
-  const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId);
+  const now = Date.now();
+  const inv = world.db.resolveInventoryItem(p.character.id, idOrItemId, now);
   const def = inv ? world.shopItemMap.get(inv.item_id) : undefined;
   // Default-deny unknown, expired, or non-marketable items on UserMarket.
-  if (!inv || !def || !def.marketable || isInventoryExpired(inv)) {
+  if (!inv || !def || !def.marketable || isInventoryExpired(inv, now)) {
     w.u16(-14 & 0xffff); // sub_5DFE6D: UMErrInvalidItem
     w.u32(0);
     session.send(w);
