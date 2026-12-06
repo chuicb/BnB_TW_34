@@ -729,6 +729,19 @@ export class GameDatabase {
       .all(charId) as InventoryRow[];
   }
 
+  /** Return non-expired equipped inventory rows (`0 <= equip_slot < 255`) without loading unequipped items. */
+  public getEquippedInventory(charId: number, now = Date.now()): InventoryRow[] {
+    const safeNow = Number.isFinite(now) ? Math.trunc(now) : Date.now();
+    return this.db
+      .query(
+        `SELECT * FROM inventory
+         WHERE char_id = ? AND equip_slot >= 0 AND equip_slot < 255 AND (expire_ms = 0 OR expire_ms > ?)
+         ORDER BY uid ASC
+         LIMIT 256`,
+      )
+      .all(charId, safeNow) as InventoryRow[];
+  }
+
   public countInventoryItems(charId: number): number {
     const row = this.db.query("SELECT COUNT(*) AS c FROM inventory WHERE char_id = ?").get(charId) as { c: number };
     return row.c;
@@ -1639,6 +1652,14 @@ export class GameDatabase {
          WHERE r.guild_id = ? ORDER BY r.created_at ASC LIMIT 500`,
       )
       .all(guildId) as GuildRequestRow[];
+  }
+
+  /** Count pending join requests for `guildId` without allocating/joining full request rows. */
+  public countGuildRequests(guildId: number): number {
+    const row = this.db
+      .query("SELECT COUNT(*) AS c FROM guild_requests WHERE guild_id = ?")
+      .get(guildId) as { c: number };
+    return row.c;
   }
 
   public approveGuildRequest(guildId: number, nickname: string): CharacterRow | null {

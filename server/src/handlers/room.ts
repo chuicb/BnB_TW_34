@@ -734,7 +734,7 @@ function placeSessionIntoRoom(
 export function buildSetPlayerOnPreparePacket(world: WorldState, room: GameRoom, sl: RoomSlot): PacketWriter {
   const ch = world.db.getCharacterById(sl.charId)!;
   const now = Date.now();
-  const inv = world.db.getInventory(sl.charId).filter((row) => !isInventoryExpired(row, now));
+  const inv = world.db.getEquippedInventory(sl.charId, now);
   const w = PacketWriter.withOpcode(103, 3);
   writeSetPlayerOnPrepare(w, {
     slotIdx: sl.slotIdx,
@@ -1423,7 +1423,7 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
         w.u8(1); // empty / non-player slot
         w.raw(makeSlotState3(sl.state === "closed", sl.selectedChar, sl.teamId, sl.ready));
       } else {
-        const inv = world.db.getInventory(sl.charId).filter((row) => !isInventoryExpired(row, now));
+        const inv = world.db.getEquippedInventory(sl.charId, now);
         w.u8(0); // occupied player
         w.u32(sl.authKey);
         writeUserSummary(w, ch, world.db.getGuildName(ch.guild_id), room.channelType);

@@ -27355,4 +27355,165 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv98.stop();
     }
   });
+
+  test("115) Phase 99: getEquippedInventory & countGuildRequests hot-path SQL helpers + allowQueryBurst across all 10 lobby/social/guild/square query opcodes", async () => {
+    const baseCfg = loadConfig({ dbPath: ":memory:" });
+    const srv99 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        rateLimits: {
+          ...baseCfg.rateLimits,
+          queryWindowMs: 60_000,
+          maxQueriesPerWindow: 10,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    try {
+      const u1 = await loginAndEnterChannel(srv99, "p99_u1", "pw99", 1);
+      const u2 = await loginAndEnterChannel(srv99, "p99_u2", "pw99", 1);
+      openClients.push(u1.chClient, u2.chClient);
+      const ch1 = srv99.db.getCharacterByNickname("p99_u1")!;
+      const ch2 = srv99.db.getCharacterByNickname("p99_u2")!;
+
+      // 1) db.getEquippedInventory returns ONLY non-expired rows with 0 <= equip_slot < 255 in uid order
+      const now = Date.now();
+      srv99.db.db.query("DELETE FROM inventory WHERE char_id = ?").run(ch1.id);
+      const eqPerm = srv99.db.addInventoryItem(ch1.id, 2001, 1, 0, "", 0);
+      const eqFuture = srv99.db.addInventoryItem(ch1.id, 2002, 1, now + 86_400_000, "", 3);
+      srv99.db.addInventoryItem(ch1.id, 2003, 1, now - 10_000, "", 5); // expired equipped -> excluded
+      srv99.db.addInventoryItem(ch1.id, 1001, 10, 0, "", 0xff); // unequipped -> excluded
+      const eqRows = srv99.db.getEquippedInventory(ch1.id, now);
+      expect(eqRows.map((r) => [r.uid, r.item_id, r.equip_slot])).toEqual([
+        [eqPerm.uid, 2001, 0],
+        [eqFuture.uid, 2002, 3],
+      ]);
+      // NaN `now` safely falls back to Date.now()
+      expect(srv99.db.getEquippedInventory(ch1.id, Number.NaN).length).toBe(2);
+
+      // 2) db.countGuildRequests matches getGuildRequests().length exactly (0 -> 1 -> 0)
+      const g = srv99.db.createGuild(ch1.id, "P99Guild", "intro", "notice", "P99", 50)!;
+      expect(g).not.toBeNull();
+      expect(srv99.db.countGuildRequests(g.id)).toBe(0);
+      expect(srv99.db.addGuildRequest(g.id, ch2.id, "let me in")).toBe(true);
+      expect(srv99.db.countGuildRequests(g.id)).toBe(1);
+      expect(srv99.db.getGuildRequests(g.id).length).toBe(1);
+
+      // Connect u1 to Square to also exercise CS 366 (handleSquareSyncRequest) + equipped snapshot
+      const sq1 = await TestClient.open(srv99.ports.squareTcp);
+      openClients.push(sq1);
+      const sqAuth = PacketWriter.withOpcode(6, 2);
+      sqAuth.u8(1).str("p99_u1").u32(u1.authKey);
+      sq1.send(sqAuth);
+      await sq1.waitOpcode(327);
+
+      // 3) All 10 newly guarded query opcodes succeed once (consuming exact quota=10), then all 10 are rate-limited!
+      const send64 = () => {
+        const w = PacketWriter.withOpcode(64, 2);
+        w.u16(0);
+        u1.chClient.send(w);
+      };
+      const send79 = () => {
+        const w = PacketWriter.withOpcode(79, 2);
+        w.u16(0);
+        u1.chClient.send(w);
+      };
+      const send67 = () => {
+        const w = PacketWriter.withOpcode(67, 2);
+        w.u16(999).u32(0);
+        u1.chClient.send(w);
+      };
+      const send301 = () => {
+        const w = PacketWriter.withOpcode(301, 2);
+        w.str("p99_u1").u8(1);
+        u1.chClient.send(w);
+      };
+      const send306 = () => {
+        u1.chClient.send(PacketWriter.withOpcode(306, 2));
+      };
+      const send335 = () => {
+        const w = PacketWriter.withOpcode(335, 2);
+        w.u8(0).u32(g.id);
+        u1.chClient.send(w);
+      };
+      const send350 = () => {
+        const w = PacketWriter.withOpcode(350, 2);
+        w.str("p99_u1").u32(g.id);
+        u1.chClient.send(w);
+      };
+      const send353 = () => {
+        const w = PacketWriter.withOpcode(353, 2);
+        w.str("p99_u1").str("");
+        u1.chClient.send(w);
+      };
+      const send356 = () => {
+        const w = PacketWriter.withOpcode(356, 2);
+        w.u32(g.id);
+        u1.chClient.send(w);
+      };
+      const send366 = () => {
+        sq1.send(PacketWriter.withOpcode(366, 2));
+      };
+
+      const q0 = srv99.world.metrics.queryRateLimited;
+      send64();
+      await u1.chClient.waitOpcode(72);
+      send79();
+      await u1.chClient.waitOpcode(69);
+      send67();
+      await u1.chClient.waitOpcode(86);
+      send301();
+      await u1.chClient.waitOpcode(246);
+      send306();
+      await u1.chClient.waitOpcode(250);
+      send335();
+      await u1.chClient.waitOpcode(295);
+      send350();
+      await u1.chClient.waitOpcode(306);
+      send353();
+      await u1.chClient.waitOpcode(310);
+      send356();
+      expect((await u1.chClient.waitOpcode(314)).reader.u32()).toBe(1); // countGuildRequests === 1
+      send366();
+      await sq1.waitOpcode(328);
+      expect(srv99.world.metrics.queryRateLimited).toBe(q0);
+
+      // Quota (10/10) exhausted -> firing all 10 once more drops every single one (+10 queryRateLimited)
+      send64();
+      send79();
+      send67();
+      send301();
+      send306();
+      send335();
+      send350();
+      send353();
+      send356();
+      send366();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(srv99.world.metrics.queryRateLimited).toBe(q0 + 10);
+
+      // Verify guild approval clears request count back to 0
+      expect(srv99.db.approveGuildRequest(g.id, "p99_u2")).not.toBeNull();
+      expect(srv99.db.countGuildRequests(g.id)).toBe(0);
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv99.stop();
+    }
+  });
 });

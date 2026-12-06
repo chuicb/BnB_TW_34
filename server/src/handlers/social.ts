@@ -165,6 +165,7 @@ export function handleSendMemo(world: WorldState, session: ClientSession, r: Pac
 /** C->S 301: List memos or check unread count -> S->C 246 / S->C 243 (sub_49CDCF). */
 export function handleListMemos(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.primary || r.remaining < 2) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const userNick = r.str(); // userName (restricted to session.players)
   const resolved = resolveSessionPlayerByNick(session, userNick);
   if (!resolved) return;
@@ -249,6 +250,7 @@ export function handleMarkMemoRead(world: WorldState, session: ClientSession, r:
 
 /** C->S 306: Query couple status / list -> S->C 250 (sub_63FA88: u8 cnt, cnt*(u8 has, [u8 lv, str name], u16 annivDays)). */
 export function handleCoupleQuery(world: WorldState, session: ClientSession): void {
+  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   const w = PacketWriter.withOpcode(250, 3);
   w.u8(session.players.length);
   for (const p of session.players) {
@@ -633,6 +635,7 @@ export function handleGuildBasicInfo(
   guildId: number,
   playerIdx = 0,
 ): void {
+  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   const g = guildId > 0 ? world.db.getGuildById(guildId) : null;
   const p = session.players[playerIdx] ?? session.primary;
   if (p) {
@@ -677,6 +680,7 @@ export function handleGuildNoticeList(world: WorldState, session: ClientSession,
 
 /** C->S 350 (L391555 / L399549): Query guild detail card -> S->C 306 (sub_5B78E7 / sub_5C0586: 12-field GuildDetail, NO leading u8). */
 export function handleGuildInfo(world: WorldState, session: ClientSession, guildId: number): void {
+  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   const g = guildId > 0 ? world.db.getGuildById(guildId) : null;
   if (!g) return;
   const w = PacketWriter.withOpcode(306, 3);
@@ -689,6 +693,7 @@ export function handleGuildInfo(world: WorldState, session: ClientSession, guild
  * Query pending join-wait (or current member) guild summary -> S->C 310 (sub_5BFE59: str guildName, str masterName, u32 guildId).
  */
 export function handleGuildWaitSummary(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   const selfNick = r.remaining >= 2 ? r.str() : "";
   if (r.remaining >= 2) r.str(); // waitTarget/msg
   const resolved = resolveSessionPlayerByNick(session, selfNick);
@@ -1278,12 +1283,13 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
 /** C->S 356: Pending join request count -> S->C 314 (NOT 311!). */
 export function handleGuildPendingCount(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.primary || r.remaining < 4) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const guildId = r.u32();
   const p = resolveSessionPlayerByGuild(world, session, guildId, true);
   if (!p) return;
   const fresh = p.character;
   const isOfficer = guildId > 0 && fresh.guild_id === guildId && fresh.guild_grade > 0 && fresh.guild_grade <= 2;
-  const count = isOfficer ? world.db.getGuildRequests(guildId).length : 0;
+  const count = isOfficer ? world.db.countGuildRequests(guildId) : 0;
   const w = PacketWriter.withOpcode(314, 3);
   w.u32(count);
   session.send(w);

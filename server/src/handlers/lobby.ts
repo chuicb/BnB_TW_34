@@ -30,18 +30,29 @@ const USERS_PER_PAGE = 11;
  * Note: clears client pending flag *(CUserListMan + 1049) = 0.
  */
 export function handleAllUsersPage(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || !session.primary) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const pageIdx = r.remaining >= 2 ? r.u16() : 0;
   const entries = world
     .getChannelSessions(session.channelId)
     .flatMap((s) => s.players.map((p) => p.character));
   const slice = entries.slice(pageIdx * USERS_PER_PAGE, pageIdx * USERS_PER_PAGE + USERS_PER_PAGE);
 
+  const guildNameCache = new Map<number, string>();
+  const getGuildNameCached = (guildId: number): string => {
+    if (guildId <= 0) return "";
+    let name = guildNameCache.get(guildId);
+    if (name === undefined) {
+      name = world.db.getGuildName(guildId);
+      guildNameCache.set(guildId, name);
+    }
+    return name;
+  };
   const w = PacketWriter.withOpcode(72, 3);
   w.u16(pageIdx);
   w.u8(slice.length);
   for (const ch of slice) {
-    writeUserSummary(w, ch, world.db.getGuildName(ch.guild_id), session.channelType);
+    writeUserSummary(w, ch, getGuildNameCached(ch.guild_id), session.channelType);
   }
   session.send(w);
 }
@@ -80,24 +91,36 @@ export function sendRoomListPage(world: WorldState, session: ClientSession, page
 
 /** C->S 79: Request lobby waiting players page -> S->C 69 (sub_4C50F2). */
 export function handleWaitingUserList(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || !session.primary) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const pageIdx = r.remaining >= 2 ? r.u16() : 0;
   const lobbySessions = world.getLobbySessions(session.channelId);
   const entries = lobbySessions.flatMap((s) => s.players.map((p) => p.character));
   const slice = entries.slice(pageIdx * USERS_PER_PAGE, pageIdx * USERS_PER_PAGE + USERS_PER_PAGE);
 
+  const guildNameCache = new Map<number, string>();
+  const getGuildNameCached = (guildId: number): string => {
+    if (guildId <= 0) return "";
+    let name = guildNameCache.get(guildId);
+    if (name === undefined) {
+      name = world.db.getGuildName(guildId);
+      guildNameCache.set(guildId, name);
+    }
+    return name;
+  };
   const w = PacketWriter.withOpcode(69, 3);
   w.u16(pageIdx);
   w.u8(slice.length);
   for (const ch of slice) {
-    writeUserSummary(w, ch, world.db.getGuildName(ch.guild_id), session.channelType);
+    writeUserSummary(w, ch, getGuildNameCached(ch.guild_id), session.channelType);
   }
   session.send(w);
 }
 
 /** C->S 67: Query room details -> S->C 86 ('V', sub_4E51B3: u8 1=ok, 8/12 slots, u32 mapId; 0=NotValidRoomInfo!). */
 export function handleRoomDetail(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated || r.remaining < 6) return;
+  if (!session.isAuthenticated || !session.primary || r.remaining < 6) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const roomId = r.u16();
   const roomKey = r.u32();
   const room = world.getRoom(session.channelId, roomId);

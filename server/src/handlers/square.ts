@@ -25,7 +25,6 @@
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { buildSlotAccessoryFromInventory, isExchangeChannel, writeSquarePlayer } from "../codec/structs.ts";
 import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
-import { isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { DominoState, SquarePlayerState, WorldState } from "../state/world.ts";
 
@@ -122,8 +121,19 @@ export function sendSquareBootstrap(world: WorldState, session: ClientSession): 
 
 /** C->S 366: Full snapshot of players currently in Square -> S->C 328 (sub_5F08BF: u16 cnt, SquarePlayer[]). */
 export function handleSquareSyncRequest(world: WorldState, session: ClientSession): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || !session.primary) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const now = Date.now();
+  const guildNameCache = new Map<number, string>();
+  const getGuildNameCached = (guildId: number): string => {
+    if (guildId <= 0) return "";
+    let name = guildNameCache.get(guildId);
+    if (name === undefined) {
+      name = world.db.getGuildName(guildId);
+      guildNameCache.set(guildId, name);
+    }
+    return name;
+  };
   const entries: Array<{
     sp: SquarePlayerState;
     ch: NonNullable<ReturnType<WorldState["db"]["getCharacterById"]>>;
@@ -135,8 +145,8 @@ export function handleSquareSyncRequest(world: WorldState, session: ClientSessio
     if (sp.session.closed) continue;
     const ch = world.db.getCharacterById(sp.charId);
     if (!ch) continue;
-    const guildName = world.db.getGuildName(ch.guild_id);
-    const inv = world.db.getInventory(sp.charId).filter((row) => !isInventoryExpired(row, now));
+    const guildName = getGuildNameCached(ch.guild_id);
+    const inv = world.db.getEquippedInventory(sp.charId, now);
     const accessory = buildSlotAccessoryFromInventory(inv, now);
     // Conservative upper bound: fixed fields (~92 B) + 2 B/UTF-16 char CP950 worst-case + 12 B per equipped item.
     const est =
@@ -687,7 +697,7 @@ function buildSquarePlayerPacket(world: WorldState, opcode: number, sp: SquarePl
   const ch = world.db.getCharacterById(sp.charId);
   if (!ch) return null;
   const now = Date.now();
-  const inv = world.db.getInventory(sp.charId).filter((row) => !isInventoryExpired(row, now));
+  const inv = world.db.getEquippedInventory(sp.charId, now);
   const w = PacketWriter.withOpcode(opcode, 3);
   writeSquarePlayer(w, {
     slotIdx: sp.slotIdx,

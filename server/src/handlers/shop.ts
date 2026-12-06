@@ -1221,12 +1221,7 @@ export function handleQueryTargetWardrobe(world: WorldState, session: ClientSess
   const targetName = r.remaining >= 2 ? r.str().trim() : "";
   const ch = targetName ? world.db.getCharacterByNickname(targetName) : world.db.getCharacterById(p.character.id);
   const now = Date.now();
-  const equipped = ch
-    ? world.db
-        .getInventory(ch.id)
-        .filter((it) => it.equip_slot >= 0 && it.equip_slot < 0xff && !isInventoryExpired(it, now))
-        .map((it) => it.item_id)
-    : [];
+  const equipped = ch ? world.db.getEquippedInventory(ch.id, now).map((it) => it.item_id) : [];
   const w = PacketWriter.withOpcode(221, 3);
   writeSlotAppearanceCompact(w, ch?.char_id ?? 0, equipped);
   w.u32(0);

@@ -34,7 +34,6 @@ import {
   writeUserSummary,
 } from "../codec/structs.ts";
 import { ipv4ToHostU32 } from "../config.ts";
-import { isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import { pushShopLucci } from "./common.ts";
 import type { GameRoom, WorldState } from "../state/world.ts";
@@ -1875,7 +1874,7 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
         w.u8(1);
         w.raw(makeSlotState3(sl.state === "closed", sl.selectedChar, sl.teamId, false));
       } else {
-        const inv = world.db.getInventory(sl.charId).filter((row) => !isInventoryExpired(row, now));
+        const inv = world.db.getEquippedInventory(sl.charId, now);
         w.u8(0);
         w.u32(sl.authKey);
         writeUserSummary(w, ch, world.db.getGuildName(ch.guild_id), room.channelType);
