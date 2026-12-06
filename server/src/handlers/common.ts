@@ -189,7 +189,7 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
   w.u8(formatted.length);
   for (const line of formatted) w.str(line);
   for (const dst of world.sessions) {
-    if (dst.isAuthenticated && dst.service !== "login") {
+    if (!dst.closed && dst.isAuthenticated && dst.service !== "login") {
       dst.send(w);
     }
   }
@@ -489,7 +489,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
     if (cleanNotice) {
       for (const s of world.sessions) {
         // CStage::sub_4E01B6: ONLY noticeType=0 reads `str`; types 1 & 2 read `u32 mins` countdown!
-        if (s.isAuthenticated && s.service !== "login") sendSystemNotice(s, `[公告] ${cleanNotice}`, 0);
+        if (!s.closed && s.isAuthenticated && s.service !== "login") sendSystemNotice(s, `[公告] ${cleanNotice}`, 0);
       }
     }
   } else {

@@ -553,6 +553,7 @@ export class WorldState {
     if (this.authTokens.size >= maxTokens) {
       const activeKeys = new Set<number>();
       for (const s of this.sessions) {
+        if (s.closed) continue;
         for (const pl of s.players) activeKeys.add(pl.authKey);
       }
       for (const key of this.authTokens.keys()) {
@@ -572,6 +573,7 @@ export class WorldState {
   public pruneStaleAuthTokens(now = Date.now(), maxAgeMs = 86_400_000): number {
     const activeKeys = new Set<number>();
     for (const s of this.sessions) {
+      if (s.closed) continue;
       for (const pl of s.players) activeKeys.add(pl.authKey);
     }
     let removed = 0;

@@ -36,6 +36,6 @@ USER bun
 EXPOSE 3838/tcp 3839/udp 3840/tcp 3841/tcp 3842/tcp 3850/udp
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD bun -e 'import dgram from "node:dgram"; const raw = (process.env.BNB_BIND_HOST ?? "").trim().replace(/^\[|\]$/g, ""); const v6 = raw.includes(":"); const h = !raw || raw === "0.0.0.0" ? "127.0.0.1" : raw === "::" ? "::1" : raw; const s = dgram.createSocket(v6 ? "udp6" : "udp4"); const t = setTimeout(() => process.exit(1), 2000); s.once("error", () => process.exit(1)); s.once("message", (m) => { clearTimeout(t); process.exit(m.toString("hex") === "030002b3" ? 0 : 1); }); const p = process.env.BNB_LOGIN_UDP_PORT ? Number(process.env.BNB_LOGIN_UDP_PORT) : Number(process.env.BNB_LOGIN_PORT ?? 3838) + 1; s.send(Buffer.from([3,0,5,0xa6]), p, h);'
+  CMD bun -e 'import dgram from "node:dgram"; const raw = (process.env.BNB_BIND_HOST ?? "").trim().replace(/^\[|\]$/g, ""); const v6 = raw.includes(":"); const h = !raw || raw === "0.0.0.0" ? "127.0.0.1" : raw === "::" ? "::1" : raw; const s = dgram.createSocket(v6 ? "udp6" : "udp4"); const t = setTimeout(() => process.exit(1), 2000); s.once("error", () => process.exit(1)); s.once("message", (m) => { clearTimeout(t); process.exit(m.toString("hex") === "030002b3" ? 0 : 1); }); const udpEnv = (process.env.BNB_LOGIN_UDP_PORT ?? "").trim(); const tcpEnv = (process.env.BNB_LOGIN_PORT ?? "").trim(); const p = udpEnv ? Number(udpEnv) : Number(tcpEnv || 3838) + 1; s.send(Buffer.from([3,0,5,0xa6]), p, h);'
 
 CMD ["bun", "run", "src/index.ts"]

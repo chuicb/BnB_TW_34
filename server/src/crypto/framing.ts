@@ -46,7 +46,7 @@ export function deriveInitialKeyFromLead(leadByte: number, base = SC_LEAD_BASE, 
  * Matches CReceivedPacketConnect (sub_722370).
  */
 export function encodeConnectFrame(payload: Uint8Array, initKey: number, scSeq = INITIAL_SEQ): Uint8Array {
-  if (initKey < 0 || initKey > 15) {
+  if (!Number.isInteger(initKey) || initKey < 0 || initKey > 15) {
     throw new RangeError(`Initial Connect key must be in 0..15 (got ${initKey})`);
   }
   const len = payload.length;
@@ -161,7 +161,7 @@ export class ServerFrameCodec {
   private connectSent = false;
 
   constructor(initialKey = 0) {
-    if (initialKey < 0 || initialKey > 15) {
+    if (!Number.isInteger(initialKey) || initialKey < 0 || initialKey > 15) {
       throw new RangeError(`initialKey must be in 0..15 (got ${initialKey})`);
     }
     this.sessionKey = initialKey;

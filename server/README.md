@@ -37,7 +37,7 @@ Clean-room server implementation matching the `CA.exe` (爆爆王 / Crazy Arcade
 cd server
 bun install
 bun run typecheck   # TypeScript 7.1 strict check
-bun test            # 50 unit + end-to-end simulated client tests
+bun test            # 84 unit + end-to-end simulated client tests (24 unit + 60 E2E)
 bun run start       # Launch all 6 services
 ```
 
@@ -73,9 +73,9 @@ bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.
 | `BNB_ARGON2_MEMORY_KB` | `4096` (`19456` in Docker) | Argon2id memory cost in KiB (`4096..1048576`) |
 | `BNB_ARGON2_TIME_COST` | `1` (`2` in Docker) | Argon2id iteration/time cost (`1..20`) |
 | `BNB_ENABLE_CHAT_FILTER` | `false` | Mask player texts (chat, room titles, memos, gifts, profiles, macros, item text, couple/guild) & reject filtered names via `filterstr.ssd` |
-| `BNB_STRICT_MAP_VALIDATION` | `false` | Reject unknown `mapId`s in `C→S 75` create room & `C→S 86` select map when not in merged catalog |
-| `BNB_MAX_CONNECTIONS` | `2048` | Max concurrent TCP connections across all listeners (`0` = reject all) |
-| `BNB_MAX_CONNECTIONS_PER_IP` | `64` | Per-IP concurrent TCP connection cap |
+| `BNB_STRICT_MAP_VALIDATION` | `false` | Reject unknown `mapId`s in `C→S 75` create room, `C→S 80` practice, `C→S 86` select map & `C→S 93` match start when not in merged catalog |
+| `BNB_MAX_CONNECTIONS` | `2048` | Max concurrent TCP connections across all listeners (`0` = unlimited) |
+| `BNB_MAX_CONNECTIONS_PER_IP` | `64` | Per-IP concurrent TCP connection cap (`0` = unlimited) |
 | `BNB_IDLE_TIMEOUT_MS` | `0` | Idle socket disconnect timeout in ms (`0` = disabled) |
 | `BNB_MAINTENANCE_INTERVAL_MS` | `0` | Periodic online DB maintenance sweep interval in ms (`0` = disabled; e.g. `3600000` = 1h) |
 | `BNB_MATCH_LOAD_TIMEOUT_MS` | `30000` | Max wait (ms) for all room players to finish `C→S 130` map load |
@@ -125,6 +125,8 @@ bun run admin -- give-cash bazzi 5000
 bun run admin -- give-item bazzi 1001 --qty 1 --days 30
 bun run admin -- set-level bazzi 50 --exp 120000
 bun run admin -- create-coupon SUMMER2026 2001 --qty 1 --days 7 --max-uses 500
+bun run admin -- list-coupons
+bun run admin -- delete-coupon WELCOME2026
 bun run admin -- send-memo bazzi "活動獎勵已發放！" --from GM
 bun run admin -- ban spammer --hours 24
 bun run admin -- unban spammer
@@ -137,6 +139,9 @@ bun run admin -- cancel-market 1
 bun run admin -- list-reports 50
 bun run admin -- delete-report 1
 bun run admin -- prune-old-reports 90
+bun run admin -- prune-expired-items
+bun run admin -- prune-old-memos 30
+bun run admin -- prune-qmark
 bun run admin -- prune-expired-gifts
 bun run admin -- reclaim-expired-market
 bun run admin -- run-maintenance
@@ -149,7 +154,7 @@ bun run admin -- inspect-assets .. --all-maps
 bun run admin -- inspect-assets .. --json
 ```
 
-Pass `--db /path/to/bnb_tw34.db` (or set `BNB_DB_PATH`) to target a specific database file. Both `check-config` and `inspect-assets` run offline without creating or opening SQLite (`check-config` also cross-checks configured maps/themes when `Fx.idx` is present; `inspect-assets` streams directly from `Fx.idd.zip` when `Fx.idd` has not been extracted, verifies `sub_6F2400` CRC-32 checksums and `ObjectTable` indices, and accepts `--maps` / `--all-maps` for single-pass `Map/*` binary header, team/spawn count, and advisory `maxPlayers` checks).
+Pass `--db /path/to/bnb_tw34.db` (or set `BNB_DB_PATH`) to target a specific database file. `help` / `--help`, `check-config`, and `inspect-assets` all run offline without creating or opening SQLite (`check-config` also cross-checks configured maps/themes when `Fx.idx` is present; `inspect-assets` streams directly from `Fx.idd.zip` when `Fx.idd` has not been extracted, verifies `sub_6F2400` CRC-32 checksums and `ObjectTable` indices, and accepts `--maps` / `--all-maps` for single-pass `Map/*` binary header, team/spawn count, and advisory `maxPlayers` checks).
 
 Uncataloged `C→S 285` extend and `C→S 286` resell fallbacks can be customized via `economy.{uncatalogedExtendPrice,uncatalogedExtendDays,uncatalogedSellLucci}` in `BNB_CONFIG_FILE` or `BNB_UNCATALOGED_EXTEND_PRICE` (`500`, `0` = disallow), `BNB_UNCATALOGED_EXTEND_DAYS` (`30`), and `BNB_UNCATALOGED_SELL_LUCCI` (`100`, `0` = disallow).
 

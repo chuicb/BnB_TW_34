@@ -374,7 +374,7 @@ export function handleQuickJoin(world: WorldState, session: ClientSession, r: Pa
 
   const now = Date.now();
   const curRoomChannelId = session.roomChannelId ?? session.channelId;
-  const rooms = [...world.getChannelRooms(session.channelId).values()];
+  const rooms = [...(world.roomsByChannel.get(session.channelId)?.values() ?? [])];
   const candidate = rooms.find(
     (rm) =>
       !(session.roomId === rm.roomId && curRoomChannelId === rm.channelId) &&

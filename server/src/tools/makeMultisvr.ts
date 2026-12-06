@@ -19,6 +19,9 @@ export interface MultiSvrEntry {
 }
 
 export function buildMultiSvrSsd(entries: MultiSvrEntry[]): Uint8Array {
+  if (entries.length > 0xffff) {
+    throw new RangeError(`Too many multisvr entries (max 65535, got ${entries.length})`);
+  }
   const w = new SmartStreamWriter(64 + entries.length * 7);
   w.u8(0); // groupCount = 0 (TW convention)
   w.u16(entries.length);
@@ -26,9 +29,12 @@ export function buildMultiSvrSsd(entries: MultiSvrEntry[]): Uint8Array {
     if (!Number.isInteger(e.port) || e.port < 1 || e.port > 65535) {
       throw new RangeError(`Invalid multisvr port (must be 1..65535): ${e.port}`);
     }
+    if (!Number.isInteger(e.groupIdx) || e.groupIdx < 0 || e.groupIdx > 255) {
+      throw new RangeError(`Invalid multisvr groupIdx (must be 0..255): ${e.groupIdx}`);
+    }
     w.raw(ipv4ToNetBytes(e.host));
     w.u16(e.port);
-    w.u8(e.groupIdx & 0xff);
+    w.u8(e.groupIdx);
   }
   w.u8(0); // trailerFlag = 0
   return encodeSsdFile(w.toRaw(), true);

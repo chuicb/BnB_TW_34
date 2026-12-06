@@ -141,7 +141,7 @@ export function buildSlotAccessoryFromInventory(
 ): SlotAccessoryData {
   const equips: Array<{ itemId: number; paramA: number; paramB: number }> = [];
   for (const it of items) {
-    if (it.equip_slot < 0 || it.equip_slot > 23) continue;
+    if (!Number.isInteger(it.equip_slot) || it.equip_slot < 0 || it.equip_slot > 23) continue;
     if (it.expire_ms > 0 && it.expire_ms <= now) continue;
     equips.push({
       itemId: it.item_id,

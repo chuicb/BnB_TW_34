@@ -588,7 +588,7 @@ export function handleSquareRoomShortcut(world: WorldState, session: ClientSessi
 
   const ch = resolveSquareTargetChannel(world, session);
   if (!ch) return;
-  const existing = [...world.getChannelRooms(ch.id).values()].find(
+  const existing = [...(world.roomsByChannel.get(ch.id)?.values() ?? [])].find(
     (rm) =>
       rm.kind === "battle" &&
       !rm.isPlaying &&

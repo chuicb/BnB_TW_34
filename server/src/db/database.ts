@@ -763,7 +763,7 @@ export class GameDatabase {
   }
 
   public setMacro(charId: number, slotIdx: number, itemId: number, text: string): void {
-    if (slotIdx < 0 || slotIdx > 7) return;
+    if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx > 7) return;
     this.db
       .query(
         `INSERT INTO macros (char_id, slot_idx, item_id, text) VALUES (?, ?, ?, ?)

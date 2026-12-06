@@ -163,14 +163,14 @@ export const S_ENC: Uint8Array = decodeB64(S_ENC_B64);
 export const S_DEC: Uint8Array = decodeB64(S_DEC_B64);
 
 export function sboxEnc(key: number, value: number): number {
-  if (key < 0 || key > 15) {
+  if (!Number.isInteger(key) || key < 0 || key > 15) {
     throw new RangeError(`S-Box session key must be in 0..15 (got ${key})`);
   }
   return S_ENC[(key << 8) | (value & 0xff)]!;
 }
 
 export function sboxDec(key: number, value: number): number {
-  if (key < 0 || key > 15) {
+  if (!Number.isInteger(key) || key < 0 || key > 15) {
     throw new RangeError(`S-Box session key must be in 0..15 (got ${key})`);
   }
   return S_DEC[(key << 8) | (value & 0xff)]!;

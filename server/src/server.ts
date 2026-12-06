@@ -69,20 +69,27 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
       port,
       socket: {
         open(socket) {
-          if (config.maxConnections > 0 && world.sessions.size >= config.maxConnections) {
-            world.metrics.tcpConnectionsRejected++;
-            try {
-              socket.end();
-            } catch {
-              // ignore close race
+          if (config.maxConnections > 0) {
+            let activeConns = 0;
+            for (const s of world.sessions) {
+              if (!s.closed) activeConns++;
             }
-            return;
+            if (activeConns >= config.maxConnections) {
+              world.metrics.tcpConnectionsRejected++;
+              try {
+                socket.end();
+              } catch {
+                // ignore close race
+              }
+              return;
+            }
           }
           if (config.maxConnectionsPerIp > 0) {
             const clientIp = normIp(socket.remoteAddress ?? "");
             if (clientIp) {
               let sameIp = 0;
               for (const s of world.sessions) {
+                if (s.closed) continue;
                 if (normIp(s.remoteAddress) === clientIp) {
                   sameIp++;
                   if (sameIp >= config.maxConnectionsPerIp) {
@@ -328,7 +335,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
             const now = Date.now();
             const cutoff = now - config.idleTimeoutMs;
             for (const s of [...world.sessions]) {
-              if (s.lastActivityAt < cutoff) s.close();
+              if (!s.closed && s.lastActivityAt < cutoff) s.close();
             }
           }, Math.max(1000, Math.min(30_000, Math.floor(config.idleTimeoutMs / 2))))
         : null;

@@ -47,8 +47,11 @@ export function handleAllUsersPage(world: WorldState, session: ClientSession, r:
 }
 
 export function sendRoomListPage(world: WorldState, session: ClientSession, pageIdx = 0): void {
-  const rooms = [...world.getChannelRooms(session.channelId).values()].sort((a, b) => a.roomId - b.roomId);
-  const start = pageIdx * ROOMS_PER_PAGE;
+  const rooms = [...(world.roomsByChannel.get(session.channelId)?.values() ?? [])].sort(
+    (a, b) => a.roomId - b.roomId,
+  );
+  const safePage = Number.isFinite(pageIdx) ? Math.max(0, Math.trunc(pageIdx)) : 0;
+  const start = safePage * ROOMS_PER_PAGE;
   const slice = rooms.slice(start, start + ROOMS_PER_PAGE);
 
   // S->C 70: clear current client lobby room list page

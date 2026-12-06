@@ -8,6 +8,7 @@ import { encodeCp950, truncateCp950 } from "../src/codec/cp950.ts";
 import { oleDateToUnixMs, PacketReader, PacketWriter, unixMsToOleDate } from "../src/codec/packet.ts";
 import { decodeSmartStream, SmartStreamReader, SmartStreamWriter } from "../src/codec/smartStream.ts";
 import {
+  buildSlotAccessoryFromInventory,
   formatDateStr,
   formatDateTimeTw,
   type PlayerResultEntry,
@@ -45,6 +46,8 @@ import {
   readZipMemberSlice,
   readZipMemberSlices,
 } from "../src/crypto/packArchive.ts";
+import { sboxDec, sboxEnc } from "../src/crypto/sbox.ts";
+import { sendRoomListPage } from "../src/handlers/lobby.ts";
 import {
   DEFAULT_SHOP_ITEMS,
   encodePackageMapStream,
@@ -15937,6 +15940,115 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       }
     } finally {
       srv59.stop();
+    }
+  });
+
+  test("76) Phase 60: sbox/framing integer key guards, makeMultisvr bounds, setMacro/equip_slot integer guards, closed-session TCP caps & token pruning, read-only room scans", async () => {
+    // (1) sboxEnc / sboxDec / encodeConnectFrame / ServerFrameCodec reject NaN & fractional keys
+    for (const badKey of [Number.NaN, Number.POSITIVE_INFINITY, 1.5, -1, 16]) {
+      expect(() => sboxEnc(badKey, 0x41)).toThrow(RangeError);
+      expect(() => sboxDec(badKey, 0x41)).toThrow(RangeError);
+      expect(() => encodeConnectFrame(new Uint8Array([1, 2]), badKey)).toThrow(RangeError);
+      expect(() => new ServerFrameCodec(badKey)).toThrow(RangeError);
+    }
+    expect(sboxDec(5, sboxEnc(5, 0xab))).toBe(0xab);
+
+    // (2) buildMultiSvrSsd rejects invalid groupIdx and > 65535 entries
+    for (const badGroup of [-1, 256, 1.5, Number.NaN]) {
+      expect(() => buildMultiSvrSsd([{ host: "127.0.0.1", port: 3838, groupIdx: badGroup }])).toThrow(RangeError);
+    }
+    const fakeTooMany = new Array<{ host: string; port: number; groupIdx: number }>(65_536);
+    expect(() => buildMultiSvrSsd(fakeTooMany)).toThrow(RangeError);
+
+    // (3) setMacro rejects NaN/fractional slotIdx without throwing SQLITE_CONSTRAINT_CHECK;
+    //     buildSlotAccessoryFromInventory skips NaN/fractional equip_slot
+    const db60 = new GameDatabase(":memory:", { seedWelcomeCoupon: false });
+    try {
+      const u = await db60.createAccount("p60_u", "pass1234", "P60User", 0);
+      db60.setMacro(u.character.id, Number.NaN, 1001, "bad-nan");
+      db60.setMacro(u.character.id, 1.5, 1001, "bad-frac");
+      db60.setMacro(u.character.id, -1, 1001, "bad-neg");
+      db60.setMacro(u.character.id, 8, 1001, "bad-hi");
+      db60.setMacro(u.character.id, 2, 1001, "ok-slot");
+      const macros = db60.getMacros(u.character.id);
+      expect(macros.filter((m) => m.text !== "").map((m) => [m.slot_idx, m.text])).toEqual([[2, "ok-slot"]]);
+    } finally {
+      db60.close();
+    }
+
+    const accData = buildSlotAccessoryFromInventory([
+      { uid: 1, char_id: 1, item_id: 1001, equip_slot: Number.NaN, quantity: 1, custom_text: "", expire_ms: 0, flags: 0 },
+      { uid: 2, char_id: 1, item_id: 1002, equip_slot: 2.5, quantity: 1, custom_text: "", expire_ms: 0, flags: 0 },
+      { uid: 3, char_id: 1, item_id: 1003, equip_slot: 3, quantity: 1, custom_text: "", expire_ms: 0, flags: 0 },
+    ]);
+    expect(accData.equips?.map((e) => e.itemId)).toEqual([1003]);
+
+    // (4) Closed sessions do NOT count against maxConnections / maxConnectionsPerIp,
+    //     do NOT pin expired authTokens in pruneStaleAuthTokens, and read-only room list
+    //     scans (sendRoomListPage) do NOT leak empty Maps into roomsByChannel.
+    const srv60 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        assetsDir: "..",
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        maxConnections: 1,
+        maxConnectionsPerIp: 1,
+        seedWelcomeCoupon: false,
+      }),
+    );
+    try {
+      const u1 = await srv60.db.createAccount("p60_live", "pass1234", "P60Live", 0);
+      const staleTok = srv60.world.issueAuthToken({
+        accountId: u1.account.id,
+        charId: u1.character.id,
+        username: u1.account.username,
+        nickname: u1.character.nickname,
+        targetChannelId: 1,
+        targetChannelType: 1,
+      });
+      staleTok.issuedAt = Date.now() - AUTH_TOKEN_TTL_MS - 10_000;
+
+      const closedSock = {
+        remoteAddress: "127.0.0.1",
+        write: () => 0,
+        end: () => {},
+        data: {} as SessionSocketData,
+      } as unknown as Socket<SessionSocketData>;
+      const closedGhost = new ClientSession("login", closedSock, 0);
+      closedGhost.players = [{ authKey: staleTok.authKey, account: u1.account, character: u1.character }];
+      closedGhost.closed = true;
+      closedGhost.channelId = 77777;
+      srv60.world.sessions.add(closedGhost);
+
+      // Expired authToken held only by a closed session MUST be pruned
+      expect(srv60.world.pruneStaleAuthTokens(Date.now(), AUTH_TOKEN_TTL_MS)).toBe(1);
+      expect(srv60.world.authTokens.has(staleTok.authKey)).toBe(false);
+
+      // sendRoomListPage with negative/NaN pageIdx on unknown channel does NOT leak empty Map
+      expect(srv60.world.roomsByChannel.has(77777)).toBe(false);
+      sendRoomListPage(srv60.world, closedGhost, -3);
+      sendRoomListPage(srv60.world, closedGhost, Number.NaN);
+      expect(srv60.world.roomsByChannel.has(77777)).toBe(false);
+
+      // Real TCP connection succeeds under maxConnections=1 & maxConnectionsPerIp=1 despite closedGhost!
+      const liveCli = await TestClient.open(srv60.ports.loginTcp);
+      try {
+        expect(srv60.world.metrics.tcpConnectionsAccepted).toBe(1);
+        expect(srv60.world.metrics.tcpConnectionsRejected).toBe(0);
+      } finally {
+        liveCli.close();
+      }
+      srv60.world.sessions.delete(closedGhost);
+    } finally {
+      srv60.stop();
     }
   });
 });
