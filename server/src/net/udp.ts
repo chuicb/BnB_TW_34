@@ -247,7 +247,9 @@ export async function startUdpRelay(
           drop();
           return;
         }
-        if (now - dst.lastSeen > PEER_TTL_MS) {
+        if (dst.lastSeen > now) {
+          dst.lastSeen = now;
+        } else if (now - dst.lastSeen > PEER_TTL_MS) {
           peersByAuthKey.delete(dstAuthKey);
           drop();
           return;

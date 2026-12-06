@@ -706,6 +706,10 @@ export async function handleSecondaryAuth(
     sendCode(7); // NCFailed
     return;
   }
+  if (!allowDupCheckForIp(world, clientIp, now)) {
+    sendCode(3); // NCBlackByFail (cap repeated valid-account Argon2id CPU-DoS per IP)
+    return;
+  }
   const auth = await world.db.verifyLogin(username, password, false);
   if (!auth.ok) {
     recordLoginFailure(world, clientIp, Date.now());

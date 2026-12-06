@@ -241,11 +241,7 @@ export function handleUserInfoQuery(world: WorldState, session: ClientSession, r
     return;
   }
 
-  const rawChSess = world.findOnlineOnService(ch.id, "channel");
-  const onlineSess =
-    (rawChSess && rawChSess.channelId > 0 ? rawChSess : undefined) ??
-    world.findOnlineOnService(ch.id, "shop") ??
-    world.findOnlineOnService(ch.id, "square");
+  const onlineSess = world.findActiveGameplay(ch.id);
   const room =
     onlineSess && onlineSess.roomId !== null
       ? world.getRoom(onlineSess.roomChannelId ?? onlineSess.channelId, onlineSess.roomId)
@@ -496,6 +492,7 @@ export function handleReportPlayer(world: WorldState, session: ClientSession, r:
     world.metrics.reportRateLimited++;
     return;
   }
+  if (!world.allowWriteBurst(p.account.id)) return;
   const targetName = r.remaining >= 2 ? r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32) : "";
   const reasonCode = r.remaining >= 2 ? r.u16() : r.remaining >= 1 ? r.u8() : 0;
   const subCode = r.remaining >= 1 ? r.u8() : 0;

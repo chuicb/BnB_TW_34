@@ -611,6 +611,10 @@ export class WorldState {
   public getValidAuthToken(authKey: number, now = Date.now()): AuthTokenEntry | undefined {
     const tok = this.authTokens.get(authKey);
     if (!tok) return undefined;
+    if (tok.issuedAt > now) {
+      tok.issuedAt = now;
+      return tok;
+    }
     if (now - tok.issuedAt > AUTH_TOKEN_TTL_MS) {
       this.authTokens.delete(authKey);
       return undefined;
@@ -1022,18 +1026,39 @@ export class WorldState {
     );
   }
 
-  /** Strict service nickname lookup — never falls back to another TCP service. */
+  /**
+   * Locate an active gameplay session suitable for live pushes and online indicators:
+   * skips detached `select_server` channel sockets (`channelId <= 0`), falling back to `shop` -> `square`.
+   */
+  public findActiveGameplay(charId: number): ClientSession | undefined {
+    const ch = this.findOnlineOnService(charId, "channel");
+    return (
+      (ch && ch.channelId > 0 ? ch : undefined) ??
+      this.findOnlineOnService(charId, "shop") ??
+      this.findOnlineOnService(charId, "square")
+    );
+  }
+
+  /**
+   * Strict service nickname lookup — never falls back to another TCP service.
+   * Prefers exact match before case-insensitive fallback so distinct-case non-ASCII nicknames
+   * (e.g. TW CP950 fullwidth `Ａ`/`ａ` under SQLite's ASCII-only `COLLATE NOCASE`) or legacy
+   * `BINARY` rows online simultaneously cannot hijack each other's whispers or invites.
+   */
   public findOnlineByNicknameOnService(
     nickname: string,
     service: ClientSession["service"],
   ): ClientSession | undefined {
     const lower = nickname.toLowerCase();
+    let ciMatch: ClientSession | undefined;
     for (const s of this.sessions) {
-      if (!s.closed && s.service === service && s.players.some((p) => p.character.nickname.toLowerCase() === lower)) {
-        return s;
+      if (s.closed || s.service !== service) continue;
+      if (s.players.some((p) => p.character.nickname === nickname)) return s;
+      if (!ciMatch && s.players.some((p) => p.character.nickname.toLowerCase() === lower)) {
+        ciMatch = s;
       }
     }
-    return undefined;
+    return ciMatch;
   }
 
   public countSquarePlayers(): number {
@@ -1259,7 +1284,9 @@ export class WorldState {
     const key = `${room.roomId}:${room.roomKey}`;
     const res = this.squareReservedRooms.get(key);
     if (!res) return false;
-    if (now - res.createdAt > SQUARE_RESERVATION_TTL_MS) {
+    if (res.createdAt > now) {
+      res.createdAt = now;
+    } else if (now - res.createdAt > SQUARE_RESERVATION_TTL_MS) {
       this.squareReservedRooms.delete(key);
       return false;
     }

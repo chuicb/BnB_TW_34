@@ -64,11 +64,18 @@ function resolveSessionPlayerByNick(
   session: ClientSession,
   rawNick: string,
 ): { player: AuthenticatedPlayer; playerIdx: number } | null {
-  const nick = rawNick.trim().toLowerCase();
-  if (nick.length > 0) {
+  const trimmed = rawNick.trim();
+  if (trimmed.length > 0) {
     for (let i = 0; i < session.players.length; i++) {
       const pl = session.players[i]!;
-      if (pl.character.nickname.toLowerCase() === nick) {
+      if (pl.character.nickname === trimmed) {
+        return { player: pl, playerIdx: i };
+      }
+    }
+    const lower = trimmed.toLowerCase();
+    for (let i = 0; i < session.players.length; i++) {
+      const pl = session.players[i]!;
+      if (pl.character.nickname.toLowerCase() === lower) {
         return { player: pl, playerIdx: i };
       }
     }
@@ -270,7 +277,8 @@ export function handleMarkMemoRead(world: WorldState, session: ClientSession, r:
 
 /** C->S 306: Query couple status / list -> S->C 250 (sub_63FA88: u8 cnt, cnt*(u8 has, [u8 lv, str name], u16 annivDays)). */
 export function handleCoupleQuery(world: WorldState, session: ClientSession): void {
-  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
+  if (!session.isAuthenticated || !session.primary) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const w = PacketWriter.withOpcode(250, 3);
   w.u8(session.players.length);
   for (const p of session.players) {
@@ -329,7 +337,7 @@ function sendCoupleResult(
 export function abortIncomingCoupleProposals(world: WorldState, session: ClientSession): void {
   if (session.pendingProposals.size === 0) return;
   for (const [targetCharId, prop] of session.pendingProposals.entries()) {
-    const proposer = world.findOnlineGameplay(prop.fromCharId);
+    const proposer = world.findActiveGameplay(prop.fromCharId);
     if (proposer && !proposer.closed) {
       const proposerIdx = proposer.players.findIndex((pl) => pl.character.id === prop.fromCharId);
       const targetNick =
@@ -360,11 +368,15 @@ export function handleCouplePropose(world: WorldState, session: ClientSession, r
     sendCoupleProposeAck(session, playerIdx, 4, targetName); // InvalidID
     return;
   }
-  if (!world.allowInviteBurst(p.account.id)) return;
-  if (targetName.toLowerCase() === p.character.nickname.toLowerCase()) {
+  if (targetName === p.character.nickname) {
     sendCoupleProposeAck(session, playerIdx, 5, targetName); // CanNotProposeSelf
     return;
   }
+  if (session.channelId <= 0) {
+    sendCoupleProposeAck(session, playerIdx, 6, targetName); // NotSameChennel (detached socket; skip DB)
+    return;
+  }
+  if (!world.allowInviteBurst(p.account.id)) return;
   const targetChar = world.db.getCharacterByNickname(targetName);
   if (!targetChar) {
     sendCoupleProposeAck(session, playerIdx, 4, targetName); // InvalidID
@@ -411,7 +423,7 @@ export function handleCouplePropose(world: WorldState, session: ClientSession, r
   // with S->C 252(15) so their client clears the pending couple flag instead of staying stuck.
   const prevProp = target.pendingProposals.get(targetChar.id);
   if (prevProp && prevProp.fromCharId !== p.character.id) {
-    const prevProposer = world.findOnlineGameplay(prevProp.fromCharId);
+    const prevProposer = world.findActiveGameplay(prevProp.fromCharId);
     if (prevProposer && !prevProposer.closed) {
       const prevIdx = prevProposer.players.findIndex((pl) => pl.character.id === prevProp.fromCharId);
       sendCoupleResult(prevProposer, prevIdx >= 0 ? prevIdx : prevProp.fromPlayerIdx, 15, targetChar.nickname);
@@ -449,7 +461,7 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
   if (!world.allowWriteBurst(p.account.id)) return;
   session.pendingProposals.delete(p.character.id);
 
-  const proposer = world.findOnlineGameplay(prop.fromCharId);
+  const proposer = world.findActiveGameplay(prop.fromCharId);
   const proposerIdx = proposer
     ? Math.max(0, proposer.players.findIndex((pl) => pl.character.id === prop.fromCharId))
     : prop.fromPlayerIdx;
@@ -479,7 +491,7 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
           ) {
             s.pendingProposals.delete(targetId);
             if (pr.fromCharId !== prop.fromCharId && pr.fromCharId !== p.character.id) {
-              const otherProposer = world.findOnlineGameplay(pr.fromCharId);
+              const otherProposer = world.findActiveGameplay(pr.fromCharId);
               if (otherProposer && !otherProposer.closed) {
                 const otherIdx = otherProposer.players.findIndex((pl) => pl.character.id === pr.fromCharId);
                 const targetNick = targetId === p.character.id ? p.character.nickname : proposerNick;
@@ -528,7 +540,7 @@ export function handleCoupleBreak(world: WorldState, session: ClientSession, r: 
   selfPkt.u8(playerIdx);
   session.send(selfPkt);
 
-  const partner = world.findOnlineGameplay(partnerId);
+  const partner = world.findActiveGameplay(partnerId);
   if (partner && !partner.closed) {
     const partnerIdx = partner.players.findIndex((pl) => pl.character.id === partnerId);
     const partnerPkt = PacketWriter.withOpcode(254, 3);
@@ -706,7 +718,8 @@ export function handleGuildNoticeList(world: WorldState, session: ClientSession,
 
 /** C->S 350 (L391555 / L399549): Query guild detail card -> S->C 306 (sub_5B78E7 / sub_5C0586: 12-field GuildDetail, NO leading u8). */
 export function handleGuildInfo(world: WorldState, session: ClientSession, guildId: number): void {
-  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
+  if (!session.isAuthenticated || !session.primary) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const g = guildId > 0 ? world.db.getGuildById(guildId) : null;
   if (!g) return;
   const w = PacketWriter.withOpcode(306, 3);
@@ -719,7 +732,8 @@ export function handleGuildInfo(world: WorldState, session: ClientSession, guild
  * Query pending join-wait (or current member) guild summary -> S->C 310 (sub_5BFE59: str guildName, str masterName, u32 guildId).
  */
 export function handleGuildWaitSummary(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
+  if (!session.isAuthenticated || !session.primary) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const selfNick = r.remaining >= 2 ? r.str() : "";
   if (r.remaining >= 2) r.str(); // waitTarget/msg
   const resolved = resolveSessionPlayerByNick(session, selfNick);
@@ -745,11 +759,12 @@ export function handleGuildWaitSummary(world: WorldState, session: ClientSession
  * Cancel pending guild join request -> S->C 313 (0059A573 L368198: u8 ok; 1=`CancelGuildJoinWait` + sub_4DC7EC(pIdx,0)).
  */
 export function handleGuildCancelWait(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (!session.isAuthenticated || !session.primary) return;
   const selfNick = r.remaining >= 2 ? r.str() : "";
   const resolved = resolveSessionPlayerByNick(session, selfNick);
   const p = resolved?.player ?? null;
-  if (p && !world.allowWriteBurst(p.account.id)) return;
-  const removed = p ? world.db.cancelGuildRequestsForChar(p.character.id) : 0;
+  if (!p || !world.allowWriteBurst(p.account.id)) return;
+  const removed = world.db.cancelGuildRequestsForChar(p.character.id);
   const w = PacketWriter.withOpcode(313, 3);
   w.u8(removed > 0 ? 1 : 0);
   session.send(w);
@@ -757,8 +772,8 @@ export function handleGuildCancelWait(world: WorldState, session: ClientSession,
 
 /** C->S 336: Browse guild list -> S->C 292 (sub_5AC6F9: u16 cnt, cnt*GuildBrief, u32 totalCount AT END!). */
 export function handleGuildList(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (r.remaining < 6) return;
-  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
+  if (!session.isAuthenticated || !session.primary || r.remaining < 6) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   r.str(); // userName
   if (r.remaining < 4) return;
   const page = Math.min(r.u32(), 100_000);
@@ -774,8 +789,8 @@ export function handleGuildList(world: WorldState, session: ClientSession, r: Pa
 
 /** C->S 343: Search guilds by name -> S->C 293 (sub_5AC8D6: u16 cnt, cnt*GuildBrief, NO trailing total!). */
 export function handleGuildSearch(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (r.remaining < 2) return;
-  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
+  if (!session.isAuthenticated || !session.primary || r.remaining < 2) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const first = r.str();
   const keyword = (r.remaining >= 2 ? r.str() : first).trim().slice(0, 64);
   const items = world.db.searchGuilds(keyword);
@@ -806,7 +821,7 @@ export function handleGuildMembers(
   const w = PacketWriter.withOpcode(replyOpcode, 3);
   w.u16(members.length);
   for (const m of members) {
-    writeGuildMember(w, m, Boolean(world.findOnlineGameplay(m.id)));
+    writeGuildMember(w, m, Boolean(world.findActiveGameplay(m.id)));
   }
   session.send(w);
 }
@@ -824,7 +839,7 @@ export function handleGuildSearchMembers(world: WorldState, session: ClientSessi
   const w = PacketWriter.withOpcode(297, 3);
   w.u16(members.length);
   for (const m of members) {
-    writeGuildMember(w, m, Boolean(world.findOnlineGameplay(m.id)));
+    writeGuildMember(w, m, Boolean(world.findActiveGameplay(m.id)));
   }
   session.send(w);
 }
@@ -891,7 +906,7 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
             pl.character.guild_id === guildId &&
             (post.author_char_id > 0
               ? pl.character.id === post.author_char_id
-              : pl.character.nickname.toLowerCase() === post.author_name.toLowerCase()),
+              : pl.character.nickname === post.author_name),
         );
       // action=1 is regular BBS post delete (triggers BBS reload in sub_5BC7C1); official is_notice=1
       // notices must be deleted via action=3 (notice delete) regardless of officer rank.
@@ -1306,25 +1321,25 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
   if (
     !g ||
     !targetName ||
-    targetName.toLowerCase() === fresh.nickname.toLowerCase() ||
+    targetName === fresh.nickname ||
     g.member_count >= g.member_limit
   ) {
     return;
   }
   const targetChar = world.db.getCharacterByNickname(targetName);
-  if (!targetChar || targetChar.guild_id > 0) return;
+  if (!targetChar || targetChar.id === fresh.id || targetChar.guild_id > 0) return;
 
-  // Strict service check: if target is in Square, return RefuseGuildInviteBySquare (reason=2)
-  // (Previously findOnlineByNickname(..., "channel") fell back to square, making reason=2 dead code!)
-  if (world.findOnlineByNicknameOnService(targetName, "square")) {
+  // Strict exact-charId service lookup: prevents cross-player invite hijack across distinct-case
+  // Unicode/fullwidth CP950 nicknames (SQLite COLLATE NOCASE is ASCII-only) and legacy BINARY rows.
+  if (world.findOnlineOnService(targetChar.id, "square")) {
     const ref = PacketWriter.withOpcode(315, 3);
     ref.u8(2);
-    ref.str(targetName);
+    ref.str(targetChar.nickname);
     session.send(ref);
     return;
   }
 
-  const target = world.findOnlineByNicknameOnService(targetName, "channel");
+  const target = world.findOnlineOnService(targetChar.id, "channel");
   if (target && !target.closed && target.channelId > 0) {
     target.pendingGuildInvite = {
       guildId: g.id,
@@ -1381,8 +1396,8 @@ export function handleGuildInviteReply(world: WorldState, session: ClientSession
   session.pendingGuildInvite = null;
   if (!pending || Date.now() - pending.issuedAt > world.config.rateLimits.guildInviteTtlMs) return;
 
-  const inviter = world.findOnlineGameplay(pending.fromCharId);
-  if (!inviter || inviter.closed || (inviter.service === "channel" && inviter.channelId <= 0)) return;
+  const inviter = world.findActiveGameplay(pending.fromCharId);
+  if (!inviter || inviter.closed) return;
   const ref = PacketWriter.withOpcode(315, 3);
   ref.u8(reason);
   ref.str(pending.targetName ?? p.character.nickname);

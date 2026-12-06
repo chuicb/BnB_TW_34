@@ -1140,6 +1140,13 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
     session.send(throttled);
     return;
   }
+  // Cap SQLite transaction spam when daily cap is exhausted, wallet is at MAX_U32, or qmarkCooldownMs === 0.
+  if (!world.allowWriteBurst(p.account.id)) {
+    const throttled = PacketWriter.withOpcode(214, 3);
+    throttled.u32(0);
+    session.send(throttled);
+    return;
+  }
   const claimRes = world.db.db.transaction(
     (): { ok: true; count: number; lucci: number; gained: number } | { ok: false; rateLimited: boolean } => {
       const cur = world.db.getCharacterById(p.character.id);
@@ -1411,7 +1418,8 @@ export function handleShopExtQuery(
     return;
   } else if (opcode === 314) {
     // C->S 314 (sub_4C48B5 L175140) sets CUserMap[2572]=1; S->C 256 (sub_4C51BC L175642) clears it!
-    if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
+    if (!session.isAuthenticated || !session.primary) return;
+    if (!world.allowQueryBurst(session.primary.account.id)) return;
     sendLobbySelfInfo(world, session);
   } else if (opcode === 315) {
     // CBasketDlg::sub_646201 (L516785, "BasketDlgBreakingEgg"):
@@ -1491,7 +1499,8 @@ export function handleShopExtQuery(
   } else if (opcode === 316) {
     // CBasketDlg::sub_6451E1 (L516127, empty request sent on dialog open right before C->S 317)
     // -> S->C 259 (sub_64436D -> sub_644346 sets loaded flag this[52]=1): u32 cnt, cnt*(u32 itemId, u32 qty)
-    if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
+    if (!session.isAuthenticated || !session.primary) return;
+    if (!world.allowQueryBurst(session.primary.account.id)) return;
     const w = PacketWriter.withOpcode(259, 3);
     const entries = world.eggPool?.entries ?? [];
     w.u32(entries.length);
@@ -1502,18 +1511,22 @@ export function handleShopExtQuery(
     session.send(w);
   } else if (opcode === 317) {
     // CBasketDlg::sub_6451E1 (L516130: u8 playerIdx) -> S->C 258 (sub_646C3A)
-    if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
+    if (!session.isAuthenticated || !session.primary) return;
+    if (!world.allowQueryBurst(session.primary.account.id)) return;
     const playerIdx = r.remaining >= 1 ? r.u8() : 0;
     sendBasketList(world, session, playerIdx);
   } else if (opcode === 318) {
     // CBasketDlg::sub_643138 (L514150: u32 itemId, u8 playerIdx; called on ThrowAwayEggs & before first break)
+    if (!session.isAuthenticated || !session.primary) return;
     let playerIdx = 0;
-    if (session.primary && r.remaining >= 4) {
+    let didMutate = false;
+    if (r.remaining >= 4) {
       const itemId = r.u32();
       playerIdx = r.remaining >= 1 ? r.u8() : 0;
       const target = session.players[playerIdx];
       const def = itemId === 0 ? undefined : world.shopItemMap.get(itemId);
       if (target && (itemId === 0 || def) && world.allowMemoBurst(target.account.id)) {
+        didMutate = true;
         if (itemId === 0) {
           world.db.clearBasket(target.character.id);
         } else if (def) {
@@ -1526,6 +1539,9 @@ export function handleShopExtQuery(
         }
       }
     }
+    // Non-mutating probes (unknown itemId, truncated packet, or post-allowMemoBurst retries) still read listBasket;
+    // cap them with allowQueryBurst without double-charging legitimate allowMemoBurst-governed writes.
+    if (!didMutate && !world.allowQueryBurst(session.primary.account.id)) return;
     sendBasketList(world, session, playerIdx);
   } else if (opcode === 320) {
     // sub_57780C (L339787, called from CMyPageDialog tab 9 CGameCardWnd at L364034 when !sub_593B0D()):
@@ -1546,7 +1562,8 @@ export function handleShopExtQuery(
 
 /** C->S 258 (sub_6186BD L474697): Request packagemap.ini SmartStream -> S->C 66 (direct SmartStream). */
 export function handleShopBanner(world: WorldState, session: ClientSession): void {
-  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
+  if (!session.isAuthenticated || !session.primary) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const p66 = PacketWriter.withOpcode(66, 3);
   p66.smartStream(world.packageMapStream.encoded);
   session.send(p66);

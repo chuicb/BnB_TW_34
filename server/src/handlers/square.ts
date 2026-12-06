@@ -38,9 +38,13 @@ export const DOMINO_IGNITED_TTL_MS = 10_000;
 export function pruneExpiredDominoes(world: WorldState, now = Date.now()): number {
   let removed = 0;
   for (const [id, chain] of world.squareDominoes) {
-    if (chain.state === 2 && chain.ignitedAtMs !== undefined && chain.ignitedAtMs > 0 && now - chain.ignitedAtMs >= DOMINO_IGNITED_TTL_MS) {
-      world.squareDominoes.delete(id);
-      removed++;
+    if (chain.state === 2 && chain.ignitedAtMs !== undefined && chain.ignitedAtMs > 0) {
+      if (chain.ignitedAtMs > now) {
+        chain.ignitedAtMs = now;
+      } else if (now - chain.ignitedAtMs >= DOMINO_IGNITED_TTL_MS) {
+        world.squareDominoes.delete(id);
+        removed++;
+      }
     }
   }
   return removed;

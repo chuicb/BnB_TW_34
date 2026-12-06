@@ -30090,6 +30090,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect((await lc.waitOpcode(36)).reader.u8()).toBe(0);
       expect(srv109.db.findAccountByUsername("p109_ntp_reg")).not.toBeNull();
       // CS 29 secondary auth MUST succeed despite 3 future timestamps in loginFailuresByIp
+      srv109.world.dupCheckAttemptsByIp.clear();
       const s29 = PacketWriter.withOpcode(29, 2);
       s29.str("p109_exist").str("pw109x");
       lc.send(s29);
@@ -30280,6 +30281,354 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         }
       }
       srv109.stop();
+    }
+  });
+
+  test("126) Phase 110: findActiveGameplay detached isolation (couple SC 252/254, CS 357 fallback, guild online flags, detached CS 307 skip DB), fullwidth CP950/legacy BINARY nickname exact-ID/exact-first anti-hijack (CS 354/307/338/94/whisper), CS 288(qmark) & CS 105 allowWriteBurst, CS 318 allowQueryBurst, CS 29 valid-account Argon2id cap & final NTP clock-jump clamps", async () => {
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    const srv110 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        squarePort: 0,
+        shopPort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        minPasswordLength: 4,
+        economy: {
+          ...defCfg.economy,
+          coupleRingFee: 0,
+          qmarkLucciReward: 100,
+        },
+        rateLimits: {
+          ...defCfg.rateLimits,
+          loginWindowMs: 60_000,
+          maxLoginFailsPerIp: 10,
+          maxDupChecksPerIp: 2,
+          qmarkCooldownMs: 0,
+          maxDailyQmarkClaims: 1,
+          reportCooldownMs: 0,
+          writeWindowMs: 60_000,
+          maxWritesPerWindow: 2,
+          queryWindowMs: 60_000,
+          maxQueriesPerWindow: 6,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    const waitNone = async (cli: TestClient, opcode: number, ms = 45) => {
+      expect(await cli.waitOpcode(opcode, ms).then(() => true, () => false)).toBe(false);
+    };
+    const drainAll = async (cli: TestClient) => {
+      while (true) {
+        try {
+          await cli.nextPacket(15);
+        } catch {
+          break;
+        }
+      }
+    };
+    try {
+      // 1) CS 29 valid-account Argon2id cap via allowDupCheckForIp (maxDupChecksPerIp=2)
+      await srv110.db.createAccount("p110_v", "pw110v", "p110_v");
+      const lc = await TestClient.open(srv110.ports.loginTcp);
+      openClients.push(lc);
+      let verifyCalls = 0;
+      const origVerify = srv110.db.verifyLogin.bind(srv110.db);
+      srv110.db.verifyLogin = async (...args) => {
+        verifyCalls++;
+        return origVerify(...args);
+      };
+      const send29 = () => {
+        const w = PacketWriter.withOpcode(29, 2);
+        w.str("p110_v").str("pw110v");
+        lc.send(w);
+      };
+      send29();
+      expect((await lc.waitOpcode(33)).reader.u8()).toBe(0);
+      send29();
+      expect((await lc.waitOpcode(33)).reader.u8()).toBe(0);
+      const authRl0 = srv110.world.metrics.authRateLimited;
+      send29(); // 3rd valid-account call MUST be rejected BEFORE Argon2id with SC 33(3=NCBlackByFail)
+      expect((await lc.waitOpcode(33)).reader.u8()).toBe(3);
+      expect(verifyCalls).toBe(2);
+      expect(srv110.world.metrics.authRateLimited).toBe(authRl0 + 1);
+      srv110.db.verifyLogin = origVerify;
+      lc.close();
+      srv110.world.dupCheckAttemptsByIp.clear();
+
+      // 2) Final NTP clock-jump clamps: getValidAuthToken, isRoomReservedForOther, pruneExpiredDominoes
+      const now = Date.now();
+      const fut = now + 120_000;
+      const tokKey = srv110.world.allocateAuthKey();
+      srv110.world.authTokens.set(tokKey, {
+        authKey: tokKey,
+        accountId: 888,
+        charId: 888,
+        username: "p110tok",
+        nickname: "p110tok",
+        targetChannelId: 1,
+        targetChannelType: 43,
+        issuedAt: fut,
+      });
+      expect(srv110.world.getValidAuthToken(tokKey, now)?.issuedAt).toBe(now);
+      srv110.world.authTokens.delete(tokKey);
+
+      const resRm = srv110.world.createRoom({
+        channelId: 1,
+        channelType: 43,
+        kind: "battle",
+        title: "P110Res",
+        password: "",
+        maxPlayers: 8,
+        gameMode: 0,
+        roomOption: 0,
+        mapId: 1,
+      })!;
+      const resKey = `${resRm.roomId}:${resRm.roomKey}`;
+      srv110.world.squareReservedRooms.set(resKey, {
+        channelId: 1,
+        allowedCharIds: new Set([777]),
+        createdAt: fut,
+      });
+      const dummySess = { players: [] } as unknown as Parameters<typeof srv110.world.isRoomReservedForOther>[1];
+      expect(srv110.world.isRoomReservedForOther(resRm, dummySess, now)).toBe(true);
+      expect(srv110.world.squareReservedRooms.get(resKey)?.createdAt).toBe(now);
+      srv110.world.deleteRoomIfEmpty(resRm);
+
+      srv110.world.squareDominoes.set(999, {
+        id: 999,
+        startX: 10,
+        startY: 10,
+        headX: 10,
+        headY: 10,
+        lastDir: -2,
+        dirs: [],
+        state: 2,
+        igniteTick: 1,
+        ownerCharId: 1,
+        ignitedAtMs: fut,
+      });
+      const { pruneExpiredDominoes, DOMINO_IGNITED_TTL_MS } = await import("../src/handlers/square.ts");
+      expect(pruneExpiredDominoes(srv110.world, now)).toBe(0);
+      expect(srv110.world.squareDominoes.get(999)?.ignitedAtMs).toBe(now);
+      expect(pruneExpiredDominoes(srv110.world, now + DOMINO_IGNITED_TTL_MS)).toBe(1);
+      expect(srv110.world.squareDominoes.has(999)).toBe(false);
+
+      // 3) CS 288 (qmark) & CS 105 (report) enforce allowWriteBurst even when cooldown=0 / daily cap exhausted / MAX_U32
+      const uA = await loginAndEnterChannel(srv110, "p110_a", "pw110a", 1);
+      const uB = await loginAndEnterChannel(srv110, "p110_b", "pw110b", 1);
+      openClients.push(uA.chClient, uB.chClient);
+      const chA = srv110.db.getCharacterByNickname("p110_a")!;
+      const chB = srv110.db.getCharacterByNickname("p110_b")!;
+      await drainAll(uA.chClient);
+      await drainAll(uB.chClient);
+
+      let qmTxCalls = 0;
+      const origQmark = srv110.db.tryConsumeDailyQmark.bind(srv110.db);
+      srv110.db.tryConsumeDailyQmark = (...args) => {
+        qmTxCalls++;
+        return origQmark(...args);
+      };
+      const wRl0 = srv110.world.metrics.writeRateLimited;
+      // 1st CS 288 succeeds (rewardKind=2), 2nd hits daily cap (rewardKind=0), 3rd blocked by allowWriteBurst (0 DB tx!)
+      uA.chClient.send(PacketWriter.withOpcode(288, 2));
+      expect((await uA.chClient.waitOpcode(214)).reader.u32()).toBe(2);
+      uA.chClient.send(PacketWriter.withOpcode(288, 2));
+      expect((await uA.chClient.waitOpcode(214)).reader.u32()).toBe(0);
+      uA.chClient.send(PacketWriter.withOpcode(288, 2));
+      expect((await uA.chClient.waitOpcode(214)).reader.u32()).toBe(0);
+      expect(qmTxCalls).toBe(2);
+      expect(srv110.world.metrics.writeRateLimited).toBe(wRl0 + 1);
+      srv110.db.tryConsumeDailyQmark = origQmark;
+
+      // CS 105 with reportCooldownMs=0 is capped by allowWriteBurst (uA quota already 2/2 -> blocked!)
+      let repInserts = 0;
+      const origRep = srv110.db.addReport.bind(srv110.db);
+      srv110.db.addReport = (...args) => {
+        repInserts++;
+        return origRep(...args);
+      };
+      const r105 = PacketWriter.withOpcode(105, 2);
+      r105.str("p110_b").u16(1).u8(0).str("flood").u8(0);
+      uA.chClient.send(r105);
+      await Bun.sleep(35);
+      expect(repInserts).toBe(0);
+      expect(srv110.world.metrics.writeRateLimited).toBe(wRl0 + 2);
+      srv110.db.addReport = origRep;
+
+      // 4) CS 318 unknown itemId enforces allowQueryBurst (maxQueriesPerWindow=6) stopping unbounded listBasket reads
+      srv110.world.queryAttemptsByAccount.clear();
+      let basketReads = 0;
+      const origBasket = srv110.db.listBasket.bind(srv110.db);
+      srv110.db.listBasket = (cid: number) => {
+        basketReads++;
+        return origBasket(cid);
+      };
+      const qRl0 = srv110.world.metrics.queryRateLimited;
+      for (let i = 0; i < 6; i++) {
+        const b318 = PacketWriter.withOpcode(318, 2);
+        b318.u32(999_999).u8(0);
+        uA.chClient.send(b318);
+        expect((await uA.chClient.waitOpcode(258)).reader.u32()).toBe(0);
+      }
+      const b318Over = PacketWriter.withOpcode(318, 2);
+      b318Over.u32(999_999).u8(0);
+      uA.chClient.send(b318Over);
+      await waitNone(uA.chClient, 258, 45);
+      expect(basketReads).toBe(6);
+      expect(srv110.world.metrics.queryRateLimited).toBe(qRl0 + 1);
+      srv110.db.listBasket = origBasket;
+      srv110.world.queryAttemptsByAccount.clear();
+      srv110.world.writeAttemptsByAccount.clear();
+
+      // 5) Detached channelId=0 isolation via findActiveGameplay: couple SC 254, CS 357 SC 315 Shop fallback,
+      //    guild member online flag (CS 344 -> SC 297), and detached CS 307 skipping DB lookup
+      const g = srv110.db.createGuild(chA.id, "P110Gld", "d", "n", "P110")!;
+      srv110.db.addGuildRequest(g.id, chB.id);
+      srv110.db.approveGuildRequest(g.id, "p110_b");
+      srv110.world.syncCharacterCache(chA.id);
+      srv110.world.syncCharacterCache(chB.id);
+      srv110.db.createCouple(chA.id, chB.id, 1);
+
+      // uB detaches to select_server (channelId=0)
+      uB.chClient.send(PacketWriter.withOpcode(12, 2));
+      await uB.chClient.waitOpcode(10);
+      await drainAll(uB.chClient);
+      expect(srv110.world.findActiveGameplay(chB.id)).toBeUndefined();
+
+      // Detached CS 307 returns SC 253(0, 6=NotSameChennel) with ZERO DB getCharacterByNickname calls
+      let nickLookups = 0;
+      const origGetByNick = srv110.db.getCharacterByNickname.bind(srv110.db);
+      srv110.db.getCharacterByNickname = (n: string) => {
+        nickLookups++;
+        return origGetByNick(n);
+      };
+      const det307 = PacketWriter.withOpcode(307, 2);
+      det307.u8(0).str("p110_a").str("hi").u8(1);
+      uB.chClient.send(det307);
+      const r253 = (await uB.chClient.waitOpcode(253)).reader;
+      expect([r253.u8(), r253.u8()]).toEqual([0, 6]);
+      expect(nickLookups).toBe(0);
+      srv110.db.getCharacterByNickname = origGetByNick;
+
+      // Guild member search (CS 344 -> SC 297) reports detached uB as offline (online=0)
+      const readMemberOnline = async (nick: string): Promise<number> => {
+        const q = PacketWriter.withOpcode(344, 2);
+        q.u32(g.id).str(nick);
+        uA.chClient.send(q);
+        const rd = (await uA.chClient.waitOpcode(297)).reader;
+        expect(rd.u16()).toBe(1);
+        rd.str(); // nickname
+        rd.u32(); // level
+        rd.str(); // gradeLabel
+        rd.u32(); // points
+        return rd.u8(); // online flag (bool)
+      };
+      expect(await readMemberOnline("p110_b")).toBe(0);
+
+      // uA breaks couple (CS 309) -> detached uB.chClient must NOT receive SC 254
+      const brk = PacketWriter.withOpcode(309, 2);
+      brk.u8(0);
+      uA.chClient.send(brk);
+      await uA.chClient.waitOpcode(254);
+      await waitNone(uB.chClient, 254, 45);
+
+      // Open Shop socket for detached uB -> findActiveGameplay resolves Shop, guild online=1, CS 357 falls back to Shop!
+      const shB = await TestClient.open(srv110.ports.shopTcp);
+      openClients.push(shB);
+      const authSh = PacketWriter.withOpcode(6, 2);
+      authSh.u8(1).str("p110_b").u32(uB.authKey);
+      shB.send(authSh);
+      await Bun.sleep(30);
+      await drainAll(shB);
+      expect(srv110.world.findActiveGameplay(chB.id)?.service).toBe("shop");
+      expect(await readMemberOnline("p110_b")).toBe(1);
+
+      const sessA = [...srv110.world.sessions].find((s) => !s.closed && s.service === "channel" && s.primary?.character.id === chA.id)!;
+      sessA.pendingGuildInvite = {
+        guildId: g.id,
+        fromCharId: chB.id,
+        fromName: "p110_b",
+        targetCharId: chA.id,
+        targetName: "p110_a",
+        issuedAt: Date.now(),
+      };
+      const dec357 = PacketWriter.withOpcode(357, 2);
+      dec357.u8(1).str("p110_a").str("p110_b");
+      uA.chClient.send(dec357);
+      const r315 = (await shB.waitOpcode(315)).reader;
+      expect(r315.u8()).toBe(1);
+      await waitNone(uB.chClient, 315, 45);
+      shB.close();
+
+      // 6) Fullwidth CP950 (e.g. "Ａtest" U+FF21 vs "ａtest" U+FF41) & legacy BINARY distinct-case anti-hijack:
+      //    SQLite COLLATE NOCASE is ASCII-only, so "Ａtest" and "ａtest" coexist in a fresh DB while JS .toLowerCase() folds them!
+      //    Offline "Ａtest" vs online "ａtest" -> CS 354 inviting "Ａtest" must NOT land on "ａtest"!
+      const nickUp = "\uff21test"; // Big5 0xA2CF + "test"
+      const nickLo = "\uff41test"; // Big5 0xA2E9 + "test"
+      await srv110.db.createAccount("p110_cu_up", "pw110u", nickUp);
+      const uLower = await loginAndEnterChannel(srv110, "p110_cu_lo", "pw110l", 1);
+      openClients.push(uLower.chClient);
+      srv110.db.db.query("UPDATE characters SET nickname = ? WHERE nickname = ?").run(nickLo, "p110_cu_lo");
+      const chLo = srv110.db.getCharacterByNickname(nickLo)!;
+      expect(chLo.nickname).toBe(nickLo);
+      srv110.world.syncCharacterCache(chLo.id);
+      await drainAll(uLower.chClient);
+
+      const invUp = PacketWriter.withOpcode(354, 2);
+      invUp.str("p110_a").str(nickUp).u32(0).u32(0);
+      uA.chClient.send(invUp);
+      await waitNone(uLower.chClient, 311, 50);
+
+      // Legacy BBS post (author_char_id=0, author_name="Ａtest") must NOT be deletable by non-officer "ａtest"
+      srv110.db.addGuildRequest(g.id, chLo.id);
+      srv110.db.approveGuildRequest(g.id, nickLo);
+      srv110.world.syncCharacterCache(chLo.id);
+      const legPostId = srv110.db.addGuildPost(g.id, false, nickUp, "LegTitle", "LegBody", 200, 0)!;
+      expect(legPostId).toBeGreaterThan(0);
+      const del338 = PacketWriter.withOpcode(338, 2);
+      del338.u32(g.id).u8(1).u32(legPostId);
+      uLower.chClient.send(del338);
+      await Bun.sleep(35);
+      expect(srv110.db.getGuildPostById(g.id, legPostId)).not.toBeNull();
+
+      // When BOTH "Ａtest" and "ａtest" are online, findOnlineByNicknameOnService prefers exact match
+      const uUpper = await loginAndEnterChannel(srv110, "p110_cu_up", "pw110u", 1);
+      openClients.push(uUpper.chClient);
+      await drainAll(uUpper.chClient);
+      expect(srv110.world.findOnlineByNicknameOnService(nickLo, "channel")?.primary?.character.nickname).toBe(nickLo);
+      expect(srv110.world.findOnlineByNicknameOnService(nickUp, "channel")?.primary?.character.nickname).toBe(nickUp);
+      // Case-insensitive fallback still resolves ASCII when no exact match exists
+      expect(srv110.world.findOnlineByNicknameOnService("P110_A", "channel")?.primary?.character.nickname).toBe("p110_a");
+
+      // Exact self-propose check: "Ａtest" can propose to distinct-case "ａtest" (NOT CanNotProposeSelf=5!)
+      const propCase = PacketWriter.withOpcode(307, 2);
+      propCase.u8(0).str(nickLo).str("hi").u8(1);
+      uUpper.chClient.send(propCase);
+      const r253Case = (await uUpper.chClient.waitOpcode(253)).reader;
+      expect([r253Case.u8(), r253Case.u8()]).toEqual([0, 2]); // 2 = pending!
+      await uLower.chClient.waitOpcode(251);
+      // ASCII same-player case variant ("P110_A" proposing to "p110_a") still returns CanNotProposeSelf=5 via targetChar.id!
+      const propSelf = PacketWriter.withOpcode(307, 2);
+      propSelf.u8(0).str("P110_A").str("self").u8(1);
+      uA.chClient.send(propSelf);
+      const r253Self = (await uA.chClient.waitOpcode(253)).reader;
+      expect([r253Self.u8(), r253Self.u8()]).toEqual([0, 5]);
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv110.stop();
     }
   });
 });

@@ -435,6 +435,9 @@ export function handleJoinRoom(world: WorldState, session: ClientSession, r: Pac
   if (roomKey !== 0 && (!room || room.roomKey !== roomKey)) {
     const resKey = `${roomId}:${roomKey}`;
     const reserved = world.squareReservedRooms.get(resKey);
+    if (reserved && reserved.createdAt > now) {
+      reserved.createdAt = now;
+    }
     if (reserved && now - reserved.createdAt > SQUARE_RESERVATION_TTL_MS) {
       world.squareReservedRooms.delete(resKey);
     } else if (
@@ -1224,18 +1227,28 @@ export function handleVoteReply(world: WorldState, session: ClientSession, r: Pa
 export function handleDelegateHost(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
   if (!room || room.isPlaying || r.remaining < 2) return;
-  const targetName = r.str().trim().toLowerCase();
-  if (!targetName) return;
-  const targetSlot = room.slots.find((sl) => {
-    if (sl.state !== "player") return false;
+  const rawTarget = r.str().trim();
+  if (!rawTarget) return;
+  const targetLower = rawTarget.toLowerCase();
+  let ciSlot: (typeof room.slots)[number] | undefined;
+  let exactSlot: (typeof room.slots)[number] | undefined;
+  for (const sl of room.slots) {
+    if (sl.state !== "player") continue;
     const cachedPl = sl.session?.players[sl.playerIdx];
     const nick =
       cachedPl && cachedPl.character.id === sl.charId
         ? cachedPl.character.nickname
         : (sl.session?.players.find((pl) => pl.character.id === sl.charId)?.character.nickname ??
           world.db.getCharacterById(sl.charId)?.nickname);
-    return nick?.toLowerCase() === targetName;
-  });
+    if (nick === rawTarget) {
+      exactSlot = sl;
+      break;
+    }
+    if (!ciSlot && nick?.toLowerCase() === targetLower) {
+      ciSlot = sl;
+    }
+  }
+  const targetSlot = exactSlot ?? ciSlot;
   if (!targetSlot || targetSlot.slotIdx === room.hostSlot) return;
   transferRoomHost(world, room, targetSlot);
 }
