@@ -241,7 +241,11 @@ export function handleUserInfoQuery(world: WorldState, session: ClientSession, r
     return;
   }
 
-  const onlineSess = world.findOnlineGameplay(ch.id);
+  const rawChSess = world.findOnlineOnService(ch.id, "channel");
+  const onlineSess =
+    (rawChSess && rawChSess.channelId > 0 ? rawChSess : undefined) ??
+    world.findOnlineOnService(ch.id, "shop") ??
+    world.findOnlineOnService(ch.id, "square");
   const room =
     onlineSess && onlineSess.roomId !== null
       ? world.getRoom(onlineSess.roomChannelId ?? onlineSess.channelId, onlineSess.roomId)

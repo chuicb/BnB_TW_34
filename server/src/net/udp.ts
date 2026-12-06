@@ -185,13 +185,19 @@ export async function startUdpRelay(
         }
 
         const existingPeer = peersByAuthKey.get(srcAuthKey);
-        if (existingPeer && now - existingPeer.lastSeen <= PEER_TTL_MS && normIp(existingPeer.address) !== srcIp) {
+        if (
+          existingPeer &&
+          now >= existingPeer.lastSeen &&
+          now - existingPeer.lastSeen <= PEER_TTL_MS &&
+          normIp(existingPeer.address) !== srcIp
+        ) {
           drop();
           return;
         }
         if (!existingPeer && peersByAuthKey.size >= MAX_UDP_RELAY_PEERS) {
           for (const [k, p] of peersByAuthKey) {
-            if (now - p.lastSeen > PEER_TTL_MS) peersByAuthKey.delete(k);
+            if (p.lastSeen > now) p.lastSeen = now;
+            else if (now - p.lastSeen > PEER_TTL_MS) peersByAuthKey.delete(k);
           }
           if (peersByAuthKey.size >= MAX_UDP_RELAY_PEERS) {
             drop();
@@ -279,6 +285,7 @@ export async function startUdpRelay(
   const cleanupTimer = setInterval(() => {
     const now = Date.now();
     for (const [authKey, peer] of peersByAuthKey) {
+      if (peer.lastSeen > now) peer.lastSeen = now;
       if (
         now - peer.lastSeen > PEER_TTL_MS ||
         (world && (!world.getValidAuthToken(authKey, now) || !hasActiveTcpSession(authKey)))

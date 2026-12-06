@@ -703,6 +703,10 @@ export class WorldState {
     }
     let removed = 0;
     for (const [key, tok] of this.authTokens) {
+      if (tok.issuedAt > now) {
+        tok.issuedAt = now;
+        continue;
+      }
       if (now - tok.issuedAt > maxAgeMs && !activeKeys.has(key)) {
         this.authTokens.delete(key);
         removed++;
@@ -730,7 +734,7 @@ export class WorldState {
     if (!tracker.has(ip) && tracker.size >= maxEntries) {
       const cutoff = now - Math.max(1, windowMs);
       for (const [k, arr] of tracker) {
-        const kept = arr.filter((ts) => ts > cutoff);
+        const kept = arr.filter((ts) => ts > cutoff && ts <= now);
         if (kept.length === 0) tracker.delete(k);
         else if (kept.length !== arr.length) tracker.set(k, kept);
       }
@@ -939,54 +943,54 @@ export class WorldState {
     }
     const couponCutoff = now - rl.couponWindowMs;
     for (const [k, arr] of this.couponAttemptsByAccount) {
-      const kept = arr.filter((ts) => ts >= couponCutoff);
+      const kept = arr.filter((ts) => ts >= couponCutoff && ts <= now);
       if (kept.length === 0) this.couponAttemptsByAccount.delete(k);
       else if (kept.length !== arr.length) this.couponAttemptsByAccount.set(k, kept);
     }
     const chatCutoff = now - rl.chatWindowMs;
     for (const [k, arr] of this.chatAttemptsByAccount) {
-      const kept = arr.filter((ts) => ts >= chatCutoff);
+      const kept = arr.filter((ts) => ts >= chatCutoff && ts <= now);
       if (kept.length === 0) this.chatAttemptsByAccount.delete(k);
       else if (kept.length !== arr.length) this.chatAttemptsByAccount.set(k, kept);
     }
     const socialCutoff = now - rl.socialWindowMs;
     for (const map of [this.memoAttemptsByAccount, this.inviteAttemptsByAccount]) {
       for (const [k, arr] of map) {
-        const kept = arr.filter((ts) => ts >= socialCutoff);
+        const kept = arr.filter((ts) => ts >= socialCutoff && ts <= now);
         if (kept.length === 0) map.delete(k);
         else if (kept.length !== arr.length) map.set(k, kept);
       }
     }
     const queryCutoff = now - rl.queryWindowMs;
     for (const [k, arr] of this.queryAttemptsByAccount) {
-      const kept = arr.filter((ts) => ts >= queryCutoff);
+      const kept = arr.filter((ts) => ts >= queryCutoff && ts <= now);
       if (kept.length === 0) this.queryAttemptsByAccount.delete(k);
       else if (kept.length !== arr.length) this.queryAttemptsByAccount.set(k, kept);
     }
     const loginCutoff = now - rl.loginWindowMs;
     for (const [k, arr] of this.passwordChangeAttemptsByAccount) {
-      const kept = arr.filter((ts) => ts >= loginCutoff);
+      const kept = arr.filter((ts) => ts >= loginCutoff && ts <= now);
       if (kept.length === 0) this.passwordChangeAttemptsByAccount.delete(k);
       else if (kept.length !== arr.length) this.passwordChangeAttemptsByAccount.set(k, kept);
     }
     const writeCutoff = now - rl.writeWindowMs;
     for (const [k, arr] of this.writeAttemptsByAccount) {
-      const kept = arr.filter((ts) => ts >= writeCutoff);
+      const kept = arr.filter((ts) => ts >= writeCutoff && ts <= now);
       if (kept.length === 0) this.writeAttemptsByAccount.delete(k);
       else if (kept.length !== arr.length) this.writeAttemptsByAccount.set(k, kept);
     }
     for (const [ip, arr] of this.loginFailuresByIp) {
-      const kept = arr.filter((ts) => ts >= loginCutoff);
+      const kept = arr.filter((ts) => ts >= loginCutoff && ts <= now);
       if (kept.length === 0) this.loginFailuresByIp.delete(ip);
       else if (kept.length !== arr.length) this.loginFailuresByIp.set(ip, kept);
     }
     for (const [ip, arr] of this.registerAttemptsByIp) {
-      const kept = arr.filter((ts) => ts >= loginCutoff);
+      const kept = arr.filter((ts) => ts >= loginCutoff && ts <= now);
       if (kept.length === 0) this.registerAttemptsByIp.delete(ip);
       else if (kept.length !== arr.length) this.registerAttemptsByIp.set(ip, kept);
     }
     for (const [ip, arr] of this.dupCheckAttemptsByIp) {
-      const kept = arr.filter((ts) => ts >= loginCutoff);
+      const kept = arr.filter((ts) => ts >= loginCutoff && ts <= now);
       if (kept.length === 0) this.dupCheckAttemptsByIp.delete(ip);
       else if (kept.length !== arr.length) this.dupCheckAttemptsByIp.set(ip, kept);
     }
@@ -1081,6 +1085,7 @@ export class WorldState {
         !s.closed &&
         s.isAuthenticated &&
         s.service !== "login" &&
+        !(s.service === "channel" && s.channelId <= 0) &&
         s.players.some((p) => p.character.guild_id === guildId)
       ) {
         out.push(s);
@@ -1279,6 +1284,10 @@ export class WorldState {
     let reaped = 0;
     for (const rooms of this.roomsByChannel.values()) {
       for (const room of [...rooms.values()]) {
+        if (room.createdAt > now) {
+          room.createdAt = now;
+          continue;
+        }
         if (!room.isPlaying && this.countRoomPlayers(room) === 0 && now - room.createdAt >= maxEmptyAgeMs) {
           if (this.deleteRoomIfEmpty(room)) {
             reaped++;
@@ -1288,6 +1297,10 @@ export class WorldState {
       }
     }
     for (const [key, res] of this.squareReservedRooms) {
+      if (res.createdAt > now) {
+        res.createdAt = now;
+        continue;
+      }
       if (now - res.createdAt > SQUARE_RESERVATION_TTL_MS) {
         this.squareReservedRooms.delete(key);
       }

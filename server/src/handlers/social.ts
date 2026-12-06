@@ -541,8 +541,8 @@ export function handleCoupleBreak(world: WorldState, session: ClientSession, r: 
 
 /** C->S 349: Check guild name duplicate -> S->C 304 (sub_5AE71D: 1=IsExistGuild, 0=available). */
 export function handleGuildCheckName(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (r.remaining < 4) return;
-  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
+  if (!session.isAuthenticated || !session.primary || r.remaining < 4) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   r.str(); // userName
   if (r.remaining < 2) return;
   const guildName = r.str().trim();

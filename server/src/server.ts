@@ -385,7 +385,9 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
             const now = Date.now();
             const cutoff = now - config.idleTimeoutMs;
             for (const s of [...world.sessions]) {
-              if (!s.closed && s.lastActivityAt < cutoff) s.close();
+              if (s.closed) continue;
+              if (s.lastActivityAt > now) s.lastActivityAt = now;
+              else if (s.lastActivityAt < cutoff) s.close();
             }
           }, Math.max(1000, Math.min(30_000, Math.floor(config.idleTimeoutMs / 2))))
         : null;

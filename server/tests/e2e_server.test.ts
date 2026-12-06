@@ -29981,4 +29981,305 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv108.stop();
     }
   });
+
+  test("125) Phase 109: CS 4(rename) allowWriteBurst, pre-auth CS 4/35 allowDupCheckForIp anti-enumeration, full NTP clock-jump safety across per-IP/sliding-window/token/room/UDP timers, CS 349 auth guard & detached channelId=0 SC 17 / CS 66 isolation", async () => {
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    const srv109 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        squarePort: 0,
+        shopPort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        minPasswordLength: 4,
+        rateLimits: {
+          ...defCfg.rateLimits,
+          loginWindowMs: 60_000,
+          maxLoginFailsPerIp: 2,
+          maxRegistersPerIp: 10,
+          maxDupChecksPerIp: 2,
+          writeWindowMs: 60_000,
+          maxWritesPerWindow: 2,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    const waitNone = async (cli: TestClient, opcode: number, ms = 40) => {
+      expect(await cli.waitOpcode(opcode, ms).then(() => true, () => false)).toBe(false);
+    };
+    const drainAll = async (cli: TestClient) => {
+      while (true) {
+        try {
+          await cli.nextPacket(15);
+        } catch {
+          break;
+        }
+      }
+    };
+    try {
+      await srv109.db.createAccount("p109_exist", "pw109x", "p109_exist");
+
+      // 1) Pre-auth CS 4 (Beanfun & legacy) and CS 35 enforce allowDupCheckForIp BEFORE DB username/nickname lookups
+      const lc = await TestClient.open(srv109.ports.loginTcp);
+      openClients.push(lc);
+      let regLookups = 0;
+      const origFindAcc = srv109.db.findAccountByUsername.bind(srv109.db);
+      const origNickTaken = srv109.db.isNicknameTaken.bind(srv109.db);
+      srv109.db.findAccountByUsername = (u: string) => {
+        regLookups++;
+        return origFindAcc(u);
+      };
+      srv109.db.isNicknameTaken = (n: string) => {
+        regLookups++;
+        return origNickTaken(n);
+      };
+      const sendLegacy4 = (u: string) => {
+        const w = PacketWriter.withOpcode(4, 2);
+        w.str(u).str("pw1234").str("").str("").str("").u8(0);
+        lc.send(w);
+      };
+      const sendExt35 = (u: string) => {
+        const w = PacketWriter.withOpcode(35, 2);
+        w.str(u).str("pw1234");
+        lc.send(w);
+      };
+      const sendBf4 = (n: string) => {
+        const w = PacketWriter.withOpcode(4, 2);
+        w.u8(1).str(n).u8(0);
+        lc.send(w);
+      };
+      // Consume maxDupChecksPerIp=2 via existing-user CS 4 + CS 35 probes (0 registerAttemptsByIp burned!)
+      sendLegacy4("p109_exist");
+      expect((await lc.waitOpcode(6)).reader.u8()).toBe(1);
+      sendExt35("p109_exist");
+      expect((await lc.waitOpcode(36)).reader.u8()).toBe(1);
+      expect(srv109.world.registerAttemptsByIp.size).toBe(0);
+      const lookupsAfter2 = regLookups;
+      expect(lookupsAfter2).toBeGreaterThanOrEqual(2);
+      const authRl0 = srv109.world.metrics.authRateLimited;
+      // 3rd legacy CS 4, 4th CS 35, 5th Beanfun CS 4 MUST all be blocked with 0 extra DB lookups!
+      sendLegacy4("p109_probe3");
+      expect((await lc.waitOpcode(6)).reader.u8()).toBe(1);
+      sendExt35("p109_probe4");
+      expect((await lc.waitOpcode(36)).reader.u8()).toBe(1);
+      sendBf4("p109_probe5");
+      expect((await lc.waitOpcode(6)).reader.u8()).toBe(1);
+      expect(regLookups).toBe(lookupsAfter2);
+      expect(srv109.world.metrics.authRateLimited).toBe(authRl0 + 3);
+      srv109.db.findAccountByUsername = origFindAcc;
+      srv109.db.isNicknameTaken = origNickTaken;
+
+      // 2) NTP backward clock-jump safety on per-IP helpers (loginFailuresByIp / registerAttemptsByIp / dupCheckAttemptsByIp)
+      const futureTs = Date.now() + 3_600_000;
+      srv109.world.loginFailuresByIp.set("127.0.0.1", [futureTs, futureTs, futureTs]);
+      srv109.world.dupCheckAttemptsByIp.set("127.0.0.1", [futureTs, futureTs, futureTs]);
+      srv109.world.registerAttemptsByIp.set("127.0.0.1", Array.from({ length: 10 }, () => futureTs));
+      // CS 3 dup-check MUST succeed (future timestamps discarded instead of locking out IP for 1 hour!)
+      const dc = PacketWriter.withOpcode(3, 2);
+      dc.str("p109_ntp_free");
+      lc.send(dc);
+      expect((await lc.waitOpcode(5)).reader.u8()).toBe(0);
+      // CS 35 registration MUST succeed despite 10 future timestamps in registerAttemptsByIp
+      sendExt35("p109_ntp_reg");
+      expect((await lc.waitOpcode(36)).reader.u8()).toBe(0);
+      expect(srv109.db.findAccountByUsername("p109_ntp_reg")).not.toBeNull();
+      // CS 29 secondary auth MUST succeed despite 3 future timestamps in loginFailuresByIp
+      const s29 = PacketWriter.withOpcode(29, 2);
+      s29.str("p109_exist").str("pw109x");
+      lc.send(s29);
+      expect((await lc.waitOpcode(33)).reader.u8()).toBe(0);
+      lc.close();
+
+      // 3) pruneRateLimitTrackers & setBoundedIpWindow evict future-skewed timestamps across ALL sliding-window maps
+      const now = Date.now();
+      const fut = now + 60_000;
+      const keep = now - 1_000;
+      srv109.world.couponAttemptsByAccount.set(1, [fut]);
+      srv109.world.chatAttemptsByAccount.set(1, [fut, keep]);
+      srv109.world.memoAttemptsByAccount.set(1, [fut]);
+      srv109.world.inviteAttemptsByAccount.set(1, [fut]);
+      srv109.world.queryAttemptsByAccount.set(1, [fut]);
+      srv109.world.passwordChangeAttemptsByAccount.set(1, [fut]);
+      srv109.world.writeAttemptsByAccount.set(1, [fut]);
+      srv109.world.loginFailuresByIp.set("10.0.0.1", [fut]);
+      srv109.world.registerAttemptsByIp.set("10.0.0.1", [fut]);
+      srv109.world.dupCheckAttemptsByIp.set("10.0.0.1", [fut]);
+      srv109.world.pruneRateLimitTrackers(now);
+      expect(srv109.world.couponAttemptsByAccount.has(1)).toBe(false);
+      expect(srv109.world.chatAttemptsByAccount.get(1)).toEqual([keep]);
+      expect(srv109.world.memoAttemptsByAccount.has(1)).toBe(false);
+      expect(srv109.world.inviteAttemptsByAccount.has(1)).toBe(false);
+      expect(srv109.world.queryAttemptsByAccount.has(1)).toBe(false);
+      expect(srv109.world.passwordChangeAttemptsByAccount.has(1)).toBe(false);
+      expect(srv109.world.writeAttemptsByAccount.has(1)).toBe(false);
+      expect(srv109.world.loginFailuresByIp.has("10.0.0.1")).toBe(false);
+      expect(srv109.world.registerAttemptsByIp.has("10.0.0.1")).toBe(false);
+      expect(srv109.world.dupCheckAttemptsByIp.has("10.0.0.1")).toBe(false);
+
+      // setBoundedIpWindow evicts future-skewed keys before insertion-order eviction
+      const ipMap = new Map<string, number[]>([["10.1.1.1", [fut]]]);
+      srv109.world.setBoundedIpWindow(ipMap, "10.1.1.2", [now], 60_000, now, 1);
+      expect(ipMap.has("10.1.1.1")).toBe(false);
+      expect(ipMap.has("10.1.1.2")).toBe(true);
+
+      // pruneStaleAuthTokens & reapOrphanRooms clamp future-skewed timestamps to `now`
+      const fTokKey = srv109.world.allocateAuthKey();
+      srv109.world.authTokens.set(fTokKey, {
+        authKey: fTokKey,
+        accountId: 999,
+        charId: 999,
+        username: "fut",
+        nickname: "fut",
+        targetChannelId: 1,
+        targetChannelType: 43,
+        issuedAt: fut,
+      });
+      srv109.world.pruneStaleAuthTokens(now, 60_000);
+      expect(srv109.world.authTokens.get(fTokKey)?.issuedAt).toBe(now);
+      expect(srv109.world.pruneStaleAuthTokens(now + 60_001, 60_000)).toBe(1);
+
+      const fRoom = srv109.world.createRoom({
+        channelId: 1,
+        channelType: 43,
+        kind: "battle",
+        title: "FutOrphan",
+        password: "",
+        maxPlayers: 8,
+        gameMode: 0,
+        roomOption: 0,
+        mapId: 1,
+      })!;
+      fRoom.createdAt = fut;
+      srv109.world.squareReservedRooms.set("1:999:1", {
+        channelId: 1,
+        allowedCharIds: new Set([1]),
+        createdAt: fut,
+      });
+      expect(srv109.world.reapOrphanRooms(60_000, now)).toBe(0);
+      expect(fRoom.createdAt).toBe(now);
+      expect(srv109.world.squareReservedRooms.get("1:999:1")?.createdAt).toBe(now);
+      expect(srv109.world.reapOrphanRooms(60_000, now + 60_001)).toBe(1);
+      expect(srv109.world.squareReservedRooms.has("1:999:1")).toBe(false);
+
+      // 4) Authenticated Beanfun CS 4 rename enforces allowWriteBurst (maxWritesPerWindow=2) with 0 DB reads when throttled
+      srv109.world.dupCheckAttemptsByIp.clear();
+      srv109.world.registerAttemptsByIp.clear();
+      const uA = await loginAndEnterChannel(srv109, "p109_a", "pw109a", 1);
+      const uB = await loginAndEnterChannel(srv109, "p109_b", "pw109b", 1);
+      openClients.push(uA.chClient, uB.chClient);
+      const chA = srv109.db.getCharacterByNickname("p109_a")!;
+      const chB = srv109.db.getCharacterByNickname("p109_b")!;
+      await drainAll(uA.chClient);
+      await drainAll(uB.chClient);
+
+      let renNickChecks = 0;
+      srv109.db.isNicknameTaken = (n: string) => {
+        renNickChecks++;
+        return origNickTaken(n);
+      };
+      const lcAuth = await TestClient.open(srv109.ports.loginTcp);
+      openClients.push(lcAuth);
+      const authA = PacketWriter.withOpcode(2, 2);
+      authA
+        .u8(1)
+        .encStr("p109_exist", ENC_STR_KEY_USER)
+        .encStr("pw109x", ENC_STR_KEY_PASS)
+        .raw(new Uint8Array(16))
+        .u32(0)
+        .u32(ipv4ToHostU32("127.0.0.1"));
+      lcAuth.send(authA);
+      expect((await lcAuth.waitOpcode(4)).reader.u8()).toBe(0);
+      const wRl0 = srv109.world.metrics.writeRateLimited;
+      for (let i = 1; i <= 3; i++) {
+        const w = PacketWriter.withOpcode(4, 2);
+        w.u8(1).str(`p109_ren_${i}`).u8(0);
+        lcAuth.send(w);
+        expect((await lcAuth.waitOpcode(6)).reader.u8()).toBe(1); // no rename card / throttled
+      }
+      expect(renNickChecks).toBe(2);
+      expect(srv109.world.metrics.writeRateLimited).toBe(wRl0 + 1);
+      lcAuth.close();
+      srv109.db.isNicknameTaken = origNickTaken;
+
+      // 5) Detached channelId=0 isolation: guild chat SC 17 (getGuildOnlineSessions) & CS 66 (/userinfo)
+      const g = srv109.db.createGuild(chA.id, "P109Gld", "d", "n", "P109")!;
+      srv109.db.addGuildRequest(g.id, chB.id);
+      srv109.db.approveGuildRequest(g.id, "p109_b");
+      srv109.world.syncCharacterCache(chA.id);
+      srv109.world.syncCharacterCache(chB.id);
+
+      uB.chClient.send(PacketWriter.withOpcode(12, 2));
+      await uB.chClient.waitOpcode(10);
+      await drainAll(uB.chClient);
+
+      const gc = PacketWriter.withOpcode(47, 2);
+      gc.u32(g.id).u8(1).str("no_leak_to_detached");
+      uA.chClient.send(gc);
+      await uA.chClient.waitOpcode(17);
+      await waitNone(uB.chClient, 17, 50);
+
+      // getGuildOnlineSessions excludes detached channelId=0 session, includes active Shop session
+      expect(srv109.world.getGuildOnlineSessions(g.id)).toHaveLength(1);
+
+      // CS 66 /userinfo reports detached user as offline (online=0, channelId=0), falling back to open Shop socket (online=1)
+      const readSc73Online = async (): Promise<number> => {
+        const q = PacketWriter.withOpcode(66, 2);
+        q.str("p109_b").u8(0).u8(0);
+        uA.chClient.send(q);
+        const raw = await uA.chClient.waitOpcode(73);
+        const rd = raw.reader;
+        expect(rd.u32()).toBe(1); // found
+        expect(rd.u32()).toBe(0); // isSelf=false
+        expect(rd.str()).toBe("p109_b");
+        rd.u8(); // gender
+        rd.str(); // custom_title
+        rd.str(); // ""
+        rd.u8(); // 0
+        for (let i = 0; i < 6; i++) rd.u32(); // exp, wins, losses, level, draws, kills
+        return rd.u8(); // online flag
+      };
+      expect(await readSc73Online()).toBe(0);
+      const shB = await TestClient.open(srv109.ports.shopTcp);
+      openClients.push(shB);
+      const authSh = PacketWriter.withOpcode(6, 2);
+      authSh.u8(1).str("p109_b").u32(uB.authKey);
+      shB.send(authSh);
+      await Bun.sleep(30);
+      await drainAll(shB);
+      expect(srv109.world.getGuildOnlineSessions(g.id)).toHaveLength(2);
+      expect(await readSc73Online()).toBe(1);
+      shB.close();
+
+      // 6) Direct unauthenticated call check: CS 349 rejected on unauthenticated socket (0 DB lookup)
+      const unauth = await TestClient.open(srv109.ports.channelTcp);
+      openClients.push(unauth);
+      let gNameChecks = 0;
+      const origGName = srv109.db.isGuildNameTaken.bind(srv109.db);
+      srv109.db.isGuildNameTaken = (name: string) => {
+        gNameChecks++;
+        return origGName(name);
+      };
+      const c349 = PacketWriter.withOpcode(349, 2);
+      c349.str("ghost").str("SomeGuild");
+      unauth.send(c349);
+      await waitNone(unauth, 304, 50);
+      expect(gNameChecks).toBe(0);
+      srv109.db.isGuildNameTaken = origGName;
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv109.stop();
+    }
+  });
 });

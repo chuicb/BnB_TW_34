@@ -142,7 +142,7 @@ function allowRegisterForIp(world: WorldState, ip: string, now: number, count = 
   const { loginWindowMs, maxRegistersPerIp } = world.config.rateLimits;
   const needed = Math.max(1, Math.trunc(count));
   const prev = world.registerAttemptsByIp.get(ip) ?? [];
-  const recent = prev.filter((ts) => now - ts < loginWindowMs);
+  const recent = prev.filter((ts) => ts <= now && now - ts < loginWindowMs);
   if (recent.length + needed > maxRegistersPerIp) {
     world.setBoundedIpWindow(world.registerAttemptsByIp, ip, recent, loginWindowMs, now);
     world.metrics.authRateLimited++;
@@ -156,7 +156,7 @@ function allowRegisterForIp(world: WorldState, ip: string, now: number, count = 
 function allowDupCheckForIp(world: WorldState, ip: string, now: number): boolean {
   const { loginWindowMs, maxDupChecksPerIp } = world.config.rateLimits;
   const prev = world.dupCheckAttemptsByIp.get(ip) ?? [];
-  const recent = prev.filter((ts) => now - ts < loginWindowMs);
+  const recent = prev.filter((ts) => ts <= now && now - ts < loginWindowMs);
   if (recent.length >= maxDupChecksPerIp) {
     world.setBoundedIpWindow(world.dupCheckAttemptsByIp, ip, recent, loginWindowMs, now);
     world.metrics.authRateLimited++;
@@ -171,7 +171,7 @@ function isLoginRateLimited(world: WorldState, ip: string, now: number): boolean
   const { loginWindowMs, maxLoginFailsPerIp } = world.config.rateLimits;
   const arr = world.loginFailuresByIp.get(ip);
   if (!arr) return false;
-  const recent = arr.filter((ts) => now - ts < loginWindowMs);
+  const recent = arr.filter((ts) => ts <= now && now - ts < loginWindowMs);
   if (recent.length === 0) {
     world.loginFailuresByIp.delete(ip);
     return false;
@@ -187,7 +187,7 @@ function isLoginRateLimited(world: WorldState, ip: string, now: number): boolean
 function recordLoginFailure(world: WorldState, ip: string, now: number): void {
   const { loginWindowMs } = world.config.rateLimits;
   const prev = world.loginFailuresByIp.get(ip) ?? [];
-  const recent = prev.filter((ts) => now - ts < loginWindowMs);
+  const recent = prev.filter((ts) => ts <= now && now - ts < loginWindowMs);
   recent.push(now);
   world.setBoundedIpWindow(world.loginFailuresByIp, ip, recent, loginWindowMs, now);
 }
@@ -487,6 +487,20 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
         }
         if (validTw && r.remaining === 0) {
           const w = PacketWriter.withOpcode(6, 3);
+          if (session.primary) {
+            if (!world.allowWriteBurst(session.primary.account.id)) {
+              w.u8(1);
+              session.send(w);
+              return;
+            }
+          } else {
+            const clientIp = normIp(session.remoteAddress) || "unknown";
+            if (!allowDupCheckForIp(world, clientIp, Date.now())) {
+              w.u8(1);
+              session.send(w);
+              return;
+            }
+          }
           const dup1 =
             world.containsFilteredWord(n1) ||
             world.db.isNicknameTaken(n1) ||
@@ -613,6 +627,7 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
   const gender = r.remaining >= 1 && r.u8() === 1 ? 1 : 0;
 
   const clientIp = normIp(session.remoteAddress) || "unknown";
+  const nowReg = Date.now();
   if (
     !id ||
     pwd.length < world.config.minPasswordLength ||
@@ -620,9 +635,10 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
     pwd.length > 128 ||
     /[\x00-\x1f\x7f]/.test(id) ||
     world.containsFilteredWord(id) ||
+    !allowDupCheckForIp(world, clientIp, nowReg) ||
     world.db.findAccountByUsername(id) !== null ||
     world.db.isNicknameTaken(id) ||
-    !allowRegisterForIp(world, clientIp, Date.now())
+    !allowRegisterForIp(world, clientIp, nowReg)
   ) {
     const w = PacketWriter.withOpcode(6, 3);
     w.u8(1);
@@ -736,6 +752,7 @@ export async function handleExtRegister(world: WorldState, session: ClientSessio
   const gender = r.remaining >= 1 && r.u8() === 1 ? 1 : 0;
   for (let i = 0; i < 2 && r.remaining >= 2; i++) r.str(); // trailing optional strings at L163788
   const clientIp = normIp(session.remoteAddress) || "unknown";
+  const nowExt = Date.now();
   if (
     !id ||
     pwd.length < world.config.minPasswordLength ||
@@ -743,9 +760,10 @@ export async function handleExtRegister(world: WorldState, session: ClientSessio
     pwd.length > 128 ||
     /[\x00-\x1f\x7f]/.test(id) ||
     world.containsFilteredWord(id) ||
+    !allowDupCheckForIp(world, clientIp, nowExt) ||
     world.db.findAccountByUsername(id) !== null ||
     world.db.isNicknameTaken(id) ||
-    !allowRegisterForIp(world, clientIp, Date.now())
+    !allowRegisterForIp(world, clientIp, nowExt)
   ) {
     const w = PacketWriter.withOpcode(36, 3);
     w.u8(1);
