@@ -1141,3 +1141,16 @@ export function applyChatFilter(text: string, patterns: readonly string[]): stri
   if (!text || patterns.length === 0) return text;
   return applyCompiledChatFilter(text, compileChatFilter(patterns));
 }
+
+/** Build the set of `itemId`s eligible for permanent consumable stacking (`category === 1` when enabled). */
+export function buildStackableItemIds(
+  shopItems: ReadonlyArray<Pick<ShopItemDef, "itemId" | "category">>,
+  stackConsumables: boolean,
+): Set<number> {
+  const out = new Set<number>();
+  if (!stackConsumables) return out;
+  for (const it of shopItems) {
+    if (it.category === 1) out.add(it.itemId);
+  }
+  return out;
+}

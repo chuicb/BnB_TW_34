@@ -14,6 +14,7 @@ import {
   type ShopItemRole,
   type ShopPackageEntry,
   applyCompiledChatFilter,
+  buildStackableItemIds,
   compileChatFilter,
   containsChatFilterMatch,
   decodeFilterStrings,
@@ -58,6 +59,9 @@ export interface WorldMetrics {
   udpPacketsDropped: number;
   queryRateLimited: number;
   chatRateLimited: number;
+  memoRateLimited: number;
+  inviteRateLimited: number;
+  authRateLimited: number;
 }
 
 export interface AuthTokenEntry {
@@ -322,6 +326,9 @@ export class WorldState {
     udpPacketsDropped: 0,
     queryRateLimited: 0,
     chatRateLimited: 0,
+    memoRateLimited: 0,
+    inviteRateLimited: 0,
+    authRateLimited: 0,
   };
   /** Square PK / shortcut room reservations: "roomId:roomKey" -> { channelId, allowedCharIds (empty = open) }. */
   public readonly squareReservedRooms = new Map<
@@ -353,13 +360,7 @@ export class WorldState {
     this.questMap = merged.questMap;
     this.gachaPool = merged.gachaPool;
     this.eggPool = merged.eggPool;
-    const stackSet = new Set<number>();
-    if (config.economy.stackConsumables) {
-      for (const it of this.shopItems) {
-        if (it.category === 1) stackSet.add(it.itemId);
-      }
-    }
-    this.stackableItemIds = stackSet;
+    this.stackableItemIds = buildStackableItemIds(this.shopItems, config.economy.stackConsumables);
 
     this.channelListStream = encodeChannelListStream(config.channels);
     this.mapListStream = encodeMapListStream([...this.maps]);
@@ -486,6 +487,12 @@ export class WorldState {
       `bnb_query_rate_limited_total ${snap.counters.queryRateLimited}`,
       `# TYPE bnb_chat_rate_limited_total counter`,
       `bnb_chat_rate_limited_total ${snap.counters.chatRateLimited}`,
+      `# TYPE bnb_memo_rate_limited_total counter`,
+      `bnb_memo_rate_limited_total ${snap.counters.memoRateLimited}`,
+      `# TYPE bnb_invite_rate_limited_total counter`,
+      `bnb_invite_rate_limited_total ${snap.counters.inviteRateLimited}`,
+      `# TYPE bnb_auth_rate_limited_total counter`,
+      `bnb_auth_rate_limited_total ${snap.counters.authRateLimited}`,
     ];
     return `${lines.join("\n")}\n`;
   }
@@ -819,18 +826,22 @@ export class WorldState {
 
   public allowMemoBurst(accountId: number, now = Date.now()): boolean {
     const rl = this.config.rateLimits;
-    return this.consumeSlidingWindow(this.memoAttemptsByAccount, accountId, rl.socialWindowMs, rl.maxMemosPerWindow, now);
+    const ok = this.consumeSlidingWindow(this.memoAttemptsByAccount, accountId, rl.socialWindowMs, rl.maxMemosPerWindow, now);
+    if (!ok) this.metrics.memoRateLimited++;
+    return ok;
   }
 
   public allowInviteBurst(accountId: number, now = Date.now()): boolean {
     const rl = this.config.rateLimits;
-    return this.consumeSlidingWindow(
+    const ok = this.consumeSlidingWindow(
       this.inviteAttemptsByAccount,
       accountId,
       rl.socialWindowMs,
       rl.maxInvitesPerWindow,
       now,
     );
+    if (!ok) this.metrics.inviteRateLimited++;
+    return ok;
   }
 
   public allowQueryBurst(accountId: number, now = Date.now()): boolean {

@@ -31,7 +31,7 @@ import {
   PACK_KEY_FX,
   parsePackIndex,
 } from "../crypto/packArchive.ts";
-import { mergeServerCatalogs } from "../data/catalogs.ts";
+import { buildStackableItemIds, mergeServerCatalogs } from "../data/catalogs.ts";
 import { GameDatabase, MAX_MEMOS_PER_CHAR, MAX_U32, PERMANENT_BAN_SENTINEL_MS } from "../db/database.ts";
 
 const MAX_BAN_HOURS = 876_000; // ~100 years (prevents Date overflow / Invalid time value)
@@ -385,7 +385,17 @@ export async function runInspectAssets(
   return { output: lines.join("\n"), ok: report.ok };
 }
 
-export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise<string> {
+export interface AdminCommandOptions {
+  /** Optional permanent-consumable stacking set (built from `economy.stackConsumables` + merged shop catalog). */
+  stackableItemIds?: ReadonlySet<number>;
+}
+
+export async function runAdminCommand(
+  db: GameDatabase,
+  argv: string[],
+  opts?: AdminCommandOptions,
+): Promise<string> {
+  const stackableItemIds = opts?.stackableItemIds;
   const { positional, flags } = parseFlags(argv);
   const cmd = positional[0];
   if (!cmd || cmd === "help" || flags.has("help")) {
@@ -526,7 +536,15 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       const ch = db.getCharacterByNickname(nick);
       if (!ch) throw new Error(`Character not found: ${nick}`);
       const expireMs = days > 0 ? Date.now() + days * 86_400_000 : 0;
-      const row = db.addInventoryItem(ch.id, itemId, qty, expireMs);
+      const row = db.addOrStackInventoryItem(
+        ch.id,
+        itemId,
+        qty,
+        expireMs,
+        "",
+        0xff,
+        Boolean(stackableItemIds?.has(itemId)),
+      );
       return `Granted itemId=${itemId} qty=${qty} days=${days === 0 ? "perm" : days} to ${ch.nickname} (uid=${row.uid})`;
     }
 
@@ -827,7 +845,7 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       if (!Number.isInteger(id) || id < 1 || id > MAX_U32) {
         throw new Error("Usage: cancel-market <listingId>");
       }
-      const res = db.adminCancelMarketListing(id);
+      const res = db.adminCancelMarketListing(id, stackableItemIds);
       if (!res.ok) throw new Error(`Active market listing not found: #${id}`);
       return `Cancelled market listing #${id}; returned item #${res.itemId} x${res.quantity} to char #${res.sellerId}`;
     }
@@ -901,12 +919,12 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
     }
 
     case "reclaim-expired-market": {
-      const count = db.reclaimExpiredMarketListings();
+      const count = db.reclaimExpiredMarketListings(Date.now(), stackableItemIds);
       return `Reclaimed ${count} expired market listing(s)`;
     }
 
     case "run-maintenance": {
-      const s = db.runMaintenance(Date.now(), TW_TZ_OFFSET_MS);
+      const s = db.runMaintenance(Date.now(), TW_TZ_OFFSET_MS, stackableItemIds);
       const wal = s.walCheckpointed !== null ? ` walCheckpointed=${s.walCheckpointed}` : "";
       return `Maintenance OK: marketReclaimed=${s.marketReclaimed} expiredItems=${s.expiredItemsPruned} expiredGifts=${s.expiredGiftsPruned} staleQmark=${s.staleQmarkPruned}${wal}`;
     }
@@ -1019,8 +1037,10 @@ if (import.meta.main) {
     argon2MemoryKb: cfg.argon2MemoryKb,
     argon2TimeCost: cfg.argon2TimeCost,
   });
+  const mergedCatalog = mergeServerCatalogs(cfg);
+  const stackableItemIds = buildStackableItemIds(mergedCatalog.shopItems, cfg.economy.stackConsumables);
   try {
-    const output = await runAdminCommand(db, forwarded);
+    const output = await runAdminCommand(db, forwarded, { stackableItemIds });
     console.log(output);
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));

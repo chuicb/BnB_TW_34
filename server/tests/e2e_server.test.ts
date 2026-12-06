@@ -26841,4 +26841,288 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv96.stop();
     }
   });
+
+  test("113) Phase 97: CS 100 mutual consumable-stack swap fix, direct CS 273/310/315 & market reclaim stacking, adminCli stacking & memo/invite/auth rate-limit metrics", async () => {
+    const { runAdminCommand } = await import("../src/tools/adminCli.ts");
+    const { buildStackableItemIds } = await import("../src/data/catalogs.ts");
+
+    const baseCfg = loadConfig({ dbPath: ":memory:" });
+    const srv97 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        economy: {
+          ...baseCfg.economy,
+          stackConsumables: true,
+          starterLucci: 500_000,
+          starterCash: 500_000,
+          maxInventoryItems: 50,
+        },
+        // Pin deterministic permanent consumable (1001, category=1) for CS 310 & CS 315 stacking tests
+        gachaPool: [{ itemId: 1001, weight: 100 }],
+        eggPool: [{ itemId: 1001, weight: 100 }],
+        rateLimits: {
+          ...baseCfg.rateLimits,
+          loginWindowMs: 60_000,
+          maxLoginFailsPerIp: 2,
+          maxRegistersPerIp: 20,
+          maxDupChecksPerIp: 2,
+          socialWindowMs: 60_000,
+          maxMemosPerWindow: 1,
+          maxInvitesPerWindow: 1,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    try {
+      // 1) CS 100 mutual swap of the SAME stackable consumable (1001) — regression test for
+      //    interleaved delete-A -> stack-into-B-offered-row -> delete-B item loss!
+      const exA = await loginAndEnterChannel(srv97, "p97_a", "pw97", 1);
+      const exB = await loginAndEnterChannel(srv97, "p97_b", "pw97", 1);
+      openClients.push(exA.chClient, exB.chClient);
+      const chA = srv97.db.getCharacterByNickname("p97_a")!;
+      const chB = srv97.db.getCharacterByNickname("p97_b")!;
+
+      // Clear starter rows so exact quantities & row counts are unambiguous
+      srv97.db.db.query("DELETE FROM inventory WHERE char_id IN (?, ?)").run(chA.id, chB.id);
+      const rowA1 = srv97.db.addInventoryItem(chA.id, 1001, 5, 0); // offered by A
+      const rowB1 = srv97.db.addInventoryItem(chB.id, 1001, 3, 0); // offered by B
+      // Also test residual non-offered stack on A (2) so B's 3 merges cleanly into A's residual stack -> 5
+      const rowARes = srv97.db.addInventoryItem(chA.id, 1001, 2, 0);
+
+      // Create & join Exchange room
+      const mkEx = PacketWriter.withOpcode(75, 2);
+      mkEx.str("p97 ex").str("").u8(2).u8(1).u8(0).u32(1);
+      exA.chClient.send(mkEx);
+      const r82 = (await exA.chClient.waitOpcode(82)).reader;
+      expect(r82.u8()).toBe(0);
+      const exRoomId = r82.u16();
+      const exRoomKey = r82.u32();
+      srv97.world.getRoom(1, exRoomId)!.kind = "exchange";
+      const jnEx = PacketWriter.withOpcode(76, 2);
+      jnEx.u16(exRoomId).u32(exRoomKey).u8(0).u8(1).u8(0);
+      exB.chClient.send(jnEx);
+      expect((await exB.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+      const zeroSysTime = new Uint8Array(16);
+      const sendOffer = (client: TestClient, uid: number) => {
+        const w = PacketWriter.withOpcode(100, 2);
+        w.u8(3).u32(0).u8(1).u32(uid).raw(zeroSysTime);
+        client.send(w);
+      };
+      sendOffer(exA.chClient, rowA1.uid);
+      await exA.chClient.waitOpcode(130);
+      await exB.chClient.waitOpcode(130);
+      sendOffer(exB.chClient, rowB1.uid);
+      await exA.chClient.waitOpcode(130);
+      await exB.chClient.waitOpcode(130);
+
+      const confA = PacketWriter.withOpcode(100, 2);
+      confA.u8(4);
+      exA.chClient.send(confA);
+      await exA.chClient.waitOpcode(129); // A confirm echo
+      await exB.chClient.waitOpcode(129); // A confirm echo
+      const confB = PacketWriter.withOpcode(100, 2);
+      confB.u8(4);
+      exB.chClient.send(confB);
+      const resA = await exA.chClient.waitOpcode(129);
+      const resB = await exB.chClient.waitOpcode(129);
+      expect(resA.reader.u8()).toBe(10); // trade complete -> CExchangeSuccessDlg
+      expect(resB.reader.u8()).toBe(10);
+
+      const invA = srv97.db.getInventory(chA.id).filter((r) => r.item_id === 1001);
+      const invB = srv97.db.getInventory(chB.id).filter((r) => r.item_id === 1001);
+      // Total conserved: A started 5+2=7, B started 3 (total 10). After swap: A=2+3=5 (single row), B=5 (single row)!
+      expect(invA.length).toBe(1);
+      expect(invA[0]!.uid).toBe(rowARes.uid);
+      expect(invA[0]!.quantity).toBe(5);
+      expect(invB.length).toBe(1);
+      expect(invB[0]!.quantity).toBe(5);
+
+      // Also verify exact 1-for-1 same-item swap with NO residual stacks (both sides start with 1 row each)
+      const soloA = invA[0]!;
+      const soloB = invB[0]!;
+      srv97.db.db.query("UPDATE inventory SET quantity = 11 WHERE uid = ?").run(soloA.uid);
+      srv97.db.db.query("UPDATE inventory SET quantity = 4 WHERE uid = ?").run(soloB.uid);
+      sendOffer(exA.chClient, soloA.uid);
+      await exA.chClient.waitOpcode(130);
+      await exB.chClient.waitOpcode(130);
+      sendOffer(exB.chClient, soloB.uid);
+      await exA.chClient.waitOpcode(130);
+      await exB.chClient.waitOpcode(130);
+      const confA2 = PacketWriter.withOpcode(100, 2);
+      confA2.u8(4);
+      exA.chClient.send(confA2);
+      await exA.chClient.waitOpcode(129);
+      await exB.chClient.waitOpcode(129);
+      const confB2 = PacketWriter.withOpcode(100, 2);
+      confB2.u8(4);
+      exB.chClient.send(confB2);
+      expect((await exA.chClient.waitOpcode(129)).reader.u8()).toBe(10);
+      expect((await exB.chClient.waitOpcode(129)).reader.u8()).toBe(10);
+      const invA2 = srv97.db.getInventory(chA.id).filter((r) => r.item_id === 1001);
+      const invB2 = srv97.db.getInventory(chB.id).filter((r) => r.item_id === 1001);
+      expect(invA2.length).toBe(1);
+      expect(invA2[0]!.quantity).toBe(4);
+      expect(invB2.length).toBe(1);
+      expect(invB2[0]!.quantity).toBe(11);
+
+      // 2) Direct wire CS 273 package 8001 buy, CS 310 gacha spin, CS 315 surprise egg stacking
+      const shA = await TestClient.open(srv97.ports.shopTcp);
+      openClients.push(shA);
+      const shAuth = PacketWriter.withOpcode(37, 2);
+      shAuth.u8(1).u8(1).str("p97_a").u32(exA.authKey).u8(0).u32(srv97.world.itemCatalogStream.streamHash);
+      shA.send(shAuth);
+      await shA.waitOpcode(16);
+
+      // Seed baseline permanent 1001x4 (already present) and 1002x6 so pkg 8001 stacks into both
+      srv97.db.addInventoryItem(chA.id, 1002, 6, 0);
+      const qty1001Def = Math.max(1, srv97.world.shopItemMap.get(1001)!.quantity);
+      const qty1002Def = Math.max(1, srv97.world.shopItemMap.get(1002)!.quantity);
+      const pkgChildren = srv97.world.packageMap.get(8001) ?? [];
+      const pkg1001 = pkgChildren
+        .filter((c) => c.childItemId === 1001)
+        .reduce((s, c) => s + c.repeatCount * qty1001Def, 0);
+      const pkg1002 = pkgChildren
+        .filter((c) => c.childItemId === 1002)
+        .reduce((s, c) => s + c.repeatCount * qty1002Def, 0);
+      expect(pkg1001).toBeGreaterThan(0);
+
+      const buyPkg = PacketWriter.withOpcode(273, 2);
+      buyPkg.u32(8001).u32(0);
+      shA.send(buyPkg);
+      expect((await shA.waitOpcode(200)).reader.u8()).toBe(0);
+      const afterPkg1001 = srv97.db.getInventory(chA.id).filter((r) => r.item_id === 1001);
+      const afterPkg1002 = srv97.db.getInventory(chA.id).filter((r) => r.item_id === 1002);
+      expect(afterPkg1001.length).toBe(1);
+      expect(afterPkg1001[0]!.quantity).toBe(4 + pkg1001);
+      expect(afterPkg1002.length).toBe(1);
+      expect(afterPkg1002[0]!.quantity).toBe(6 + pkg1002);
+
+      // CS 310 gacha spin (Cash, itemId=0) -> merges +qty1001Def into the same 1001 row
+      const spin = PacketWriter.withOpcode(310, 2);
+      spin.u32(0);
+      shA.send(spin);
+      expect((await shA.waitOpcode(255)).reader.u8()).not.toBe(0);
+      const afterGacha = srv97.db.getInventory(chA.id).filter((r) => r.item_id === 1001);
+      expect(afterGacha.length).toBe(1);
+      expect(afterGacha[0]!.quantity).toBe(4 + pkg1001 + qty1001Def);
+
+      // CS 315 surprise egg break with egg_hammer -> merges +qty1001Def into the same 1001 row
+      const hammerDef = srv97.world.shopItems.find((i) => i.role === "egg_hammer")!;
+      expect(hammerDef).toBeDefined();
+      srv97.db.addInventoryItem(chA.id, hammerDef.itemId, 1, 0);
+      const egg = PacketWriter.withOpcode(315, 2);
+      egg.u8(0).u32(1).u32(hammerDef.itemId).u32(1).u32(0);
+      shA.send(egg);
+      expect((await shA.waitOpcode(257)).reader.u8()).not.toBe(0);
+      const afterEgg = srv97.db.getInventory(chA.id).filter((r) => r.item_id === 1001);
+      expect(afterEgg.length).toBe(1);
+      expect(afterEgg[0]!.quantity).toBe(4 + pkg1001 + qty1001Def * 2);
+
+      // 3) Direct wire lazy expired-listing reclaim stacking across searchMarket (CS 331),
+      //    createMarketListing (CS 329), and getSellerActiveListingIds
+      const seedExpired1001 = (charId: number, qty: number) => {
+        const tmp = srv97.db.addInventoryItem(charId, 1001, qty, 0);
+        const l = srv97.db.createMarketListing(charId, tmp.uid, 100, 1, 0, 1, srv97.world.stackableItemIds)!;
+        srv97.db.db.query("UPDATE market_listings SET expires_at = ? WHERE id = ?").run(Date.now() - 10_000, l.id);
+        return l.id;
+      };
+      // (a) CS 331 searchMarket triggers lazy reclaim -> stacks +3 into chB's 1001x11 -> 1001x14 (1 row)
+      seedExpired1001(chB.id, 3);
+      const srch = PacketWriter.withOpcode(331, 2);
+      srch.str("針").u16(0).u8(0);
+      shA.send(srch);
+      await shA.waitOpcode(286);
+      const bAfterSearch = srv97.db.getInventory(chB.id).filter((r) => r.item_id === 1001);
+      expect(bAfterSearch.length).toBe(1);
+      expect(bAfterSearch[0]!.quantity).toBe(14);
+
+      // (b) CS 329 createMarketListing triggers lazy reclaim -> stacks +6 into chB's 1001x14 -> 1001x20 (1 row)
+      seedExpired1001(chB.id, 6);
+      const listDummy = srv97.db.addInventoryItem(chA.id, 1003, 1, 0);
+      const mkList = PacketWriter.withOpcode(329, 2);
+      mkList.u32(listDummy.uid).u32(250);
+      shA.send(mkList);
+      expect((await shA.waitOpcode(284)).reader.u16()).toBe(0);
+      const bAfterCreate = srv97.db.getInventory(chB.id).filter((r) => r.item_id === 1001);
+      expect(bAfterCreate.length).toBe(1);
+      expect(bAfterCreate[0]!.quantity).toBe(20);
+
+      // (c) getSellerActiveListingIds with stackableItemIds stacks +5 into chB's 1001x20 -> 1001x25 (1 row)
+      seedExpired1001(chB.id, 5);
+      expect(srv97.db.getSellerActiveListingIds(chB.id, srv97.world.stackableItemIds)).toEqual([]);
+      const bAfterSeller = srv97.db.getInventory(chB.id).filter((r) => r.item_id === 1001);
+      expect(bAfterSeller.length).toBe(1);
+      expect(bAfterSeller[0]!.quantity).toBe(25);
+
+      // 4) adminCancelMarketListing + runAdminCommand (give-item, cancel-market, reclaim-expired-market, run-maintenance)
+      const stackSet = buildStackableItemIds(srv97.world.shopItems, true);
+      expect(buildStackableItemIds(srv97.world.shopItems, false).size).toBe(0);
+      expect(stackSet.has(1001)).toBe(true);
+
+      await runAdminCommand(srv97.db, ["give-item", "p97_b", "1001", "--qty", "5"], { stackableItemIds: stackSet });
+      expect(srv97.db.getInventory(chB.id).filter((r) => r.item_id === 1001).map((r) => r.quantity)).toEqual([30]);
+
+      const actTmp = srv97.db.addInventoryItem(chB.id, 1001, 4, 0);
+      const actListing = srv97.db.createMarketListing(chB.id, actTmp.uid, 300, 1, 0, 3, stackSet)!;
+      await runAdminCommand(srv97.db, ["cancel-market", String(actListing.id)], { stackableItemIds: stackSet });
+      expect(srv97.db.getInventory(chB.id).filter((r) => r.item_id === 1001).map((r) => r.quantity)).toEqual([34]);
+
+      seedExpired1001(chB.id, 2);
+      await runAdminCommand(srv97.db, ["reclaim-expired-market"], { stackableItemIds: stackSet });
+      expect(srv97.db.getInventory(chB.id).filter((r) => r.item_id === 1001).map((r) => r.quantity)).toEqual([36]);
+
+      seedExpired1001(chB.id, 4);
+      await runAdminCommand(srv97.db, ["run-maintenance"], { stackableItemIds: stackSet });
+      expect(srv97.db.getInventory(chB.id).filter((r) => r.item_id === 1001).map((r) => r.quantity)).toEqual([40]);
+
+      // Without stackableItemIds (default), give-item inserts a separate row (backward-compatible)
+      await runAdminCommand(srv97.db, ["give-item", "p97_b", "1001", "--qty", "1"]);
+      expect(srv97.db.getInventory(chB.id).filter((r) => r.item_id === 1001).length).toBe(2);
+
+      // 5) Prometheus metrics: bnb_memo_rate_limited_total, bnb_invite_rate_limited_total, bnb_auth_rate_limited_total
+      expect(srv97.world.allowMemoBurst(777)).toBe(true);
+      expect(srv97.world.allowMemoBurst(777)).toBe(false);
+      expect(srv97.world.allowInviteBurst(777)).toBe(true);
+      expect(srv97.world.allowInviteBurst(777)).toBe(false);
+      expect(srv97.world.allowInviteBurst(777)).toBe(false);
+
+      // Trigger real wire auth rate-limit via 3 wrong-password CS 2 logins (maxLoginFailsPerIp=2 -> 3rd denied!)
+      const lg = await TestClient.open(srv97.ports.loginTcp);
+      openClients.push(lg);
+      for (let i = 0; i < 3; i++) {
+        const w = PacketWriter.withOpcode(2, 2);
+        w.u8(1).encStr("p97_a", ENC_STR_KEY_USER).encStr("wrong_pw", ENC_STR_KEY_PASS);
+        lg.send(w);
+        await lg.waitOpcode(4);
+      }
+      expect(srv97.world.metrics.memoRateLimited).toBe(1);
+      expect(srv97.world.metrics.inviteRateLimited).toBe(2);
+      expect(srv97.world.metrics.authRateLimited).toBeGreaterThanOrEqual(1);
+
+      const prom = await (await fetch(`http://127.0.0.1:${srv97.ports.metricsHttp}/metrics?format=prom`)).text();
+      expect(prom).toContain("bnb_memo_rate_limited_total 1");
+      expect(prom).toContain("bnb_invite_rate_limited_total 2");
+      expect(prom).toContain(`bnb_auth_rate_limited_total ${srv97.world.metrics.authRateLimited}`);
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv97.stop();
+    }
+  });
 });

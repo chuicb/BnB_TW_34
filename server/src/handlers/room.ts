@@ -1561,9 +1561,20 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
 
         world.db.adjustLucci(chA.id, offB.lucci - offA.lucci);
         world.db.adjustLucci(chB.id, offA.lucci - offB.lucci);
+        // Delete ALL offered rows from BOTH players before inserting/stacking grants.
+        // Interleaving delete-A -> stack-into-B -> delete-B would silently merge A's stackable
+        // consumable into B's still-unremoved offered row of the same item_id, then delete B's
+        // merged row while granting only B's stale snapshot quantity to A (destroying A's items!).
         for (const row of verifiedA) {
           if (!row) continue;
           if (!world.db.deleteInventoryItem(chA.id, row.uid)) throw new Error("exchange item vanished");
+        }
+        for (const row of verifiedB) {
+          if (!row) continue;
+          if (!world.db.deleteInventoryItem(chB.id, row.uid)) throw new Error("exchange item vanished");
+        }
+        for (const row of verifiedA) {
+          if (!row) continue;
           world.db.addOrStackInventoryItem(
             chB.id,
             row.item_id,
@@ -1576,7 +1587,6 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
         }
         for (const row of verifiedB) {
           if (!row) continue;
-          if (!world.db.deleteInventoryItem(chB.id, row.uid)) throw new Error("exchange item vanished");
           world.db.addOrStackInventoryItem(
             chA.id,
             row.item_id,

@@ -1995,6 +1995,7 @@ export class GameDatabase {
   /** Atomically cancel an active market listing strictly by primary-key ID and return the item to its seller. */
   public adminCancelMarketListing(
     listingId: number,
+    stackableItemIds?: ReadonlySet<number>,
   ): { ok: true; sellerId: number; itemId: number; quantity: number } | { ok: false } {
     return this.db.transaction(
       (): { ok: true; sellerId: number; itemId: number; quantity: number } | { ok: false } => {
@@ -2004,7 +2005,15 @@ export class GameDatabase {
           .query("UPDATE market_listings SET status = 3 WHERE id = ? AND status = 0")
           .run(l.id);
         if (upd.changes === 0) return { ok: false };
-        this.addInventoryItem(l.seller_id, l.item_id, l.quantity, l.item_expire_ms, l.custom_text ?? "");
+        this.addOrStackInventoryItem(
+          l.seller_id,
+          l.item_id,
+          l.quantity,
+          l.item_expire_ms,
+          l.custom_text ?? "",
+          0xff,
+          Boolean(stackableItemIds?.has(l.item_id)),
+        );
         return { ok: true, sellerId: l.seller_id, itemId: l.item_id, quantity: l.quantity };
       },
     )();
