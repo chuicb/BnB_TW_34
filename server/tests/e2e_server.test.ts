@@ -27125,4 +27125,234 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv97.stop();
     }
   });
+
+  test("114) Phase 98: CS 286 stacked consumable proportional resell, SC 205/255 delta qty on merge, CS 66/68/292/293 query rate limits & coupon/qmark metrics", async () => {
+    const baseCfg = loadConfig({ dbPath: ":memory:" });
+    const srv98 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        seedWelcomeCoupon: true,
+        economy: {
+          ...baseCfg.economy,
+          stackConsumables: true,
+          starterLucci: 100_000,
+          starterCash: 100_000,
+        },
+        extraShopItems: [
+          {
+            itemId: 98001,
+            name: "SingleStackCons",
+            desc: "qty=1 stackable consumable",
+            category: 1,
+            price: 100,
+            currency: "lucci",
+            days: 0,
+            quantity: 1,
+            sellBackLucci: 50,
+            marketable: true,
+            resourceName: "Item/Needle",
+          },
+        ],
+        gachaPool: [{ itemId: 1001, weight: 100 }],
+        rateLimits: {
+          ...baseCfg.rateLimits,
+          couponWindowMs: 60_000,
+          maxCouponsPerWindow: 2,
+          qmarkCooldownMs: 60_000,
+          maxDailyQmarkClaims: 1,
+          queryWindowMs: 60_000,
+          maxQueriesPerWindow: 4,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    try {
+      const u1 = await loginAndEnterChannel(srv98, "p98_u1", "pw98", 1);
+      openClients.push(u1.chClient);
+      const ch1 = srv98.db.getCharacterByNickname("p98_u1")!;
+      const needleDef = srv98.world.shopItemMap.get(1001)!;
+      expect(needleDef.quantity).toBeGreaterThan(1);
+      expect(needleDef.sellBackLucci).toBeGreaterThan(0);
+
+      // 1) CS 286 proportional resell on merged permanent consumable stack (3x bundle qty)
+      srv98.db.db.query("DELETE FROM inventory WHERE char_id = ?").run(ch1.id);
+      const merged3x = srv98.db.addInventoryItem(ch1.id, 1001, needleDef.quantity * 3, 0);
+      const l0 = srv98.db.getCharacterById(ch1.id)!.lucci;
+      const sell3x = PacketWriter.withOpcode(286, 2);
+      sell3x.u32(1001).u32(merged3x.uid);
+      u1.chClient.send(sell3x);
+      const r212a = (await u1.chClient.waitOpcode(212)).reader;
+      expect(r212a.u8()).toBe(0);
+      expect(r212a.str()).toBe("p98_u1");
+      expect(r212a.u32()).toBe(1001);
+      expect(r212a.u32()).toBe(merged3x.uid);
+      expect(r212a.u32()).toBe(needleDef.sellBackLucci * 3);
+      expect(srv98.db.getCharacterById(ch1.id)!.lucci).toBe(l0 + needleDef.sellBackLucci * 3);
+      expect(srv98.db.getInventoryItem(ch1.id, merged3x.uid)).toBeNull();
+
+      // def.quantity === 1 stackable consumable (98001, sellBackLucci=50) stacked x20 -> 1000 Lucci
+      const single20 = srv98.db.addInventoryItem(ch1.id, 98001, 20, 0);
+      const l1 = srv98.db.getCharacterById(ch1.id)!.lucci;
+      const sellSingle = PacketWriter.withOpcode(286, 2);
+      sellSingle.u32(98001).u32(single20.uid);
+      u1.chClient.send(sellSingle);
+      const r212b = (await u1.chClient.waitOpcode(212)).reader;
+      expect(r212b.u8()).toBe(0);
+      r212b.str();
+      expect(r212b.u32()).toBe(98001);
+      r212b.u32();
+      expect(r212b.u32()).toBe(1000);
+      expect(srv98.db.getCharacterById(ch1.id)!.lucci).toBe(l1 + 1000);
+
+      // Timed or custom_text row of 1001 is NOT merge-eligible -> still capped at single bundle sellBackLucci
+      const timedBig = srv98.db.addInventoryItem(ch1.id, 1001, needleDef.quantity * 4, Date.now() + 86_400_000);
+      const sellTimed = PacketWriter.withOpcode(286, 2);
+      sellTimed.u32(1001).u32(timedBig.uid);
+      u1.chClient.send(sellTimed);
+      const r212t = (await u1.chClient.waitOpcode(212)).reader;
+      expect(r212t.u8()).toBe(0);
+      r212t.str();
+      r212t.u32();
+      r212t.u32();
+      expect(r212t.u32()).toBe(needleDef.sellBackLucci);
+
+      // Oversized stack whose payout exceeds MAX_U32 rejects cleanly with ResellItemFail (1) and preserves row!
+      const huge = srv98.db.addInventoryItem(ch1.id, 98001, 0xffff_ffff, 0);
+      const sellHuge = PacketWriter.withOpcode(286, 2);
+      sellHuge.u32(98001).u32(huge.uid);
+      u1.chClient.send(sellHuge);
+      expect((await u1.chClient.waitOpcode(212)).reader.u8()).toBe(1);
+      expect(srv98.db.getInventoryItem(ch1.id, huge.uid)?.quantity).toBe(0xffff_ffff);
+      srv98.db.deleteInventoryItem(ch1.id, huge.uid);
+
+      // 2) CS 284 (SC 205) emits granted delta qty (10), NOT post-merge stack total (35)!
+      const baseNeedle = srv98.db.addInventoryItem(ch1.id, 1001, 25, 0);
+      const cpn = PacketWriter.withOpcode(284, 2);
+      cpn.str("WELCOME2026").str("");
+      u1.chClient.send(cpn);
+      const r205 = (await u1.chClient.waitOpcode(205)).reader;
+      expect(r205.u8()).toBe(1); // TW success
+      expect(r205.u32()).toBe(1); // count = 1
+      r205.raw(8); // serverNowOleDate
+      expect(r205.u32()).toBe(1001);
+      expect(r205.u32()).toBe(10); // delta granted (NOT 35!)
+      expect(r205.u32()).toBe(0); // permanent
+      expect(r205.u32()).toBe(baseNeedle.uid);
+      expect(srv98.db.getInventoryItem(ch1.id, baseNeedle.uid)!.quantity).toBe(35);
+
+      // Coupon rate-limit counter (2nd allowed as invalid code, 3rd throttled -> SC 205(3) + metric++)
+      const cpn2 = PacketWriter.withOpcode(284, 2);
+      cpn2.str("NOPE_CODE").str("");
+      u1.chClient.send(cpn2);
+      expect((await u1.chClient.waitOpcode(205)).reader.u8()).toBe(6);
+      const cpn3 = PacketWriter.withOpcode(284, 2);
+      cpn3.str("NOPE_CODE").str("");
+      u1.chClient.send(cpn3);
+      expect((await u1.chClient.waitOpcode(205)).reader.u8()).toBe(3); // InvalidForAWhileCoupon
+      expect(srv98.world.metrics.couponRateLimited).toBe(1);
+
+      // 3) CS 310 (SC 255) emits won delta qty (needleDef.quantity), NOT post-merge stack total (35 + qty)!
+      const sh = await TestClient.open(srv98.ports.shopTcp);
+      openClients.push(sh);
+      const shAuth = PacketWriter.withOpcode(37, 2);
+      shAuth.u8(1).u8(1).str("p98_u1").u32(u1.authKey).u8(0).u32(srv98.world.itemCatalogStream.streamHash);
+      sh.send(shAuth);
+      await sh.waitOpcode(16);
+
+      const spin = PacketWriter.withOpcode(310, 2);
+      spin.u32(0);
+      sh.send(spin);
+      const r255 = (await sh.waitOpcode(255)).reader;
+      expect(r255.u8()).toBe(1);
+      r255.u32(); // consumedItemId
+      r255.str(); // name
+      r255.smartStream(); // single ShopItem SmartStream
+      expect(r255.u32()).toBe(1001);
+      expect(r255.u32()).toBe(needleDef.quantity); // delta won (NOT 35 + needleDef.quantity!)
+      expect(srv98.db.getInventoryItem(ch1.id, baseNeedle.uid)!.quantity).toBe(35 + needleDef.quantity);
+
+      // 4) CS 288 Q-mark cooldown & daily-cap throttling increment qmarkRateLimited (MAX_U32 wallet does NOT)
+      const qm1 = PacketWriter.withOpcode(288, 2);
+      u1.chClient.send(qm1);
+      expect((await u1.chClient.waitOpcode(214)).reader.u32()).toBe(2); // claimed Lucci
+      const qm2 = PacketWriter.withOpcode(288, 2);
+      u1.chClient.send(qm2);
+      expect((await u1.chClient.waitOpcode(214)).reader.u32()).toBe(0); // cooldown throttled
+      expect(srv98.world.metrics.qmarkRateLimited).toBe(1);
+      // Clear cooldown only -> hits daily cap (maxDailyQmarkClaims=1) -> metric increments to 2
+      srv98.world.lastQmarkByCharId.delete(ch1.id);
+      const qm3 = PacketWriter.withOpcode(288, 2);
+      u1.chClient.send(qm3);
+      expect((await u1.chClient.waitOpcode(214)).reader.u32()).toBe(0); // daily cap throttled
+      expect(srv98.world.metrics.qmarkRateLimited).toBe(2);
+      // Wallet already at MAX_U32 -> returns 0 without incrementing qmarkRateLimited!
+      srv98.db.db.query("UPDATE characters SET lucci = ? WHERE id = ?").run(0xffff_ffff, ch1.id);
+      const qm4 = PacketWriter.withOpcode(288, 2);
+      u1.chClient.send(qm4);
+      expect((await u1.chClient.waitOpcode(214)).reader.u32()).toBe(0);
+      expect(srv98.world.metrics.qmarkRateLimited).toBe(2);
+
+      // 5) CS 66 / 68 / 292 / 293 share allowQueryBurst (maxQueriesPerWindow=4): first 4 succeed, next 4 dropped!
+      const qBefore = srv98.world.metrics.queryRateLimited;
+      const send66 = () => {
+        const w = PacketWriter.withOpcode(66, 2);
+        w.str("p98_u1").u8(1).u8(0);
+        u1.chClient.send(w);
+      };
+      const send68 = () => {
+        const w = PacketWriter.withOpcode(68, 2);
+        w.str("p98_u1");
+        u1.chClient.send(w);
+      };
+      const send292 = () => {
+        const w = PacketWriter.withOpcode(292, 2);
+        w.str("p98_u1");
+        u1.chClient.send(w);
+      };
+      const send293 = () => {
+        const w = PacketWriter.withOpcode(293, 2);
+        w.str("p98_u1");
+        u1.chClient.send(w);
+      };
+      send66();
+      await u1.chClient.waitOpcode(73);
+      send68();
+      await u1.chClient.waitOpcode(74);
+      send292();
+      await u1.chClient.waitOpcode(222);
+      send293();
+      await u1.chClient.waitOpcode(221);
+      // Now quota (4) is exhausted; 1 call to each of CS 66/68/292/293 increments queryRateLimited by 4!
+      send66();
+      send68();
+      send292();
+      send293();
+      await new Promise((r) => setTimeout(r, 40));
+      expect(srv98.world.metrics.queryRateLimited).toBe(qBefore + 4);
+
+      const prom = await (await fetch(`http://127.0.0.1:${srv98.ports.metricsHttp}/metrics?format=prom`)).text();
+      expect(prom).toContain("bnb_coupon_rate_limited_total 1");
+      expect(prom).toContain("bnb_qmark_rate_limited_total 2");
+      expect(prom).toContain(`bnb_query_rate_limited_total ${qBefore + 4}`);
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv98.stop();
+    }
+  });
 });

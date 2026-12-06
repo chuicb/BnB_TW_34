@@ -194,7 +194,7 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
     if (freshBal !== undefined) pushShopLucci(world, sender.character.id, freshBal);
   }
   session.lastMegaphoneAt = now;
-    world.setBoundedCharEntry(world.lastMegaphoneByCharId, sender.character.id, now);
+  world.setBoundedCharEntry(world.lastMegaphoneByCharId, sender.character.id, now);
 
   const formatted = lines.map((l, idx) => (idx === 0 ? `${sender.character.nickname} : ${l}` : l));
   const w = PacketWriter.withOpcode(80, 3);
@@ -210,7 +210,8 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
 
 /** C->S 66: Lookup detailed player profile -> S->C 73 (PUserInfoResult, TW v34 exact). */
 export function handleUserInfoQuery(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated || r.remaining < 2) return;
+  if (!session.isAuthenticated || !session.primary || r.remaining < 2) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const targetName = r.str().trim();
   const isSelf = r.remaining >= 1 ? r.u8() !== 0 : false;
   const playerIdx = r.remaining >= 1 ? r.u8() : 0;
@@ -254,7 +255,8 @@ export function handleUserInfoQuery(world: WorldState, session: ClientSession, r
 
 /** C->S 68: Lookup player location (/find) -> S->C 74 (sub_4CDD43). */
 export function handleFindPlayer(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated || r.remaining < 2) return;
+  if (!session.isAuthenticated || !session.primary || r.remaining < 2) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const targetName = r.str().trim();
   const ch = world.db.getCharacterByNickname(targetName);
   const w = PacketWriter.withOpcode(74, 3);

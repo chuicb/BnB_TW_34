@@ -62,6 +62,8 @@ export interface WorldMetrics {
   memoRateLimited: number;
   inviteRateLimited: number;
   authRateLimited: number;
+  couponRateLimited: number;
+  qmarkRateLimited: number;
 }
 
 export interface AuthTokenEntry {
@@ -329,6 +331,8 @@ export class WorldState {
     memoRateLimited: 0,
     inviteRateLimited: 0,
     authRateLimited: 0,
+    couponRateLimited: 0,
+    qmarkRateLimited: 0,
   };
   /** Square PK / shortcut room reservations: "roomId:roomKey" -> { channelId, allowedCharIds (empty = open) }. */
   public readonly squareReservedRooms = new Map<
@@ -493,6 +497,10 @@ export class WorldState {
       `bnb_invite_rate_limited_total ${snap.counters.inviteRateLimited}`,
       `# TYPE bnb_auth_rate_limited_total counter`,
       `bnb_auth_rate_limited_total ${snap.counters.authRateLimited}`,
+      `# TYPE bnb_coupon_rate_limited_total counter`,
+      `bnb_coupon_rate_limited_total ${snap.counters.couponRateLimited}`,
+      `# TYPE bnb_qmark_rate_limited_total counter`,
+      `bnb_qmark_rate_limited_total ${snap.counters.qmarkRateLimited}`,
     ];
     return `${lines.join("\n")}\n`;
   }

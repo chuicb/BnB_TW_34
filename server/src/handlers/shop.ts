@@ -735,6 +735,7 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
       now,
     )
   ) {
+    world.metrics.couponRateLimited++;
     const throttled = PacketWriter.withOpcode(205, 3);
     throttled.u8(3); // InvalidForAWhileCoupon
     session.send(throttled);
@@ -778,14 +779,17 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
     return;
   }
 
-  // sub_58A45C L137-147: u8 1, u32 cnt, raw(8) serverNowOleDate, cnt*(u32 itemId, u32 qty, u32 days, u32 uid)
+  // sub_58A45C (L355764/L355828): u8 1, u32 cnt, raw(8) serverNowOleDate, cnt*(u32 itemId, u32 grantedQty, u32 days, u32 uid)
+  // Emit the granted delta quantity (NOT post-merge stack total) so CA.exe's "%s %d 個" popup reflects the coupon reward.
   w.u8(1);
   w.u32(res.items.length);
   w.oleDate(now);
-  for (const granted of res.items) {
+  for (let i = 0; i < res.items.length; i++) {
+    const granted = res.items[i]!;
+    const grantedQty = res.grantedQuantities[i] ?? granted.quantity;
     const days = granted.expire_ms > 0 ? Math.max(1, Math.ceil((granted.expire_ms - now) / 86_400_000)) : 0;
     w.u32(granted.item_id);
-    w.u32(granted.quantity);
+    w.u32(grantedQty);
     w.u32(days);
     w.u32(granted.uid);
   }
@@ -923,10 +927,24 @@ export function handleSellItem(world: WorldState, session: ClientSession, r: Pac
     session.send(w);
     return;
   }
-  const payout =
-    def && def.quantity > 1
-      ? Math.max(1, Math.floor((basePayout * Math.min(def.quantity, Math.max(1, inv.quantity))) / def.quantity))
-      : basePayout;
+  // When stackConsumables is enabled for this permanent consumable, scale sell-back payout proportionally
+  // across the full merged stack using BigInt (avoiding float precision loss and u32 overflow) so selling
+  // a stacked row never deletes extra units for a single-bundle payout.
+  const invQty = Math.max(1, inv.quantity);
+  const stackable = Boolean(def && inv.expire_ms === 0 && inv.custom_text === "" && world.isConsumableStackable(inv.item_id));
+  const baseUnitQty = def ? Math.max(1, def.quantity) : 1;
+  let rawPayoutBig = BigInt(basePayout);
+  if (def && (def.quantity > 1 || (stackable && invQty > 1))) {
+    const effectiveQty = stackable ? invQty : Math.min(baseUnitQty, invQty);
+    const scaled = (BigInt(basePayout) * BigInt(effectiveQty)) / BigInt(baseUnitQty);
+    rawPayoutBig = scaled > 1n ? scaled : 1n;
+  }
+  if (rawPayoutBig > BigInt(MAX_U32)) {
+    w.u8(1); // fail ("ResellItemFail") without destroying oversized stack
+    session.send(w);
+    return;
+  }
+  const payout = Number(rawPayoutBig);
   const sold = world.db.db.transaction((): boolean => {
     const ch = world.db.getCharacterById(owner.character.id);
     if (!ch || ch.lucci + payout > MAX_U32) return false;
@@ -1094,30 +1112,35 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
   const prevQmark = world.lastQmarkByCharId.get(p.character.id) ?? 0;
   const utcDay = Math.floor((now + TW_TZ_OFFSET_MS) / 86_400_000); // Taiwan UTC+8 day bucket
   if (prevQmark > 0 && now - prevQmark < world.config.rateLimits.qmarkCooldownMs) {
+    world.metrics.qmarkRateLimited++;
     const throttled = PacketWriter.withOpcode(214, 3);
     throttled.u32(0); // rewardKind 0 = no-op ack while on cooldown
     session.send(throttled);
     return;
   }
-  const claimed = world.db.db.transaction((): { count: number; lucci: number; gained: number } | null => {
-    const cur = world.db.getCharacterById(p.character.id);
-    // Avoid burning a daily QMark quota slot when wallet is already saturated at MAX_U32.
-    if (!cur || cur.lucci >= MAX_U32) return null;
-    const nextDailyCount = world.db.tryConsumeDailyQmark(
-      p.character.id,
-      utcDay,
-      world.config.rateLimits.maxDailyQmarkClaims,
-    );
-    if (nextDailyCount === null) return null;
-    const newLucci = world.db.adjustLucci(p.character.id, lucciReward);
-    return { count: nextDailyCount, lucci: newLucci, gained: Math.max(0, newLucci - cur.lucci) };
-  })();
-  if (!claimed) {
+  const claimRes = world.db.db.transaction(
+    (): { ok: true; count: number; lucci: number; gained: number } | { ok: false; rateLimited: boolean } => {
+      const cur = world.db.getCharacterById(p.character.id);
+      // Avoid burning a daily QMark quota slot when wallet is already saturated at MAX_U32.
+      if (!cur || cur.lucci >= MAX_U32) return { ok: false, rateLimited: false };
+      const nextDailyCount = world.db.tryConsumeDailyQmark(
+        p.character.id,
+        utcDay,
+        world.config.rateLimits.maxDailyQmarkClaims,
+      );
+      if (nextDailyCount === null) return { ok: false, rateLimited: true };
+      const newLucci = world.db.adjustLucci(p.character.id, lucciReward);
+      return { ok: true, count: nextDailyCount, lucci: newLucci, gained: Math.max(0, newLucci - cur.lucci) };
+    },
+  )();
+  if (!claimRes.ok) {
+    if (claimRes.rateLimited) world.metrics.qmarkRateLimited++;
     const throttled = PacketWriter.withOpcode(214, 3);
     throttled.u32(0); // rewardKind 0 = no-op ack when daily cap reached or wallet already at MAX_U32
     session.send(throttled);
     return;
   }
+  const claimed = claimRes;
   session.lastQmarkAt = now;
   world.setBoundedCharEntry(world.lastQmarkByCharId, p.character.id, now);
   world.setBoundedCharEntry(world.dailyQmarkByCharId, p.character.id, { day: utcDay, count: claimed.count });
@@ -1182,6 +1205,7 @@ export function handleRejectGift(world: WorldState, session: ClientSession, r: P
 export function handleQueryTargetIntro(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
+  if (!world.allowQueryBurst(p.account.id)) return;
   const targetName = r.remaining >= 2 ? r.str().trim() : "";
   const ch = targetName ? world.db.getCharacterByNickname(targetName) : world.db.getCharacterById(p.character.id);
   const w = PacketWriter.withOpcode(222, 3);
@@ -1193,6 +1217,7 @@ export function handleQueryTargetIntro(world: WorldState, session: ClientSession
 export function handleQueryTargetWardrobe(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p) return;
+  if (!world.allowQueryBurst(p.account.id)) return;
   const targetName = r.remaining >= 2 ? r.str().trim() : "";
   const ch = targetName ? world.db.getCharacterByNickname(targetName) : world.db.getCharacterById(p.character.id);
   const now = Date.now();
@@ -1318,7 +1343,8 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
   w.str(picked.name);
   w.smartStream(encodeSingleShopItemStream(picked).encoded);
   w.u32(reward.item_id);
-  w.u32(reward.quantity);
+  // Emit the won delta quantity (NOT post-merge stack total); sendFullInventory immediately below syncs the merged total.
+  w.u32(Math.max(1, picked.quantity));
   for (let i = 1; i < 4; i++) {
     w.u32(0);
     w.u32(0);

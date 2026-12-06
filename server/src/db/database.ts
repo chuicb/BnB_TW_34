@@ -1170,7 +1170,9 @@ export class GameDatabase {
       maxInventoryItems?: number;
       stackableItemIds?: ReadonlySet<number>;
     },
-  ): { ok: true; item: InventoryRow; items: InventoryRow[]; days: number } | { ok: false; errCode: number } {
+  ):
+    | { ok: true; item: InventoryRow; items: InventoryRow[]; grantedQuantities: number[]; days: number }
+    | { ok: false; errCode: number } {
     return this.db.transaction(() => {
       const now = opts?.now !== undefined && Number.isFinite(opts.now) ? Math.trunc(opts.now) : Date.now();
       const trimmed = code.trim();
@@ -1216,6 +1218,7 @@ export class GameDatabase {
         .run(coupon.code, accountId, now);
       this.db.query("UPDATE coupons SET used_count = MIN(?, used_count + 1) WHERE code = ?").run(MAX_U32, coupon.code);
       const items: InventoryRow[] = [];
+      const grantedQuantities: number[] = [];
       for (const g of planned) {
         items.push(
           this.addOrStackInventoryItem(
@@ -1228,8 +1231,9 @@ export class GameDatabase {
             Boolean(stackSet?.has(g.itemId)),
           ),
         );
+        grantedQuantities.push(clampInt(g.quantity, 1, 1, MAX_U32));
       }
-      return { ok: true, item: items[0]!, items, days: clampedDays } as const;
+      return { ok: true, item: items[0]!, items, grantedQuantities, days: clampedDays } as const;
     })();
   }
 
