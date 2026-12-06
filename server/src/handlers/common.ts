@@ -299,7 +299,7 @@ export function handleSaveProfile(world: WorldState, session: ClientSession, r: 
   if (r.remaining < 2) return;
   r.str(); // field2
   if (r.remaining < 1) return;
-  const gender = r.u8();
+  const gender = r.u8() === 1 ? 1 : 0;
   if (r.remaining < 2) return;
   const region = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32));
   if (r.remaining < 1) return;
@@ -350,13 +350,14 @@ export function handleQuestAdvance(world: WorldState, session: ClientSession, r:
   const questId = r.remaining >= 4 ? r.u32() : 0;
   const step = r.remaining >= 4 ? r.u32() : r.remaining >= 1 ? r.u8() : 1;
   const target = session.players[playerIdx] ?? p;
+  const replyIdx = session.players[playerIdx] ? playerIdx : 0;
   // Persist only server-whitelisted quest IDs to block unbounded SQLite `quests` table bloat.
   if (world.questMap.has(questId)) {
     world.db.advanceQuest(target.character.id, questId, step, false);
   }
 
   const w = PacketWriter.withOpcode(248, 3);
-  w.u8(playerIdx);
+  w.u8(replyIdx);
   w.u32(questId);
   w.u32(0); // sub_64AEF9: recordCnt = 0 (unconditional; HasFlag(34) is TW=False)
   w.u8(0); // hasActive = 0 (skip sub_64AC4E)
@@ -374,6 +375,7 @@ export function handleQuestComplete(world: WorldState, session: ClientSession, r
   const questId = r.remaining >= 4 ? r.u32() : 0;
   if (r.remaining >= 4) r.u32(); // param
   const target = session.players[playerIdx] ?? p;
+  const replyIdx = session.players[playerIdx] ? playerIdx : 0;
 
   const questDef = world.questMap.get(questId);
   // Only reward server-whitelisted quests once per character (atomic DB transaction).
@@ -404,7 +406,7 @@ export function handleQuestComplete(world: WorldState, session: ClientSession, r
   }
 
   const w = PacketWriter.withOpcode(248, 3);
-  w.u8(playerIdx);
+  w.u8(replyIdx);
   w.u32(questId);
   w.u32(0); // sub_64AEF9: recordCnt = 0 (unconditional; each record is 0x24 = 36 bytes)
   w.u8(1); // hasActive = 1 -> sub_64AC4E: u32 cnt, cnt * (u32 questId, u8 flag, 6 * u32)
@@ -515,7 +517,7 @@ function getChatScopeRecipients(world: WorldState, session: ClientSession): Clie
     if (room) return world.getRoomSessions(room);
   }
   if (session.service === "square") {
-    return [...world.squarePlayers.values()].map((p) => p.session);
+    return [...new Set([...world.squarePlayers.values()].map((p) => p.session))];
   }
   if (session.service === "shop") {
     return [session];

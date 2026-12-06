@@ -110,7 +110,7 @@ export function handleSendMemo(world: WorldState, session: ClientSession, r: Pac
   const resolved = resolveSessionPlayerByNick(session, senderNick);
   if (!resolved || r.remaining < 4) return;
   const p = resolved.player;
-  const receiverName = r.str().trim();
+  const receiverName = r.str().trim().slice(0, 32);
   if (r.remaining < 2) return;
   const body = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 300));
 
@@ -319,7 +319,7 @@ export function handleCouplePropose(world: WorldState, session: ClientSession, r
   const message = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120));
   const rawRing = r.remaining >= 1 ? r.u8() : 1;
   const ringType = Math.max(1, Math.min(6, rawRing || 1));
-  const p = session.players[playerIdx] ?? session.primary;
+  const p = session.players[playerIdx];
   if (!p) return;
 
   if (!targetName) {
@@ -396,7 +396,7 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
   if (r.remaining < 2) return;
   const playerIdx = r.u8();
   const accept = r.u8() !== 0;
-  const p = session.players[playerIdx] ?? session.primary;
+  const p = session.players[playerIdx];
   if (!p) return;
   const prop = session.pendingProposals.get(p.character.id);
   session.pendingProposals.delete(p.character.id);
@@ -439,7 +439,7 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
 export function handleCoupleBreak(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 1) return;
   const playerIdx = r.u8();
-  const p = session.players[playerIdx] ?? session.primary;
+  const p = session.players[playerIdx];
   if (!p) return;
   const partnerId = world.db.breakCouple(p.character.id);
   if (partnerId === null) return; // Never emit u8(1), which would clear 2P slot 1's couple!
@@ -985,7 +985,11 @@ export function handleGuildQuit(world: WorldState, session: ClientSession, r: Pa
       }
     }
   } else {
-    world.db.removeGuildMember(guildId, fresh.nickname);
+    if (!world.db.removeGuildMember(guildId, fresh.nickname)) {
+      w.u32(0);
+      session.send(w);
+      return;
+    }
     world.syncCharacterCache(fresh.id);
   }
   w.u32(1); // GuildQuitSuccess

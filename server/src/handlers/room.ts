@@ -186,6 +186,8 @@ export function handleCreateRoom(world: WorldState, session: ClientSession, r: P
   leaveCurrentRoom(world, session);
 
   const mapMaxPlayers = kind === "battle" ? world.mapDefMap.get(mapId || 1)?.maxPlayers : undefined;
+  const effectiveMaxPlayers =
+    mapMaxPlayers !== undefined ? Math.max(session.players.length, mapMaxPlayers) : undefined;
   const room = world.createRoom({
     channelId: session.channelId,
     channelType: session.channelType,
@@ -195,7 +197,7 @@ export function handleCreateRoom(world: WorldState, session: ClientSession, r: P
     gameMode,
     roomOption,
     mapId,
-    ...(mapMaxPlayers !== undefined ? { maxPlayers: mapMaxPlayers } : {}),
+    ...(effectiveMaxPlayers !== undefined ? { maxPlayers: effectiveMaxPlayers } : {}),
   });
 
   if (!room) {
@@ -225,7 +227,7 @@ export function handleCreatePracticeRoom(world: WorldState, session: ClientSessi
   }
   leaveCurrentRoom(world, session);
 
-  const practiceMax = world.mapDefMap.get(mapId || 1)?.maxPlayers ?? 8;
+  const practiceMax = Math.max(session.players.length, world.mapDefMap.get(mapId || 1)?.maxPlayers ?? 8);
   const room = world.createRoom({
     channelId: session.channelId,
     channelType: session.channelType,
@@ -584,11 +586,13 @@ export function buildSetPlayerOnPreparePacket(world: WorldState, room: GameRoom,
   return w;
 }
 
-/** C->S 78: Leave current room back to lobby. */
+/** C->S 78: Leave current room back to lobby (or square for Square PK sockets). */
 export function handleLeaveRoom(world: WorldState, session: ClientSession): void {
   leaveCurrentRoom(world, session);
-  session.stage = "lobby";
-  sendRoomListPage(world, session, 0);
+  session.stage = session.service === "square" ? "square" : "lobby";
+  if (session.service !== "square") {
+    sendRoomListPage(world, session, 0);
+  }
 }
 
 export function leaveCurrentRoom(world: WorldState, session: ClientSession, reason = 0): void {
@@ -739,8 +743,8 @@ export function handleUpdateRoomTitle(world: WorldState, session: ClientSession,
  * Note: S->C 109 (sub_4F9108) only toggles bit 0 (isClosed) for C->S 90 and never clears ready lock!
  */
 export function handleToggleReady(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.roomId === null || r.remaining < 1) return;
-  const room = world.getRoom(session.channelId, session.roomId);
+  if (r.remaining < 1) return;
+  const room = getSessionRoom(world, session);
   if (!room || room.isPlaying) return;
   const isReady = r.u8() !== 0;
 
@@ -817,8 +821,8 @@ export function handleSelectMap(world: WorldState, session: ClientSession, r: Pa
 
 /** C->S 87: Switch team/color -> S->C 107 (sub_4FBE7D). */
 export function handleChangeTeam(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.roomId === null || r.remaining < 1) return;
-  const room = world.getRoom(session.channelId, session.roomId);
+  if (r.remaining < 1) return;
+  const room = getSessionRoom(world, session);
   if (!room || room.isPlaying) return;
   const packed = r.u8();
   const playerIdx = (packed >> 4) & 0x0f;
@@ -837,8 +841,8 @@ export function handleChangeTeam(world: WorldState, session: ClientSession, r: P
 
 /** C->S 88: Change character in prepare room -> S->C 108 (sub_4FA757). */
 export function handleChangeCharacter(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.roomId === null || r.remaining < 2) return;
-  const room = world.getRoom(session.channelId, session.roomId);
+  if (r.remaining < 2) return;
+  const room = getSessionRoom(world, session);
   if (!room || room.isPlaying) return;
   const playerIdx = r.u8();
   const charId = r.u8() & 0x3f;
@@ -949,13 +953,13 @@ export function handleKickPlayer(world: WorldState, session: ClientSession, r: P
   for (const s of world.getRoomSessions(room)) s.send(w);
 
   leaveCurrentRoom(world, kickedSession, 1);
-  kickedSession.stage = "lobby";
+  kickedSession.stage = kickedSession.service === "square" ? "square" : "lobby";
 }
 
 /** C->S 92: Reply to host transfer / kick vote. */
 export function handleVoteReply(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.roomId === null || r.remaining < 5) return;
-  const room = world.getRoom(session.channelId, session.roomId);
+  if (r.remaining < 5) return;
+  const room = getSessionRoom(world, session);
   if (!room?.kickVote || !session.primary) return;
   const targetKey = r.u32();
   const accept = r.u8() !== 0;
@@ -993,8 +997,8 @@ export function handleDelegateHost(world: WorldState, session: ClientSession, r:
 
 /** C->S 95: Emoticon / motion in room -> S->C 117 (sub_4F9BD3, NOT 114!). */
 export function handleRoomEmoticon(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.roomId === null || r.remaining < 3) return;
-  const room = world.getRoom(session.channelId, session.roomId);
+  if (r.remaining < 3) return;
+  const room = getSessionRoom(world, session);
   if (!room) return;
   const slotIdx = r.u8();
   const sl = room.slots[slotIdx];
@@ -1048,7 +1052,7 @@ export function handlePracticeLevel(world: WorldState, session: ClientSession, r
  * Note: Do NOT emit S->C 118 here — sub_502D04 handles S->C 118 as BanChiefWarning (AFK host kick: u8, u16 sec)!
  */
 export function handleRoomOptionToggle(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const room = session.roomId !== null ? world.getRoom(session.channelId, session.roomId) : null;
+  const room = getSessionRoom(world, session);
   if (!room || room.isPlaying) return;
   if (r.remaining >= 1) r.u8(); // busy/shopping flag (0=back, 1=in shop/market)
 }
@@ -1058,8 +1062,8 @@ export function handleRoomOptionToggle(world: WorldState, session: ClientSession
  * -> S->C 123 (sub_4D533A + sub_4D52DC): same layout (NOTE: slotIdx is already the first byte!).
  */
 export function handleChattingRoomDisplay(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.roomId === null || r.remaining < 3) return;
-  const room = world.getRoom(session.channelId, session.roomId);
+  if (r.remaining < 3) return;
+  const room = getSessionRoom(world, session);
   if (!room) return;
   const slotIdx = r.u8();
   const sl = room.slots[slotIdx];
@@ -1081,8 +1085,7 @@ export function handleChattingRoomDisplay(world: WorldState, session: ClientSess
  * -> S->C 132 (sub_5C4352): `u8 ok` (non-0 = ok; 0 = SSNMismatched!).
  */
 export function handleExchangeTargetConfirm(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.roomId === null) return;
-  const room = world.getRoom(session.channelId, session.roomId);
+  const room = getSessionRoom(world, session);
   if (!room) return;
   if (r.remaining >= 2) r.str(); // SSN / target confirmation input
   const w = PacketWriter.withOpcode(132, 3);
@@ -1197,8 +1200,7 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
 
 /** C->S 151: Re-sync room prepare state. */
 export function handleResyncRoom(world: WorldState, session: ClientSession): void {
-  if (session.roomId === null) return;
-  const room = world.getRoom(session.channelId, session.roomId);
+  const room = getSessionRoom(world, session);
   if (!room) return;
   for (const sl of room.slots) {
     if (sl.state === "player") {
@@ -1209,8 +1211,8 @@ export function handleResyncRoom(world: WorldState, session: ClientSession): voi
 
 /** C->S 100: CExchangeStage offer / lock / confirm / cancel -> S->C 129 / 130 (NOT 249..251!). */
 export function handleExchangeAction(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.roomId === null || r.remaining < 1) return;
-  const room = world.getRoom(session.channelId, session.roomId);
+  if (r.remaining < 1) return;
+  const room = getSessionRoom(world, session);
   if (!room || room.kind !== "exchange") return;
   const mySlot = room.slots[session.slotIdx];
   if (!mySlot || mySlot.session !== session) return;
@@ -1357,9 +1359,13 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
   for (const s of world.getRoomSessions(room)) s.send(cancel);
 }
 
-function getHostRoom(world: WorldState, session: ClientSession): GameRoom | null {
+function getSessionRoom(world: WorldState, session: ClientSession): GameRoom | null {
   if (session.roomId === null) return null;
-  const room = world.getRoom(session.channelId, session.roomId);
+  return world.getRoom(session.roomChannelId ?? session.channelId, session.roomId) ?? null;
+}
+
+function getHostRoom(world: WorldState, session: ClientSession): GameRoom | null {
+  const room = getSessionRoom(world, session);
   if (!room) return null;
   const hostSlot = room.slots[room.hostSlot];
   if (!hostSlot || hostSlot.session !== session) return null;

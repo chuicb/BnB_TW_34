@@ -64,9 +64,12 @@ export async function startLoginUdpProbe(hostname: string, port: number): Promis
     },
   });
 
+  let closed = false;
   return {
     port: socket.port,
     close() {
+      if (closed) return;
+      closed = true;
       socket.close();
     },
   };
@@ -106,8 +109,13 @@ export async function startUdpRelay(
   const findRoomForAuthKey = (authKey: number): { channelId: number; roomId: number } | null => {
     if (!world) return null;
     for (const s of world.sessions) {
-      if (s.service === "channel" && s.roomId !== null && s.players.some((p) => p.authKey === authKey)) {
-        return { channelId: s.channelId, roomId: s.roomId };
+      if (
+        !s.closed &&
+        (s.service === "channel" || s.service === "square") &&
+        s.roomId !== null &&
+        s.players.some((p) => p.authKey === authKey)
+      ) {
+        return { channelId: s.roomChannelId ?? s.channelId, roomId: s.roomId };
       }
     }
     return null;
@@ -139,7 +147,7 @@ export async function startUdpRelay(
           let matchedSessionIp = false;
           let hasActiveSession = false;
           for (const s of world.sessions) {
-            if (s.players.some((p) => p.authKey === srcAuthKey)) {
+            if (!s.closed && s.players.some((p) => p.authKey === srcAuthKey)) {
               hasActiveSession = true;
               if (normIp(s.remoteAddress) === srcIp) {
                 matchedSessionIp = true;
@@ -190,8 +198,8 @@ export async function startUdpRelay(
         if (world) {
           const srcRoom = findRoomForAuthKey(srcAuthKey);
           const dstRoom = findRoomForAuthKey(dstAuthKey);
-          const anyActiveTcp = [...world.sessions].some((s) =>
-            s.players.some((p) => p.authKey === srcAuthKey || p.authKey === dstAuthKey),
+          const anyActiveTcp = [...world.sessions].some(
+            (s) => !s.closed && s.players.some((p) => p.authKey === srcAuthKey || p.authKey === dstAuthKey),
           );
           if (srcRoom || dstRoom || anyActiveTcp) {
             if (

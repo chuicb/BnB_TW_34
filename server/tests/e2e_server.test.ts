@@ -34,13 +34,20 @@ import { DEFAULT_SHOP_ITEMS, itemCategoryToMarketTab, mergeServerCatalogs, SHOP_
 import { parseExternalConfigJson, validateChargeUrl } from "../src/data/externalConfig.ts";
 import { createLogger } from "../src/util/logger.ts";
 import { formatUrlHost, normIp, stripIpv6Brackets } from "../src/util/net.ts";
-import { syncBattleRoomMaxPlayers } from "../src/handlers/room.ts";
+import {
+  handleChangeTeam,
+  handleLeaveRoom,
+  handleToggleReady,
+  handleUpdateRoomTitle,
+  syncBattleRoomMaxPlayers,
+} from "../src/handlers/room.ts";
 import { GameDatabase, MAX_U32 } from "../src/db/database.ts";
 import {
   decodeMtUdpFrame,
   encodeMtUdpFrame,
   LOGIN_PROBE_REQUEST,
   LOGIN_PROBE_RESPONSE,
+  startLoginUdpProbe,
   startUdpRelay,
 } from "../src/net/udp.ts";
 import { formatSmokeReport, parseSmokeCliArgs, runSmokeProbe } from "../src/tools/smokeProbe.ts";
@@ -14176,6 +14183,417 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       await expect(runAdminCommand(srv54.db, ["reset-password", "p54a", "z".repeat(129)])).rejects.toThrow(/too long/i);
     } finally {
       srv54.stop();
+    }
+  });
+
+  test("71) Phase 55: cross-channel roomChannelId lookup in room.ts & UDP relay, idempotent login UDP close, 2P maxPlayers=1 room expand, multi-socket cleanupSession, CS 67 PK ACL, CS 307..309 1P pIdx, CS 65 gender, CS 43/44 replyIdx, DB master/coupon/couple guards", async () => {
+    // (1) startLoginUdpProbe().close() is idempotent (double-close never throws)
+    const probe = await startLoginUdpProbe("127.0.0.1", 0);
+    probe.close();
+    expect(() => probe.close()).not.toThrow();
+
+    const baseCfg = loadConfig({
+      bindHost: "127.0.0.1",
+      publicIp: "127.0.0.1",
+      loginPort: 0,
+      loginUdpPort: 0,
+      channelPort: 0,
+      shopPort: 0,
+      squarePort: 0,
+      udpRelayPort: 0,
+      dbPath: ":memory:",
+      assetsDir: "..",
+      argon2MemoryKb: 1024,
+      argon2TimeCost: 1,
+      extraMaps: [
+        {
+          id: 9551,
+          code: 9551,
+          themeType: 0,
+          name: "SoloTestMap",
+          desc: "max 1",
+          fileName: "map01",
+          themeFile: "theme01",
+          rgbColor: 0,
+          modeFlags: 1,
+          minPlayers: 1,
+          maxPlayers: 1,
+        },
+      ],
+    });
+    const sqDef = {
+      id: 99,
+      name: "秘密花園55",
+      serverGroup: 0,
+      channelType: 120,
+      maxUsers: 200,
+      minLevel: 0,
+      maxLevel: 999,
+      port: 0,
+      isSquare: true,
+    };
+    const ch0 = baseCfg.channels.find((c) => !c.isSquare)!;
+    baseCfg.channels = [ch0, sqDef];
+
+    const srv55 = await startBnbServer(baseCfg);
+    try {
+      const a = await srv55.db.createAccount("p55a", "pw55", "P55Alice", 0);
+      const b = await srv55.db.createAccount("p55b", "pw55", "P55Bob", 1);
+      const c = await srv55.db.createAccount("p55c", "pw55", "P55Carol", 0);
+      const d = await srv55.db.createAccount("p55d", "pw55", "P55Dave", 1);
+
+      // (2) DB guards: removeGuildMember refuses guild master (grade 1); redeemCoupon clamps legacy qty=0/days=9999999; breakCouple atomic
+      const g = srv55.db.createGuild(a.character.id, "P55Guild", "intro", "notice", "P55")!;
+      expect(srv55.db.removeGuildMember(g.id, "P55Alice")).toBeNull();
+      expect(srv55.db.getCharacterById(a.character.id)!.guild_id).toBe(g.id);
+      srv55.db.db
+        .query("INSERT INTO coupons (code, item_id, quantity, days, max_uses, used_count) VALUES (?, ?, 0, 9999999, 5, 0)")
+        .run("LEGACY55", 4001);
+      const red = srv55.db.redeemCoupon(a.account.id, a.character.id, "LEGACY55");
+      expect(red.ok).toBe(true);
+      if (red.ok) {
+        expect(red.item.quantity).toBe(1);
+        expect(red.days).toBe(36_500);
+        expect(() => new Date(red.item.expire_ms).toISOString()).not.toThrow();
+      }
+      expect(srv55.db.createCouple(c.character.id, d.character.id, 1)).toBe(true);
+      expect(srv55.db.breakCouple(c.character.id)).toBe(d.character.id);
+      expect(srv55.db.breakCouple(c.character.id)).toBeNull();
+
+      const sendC6 = (cli: TestClient, username: string, authKey: number, p2?: { user: string; key: number }) => {
+        const w = PacketWriter.withOpcode(6, 2);
+        w.u8(p2 ? 2 : 1);
+        w.str(username);
+        w.u32(authKey);
+        if (p2) {
+          w.str(p2.user);
+          w.u32(p2.key);
+        }
+        w.u32(0);
+        w.u8(0);
+        w.u32(0);
+        w.u32(0);
+        cli.send(w);
+      };
+
+      const tokA = srv55.world.issueAuthToken({
+        accountId: a.account.id,
+        charId: a.character.id,
+        username: "p55a",
+        nickname: "P55Alice",
+        targetChannelId: ch0.id,
+        targetChannelType: ch0.channelType,
+      });
+      const tokB = srv55.world.issueAuthToken({
+        accountId: b.account.id,
+        charId: b.character.id,
+        username: "p55b",
+        nickname: "P55Bob",
+        targetChannelId: ch0.id,
+        targetChannelType: ch0.channelType,
+      });
+      const tokBSq = srv55.world.issueAuthToken({
+        accountId: b.account.id,
+        charId: b.character.id,
+        username: "p55b",
+        nickname: "P55Bob",
+        targetChannelId: sqDef.id,
+        targetChannelType: sqDef.channelType,
+      });
+      const tokC = srv55.world.issueAuthToken({
+        accountId: c.account.id,
+        charId: c.character.id,
+        username: "p55c",
+        nickname: "P55Carol",
+        targetChannelId: ch0.id,
+        targetChannelType: ch0.channelType,
+      });
+      const tokD = srv55.world.issueAuthToken({
+        accountId: d.account.id,
+        charId: d.character.id,
+        username: "p55d",
+        nickname: "P55Dave",
+        targetChannelId: ch0.id,
+        targetChannelType: ch0.channelType,
+      });
+
+      const chA = await TestClient.open(srv55.ports.channelTcp);
+      const shopA = await TestClient.open(srv55.ports.shopTcp);
+      const chB = await TestClient.open(srv55.ports.channelTcp);
+      const chCD = await TestClient.open(srv55.ports.channelTcp);
+      let sqB: TestClient | null = null;
+      let udpA: dgram.Socket | null = null;
+      let udpB: dgram.Socket | null = null;
+      try {
+        sendC6(chA, "p55a", tokA.authKey);
+        await chA.waitOpcode(78);
+        sendC6(shopA, "p55a", tokA.authKey);
+        await shopA.waitOpcode(78);
+        sendC6(chB, "p55b", tokB.authKey);
+        await chB.waitOpcode(78);
+        sendC6(chCD, "p55c", tokC.authKey, { user: "p55d", key: tokD.authKey });
+        await chCD.waitOpcode(78);
+
+        // (3) Multi-socket cleanupSession: closing Alice's secondary shop socket MUST preserve Bob's pending proposal & guild invite
+        const prop = PacketWriter.withOpcode(307, 2);
+        prop.u8(0);
+        prop.str("P55Bob");
+        prop.str("stay");
+        prop.u8(1);
+        chA.send(prop);
+        await chA.waitOpcode(253);
+        await chB.waitOpcode(251);
+
+        const gInv = PacketWriter.withOpcode(354, 2);
+        gInv.str("P55Alice");
+        gInv.str("P55Bob");
+        chA.send(gInv);
+        await chB.waitOpcode(311);
+
+        const bobSess = srv55.world.findOnlineOnService(b.character.id, "channel")!;
+        expect(bobSess.pendingProposals.has(b.character.id)).toBe(true);
+        expect(bobSess.pendingGuildInvite?.fromCharId).toBe(a.character.id);
+
+        shopA.close();
+        await Bun.sleep(40);
+        // Alice is still online on channel -> pending proposal & guild invite survive!
+        expect(bobSess.pendingProposals.has(b.character.id)).toBe(true);
+        expect(bobSess.pendingGuildInvite?.fromCharId).toBe(a.character.id);
+
+        // (4) CS 307/308/309 reject out-of-bounds playerIdx=1 on 1P sessions
+        const badReply = PacketWriter.withOpcode(308, 2);
+        badReply.u8(1); // 1P session has no slot 1
+        badReply.u8(1);
+        chB.send(badReply);
+        await Bun.sleep(30);
+        expect(srv55.db.getCouple(b.character.id)).toBeNull();
+        expect(bobSess.pendingProposals.has(b.character.id)).toBe(true); // untouched!
+
+        // Now accept legitimately as slot 0, then verify CS 309 playerIdx=1 does NOT break 1P's couple
+        const okReply = PacketWriter.withOpcode(308, 2);
+        okReply.u8(0);
+        okReply.u8(1);
+        chB.send(okReply);
+        await chB.waitOpcode(252);
+        await chA.waitOpcode(252);
+        expect(srv55.db.getCouple(a.character.id)).not.toBeNull();
+
+        const badBreak = PacketWriter.withOpcode(309, 2);
+        badBreak.u8(1);
+        chA.send(badBreak);
+        await Bun.sleep(30);
+        expect(srv55.db.getCouple(a.character.id)).not.toBeNull();
+
+        const badProp = PacketWriter.withOpcode(307, 2);
+        badProp.u8(2);
+        badProp.str("P55Carol");
+        badProp.str("nope");
+        chA.send(badProp);
+        await Bun.sleep(30);
+        expect(srv55.world.findOnlineOnService(c.character.id, "channel")!.pendingProposals.size).toBe(0);
+
+        // (5) CS 65 normalizes gender (0xff -> 0, 1 -> 1); CS 43/44 clamp out-of-range replyIdx to 0 on 1P
+        const sp = PacketWriter.withOpcode(65, 2);
+        sp.u8(0);
+        sp.str("P55Alice");
+        sp.str("");
+        sp.u8(0xff);
+        sp.str("TW");
+        sp.u8(0);
+        sp.str("a@example.com");
+        sp.str("hi");
+        chA.send(sp);
+        await chA.waitOpcode(21);
+        expect(srv55.db.getCharacterById(a.character.id)!.gender).toBe(0);
+
+        const qAdv = PacketWriter.withOpcode(43, 2);
+        qAdv.u8(1); // 1P session has no playerIdx=1 -> replyIdx should be 0
+        qAdv.u32(1);
+        qAdv.u32(1);
+        chA.send(qAdv);
+        expect((await chA.waitOpcode(248)).reader.u8()).toBe(0);
+
+        const qDone = PacketWriter.withOpcode(44, 2);
+        qDone.u8(1);
+        qDone.u32(1);
+        qDone.u32(0);
+        chA.send(qDone);
+        expect((await chA.waitOpcode(248)).reader.u8()).toBe(0);
+
+        // (6) 2P session creating battle (CS 75) & practice (CS 80) rooms on maxPlayers=1 custom map seats BOTH 1P & 2P
+        const mk75 = PacketWriter.withOpcode(75, 2);
+        mk75.str("2POnSoloMap");
+        mk75.str("");
+        mk75.u8(0); // mode
+        mk75.u8(2); // pCnt=2
+        mk75.u8(0);
+        mk75.u8(1);
+        mk75.u32(9551);
+        chCD.send(mk75);
+        const r82 = (await chCD.waitOpcode(82)).reader;
+        expect(r82.u8()).toBe(0);
+        const cdRoomId = r82.u16();
+        const cdRoom = srv55.world.getRoom(ch0.id, cdRoomId)!;
+        expect(cdRoom.maxPlayers).toBe(2);
+        expect(srv55.world.countRoomPlayers(cdRoom)).toBe(2);
+
+        const mk80 = PacketWriter.withOpcode(80, 2);
+        mk80.u8(2);
+        mk80.u8(0);
+        mk80.u8(1);
+        mk80.u32(9551);
+        chCD.send(mk80);
+        const r90 = (await chCD.waitOpcode(90)).reader;
+        expect(r90.u8()).toBe(0);
+        const prRoomId = r90.u16();
+        const prRoom = srv55.world.getRoom(ch0.id, prRoomId)!;
+        expect(prRoom.maxPlayers).toBe(2);
+        expect(srv55.world.countRoomPlayers(prRoom)).toBe(2);
+        chCD.send(PacketWriter.withOpcode(78, 2));
+        await Bun.sleep(30);
+
+        // (7) Cross-channel Square PK room: CS 67 ACL, room.ts roomChannelId lookup, kick/leave stage="square", UDP relay
+        const pkRoom = srv55.world.createRoom({
+          channelId: ch0.id,
+          channelType: ch0.channelType,
+          kind: "battle",
+          title: "PrivatePK55",
+          password: "",
+          gameMode: 0,
+          roomOption: 0,
+          mapId: 1,
+        })!;
+        srv55.world.squareReservedRooms.set(`${pkRoom.roomId}:${pkRoom.roomKey}`, {
+          channelId: ch0.id,
+          allowedCharIds: new Set([a.character.id, b.character.id]),
+          createdAt: Date.now(),
+        });
+
+        // Uninvited stranger C on same channel gets S->C 86(0) on CS 67
+        const q67Bad = PacketWriter.withOpcode(67, 2);
+        q67Bad.u16(pkRoom.roomId);
+        q67Bad.u32(pkRoom.roomKey);
+        chCD.send(q67Bad);
+        expect((await chCD.waitOpcode(86)).reader.u8()).toBe(0);
+
+        // Authorized participant A gets S->C 86(1) on CS 67
+        const q67Ok = PacketWriter.withOpcode(67, 2);
+        q67Ok.u16(pkRoom.roomId);
+        q67Ok.u32(pkRoom.roomKey);
+        chA.send(q67Ok);
+        expect((await chA.waitOpcode(86)).reader.u8()).toBe(1);
+
+        // A joins PK room on channel; B connects to Square (ch 99) and joins PK room cross-channel (roomChannelId=ch0.id)
+        const joinA = PacketWriter.withOpcode(76, 2);
+        joinA.u16(pkRoom.roomId);
+        joinA.u32(pkRoom.roomKey);
+        joinA.u8(0);
+        joinA.u8(1);
+        joinA.u8(0);
+        chA.send(joinA);
+        expect((await chA.waitOpcode(83)).reader.u8()).toBe(0);
+
+        chB.close();
+        await Bun.sleep(20);
+        sqB = await TestClient.open(srv55.ports.squareTcp);
+        sendC6(sqB, "p55b", tokBSq.authKey);
+        await sqB.waitOpcode(327);
+        const joinBSq = PacketWriter.withOpcode(76, 2);
+        joinBSq.u16(pkRoom.roomId);
+        joinBSq.u32(pkRoom.roomKey);
+        joinBSq.u8(0);
+        joinBSq.u8(1);
+        joinBSq.u8(0);
+        sqB.send(joinBSq);
+        expect((await sqB.waitOpcode(83)).reader.u8()).toBe(0);
+
+        const sqBSess = srv55.world.findOnlineOnService(b.character.id, "square")!;
+        expect(sqBSess.channelId).toBe(sqDef.id);
+        expect(sqBSess.roomChannelId).toBe(ch0.id);
+
+        // room.ts getSessionRoom / getHostRoom resolve cross-channel roomChannelId correctly
+        const rdyW = new PacketWriter();
+        rdyW.u8(1);
+        handleToggleReady(srv55.world, sqBSess, new PacketReader(rdyW.toBytes()));
+        expect(pkRoom.slots[sqBSess.slotIdx]!.ready).toBe(true);
+
+        const teamW = new PacketWriter();
+        teamW.u8((0 << 4) | 3);
+        handleChangeTeam(srv55.world, sqBSess, new PacketReader(teamW.toBytes()));
+        expect(pkRoom.slots[sqBSess.slotIdx]!.teamId).toBe(3);
+
+        // Temporarily make sqB host to verify getHostRoom also uses roomChannelId
+        const origHost = pkRoom.hostSlot;
+        pkRoom.hostSlot = sqBSess.slotIdx;
+        const titleW = new PacketWriter();
+        titleW.str("RenamedBySqHost");
+        titleW.str("");
+        handleUpdateRoomTitle(srv55.world, sqBSess, new PacketReader(titleW.toBytes()));
+        expect(pkRoom.title).toBe("RenamedBySqHost");
+        pkRoom.hostSlot = origHost;
+
+        // UDP P2P relay forwards datagrams between channel peer A and cross-channel Square PK peer B
+        udpA = dgram.createSocket("udp4");
+        udpB = dgram.createSocket("udp4");
+        await Promise.all([
+          new Promise<void>((res) => udpA!.bind(0, "127.0.0.1", res)),
+          new Promise<void>((res) => udpB!.bind(0, "127.0.0.1", res)),
+        ]);
+        const makeRelayFrame = (srcKey: number, dstKey: number, body: Uint8Array) => {
+          const inner = new Uint8Array(8 + body.length);
+          const dv = new DataView(inner.buffer);
+          dv.setUint32(0, srcKey, false);
+          dv.setUint32(4, dstKey, false);
+          inner.set(body, 8);
+          return encodeMtUdpFrame(inner);
+        };
+        const relayPort = srv55.ports.udpRelay;
+        // Register both peers via type=4 keep-alive
+        udpA.send(makeRelayFrame(tokA.authKey, 0, new Uint8Array([4])), relayPort, "127.0.0.1");
+        udpB.send(makeRelayFrame(tokBSq.authKey, 0, new Uint8Array([4])), relayPort, "127.0.0.1");
+        await Bun.sleep(25);
+        const receivedByB = new Promise<Uint8Array>((resolve, reject) => {
+          const t = setTimeout(() => reject(new Error("UDP relay timeout for Square PK peer")), 1000);
+          udpB!.once("message", (msg) => {
+            clearTimeout(t);
+            resolve(new Uint8Array(msg.buffer, msg.byteOffset, msg.byteLength));
+          });
+        });
+        udpA.send(makeRelayFrame(tokA.authKey, tokBSq.authKey, new Uint8Array([9, 0x55, 0xaa])), relayPort, "127.0.0.1");
+        const decoded = decodeMtUdpFrame(await receivedByB);
+        expect(decoded).toEqual(new Uint8Array([9, 0x55, 0xaa]));
+
+        // Host A kicks sqB (CS 91) -> sqB.stage returns to "square" (NOT "lobby")
+        const kick = PacketWriter.withOpcode(91, 2);
+        kick.u32(tokBSq.authKey);
+        chA.send(kick);
+        await sqB.waitOpcode(112);
+        expect(sqBSess.roomId).toBeNull();
+        expect(sqBSess.stage).toBe("square");
+
+        // Re-join and call handleLeaveRoom on square socket -> stage stays "square"
+        const joinBSq2 = PacketWriter.withOpcode(76, 2);
+        joinBSq2.u16(pkRoom.roomId);
+        joinBSq2.u32(pkRoom.roomKey);
+        joinBSq2.u8(0);
+        joinBSq2.u8(1);
+        joinBSq2.u8(0);
+        sqB.send(joinBSq2);
+        expect((await sqB.waitOpcode(83)).reader.u8()).toBe(0);
+        handleLeaveRoom(srv55.world, sqBSess);
+        expect(sqBSess.roomId).toBeNull();
+        expect(sqBSess.stage).toBe("square");
+      } finally {
+        udpA?.close();
+        udpB?.close();
+        sqB?.close();
+        chCD.close();
+        chB.close();
+        shopA.close();
+        chA.close();
+      }
+    } finally {
+      srv55.stop();
     }
   });
 });

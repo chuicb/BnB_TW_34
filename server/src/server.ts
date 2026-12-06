@@ -382,16 +382,24 @@ function cleanupSession(world: WorldState, session: ClientSession | undefined): 
   session.clearTxQueue();
   // Notify any pending couple proposers that the target disconnected (SC 252 sub_63FD1D: u8 pIdx, u8 15, str nick, str "").
   abortIncomingCoupleProposals(world, session);
-  // Clear outbound pending couple proposals & guild invites originated by this departing session (any service).
+  // Clear outbound pending couple proposals & guild invites only for characters with no remaining
+  // online gameplay session (closing a secondary login/shop socket must not drop a live channel proposal).
   if (session.players.length > 0) {
-    const departingIds = new Set(session.players.map((pl) => pl.character.id));
-    for (const other of world.sessions) {
-      if (other.pendingGuildInvite && departingIds.has(other.pendingGuildInvite.fromCharId)) {
-        other.pendingGuildInvite = null;
+    const offlineIds = new Set<number>();
+    for (const pl of session.players) {
+      if (!world.findOnlineGameplay(pl.character.id)) {
+        offlineIds.add(pl.character.id);
       }
-      for (const [targetId, prop] of other.pendingProposals.entries()) {
-        if (departingIds.has(prop.fromCharId)) {
-          other.pendingProposals.delete(targetId);
+    }
+    if (offlineIds.size > 0) {
+      for (const other of world.sessions) {
+        if (other.pendingGuildInvite && offlineIds.has(other.pendingGuildInvite.fromCharId)) {
+          other.pendingGuildInvite = null;
+        }
+        for (const [targetId, prop] of other.pendingProposals.entries()) {
+          if (offlineIds.has(prop.fromCharId)) {
+            other.pendingProposals.delete(targetId);
+          }
         }
       }
     }

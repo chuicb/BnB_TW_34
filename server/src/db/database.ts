@@ -829,9 +829,10 @@ export class GameDatabase {
         .query("INSERT INTO coupon_redemptions (code, account_id, redeemed_at) VALUES (?, ?, ?)")
         .run(coupon.code, accountId, Date.now());
       this.db.query("UPDATE coupons SET used_count = used_count + 1 WHERE code = ?").run(coupon.code);
-      const expireMs = coupon.days > 0 ? Date.now() + coupon.days * 86400000 : 0;
-      const item = this.addInventoryItem(targetCharId, coupon.item_id, coupon.quantity, expireMs);
-      return { ok: true, item, days: coupon.days } as const;
+      const clampedDays = Math.max(0, Math.min(36_500, Math.trunc(coupon.days)));
+      const expireMs = clampedDays > 0 ? Date.now() + clampedDays * 86_400_000 : 0;
+      const item = this.addInventoryItem(targetCharId, coupon.item_id, Math.max(1, coupon.quantity), expireMs);
+      return { ok: true, item, days: clampedDays } as const;
     })();
   }
 
@@ -903,10 +904,12 @@ export class GameDatabase {
   }
 
   public breakCouple(charId: number): number | null {
-    const cp = this.getCouple(charId);
-    if (!cp) return null;
-    this.db.query("DELETE FROM couples WHERE id = ?").run(cp.id);
-    return cp.partner_id;
+    return this.db.transaction(() => {
+      const cp = this.getCouple(charId);
+      if (!cp) return null;
+      const del = this.db.query("DELETE FROM couples WHERE id = ?").run(cp.id);
+      return del.changes > 0 ? cp.partner_id : null;
+    })();
   }
 
   // ---- Guilds ----
@@ -1195,7 +1198,8 @@ export class GameDatabase {
   public removeGuildMember(guildId: number, nickname: string): CharacterRow | null {
     return this.db.transaction(() => {
       const ch = this.getCharacterByNickname(nickname);
-      if (!ch || ch.guild_id !== guildId) return null;
+      // Refuse removing the guild master directly (prevents orphaned guilds.master_id; use disbandGuild/transferGuildMaster).
+      if (!ch || ch.guild_id !== guildId || ch.guild_grade === 1) return null;
       this.db.query("UPDATE characters SET guild_id = 0, guild_grade = 0 WHERE id = ?").run(ch.id);
       return ch;
     })();

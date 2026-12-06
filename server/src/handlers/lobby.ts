@@ -99,7 +99,13 @@ export function handleRoomDetail(world: WorldState, session: ClientSession, r: P
   const roomKey = r.u32();
   const room = world.getRoom(session.channelId, roomId);
   const w = PacketWriter.withOpcode(86, 3);
-  if (!room || (roomKey !== 0 && room.roomKey !== roomKey)) {
+  const inviteKey = room ? `${room.channelId}:${room.roomId}:${room.roomKey}` : "";
+  const isInvited = inviteKey.length > 0 && session.invitedRooms.has(inviteKey);
+  if (
+    !room ||
+    (roomKey !== 0 && room.roomKey !== roomKey) ||
+    (!isInvited && world.isRoomReservedForOther(room, session))
+  ) {
     w.u8(0); // 0 = NotValidRoomInfo (sub_4E51B3: if (R_u8 != 0) parse slots else error!)
     session.send(w);
     return;
