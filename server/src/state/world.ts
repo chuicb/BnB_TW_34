@@ -919,7 +919,7 @@ export class WorldState {
     const rl = this.config.rateLimits;
     const qmarkCutoff = now - Math.max(60_000, rl.qmarkCooldownMs);
     for (const [k, ts] of this.lastQmarkByCharId) {
-      if (ts < qmarkCutoff) this.lastQmarkByCharId.delete(k);
+      if (ts < qmarkCutoff || ts > now) this.lastQmarkByCharId.delete(k);
     }
     const twDay = Math.floor((now + TW_TZ_OFFSET_MS) / 86_400_000);
     for (const [k, rec] of this.dailyQmarkByCharId) {
@@ -927,15 +927,15 @@ export class WorldState {
     }
     const megaCutoff = now - Math.max(60_000, rl.megaphoneCooldownMs);
     for (const [k, ts] of this.lastMegaphoneByCharId) {
-      if (ts < megaCutoff) this.lastMegaphoneByCharId.delete(k);
+      if (ts < megaCutoff || ts > now) this.lastMegaphoneByCharId.delete(k);
     }
     const reportCutoff = now - Math.max(60_000, rl.reportCooldownMs);
     for (const [k, ts] of this.lastReportByCharId) {
-      if (ts < reportCutoff) this.lastReportByCharId.delete(k);
+      if (ts < reportCutoff || ts > now) this.lastReportByCharId.delete(k);
     }
     const squareRoomCutoff = now - Math.max(60_000, rl.squareRoomCooldownMs);
     for (const [k, ts] of this.lastSquareRoomByCharId) {
-      if (ts < squareRoomCutoff) this.lastSquareRoomByCharId.delete(k);
+      if (ts < squareRoomCutoff || ts > now) this.lastSquareRoomByCharId.delete(k);
     }
     const couponCutoff = now - rl.couponWindowMs;
     for (const [k, arr] of this.couponAttemptsByAccount) {

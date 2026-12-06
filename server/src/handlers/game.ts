@@ -253,7 +253,12 @@ export function handleExplodeBomb(world: WorldState, session: ClientSession, r: 
 
   const bombId = r.u16();
   const bomb = room.bombs.get(bombId);
-  if (bomb && !isRoomHost(room, session) && !canControlSlot(room, session, bomb.ownerSlot)) {
+  if (bomb) {
+    if (!isRoomHost(room, session) && !canControlSlot(room, session, bomb.ownerSlot)) {
+      return;
+    }
+  } else if (!isRoomHost(room, session) && !hasAliveSessionSlot(room, session)) {
+    // Reject dead non-host guests forging S->C 139 explosions for unknown / already-detonated bomb IDs.
     return;
   }
   if (r.remaining >= 2) {
@@ -1176,7 +1181,7 @@ export function handleComboAction(world: WorldState, session: ClientSession, r: 
  */
 export function handleStageClearWaveStart(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || room.matchSettled) return;
+  if (!room || room.matchSettled || !isRoomHost(room, session)) return;
   // CA.exe L250309 sends u8(1); also accept optional u32 seed for deterministic replay/tests
   let seed = room.randSeed;
   if (r.remaining >= 4) {

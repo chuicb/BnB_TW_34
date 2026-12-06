@@ -643,7 +643,7 @@ export function handleSquareRoomShortcut(world: WorldState, session: ClientSessi
   const p = session.primary;
   const now = Date.now();
   const lastAt = Math.max(session.lastSquareRoomAt, p ? (world.lastSquareRoomByCharId.get(p.character.id) ?? 0) : 0);
-  if (lastAt > 0 && now - lastAt < world.config.rateLimits.squareRoomCooldownMs) {
+  if (lastAt > 0 && now >= lastAt && now - lastAt < world.config.rateLimits.squareRoomCooldownMs) {
     world.metrics.squareRoomRateLimited++;
     return;
   }

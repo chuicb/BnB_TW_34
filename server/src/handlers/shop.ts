@@ -1133,7 +1133,7 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
   const now = Date.now();
   const prevQmark = world.lastQmarkByCharId.get(p.character.id) ?? 0;
   const utcDay = Math.floor((now + TW_TZ_OFFSET_MS) / 86_400_000); // Taiwan UTC+8 day bucket
-  if (prevQmark > 0 && now - prevQmark < world.config.rateLimits.qmarkCooldownMs) {
+  if (prevQmark > 0 && now >= prevQmark && now - prevQmark < world.config.rateLimits.qmarkCooldownMs) {
     world.metrics.qmarkRateLimited++;
     const throttled = PacketWriter.withOpcode(214, 3);
     throttled.u32(0); // rewardKind 0 = no-op ack while on cooldown

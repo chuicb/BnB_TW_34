@@ -81,8 +81,9 @@ export function handleWhisper(world: WorldState, session: ClientSession, r: Pack
   if (!targetName || !message) return;
   if (!world.allowChatBurst(p.account.id)) return;
 
+  const chTarget = world.findOnlineByNicknameOnService(targetName, "channel");
   const target =
-    world.findOnlineByNicknameOnService(targetName, "channel") ??
+    (chTarget && chTarget.channelId > 0 ? chTarget : undefined) ??
     world.findOnlineByNicknameOnService(targetName, "square") ??
     world.findOnlineByNicknameOnService(targetName, "shop");
   if (!target || target.closed) {
@@ -173,10 +174,12 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
 
   const now = Date.now();
   const lastAt = Math.max(session.lastMegaphoneAt, world.lastMegaphoneByCharId.get(sender.character.id) ?? 0);
-  if (lastAt > 0 && now - lastAt < world.config.rateLimits.megaphoneCooldownMs) {
+  if (lastAt > 0 && now >= lastAt && now - lastAt < world.config.rateLimits.megaphoneCooldownMs) {
     world.metrics.megaphoneRateLimited++;
     return;
   }
+  // Guard failed insufficient-Lucci retries & megaphoneCooldownMs=0 global broadcasts via chat burst limiter.
+  if (!world.allowChatBurst(sender.account.id)) return;
   // Charge the global megaphone Lucci fee atomically inside a transaction.
   const megaFee = world.config.economy.megaphoneFee;
   const charged = world.db.db.transaction((): boolean => {
@@ -471,7 +474,7 @@ export function handleReportPlayer(world: WorldState, session: ClientSession, r:
   if (!p) return;
   const now = Date.now();
   const lastAt = Math.max(session.lastReportAt, world.lastReportByCharId.get(p.character.id) ?? 0);
-  if (lastAt > 0 && now - lastAt < world.config.rateLimits.reportCooldownMs) {
+  if (lastAt > 0 && now >= lastAt && now - lastAt < world.config.rateLimits.reportCooldownMs) {
     world.metrics.reportRateLimited++;
     return;
   }

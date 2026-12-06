@@ -115,9 +115,31 @@ export function handleSendMemo(world: WorldState, session: ClientSession, r: Pac
   if (r.remaining < 2) return;
   const body = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 300));
 
-  const receiver = world.db.getCharacterByNickname(receiverName);
   const w = PacketWriter.withOpcode(242, 3);
   // sub_49C1ED L61: codes start at 10 (10=MessageSuccess, 11=WrongIDForSMS, 12=CannotSendMsgMySelf, 13=WrongLengthSMS, 14=BoxFull, 17=NoLucci)
+  // Validate empty receiver, self-memo, and empty body BEFORE querying SQLite so blank memos
+  // cannot act as an unthrottled zero-quota nickname enumeration oracle (11 vs 13).
+  if (!receiverName) {
+    w.u8(11); // WrongIDForSMS
+    session.send(w);
+    return;
+  }
+  if (receiverName === p.character.nickname) {
+    w.u8(12); // CannotSendMsgMySelf
+    session.send(w);
+    return;
+  }
+  if (body.length === 0) {
+    w.u8(13); // WrongLengthSMS
+    session.send(w);
+    return;
+  }
+  if (!world.allowQueryBurst(p.account.id)) {
+    w.u8(14); // throttle cleanly without leaking existence or hanging client dialog
+    session.send(w);
+    return;
+  }
+  const receiver = world.db.getCharacterByNickname(receiverName);
   if (!receiver) {
     w.u8(11); // WrongIDForSMS
     session.send(w);
@@ -125,11 +147,6 @@ export function handleSendMemo(world: WorldState, session: ClientSession, r: Pac
   }
   if (receiver.id === p.character.id) {
     w.u8(12); // CannotSendMsgMySelf
-    session.send(w);
-    return;
-  }
-  if (body.length === 0) {
-    w.u8(13); // WrongLengthSMS
     session.send(w);
     return;
   }
@@ -155,7 +172,7 @@ export function handleSendMemo(world: WorldState, session: ClientSession, r: Pac
   session.send(w);
 
   const online = world.findOnlineOnService(receiver.id, "channel");
-  if (online && !online.closed) {
+  if (online && !online.closed && online.channelId > 0) {
     const notify = PacketWriter.withOpcode(246, 3);
     notify.u8(Math.min(255, world.db.countUnreadMemos(receiver.id)));
     online.send(notify);
@@ -1053,11 +1070,18 @@ export function handleGuildApply(world: WorldState, session: ClientSession, r: P
   const resolved = resolveSessionPlayerByNick(session, selfNick);
   if (!resolved) return;
   const { player: p, playerIdx } = resolved;
+  const guildId = r.remaining >= 4 ? r.u32() : 0;
+  const w = PacketWriter.withOpcode(298, 3);
+  if (guildId <= 0 || !world.allowQueryBurst(p.account.id)) {
+    w.u8(0); // CannotJoinGuild (zero-DB reject on invalid guildId or throttled pre-lookup flood)
+    w.u8(playerIdx);
+    w.str("");
+    session.send(w);
+    return;
+  }
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
-  const guildId = r.remaining >= 4 ? r.u32() : 0;
-  const g = guildId > 0 ? world.db.getGuildById(guildId) : null;
-  const w = PacketWriter.withOpcode(298, 3);
+  const g = world.db.getGuildById(guildId);
   if (!g || fresh.guild_id > 0 || g.join_mode === 2) {
     w.u8(0); // CannotJoinGuild (missing, already in guild, or recruitment closed)
     w.u8(playerIdx);

@@ -29322,4 +29322,326 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv106.stop();
     }
   });
+
+  test("123) Phase 107: CS 300 anti-enumeration & CS 340 query guards, CS 72 broke-spam throttle, NTP clock-jump cooldown safety, CS 109/131 anti-spoof, detached channelId=0 CS 20/300 isolation", async () => {
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    const srv107 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        squarePort: 0,
+        shopPort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        minPasswordLength: 4,
+        rateLimits: {
+          ...defCfg.rateLimits,
+          queryWindowMs: 60_000,
+          maxQueriesPerWindow: 2,
+          chatWindowMs: 60_000,
+          maxChatPerWindow: 2,
+          megaphoneCooldownMs: 30_000,
+          reportCooldownMs: 30_000,
+          squareRoomCooldownMs: 30_000,
+          qmarkCooldownMs: 30_000,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    const waitNone = async (cli: TestClient, opcode: number, ms = 40) => {
+      expect(await cli.waitOpcode(opcode, ms).then(() => true, () => false)).toBe(false);
+    };
+    const drainAll = async (cli: TestClient) => {
+      while (true) {
+        try {
+          await cli.nextPacket(15);
+        } catch {
+          break;
+        }
+      }
+    };
+    const openAuthed = async (port: number, nick: string, authKey: number, waitOp?: number) => {
+      const cli = await TestClient.open(port);
+      openClients.push(cli);
+      const auth = PacketWriter.withOpcode(6, 2);
+      auth.u8(1).str(nick).u32(authKey);
+      cli.send(auth);
+      if (waitOp !== undefined) await cli.waitOpcode(waitOp);
+      else await Bun.sleep(30);
+      await drainAll(cli);
+      return cli;
+    };
+    try {
+      const uA = await loginAndEnterChannel(srv107, "p107_a", "pw107a", 1);
+      const uB = await loginAndEnterChannel(srv107, "p107_b", "pw107b", 1);
+      openClients.push(uA.chClient, uB.chClient);
+      const chA = srv107.db.getCharacterByNickname("p107_a")!;
+      const chB = srv107.db.getCharacterByNickname("p107_b")!;
+      const sessA = srv107.world.findOnlineOnService(chA.id, "channel")!;
+      const sessB = srv107.world.findOnlineOnService(chB.id, "channel")!;
+      await drainAll(uA.chClient);
+      await drainAll(uB.chClient);
+
+      // 1) CS 300: empty receiver / exact self-memo / empty body rejected BEFORE DB lookup (closes 11 vs 13 oracle)
+      let nickLookups = 0;
+      const origGetByNick = srv107.db.getCharacterByNickname.bind(srv107.db);
+      srv107.db.getCharacterByNickname = (nick: string) => {
+        nickLookups++;
+        return origGetByNick(nick);
+      };
+      const sendMemo = (to: string, body: string) => {
+        const w = PacketWriter.withOpcode(300, 2);
+        w.str("p107_a").str(to).str(body);
+        uA.chClient.send(w);
+      };
+      sendMemo("   ", "hi");
+      expect((await uA.chClient.waitOpcode(242)).reader.u8()).toBe(11);
+      sendMemo("p107_a", "self");
+      expect((await uA.chClient.waitOpcode(242)).reader.u8()).toBe(12);
+      sendMemo("no_such_nick_107", "");
+      expect((await uA.chClient.waitOpcode(242)).reader.u8()).toBe(13);
+      sendMemo("p107_b", "   ");
+      expect((await uA.chClient.waitOpcode(242)).reader.u8()).toBe(13);
+      expect(nickLookups).toBe(0);
+
+      // Non-empty lookups to missing nicknames capped by allowQueryBurst (maxQueriesPerWindow=2)
+      const qBefore = srv107.world.metrics.queryRateLimited;
+      sendMemo("missing_107_1", "probe1");
+      expect((await uA.chClient.waitOpcode(242)).reader.u8()).toBe(11);
+      sendMemo("missing_107_2", "probe2");
+      expect((await uA.chClient.waitOpcode(242)).reader.u8()).toBe(11);
+      expect(nickLookups).toBe(2);
+      sendMemo("missing_107_3", "probe3");
+      expect((await uA.chClient.waitOpcode(242)).reader.u8()).toBe(14);
+      expect(nickLookups).toBe(2);
+      expect(srv107.world.metrics.queryRateLimited).toBe(qBefore + 1);
+      srv107.db.getCharacterByNickname = origGetByNick;
+
+      // 2) CS 340: guildId=0 fast-rejects with 0 DB reads; pre-lookup guarded by allowQueryBurst
+      srv107.world.queryAttemptsByAccount.clear();
+      let guildLookups = 0;
+      const origGetGuild = srv107.db.getGuildById.bind(srv107.db);
+      srv107.db.getGuildById = (id: number) => {
+        guildLookups++;
+        return origGetGuild(id);
+      };
+      const sendApply = (gid: number) => {
+        const w = PacketWriter.withOpcode(340, 2);
+        w.str("p107_a").u32(gid);
+        uA.chClient.send(w);
+      };
+      sendApply(0);
+      expect((await uA.chClient.waitOpcode(298)).reader.u8()).toBe(0);
+      expect(guildLookups).toBe(0);
+      const qBeforeG = srv107.world.metrics.queryRateLimited;
+      sendApply(999_001);
+      expect((await uA.chClient.waitOpcode(298)).reader.u8()).toBe(0);
+      sendApply(999_002);
+      expect((await uA.chClient.waitOpcode(298)).reader.u8()).toBe(0);
+      expect(guildLookups).toBe(2);
+      sendApply(999_003);
+      expect((await uA.chClient.waitOpcode(298)).reader.u8()).toBe(0);
+      expect(guildLookups).toBe(2);
+      expect(srv107.world.metrics.queryRateLimited).toBe(qBeforeG + 1);
+      srv107.db.getGuildById = origGetGuild;
+
+      // 3) CS 72: broke-player megaphone flood throttled by allowChatBurst (maxChatPerWindow=2)
+      srv107.db.db.query("UPDATE characters SET lucci = 0 WHERE id = ?").run(chB.id);
+      srv107.world.syncCharacterCache(chB.id);
+      const chatRlBefore = srv107.world.metrics.chatRateLimited;
+      const sendMega = (cli: TestClient, txt: string) => {
+        const w = PacketWriter.withOpcode(72, 2);
+        w.u8(0).u8(1).u8(1).str(txt);
+        cli.send(w);
+      };
+      sendMega(uB.chClient, "broke1");
+      await uB.chClient.waitOpcode(21);
+      sendMega(uB.chClient, "broke2");
+      await uB.chClient.waitOpcode(21);
+      sendMega(uB.chClient, "broke3_blocked");
+      await waitNone(uB.chClient, 21, 50);
+      expect(srv107.world.metrics.chatRateLimited).toBe(chatRlBefore + 1);
+
+      // 4) NTP backward clock-jump safety across CS 72 / CS 105 / CS 288 / CS 390 + pruneRateLimitTrackers
+      srv107.world.chatAttemptsByAccount.clear();
+      srv107.world.queryAttemptsByAccount.clear();
+      const futureTs = Date.now() + 3_600_000;
+      srv107.db.db.query("UPDATE characters SET lucci = 50000 WHERE id = ?").run(chA.id);
+      srv107.world.syncCharacterCache(chA.id);
+
+      sessA.lastMegaphoneAt = futureTs;
+      srv107.world.lastMegaphoneByCharId.set(chA.id, futureTs);
+      const megaRl0 = srv107.world.metrics.megaphoneRateLimited;
+      sendMega(uA.chClient, "after_ntp_jump");
+      await uA.chClient.waitOpcode(80);
+      expect(srv107.world.metrics.megaphoneRateLimited).toBe(megaRl0);
+      expect(sessA.lastMegaphoneAt).toBeLessThanOrEqual(Date.now());
+      await drainAll(uB.chClient);
+
+      sessA.lastReportAt = futureTs;
+      srv107.world.lastReportByCharId.set(chA.id, futureTs);
+      const repRl0 = srv107.world.metrics.reportRateLimited;
+      const repBefore = (srv107.db.db.query("SELECT COUNT(*) AS c FROM reports").get() as { c: number }).c;
+      const rep = PacketWriter.withOpcode(105, 2);
+      rep.str("p107_b").u16(1).u8(0).str("clock jump test").u8(0);
+      uA.chClient.send(rep);
+      await Bun.sleep(40);
+      expect(srv107.world.metrics.reportRateLimited).toBe(repRl0);
+      expect((srv107.db.db.query("SELECT COUNT(*) AS c FROM reports").get() as { c: number }).c).toBe(repBefore + 1);
+
+      srv107.world.lastQmarkByCharId.set(chA.id, futureTs);
+      const qmRl0 = srv107.world.metrics.qmarkRateLimited;
+      uA.chClient.send(PacketWriter.withOpcode(288, 2));
+      const sc214 = await uA.chClient.waitOpcode(214);
+      expect(sc214.reader.u32()).toBe(2);
+      expect(srv107.world.metrics.qmarkRateLimited).toBe(qmRl0);
+
+      // Square shortcut CS 390 backward clock jump
+      const sqA = await openAuthed(srv107.ports.squareTcp, "p107_a", uA.authKey, 327);
+      const sqSessA = srv107.world.findOnlineOnService(chA.id, "square")!;
+      sqSessA.lastSquareRoomAt = futureTs;
+      srv107.world.lastSquareRoomByCharId.set(chA.id, futureTs);
+      const sqRl0 = srv107.world.metrics.squareRoomRateLimited;
+      sqA.send(PacketWriter.withOpcode(390, 2));
+      await sqA.waitOpcode(352);
+      expect(srv107.world.metrics.squareRoomRateLimited).toBe(sqRl0);
+      expect(sqSessA.lastSquareRoomAt).toBeLessThanOrEqual(Date.now());
+      sqA.close();
+      await Bun.sleep(25);
+      await drainAll(uA.chClient);
+      await drainAll(uB.chClient);
+
+      // pruneRateLimitTrackers evicts future-skewed cooldown timestamps (> now) while retaining fresh ones
+      const pruneNow = Date.now();
+      srv107.world.lastQmarkByCharId.set(chA.id, pruneNow + 60_000);
+      srv107.world.lastMegaphoneByCharId.set(chA.id, pruneNow + 60_000);
+      srv107.world.lastReportByCharId.set(chA.id, pruneNow + 60_000);
+      srv107.world.lastSquareRoomByCharId.set(chA.id, pruneNow + 60_000);
+      srv107.world.lastQmarkByCharId.set(chB.id, pruneNow - 1_000);
+      srv107.world.pruneRateLimitTrackers(pruneNow);
+      expect(srv107.world.lastQmarkByCharId.has(chA.id)).toBe(false);
+      expect(srv107.world.lastMegaphoneByCharId.has(chA.id)).toBe(false);
+      expect(srv107.world.lastReportByCharId.has(chA.id)).toBe(false);
+      expect(srv107.world.lastSquareRoomByCharId.has(chA.id)).toBe(false);
+      expect(srv107.world.lastQmarkByCharId.has(chB.id)).toBe(true);
+
+      // 5) CS 109 dead non-host guest ghost-explosion fix & CS 131 host-only SC 171
+      const mk = PacketWriter.withOpcode(75, 2);
+      mk.str("P107Battle").str("").u8(1).u8(0).u8(0).u32(1);
+      uA.chClient.send(mk);
+      expect((await uA.chClient.waitOpcode(82)).reader.u8()).toBe(0);
+      const room = srv107.world.getRoom(sessA.channelId, sessA.roomId!)!;
+
+      const jn = PacketWriter.withOpcode(76, 2);
+      jn.u16(room.roomId).u32(room.roomKey).str("").u8(1).u8(0);
+      uB.chClient.send(jn);
+      expect((await uB.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+      await drainAll(uA.chClient);
+      await drainAll(uB.chClient);
+
+      room.isPlaying = true;
+      room.matchStarted = true;
+      room.matchSettled = false;
+      room.matchStartedAt = Date.now();
+      const aSlot = room.slots.find((sl) => sl.state === "player" && sl.charId === chA.id)!;
+      const bSlot = room.slots.find((sl) => sl.state === "player" && sl.charId === chB.id)!;
+      aSlot.alive = true;
+      bSlot.alive = true;
+
+      // Alive non-host uB can explode unknown bombId
+      const exAlive = PacketWriter.withOpcode(109, 2);
+      exAlive.u16(9001);
+      uB.chClient.send(exAlive);
+      await uA.chClient.waitOpcode(139);
+
+      // Dead non-host uB CANNOT spoof unknown bombId 9002
+      bSlot.alive = false;
+      const exDeadFake = PacketWriter.withOpcode(109, 2);
+      exDeadFake.u16(9002);
+      uB.chClient.send(exDeadFake);
+      await waitNone(uA.chClient, 139, 50);
+
+      // Dead non-host uB CAN still detonate its OWN active placed bomb 9003
+      room.bombs.set(9003, { bombId: 9003, ownerSlot: bSlot.slotIdx, x: 2, y: 2, style: 0, flags: 0, placedAt: Date.now() });
+      const exDeadOwn = PacketWriter.withOpcode(109, 2);
+      exDeadOwn.u16(9003);
+      uB.chClient.send(exDeadOwn);
+      await uA.chClient.waitOpcode(139);
+      expect(room.bombs.has(9003)).toBe(false);
+
+      // Host uA (even if slot dead) can still explode unknown bombId 9004
+      aSlot.alive = false;
+      const exHost = PacketWriter.withOpcode(109, 2);
+      exHost.u16(9004);
+      uA.chClient.send(exHost);
+      await uA.chClient.waitOpcode(139);
+
+      // CS 131 (handleStageClearWaveStart): non-host dropped, host broadcasts SC 171
+      bSlot.alive = true;
+      const wvBad = PacketWriter.withOpcode(131, 2);
+      wvBad.u32(0xdeadbeef);
+      uB.chClient.send(wvBad);
+      await waitNone(uA.chClient, 171, 50);
+
+      const wvOk = PacketWriter.withOpcode(131, 2);
+      wvOk.u32(0x11223344);
+      uA.chClient.send(wvOk);
+      const sc171 = await uB.chClient.waitOpcode(171);
+      expect(sc171.reader.u32()).toBe(0x11223344);
+
+      // Leave room cleanly so uB can detach via CS 12
+      room.isPlaying = false;
+      room.matchSettled = true;
+      uB.chClient.send(PacketWriter.withOpcode(78, 2));
+      await Bun.sleep(25);
+      uA.chClient.send(PacketWriter.withOpcode(78, 2));
+      await Bun.sleep(25);
+      await drainAll(uA.chClient);
+      await drainAll(uB.chClient);
+
+      // 6) Detached channelId=0 isolation: CS 20 whisper & CS 300 SC 246 notify
+      srv107.world.chatAttemptsByAccount.clear();
+      srv107.world.queryAttemptsByAccount.clear();
+      uB.chClient.send(PacketWriter.withOpcode(12, 2));
+      await uB.chClient.waitOpcode(10);
+      expect(sessB.channelId).toBe(0);
+      await drainAll(uB.chClient);
+
+      const whOff = PacketWriter.withOpcode(20, 2);
+      whOff.str("p107_b").str("hello_detached");
+      uA.chClient.send(whOff);
+      expect((await uA.chClient.waitOpcode(23)).reader.u8()).toBe(0);
+      await waitNone(uB.chClient, 22, 50);
+
+      // CS 300 persists memo (SC 242(10)) but does NOT push SC 246 to detached channelId=0 socket
+      sendMemo("p107_b", "stored_while_detached");
+      expect((await uA.chClient.waitOpcode(242)).reader.u8()).toBe(10);
+      expect(srv107.db.countMemos(chB.id)).toBe(1);
+      await waitNone(uB.chClient, 246, 50);
+
+      // With an open Shop socket while channel socket is detached, CS 20 whisper falls back to Shop!
+      const shB = await openAuthed(srv107.ports.shopTcp, "p107_b", uB.authKey);
+      const whShop = PacketWriter.withOpcode(20, 2);
+      whShop.str("p107_b").str("hello_in_shop");
+      uA.chClient.send(whShop);
+      expect((await uA.chClient.waitOpcode(23)).reader.u8()).toBe(1);
+      const sc22 = await shB.waitOpcode(22);
+      expect(sc22.reader.str()).toContain("hello_in_shop");
+      await waitNone(uB.chClient, 22, 40);
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv107.stop();
+    }
+  });
 });
