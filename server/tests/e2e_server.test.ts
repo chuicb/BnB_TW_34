@@ -22,14 +22,22 @@ import {
 import {
   ClientFrameCodec,
   computeLeadByte,
+  encodeConnectFrame,
   FramingError,
   LEN_MASK_32,
   MAX_RX_BUFFER_BYTES,
   MAX_RX_PACKET_LEN,
   SC_LEAD_BASE,
   ServerFrameCodec,
+  tryDecodeConnectFrame,
 } from "../src/crypto/framing.ts";
-import { readZipMemberSlice, readZipMemberSlices } from "../src/crypto/packArchive.ts";
+import {
+  encryptPackIndex,
+  inspectClientAssets,
+  PACK_KEY_FX,
+  readZipMemberSlice,
+  readZipMemberSlices,
+} from "../src/crypto/packArchive.ts";
 import { DEFAULT_SHOP_ITEMS, itemCategoryToMarketTab, mergeServerCatalogs, SHOP_ITEM_MAP } from "../src/data/catalogs.ts";
 import { parseExternalConfigJson, validateChargeUrl } from "../src/data/externalConfig.ts";
 import { createLogger } from "../src/util/logger.ts";
@@ -14879,6 +14887,461 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       }
     } finally {
       srv56.stop();
+    }
+  });
+
+  test("73) Phase 57: ZIP bounds & empty deflate, inspectClientAssets error capture, Connect FramingError, session flushPending/sendConnect, bool env & NaN starterItems, externalConfig qty>=1, smokeProbe host, NDJSON logger integrity, game tick skew / dead & settled CS 107 / short CS 134", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+
+    // Helper to build a minimal single-member ZIP archive with customizable header fields
+    const buildSyntheticZip = (opts: {
+      name: string;
+      method: number;
+      compressedSize: number;
+      uncompressedSize: number;
+      localHeaderOffsetOverride?: number;
+      truncateCdBy?: number;
+      payload?: Uint8Array;
+    }): Uint8Array => {
+      const nameBytes = new TextEncoder().encode(opts.name);
+      const data = opts.payload ?? new Uint8Array(0);
+      const lh = new Uint8Array(30 + nameBytes.length);
+      const ldv = new DataView(lh.buffer);
+      ldv.setUint32(0, 0x04034b50, true);
+      ldv.setUint16(4, 20, true);
+      ldv.setUint16(8, opts.method, true);
+      ldv.setUint32(18, opts.compressedSize, true);
+      ldv.setUint32(22, opts.uncompressedSize, true);
+      ldv.setUint16(26, nameBytes.length, true);
+      lh.set(nameBytes, 30);
+
+      const cdOffset = lh.length + data.length;
+      const fullCd = new Uint8Array(46 + nameBytes.length);
+      const cdv = new DataView(fullCd.buffer);
+      cdv.setUint32(0, 0x02014b50, true);
+      cdv.setUint16(4, 20, true);
+      cdv.setUint16(6, 20, true);
+      cdv.setUint16(10, opts.method, true);
+      cdv.setUint32(20, opts.compressedSize, true);
+      cdv.setUint32(24, opts.uncompressedSize, true);
+      cdv.setUint16(28, nameBytes.length, true);
+      cdv.setUint32(42, opts.localHeaderOffsetOverride ?? 0, true);
+      fullCd.set(nameBytes, 46);
+      const cd = opts.truncateCdBy ? fullCd.subarray(0, fullCd.length - opts.truncateCdBy) : fullCd;
+
+      const eocd = new Uint8Array(22);
+      const edv = new DataView(eocd.buffer);
+      edv.setUint32(0, 0x06054b50, true);
+      edv.setUint16(8, 1, true);
+      edv.setUint16(10, 1, true);
+      edv.setUint32(12, cd.length, true);
+      edv.setUint32(16, cdOffset, true);
+
+      const out = new Uint8Array(lh.length + data.length + cd.length + eocd.length);
+      out.set(lh, 0);
+      out.set(data, lh.length);
+      out.set(cd, cdOffset);
+      out.set(eocd, cdOffset + cd.length);
+      return out;
+    };
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bnb-p57-"));
+    try {
+      // (1) packArchive ZIP boundary & empty-deflate checks
+      const emptyDeflateZip = path.join(tmpDir, "empty-deflate.zip");
+      fs.writeFileSync(
+        emptyDeflateZip,
+        buildSyntheticZip({ name: "Fx.idd", method: 8, compressedSize: 0, uncompressedSize: 16 }),
+      );
+      await expect(readZipMemberSlice(emptyDeflateZip, "Fx.idd", -1, 0)).rejects.toThrow(/Invalid ZIP slice bounds/);
+      await expect(readZipMemberSlice(emptyDeflateZip, "Fx.idd", 0, 1.5)).rejects.toThrow(/Invalid ZIP slice bounds/);
+      await expect(readZipMemberSlice(emptyDeflateZip, "Fx.idd", 0, 4)).rejects.toThrow(/empty deflate stream/);
+      await expect(readZipMemberSlices(emptyDeflateZip, "Fx.idd", [{ offset: 0, length: 4 }])).rejects.toThrow(
+        /empty deflate stream/,
+      );
+
+      const truncCdZip = path.join(tmpDir, "trunc-cd.zip");
+      fs.writeFileSync(
+        truncCdZip,
+        buildSyntheticZip({ name: "Fx.idd", method: 0, compressedSize: 0, uncompressedSize: 0, truncateCdBy: 2 }),
+      );
+      await expect(readZipMemberSlice(truncCdZip, "Fx.idd", 0, 1)).rejects.toThrow(/Truncated ZIP central directory/);
+
+      const badLhZip = path.join(tmpDir, "bad-lh.zip");
+      fs.writeFileSync(
+        badLhZip,
+        buildSyntheticZip({
+          name: "Fx.idd",
+          method: 0,
+          compressedSize: 4,
+          uncompressedSize: 4,
+          localHeaderOffsetOverride: 99999,
+        }),
+      );
+      await expect(readZipMemberSlice(badLhZip, "Fx.idd", 0, 4)).rejects.toThrow(/local header out of range/);
+
+      const overrunDataZip = path.join(tmpDir, "overrun.zip");
+      fs.writeFileSync(
+        overrunDataZip,
+        buildSyntheticZip({ name: "Fx.idd", method: 8, compressedSize: 5000, uncompressedSize: 16 }),
+      );
+      await expect(readZipMemberSlice(overrunDataZip, "Fx.idd", 0, 4)).rejects.toThrow(/data range exceeds file size/);
+
+      // (2) inspectClientAssets captures corrupt Fx.idd.zip in report.errors instead of throwing
+      const assetDir = path.join(tmpDir, "assets");
+      fs.mkdirSync(assetDir);
+      const entryName = new TextEncoder().encode("Attr/BomberAttr");
+      const plainIdx = new Uint8Array(12 + 4 + entryName.length + 16);
+      const idv = new DataView(plainIdx.buffer);
+      idv.setUint32(0, 0, true); // v15 marker
+      idv.setUint32(4, 15, true); // version 15
+      idv.setUint32(8, 1, true); // count = 1
+      idv.setUint32(12, entryName.length, true);
+      plainIdx.set(entryName, 16);
+      const metaOff = 16 + entryName.length;
+      idv.setUint32(metaOff, 0, true); // offset
+      idv.setUint32(metaOff + 4, 8, true); // size
+      idv.setUint32(metaOff + 8, 0, true); // key
+      idv.setUint32(metaOff + 12, 0, true); // crc
+      fs.writeFileSync(path.join(assetDir, "Fx.idx"), encryptPackIndex(plainIdx, PACK_KEY_FX));
+      fs.writeFileSync(path.join(assetDir, "Fx.idd.zip"), new Uint8Array([1, 2, 3, 4])); // invalid zip
+      const assetReport = await inspectClientAssets(assetDir);
+      expect(assetReport.ok).toBe(false);
+      expect(assetReport.errors.some((e) => e.includes("Fx data (zip):"))).toBe(true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // (3) tryDecodeConnectFrame throws FramingError on len=0 or initKey>15; ClientFrameCodec clears rxBuf
+    const validLead = computeLeadByte(SC_LEAD_BASE, 40, 3);
+    expect(() => tryDecodeConnectFrame(new Uint8Array([validLead, 0, 0]))).toThrow(FramingError);
+    const badKeyLead = computeLeadByte(SC_LEAD_BASE, 40, 20);
+    expect(() => tryDecodeConnectFrame(new Uint8Array([badKeyLead, 0, 2, 0xaa, 0xbb]))).toThrow(FramingError);
+    const cfc = new ClientFrameCodec();
+    expect(() => cfc.pushServerBytes(new Uint8Array([badKeyLead, 0, 2, 0xaa, 0xbb]))).toThrow(FramingError);
+    // rxBuf must be cleared so a subsequent valid Connect frame decodes cleanly
+    const goodFrame = encodeConnectFrame(new Uint8Array([0, 1, 2, 3]), 5, 40);
+    const decoded = cfc.pushServerBytes(goodFrame);
+    expect(decoded.length).toBe(1);
+    expect(decoded[0]!.isConnect).toBe(true);
+    expect(Array.from(decoded[0]!.payload)).toEqual([0, 1, 2, 3]);
+
+    // (4) ClientSession: sendConnect no-op when closed; flushPending closes on written < 0 (keeps open on 0)
+    let writeCalls = 0;
+    let closeCalls = 0;
+    let nextWriteReturn = 0;
+    const mockSock = {
+      remoteAddress: "127.0.0.1",
+      write(_data: Uint8Array): number {
+        writeCalls++;
+        return nextWriteReturn;
+      },
+      end(): void {
+        closeCalls++;
+      },
+      terminate(): void {
+        closeCalls++;
+      },
+    } as unknown as Socket<SessionSocketData>;
+
+    const closedSess = new ClientSession("login", mockSock, 2);
+    closedSess.close();
+    const seqBefore = closedSess.codec.scSeq;
+    const keyBefore = closedSess.codec.sessionKey;
+    closedSess.sendConnect(99, "hi");
+    expect(writeCalls).toBe(0);
+    expect(closedSess.codec.scSeq).toBe(seqBefore);
+    expect(closedSess.codec.sessionKey).toBe(keyBefore);
+
+    const drainSess = new ClientSession("channel", mockSock, 0);
+    nextWriteReturn = 0; // backpressure: queues frame, stays open
+    drainSess.sendEmpty(10);
+    expect(drainSess.closed).toBe(false);
+    expect(drainSess.queuedTxBytes).toBeGreaterThan(0);
+    drainSess.flushPending(); // still 0 -> stays open & queued
+    expect(drainSess.closed).toBe(false);
+    expect(drainSess.queuedTxBytes).toBeGreaterThan(0);
+    nextWriteReturn = -1; // socket error on drain -> MUST close & drop queue
+    drainSess.flushPending();
+    expect(drainSess.closed).toBe(true);
+    expect(drainSess.queuedTxBytes).toBe(0);
+    expect(closeCalls).toBeGreaterThanOrEqual(2);
+
+    // (5) config.ts: case/whitespace-insensitive boolean env vars + NaN/Infinity starterItems rejection
+    const savedEnv = {
+      BNB_AUTO_REGISTER: process.env.BNB_AUTO_REGISTER,
+      BNB_VERBOSE: process.env.BNB_VERBOSE,
+      BNB_ENABLE_CHAT_FILTER: process.env.BNB_ENABLE_CHAT_FILTER,
+      BNB_SEED_WELCOME_COUPON: process.env.BNB_SEED_WELCOME_COUPON,
+    };
+    try {
+      process.env.BNB_AUTO_REGISTER = "  FALSE ";
+      process.env.BNB_VERBOSE = " TRUE\r";
+      process.env.BNB_ENABLE_CHAT_FILTER = "   ";
+      process.env.BNB_SEED_WELCOME_COUPON = "False";
+      const cfgBool = loadConfig({ dbPath: ":memory:" });
+      expect(cfgBool.autoRegister).toBe(false);
+      expect(cfgBool.verbose).toBe(true);
+      expect(cfgBool.enableChatFilter).toBe(false);
+      expect(cfgBool.seedWelcomeCoupon).toBe(false);
+    } finally {
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+    expect(() =>
+      loadConfig({ dbPath: ":memory:", starterItems: [{ itemId: Number.NaN, quantity: 1 }] }),
+    ).toThrow(RangeError);
+    expect(() =>
+      loadConfig({ dbPath: ":memory:", starterItems: [{ itemId: 1001, quantity: Number.POSITIVE_INFINITY }] }),
+    ).toThrow(RangeError);
+
+    // (6) externalConfig.ts: rejects extraShopItems quantity: 0
+    expect(() =>
+      parseExternalConfigJson(
+        JSON.stringify({
+          extraShopItems: [
+            { itemId: 99001, category: 1, name: "Zero", price: 100, currency: "lucci", quantity: 0 },
+          ],
+        }),
+        3840,
+        3842,
+      ),
+    ).toThrow(/quantity must be an integer in \[1, 65535\]/);
+
+    // (7) smokeProbe.ts: rejects blank --host / --metrics-host and trims valid values
+    expect(() => parseSmokeCliArgs(["--host", "   "], {})).toThrow(/Invalid --host/);
+    expect(() => parseSmokeCliArgs(["--metrics-host", ""], {})).toThrow(/Invalid --metrics-host/);
+    const trimmedSmoke = parseSmokeCliArgs(["--host", " 10.1.2.3 ", "--metrics-host", " ::1 "], {});
+    expect(trimmedSmoke.options.host).toBe("10.1.2.3");
+    expect(trimmedSmoke.options.metricsHost).toBe("::1");
+
+    // (8) util/logger.ts: NDJSON preserves canonical ts/level/event and survives throwing toJSON()
+    const origLog = console.log;
+    const captured: string[] = [];
+    console.log = (...args: unknown[]) => {
+      captured.push(args.map(String).join(" "));
+    };
+    try {
+      const jl = createLogger({ format: "json", verbose: false });
+      jl.info("real.event", { ts: "spoof-ts", level: "debug", event: "spoof.event", user: "alice" });
+      jl.info("bad.payload", {
+        boom: {
+          toJSON() {
+            throw new Error("boom");
+          },
+        },
+      });
+    } finally {
+      console.log = origLog;
+    }
+    expect(captured.length).toBe(2);
+    const parsed0 = JSON.parse(captured[0]!) as Record<string, unknown>;
+    expect(parsed0.level).toBe("info");
+    expect(parsed0.event).toBe("real.event");
+    expect(parsed0.ts).not.toBe("spoof-ts");
+    expect(parsed0.user).toBe("alice");
+    const parsed1 = JSON.parse(captured[1]!) as Record<string, unknown>;
+    expect(parsed1.level).toBe("info");
+    expect(parsed1.event).toBe("bad.payload");
+    expect(parsed1.error).toBe("unserializable log payload");
+
+    // (9) game.ts: backward clock skew clamped to 0, dead/settled CS 107 dropped, truncated CS 134 dropped
+    const srv57 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        assetsDir: "..",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        autoRegister: false,
+      }),
+    );
+    try {
+      const ch0 = srv57.config.channels[0]!;
+      const hAcc = await srv57.db.createAccount("p57host", "pass123", "p57host", 0);
+      const gAcc = await srv57.db.createAccount("p57guest", "pass123", "p57guest", 1);
+      const hTok = srv57.world.issueAuthToken({
+        accountId: hAcc.account.id,
+        charId: hAcc.character.id,
+        username: "p57host",
+        nickname: "p57host",
+        targetChannelId: ch0.id,
+        targetChannelType: ch0.channelType,
+      });
+      const gTok = srv57.world.issueAuthToken({
+        accountId: gAcc.account.id,
+        charId: gAcc.character.id,
+        username: "p57guest",
+        nickname: "p57guest",
+        targetChannelId: ch0.id,
+        targetChannelType: ch0.channelType,
+      });
+
+      const expectNoOpLocal = async (cli: TestClient, opcode: number, ms = 40): Promise<void> => {
+        let got = false;
+        try {
+          await cli.waitOpcode(opcode, ms);
+          got = true;
+        } catch {
+          // expected timeout
+        }
+        expect(got).toBe(false);
+      };
+
+      const cliH = await TestClient.open(srv57.ports.channelTcp);
+      const cliG = await TestClient.open(srv57.ports.channelTcp);
+      try {
+        const enterCh = (cli: TestClient, user: string, key: number) => {
+          const w = PacketWriter.withOpcode(6, 2);
+          w.u8(1);
+          w.str(user);
+          w.u32(key);
+          w.u32(0);
+          w.u8(0);
+          w.u32(0);
+          w.u32(0);
+          cli.send(w);
+        };
+        enterCh(cliH, "p57host", hTok.authKey);
+        await cliH.waitOpcode(78);
+        enterCh(cliG, "p57guest", gTok.authKey);
+        await cliG.waitOpcode(78);
+
+        const mk = PacketWriter.withOpcode(75, 2);
+        mk.str("P57Room");
+        mk.str("");
+        mk.u8(0);
+        mk.u8(1);
+        mk.u8(0);
+        mk.u32(1);
+        cliH.send(mk);
+        const r82 = (await cliH.waitOpcode(82)).reader;
+        expect(r82.u8()).toBe(0);
+        const roomId = r82.u16();
+        const roomKey = r82.u32();
+        const room = srv57.world.getRoom(ch0.id, roomId)!;
+
+        const jn = PacketWriter.withOpcode(76, 2);
+        jn.u16(roomId);
+        jn.u32(roomKey);
+        jn.u8(0);
+        jn.u8(1);
+        jn.u8(1);
+        cliG.send(jn);
+        expect((await cliG.waitOpcode(83)).reader.u8()).toBe(0);
+
+        cliH.send(PacketWriter.withOpcode(93, 2));
+        await cliH.waitOpcode(115);
+        await cliG.waitOpcode(115);
+        cliH.send(PacketWriter.withOpcode(130, 2));
+        cliG.send(PacketWriter.withOpcode(130, 2));
+        await cliH.waitOpcode(137);
+        await cliG.waitOpcode(137);
+
+        // Simulate backward NTP jump (matchStartedAt 60s in the future) -> serverTickMs clamped to 0!
+        room.matchStartedAt = Date.now() + 60_000;
+
+        const pb = PacketWriter.withOpcode(107, 2);
+        pb.u16(1);
+        pb.u8(0);
+        pb.u32(101);
+        pb.u8(2);
+        pb.u8(3);
+        pb.u8(0);
+        pb.u8(1);
+        cliH.send(pb);
+        const sc140 = await cliG.waitOpcode(140);
+        await cliH.waitOpcode(140); // drain host's own broadcast copy of bomb 101
+        sc140.reader.u16(); // mapSeq
+        sc140.reader.u8(); // ownerSlot
+        sc140.reader.u32(); // clientBombId
+        sc140.reader.u32(); // serverBombId
+        expect(sc140.reader.u32()).toBe(0); // clamped (not ~4294907296)!
+
+        const drop = PacketWriter.withOpcode(132, 2);
+        drop.u16(1);
+        drop.u16(1);
+        drop.u8(1);
+        drop.u8(5);
+        drop.u8(2);
+        drop.u8(4);
+        cliH.send(drop);
+        const sc172 = await cliG.waitOpcode(172);
+        sc172.reader.u16();
+        sc172.reader.u16();
+        sc172.reader.u8();
+        expect(sc172.reader.u32()).toBe(0);
+
+        const wave = PacketWriter.withOpcode(131, 2);
+        wave.u8(1);
+        cliH.send(wave);
+        const sc171 = await cliG.waitOpcode(171);
+        sc171.reader.u32(); // seed
+        sc171.reader.u32(); // timeLimitSec
+        expect(sc171.reader.u32()).toBe(0);
+
+        // Truncated CS 134 (0, 1, 2 bytes) dropped -> no free Lucci at tile (0, 0)
+        const lucciBefore = srv57.db.getCharacterById(hAcc.character.id)!.lucci;
+        cliH.send(PacketWriter.withOpcode(134, 2)); // 0 B
+        const b1 = PacketWriter.withOpcode(134, 2);
+        b1.u8(1);
+        cliH.send(b1); // 1 B
+        const b2 = PacketWriter.withOpcode(134, 2);
+        b2.u8(1);
+        b2.u8(0);
+        cliH.send(b2); // 2 B
+        await expectNoOpLocal(cliG, 173, 40);
+        expect(srv57.db.getCharacterById(hAcc.character.id)!.lucci).toBe(lucciBefore);
+
+        // Valid full CS 134 awards brick reward and broadcasts SC 173
+        const bOk = PacketWriter.withOpcode(134, 2);
+        bOk.u8(1);
+        bOk.u32(10);
+        bOk.u32(0);
+        bOk.u8(0);
+        bOk.u8(0);
+        cliH.send(bOk);
+        await cliG.waitOpcode(173);
+        expect(srv57.db.getCharacterById(hAcc.character.id)!.lucci).toBe(lucciBefore + 10);
+
+        // Dead slot CS 107 dropped (no SC 140)
+        room.slots[1]!.alive = false;
+        const deadBomb = PacketWriter.withOpcode(107, 2);
+        deadBomb.u16(1);
+        deadBomb.u8(1);
+        deadBomb.u32(202);
+        deadBomb.u8(5);
+        deadBomb.u8(5);
+        deadBomb.u8(0);
+        deadBomb.u8(1);
+        cliG.send(deadBomb);
+        await expectNoOpLocal(cliH, 140, 40);
+
+        // Post-settlement CS 107 dropped even for alive host slot
+        room.matchSettled = true;
+        const settledBomb = PacketWriter.withOpcode(107, 2);
+        settledBomb.u16(1);
+        settledBomb.u8(0);
+        settledBomb.u32(303);
+        settledBomb.u8(1);
+        settledBomb.u8(1);
+        settledBomb.u8(0);
+        settledBomb.u8(1);
+        cliH.send(settledBomb);
+        await expectNoOpLocal(cliG, 140, 40);
+      } finally {
+        cliG.close();
+        cliH.close();
+      }
+    } finally {
+      srv57.stop();
     }
   });
 });

@@ -274,6 +274,13 @@ function nonEmptyEnv(name: string): string | undefined {
   return raw;
 }
 
+function parseBoolEnv(name: string, fallback: boolean): boolean {
+  const raw = nonEmptyEnv(name)?.trim().toLowerCase();
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  return fallback;
+}
+
 function parseIntEnv(name: string, fallback: number, min = 0, max = 0x7fffffff): number {
   const raw = process.env[name];
   if (raw === undefined || raw.trim() === "") return fallback;
@@ -489,10 +496,17 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     overrides.starterItems ??
     ext?.starterItems ??
     DEFAULT_STARTER_ITEMS
-  ).map((it) => ({
-    itemId: Math.max(1, Math.min(0xffff_ffff, Math.trunc(it.itemId))),
-    quantity: Math.max(1, Math.min(9999, Math.trunc(it.quantity))),
-  }));
+  ).map((it, idx) => {
+    if (!Number.isFinite(it.itemId) || !Number.isFinite(it.quantity)) {
+      throw new RangeError(
+        `starterItems[${idx}] must have finite itemId and quantity (got itemId=${it.itemId}, quantity=${it.quantity})`,
+      );
+    }
+    return {
+      itemId: Math.max(1, Math.min(0xffff_ffff, Math.trunc(it.itemId))),
+      quantity: Math.max(1, Math.min(9999, Math.trunc(it.quantity))),
+    };
+  });
 
   return {
     bindHost: (overrides.bindHost ?? nonEmptyEnv("BNB_BIND_HOST") ?? "0.0.0.0").trim(),
@@ -507,9 +521,9 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     udpRelayPort,
     dbPath: (overrides.dbPath ?? nonEmptyEnv("BNB_DB_PATH") ?? "data/bnb_tw34.db").trim(),
     assetsDir: (overrides.assetsDir ?? nonEmptyEnv("BNB_ASSETS_DIR") ?? "..").trim(),
-    autoRegister: overrides.autoRegister ?? (process.env.BNB_AUTO_REGISTER ?? "true") !== "false",
+    autoRegister: overrides.autoRegister ?? parseBoolEnv("BNB_AUTO_REGISTER", true),
     enableOpenGmCommands:
-      overrides.enableOpenGmCommands ?? process.env.BNB_OPEN_GM_COMMANDS === "true",
+      overrides.enableOpenGmCommands ?? parseBoolEnv("BNB_OPEN_GM_COMMANDS", false),
     maxConnections:
       overrides.maxConnections ?? parseIntEnv("BNB_MAX_CONNECTIONS", 2048, 0, 65535),
     maxConnectionsPerIp:
@@ -520,7 +534,7 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       overrides.maintenanceIntervalMs ??
       parseIntEnv("BNB_MAINTENANCE_INTERVAL_MS", 0, 0, 86_400_000),
     seedWelcomeCoupon:
-      overrides.seedWelcomeCoupon ?? (process.env.BNB_SEED_WELCOME_COUPON ?? "true") !== "false",
+      overrides.seedWelcomeCoupon ?? parseBoolEnv("BNB_SEED_WELCOME_COUPON", true),
     matchLoadTimeoutMs:
       overrides.matchLoadTimeoutMs ?? parseIntEnv("BNB_MATCH_LOAD_TIMEOUT_MS", 30_000, 100, 300_000),
     matchReturnProbeMs:
@@ -534,9 +548,9 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     argon2TimeCost:
       overrides.argon2TimeCost ?? parseIntEnv("BNB_ARGON2_TIME_COST", 1, 1, 20),
     enableChatFilter:
-      overrides.enableChatFilter ?? process.env.BNB_ENABLE_CHAT_FILTER === "true",
+      overrides.enableChatFilter ?? parseBoolEnv("BNB_ENABLE_CHAT_FILTER", false),
     strictMapValidation:
-      overrides.strictMapValidation ?? process.env.BNB_STRICT_MAP_VALIDATION === "true",
+      overrides.strictMapValidation ?? parseBoolEnv("BNB_STRICT_MAP_VALIDATION", false),
     configFile,
     logFormat,
     metricsPort: overrides.metricsPort ?? parseIntEnv("BNB_METRICS_PORT", -1, -1, 65535),
@@ -555,7 +569,7 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       "chargeUrl",
     ),
     motd: overrides.motd ?? nonEmptyEnv("BNB_MOTD") ?? ext?.motd ?? "歡迎來到爆爆王 TW v34 伺服器！",
-    verbose: overrides.verbose ?? process.env.BNB_VERBOSE === "true",
+    verbose: overrides.verbose ?? parseBoolEnv("BNB_VERBOSE", false),
     channels: overrides.channels ?? ext?.channels ?? [
       {
         id: 1,

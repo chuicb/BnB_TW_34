@@ -64,6 +64,13 @@ export function encodeConnectFrame(payload: Uint8Array, initKey: number, scSeq =
   return out;
 }
 
+export class FramingError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FramingError";
+  }
+}
+
 /**
  * Decode the initial S->C Mode 0 Connect frame (used by client test simulator).
  * Returns null if more bytes are needed.
@@ -74,10 +81,16 @@ export function tryDecodeConnectFrame(
 ): { payload: Uint8Array; initKey: number; consumed: number } | null {
   if (buf.length < 3) return null;
   const len = (buf[1]! << 8) | buf[2]!;
-  if (buf.length < 3 + len) return null;
+  if (len < 1) {
+    throw new FramingError(`Invalid S->C Connect payload length: ${len}`);
+  }
   const initKey = deriveInitialKeyFromLead(buf[0]!, SC_LEAD_BASE, scSeq);
+  if (initKey > 15) {
+    throw new FramingError(`Invalid S->C Connect initial key: ${initKey} (expected 0..15)`);
+  }
+  if (buf.length < 3 + len) return null;
   const payload = buf.slice(3, 3 + len);
-  if (scSeq !== 0 && payload.length > 0) {
+  if (scSeq !== 0) {
     payload[0] = sboxDec(initKey, payload[0]!);
   }
   return { payload, initKey, consumed: 3 + len };
@@ -135,13 +148,6 @@ export function encodeGeneralFrame(
   const dv = new DataView(out.buffer);
   dv.setUint32(4 + len, crc32(seq, payload), false);
   return out;
-}
-
-export class FramingError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "FramingError";
-  }
 }
 
 /**
@@ -295,7 +301,13 @@ export class ClientFrameCodec {
     const out: Array<{ isConnect: boolean; payload: Uint8Array }> = [];
     while (true) {
       if (!this.hasKey && this.mode === 0) {
-        const res = tryDecodeConnectFrame(this.rxBuf, this.recvSeq);
+        let res: { payload: Uint8Array; initKey: number; consumed: number } | null;
+        try {
+          res = tryDecodeConnectFrame(this.rxBuf, this.recvSeq);
+        } catch (err) {
+          this.rxBuf = new Uint8Array(0);
+          throw err;
+        }
         if (!res) break;
         this.sessionKey = res.initKey;
         this.hasKey = true;

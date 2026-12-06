@@ -162,7 +162,11 @@ async function probeTcpService(
                 w.u32(0);
                 w.u32(0);
                 w.u32(0);
-                sock.write(codec.encodeClientPacket(w.toBytes()));
+                const written = sock.write(codec.encodeClientPacket(w.toBytes()));
+                if (written < 0) {
+                  done(false, "socket write failed sending C->S 0");
+                  return;
+                }
               } else {
                 const r = new PacketReader(f.payload, 3);
                 syncOps.push(r.u16());
@@ -317,10 +321,21 @@ export function parseSmokeCliArgs(
   const loginPort = parsePort(vals.get("--login-port") ?? nonEmpty(env.BNB_LOGIN_PORT) ?? "3838", "--login-port");
   const defaultLoginUdpPort = String(loginPort < 65535 ? loginPort + 1 : 65535);
 
+  const rawHost = vals.get("--host");
+  const host = rawHost === undefined ? "127.0.0.1" : rawHost.trim();
+  if (host.length === 0) {
+    throw new Error("Invalid --host: cannot be empty");
+  }
+  const rawMetricsHost = vals.get("--metrics-host");
+  if (rawMetricsHost !== undefined && rawMetricsHost.trim().length === 0) {
+    throw new Error("Invalid --metrics-host: cannot be empty");
+  }
+  const metricsHost = rawMetricsHost !== undefined ? rawMetricsHost.trim() : nonEmpty(env.BNB_METRICS_HOST);
+
   return {
     json,
     options: {
-      host: vals.get("--host") ?? "127.0.0.1",
+      host,
       loginPort,
       loginUdpPort: parsePort(
         vals.get("--login-udp-port") ?? nonEmpty(env.BNB_LOGIN_UDP_PORT) ?? defaultLoginUdpPort,
@@ -329,7 +344,7 @@ export function parseSmokeCliArgs(
       channelPort: parsePort(vals.get("--channel-port") ?? nonEmpty(env.BNB_CHANNEL_PORT) ?? "3840", "--channel-port"),
       shopPort: parsePort(vals.get("--shop-port") ?? nonEmpty(env.BNB_SHOP_PORT) ?? "3841", "--shop-port"),
       squarePort: parsePort(vals.get("--square-port") ?? nonEmpty(env.BNB_SQUARE_PORT) ?? "3842", "--square-port"),
-      metricsHost: vals.get("--metrics-host") ?? nonEmpty(env.BNB_METRICS_HOST),
+      metricsHost,
       metricsPort,
       metricsToken: vals.get("--metrics-token") ?? nonEmpty(env.BNB_METRICS_TOKEN),
       timeoutMs,

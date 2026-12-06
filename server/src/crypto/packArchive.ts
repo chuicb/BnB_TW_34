@@ -729,23 +729,37 @@ function locateZipMember(zipPath: string, memberName: string): ZipMemberMeta {
       const extraLen = cdv.getUint16(pos + 30, true);
       const commentLen = cdv.getUint16(pos + 32, true);
       const localHeaderOffset = cdv.getUint32(pos + 42, true);
+      const entryEnd = pos + 46 + nameLen + extraLen + commentLen;
+      if (entryEnd > cd.length) {
+        throw new Error(`Truncated ZIP central directory entry in ${zipPath}`);
+      }
       const name = decodeCp950(cd.subarray(pos + 46, pos + 46 + nameLen));
-      pos += 46 + nameLen + extraLen + commentLen;
+      pos = entryEnd;
 
       if (name.toLowerCase() === targetLower) {
         if (compressedSize === 0xffffffff || uncompressedSize === 0xffffffff || localHeaderOffset === 0xffffffff) {
           throw new Error(`Zip64 member ${name} is not supported`);
         }
+        if (localHeaderOffset + 30 > fileSize) {
+          throw new Error(`ZIP local header out of range for ${name} in ${zipPath}`);
+        }
         const lh = new Uint8Array(30);
-        readSync(fd, lh, 0, 30, localHeaderOffset);
+        const lhRead = readSync(fd, lh, 0, 30, localHeaderOffset);
+        if (lhRead !== 30) {
+          throw new Error(`Short read of ZIP local header for ${name} in ${zipPath}`);
+        }
         const ldv = new DataView(lh.buffer, lh.byteOffset, lh.byteLength);
         if (ldv.getUint32(0, true) !== 0x04034b50) {
           throw new Error(`Invalid ZIP local header for ${name}`);
         }
         const lhNameLen = ldv.getUint16(26, true);
         const lhExtraLen = ldv.getUint16(28, true);
+        const dataOffset = localHeaderOffset + 30 + lhNameLen + lhExtraLen;
+        if (dataOffset + compressedSize > fileSize || (method === 0 && dataOffset + uncompressedSize > fileSize)) {
+          throw new Error(`ZIP member ${name} data range exceeds file size in ${zipPath}`);
+        }
         return {
-          dataOffset: localHeaderOffset + 30 + lhNameLen + lhExtraLen,
+          dataOffset,
           compressedSize,
           uncompressedSize,
           method,
@@ -768,10 +782,13 @@ export async function readZipMemberSlice(
   offset: number,
   length: number,
 ): Promise<Uint8Array> {
+  if (!Number.isInteger(offset) || !Number.isInteger(length) || offset < 0 || length < 0) {
+    throw new Error(`Invalid ZIP slice bounds [${offset}, len=${length}) for ${memberName}`);
+  }
   if (length === 0) return new Uint8Array(0);
   const meta = locateZipMember(zipPath, memberName);
   const end = offset + length;
-  if (offset < 0 || length < 0 || end > meta.uncompressedSize) {
+  if (end > meta.uncompressedSize) {
     throw new Error(`ZIP slice [${offset}, ${end}) out of range for ${memberName} (${meta.uncompressedSize} B)`);
   }
 
@@ -789,6 +806,9 @@ export async function readZipMemberSlice(
 
   if (meta.method !== 8) {
     throw new Error(`Unsupported ZIP compression method ${meta.method} for ${memberName}`);
+  }
+  if (meta.compressedSize === 0) {
+    throw new Error(`ZIP member ${memberName} has empty deflate stream (expected ${meta.uncompressedSize} B)`);
   }
 
   return new Promise<Uint8Array>((resolve, reject) => {
@@ -872,7 +892,13 @@ export async function readZipMemberSlices(
   if (slices.length === 0) return [];
   const meta = locateZipMember(zipPath, memberName);
   const results: Uint8Array[] = slices.map((s) => {
-    if (s.offset < 0 || s.length < 0 || s.offset + s.length > meta.uncompressedSize) {
+    if (
+      !Number.isInteger(s.offset) ||
+      !Number.isInteger(s.length) ||
+      s.offset < 0 ||
+      s.length < 0 ||
+      s.offset + s.length > meta.uncompressedSize
+    ) {
       throw new Error(
         `ZIP slice [${s.offset}, ${s.offset + s.length}) out of range for ${memberName} (${meta.uncompressedSize} B)`,
       );
@@ -904,8 +930,14 @@ export async function readZipMemberSlices(
   if (meta.method !== 8) {
     throw new Error(`Unsupported ZIP compression method ${meta.method} for ${memberName}`);
   }
+  if (meta.compressedSize === 0) {
+    throw new Error(`ZIP member ${memberName} has empty deflate stream (expected ${meta.uncompressedSize} B)`);
+  }
 
-  const maxEnd = Math.max(...active.map((t) => t.end));
+  let maxEnd = 0;
+  for (const t of active) {
+    if (t.end > maxEnd) maxEnd = t.end;
+  }
   return new Promise<Uint8Array[]>((resolve, reject) => {
     let streamPos = 0;
     let firstPending = 0;
@@ -1005,7 +1037,7 @@ export async function readPackEntriesRaw(
     const fd = openSync(iddPath, "r");
     try {
       return entries.map((entry) => {
-        if (entry.offset + entry.size > fileSize) {
+        if (entry.offset < 0 || entry.size < 0 || entry.offset + entry.size > fileSize) {
           throw new Error(
             `Pack entry ${entry.name} [${entry.offset}+${entry.size}] exceeds ${iddPath} (${fileSize} B)`,
           );
@@ -1045,10 +1077,11 @@ export async function readPackEntryRaw(
   const iddPath = join(assetsDir, `${packName}.idd`);
   if (existsSync(iddPath)) {
     const size = statSync(iddPath).size;
-    if (entry.offset + entry.size > size) {
+    if (entry.offset < 0 || entry.size < 0 || entry.offset + entry.size > size) {
       throw new Error(`Pack entry ${entry.name} [${entry.offset}+${entry.size}] exceeds ${iddPath} (${size} B)`);
     }
     const out = new Uint8Array(entry.size);
+    if (entry.size === 0) return out;
     const fd = openSync(iddPath, "r");
     try {
       const n = readSync(fd, out, 0, entry.size, entry.offset);
@@ -1281,9 +1314,18 @@ export async function inspectClientAssets(
         for (const p of configuredMapPairs) enqueue(p.entry);
         for (const e of allMapEntries) enqueue(e);
 
-        const rawPayloads =
-          uniqueEntries.length > 0 ? await readPackEntriesRaw(assetsDir, "Fx", uniqueEntries) : [];
+        let rawPayloads: Uint8Array[] | null = null;
+        if (uniqueEntries.length > 0) {
+          try {
+            rawPayloads = await readPackEntriesRaw(assetsDir, "Fx", uniqueEntries);
+          } catch (err) {
+            errors.push(`Fx data (${dataSource}): ${err instanceof Error ? err.message : String(err)}`);
+          }
+        } else {
+          rawPayloads = [];
+        }
 
+        if (rawPayloads !== null) {
         for (const entry of foundAttrs) {
           try {
             const raw = rawPayloads[rawIdxByLower.get(entry.name.toLowerCase())!]!;
@@ -1409,6 +1451,7 @@ export async function inspectClientAssets(
             minSpawns: Number.isFinite(minSpawns) ? minSpawns : 0,
             maxSpawns,
           };
+        }
         }
       }
     } else if (dataSource === "idd") {

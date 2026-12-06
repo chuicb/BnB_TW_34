@@ -125,14 +125,21 @@ function allocRoomObjId(room: GameRoom): number {
   return id;
 }
 
+/** Clamped non-negative elapsed match time in ms (protects u32 wire ticks from backward NTP clock skew). */
+function elapsedMatchMs(room: GameRoom): number {
+  return Math.max(0, Date.now() - room.matchStartedAt) >>> 0;
+}
+
 /** C->S 107: Place water bomb -> S->C 140 (sub_5186CA). */
 export function handlePlaceBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 11) return;
+  if (!room || room.matchSettled || r.remaining < 11) return;
 
   const mapSeq = r.u16();
   const ownerSlot = r.u8();
   if (!canControlSlot(room, session, ownerSlot)) return;
+  const owner = room.slots[ownerSlot];
+  if (!owner || !owner.alive) return;
   const clientBombId = r.u32();
   const tileX = r.u8();
   const tileY = r.u8();
@@ -174,7 +181,7 @@ export function handlePlaceBomb(world: WorldState, session: ClientSession, r: Pa
   w.u8(ownerSlot);
   w.u32(clientBombId);
   w.u32(serverBombId);
-  w.u32((Date.now() - room.matchStartedAt) >>> 0);
+  w.u32(elapsedMatchMs(room));
   w.u8(tileX);
   w.u8(tileY);
   w.u8(bombStyle);
@@ -552,7 +559,7 @@ export function handleDropItems(world: WorldState, session: ClientSession, r: Pa
   w.u16(mapSeq);
   w.u16(mapCode);
   w.u8(Math.max(0, room.hostSlot));
-  w.u32((Date.now() - room.matchStartedAt) >>> 0);
+  w.u32(elapsedMatchMs(room));
   w.u8(cnt);
   for (let i = 0; i < cnt; i++) {
     const itemId = r.u8();
@@ -951,7 +958,7 @@ export function handleStageClearWaveStart(world: WorldState, session: ClientSess
   const w = PacketWriter.withOpcode(171, 3);
   w.u32(seed);
   w.u32(room.timeLimitSec);
-  w.u32((Date.now() - room.matchStartedAt) >>> 0);
+  w.u32(elapsedMatchMs(room));
   w.u8(0); // single trailing u8 read at sub_5209CD L255114
   broadcastRoom(world, room, w);
 }
@@ -1164,8 +1171,8 @@ export function handleAiBattleSpecialItem(world: WorldState, session: ClientSess
  */
 export function handlePickLucciBrick(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || room.matchSettled) return;
-  const kind = r.remaining >= 1 ? r.u8() : 0;
+  if (!room || room.matchSettled || r.remaining < 3) return;
+  const kind = r.u8();
   const lucciA = r.remaining >= 4 ? r.u32() : 0;
   const lucciB = r.remaining >= 4 ? r.u32() : 0;
   const tileY = r.remaining >= 1 ? r.u8() : 0;

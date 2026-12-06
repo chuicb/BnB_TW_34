@@ -277,7 +277,7 @@ function parseShopItem(raw: unknown, idx: number): ShopItemDef {
     desc: raw.desc === undefined ? "" : readStr(raw, "desc", 256, true, p),
     price: readInt(raw, "price", 0, MAX_U32_VAL, p),
     currency,
-    quantity: readOptInt(raw, "quantity", 0, 65535, p) ?? 1,
+    quantity: readOptInt(raw, "quantity", 1, 65535, p) ?? 1,
     days: readOptInt(raw, "days", 0, 36500, p) ?? 0,
     marketable,
     sellBackLucci: readOptInt(raw, "sellBackLucci", 0, MAX_U32_VAL, p) ?? 0,

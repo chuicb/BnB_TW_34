@@ -139,6 +139,7 @@ export class ClientSession {
 
   /** Send the initial Mode 0 Connect packet and transition session key to newSessionKey. */
   public sendConnect(newSessionKey: number, serverMsg = ""): void {
+    if (this.closed) return;
     const payload = buildConnectPayload({
       newSessionKey,
       isLoginServer: this.service === "login",
@@ -220,7 +221,11 @@ export class ClientSession {
         this.close();
         return;
       }
-      if (written <= 0) return;
+      if (written < 0) {
+        this.close();
+        return;
+      }
+      if (written === 0) return;
       if (written < head.length) {
         this.pendingWrites[0] = head.subarray(written);
         this.pendingBytes -= written;
