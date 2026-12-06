@@ -972,7 +972,7 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
         world.syncCharacterCache(approved.id);
         clearPendingGuildInvitesForChar(world, approved.id);
         const chSess = world.findOnlineOnService(approved.id, "channel");
-        if (chSess && !chSess.closed && g) {
+        if (chSess && !chSess.closed && chSess.channelId > 0 && g) {
           const approvedIdx = Math.max(0, chSess.players.findIndex((pl) => pl.character.id === approved.id));
           // S->C 298 (sub_4DFC86): code 1 = GuildJoinSuccess, u8 pIdx, str name, u32 guildId, u32 mark
           const n = PacketWriter.withOpcode(298, 3);
@@ -1040,7 +1040,7 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
         world.syncCharacterCache(removed.id);
         clearPendingGuildInvitesFromChar(world, removed.id, guildId);
         const chSess = world.findOnlineOnService(removed.id, "channel");
-        if (chSess && !chSess.closed) {
+        if (chSess && !chSess.closed && chSess.channelId > 0) {
           chSess.sendEmpty(316); // UserBannedGuild (handled on channel/guild stage only)
         }
       }
@@ -1170,7 +1170,7 @@ export function handleGuildQuit(world: WorldState, session: ClientSession, r: Pa
       world.syncCharacterCache(mid);
       if (mid !== fresh.id) {
         const memberSess = world.findOnlineOnService(mid, "channel");
-        if (memberSess && !memberSess.closed) memberSess.sendEmpty(316);
+        if (memberSess && !memberSess.closed && memberSess.channelId > 0) memberSess.sendEmpty(316);
       }
     }
   } else {
@@ -1293,6 +1293,7 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
   const resolved = resolveSessionPlayerByNick(session, selfNick);
   if (!resolved || !targetName) return;
   const p = resolved.player;
+  if (!world.allowQueryBurst(p.account.id)) return;
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
   if (fresh.guild_id <= 0 || fresh.guild_grade <= 0 || fresh.guild_grade > 2) return;

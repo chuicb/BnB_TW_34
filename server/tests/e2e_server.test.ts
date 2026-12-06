@@ -29644,4 +29644,341 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv107.stop();
     }
   });
+
+  test("124) Phase 108: CS 299/82(repeat)/151/47/354/43 query guards, cache-backed CS 94 zero-DB delegate, sweepIdleRoomHosts NTP clock-jump safety, blank CS 66/68 skip DB & detached channelId=0 CS 68 / SC 298 / SC 316 isolation", async () => {
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    const srv108 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        squarePort: 0,
+        shopPort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        minPasswordLength: 4,
+        rateLimits: {
+          ...defCfg.rateLimits,
+          queryWindowMs: 60_000,
+          maxQueriesPerWindow: 2,
+          chatWindowMs: 60_000,
+          maxChatPerWindow: 2,
+          socialWindowMs: 60_000,
+          maxMemosPerWindow: 10,
+          maxInvitesPerWindow: 10,
+        },
+      }),
+    );
+    const openClients: TestClient[] = [];
+    const waitNone = async (cli: TestClient, opcode: number, ms = 40) => {
+      expect(await cli.waitOpcode(opcode, ms).then(() => true, () => false)).toBe(false);
+    };
+    const drainAll = async (cli: TestClient) => {
+      while (true) {
+        try {
+          await cli.nextPacket(15);
+        } catch {
+          break;
+        }
+      }
+    };
+    try {
+      const uA = await loginAndEnterChannel(srv108, "p108_a", "pw108a", 1);
+      const uB = await loginAndEnterChannel(srv108, "p108_b", "pw108b", 1);
+      const uC = await loginAndEnterChannel(srv108, "p108_c", "pw108c", 1);
+      openClients.push(uA.chClient, uB.chClient, uC.chClient);
+      const chA = srv108.db.getCharacterByNickname("p108_a")!;
+      const chB = srv108.db.getCharacterByNickname("p108_b")!;
+      const chC = srv108.db.getCharacterByNickname("p108_c")!;
+      const sessA = srv108.world.findOnlineOnService(chA.id, "channel")!;
+      const sessB = srv108.world.findOnlineOnService(chB.id, "channel")!;
+      const sessC = srv108.world.findOnlineOnService(chC.id, "channel")!;
+      await drainAll(uA.chClient);
+      await drainAll(uB.chClient);
+      await drainAll(uC.chClient);
+
+      // 1) Initial CS 82 inside loginAndEnterChannel did NOT consume query quota!
+      expect(sessA.channelInitSynced).toBe(true);
+      expect(srv108.world.queryAttemptsByAccount.get(chA.account_id) ?? []).toHaveLength(0);
+
+      // Repeated CS 82 enforces allowQueryBurst (maxQueriesPerWindow=2)
+      const q0 = srv108.world.metrics.queryRateLimited;
+      uA.chClient.send(PacketWriter.withOpcode(82, 2));
+      await uA.chClient.waitOpcode(256);
+      await drainAll(uA.chClient);
+      uA.chClient.send(PacketWriter.withOpcode(82, 2));
+      await uA.chClient.waitOpcode(256);
+      await drainAll(uA.chClient);
+      uA.chClient.send(PacketWriter.withOpcode(82, 2));
+      await waitNone(uA.chClient, 256, 50);
+      expect(srv108.world.metrics.queryRateLimited).toBe(q0 + 1);
+
+      // 2) CS 299 (sendLobbyTopUsers): enforces allowQueryBurst & deduplicates guild-name lookups via createGuildNameLookup
+      srv108.world.queryAttemptsByAccount.clear();
+      let topCalls = 0;
+      const origTop = srv108.db.getTopCharacters.bind(srv108.db);
+      srv108.db.getTopCharacters = (limit?: number) => {
+        topCalls++;
+        return origTop(limit);
+      };
+      uA.chClient.send(PacketWriter.withOpcode(299, 2));
+      await uA.chClient.waitOpcode(240);
+      uA.chClient.send(PacketWriter.withOpcode(299, 2));
+      await uA.chClient.waitOpcode(240);
+      expect(topCalls).toBe(2);
+      const qTop = srv108.world.metrics.queryRateLimited;
+      uA.chClient.send(PacketWriter.withOpcode(299, 2));
+      await waitNone(uA.chClient, 240, 50);
+      expect(topCalls).toBe(2);
+      expect(srv108.world.metrics.queryRateLimited).toBe(qTop + 1);
+      srv108.db.getTopCharacters = origTop;
+
+      // 3) CS 47 (handleGuildChat): guildless spammer throttled by allowQueryBurst; chat-throttled member skips DB reads
+      srv108.world.queryAttemptsByAccount.clear();
+      let charReads = 0;
+      const origGetChar = srv108.db.getCharacterById.bind(srv108.db);
+      srv108.db.getCharacterById = (id: number) => {
+        charReads++;
+        return origGetChar(id);
+      };
+      const sendGuildChat = (cli: TestClient, gid: number, msg: string) => {
+        const w = PacketWriter.withOpcode(47, 2);
+        w.u32(gid).u8(1).str(msg);
+        cli.send(w);
+      };
+      sendGuildChat(uA.chClient, 0, "g1");
+      sendGuildChat(uA.chClient, 0, "g2");
+      sendGuildChat(uA.chClient, 0, "g3_blocked");
+      await Bun.sleep(40);
+      expect(charReads).toBe(2);
+
+      // 4) CS 354 (handleGuildInvite): guildless/non-officer spammer throttled by allowQueryBurst; empty target skips DB & quota
+      srv108.world.queryAttemptsByAccount.clear();
+      charReads = 0;
+      const send354 = (cli: TestClient, selfNick: string, targetNick: string) => {
+        const w = PacketWriter.withOpcode(354, 2);
+        w.str(selfNick).str(targetNick);
+        cli.send(w);
+      };
+      send354(uA.chClient, "p108_a", "   ");
+      send354(uA.chClient, "p108_a", "p108_b");
+      send354(uA.chClient, "p108_a", "p108_b");
+      send354(uA.chClient, "p108_a", "p108_b");
+      await Bun.sleep(40);
+      expect(charReads).toBe(2);
+      srv108.db.getCharacterById = origGetChar;
+
+      // 5) CS 43 (handleQuestAdvance): getQuest guarded by allowQueryBurst while still replying SC 248
+      srv108.world.queryAttemptsByAccount.clear();
+      let questReads = 0;
+      const origGetQuest = srv108.db.getQuest.bind(srv108.db);
+      srv108.db.getQuest = (cid: number, qid: number) => {
+        questReads++;
+        return origGetQuest(cid, qid);
+      };
+      const firstQuestId = [...srv108.world.questMap.keys()][0]!;
+      const qQuest = srv108.world.metrics.queryRateLimited;
+      for (let i = 0; i < 2; i++) {
+        const qa = PacketWriter.withOpcode(43, 2);
+        qa.u8(0).u32(firstQuestId).u32(i + 1);
+        uA.chClient.send(qa);
+        await uA.chClient.waitOpcode(248);
+      }
+      const readsAfterTwo = questReads;
+      expect(readsAfterTwo).toBeGreaterThanOrEqual(2);
+      const qa3 = PacketWriter.withOpcode(43, 2);
+      qa3.u8(0).u32(firstQuestId).u32(3);
+      uA.chClient.send(qa3);
+      await uA.chClient.waitOpcode(248);
+      expect(questReads).toBe(readsAfterTwo);
+      expect(srv108.world.metrics.queryRateLimited).toBe(qQuest + 1);
+      srv108.db.getQuest = origGetQuest;
+
+      // 6) CS 66 / CS 68 blank nicknames skip SQLite getCharacterByNickname
+      srv108.world.queryAttemptsByAccount.clear();
+      let nickReads = 0;
+      const origByNick = srv108.db.getCharacterByNickname.bind(srv108.db);
+      srv108.db.getCharacterByNickname = (nick: string) => {
+        nickReads++;
+        return origByNick(nick);
+      };
+      const q66 = PacketWriter.withOpcode(66, 2);
+      q66.str("   ").u8(0).u8(0);
+      uA.chClient.send(q66);
+      await uA.chClient.waitOpcode(73);
+      const q68 = PacketWriter.withOpcode(68, 2);
+      q68.str("   ");
+      uA.chClient.send(q68);
+      expect((await uA.chClient.waitOpcode(74)).reader.u8()).toBe(0);
+      expect(nickReads).toBe(0);
+      srv108.db.getCharacterByNickname = origByNick;
+
+      // 7) CS 151 (handleResyncRoom) enforces allowQueryBurst & CS 94 (handleDelegateHost) uses session cache (0 DB reads)
+      srv108.world.queryAttemptsByAccount.clear();
+      const mk = PacketWriter.withOpcode(75, 2);
+      mk.str("P108Room").str("").u8(1).u8(0).u8(0).u32(1);
+      uA.chClient.send(mk);
+      expect((await uA.chClient.waitOpcode(82)).reader.u8()).toBe(0);
+      const room = srv108.world.getRoom(sessA.channelId, sessA.roomId!)!;
+      const jn = PacketWriter.withOpcode(76, 2);
+      jn.u16(room.roomId).u32(room.roomKey).str("").u8(1).u8(0);
+      uB.chClient.send(jn);
+      expect((await uB.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+      await drainAll(uA.chClient);
+      await drainAll(uB.chClient);
+
+      const qResync = srv108.world.metrics.queryRateLimited;
+      uA.chClient.send(PacketWriter.withOpcode(151, 2));
+      await uA.chClient.waitOpcode(103);
+      await drainAll(uA.chClient);
+      uA.chClient.send(PacketWriter.withOpcode(151, 2));
+      await uA.chClient.waitOpcode(103);
+      await drainAll(uA.chClient);
+      uA.chClient.send(PacketWriter.withOpcode(151, 2));
+      await waitNone(uA.chClient, 103, 50);
+      expect(srv108.world.metrics.queryRateLimited).toBe(qResync + 1);
+
+      let delegateReads = 0;
+      srv108.db.getCharacterById = (id: number) => {
+        delegateReads++;
+        return origGetChar(id);
+      };
+      const delMiss = PacketWriter.withOpcode(94, 2);
+      delMiss.str("nobody_here_108");
+      uA.chClient.send(delMiss);
+      await Bun.sleep(30);
+      expect(delegateReads).toBe(0);
+      const delOk = PacketWriter.withOpcode(94, 2);
+      delOk.str("P108_B");
+      uA.chClient.send(delOk);
+      await uA.chClient.waitOpcode(136);
+      expect(delegateReads).toBe(0);
+      expect(room.hostSlot).toBe(sessB.slotIdx);
+      srv108.db.getCharacterById = origGetChar;
+
+      // 8) sweepIdleRoomHosts heals future-skewed timestamps on backward NTP clock jump
+      const aSlot = room.slots.find((sl) => sl.state === "player" && sl.charId === chA.id)!;
+      aSlot.ready = true;
+      const nowBase = Date.now();
+      room.allReadySinceMs = nowBase + 3_600_000;
+      room.hostWarnedAtMs = nowBase + 3_610_000;
+      expect(sweepIdleRoomHosts(srv108.world, nowBase)).toEqual({ warned: 0, transferred: 0 });
+      expect(room.allReadySinceMs).toBe(nowBase);
+      expect(room.hostWarnedAtMs).toBeUndefined();
+      // Warn after warnMs, then simulate backward jump on hostWarnedAtMs
+      const warnAt = nowBase + srv108.world.config.economy.hostIdleWarnMs;
+      expect(sweepIdleRoomHosts(srv108.world, warnAt)).toEqual({ warned: 1, transferred: 0 });
+      room.hostWarnedAtMs = warnAt + 3_600_000;
+      expect(sweepIdleRoomHosts(srv108.world, warnAt + 1_000)).toEqual({ warned: 0, transferred: 0 });
+      expect(room.hostWarnedAtMs).toBe(warnAt + 1_000);
+      expect(
+        sweepIdleRoomHosts(srv108.world, warnAt + 1_000 + srv108.world.config.economy.hostIdleTransferGraceMs),
+      ).toEqual({ warned: 0, transferred: 1 });
+      expect(room.hostSlot).toBe(aSlot.slotIdx);
+
+      // Leave room
+      uB.chClient.send(PacketWriter.withOpcode(78, 2));
+      uA.chClient.send(PacketWriter.withOpcode(78, 2));
+      await Bun.sleep(30);
+      await drainAll(uA.chClient);
+      await drainAll(uB.chClient);
+
+      // 9) Detached channelId=0 isolation for CS 68 (/find) & guild pushes SC 298(1) / SC 316
+      uB.chClient.send(PacketWriter.withOpcode(12, 2));
+      await uB.chClient.waitOpcode(10);
+      expect(sessB.channelId).toBe(0);
+      expect(sessB.channelInitSynced).toBe(false);
+      await drainAll(uB.chClient);
+
+      // CS 68 reports offline (0) when only detached channel socket exists
+      srv108.world.queryAttemptsByAccount.clear();
+      const fOff = PacketWriter.withOpcode(68, 2);
+      fOff.str("p108_b");
+      uA.chClient.send(fOff);
+      expect((await uA.chClient.waitOpcode(74)).reader.u8()).toBe(0);
+
+      // With open Shop socket while channel socket is detached, CS 68 reports online in Shop (state=11)
+      const shB = await TestClient.open(srv108.ports.shopTcp);
+      openClients.push(shB);
+      const authSh = PacketWriter.withOpcode(6, 2);
+      authSh.u8(1).str("p108_b").u32(uB.authKey);
+      shB.send(authSh);
+      await Bun.sleep(30);
+      const fShop = PacketWriter.withOpcode(68, 2);
+      fShop.str("p108_b");
+      uA.chClient.send(fShop);
+      const r74 = (await uA.chClient.waitOpcode(74)).reader;
+      expect(r74.u8()).toBe(1);
+      expect(r74.str()).toBe("p108_b");
+      expect(r74.u8()).toBe(11);
+      shB.close();
+
+      // Guild approve (SC 298(1)), kick (SC 316), and disband (SC 316) skip detached channelId=0 sockets
+      const g = srv108.db.createGuild(chA.id, "P108Guild", "desc", "notice", "P108")!;
+      srv108.world.syncCharacterCache(chA.id);
+
+      // Cached guild member CS 47: 2 allowed messages run 1 DB refresh each; 3rd chat-throttled message runs 0 DB reads!
+      srv108.world.chatAttemptsByAccount.clear();
+      let gChatReads = 0;
+      srv108.db.getCharacterById = (id: number) => {
+        gChatReads++;
+        return origGetChar(id);
+      };
+      sendGuildChat(uA.chClient, g.id, "ok1");
+      await uA.chClient.waitOpcode(17);
+      sendGuildChat(uA.chClient, g.id, "ok2");
+      await uA.chClient.waitOpcode(17);
+      sendGuildChat(uA.chClient, g.id, "throttled3");
+      await waitNone(uA.chClient, 17, 40);
+      expect(gChatReads).toBe(2);
+      srv108.db.getCharacterById = origGetChar;
+
+      srv108.db.addGuildRequest(g.id, chB.id);
+      srv108.db.addGuildRequest(g.id, chC.id);
+      srv108.db.approveGuildRequest(g.id, "p108_c");
+      srv108.world.syncCharacterCache(chC.id);
+      // Detach uC as well for disband check
+      uC.chClient.send(PacketWriter.withOpcode(12, 2));
+      await uC.chClient.waitOpcode(10);
+      expect(sessC.channelId).toBe(0);
+      await drainAll(uC.chClient);
+
+      // Approve uB (CS 339 action=0) -> guild_id updated, detached uB receives NO SC 298
+      const appr = PacketWriter.withOpcode(339, 2);
+      appr.u8(0).u32(g.id).u16(1).str("p108_b");
+      uA.chClient.send(appr);
+      await uA.chClient.waitOpcode(300);
+      await waitNone(uB.chClient, 298, 50);
+      expect(srv108.db.getCharacterById(chB.id)!.guild_id).toBe(g.id);
+
+      // Kick uB (CS 339 action=3) -> guild_id cleared, detached uB receives NO SC 316
+      const kick = PacketWriter.withOpcode(339, 2);
+      kick.u8(3).u32(g.id).str("p108_b");
+      uA.chClient.send(kick);
+      await uA.chClient.waitOpcode(300);
+      await waitNone(uB.chClient, 316, 50);
+      expect(srv108.db.getCharacterById(chB.id)!.guild_id).toBe(0);
+
+      // Disband guild (master quits via CS 341) -> detached uC receives NO SC 316
+      const quit = PacketWriter.withOpcode(341, 2);
+      quit.str("p108_a").u32(g.id);
+      uA.chClient.send(quit);
+      await uA.chClient.waitOpcode(299);
+      await waitNone(uC.chClient, 316, 50);
+      expect(srv108.db.getGuildById(g.id)).toBeNull();
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv108.stop();
+    }
+  });
 });

@@ -1131,6 +1131,7 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
 
   session.channelId = targetChannelId;
   session.channelType = targetChannelType;
+  session.channelInitSynced = false;
   sendChannelBootstrap(world, session);
 }
 
@@ -1267,7 +1268,9 @@ export function sendFullMacros(world: WorldState, session: ClientSession): void 
 
 /** C->S 82: client requests initial lobby room list & self-info after S->C 78. */
 export function handleChannelInitReady(world: WorldState, session: ClientSession): void {
-  if (!session.isAuthenticated || session.channelId <= 0) return;
+  if (!session.isAuthenticated || !session.primary || session.channelId <= 0) return;
+  if (session.channelInitSynced && !world.allowQueryBurst(session.primary.account.id)) return;
+  session.channelInitSynced = true;
   sendLobbySelfInfo(world, session);
   sendRoomListPage(world, session, 0);
 
@@ -1279,12 +1282,13 @@ export function handleChannelInitReady(world: WorldState, session: ClientSession
 /** S->C 256 (sub_4C51BC L175599): lobby self UserSummary card(s) — clears CUserMap[2572]=0 on C->S 314! */
 export function sendLobbySelfInfo(world: WorldState, session: ClientSession): void {
   if (session.players.length === 0) return;
+  const getGuildNameCached = world.db.createGuildNameLookup();
   const w = PacketWriter.withOpcode(256, 3);
   for (const p of session.players) {
     const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
     p.character = fresh;
     w.u8(1); // present
-    writeUserSummary(w, fresh, world.db.getGuildName(fresh.guild_id), session.channelType);
+    writeUserSummary(w, fresh, getGuildNameCached(fresh.guild_id), session.channelType);
     w.u32(fresh.lucci);
     w.u8(fresh.char_id);
   }
@@ -1296,11 +1300,14 @@ export function sendLobbySelfInfo(world: WorldState, session: ClientSession): vo
  * Strictly clamped to <= 3 entries because CA.exe writes sequentially into fixed 3 * 380 B slots at CUserMap+8388!
  */
 export function sendLobbyTopUsers(world: WorldState, session: ClientSession): void {
+  if (!session.isAuthenticated || !session.primary) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const top = world.db.getTopCharacters(3).slice(0, 3);
+  const getGuildNameCached = world.db.createGuildNameLookup();
   const w = PacketWriter.withOpcode(240, 3);
   w.u8(top.length);
   for (const ch of top) {
-    writeUserSummary(w, ch, world.db.getGuildName(ch.guild_id), session.channelType);
+    writeUserSummary(w, ch, getGuildNameCached(ch.guild_id), session.channelType);
   }
   session.send(w);
 }
@@ -1485,6 +1492,7 @@ export function handleLeaveChannel(world: WorldState, session: ClientSession): v
   clearSessionInviteAcl(session);
   if (session.service === "channel" && prevChannelId > 0) {
     session.channelId = 0;
+    session.channelInitSynced = false;
     const departedIds = new Set(session.players.map((pl) => pl.character.id));
     clearOutboundSocialPending(world, departedIds, session);
   }

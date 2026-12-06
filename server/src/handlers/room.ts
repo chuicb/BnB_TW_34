@@ -148,7 +148,7 @@ export function sweepIdleRoomHosts(
         room.hostWarnedAtMs = undefined;
         continue;
       }
-      if (room.allReadySinceMs === undefined) {
+      if (room.allReadySinceMs === undefined || now < room.allReadySinceMs) {
         room.allReadySinceMs = now;
         room.hostWarnedAtMs = undefined;
         continue;
@@ -163,6 +163,8 @@ export function sweepIdleRoomHosts(
           }
           warned++;
         }
+      } else if (now < room.hostWarnedAtMs) {
+        room.hostWarnedAtMs = now;
       } else if (now - room.hostWarnedAtMs >= graceMs) {
         if (hostSess && !hostSess.closed) {
           hostSess.send(buildBanChiefWarningPacket(2));
@@ -1226,8 +1228,13 @@ export function handleDelegateHost(world: WorldState, session: ClientSession, r:
   if (!targetName) return;
   const targetSlot = room.slots.find((sl) => {
     if (sl.state !== "player") return false;
-    const ch = world.db.getCharacterById(sl.charId);
-    return ch?.nickname.toLowerCase() === targetName;
+    const cachedPl = sl.session?.players[sl.playerIdx];
+    const nick =
+      cachedPl && cachedPl.character.id === sl.charId
+        ? cachedPl.character.nickname
+        : (sl.session?.players.find((pl) => pl.character.id === sl.charId)?.character.nickname ??
+          world.db.getCharacterById(sl.charId)?.nickname);
+    return nick?.toLowerCase() === targetName;
   });
   if (!targetSlot || targetSlot.slotIdx === room.hostSlot) return;
   transferRoomHost(world, room, targetSlot);
@@ -1471,7 +1478,8 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
 /** C->S 151: Re-sync room prepare state. */
 export function handleResyncRoom(world: WorldState, session: ClientSession): void {
   const room = getSessionRoom(world, session);
-  if (!room || room.isPlaying) return;
+  if (!room || room.isPlaying || !session.primary) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   for (const sl of room.slots) {
     if (sl.state === "player") {
       session.send(buildSetPlayerOnPreparePacket(world, room, sl));

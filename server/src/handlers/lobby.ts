@@ -210,6 +210,7 @@ export function handleRoomInvite(world: WorldState, session: ClientSession, r: P
   const roomId = r.u16();
   const roomKey = r.u32();
   const targetName = r.str().trim();
+  if (!targetName) return;
   const roomKind = r.remaining >= 1 ? r.u8() : 0;
 
   // Caller must actually be a member of a waiting room they are inviting into.

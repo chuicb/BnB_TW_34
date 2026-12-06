@@ -120,6 +120,9 @@ export class ClientSession {
   /** Guard C->S 0 resource version sync to once per TCP connection (blocks repeated ~83 KB .ssd amplification). */
   public versionSynced = false;
 
+  /** Tracks whether initial C->S 82 lobby bootstrap already ran on the current channel entry. */
+  public channelInitSynced = false;
+
   constructor(
     service: ServiceKind,
     socket: Socket<SessionSocketData>,

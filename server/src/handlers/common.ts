@@ -133,17 +133,30 @@ export function handleGuildChat(world: WorldState, session: ClientSession, r: Pa
   }
   if (lines.length === 0) return;
 
-  // Refresh local players' cached guild_id so 2P split-screen guild chat works cleanly
-  // (whether 1P is guildless or 1P and 2P belong to different guilds) without allowing spoofing.
-  for (const pl of session.players) {
-    pl.character = world.db.getCharacterById(pl.character.id) ?? pl.character;
-  }
-  const sender =
+  // Match cached local guild member first so chat-throttled bursts & guildless spammers
+  // cannot trigger unthrottled SQLite reads on every packet, while still refreshing stale
+  // memberships (e.g. kick or external DB join) under burst limits.
+  if (!session.primary) return;
+  const findLocalSender = () =>
     guildId !== 0
       ? session.players.find((pl) => pl.character.guild_id === guildId)
       : session.players.find((pl) => pl.character.guild_id > 0);
-  if (!sender || sender.character.guild_id <= 0) return;
-  if (!world.allowChatBurst(sender.account.id)) return;
+  let sender = findLocalSender();
+  if (sender) {
+    if (!world.allowChatBurst(sender.account.id)) return;
+    sender.character = world.db.getCharacterById(sender.character.id) ?? sender.character;
+    if (sender.character.guild_id <= 0 || (guildId !== 0 && sender.character.guild_id !== guildId)) {
+      return;
+    }
+  } else {
+    if (!world.allowQueryBurst(session.primary.account.id)) return;
+    for (const pl of session.players) {
+      pl.character = world.db.getCharacterById(pl.character.id) ?? pl.character;
+    }
+    sender = findLocalSender();
+    if (!sender || sender.character.guild_id <= 0) return;
+    if (!world.allowChatBurst(sender.account.id)) return;
+  }
   const activeGuildId = sender.character.guild_id;
 
   const members = world.getGuildOnlineSessions(activeGuildId);
@@ -220,7 +233,7 @@ export function handleUserInfoQuery(world: WorldState, session: ClientSession, r
   const isSelf = r.remaining >= 1 ? r.u8() !== 0 : false;
   const playerIdx = r.remaining >= 1 ? r.u8() : 0;
 
-  const ch = world.db.getCharacterByNickname(targetName);
+  const ch = targetName ? world.db.getCharacterByNickname(targetName) : null;
   const w = PacketWriter.withOpcode(73, 3);
   if (!ch) {
     writeUserInfoResult(w, { found: false });
@@ -262,7 +275,7 @@ export function handleFindPlayer(world: WorldState, session: ClientSession, r: P
   if (!session.isAuthenticated || !session.primary || r.remaining < 2) return;
   if (!world.allowQueryBurst(session.primary.account.id)) return;
   const targetName = r.str().trim();
-  const ch = world.db.getCharacterByNickname(targetName);
+  const ch = targetName ? world.db.getCharacterByNickname(targetName) : null;
   const w = PacketWriter.withOpcode(74, 3);
   if (!ch) {
     // sub_4CDD43 else branch: NotRegisteredId (no trailing bytes)
@@ -272,7 +285,8 @@ export function handleFindPlayer(world: WorldState, session: ClientSession, r: P
   }
   const sqSess = world.findOnlineOnService(ch.id, "square");
   const shSess = world.findOnlineOnService(ch.id, "shop");
-  const chSess = world.findOnlineOnService(ch.id, "channel");
+  const rawChSess = world.findOnlineOnService(ch.id, "channel");
+  const chSess = rawChSess && rawChSess.channelId > 0 ? rawChSess : undefined;
   const onlineSess = chSess ?? sqSess ?? shSess;
   if (!onlineSess) {
     w.u8(0);
@@ -378,7 +392,7 @@ export function handleQuestAdvance(world: WorldState, session: ClientSession, r:
   const target = session.players[playerIdx] ?? p;
   const replyIdx = session.players[playerIdx] ? playerIdx : 0;
   // Persist only server-whitelisted incomplete quest IDs to block unbounded SQLite `quests` writes.
-  if (world.questMap.has(questId)) {
+  if (world.questMap.has(questId) && world.allowQueryBurst(target.account.id)) {
     const existing = world.db.getQuest(target.character.id, questId);
     if ((!existing || existing.completed === 0) && world.allowMemoBurst(target.account.id)) {
       world.db.advanceQuest(target.character.id, questId, step, false);
