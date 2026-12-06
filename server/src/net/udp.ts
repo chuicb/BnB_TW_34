@@ -185,9 +185,11 @@ export async function startUdpRelay(
         }
 
         const existingPeer = peersByAuthKey.get(srcAuthKey);
+        if (existingPeer && existingPeer.lastSeen > now) {
+          existingPeer.lastSeen = now;
+        }
         if (
           existingPeer &&
-          now >= existingPeer.lastSeen &&
           now - existingPeer.lastSeen <= PEER_TTL_MS &&
           normIp(existingPeer.address) !== srcIp
         ) {

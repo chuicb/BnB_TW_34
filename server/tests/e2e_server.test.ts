@@ -31195,4 +31195,179 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv112.stop();
     }
   });
+
+  test("129) Phase 113: db.listReports ASCII COLLATE NOCASE (preserving fullwidth CP950 distinctness), adminCli server.dbPath precedence / send-memo maxMemosPerChar / list-users guild-name cache, and UDP relay backward-NTP existingPeer cross-IP anti-hijack + self-healing TTL", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "bnb-p113-"));
+    try {
+      // 1) db.listReports ASCII COLLATE NOCASE on live renamed & snapshot target_name, distinct CP950 fullwidth
+      const cfgDbPath = join(tmpDir, "from_config.db");
+      const overrideDbPath = join(tmpDir, "from_flag.db");
+      const db113 = new GameDatabase(cfgDbPath, { seedWelcomeCoupon: false });
+      try {
+        const rep = await db113.createAccount("p113_rep", "pw113", "P113_Rep");
+        const asc = await db113.createAccount("p113_asc", "pw113", "AliceOld");
+        const fwUp = await db113.createAccount("\uff21rep113", "pw113", "\uff21rep113");
+        const fwLo = await db113.createAccount("\uff41rep113", "pw113", "\uff41rep113");
+
+        db113.addReport(rep.character.id, asc.character.nickname, 1, 0, "asc report", 200, 10_000, asc.character.id);
+        db113.renameCharacter(asc.character.id, "AliceNew");
+        db113.addReport(rep.character.id, fwUp.character.nickname, 2, 0, "fw up report", 200, 10_000, fwUp.character.id);
+        db113.addReport(rep.character.id, fwLo.character.nickname, 3, 0, "fw lo report", 200, 10_000, fwLo.character.id);
+
+        // ASCII case-insensitive lookup matches both live renamed & pre-rename snapshot nicknames
+        expect(db113.listReports(20, "alicenew")).toHaveLength(1);
+        expect(db113.listReports(20, "ALICENEW")[0]?.target_name).toBe("AliceNew");
+        expect(db113.listReports(20, "aliceold")).toHaveLength(1);
+        expect(db113.listReports(20, "ALICEOLD")[0]?.target_name).toBe("AliceNew");
+        // Fullwidth CP950 nicknames stay distinct under SQLite ASCII-only COLLATE NOCASE
+        const upRows = db113.listReports(20, "\uff21rep113");
+        expect(upRows).toHaveLength(1);
+        expect(upRows[0]?.description).toBe("fw up report");
+        const loRows = db113.listReports(20, "\uff41rep113");
+        expect(loRows).toHaveLength(1);
+        expect(loRows[0]?.description).toBe("fw lo report");
+        expect(await runAdminCommand(db113, ["list-reports", "20", "alicenew"])).toContain("asc report");
+
+        // 2) adminCli send-memo honors configured maxMemosPerChar & --force override
+        await runAdminCommand(db113, ["send-memo", "AliceNew", "m1"], { maxMemosPerChar: 2 });
+        await runAdminCommand(db113, ["send-memo", "AliceNew", "m2"], { maxMemosPerChar: 2 });
+        await expect(
+          runAdminCommand(db113, ["send-memo", "AliceNew", "m3"], { maxMemosPerChar: 2 }),
+        ).rejects.toThrow(/limit 2/);
+        await runAdminCommand(db113, ["send-memo", "AliceNew", "m3-force", "--force"], { maxMemosPerChar: 2 });
+        expect(db113.countMemos(asc.character.id)).toBe(3);
+
+        // 3) adminCli list-users shares createGuildNameLookup() across same-guild rows (no N+1)
+        const g = db113.createGuild(rep.character.id, "P113Guild", "d", "n", "P113")!;
+        db113.addGuildRequest(g.id, asc.character.id);
+        db113.approveGuildRequest(g.id, "AliceNew");
+        db113.addGuildRequest(g.id, fwUp.character.id);
+        db113.approveGuildRequest(g.id, "\uff21rep113");
+        let gQueries = 0;
+        const origGetGuildName = db113.getGuildName.bind(db113);
+        db113.getGuildName = (gid: number) => {
+          gQueries++;
+          return origGetGuildName(gid);
+        };
+        const listed = await runAdminCommand(db113, ["list-users", "--limit", "50"]);
+        db113.getGuildName = origGetGuildName;
+        expect(listed).toContain("P113Guild");
+        expect(gQueries).toBe(1);
+      } finally {
+        db113.close();
+      }
+
+      // 4) Real adminCli subprocess honors --db > BNB_DB_PATH > BNB_CONFIG_FILE server.dbPath > default
+      const cfgPath = join(tmpDir, "cfg.json");
+      writeFileSync(
+        cfgPath,
+        JSON.stringify({
+          server: { dbPath: cfgDbPath },
+          economy: { maxMemosPerChar: 2 },
+        }),
+      );
+      const cliEntry = join(import.meta.dir, "..", "src", "tools", "adminCli.ts");
+      const baseEnv: Record<string, string> = {};
+      for (const [k, v] of Object.entries(process.env)) {
+        if (v !== undefined && !k.startsWith("BNB_")) baseEnv[k] = v;
+      }
+      const fromCfg = Bun.spawnSync([process.execPath, "run", cliEntry, "stats"], {
+        cwd: tmpDir,
+        env: { ...baseEnv, BNB_CONFIG_FILE: cfgPath },
+      });
+      expect(fromCfg.exitCode).toBe(0);
+      expect(fromCfg.stdout.toString()).toContain("accounts        : 4");
+      expect(existsSync(join(tmpDir, "data", "bnb_tw34.db"))).toBe(false);
+
+      // CLI main() forwards economy.maxMemosPerChar=2 to send-memo
+      const memoFail = Bun.spawnSync([process.execPath, "run", cliEntry, "send-memo", "AliceNew", "blocked"], {
+        cwd: tmpDir,
+        env: { ...baseEnv, BNB_CONFIG_FILE: cfgPath },
+      });
+      expect(memoFail.exitCode).toBe(1);
+      expect(memoFail.stderr.toString()).toContain("limit 2");
+
+      // Explicit --db overrides BNB_CONFIG_FILE server.dbPath
+      const fromFlag = Bun.spawnSync([process.execPath, "run", cliEntry, "--db", overrideDbPath, "stats"], {
+        cwd: tmpDir,
+        env: { ...baseEnv, BNB_CONFIG_FILE: cfgPath },
+      });
+      expect(fromFlag.exitCode).toBe(0);
+      expect(fromFlag.stdout.toString()).toContain("accounts        : 0");
+      expect(existsSync(overrideDbPath)).toBe(true);
+
+      // 5) Standalone UDP relay backward NTP clock jump blocks cross-IP hijack & self-heals TTL
+      const { startUdpRelay, encodeMtUdpFrame } = await import("../src/net/udp.ts");
+      const relay = await startUdpRelay("0.0.0.0", 0);
+      const makeKeepAlive = (srcKey: number) => {
+        const inner = new Uint8Array(9);
+        const dv = new DataView(inner.buffer);
+        dv.setUint32(0, srcKey, false);
+        dv.setUint32(4, 0, false);
+        inner[8] = 4; // CUDPPeerManBase keep-alive
+        return encodeMtUdpFrame(inner);
+      };
+      const makeData = (srcKey: number, dstKey: number, byte: number) => {
+        const inner = new Uint8Array(10);
+        const dv = new DataView(inner.buffer);
+        dv.setUint32(0, srcKey, false);
+        dv.setUint32(4, dstKey, false);
+        inner[8] = 1;
+        inner[9] = byte;
+        return encodeMtUdpFrame(inner);
+      };
+      const bindUdp = (host: string) =>
+        new Promise<dgram.Socket>((resolve, reject) => {
+          const sock = dgram.createSocket("udp4");
+          sock.once("error", reject);
+          sock.bind(0, host, () => resolve(sock));
+        });
+      const sockLegit = await bindUdp("127.0.0.1");
+      const sockPeer = await bindUdp("127.0.0.1");
+      const sockSpoof = await bindUdp("127.0.0.2");
+      const origNow = Date.now;
+      let fakeNow = 1_800_000_000_000;
+      Date.now = () => fakeNow;
+      try {
+        const legitMsgs: Buffer[] = [];
+        const spoofMsgs: Buffer[] = [];
+        sockLegit.on("message", (m) => legitMsgs.push(m));
+        sockSpoof.on("message", (m) => spoofMsgs.push(m));
+
+        // Legit registers authKey 0x1111 from 127.0.0.1, Peer registers 0x2222 from 127.0.0.1
+        sockLegit.send(makeKeepAlive(0x1111), relay.port, "127.0.0.1");
+        sockPeer.send(makeKeepAlive(0x2222), relay.port, "127.0.0.1");
+        await Bun.sleep(25);
+
+        // Simulate NTP stepping wall clock backward by 1 hour!
+        fakeNow -= 3_600_000;
+        // Spoofer from 127.0.0.2 attempts to hijack authKey 0x1111 during backward skew -> MUST be dropped!
+        sockSpoof.send(makeKeepAlive(0x1111), relay.port, "127.0.0.1");
+        await Bun.sleep(25);
+
+        // Peer sends data to 0x1111 -> MUST still deliver to legit 127.0.0.1 (NOT spoofer 127.0.0.2)!
+        sockPeer.send(makeData(0x2222, 0x1111, 0xab), relay.port, "127.0.0.1");
+        await Bun.sleep(30);
+        expect(legitMsgs.length).toBe(1);
+        expect(spoofMsgs.length).toBe(0);
+
+        // Because lastSeen was self-heal clamped on the backward step, advancing 61s (> PEER_TTL_MS=60s)
+        // expires the stale 127.0.0.1 binding cleanly instead of pinning it for 1 hour!
+        fakeNow += 61_000;
+        sockSpoof.send(makeKeepAlive(0x1111), relay.port, "127.0.0.1");
+        await Bun.sleep(25);
+        sockPeer.send(makeData(0x2222, 0x1111, 0xcd), relay.port, "127.0.0.1");
+        await Bun.sleep(30);
+        expect(spoofMsgs.length).toBe(1);
+      } finally {
+        Date.now = origNow;
+        sockLegit.close();
+        sockPeer.close();
+        sockSpoof.close();
+        relay.close();
+      }
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

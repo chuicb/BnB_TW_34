@@ -388,6 +388,8 @@ export async function runInspectAssets(
 export interface AdminCommandOptions {
   /** Optional permanent-consumable stacking set (built from `economy.stackConsumables` + merged shop catalog). */
   stackableItemIds?: ReadonlySet<number>;
+  /** Optional recipient memo inbox cap (defaults to `MAX_MEMOS_PER_CHAR` = 100; CLI forwards `economy.maxMemosPerChar`). */
+  maxMemosPerChar?: number;
 }
 
 export async function runAdminCommand(
@@ -396,6 +398,11 @@ export async function runAdminCommand(
   opts?: AdminCommandOptions,
 ): Promise<string> {
   const stackableItemIds = opts?.stackableItemIds;
+  const rawMemoLimit = opts?.maxMemosPerChar;
+  const maxMemosPerChar =
+    rawMemoLimit !== undefined && Number.isFinite(rawMemoLimit)
+      ? Math.max(1, Math.min(10_000, Math.trunc(rawMemoLimit)))
+      : MAX_MEMOS_PER_CHAR;
   const { positional, flags } = parseFlags(argv);
   const cmd = positional[0];
   if (!cmd || cmd === "help" || flags.has("help")) {
@@ -464,9 +471,10 @@ export async function runAdminCommand(
       if (rows.length === 0) return "(no characters)";
       const out = ["USERNAME | NICKNAME | LV | LUCCI | CASH | W/L/D | GUILD | STATUS"];
       const now = Date.now();
+      const getGuildNameCached = db.createGuildNameLookup();
       for (const r of rows) {
         const banned = r.ban_until !== null && r.ban_until > now ? "BANNED" : "OK";
-        const gName = r.guild_id > 0 ? db.getGuildName(r.guild_id) || `#${r.guild_id}` : "-";
+        const gName = r.guild_id > 0 ? getGuildNameCached(r.guild_id) || `#${r.guild_id}` : "-";
         out.push(
           `${r.username} | ${r.nickname} | ${r.level} | ${r.lucci} | ${r.cash_balance} | ${r.wins}/${r.losses}/${r.draws} | ${gName} | ${banned}`,
         );
@@ -685,9 +693,9 @@ export async function runAdminCommand(
       const from = (cleanFrom || "GM").slice(0, 20);
       const row = flags.has("force")
         ? db.addMemo(ch.id, from, body.slice(0, 200))
-        : db.tryAddMemo(ch.id, from, body.slice(0, 200));
+        : db.tryAddMemo(ch.id, from, body.slice(0, 200), maxMemosPerChar);
       if (!row) {
-        throw new Error(`Memo inbox is full for ${ch.nickname} (limit ${MAX_MEMOS_PER_CHAR}; pass --force to override)`);
+        throw new Error(`Memo inbox is full for ${ch.nickname} (limit ${maxMemosPerChar}; pass --force to override)`);
       }
       return `Delivered memo #${row.id} from ${from} to ${ch.nickname}`;
     }
@@ -964,7 +972,7 @@ export async function runAdminCommand(
 
 if (import.meta.main) {
   const raw = process.argv.slice(2);
-  let dbPath = process.env.BNB_DB_PATH?.trim() || "data/bnb_tw34.db";
+  let explicitDbPath: string | undefined;
   const forwarded: string[] = [];
   for (let i = 0; i < raw.length; i++) {
     if (raw[i] === "--") {
@@ -976,14 +984,14 @@ if (import.meta.main) {
         console.error("Missing value for flag: --db");
         process.exit(1);
       }
-      dbPath = raw[++i]!.trim();
+      explicitDbPath = raw[++i]!.trim();
     } else if (raw[i]!.startsWith("--db=")) {
       const val = raw[i]!.slice(5).trim();
       if (!val) {
         console.error("Missing value for flag: --db");
         process.exit(1);
       }
-      dbPath = val;
+      explicitDbPath = val;
     } else {
       forwarded.push(raw[i]!);
     }
@@ -1036,7 +1044,9 @@ if (import.meta.main) {
     process.exit(process.exitCode ?? 0);
   }
 
-  const cfg = loadConfig({ dbPath });
+  // Preserve documented precedence: --db > BNB_DB_PATH > BNB_CONFIG_FILE server.dbPath > default "data/bnb_tw34.db".
+  const cfg = loadConfig(explicitDbPath !== undefined ? { dbPath: explicitDbPath } : {});
+  const dbPath = cfg.dbPath;
   // Never auto-seed WELCOME2026 during offline admin commands (preserves explicit delete-coupon).
   const db = new GameDatabase(dbPath, {
     seedWelcomeCoupon: false,
@@ -1046,7 +1056,10 @@ if (import.meta.main) {
   const mergedCatalog = mergeServerCatalogs(cfg);
   const stackableItemIds = buildStackableItemIds(mergedCatalog.shopItems, cfg.economy.stackConsumables);
   try {
-    const output = await runAdminCommand(db, forwarded, { stackableItemIds });
+    const output = await runAdminCommand(db, forwarded, {
+      stackableItemIds,
+      maxMemosPerChar: cfg.economy.maxMemosPerChar,
+    });
     console.log(output);
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));

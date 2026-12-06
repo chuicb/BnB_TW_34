@@ -2366,7 +2366,8 @@ export class GameDatabase {
              FROM reports r
              JOIN characters c ON c.id = r.reporter_id
              LEFT JOIN characters tc ON r.target_char_id > 0 AND tc.id = r.target_char_id
-            WHERE COALESCE(tc.nickname, r.target_name) = ? OR r.target_name = ?
+            WHERE COALESCE(tc.nickname, r.target_name) = ? COLLATE NOCASE
+               OR r.target_name = ? COLLATE NOCASE
             ORDER BY r.id DESC
             LIMIT ?`,
         )
