@@ -769,6 +769,27 @@ export class GameDatabase {
     );
   }
 
+  /** Return up to `limit` unequipped, non-expired rows matching `(char_id, item_id)` via `idx_inventory_char_item`. */
+  public listUnequippedInventoryByItemId(
+    charId: number,
+    itemId: number,
+    now = Date.now(),
+    limit = 20,
+  ): InventoryRow[] {
+    const safeNow = Number.isFinite(now) ? Math.trunc(now) : Date.now();
+    const safeLimit = clampInt(limit, 20, 1, 5_000);
+    return this.db
+      .query(
+        `SELECT * FROM inventory
+         WHERE char_id = ? AND item_id = ?
+           AND (equip_slot < 0 OR equip_slot >= 255)
+           AND (expire_ms <= 0 OR expire_ms > ?)
+         ORDER BY uid ASC
+         LIMIT ?`,
+      )
+      .all(charId, itemId, safeNow, safeLimit) as InventoryRow[];
+  }
+
   public getInventoryByItemId(charId: number, itemId: number, now = Date.now()): InventoryRow | null {
     const safeNow = Number.isFinite(now) ? Math.trunc(now) : Date.now();
     return (
@@ -2131,33 +2152,61 @@ export class GameDatabase {
     })();
   }
 
+  /**
+   * Overflow-safe claimable proceeds sum capped just past `MAX_U32` (`4_294_967_296`).
+   * Clamping each row to `4_294_967_296` inside `LIMIT 1_000_000` cursor batches bounds every SQL `SUM()`
+   * to `<= 4.295e15 < Number.MAX_SAFE_INTEGER << INT64_MAX`, preventing both SQLite integer overflow
+   * and IEEE-754 precision loss while still completing in 1 query for all sellers under 1M sold rows.
+   */
+  private sumClaimableMarketLucci(sellerId: number): { displayTotal: number; exceedsU32: boolean; exactTotal: bigint } {
+    const maxU32Big = BigInt(MAX_U32);
+    let total = 0n;
+    let lastId = 0;
+    for (;;) {
+      const chunk = this.db
+        .query(
+          `SELECT COUNT(*) AS cnt, MAX(id) AS max_id,
+                  COALESCE(SUM(CASE WHEN price <= 0 THEN 0 WHEN price > 4294967296 THEN 4294967296 ELSE price END), 0) AS s
+           FROM (
+             SELECT id, price FROM market_listings
+             WHERE seller_id = ? AND status = 1 AND id > ?
+             ORDER BY id ASC
+             LIMIT 1000000
+           )`,
+        )
+        .get(sellerId, lastId) as { cnt: number; max_id: number | null; s: number };
+      if (!chunk || chunk.cnt === 0 || chunk.max_id === null) break;
+      total += BigInt(Math.trunc(chunk.s));
+      if (total > maxU32Big) {
+        return { displayTotal: MAX_U32, exceedsU32: true, exactTotal: total };
+      }
+      lastId = chunk.max_id;
+      if (chunk.cnt < 1_000_000) break;
+    }
+    return { displayTotal: Number(total), exceedsU32: false, exactTotal: total };
+  }
+
   public getClaimableMarketLucci(sellerId: number): number {
-    const row = this.db
-      .query("SELECT COALESCE(SUM(price), 0) AS s FROM market_listings WHERE seller_id = ? AND status = 1")
-      .get(sellerId) as { s: number };
-    return Math.min(MAX_U32, Math.max(0, row.s));
+    return this.sumClaimableMarketLucci(sellerId).displayTotal;
   }
 
   public claimMarketProceeds(sellerId: number, withdrawAmount: number): { claimed: number; remaining: number } {
     return this.db.transaction(() => {
-      // Query unclamped SQL sum so total proceeds > MAX_U32 never get silently wiped on full-u32 withdraw.
-      const sumRow = this.db
-        .query("SELECT COALESCE(SUM(price), 0) AS s FROM market_listings WHERE seller_id = ? AND status = 1")
-        .get(sellerId) as { s: number };
-      const rawTotal = Math.max(0, sumRow.s);
-      const displayTotal = Math.min(MAX_U32, rawTotal);
+      // Overflow-safe sum capped just past MAX_U32 so proceeds > MAX_U32 (even > INT64_MAX) never
+      // throw integer overflow, lose float precision, or get silently wiped on full-u32 withdraw.
+      const { displayTotal, exceedsU32, exactTotal } = this.sumClaimableMarketLucci(sellerId);
       const seller = this.getCharacterById(sellerId);
-      if (!seller || rawTotal <= 0 || !Number.isFinite(withdrawAmount)) {
+      if (!seller || exactTotal <= 0n || !Number.isFinite(withdrawAmount)) {
         return { claimed: 0, remaining: displayTotal };
       }
       // Never silently burn proceeds above MAX_U32; cap actual withdrawal to remaining wallet headroom.
       const headroom = Math.max(0, MAX_U32 - seller.lucci);
       if (headroom <= 0) return { claimed: 0, remaining: displayTotal };
-      const req = withdrawAmount === 0 ? Math.min(rawTotal, headroom) : Math.trunc(withdrawAmount);
-      if (req <= 0 || req > rawTotal || req > headroom) {
+      const req = withdrawAmount === 0 ? Math.min(displayTotal, headroom) : Math.trunc(withdrawAmount);
+      if (req <= 0 || req > headroom || (!exceedsU32 && BigInt(req) > exactTotal)) {
         return { claimed: 0, remaining: displayTotal };
       }
-      if (req === rawTotal) {
+      if (!exceedsU32 && BigInt(req) === exactTotal) {
         this.db.query("UPDATE market_listings SET status = 3 WHERE seller_id = ? AND status = 1").run(sellerId);
         this.adjustLucci(sellerId, req);
         return { claimed: req, remaining: 0 };
@@ -2177,11 +2226,13 @@ export class GameDatabase {
         for (const row of rows) {
           lastId = row.id;
           if (need <= 0) break;
+          if (row.price <= 0) continue;
           if (row.price <= need) {
             this.db.query("UPDATE market_listings SET status = 3 WHERE id = ?").run(row.id);
             need -= row.price;
           } else {
-            this.db.query("UPDATE market_listings SET price = ? WHERE id = ?").run(row.price - need, row.id);
+            // SQL-side integer subtraction preserves exact 64-bit precision even if row.price > MAX_SAFE_INTEGER.
+            this.db.query("UPDATE market_listings SET price = price - ? WHERE id = ?").run(need, row.id);
             need = 0;
           }
         }

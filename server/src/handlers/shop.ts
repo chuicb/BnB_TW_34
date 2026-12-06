@@ -548,7 +548,8 @@ export function handleBatchUpdateItemText(world: WorldState, session: ClientSess
 
 /** C->S 280 (sub_618615): Request fxstock.ini SmartStream -> S->C 65 (direct SmartStream). */
 export function handleRequestFxStock(world: WorldState, session: ClientSession): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || !session.primary) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const p65 = PacketWriter.withOpcode(65, 3);
   p65.smartStream(world.shopStockStream.encoded);
   session.send(p65);
@@ -1256,6 +1257,8 @@ export function handleUpdateIntro(world: WorldState, session: ClientSession, r: 
  * Note: CStage base case 224 (sub_4DB992) reads 0 bytes safely if received before MyPage mounts.
  */
 export function handleMyPageShopSync(world: WorldState, session: ClientSession): void {
+  if (!session.isAuthenticated || !session.primary) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   const w = PacketWriter.withOpcode(224, 3);
   w.u8(1);
   w.u32(world.shopStockStream.streamHash);

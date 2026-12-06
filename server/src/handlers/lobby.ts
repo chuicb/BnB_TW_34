@@ -270,7 +270,8 @@ export function handleRoomInviteReply(world: WorldState, session: ClientSession,
 
 /** C->S 319: Request Shop transition -> S->C 261 (sub_577CA3: u8 1 = ok!). */
 export function handleRequestShopRedirect(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated) return;
+  if (!session.isAuthenticated || !session.primary) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   if (r.remaining >= 1) r.u8(); // subParam (0=shop, 1=market)
   if (session.roomId !== null) {
     const rm = world.getRoom(session.roomChannelId ?? session.channelId, session.roomId);
@@ -362,7 +363,8 @@ export function handleRequestSquareRedirect(world: WorldState, session: ClientSe
 
 /** C->S 389: Returning from Square back to Lobby -> S->C 13 (stage 11). */
 export function handleReturnFromSquare(world: WorldState, session: ClientSession): void {
-  if (!session.isAuthenticated || session.roomId !== null) return;
+  if (!session.isAuthenticated || !session.primary || session.roomId !== null) return;
+  if (!world.allowQueryBurst(session.primary.account.id)) return;
   if (session.service === "square" || session.squareSlot >= 0) {
     leaveSquare(world, session);
   }

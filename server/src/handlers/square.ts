@@ -639,11 +639,15 @@ export function handleSquareChallengeReply(world: WorldState, session: ClientSes
 /** C->S 390 / 391: Create/quick-join PK battle room directly from Square -> S->C 352. */
 export function handleSquareRoomShortcut(world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated || session.squareSlot < 0 || session.roomId !== null) return;
+  const p = session.primary;
   const now = Date.now();
-  if (session.lastSquareRoomAt > 0 && now - session.lastSquareRoomAt < world.config.rateLimits.squareRoomCooldownMs) {
+  const lastAt = Math.max(session.lastSquareRoomAt, p ? (world.lastSquareRoomByCharId.get(p.character.id) ?? 0) : 0);
+  if (lastAt > 0 && now - lastAt < world.config.rateLimits.squareRoomCooldownMs) {
+    world.metrics.squareRoomRateLimited++;
     return;
   }
   session.lastSquareRoomAt = now;
+  if (p) world.setBoundedCharEntry(world.lastSquareRoomByCharId, p.character.id, now);
 
   const ch = resolveSquareTargetChannel(world, session);
   if (!ch) return;

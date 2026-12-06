@@ -174,6 +174,7 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
   const now = Date.now();
   const lastAt = Math.max(session.lastMegaphoneAt, world.lastMegaphoneByCharId.get(sender.character.id) ?? 0);
   if (lastAt > 0 && now - lastAt < world.config.rateLimits.megaphoneCooldownMs) {
+    world.metrics.megaphoneRateLimited++;
     return;
   }
   // Charge the global megaphone Lucci fee atomically inside a transaction.
@@ -468,6 +469,7 @@ export function handleReportPlayer(world: WorldState, session: ClientSession, r:
   const now = Date.now();
   const lastAt = Math.max(session.lastReportAt, world.lastReportByCharId.get(p.character.id) ?? 0);
   if (lastAt > 0 && now - lastAt < world.config.rateLimits.reportCooldownMs) {
+    world.metrics.reportRateLimited++;
     return;
   }
   const targetName = r.remaining >= 2 ? r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32) : "";

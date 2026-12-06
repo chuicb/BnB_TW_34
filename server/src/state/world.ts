@@ -64,6 +64,9 @@ export interface WorldMetrics {
   authRateLimited: number;
   couponRateLimited: number;
   qmarkRateLimited: number;
+  megaphoneRateLimited: number;
+  reportRateLimited: number;
+  squareRoomRateLimited: number;
 }
 
 export interface AuthTokenEntry {
@@ -270,6 +273,8 @@ export class WorldState {
   public readonly lastMegaphoneByCharId = new Map<number, number>();
   /** Per-character player-report cooldown tracker (survives socket reconnect). */
   public readonly lastReportByCharId = new Map<number, number>();
+  /** Per-character Square battle-room shortcut cooldown tracker (survives socket reconnect). */
+  public readonly lastSquareRoomByCharId = new Map<number, number>();
   /** Per-account coupon redemption attempt timestamps (sliding window, isolated per server instance). */
   public readonly couponAttemptsByAccount = new Map<number, number[]>();
   public readonly chatAttemptsByAccount = new Map<number, number[]>();
@@ -335,6 +340,9 @@ export class WorldState {
     authRateLimited: 0,
     couponRateLimited: 0,
     qmarkRateLimited: 0,
+    megaphoneRateLimited: 0,
+    reportRateLimited: 0,
+    squareRoomRateLimited: 0,
   };
   /** Square PK / shortcut room reservations: "roomId:roomKey" -> { channelId, allowedCharIds (empty = open) }. */
   public readonly squareReservedRooms = new Map<
@@ -503,6 +511,12 @@ export class WorldState {
       `bnb_coupon_rate_limited_total ${snap.counters.couponRateLimited}`,
       `# TYPE bnb_qmark_rate_limited_total counter`,
       `bnb_qmark_rate_limited_total ${snap.counters.qmarkRateLimited}`,
+      `# TYPE bnb_megaphone_rate_limited_total counter`,
+      `bnb_megaphone_rate_limited_total ${snap.counters.megaphoneRateLimited}`,
+      `# TYPE bnb_report_rate_limited_total counter`,
+      `bnb_report_rate_limited_total ${snap.counters.reportRateLimited}`,
+      `# TYPE bnb_square_room_rate_limited_total counter`,
+      `bnb_square_room_rate_limited_total ${snap.counters.squareRoomRateLimited}`,
     ];
     return `${lines.join("\n")}\n`;
   }
@@ -898,6 +912,10 @@ export class WorldState {
     const reportCutoff = now - Math.max(60_000, rl.reportCooldownMs);
     for (const [k, ts] of this.lastReportByCharId) {
       if (ts < reportCutoff) this.lastReportByCharId.delete(k);
+    }
+    const squareRoomCutoff = now - Math.max(60_000, rl.squareRoomCooldownMs);
+    for (const [k, ts] of this.lastSquareRoomByCharId) {
+      if (ts < squareRoomCutoff) this.lastSquareRoomByCharId.delete(k);
     }
     const couponCutoff = now - rl.couponWindowMs;
     for (const [k, arr] of this.couponAttemptsByAccount) {

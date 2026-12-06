@@ -48,7 +48,7 @@ import {
   writeStockContainer,
   writeUserSummary,
 } from "../codec/structs.ts";
-import { isInventoryEquipped, isInventoryExpired, MAX_U32 } from "../db/database.ts";
+import { type InventoryRow, isInventoryEquipped, isInventoryExpired, MAX_U32 } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import { type GameRoom, type RoomSlot, SQUARE_RESERVATION_TTL_MS, type WorldState } from "../state/world.ts";
 import { pushShopLucci } from "./common.ts";
@@ -1485,21 +1485,20 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
     // CA.exe sub_5C8912 + sub_64E4AD sends item_id (NOT SQLite uid); match item_id first, then uid
     // so long-running DB uids (>= 1001) never collide with item_ids; skip already-picked rows.
     const now = Date.now();
-    const owned = world.db.getInventory(mySlot.charId);
     const pickedUids = new Set<number>();
+    const candidatesByItemId = new Map<number, InventoryRow[]>();
     const items: Array<{ itemUid: number; itemId: number; quantity: number; expireDate: Date | null }> = [];
     for (let i = 0; i < count; i++) {
       if (r.remaining < 20) break;
       const rawId = r.u32();
       r.raw(16); // SYSTEMTIME
-      const byItemId = owned.find(
-        (row) =>
-          row.item_id === rawId &&
-          !pickedUids.has(row.uid) &&
-          !isInventoryEquipped(row) &&
-          !isInventoryExpired(row, now),
-      );
-      const inv = byItemId ?? owned.find((row) => row.uid === rawId && !pickedUids.has(row.uid));
+      let cands = candidatesByItemId.get(rawId);
+      if (cands === undefined) {
+        cands = world.db.listUnequippedInventoryByItemId(mySlot.charId, rawId, now, count);
+        candidatesByItemId.set(rawId, cands);
+      }
+      const byItemId = cands.find((row) => !pickedUids.has(row.uid));
+      const inv = byItemId ?? (pickedUids.has(rawId) ? null : world.db.getInventoryItem(mySlot.charId, rawId));
       if (!inv) continue;
       const def = world.shopItemMap.get(inv.item_id);
       if (!def || !def.marketable) continue;

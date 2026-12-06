@@ -27983,4 +27983,298 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv101.stop();
     }
   });
+
+  test("118) Phase 102: final CS 280/298/305/319/389 allowQueryBurst + auth guard, indexed CS 100 offer lookup, overflow-safe >INT64_MAX market SUM, reconnect-safe CS 390 cooldown, 23 Prometheus counters & config.example.json parity", async () => {
+    // 1) config.example.json 100% parity for economy(30), settlement(19), rateLimits(21) & check-config summary
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    const exRaw = JSON.parse(readFileSync(join(import.meta.dir, "..", "config.example.json"), "utf8")) as {
+      economy: Record<string, unknown>;
+      settlement: Record<string, unknown>;
+      rateLimits: Record<string, unknown>;
+    };
+    expect(Object.keys(exRaw.economy).length).toBe(30);
+    expect(Object.keys(exRaw.settlement).length).toBe(19);
+    expect(Object.keys(exRaw.rateLimits).length).toBe(21);
+    const chk = runCheckConfig("config.example.json");
+    expect(chk).toContain("query=120/10000ms pwd=5 udp=300/s");
+
+    const srv102 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        extraShopItems: [
+          {
+            itemId: 9101,
+            category: 10,
+            name: "P102TestA",
+            resourceName: "Icon/Set_defaulticon",
+            desc: "test",
+            price: 100,
+            currency: "lucci",
+            quantity: 1,
+            days: 0,
+            marketable: true,
+            sellBackLucci: 50,
+          },
+          {
+            itemId: 9102,
+            category: 10,
+            name: "P102TestB",
+            resourceName: "Icon/Set_defaulticon",
+            desc: "test",
+            price: 100,
+            currency: "lucci",
+            quantity: 1,
+            days: 0,
+            marketable: true,
+            sellBackLucci: 50,
+          },
+        ],
+        rateLimits: {
+          ...defCfg.rateLimits,
+          queryWindowMs: 60_000,
+          maxQueriesPerWindow: 4,
+          megaphoneCooldownMs: 60_000,
+          reportCooldownMs: 60_000,
+          squareRoomCooldownMs: 60_000,
+        },
+      }),
+    );
+    const waitNone = async (cli: TestClient, opcode: number, ms = 40) => {
+      expect(await cli.waitOpcode(opcode, ms).then(() => true, () => false)).toBe(false);
+    };
+    const openClients: TestClient[] = [];
+    try {
+      // 2a) Unauthenticated CS 298 / CS 305 must NOT emit SC 224
+      const unauth = await TestClient.open(srv102.ports.channelTcp);
+      openClients.push(unauth);
+      unauth.send(PacketWriter.withOpcode(298, 2));
+      unauth.send(PacketWriter.withOpcode(305, 2));
+      await waitNone(unauth, 224, 40);
+      unauth.close();
+
+      // 2b) Final 4 allowQueryBurst sites: CS 280, CS 298/305, CS 319, CS 389 (maxQueriesPerWindow=4)
+      const uA = await loginAndEnterChannel(srv102, "p102_a", "pw102", 1);
+      const uB = await loginAndEnterChannel(srv102, "p102_b", "pw102", 1);
+      openClients.push(uA.chClient, uB.chClient);
+      const chB = srv102.db.getCharacterByNickname("p102_b")!;
+
+      const q0 = srv102.world.metrics.queryRateLimited;
+      uA.chClient.send(PacketWriter.withOpcode(280, 2));
+      await uA.chClient.waitOpcode(65);
+      uA.chClient.send(PacketWriter.withOpcode(298, 2));
+      await uA.chClient.waitOpcode(224);
+      uA.chClient.send(PacketWriter.withOpcode(319, 2));
+      await uA.chClient.waitOpcode(261);
+      uA.chClient.send(PacketWriter.withOpcode(389, 2));
+      await uA.chClient.waitOpcode(13);
+      expect(srv102.world.metrics.queryRateLimited).toBe(q0);
+
+      // Quota (4/4) exhausted -> CS 280, 298, 305, 319, 389 are all dropped (+5 queryRateLimited)
+      uA.chClient.send(PacketWriter.withOpcode(280, 2));
+      uA.chClient.send(PacketWriter.withOpcode(298, 2));
+      uA.chClient.send(PacketWriter.withOpcode(305, 2));
+      uA.chClient.send(PacketWriter.withOpcode(319, 2));
+      uA.chClient.send(PacketWriter.withOpcode(389, 2));
+      await new Promise((r) => setTimeout(r, 40));
+      expect(srv102.world.metrics.queryRateLimited).toBe(q0 + 5);
+
+      // 3) Indexed CS 100 action=3 exchange offer lookup (zero db.getInventory full scans)
+      const now = Date.now();
+      // Equipped row & expired row of 9101 must be skipped; two unequipped valid rows picked in ascending uid
+      const eqRow = srv102.db.addInventoryItem(chB.id, 9101, 1, 0, "", 0);
+      const expRow = srv102.db.addInventoryItem(chB.id, 9101, 1, now - 5_000, "", 0xff);
+      const ok1 = srv102.db.addInventoryItem(chB.id, 9101, 1, 0, "", 0xff);
+      const ok2 = srv102.db.addInventoryItem(chB.id, 9101, 1, 0, "", 0xff);
+      const byUidRow = srv102.db.addInventoryItem(chB.id, 9102, 1, 0, "", 0xff);
+      expect(srv102.db.listUnequippedInventoryByItemId(chB.id, 9101, now, 20).map((r) => r.uid)).toEqual([
+        ok1.uid,
+        ok2.uid,
+      ]);
+
+      const mkEx = PacketWriter.withOpcode(75, 2);
+      mkEx.str("p102 ex").str("").u8(2).u8(1).u8(0).u32(1);
+      uB.chClient.send(mkEx);
+      const r82 = (await uB.chClient.waitOpcode(82)).reader;
+      expect(r82.u8()).toBe(0);
+      const exRid = r82.u16();
+      const exRoom = srv102.world.getRoom(1, exRid)!;
+      exRoom.kind = "exchange";
+
+      let fullScanCalls = 0;
+      const origGetInv = srv102.db.getInventory.bind(srv102.db);
+      srv102.db.getInventory = (charId: number) => {
+        fullScanCalls++;
+        return origGetInv(charId);
+      };
+      try {
+        const offer = PacketWriter.withOpcode(100, 2);
+        // 6 entries: 9101 (ok1), 9101 (ok2), 9101 (none left -> skipped), eqRow.uid (equipped -> skipped), expRow.uid (expired -> skipped), byUidRow.uid (uid fallback)
+        offer.u8(3).u32(100).u8(6);
+        const ids = [9101, 9101, 9101, eqRow.uid, expRow.uid, byUidRow.uid];
+        const zeroTime = new Uint8Array(16);
+        for (const id of ids) {
+          offer.u32(id).raw(zeroTime);
+        }
+        uB.chClient.send(offer);
+        await uB.chClient.waitOpcode(130);
+        const picked = exRoom.slots[0]?.exchangeOffer?.items.map((it) => it.itemUid) ?? [];
+        expect(picked).toEqual([ok1.uid, ok2.uid, byUidRow.uid]);
+        expect(fullScanCalls).toBe(0);
+
+        // count=0 offer clear also performs zero full inventory scans
+        const clr = PacketWriter.withOpcode(100, 2);
+        clr.u8(3).u32(0).u8(0);
+        uB.chClient.send(clr);
+        await uB.chClient.waitOpcode(130);
+        expect(exRoom.slots[0]?.exchangeOffer?.items.length).toBe(0);
+        expect(fullScanCalls).toBe(0);
+      } finally {
+        srv102.db.getInventory = origGetInv;
+      }
+
+      // 4) Overflow-safe market proceeds sum (> INT64_MAX = 9.223e18 without SQLite integer overflow or float64 drift)
+      srv102.db.db.query("DELETE FROM market_listings WHERE seller_id = ?").run(chB.id);
+      srv102.db.db.query("UPDATE characters SET lucci = 0 WHERE id = ?").run(chB.id);
+      const rZero = srv102.db.db
+        .query(
+          `INSERT INTO market_listings
+             (seller_id, item_id, main_cat, sub_cat, price, quantity, item_expire_ms, custom_text, status, expires_at, created_at)
+           VALUES (?, 9101, 0, 0, 0, 1, 0, '', 1, ?, ?)`,
+        )
+        .run(chB.id, now + 60_000, now);
+      const rBig1 = srv102.db.db
+        .query(
+          `INSERT INTO market_listings
+             (seller_id, item_id, main_cat, sub_cat, price, quantity, item_expire_ms, custom_text, status, expires_at, created_at)
+           VALUES (?, 9101, 0, 0, 9000000000000000000, 1, 0, '', 1, ?, ?)`,
+        )
+        .run(chB.id, now + 60_000, now);
+      const rBig2 = srv102.db.db
+        .query(
+          `INSERT INTO market_listings
+             (seller_id, item_id, main_cat, sub_cat, price, quantity, item_expire_ms, custom_text, status, expires_at, created_at)
+           VALUES (?, 9101, 0, 0, 9000000000000000000, 1, 0, '', 1, ?, ?)`,
+        )
+        .run(chB.id, now + 60_000, now);
+      expect(Number(rZero.lastInsertRowid)).toBeGreaterThan(0);
+      expect(srv102.db.getClaimableMarketLucci(chB.id)).toBe(0xffff_ffff);
+
+      const partialBig = srv102.db.claimMarketProceeds(chB.id, 1_234);
+      expect(partialBig).toEqual({ claimed: 1_234, remaining: 0xffff_ffff });
+      const big1Txt = (
+        srv102.db.db.query("SELECT CAST(price AS TEXT) AS p FROM market_listings WHERE id = ?").get(Number(rBig1.lastInsertRowid)) as {
+          p: string;
+        }
+      ).p;
+      const big2Txt = (
+        srv102.db.db.query("SELECT CAST(price AS TEXT) AS p FROM market_listings WHERE id = ?").get(Number(rBig2.lastInsertRowid)) as {
+          p: string;
+        }
+      ).p;
+      expect(big1Txt).toBe("8999999999999998766");
+      expect(big2Txt).toBe("9000000000000000000");
+
+      // withdrawAmount=0 (claim all within MAX_U32 headroom) preserves surplus above MAX_U32
+      srv102.db.db.query("DELETE FROM market_listings WHERE seller_id = ?").run(chB.id);
+      srv102.db.db.query("UPDATE characters SET lucci = 0 WHERE id = ?").run(chB.id);
+      for (let i = 0; i < 2; i++) {
+        srv102.db.db
+          .query(
+            `INSERT INTO market_listings
+               (seller_id, item_id, main_cat, sub_cat, price, quantity, item_expire_ms, custom_text, status, expires_at, created_at)
+             VALUES (?, 9101, 0, 0, 3000000000, 1, 0, '', 1, ?, ?)`,
+          )
+          .run(chB.id, now + 60_000, now);
+      }
+      const capClaim = srv102.db.claimMarketProceeds(chB.id, 0);
+      expect(capClaim).toEqual({ claimed: 0xffff_ffff, remaining: 6_000_000_000 - 0xffff_ffff });
+
+      // Normal exact full withdraw clears status=1 cleanly
+      srv102.db.db.query("DELETE FROM market_listings WHERE seller_id = ?").run(chB.id);
+      srv102.db.db.query("UPDATE characters SET lucci = 100 WHERE id = ?").run(chB.id);
+      srv102.db.db
+        .query(
+          `INSERT INTO market_listings
+             (seller_id, item_id, main_cat, sub_cat, price, quantity, item_expire_ms, custom_text, status, expires_at, created_at)
+           VALUES (?, 9101, 0, 0, 500, 1, 0, '', 1, ?, ?)`,
+        )
+        .run(chB.id, now + 60_000, now);
+      expect(srv102.db.claimMarketProceeds(chB.id, 500)).toEqual({ claimed: 500, remaining: 0 });
+
+      // 5) Reconnect-safe CS 390 Square shortcut cooldown + 3 new Prometheus cooldown counters (23 total)
+      const sendMega = (text: string) => {
+        const w = PacketWriter.withOpcode(72, 2);
+        w.u8(0).u8(1).u8(1).str(text);
+        uA.chClient.send(w);
+      };
+      sendMega("first mega");
+      await uA.chClient.waitOpcode(80);
+      sendMega("second mega blocked");
+      await waitNone(uA.chClient, 80, 40);
+      expect(srv102.world.metrics.megaphoneRateLimited).toBe(1);
+
+      const sendRep = (desc: string) => {
+        const w = PacketWriter.withOpcode(105, 2);
+        w.str("p102_b").u16(1).u8(0).str(desc).u8(0);
+        uA.chClient.send(w);
+      };
+      sendRep("first report");
+      sendRep("second report blocked");
+      await new Promise((r) => setTimeout(r, 40));
+      expect(srv102.world.metrics.reportRateLimited).toBe(1);
+
+      const sq1 = await TestClient.open(srv102.ports.squareTcp);
+      openClients.push(sq1);
+      const authSq1 = PacketWriter.withOpcode(6, 2);
+      authSq1.u8(1).str("p102_a").u32(uA.authKey);
+      sq1.send(authSq1);
+      await sq1.waitOpcode(327);
+      sq1.send(PacketWriter.withOpcode(390, 2));
+      await sq1.waitOpcode(352);
+      sq1.close();
+      await new Promise((r) => setTimeout(r, 30));
+
+      // Reconnect a brand-new Square TCP socket for the same character -> CS 390 is STILL throttled!
+      const sq2 = await TestClient.open(srv102.ports.squareTcp);
+      openClients.push(sq2);
+      const authSq2 = PacketWriter.withOpcode(6, 2);
+      authSq2.u8(1).str("p102_a").u32(uA.authKey);
+      sq2.send(authSq2);
+      await sq2.waitOpcode(327);
+      sq2.send(PacketWriter.withOpcode(390, 2));
+      await waitNone(sq2, 352, 40);
+      expect(srv102.world.metrics.squareRoomRateLimited).toBe(1);
+      expect(srv102.world.lastSquareRoomByCharId.size).toBe(1);
+
+      // Prometheus metrics export all 3 new cooldown counters (23 total counters)
+      const prom = srv102.world.formatPrometheusMetrics();
+      expect(prom).toContain("bnb_megaphone_rate_limited_total 1");
+      expect(prom).toContain("bnb_report_rate_limited_total 1");
+      expect(prom).toContain("bnb_square_room_rate_limited_total 1");
+      expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(23);
+
+      // pruneRateLimitTrackers clears expired lastSquareRoomByCharId
+      srv102.world.pruneRateLimitTrackers(Date.now() + 120_000);
+      expect(srv102.world.lastSquareRoomByCharId.size).toBe(0);
+    } finally {
+      for (const c of openClients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv102.stop();
+    }
+  });
 });

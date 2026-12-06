@@ -23,7 +23,16 @@
     "marketListingDays": 3,
     "expPerLevel": 1000,
     "matchTimeLimitSec": 180,
-    "maxInventoryItems": 2000
+    "maxInventoryItems": 2000,
+    "stackConsumables": false,
+    "guildInitialMemberLimit": 50,
+    "maxBrickRewardsPerRound": 40,
+    "maxRoomsPerChannel": 255,
+    "maxMemosPerChar": 100,
+    "maxUnclaimedGiftsPerChar": 255,
+    "gmMaxGrantAmount": 9999999,
+    "hostIdleWarnMs": 30000,
+    "hostIdleTransferGraceMs": 15000
   },
   "settlement": {
     "winExp": 120,
@@ -63,7 +72,11 @@
     "maxChatPerWindow": 20,
     "socialWindowMs": 10000,
     "maxMemosPerWindow": 15,
-    "maxInvitesPerWindow": 20
+    "maxInvitesPerWindow": 20,
+    "queryWindowMs": 10000,
+    "maxQueriesPerWindow": 120,
+    "maxPasswordChangesPerWindow": 5,
+    "maxUdpPacketsPerSec": 300
   },
   "starterItems": [
     { "itemId": 1001, "quantity": 20 },
