@@ -640,9 +640,10 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
 /** C->S 123 (L80308: u8 slotIdx, str text): In-game speech bubble -> S->C 25 (sub_4CB8F4: str text, u8 isSysKey=0). */
 export function handleGameBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || r.remaining < 3) return;
+  if (!room || !session.primary || r.remaining < 3) return;
   r.u8(); // slotIdx (sender)
   const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120));
+  if (!world.allowChatBurst(session.primary.account.id)) return;
   const w = PacketWriter.withOpcode(25, 3);
   w.str(text);
   w.u8(0); // 0 = literal string (non-zero triggers csysstr/csysqstr key lookup in sub_4CB8F4)

@@ -231,6 +231,9 @@ export class WorldState {
   public readonly lastReportByCharId = new Map<number, number>();
   /** Per-account coupon redemption attempt timestamps (sliding window, isolated per server instance). */
   public readonly couponAttemptsByAccount = new Map<number, number[]>();
+  public readonly chatAttemptsByAccount = new Map<number, number[]>();
+  public readonly memoAttemptsByAccount = new Map<number, number[]>();
+  public readonly inviteAttemptsByAccount = new Map<number, number[]>();
   /** Per-IP failed login attempt timestamps (sliding window against password stuffing). */
   public readonly loginFailuresByIp = new Map<string, number[]>();
   /** Per-IP unauthenticated account registration timestamps (sliding window against account flood). */
@@ -603,6 +606,48 @@ export class WorldState {
   }
 
   /** Prune expired entries from per-character/account/IP rate-limit trackers to keep memory bounded. */
+  /** Consume one slot in a per-account sliding-window limiter (`maxCount <= 0` disables limiting). */
+  public consumeSlidingWindow(
+    tracker: Map<number, number[]>,
+    key: number,
+    windowMs: number,
+    maxCount: number,
+    now = Date.now(),
+  ): boolean {
+    if (maxCount <= 0) return true;
+    const cutoff = now - Math.max(1, windowMs);
+    const prev = tracker.get(key);
+    const recent = prev ? prev.filter((ts) => ts > cutoff && ts <= now) : [];
+    if (recent.length >= maxCount) {
+      tracker.set(key, recent);
+      return false;
+    }
+    recent.push(now);
+    tracker.set(key, recent);
+    return true;
+  }
+
+  public allowChatBurst(accountId: number, now = Date.now()): boolean {
+    const rl = this.config.rateLimits;
+    return this.consumeSlidingWindow(this.chatAttemptsByAccount, accountId, rl.chatWindowMs, rl.maxChatPerWindow, now);
+  }
+
+  public allowMemoBurst(accountId: number, now = Date.now()): boolean {
+    const rl = this.config.rateLimits;
+    return this.consumeSlidingWindow(this.memoAttemptsByAccount, accountId, rl.socialWindowMs, rl.maxMemosPerWindow, now);
+  }
+
+  public allowInviteBurst(accountId: number, now = Date.now()): boolean {
+    const rl = this.config.rateLimits;
+    return this.consumeSlidingWindow(
+      this.inviteAttemptsByAccount,
+      accountId,
+      rl.socialWindowMs,
+      rl.maxInvitesPerWindow,
+      now,
+    );
+  }
+
   public pruneRateLimitTrackers(now = Date.now()): void {
     const rl = this.config.rateLimits;
     const qmarkCutoff = now - Math.max(60_000, rl.qmarkCooldownMs);
@@ -626,6 +671,20 @@ export class WorldState {
       const kept = arr.filter((ts) => ts >= couponCutoff);
       if (kept.length === 0) this.couponAttemptsByAccount.delete(k);
       else if (kept.length !== arr.length) this.couponAttemptsByAccount.set(k, kept);
+    }
+    const chatCutoff = now - rl.chatWindowMs;
+    for (const [k, arr] of this.chatAttemptsByAccount) {
+      const kept = arr.filter((ts) => ts >= chatCutoff);
+      if (kept.length === 0) this.chatAttemptsByAccount.delete(k);
+      else if (kept.length !== arr.length) this.chatAttemptsByAccount.set(k, kept);
+    }
+    const socialCutoff = now - rl.socialWindowMs;
+    for (const map of [this.memoAttemptsByAccount, this.inviteAttemptsByAccount]) {
+      for (const [k, arr] of map) {
+        const kept = arr.filter((ts) => ts >= socialCutoff);
+        if (kept.length === 0) map.delete(k);
+        else if (kept.length !== arr.length) map.set(k, kept);
+      }
     }
     const loginCutoff = now - rl.loginWindowMs;
     for (const [ip, arr] of this.loginFailuresByIp) {

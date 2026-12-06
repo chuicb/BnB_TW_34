@@ -142,6 +142,7 @@ export function handleDirectInvite(world: WorldState, session: ClientSession, r:
   if (!p || r.remaining < 3) return;
   const kind = r.u8();
   const targetName = r.str().trim();
+  if (!world.allowInviteBurst(p.account.id)) return;
   const target = world.findOnlineByNicknameOnService(targetName, "channel");
   if (!target || target === session) {
     // sub_4D185E case 5: AskExNoUser (str targetName)

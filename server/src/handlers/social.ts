@@ -132,6 +132,11 @@ export function handleSendMemo(world: WorldState, session: ClientSession, r: Pac
     session.send(w);
     return;
   }
+  if (!world.allowMemoBurst(p.account.id)) {
+    w.u8(14); // throttle cleanly without hanging client dialog
+    session.send(w);
+    return;
+  }
   if (world.db.countMemos(receiver.id) >= 100) {
     w.u8(14); // BoxFull
     session.send(w);
@@ -322,6 +327,7 @@ export function handleCouplePropose(world: WorldState, session: ClientSession, r
   const ringType = Math.max(1, Math.min(6, rawRing || 1));
   const p = session.players[playerIdx];
   if (!p) return;
+  if (!world.allowInviteBurst(p.account.id)) return;
 
   if (!targetName) {
     sendCoupleProposeAck(session, playerIdx, 4, targetName); // InvalidID
@@ -1109,6 +1115,7 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
   if (fresh.guild_id <= 0 || fresh.guild_grade <= 0 || fresh.guild_grade > 2) return;
+  if (!world.allowInviteBurst(p.account.id)) return;
   if (r.remaining >= 8) {
     r.u32();
     r.u32();

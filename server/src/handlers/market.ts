@@ -192,7 +192,12 @@ export function handleMarketBuy(world: WorldState, session: ClientSession, r: Pa
   const p = session.primary;
   if (!p || r.remaining < 4) return;
   const listingId = r.u32();
-  const res = world.db.buyMarketListing(p.character.id, listingId, world.config.economy.marketTaxBps);
+  const res = world.db.buyMarketListing(
+    p.character.id,
+    listingId,
+    world.config.economy.marketTaxBps,
+    world.config.economy.maxInventoryItems,
+  );
   const w = PacketWriter.withOpcode(288, 3);
   if (!res.ok) {
     const fresh = world.db.getCharacterById(p.character.id) ?? p.character;

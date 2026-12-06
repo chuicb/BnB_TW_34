@@ -151,6 +151,8 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
     if (!freshAcc || !freshCh) return 1;
     // Re-verify guild master requirement inside the transaction to prevent TOCTOU charges.
     if (def.category === 39 && (freshCh.guild_id <= 0 || freshCh.guild_grade !== 1)) return 1;
+    const grantCount = expandedPkg && expandedPkg.length > 0 ? expandedPkg.length : 1;
+    if (world.db.countInventoryItems(freshCh.id) + grantCount > world.config.economy.maxInventoryItems) return 1;
     if (def.currency === "cash") {
       if (freshAcc.cash_balance < def.price) return 5;
       world.db.adjustCash(freshAcc.id, -def.price);
@@ -267,6 +269,7 @@ function claimPendingGift(world: WorldState, charId: number, giftId: number): bo
       isTimed: Boolean(def && def.days > 0),
       quantity: def?.quantity ?? 1,
       bundleItems: bundleItems ?? undefined,
+      maxInventoryItems: world.config.economy.maxInventoryItems,
     }) !== null
   );
 }
@@ -602,7 +605,11 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
     }
   }
 
-  const res = world.db.redeemCoupon(p.account.id, target.id, code, { bundleItems, now });
+  const res = world.db.redeemCoupon(p.account.id, target.id, code, {
+    bundleItems,
+    now,
+    maxInventoryItems: world.config.economy.maxInventoryItems,
+  });
   if (!res.ok) {
     // Map DB errCode (1=not found, 2=exhausted/expired, 3=already redeemed) -> TW sub_588A62 dialog code
     const twCode = res.errCode === 1 ? 6 : res.errCode === 2 ? 5 : res.errCode === 3 ? 2 : 99;
@@ -1064,6 +1071,11 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
 
   const reward = world.db.db.transaction(() => {
     const ticket = gachaItemId > 0 ? world.db.getInventoryByItemId(p.character.id, gachaItemId, now) : null;
+    const isValidTicket = Boolean(ticket && !isInventoryExpired(ticket, now));
+    const netDelta = isValidTicket && ticket!.quantity <= 1 ? 0 : 1;
+    if (world.db.countInventoryItems(p.character.id) + netDelta > world.config.economy.maxInventoryItems) {
+      return null;
+    }
     if (ticket && !isInventoryExpired(ticket, now)) {
       if (!world.db.consumeOneInventoryItem(p.character.id, ticket.uid)) return null;
     } else if (ticket && isInventoryExpired(ticket, now)) {
@@ -1165,6 +1177,10 @@ export function handleShopExtQuery(
     const ok = world.db.db.transaction((): boolean => {
       const hammerInv = world.db.getInventoryByItemId(target.character.id, hammerItemId, now);
       if (!hammerInv || isInventoryExpired(hammerInv, now)) return false;
+      const netDelta = hammerInv.quantity <= 1 ? 0 : 1;
+      if (world.db.countInventoryItems(target.character.id) + netDelta > world.config.economy.maxInventoryItems) {
+        return false;
+      }
       if (!world.db.consumeOneInventoryItem(target.character.id, hammerInv.uid)) return false;
       world.db.addInventoryItem(target.character.id, prize.itemId, Math.max(1, prize.quantity), expireMs);
       return true;

@@ -681,6 +681,11 @@ export class GameDatabase {
       .all(charId) as InventoryRow[];
   }
 
+  public countInventoryItems(charId: number): number {
+    const row = this.db.query("SELECT COUNT(*) AS c FROM inventory WHERE char_id = ?").get(charId) as { c: number };
+    return row.c;
+  }
+
   public getInventoryItem(charId: number, uid: number): InventoryRow | null {
     return (
       (this.db
@@ -903,6 +908,7 @@ export class GameDatabase {
       isTimed?: boolean;
       quantity?: number;
       bundleItems?: Array<{ itemId: number; quantity: number; days: number }>;
+      maxInventoryItems?: number;
     },
   ): GiftRow | null {
     return this.db.transaction(() => {
@@ -913,6 +919,12 @@ export class GameDatabase {
         )
         .get(giftId, charId, now) as GiftRow | null;
       if (!gift) return null;
+      const grantCount = opts?.bundleItems && opts.bundleItems.length > 0 ? opts.bundleItems.length : 1;
+      const maxCap =
+        opts?.maxInventoryItems !== undefined && Number.isFinite(opts.maxInventoryItems)
+          ? Math.max(0, Math.trunc(opts.maxInventoryItems))
+          : 0;
+      if (maxCap > 0 && this.countInventoryItems(charId) + grantCount > maxCap) return null;
       const upd = this.db
         .query("UPDATE gifts SET claimed = 1 WHERE id = ? AND to_char_id = ? AND claimed = 0")
         .run(giftId, charId);
@@ -954,7 +966,11 @@ export class GameDatabase {
     accountId: number,
     targetCharId: number,
     code: string,
-    opts?: { bundleItems?: Array<{ itemId: number; quantity: number; days: number }>; now?: number },
+    opts?: {
+      bundleItems?: Array<{ itemId: number; quantity: number; days: number }>;
+      now?: number;
+      maxInventoryItems?: number;
+    },
   ): { ok: true; item: InventoryRow; items: InventoryRow[]; days: number } | { ok: false; errCode: number } {
     return this.db.transaction(() => {
       const now = opts?.now !== undefined && Number.isFinite(opts.now) ? Math.trunc(opts.now) : Date.now();
@@ -968,6 +984,14 @@ export class GameDatabase {
         .query("SELECT 1 FROM coupon_redemptions WHERE code = ? AND account_id = ?")
         .get(coupon.code, accountId);
       if (already) return { ok: false, errCode: 3 } as const;
+      const grantCount = opts?.bundleItems && opts.bundleItems.length > 0 ? opts.bundleItems.length : 1;
+      const maxCap =
+        opts?.maxInventoryItems !== undefined && Number.isFinite(opts.maxInventoryItems)
+          ? Math.max(0, Math.trunc(opts.maxInventoryItems))
+          : 0;
+      if (maxCap > 0 && this.countInventoryItems(targetCharId) + grantCount > maxCap) {
+        return { ok: false, errCode: 4 } as const;
+      }
 
       this.db
         .query("INSERT INTO coupon_redemptions (code, account_id, redeemed_at) VALUES (?, ?, ?)")
@@ -1670,17 +1694,20 @@ export class GameDatabase {
     buyerId: number,
     listingId: number,
     taxBps = 0,
+    maxInventoryItems = 0,
   ):
     | { ok: true; listing: MarketListingRow; item: InventoryRow; buyerLucci: number; tax: number; netProceeds: number }
     | { ok: false; code: number } {
     // Signed i16 error codes matching CA.exe sub_5DFE6D (L423352):
-    //   -45 = UMErrAlreadySoldOut, -41 = UMErrInvalidSeller, -43 = UMErrNotEnoughLucci
+    //   -45 = UMErrAlreadySoldOut, -41 = UMErrInvalidSeller, -43 = UMErrNotEnoughLucci, -14 = UMErrInvalidItem/Full
     const clampedBps = clampInt(taxBps, 0, 0, 5000);
+    const maxCap = Number.isFinite(maxInventoryItems) ? Math.max(0, Math.trunc(maxInventoryItems)) : 0;
     return this.db.transaction(() => {
       const now = Date.now();
       const l = this.getMarketListingById(listingId);
       if (!l || l.status !== 0 || l.expires_at <= now) return { ok: false, code: -45 } as const;
       if (l.seller_id === buyerId) return { ok: false, code: -41 } as const;
+      if (maxCap > 0 && this.countInventoryItems(buyerId) + 1 > maxCap) return { ok: false, code: -14 } as const;
       const buyer = this.getCharacterById(buyerId);
       if (!buyer || buyer.lucci < l.price) return { ok: false, code: -43 } as const;
       const tax = clampedBps > 0 ? Math.floor((l.price * clampedBps) / 10_000) : 0;

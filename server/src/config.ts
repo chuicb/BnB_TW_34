@@ -119,6 +119,8 @@ export interface EconomyConfig {
   expPerLevel: number;
   /** Default battle round time limit in seconds (30..3600; default 180). */
   matchTimeLimitSec: number;
+  /** Max inventory rows per character for player-facing acquisitions (1..5000; default 2000, safely fits 1P & 2P S->C 196). */
+  maxInventoryItems: number;
 }
 
 export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
@@ -142,6 +144,7 @@ export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
   marketListingDays: 3,
   expPerLevel: 1_000,
   matchTimeLimitSec: 180,
+  maxInventoryItems: 2_000,
 };
 
 export interface RateLimitConfig {
@@ -169,6 +172,16 @@ export interface RateLimitConfig {
   guildInviteTtlMs: number;
   /** Per-session Square PK/shortcut room creation cooldown in ms (0..3_600_000; default 3_000). */
   squareRoomCooldownMs: number;
+  /** Sliding window in ms for per-account chat, whisper, bubble & emoticon messages (1_000..3_600_000; default 5_000). */
+  chatWindowMs: number;
+  /** Max chat/whisper/bubble/emoticon packets per account within `chatWindowMs` (0 = unlimited; 0..10_000; default 20). */
+  maxChatPerWindow: number;
+  /** Sliding window in ms for per-account offline memos and social invites (1_000..3_600_000; default 10_000). */
+  socialWindowMs: number;
+  /** Max memos sent per account within `socialWindowMs` (0 = unlimited; 0..10_000; default 15). */
+  maxMemosPerWindow: number;
+  /** Max direct/guild/couple invites sent per account within `socialWindowMs` (0 = unlimited; 0..10_000; default 20). */
+  maxInvitesPerWindow: number;
 }
 
 export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
@@ -184,6 +197,11 @@ export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
   maxCouponsPerWindow: 6,
   guildInviteTtlMs: 5 * 60_000,
   squareRoomCooldownMs: 3_000,
+  chatWindowMs: 5_000,
+  maxChatPerWindow: 20,
+  socialWindowMs: 10_000,
+  maxMemosPerWindow: 15,
+  maxInvitesPerWindow: 20,
 };
 
 export interface ServerConfig {
@@ -485,6 +503,13 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
         30,
         3600,
       ),
+    maxInventoryItems: (() => {
+      const raw =
+        overrides.economy?.maxInventoryItems ??
+        extEcon.maxInventoryItems ??
+        DEFAULT_ECONOMY_CONFIG.maxInventoryItems;
+      return Number.isFinite(raw) ? Math.max(1, Math.min(5_000, Math.trunc(raw))) : DEFAULT_ECONOMY_CONFIG.maxInventoryItems;
+    })(),
     guildExpandStep: (() => {
       const v = overrides.economy?.guildExpandStep ?? extEcon.guildExpandStep ?? DEFAULT_ECONOMY_CONFIG.guildExpandStep;
       if (!Number.isInteger(v) || v < 1 || v > 100) {
@@ -561,6 +586,26 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       overrides.rateLimits?.squareRoomCooldownMs ??
       extRl.squareRoomCooldownMs ??
       DEFAULT_RATE_LIMIT_CONFIG.squareRoomCooldownMs,
+    chatWindowMs: (() => {
+      const raw = overrides.rateLimits?.chatWindowMs ?? extRl.chatWindowMs ?? DEFAULT_RATE_LIMIT_CONFIG.chatWindowMs;
+      return Number.isFinite(raw) ? Math.max(1_000, Math.min(3_600_000, Math.trunc(raw))) : DEFAULT_RATE_LIMIT_CONFIG.chatWindowMs;
+    })(),
+    maxChatPerWindow: (() => {
+      const raw = overrides.rateLimits?.maxChatPerWindow ?? extRl.maxChatPerWindow ?? DEFAULT_RATE_LIMIT_CONFIG.maxChatPerWindow;
+      return Number.isFinite(raw) ? Math.max(0, Math.min(10_000, Math.trunc(raw))) : DEFAULT_RATE_LIMIT_CONFIG.maxChatPerWindow;
+    })(),
+    socialWindowMs: (() => {
+      const raw = overrides.rateLimits?.socialWindowMs ?? extRl.socialWindowMs ?? DEFAULT_RATE_LIMIT_CONFIG.socialWindowMs;
+      return Number.isFinite(raw) ? Math.max(1_000, Math.min(3_600_000, Math.trunc(raw))) : DEFAULT_RATE_LIMIT_CONFIG.socialWindowMs;
+    })(),
+    maxMemosPerWindow: (() => {
+      const raw = overrides.rateLimits?.maxMemosPerWindow ?? extRl.maxMemosPerWindow ?? DEFAULT_RATE_LIMIT_CONFIG.maxMemosPerWindow;
+      return Number.isFinite(raw) ? Math.max(0, Math.min(10_000, Math.trunc(raw))) : DEFAULT_RATE_LIMIT_CONFIG.maxMemosPerWindow;
+    })(),
+    maxInvitesPerWindow: (() => {
+      const raw = overrides.rateLimits?.maxInvitesPerWindow ?? extRl.maxInvitesPerWindow ?? DEFAULT_RATE_LIMIT_CONFIG.maxInvitesPerWindow;
+      return Number.isFinite(raw) ? Math.max(0, Math.min(10_000, Math.trunc(raw))) : DEFAULT_RATE_LIMIT_CONFIG.maxInvitesPerWindow;
+    })(),
   };
 
   const starterItems: StarterItemDef[] = (

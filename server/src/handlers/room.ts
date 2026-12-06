@@ -1012,12 +1012,13 @@ export function handleDelegateHost(world: WorldState, session: ClientSession, r:
 
 /** C->S 95: Emoticon / motion in room -> S->C 117 (sub_4F9BD3, NOT 114!). */
 export function handleRoomEmoticon(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (r.remaining < 3) return;
+  if (r.remaining < 3 || !session.primary) return;
   const room = getSessionRoom(world, session);
   if (!room || room.isPlaying) return;
   const slotIdx = r.u8();
   const sl = room.slots[slotIdx];
   if (!sl || sl.session !== session) return;
+  if (!world.allowChatBurst(session.primary.account.id)) return;
   const category = r.u8();
   const actionId = r.u8();
   const itemId = r.remaining >= 2 ? r.u16() : 0;
@@ -1329,6 +1330,13 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
           return row;
         });
         if (verifiedA.some((v) => !v) || verifiedB.some((v) => !v)) return false;
+        const maxCap = world.config.economy.maxInventoryItems;
+        if (
+          world.db.countInventoryItems(chA.id) - verifiedA.length + verifiedB.length > maxCap ||
+          world.db.countInventoryItems(chB.id) - verifiedB.length + verifiedA.length > maxCap
+        ) {
+          return false;
+        }
 
         world.db.adjustLucci(chA.id, offB.lucci - offA.lucci);
         world.db.adjustLucci(chB.id, offA.lucci - offB.lucci);

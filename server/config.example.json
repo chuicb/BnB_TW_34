@@ -22,7 +22,8 @@
     "lucciBrickReward": 10,
     "marketListingDays": 3,
     "expPerLevel": 1000,
-    "matchTimeLimitSec": 180
+    "matchTimeLimitSec": 180,
+    "maxInventoryItems": 2000
   },
   "settlement": {
     "winExp": 120,
@@ -47,7 +48,12 @@
     "couponWindowMs": 10000,
     "maxCouponsPerWindow": 6,
     "guildInviteTtlMs": 300000,
-    "squareRoomCooldownMs": 3000
+    "squareRoomCooldownMs": 3000,
+    "chatWindowMs": 5000,
+    "maxChatPerWindow": 20,
+    "socialWindowMs": 10000,
+    "maxMemosPerWindow": 15,
+    "maxInvitesPerWindow": 20
   },
   "starterItems": [
     { "itemId": 1001, "quantity": 20 },

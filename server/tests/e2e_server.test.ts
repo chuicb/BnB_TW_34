@@ -19143,4 +19143,300 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv72.stop();
     }
   });
+
+  test("89) Phase 73: chat/memo/invite burst rate limits & tracker pruning, plus atomic economy.maxInventoryItems cap across buy/package/coupon/gift/gacha/egg/market/exchange", async () => {
+    // (1) Strict externalConfig validation for new economy & rateLimits fields
+    const parsed = parseExternalConfigJson(
+      JSON.stringify({
+        economy: { maxInventoryItems: 50 },
+        rateLimits: {
+          chatWindowMs: 2_000,
+          maxChatPerWindow: 0,
+          socialWindowMs: 3_000,
+          maxMemosPerWindow: 5,
+          maxInvitesPerWindow: 0,
+        },
+      }),
+      3840,
+      3842,
+    );
+    expect(parsed.economy?.maxInventoryItems).toBe(50);
+    expect(parsed.rateLimits?.chatWindowMs).toBe(2_000);
+    expect(parsed.rateLimits?.maxChatPerWindow).toBe(0);
+    expect(parsed.rateLimits?.socialWindowMs).toBe(3_000);
+    expect(parsed.rateLimits?.maxMemosPerWindow).toBe(5);
+    expect(parsed.rateLimits?.maxInvitesPerWindow).toBe(0);
+    expect(() => parseExternalConfigJson(JSON.stringify({ economy: { maxInventoryItems: 0 } }), 3840, 3842)).toThrow();
+    expect(() => parseExternalConfigJson(JSON.stringify({ economy: { maxInventoryItems: 5001 } }), 3840, 3842)).toThrow();
+    expect(() => parseExternalConfigJson(JSON.stringify({ rateLimits: { chatWindowMs: 500 } }), 3840, 3842)).toThrow();
+    expect(() => parseExternalConfigJson(JSON.stringify({ rateLimits: { maxMemosPerWindow: -1 } }), 3840, 3842)).toThrow();
+
+    const srv73 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        economy: { maxInventoryItems: 5, gachaCashPrice: 50 },
+        rateLimits: {
+          chatWindowMs: 10_000,
+          maxChatPerWindow: 2,
+          socialWindowMs: 10_000,
+          maxMemosPerWindow: 2,
+          maxInvitesPerWindow: 2,
+        },
+        extraShopItems: [
+          {
+            itemId: 9731,
+            category: 11,
+            name: "測試轉蛋券",
+            resourceName: "Icon/Slot000",
+            desc: "gacha ticket",
+            price: 100,
+            currency: "lucci",
+            quantity: 1,
+            days: 0,
+            marketable: false,
+            sellBackLucci: 0,
+            role: "gacha_ticket",
+          },
+          {
+            itemId: 9732,
+            category: 11,
+            name: "測試彩蛋槌",
+            resourceName: "Icon/Slot000",
+            desc: "egg hammer",
+            price: 100,
+            currency: "lucci",
+            quantity: 1,
+            days: 0,
+            marketable: false,
+            sellBackLucci: 0,
+            role: "egg_hammer",
+          },
+        ],
+      }),
+    );
+    try {
+      const uA = await loginAndEnterChannel(srv73, "p73_a", "pass1234", 1);
+      const uB = await loginAndEnterChannel(srv73, "p73_b", "pass1234", 1);
+      const shopA = await TestClient.open(srv73.ports.shopTcp);
+      try {
+        const chA = srv73.db.getCharacterByNickname("p73_a")!;
+        const chB = srv73.db.getCharacterByNickname("p73_b")!;
+
+        // Auth shopA
+        const s37 = PacketWriter.withOpcode(37, 2);
+        s37.u8(1); s37.u8(1); s37.str("p73_a"); s37.u32(uA.authKey); s37.u8(0);
+        s37.u32(srv73.world.itemCatalogStream.streamHash);
+        shopA.send(s37);
+        await shopA.waitOpcode(196);
+
+        // (2) Chat burst limiter (maxChatPerWindow=2): 1st public chat + 2nd whisper succeed, 3rd dropped!
+        while (true) {
+          try { await uB.chClient.nextPacket(15); } catch { break; }
+        }
+        const c1 = PacketWriter.withOpcode(16, 2); c1.u8(1); c1.str("msg1");
+        uA.chClient.send(c1);
+        expect((await uB.chClient.waitOpcode(20)).reader.str()).toContain("msg1");
+
+        const w2 = PacketWriter.withOpcode(20, 2); w2.str("p73_b"); w2.str("whisp2");
+        uA.chClient.send(w2);
+        expect((await uB.chClient.waitOpcode(22)).reader.str()).toContain("whisp2");
+        expect((await uA.chClient.waitOpcode(23)).reader.u8()).toBe(1);
+
+        // 3rd (bubble C->S 22) & 4th (public chat C->S 16) within window -> dropped!
+        const b3 = PacketWriter.withOpcode(22, 2); b3.u8(0); b3.str("dropped_bubble");
+        uA.chClient.send(b3);
+        const c4 = PacketWriter.withOpcode(16, 2); c4.u8(1); c4.str("dropped_chat");
+        uA.chClient.send(c4);
+        const ping1 = PacketWriter.withOpcode(13, 2); ping1.u32(123);
+        uA.chClient.send(ping1);
+        await uA.chClient.waitOpcode(18);
+        let gotExtraChat = false;
+        try { await uB.chClient.waitFor((p) => p.opcode === 20 || p.opcode === 25, 40); gotExtraChat = true; } catch { gotExtraChat = false; }
+        expect(gotExtraChat).toBe(false);
+        expect(srv73.world.chatAttemptsByAccount.has(chA.account_id)).toBe(true);
+
+        // (3) Memo burst limiter (maxMemosPerWindow=2): 1st & 2nd ok (10), 3rd throttled (14)
+        for (let i = 1; i <= 3; i++) {
+          const m = PacketWriter.withOpcode(300, 2);
+          m.str("p73_a"); m.str("p73_b"); m.str(`memo_${i}`);
+          uA.chClient.send(m);
+          const code = (await uA.chClient.waitOpcode(242)).reader.u8();
+          expect(code).toBe(i <= 2 ? 10 : 14);
+        }
+        expect(srv73.db.countMemos(chB.id)).toBe(2);
+
+        // (4) Invite burst limiter (maxInvitesPerWindow=2): 2 direct invites allowed, 3rd dropped!
+        while (true) {
+          try { await uB.chClient.nextPacket(15); } catch { break; }
+        }
+        for (let i = 1; i <= 3; i++) {
+          const inv = PacketWriter.withOpcode(70, 2);
+          inv.u8(1); inv.str("p73_b");
+          uA.chClient.send(inv);
+        }
+        await uB.chClient.waitOpcode(76);
+        await uB.chClient.waitOpcode(76);
+        let gotThirdInv = false;
+        try { await uB.chClient.waitOpcode(76, 50); gotThirdInv = true; } catch { gotThirdInv = false; }
+        expect(gotThirdInv).toBe(false);
+
+        // pruneRateLimitTrackers cleans all 3 new sliding-window maps once window expires
+        srv73.world.pruneRateLimitTrackers(Date.now() + 20_000);
+        expect(srv73.world.chatAttemptsByAccount.size).toBe(0);
+        expect(srv73.world.memoAttemptsByAccount.size).toBe(0);
+        expect(srv73.world.inviteAttemptsByAccount.size).toBe(0);
+
+        // maxCount=0 disables limiter
+        expect(srv73.world.consumeSlidingWindow(srv73.world.chatAttemptsByAccount, chA.account_id, 5_000, 0)).toBe(true);
+
+        // (5) Inventory row cap protection (maxInventoryItems=5; starter has 3 rows)
+        expect(srv73.db.countInventoryItems(chA.id)).toBe(3);
+
+        // Buy 1 single item (1001) -> 4 rows succeeds
+        const buyOk = PacketWriter.withOpcode(273, 2);
+        buyOk.u32(1001); buyOk.u32(0);
+        shopA.send(buyOk);
+        expect((await shopA.waitOpcode(200)).reader.u8()).toBe(0);
+        expect(srv73.db.countInventoryItems(chA.id)).toBe(4);
+
+        // Package 8001 expands to >=2 items (4 + n > 5) -> rejected without charging Cash/Lucci!
+        const lucciBeforePkg = srv73.db.getCharacterById(chA.id)!.lucci;
+        const cashBeforePkg = srv73.db.getAccountById(chA.account_id)!.cash_balance;
+        const buyPkg = PacketWriter.withOpcode(273, 2);
+        buyPkg.u32(8001); buyPkg.u32(0);
+        shopA.send(buyPkg);
+        expect((await shopA.waitOpcode(200)).reader.u8()).toBe(1);
+        expect(srv73.db.getCharacterById(chA.id)!.lucci).toBe(lucciBeforePkg);
+        expect(srv73.db.getAccountById(chA.account_id)!.cash_balance).toBe(cashBeforePkg);
+        expect(srv73.db.countInventoryItems(chA.id)).toBe(4);
+
+        // Fill to exact cap = 5 with a single-qty gacha_ticket (9731)
+        const ticketRow = srv73.db.addInventoryItem(chA.id, 9731, 1, 0);
+        expect(srv73.db.countInventoryItems(chA.id)).toBe(5);
+
+        // Single buy at cap 5 -> rejected, wallet untouched
+        const buyFull = PacketWriter.withOpcode(273, 2);
+        buyFull.u32(1001); buyFull.u32(0);
+        shopA.send(buyFull);
+        expect((await shopA.waitOpcode(200)).reader.u8()).toBe(1);
+        expect(srv73.db.getCharacterById(chA.id)!.lucci).toBe(lucciBeforePkg);
+
+        // Coupon redeem at cap 5 -> rejected (status 99), coupon NOT consumed!
+        await runAdminCommand(srv73.db, ["create-coupon", "CAP73", "1001", "--max-uses", "1"]);
+        const redFull = PacketWriter.withOpcode(284, 2); redFull.str("CAP73");
+        shopA.send(redFull);
+        expect((await shopA.waitOpcode(205)).reader.u8()).toBe(99);
+        expect(srv73.db.getCouponByCode("CAP73")!.used_count).toBe(0);
+
+        // Gift claim at cap 5 -> gift stays unclaimed!
+        const gift = srv73.db.addGift(chA.id, "p73_b", 1001, 1, "hi");
+        const clm = PacketWriter.withOpcode(289, 2); clm.u32(gift.id);
+        shopA.send(clm);
+        await shopA.waitOpcode(214);
+        expect(srv73.db.getUnclaimedGifts(chA.id).some((g) => g.id === gift.id)).toBe(true);
+
+        // Cash gacha spin at cap 5 -> rejected (0), Cash intact!
+        const gCash = PacketWriter.withOpcode(310, 2); gCash.u32(0);
+        shopA.send(gCash);
+        expect((await shopA.waitOpcode(255)).reader.u8()).toBe(0);
+        expect(srv73.db.getAccountById(chA.account_id)!.cash_balance).toBe(cashBeforePkg);
+
+        // Single-qty gacha_ticket spin at exact cap 5 (netDelta = 0) -> SUCCEEDS!
+        const gTkt = PacketWriter.withOpcode(310, 2); gTkt.u32(9731);
+        shopA.send(gTkt);
+        expect((await shopA.waitOpcode(255)).reader.u8()).toBe(1);
+        expect(srv73.db.getInventoryItem(chA.id, ticketRow.uid)).toBeNull();
+        expect(srv73.db.countInventoryItems(chA.id)).toBe(5);
+
+        // Egg hammer break at cap 5: stack qty=2 (netDelta=1) REJECTED without consuming hammer; qty=1 (netDelta=0) SUCCEEDS!
+        const lastRow = srv73.db.getInventory(chA.id).at(-1)!;
+        srv73.db.deleteInventoryItem(chA.id, lastRow.uid);
+        const hStack = srv73.db.addInventoryItem(chA.id, 9732, 2, 0);
+        expect(srv73.db.countInventoryItems(chA.id)).toBe(5);
+        const eggFail = PacketWriter.withOpcode(315, 2);
+        eggFail.u8(0); eggFail.u32(1); eggFail.u32(9732); eggFail.u32(0); eggFail.u32(0);
+        shopA.send(eggFail);
+        expect((await shopA.waitOpcode(257)).reader.u8()).toBe(0);
+        expect(srv73.db.getInventoryItem(chA.id, hStack.uid)!.quantity).toBe(2);
+
+        srv73.db.consumeOneInventoryItem(chA.id, hStack.uid); // now qty=1
+        const eggOk = PacketWriter.withOpcode(315, 2);
+        eggOk.u8(0); eggOk.u32(1); eggOk.u32(9732); eggOk.u32(0); eggOk.u32(0);
+        shopA.send(eggOk);
+        expect((await shopA.waitOpcode(257)).reader.u8()).toBe(1);
+        expect(srv73.db.countInventoryItems(chA.id)).toBe(5);
+
+        // UserMarket buy at cap 5 -> rejected (-14), listing still active; seller cancel at cap STILL recovers item!
+        const bSellItem = srv73.db.getInventory(chB.id)[0]!;
+        const listing = srv73.db.createMarketListing(chB.id, bSellItem.uid, 100, 0, 0, 3)!;
+        const mBuy = PacketWriter.withOpcode(333, 2); mBuy.u32(listing.id);
+        shopA.send(mBuy);
+        expect((await shopA.waitOpcode(288)).reader.i16()).toBe(-14);
+        expect(srv73.db.getMarketListingById(listing.id)!.status).toBe(0);
+
+        // Fill chB to cap 5 and verify cancelMarketListing still returns seller's own item safely!
+        while (srv73.db.countInventoryItems(chB.id) < 5) srv73.db.addInventoryItem(chB.id, 1001, 1, 0);
+        expect(srv73.db.cancelMarketListing(chB.id, listing.id)).not.toBeNull();
+        expect(srv73.db.countInventoryItems(chB.id)).toBe(6);
+
+        // Face-to-face exchange (C->S 100): asymmetric 0-for-1 into capped A cancels (case 6); symmetric 1-for-1 succeeds (case 10)!
+        const exA = await loginAndEnterChannel(srv73, "p73_exa", "pass1234", 4);
+        const exB = await loginAndEnterChannel(srv73, "p73_exb", "pass1234", 4);
+        try {
+          const chExA = srv73.db.getCharacterByNickname("p73_exa")!;
+          const chExB = srv73.db.getCharacterByNickname("p73_exb")!;
+          while (srv73.db.countInventoryItems(chExA.id) < 5) srv73.db.addInventoryItem(chExA.id, 1001, 1, 0);
+          const crEx = PacketWriter.withOpcode(75, 2);
+          crEx.u8(0); crEx.str("P73Ex"); crEx.u8(1); crEx.u8(0);
+          exA.chClient.send(crEx);
+          const r82 = (await exA.chClient.waitOpcode(82)).reader;
+          expect(r82.u8()).toBe(0); expect(r82.u8()).toBe(0);
+          const exRid = r82.u16(); const exRkey = r82.u32();
+          const jrEx = PacketWriter.withOpcode(76, 2);
+          jrEx.u16(exRid); jrEx.u32(exRkey); jrEx.u8(0); jrEx.u8(1); jrEx.u8(0);
+          exB.chClient.send(jrEx);
+          expect((await exB.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+          // Asymmetric: A offers 0 items, B offers 1 item -> A would hit 6 > 5 -> canceled!
+          const oa1 = PacketWriter.withOpcode(100, 2); oa1.u8(3); oa1.u32(0); oa1.u8(0); exA.chClient.send(oa1);
+          await exA.chClient.waitOpcode(130); await exB.chClient.waitOpcode(130);
+          const ob1 = PacketWriter.withOpcode(100, 2); ob1.u8(3); ob1.u32(0); ob1.u8(1); ob1.u32(1001); ob1.zeros(16); exB.chClient.send(ob1);
+          await exA.chClient.waitOpcode(130); await exB.chClient.waitOpcode(130);
+          const ca1 = PacketWriter.withOpcode(100, 2); ca1.u8(4); exA.chClient.send(ca1);
+          await exA.chClient.waitOpcode(129); await exB.chClient.waitOpcode(129);
+          const cb1 = PacketWriter.withOpcode(100, 2); cb1.u8(4); exB.chClient.send(cb1);
+          expect((await exB.chClient.waitOpcode(129)).reader.u8()).toBe(6);
+          await exA.chClient.waitOpcode(129);
+          expect(srv73.db.countInventoryItems(chExA.id)).toBe(5);
+
+          // Symmetric: A offers 1 item, B offers 1 item -> netDelta=0 -> succeeds!
+          const oa2 = PacketWriter.withOpcode(100, 2); oa2.u8(3); oa2.u32(0); oa2.u8(1); oa2.u32(1002); oa2.zeros(16); exA.chClient.send(oa2);
+          await exA.chClient.waitOpcode(130); await exB.chClient.waitOpcode(130);
+          const ob2 = PacketWriter.withOpcode(100, 2); ob2.u8(3); ob2.u32(0); ob2.u8(1); ob2.u32(1001); ob2.zeros(16); exB.chClient.send(ob2);
+          await exA.chClient.waitOpcode(130); await exB.chClient.waitOpcode(130);
+          const ca2 = PacketWriter.withOpcode(100, 2); ca2.u8(4); exA.chClient.send(ca2);
+          await exA.chClient.waitOpcode(129); await exB.chClient.waitOpcode(129);
+          const cb2 = PacketWriter.withOpcode(100, 2); cb2.u8(4); exB.chClient.send(cb2);
+          expect((await exB.chClient.waitOpcode(129)).reader.u8()).toBe(10);
+          expect(srv73.db.countInventoryItems(chExA.id)).toBe(5);
+          expect(srv73.db.countInventoryItems(chExB.id)).toBe(3);
+        } finally {
+          exA.chClient.close();
+          exB.chClient.close();
+        }
+      } finally {
+        shopA.close();
+        uA.chClient.close();
+        uB.chClient.close();
+      }
+    } finally {
+      srv73.stop();
+    }
+  });
 });

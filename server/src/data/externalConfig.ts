@@ -68,6 +68,7 @@ const ALLOWED_ECONOMY_KEYS = new Set([
   "marketListingDays",
   "expPerLevel",
   "matchTimeLimitSec",
+  "maxInventoryItems",
 ]);
 
 const ALLOWED_SETTLEMENT_KEYS = new Set([
@@ -95,6 +96,11 @@ const ALLOWED_RATE_LIMIT_KEYS = new Set([
   "maxCouponsPerWindow",
   "guildInviteTtlMs",
   "squareRoomCooldownMs",
+  "chatWindowMs",
+  "maxChatPerWindow",
+  "socialWindowMs",
+  "maxMemosPerWindow",
+  "maxInvitesPerWindow",
 ]);
 
 const ALLOWED_CHANNEL_KEYS = new Set([
@@ -437,6 +443,7 @@ export function parseExternalConfigJson(
     const mld = readOptInt(root.economy, "marketListingDays", 1, 365, "economy");
     const epl = readOptInt(root.economy, "expPerLevel", 100, 1_000_000, "economy");
     const mtl = readOptInt(root.economy, "matchTimeLimitSec", 30, 3600, "economy");
+    const mii = readOptInt(root.economy, "maxInventoryItems", 1, 5_000, "economy");
     if (sl !== undefined) econ.starterLucci = sl;
     if (sc !== undefined) econ.starterCash = sc;
     if (mf !== undefined) econ.megaphoneFee = mf;
@@ -457,6 +464,7 @@ export function parseExternalConfigJson(
     if (mld !== undefined) econ.marketListingDays = mld;
     if (epl !== undefined) econ.expPerLevel = epl;
     if (mtl !== undefined) econ.matchTimeLimitSec = mtl;
+    if (mii !== undefined) econ.maxInventoryItems = mii;
     out.economy = econ;
   }
   if (root.settlement !== undefined) {
@@ -499,6 +507,11 @@ export function parseExternalConfigJson(
     const mcp = readOptInt(root.rateLimits, "maxCouponsPerWindow", 1, 1_000, "rateLimits");
     const git = readOptInt(root.rateLimits, "guildInviteTtlMs", 5_000, 86_400_000, "rateLimits");
     const src = readOptInt(root.rateLimits, "squareRoomCooldownMs", 0, 3_600_000, "rateLimits");
+    const chw = readOptInt(root.rateLimits, "chatWindowMs", 1_000, 3_600_000, "rateLimits");
+    const mch = readOptInt(root.rateLimits, "maxChatPerWindow", 0, 10_000, "rateLimits");
+    const scw = readOptInt(root.rateLimits, "socialWindowMs", 1_000, 3_600_000, "rateLimits");
+    const mmw = readOptInt(root.rateLimits, "maxMemosPerWindow", 0, 10_000, "rateLimits");
+    const miw = readOptInt(root.rateLimits, "maxInvitesPerWindow", 0, 10_000, "rateLimits");
     if (lwm !== undefined) rl.loginWindowMs = lwm;
     if (mlf !== undefined) rl.maxLoginFailsPerIp = mlf;
     if (mrg !== undefined) rl.maxRegistersPerIp = mrg;
@@ -511,6 +524,11 @@ export function parseExternalConfigJson(
     if (mcp !== undefined) rl.maxCouponsPerWindow = mcp;
     if (git !== undefined) rl.guildInviteTtlMs = git;
     if (src !== undefined) rl.squareRoomCooldownMs = src;
+    if (chw !== undefined) rl.chatWindowMs = chw;
+    if (mch !== undefined) rl.maxChatPerWindow = mch;
+    if (scw !== undefined) rl.socialWindowMs = scw;
+    if (mmw !== undefined) rl.maxMemosPerWindow = mmw;
+    if (miw !== undefined) rl.maxInvitesPerWindow = miw;
     out.rateLimits = rl;
   }
   if (root.starterItems !== undefined) {

@@ -330,9 +330,10 @@ export function handleSquarePickItem(world: WorldState, session: ClientSession, 
 
 /** C->S 371: Square speech bubble -> S->C 25 (sub_4CB8F4: str text, u8 strMode=0 literal). */
 export function handleSquareBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.squareSlot < 0 || r.remaining < 3) return;
+  if (session.squareSlot < 0 || !session.primary || r.remaining < 3) return;
   r.u8(); // sender slotIdx
   const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120));
+  if (!world.allowChatBurst(session.primary.account.id)) return;
   const w = PacketWriter.withOpcode(25, 3);
   w.str(text);
   w.u8(0); // 0 = literal string (1=csysstr.ssd, 2=csysqstr.ssd)
@@ -341,11 +342,12 @@ export function handleSquareBubble(world: WorldState, session: ClientSession, r:
 
 /** C->S 373: Square emoticon / action -> S->C 333 (sub_5E9803: u16 slot, u8 action, u16 item, u8 0). */
 export function handleSquareEmoticon(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.squareSlot < 0 || r.remaining < 3) return;
+  if (session.squareSlot < 0 || !session.primary || r.remaining < 3) return;
   r.u16(); // client slotIdx (use authoritative session.squareSlot)
   const slotIdx = session.squareSlot;
   const actionId = r.u8();
   const itemId = r.remaining >= 2 ? r.u16() : 0;
+  if (!world.allowChatBurst(session.primary.account.id)) return;
   const w = PacketWriter.withOpcode(333, 3);
   w.u16(slotIdx);
   w.u8(actionId);

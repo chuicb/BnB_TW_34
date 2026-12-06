@@ -33,6 +33,7 @@ export function handlePublicChat(world: WorldState, session: ClientSession, r: P
     lines.push(world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200)));
   }
   if (lines.length === 0) return;
+  if (!world.allowChatBurst(p.account.id)) return;
 
   const recipients = getChatScopeRecipients(world, session);
   for (const line of lines) {
@@ -54,6 +55,7 @@ export function handleTeamChat(world: WorldState, session: ClientSession, r: Pac
   if (!room) return;
   const msg = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
   if (!msg) return;
+  if (!world.allowChatBurst(p.account.id)) return;
 
   const mySlot = room.slots[session.slotIdx];
   const myTeam = mySlot?.teamId ?? 0;
@@ -76,6 +78,7 @@ export function handleWhisper(world: WorldState, session: ClientSession, r: Pack
   const targetName = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32);
   if (r.remaining < 2) return;
   const message = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200));
+  if (!world.allowChatBurst(p.account.id)) return;
 
   const target =
     world.findOnlineByNicknameOnService(targetName, "channel") ??
@@ -102,9 +105,11 @@ export function handleWhisper(world: WorldState, session: ClientSession, r: Pack
 
 /** C->S 22: Overhead speech bubble / status phrase -> S->C 25 (sub_4CB8F4: str text, u8 strMode; 0=literal, 1=csysstr, 2=csysqstr). */
 export function handleSpeechBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (!session.isAuthenticated || r.remaining < 3) return;
+  const p = session.primary;
+  if (!p || !session.isAuthenticated || r.remaining < 3) return;
   r.u8(); // slotIdx (sender)
   const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120));
+  if (!world.allowChatBurst(p.account.id)) return;
   const w = PacketWriter.withOpcode(25, 3);
   w.str(text);
   w.u8(0); // 0 = literal string (non-zero performs csysstr/csysqstr key lookup!)
@@ -135,6 +140,7 @@ export function handleGuildChat(world: WorldState, session: ClientSession, r: Pa
       ? session.players.find((pl) => pl.character.guild_id === guildId)
       : session.players.find((pl) => pl.character.guild_id > 0);
   if (!sender || sender.character.guild_id <= 0) return;
+  if (!world.allowChatBurst(sender.account.id)) return;
   const activeGuildId = sender.character.guild_id;
 
   const members = world.getGuildOnlineSessions(activeGuildId);

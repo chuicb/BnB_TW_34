@@ -165,6 +165,8 @@ Pass `--db /path/to/bnb_tw34.db` (or set `BNB_DB_PATH`) to target a specific dat
 
 Uncataloged `C→S 285` extend and `C→S 286` resell fallbacks can be customized via `economy.{uncatalogedExtendPrice,uncatalogedExtendDays,uncatalogedSellLucci}` in `BNB_CONFIG_FILE` or `BNB_UNCATALOGED_EXTEND_PRICE` (`500`, `0` = disallow), `BNB_UNCATALOGED_EXTEND_DAYS` (`30`), and `BNB_UNCATALOGED_SELL_LUCCI` (`100`, `0` = disallow).
 
+Inventory row cap and per-account social/chat burst limits can be tuned via `BNB_CONFIG_FILE` (`config.example.json`): `economy.maxInventoryItems` (`1..5000`, default `2000`; enforced atomically across shop/package buy, gift claim, coupon redeem, gachapon, egg break, market buy, and room exchange, while allowing net-zero single-qty ticket/hammer/1-for-1 trades and exempting market cancel/reclaim) and `rateLimits.{chatWindowMs,maxChatPerWindow,socialWindowMs,maxMemosPerWindow,maxInvitesPerWindow}` (`max* = 0` disables that limiter; expired timestamps are pruned by `pruneRateLimitTrackers`).
+
 ## Real Windows `CA.exe` Launch Prerequisites
 
 Before launching the original TW v34 `CA.exe` against this server on Windows (keeping original repo files untouched — copy the client directory or run in an isolated folder):
