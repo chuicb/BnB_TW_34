@@ -336,7 +336,7 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 1001,
     category: 1,
     name: "針 (10個)",
-    resourceName: "Needle",
+    resourceName: "Item/Niddle", // Authentic Nexon Fx.idx key (CA.exe.c:77120, 77251, 456690)
     desc: "被水球包住時可立即戳破脫困",
     price: 500,
     currency: "lucci",
@@ -349,7 +349,7 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 1002,
     category: 1,
     name: "盾牌 (10個)",
-    resourceName: "Shield",
+    resourceName: "Item/Shield",
     desc: "短時間內抵擋水柱攻擊",
     price: 800,
     currency: "lucci",
@@ -362,7 +362,7 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 1003,
     category: 1,
     name: "飛鏢 (10個)",
-    resourceName: "Dart",
+    resourceName: "Item/Dart",
     desc: "朝前方直線射出引爆水球",
     price: 600,
     currency: "lucci",
@@ -695,6 +695,10 @@ export function mergeServerCatalogs(overrides: {
   for (const pkgId of packageMap.keys()) {
     if (!visitState.has(pkgId)) dfsCycle(pkgId);
   }
+  // Also fail fast on excessively deep or exponentially fan-out package DAGs before serving traffic.
+  for (const pkgId of packageMap.keys()) {
+    expandPackageItems(packageMap, shopItemMap, pkgId);
+  }
   const packages: ShopPackageEntry[] = [];
   for (const list of packageMap.values()) {
     packages.push(...list);
@@ -707,6 +711,71 @@ export function mergeServerCatalogs(overrides: {
   const quests = [...questMap.values()];
 
   return { shopItems, shopItemMap, maps, mapDefMap, packages, packageMap, quests, questMap };
+}
+
+/** Max recursive nesting depth for multi-hop package DAG expansion (`A -> B -> C ...`). */
+export const MAX_PACKAGE_EXPAND_DEPTH = 16;
+/** Max total leaf inventory rows emitted when expanding a single package purchase or gift claim. */
+export const MAX_PACKAGE_EXPAND_ITEMS = 128;
+
+export interface ExpandedPackageItem {
+  itemId: number;
+  quantity: number;
+  days: number;
+}
+
+/**
+ * Recursively expand a package DAG into concrete leaf inventory items (skipping intermediate
+ * bundle wrapper IDs). Returns `null` when `packageItemId` is not a package. Throws on cycles
+ * or when expansion exceeds `maxDepth` / `maxItems` (guards against exponential DAG fan-out).
+ */
+export function expandPackageItems(
+  packageMap: ReadonlyMap<number, readonly ShopPackageEntry[]>,
+  shopItemMap: ReadonlyMap<number, ShopItemDef>,
+  packageItemId: number,
+  opts?: { maxDepth?: number; maxItems?: number },
+): ExpandedPackageItem[] | null {
+  const root = packageMap.get(packageItemId);
+  if (!root || root.length === 0) return null;
+  const maxDepth = opts?.maxDepth ?? MAX_PACKAGE_EXPAND_DEPTH;
+  const maxItems = opts?.maxItems ?? MAX_PACKAGE_EXPAND_ITEMS;
+  const out: ExpandedPackageItem[] = [];
+  const active = new Set<number>([packageItemId]);
+
+  const walk = (entries: readonly ShopPackageEntry[], depth: number): void => {
+    if (depth > maxDepth) {
+      throw new Error(`extraPackages: package ${packageItemId} exceeded max nesting depth (${maxDepth})`);
+    }
+    for (const entry of entries) {
+      const repeats = Math.max(1, Math.trunc(entry.repeatCount));
+      const nested = packageMap.get(entry.childItemId);
+      if (nested && nested.length > 0) {
+        if (active.has(entry.childItemId)) {
+          throw new Error(
+            `extraPackages: package cycle detected involving ${packageItemId} -> ${entry.childItemId}`,
+          );
+        }
+        active.add(entry.childItemId);
+        for (let i = 0; i < repeats; i++) {
+          walk(nested, depth + 1);
+        }
+        active.delete(entry.childItemId);
+      } else {
+        if (out.length + repeats > maxItems) {
+          throw new Error(`extraPackages: package ${packageItemId} exceeded max expanded items (${maxItems})`);
+        }
+        const child = shopItemMap.get(entry.childItemId);
+        const quantity = Math.max(1, child?.quantity ?? 1);
+        const days = child?.days ?? 0;
+        for (let i = 0; i < repeats; i++) {
+          out.push({ itemId: entry.childItemId, quantity, days });
+        }
+      }
+    }
+  };
+
+  walk(root, 1);
+  return out;
 }
 
 /** Build S->C 10 channel list SmartStream matching CA.exe sub_65CCC7. */

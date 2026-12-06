@@ -15,6 +15,8 @@ services:
     environment:
       BNB_BIND_HOST: "0.0.0.0"
       BNB_PUBLIC_IP: "${BNB_PUBLIC_IP:-127.0.0.1}"
+      # Legacy fallback alias for BNB_PUBLIC_IP (kept commented to match .env.example):
+      # BNB_PUBLIC_HOST: ""
       BNB_LOGIN_PORT: "${BNB_LOGIN_PORT:-3838}"
       BNB_LOGIN_UDP_PORT: "${BNB_LOGIN_UDP_PORT:-3839}"
       BNB_CHANNEL_PORT: "${BNB_CHANNEL_PORT:-3840}"

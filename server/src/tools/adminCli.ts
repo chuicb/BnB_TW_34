@@ -32,7 +32,7 @@ import {
   parsePackIndex,
 } from "../crypto/packArchive.ts";
 import { mergeServerCatalogs } from "../data/catalogs.ts";
-import { GameDatabase, MAX_U32 } from "../db/database.ts";
+import { GameDatabase, MAX_U32, PERMANENT_BAN_SENTINEL_MS } from "../db/database.ts";
 
 const MAX_BAN_HOURS = 876_000; // ~100 years (prevents Date overflow / Invalid time value)
 
@@ -505,7 +505,7 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
       const hours = flags.has("hours")
         ? Math.max(1, Math.min(MAX_BAN_HOURS, optionalInt(flags, "hours", 24)))
         : null;
-      const until = hours !== null ? Date.now() + hours * 3_600_000 : Date.UTC(2099, 0, 1);
+      const until = hours !== null ? Date.now() + hours * 3_600_000 : PERMANENT_BAN_SENTINEL_MS;
       db.db.query("UPDATE accounts SET ban_until = ? WHERE id = ?").run(until, acc.id);
       return `Banned account ${acc.username} until ${new Date(until).toISOString()}`;
     }

@@ -51,7 +51,10 @@ import { sendRoomListPage } from "../src/handlers/lobby.ts";
 import {
   DEFAULT_SHOP_ITEMS,
   encodePackageMapStream,
+  expandPackageItems,
   itemCategoryToMarketTab,
+  MAX_PACKAGE_EXPAND_DEPTH,
+  MAX_PACKAGE_EXPAND_ITEMS,
   mergeServerCatalogs,
   SHOP_ITEM_MAP,
 } from "../src/data/catalogs.ts";
@@ -67,7 +70,12 @@ import {
 } from "../src/handlers/room.ts";
 import { checkAndSettleMatch } from "../src/handlers/game.ts";
 import { ClientSession, type SessionSocketData } from "../src/net/session.ts";
-import { GameDatabase, MAX_U32 } from "../src/db/database.ts";
+import {
+  GameDatabase,
+  MAX_U32,
+  PERMANENT_BAN_SENTINEL_MS,
+  PERMANENT_BAN_THRESHOLD_MS,
+} from "../src/db/database.ts";
 import {
   decodeMtUdpFrame,
   encodeMtUdpFrame,
@@ -4648,7 +4656,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     const dispName = sr.str(); // +92 display name (NOT multi-sentence description!)
     const minLevel = sr.u16(); // +116 minLevel (must be 0, NOT it.days!)
     expect(firstId).toBeGreaterThan(0);
-    expect(resKey).toMatch(/^[A-Za-z0-9_]+$/); // +32 ASCII Fx resource key
+    expect(resKey).toMatch(/^[A-Za-z0-9_/]+$/); // +32 ASCII Fx.idx resource key (e.g. "Item/Niddle")
     expect(dispName.length).toBeGreaterThan(0); // +92 CP950 display name
     expect(minLevel).toBe(0);
 
@@ -10304,7 +10312,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       // (8) CLI inspect-assets reports ShopCheck advisory summary with ok=true
       const insp = await runInspectAssets("..");
       expect(insp.ok).toBe(true);
-      expect(insp.output).toContain("ShopCheck : 19 shop resourceNames checked (exact=16, prefixed=2, missing=1)");
+      expect(insp.output).toContain("ShopCheck : 19 shop resourceNames checked (exact=19, prefixed=0, missing=0)");
       const chk = runCheckConfig("config.example.json");
       expect(chk).toContain("listDays=3d");
       expect(chk).toContain("gacha=50C qmark=500L brick=10L");
@@ -13428,7 +13436,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         expect(sc252Abort.u8()).toBe(15);
         expect(sc252Abort.str()).toBe("P52Beta");
 
-        // (4) C->S 113 post-settlement guard: subType=0 needle use does NOT consume needle (5001) after matchSettled
+        // (4) C->S 113 post-settlement guard: subType=0 needle use does NOT consume real needle (1001) or hat (5001) after matchSettled
+        const startNeedleQty = srv52.db.getInventoryByItemId(a.character.id, 1001)?.quantity ?? 0;
         srv52.db.addInventoryItem(a.character.id, 5001, 3, 0);
         const mk = PacketWriter.withOpcode(75, 2);
         mk.str("P52Needle");
@@ -13445,14 +13454,16 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         nRoom.isPlaying = true;
         nRoom.matchSettled = true;
         const useNeedle = PacketWriter.withOpcode(113, 2);
-        useNeedle.u8(0x00); // subType=0 (needle), slot=0
+        useNeedle.u8(0x00); // subType=0 (active item), slot=0
         useNeedle.u16(100);
         useNeedle.u16(100);
-        useNeedle.u8(1); // b0=1 -> itemId 5001
-        useNeedle.u8(0);
-        useNeedle.u8(0);
+        useNeedle.u8(0); // freeCnt = 0
+        useNeedle.u8(0); // slotIdx = 0
+        useNeedle.u8(1); // shopCnt = 1
+        useNeedle.u32(1001); // real Needle itemId (CA.exe.c:77276)
         chA.send(useNeedle);
         await Bun.sleep(40);
+        expect(srv52.db.getInventoryByItemId(a.character.id, 1001)?.quantity ?? 0).toBe(startNeedleQty);
         expect(srv52.db.getInventoryByItemId(a.character.id, 5001)?.quantity).toBe(3);
         // Leave room cleanly
         nRoom.isPlaying = false;
@@ -16049,6 +16060,379 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv60.world.sessions.delete(closedGhost);
     } finally {
       srv60.stop();
+    }
+  });
+
+  test("77) Phase 61: C->S 113 subType 0x0/0xB/0xE real CA.exe wire & consumable guards, recursive package DAG buy/gift expansion, exact Fx.idx shop keys, permanent-ban constants", async () => {
+    // (1) Shared permanent-ban sentinel/threshold sanity + consumeInventoryQuantity edge cases
+    expect(PERMANENT_BAN_SENTINEL_MS).toBe(Date.UTC(2099, 0, 1));
+    expect(PERMANENT_BAN_SENTINEL_MS - Date.now()).toBeGreaterThan(PERMANENT_BAN_THRESHOLD_MS);
+    const dbUnit = new GameDatabase(":memory:", { seedWelcomeCoupon: false });
+    try {
+      const acc = await dbUnit.createAccount("p61_u", "pass1234", "P61Unit", 0);
+      const stack = dbUnit.addInventoryItem(acc.character.id, 1001, 5, 0);
+      expect(dbUnit.consumeInventoryQuantity(acc.character.id, stack.uid, 0)).toBe(0);
+      expect(dbUnit.consumeInventoryQuantity(acc.character.id, stack.uid, -2)).toBe(0);
+      expect(dbUnit.consumeInventoryQuantity(acc.character.id, stack.uid, 1.5)).toBe(0);
+      expect(dbUnit.consumeInventoryQuantity(acc.character.id, stack.uid, Number.NaN)).toBe(0);
+      expect(dbUnit.consumeInventoryQuantity(acc.character.id, stack.uid, 2)).toBe(2);
+      expect(dbUnit.getInventoryItem(acc.character.id, stack.uid)?.quantity).toBe(3);
+      expect(dbUnit.consumeInventoryQuantity(acc.character.id, stack.uid, 10)).toBe(3);
+      expect(dbUnit.getInventoryItem(acc.character.id, stack.uid)).toBeNull();
+    } finally {
+      dbUnit.close();
+    }
+
+    // (2) ShopCheck built-in keys match Fx.idx directly (Item/Niddle, Item/Shield, Item/Dart)
+    expect(SHOP_ITEM_MAP.get(1001)?.resourceName).toBe("Item/Niddle");
+    expect(SHOP_ITEM_MAP.get(1002)?.resourceName).toBe("Item/Shield");
+    expect(SHOP_ITEM_MAP.get(1003)?.resourceName).toBe("Item/Dart");
+
+    // (3) mergeServerCatalogs rejects excessive package nesting depth (> MAX_PACKAGE_EXPAND_DEPTH)
+    //     and exponential leaf fan-out (> MAX_PACKAGE_EXPAND_ITEMS)
+    const deepItems = Array.from({ length: MAX_PACKAGE_EXPAND_DEPTH + 2 }, (_, idx) => ({
+      itemId: 9500 + idx,
+      category: 11,
+      name: `DeepPkg${idx}`,
+      resourceName: "Icon/Set_defaulticon",
+      desc: "deep",
+      price: 100,
+      currency: "lucci" as const,
+      quantity: 1,
+      days: 0,
+      marketable: false,
+      sellBackLucci: 0,
+    }));
+    const deepPkgs = Array.from({ length: MAX_PACKAGE_EXPAND_DEPTH + 1 }, (_, idx) => ({
+      packageItemId: 9500 + idx,
+      childItemId: 9500 + idx + 1,
+      repeatCount: 1,
+      flags: 0,
+    }));
+    expect(() => mergeServerCatalogs({ extraShopItems: deepItems, extraPackages: deepPkgs })).toThrow(
+      /exceeded max nesting depth/,
+    );
+
+    const fanoutItems = [9600, 9601, 9602].map((id) => ({
+      itemId: id,
+      category: 11,
+      name: `Fan${id}`,
+      resourceName: "Icon/Set_defaulticon",
+      desc: "fanout",
+      price: 100,
+      currency: "lucci" as const,
+      quantity: 1,
+      days: 0,
+      marketable: false,
+      sellBackLucci: 0,
+    }));
+    expect(() =>
+      mergeServerCatalogs({
+        extraShopItems: fanoutItems,
+        extraPackages: [
+          { packageItemId: 9600, childItemId: 9601, repeatCount: 12, flags: 0 },
+          { packageItemId: 9601, childItemId: 1001, repeatCount: Math.ceil(MAX_PACKAGE_EXPAND_ITEMS / 10), flags: 0 },
+        ],
+      }),
+    ).toThrow(/exceeded max expanded items/);
+
+    // (4) Boot server with nested 3-level DAG package: 9100 -> 2x 9101 + 1x 1003; 9101 -> 3x 1002 + 1x 2001
+    const srv61 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        assetsDir: "..",
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        seedWelcomeCoupon: false,
+        extraShopItems: [
+          {
+            itemId: 9100,
+            category: 11,
+            name: "OuterDAG",
+            resourceName: "Icon/Set_defaulticon",
+            desc: "outer",
+            price: 1000,
+            currency: "lucci",
+            quantity: 1,
+            days: 0,
+            marketable: false,
+            sellBackLucci: 0,
+          },
+          {
+            itemId: 9101,
+            category: 11,
+            name: "InnerDAG",
+            resourceName: "Icon/Set_defaulticon",
+            desc: "inner",
+            price: 500,
+            currency: "lucci",
+            quantity: 1,
+            days: 0,
+            marketable: false,
+            sellBackLucci: 0,
+          },
+        ],
+        extraPackages: [
+          { packageItemId: 9100, childItemId: 9101, repeatCount: 2, flags: 0 },
+          { packageItemId: 9100, childItemId: 1003, repeatCount: 1, flags: 0 },
+          { packageItemId: 9101, childItemId: 1002, repeatCount: 3, flags: 0 },
+          { packageItemId: 9101, childItemId: 2001, repeatCount: 1, flags: 0 },
+        ],
+      }),
+    );
+    try {
+      // Direct expandPackageItems check: 2*(3x1002 + 1x2001) + 1x1003 = 9 leaf rows, zero wrapper 9100/9101
+      const leaves = expandPackageItems(srv61.world.packageMap, srv61.world.shopItemMap, 9100)!;
+      expect(leaves.length).toBe(9);
+      expect(leaves.some((l) => l.itemId === 9100 || l.itemId === 9101)).toBe(false);
+      expect(leaves.filter((l) => l.itemId === 1002).length).toBe(6);
+      expect(leaves.filter((l) => l.itemId === 2001).length).toBe(2);
+      expect(leaves.filter((l) => l.itemId === 1003).length).toBe(1);
+      expect(expandPackageItems(srv61.world.packageMap, srv61.world.shopItemMap, 1001)).toBeNull();
+
+      const pA = await loginAndEnterChannel(srv61, "p61_a", "pass1234");
+      const pB = await loginAndEnterChannel(srv61, "p61_b", "pass1234");
+      const chA = srv61.db.getCharacterByNickname("p61_a")!;
+      const chB = srv61.db.getCharacterByNickname("p61_b")!;
+
+      try {
+        // Connect pA to Shop socket and buy nested package 9100 via C->S 273
+        const shopA = await TestClient.open(srv61.ports.shopTcp);
+        try {
+          const auth = PacketWriter.withOpcode(6, 2);
+          auth.u8(1);
+          auth.str(chA.nickname);
+          auth.u32(pA.authKey);
+          auth.u32(0);
+          auth.u8(0);
+          auth.u32(0);
+          auth.u32(0);
+          shopA.send(auth);
+          await shopA.waitOpcode(13);
+
+          const before1002 = srv61.db.getInventory(chA.id).filter((r) => r.item_id === 1002).length;
+          const before2001 = srv61.db.getInventory(chA.id).filter((r) => r.item_id === 2001).length;
+          const before1003 = srv61.db.getInventory(chA.id).filter((r) => r.item_id === 1003).length;
+
+          const buy = PacketWriter.withOpcode(273, 2);
+          buy.u32(9100);
+          buy.u32(0);
+          shopA.send(buy);
+          const p200 = await shopA.waitOpcode(200);
+          expect(p200.reader.u8()).toBe(0); // ok
+
+          const invAfterBuy = srv61.db.getInventory(chA.id);
+          expect(invAfterBuy.some((r) => r.item_id === 9100 || r.item_id === 9101)).toBe(false);
+          expect(invAfterBuy.filter((r) => r.item_id === 1002).length).toBe(before1002 + 6);
+          expect(invAfterBuy.filter((r) => r.item_id === 2001).length).toBe(before2001 + 2);
+          expect(invAfterBuy.filter((r) => r.item_id === 1003).length).toBe(before1003 + 1);
+        } finally {
+          shopA.close();
+        }
+
+        // Claim nested package 9100 gift for pB via C->S 275 popup accept
+        const giftRow = srv61.db.addGift(chB.id, "GM", 9100, 1, "nested gift");
+        const bBefore1002 = srv61.db.getInventory(chB.id).filter((r) => r.item_id === 1002).length;
+        const bBefore2001 = srv61.db.getInventory(chB.id).filter((r) => r.item_id === 2001).length;
+        const bBefore1003 = srv61.db.getInventory(chB.id).filter((r) => r.item_id === 1003).length;
+        const claim = PacketWriter.withOpcode(275, 2);
+        claim.u8(0); // playerIdx
+        claim.u16(1); // count
+        claim.u32(giftRow.id);
+        claim.u32(1); // accept
+        pB.chClient.send(claim);
+        await pB.chClient.waitOpcode(196);
+        const bInv = srv61.db.getInventory(chB.id);
+        expect(bInv.some((r) => r.item_id === 9100 || r.item_id === 9101)).toBe(false);
+        expect(bInv.filter((r) => r.item_id === 1002).length).toBe(bBefore1002 + 6);
+        expect(bInv.filter((r) => r.item_id === 2001).length).toBe(bBefore2001 + 2);
+        expect(bInv.filter((r) => r.item_id === 1003).length).toBe(bBefore1003 + 1);
+
+        // (5) Start a 2-player battle room for C->S 113 -> S->C 147 subType 0x0, 0xB, 0xE verification
+        const mk = PacketWriter.withOpcode(75, 2);
+        mk.str("P61Battle");
+        mk.str("");
+        mk.u8(0);
+        mk.u8(2);
+        mk.u8(0);
+        mk.u32(1);
+        pA.chClient.send(mk);
+        const p82 = (await pA.chClient.waitOpcode(82)).reader;
+        expect(p82.u8()).toBe(0);
+        const rid = p82.u16();
+
+        const room = srv61.world.getRoom(1, rid)!;
+        const jn = PacketWriter.withOpcode(76, 2);
+        jn.u16(rid);
+        jn.u32(room.roomKey);
+        pB.chClient.send(jn);
+        expect((await pB.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+        room.isPlaying = true;
+        room.matchSettled = false;
+
+        // Seed chA: clear existing 1001, add two split stacks (1 + 2 = 3), plus cosmetics 5001 (hat) & 5002 (flag)
+        for (const r of srv61.db.getInventory(chA.id).filter((row) => row.item_id === 1001)) {
+          srv61.db.deleteInventoryItem(chA.id, r.uid);
+        }
+        srv61.db.addInventoryItem(chA.id, 1001, 1, 0);
+        srv61.db.addInventoryItem(chA.id, 1001, 2, 0);
+        srv61.db.addInventoryItem(chA.id, 5001, 1, Date.now() + 86_400_000);
+        srv61.db.addInventoryItem(chA.id, 5002, 1, Date.now() + 86_400_000);
+        srv61.db.addInventoryItem(chA.id, 1099, 2, 0); // uncataloged permanent couple needle
+        srv61.db.addInventoryItem(chA.id, 1098, 2, 0); // uncataloged permanent rescue coin
+        srv61.db.addInventoryItem(chA.id, 1097, 2, Date.now() + 86_400_000); // uncataloged timed cosmetic (must NOT be consumed)
+
+        const totalQty = (itemId: number): number =>
+          srv61.db
+            .getInventory(chA.id)
+            .filter((r) => r.item_id === itemId)
+            .reduce((s, r) => s + r.quantity, 0);
+
+        // 5a) subType 0x0 with b0=1 (free map pickup) MUST NOT consume hat 5001 or needle 1001
+        const evFree1 = PacketWriter.withOpcode(113, 2);
+        evFree1.u8(0x00); evFree1.u16(10); evFree1.u16(20);
+        evFree1.u8(1); evFree1.u8(0); evFree1.u8(0);
+        pA.chClient.send(evFree1);
+        await pA.chClient.waitOpcode(147);
+        const rFree1 = (await pB.chClient.waitOpcode(147)).reader;
+        expect([rFree1.u8(), rFree1.u16(), rFree1.u16(), rFree1.u8(), rFree1.u8(), rFree1.u8()]).toEqual([
+          0x00, 10, 20, 1, 0, 0,
+        ]);
+        expect(rFree1.remaining).toBe(0);
+        expect(totalQty(5001)).toBe(1);
+        expect(totalQty(5002)).toBe(1);
+        expect(totalQty(1001)).toBe(3);
+
+        // 5b) subType 0x0 with b0=2 (free map pickup) MUST NOT consume flag 5002
+        const evFree2 = PacketWriter.withOpcode(113, 2);
+        evFree2.u8(0x00); evFree2.u16(12); evFree2.u16(24);
+        evFree2.u8(2); evFree2.u8(0); evFree2.u8(0);
+        pA.chClient.send(evFree2);
+        await pA.chClient.waitOpcode(147);
+        await pB.chClient.waitOpcode(147);
+        expect(totalQty(5002)).toBe(1);
+
+        // 5c) subType 0x0 real CA.exe shop use (shopCnt=2, u32 itemId=1001) spans both stacks (1+2 -> 1 left)
+        const evShop = PacketWriter.withOpcode(113, 2);
+        evShop.u8(0x00); evShop.u16(30); evShop.u16(40);
+        evShop.u8(0); evShop.u8(1); evShop.u8(2); evShop.u32(1001);
+        pA.chClient.send(evShop);
+        await pA.chClient.waitOpcode(147);
+        const rShop = (await pB.chClient.waitOpcode(147)).reader;
+        expect([rShop.u8(), rShop.u16(), rShop.u16(), rShop.u8(), rShop.u8(), rShop.u8()]).toEqual([
+          0x00, 30, 40, 0, 1, 2,
+        ]);
+        expect(rShop.remaining).toBe(0); // S->C 147 case 0 emits 3*u8 (CA.exe.c:253955)
+        expect(totalQty(1001)).toBe(1);
+
+        // 5d) Forged subType 0x0 requesting non-consumable hat (5001), timed uncataloged (1097),
+        //     or more needles than owned (shopCnt=2 when 1 left) are dropped without mutating inventory
+        for (const [cnt, badId] of [
+          [1, 5001],
+          [1, 1097],
+          [2, 1001],
+        ] as const) {
+          const bad = PacketWriter.withOpcode(113, 2);
+          bad.u8(0x00); bad.u16(1); bad.u16(2);
+          bad.u8(0); bad.u8(0); bad.u8(cnt); bad.u32(badId);
+          pA.chClient.send(bad);
+        }
+        await Bun.sleep(40);
+        expect(totalQty(5001)).toBe(1);
+        expect(totalQty(1097)).toBe(2);
+        expect(totalQty(1001)).toBe(1);
+
+        // 5e) subType 0xB (Couple Needle, CGOCoupleNeedleEffect): forged hat rejected; real itemId relayed (u8 + u32!) & consumed
+        const badCp = PacketWriter.withOpcode(113, 2);
+        badCp.u8(0xb0); badCp.u16(50); badCp.u16(60);
+        badCp.u8(1); badCp.u32(5001);
+        pA.chClient.send(badCp);
+
+        const okCp = PacketWriter.withOpcode(113, 2);
+        okCp.u8(0xb0); okCp.u16(50); okCp.u16(60);
+        okCp.u8(1); // partnerSlot
+        okCp.u32(1099); // real couple needle itemId
+        pA.chClient.send(okCp);
+        const rCpSelf = (await pA.chClient.waitOpcode(147)).reader;
+        const rCpPeer = (await pB.chClient.waitOpcode(147)).reader;
+        expect([rCpSelf.u8(), rCpSelf.u16(), rCpSelf.u16(), rCpSelf.u8(), rCpSelf.u32()]).toEqual([
+          0xb0, 50, 60, 1, 1099,
+        ]);
+        expect(rCpSelf.remaining).toBe(0);
+        expect([rCpPeer.u8(), rCpPeer.u16(), rCpPeer.u16(), rCpPeer.u8(), rCpPeer.u32()]).toEqual([
+          0xb0, 50, 60, 1, 1099,
+        ]);
+        expect(totalQty(1099)).toBe(1);
+        expect(totalQty(5001)).toBe(1);
+
+        // 5f) subType 0xE (Rescue Coin, CGORescueCoinEffect) — all 3 real CA.exe.c:81516 formats!
+        //   (i) 3-byte free coin (freeCnt=1, slot=0, shopCnt=0) -> S->C 147 `u8 0`
+        const rcFree = PacketWriter.withOpcode(113, 2);
+        rcFree.u8(0xe0); rcFree.u16(70); rcFree.u16(80);
+        rcFree.u8(1); rcFree.u8(0); rcFree.u8(0);
+        pA.chClient.send(rcFree);
+        const rRcFree = (await pA.chClient.waitOpcode(147)).reader;
+        await pB.chClient.waitOpcode(147);
+        expect([rRcFree.u8(), rRcFree.u16(), rRcFree.u16(), rRcFree.u8()]).toEqual([0xe0, 70, 80, 0]);
+        expect(rRcFree.remaining).toBe(0);
+        expect(totalQty(1098)).toBe(2);
+
+        //   (ii) 8-byte shop coin w/ voiceIdx=0xFF -> S->C 147 `u8 1, u32 1098` + DB decrement 2 -> 1
+        const rcShop = PacketWriter.withOpcode(113, 2);
+        rcShop.u8(0xe0); rcShop.u16(71); rcShop.u16(81);
+        rcShop.u8(0); rcShop.u8(2); rcShop.u8(1); rcShop.u32(1098); rcShop.u8(0xff);
+        pA.chClient.send(rcShop);
+        const rRcShop = (await pA.chClient.waitOpcode(147)).reader;
+        await pB.chClient.waitOpcode(147);
+        expect([rRcShop.u8(), rRcShop.u16(), rRcShop.u16(), rRcShop.u8(), rRcShop.u32()]).toEqual([
+          0xe0, 71, 81, 1, 1098,
+        ]);
+        expect(rRcShop.remaining).toBe(0);
+        expect(totalQty(1098)).toBe(1);
+
+        //   (iii) >=10-byte shop coin w/ macro voice text -> S->C 147 `u8 1, u32 1098` + DB decrement 1 -> 0
+        const rcVoice = PacketWriter.withOpcode(113, 2);
+        rcVoice.u8(0xe0); rcVoice.u16(72); rcVoice.u16(82);
+        rcVoice.u8(0); rcVoice.u8(2); rcVoice.u8(1); rcVoice.u32(1098);
+        rcVoice.u8(0); rcVoice.str("復活救我!");
+        pA.chClient.send(rcVoice);
+        const rRcVoice = (await pA.chClient.waitOpcode(147)).reader;
+        await pB.chClient.waitOpcode(147);
+        expect([rRcVoice.u8(), rRcVoice.u16(), rRcVoice.u16(), rRcVoice.u8(), rRcVoice.u32()]).toEqual([
+          0xe0, 72, 82, 1, 1098,
+        ]);
+        expect(rRcVoice.remaining).toBe(0);
+        expect(totalQty(1098)).toBe(0);
+
+        //   (iv) Now that 1098 is depleted, a forged shop coin is dropped (no S->C 147 emitted)
+        const rcEmpty = PacketWriter.withOpcode(113, 2);
+        rcEmpty.u8(0xe0); rcEmpty.u16(73); rcEmpty.u16(83);
+        rcEmpty.u8(0); rcEmpty.u8(2); rcEmpty.u8(1); rcEmpty.u32(1098); rcEmpty.u8(0xff);
+        pA.chClient.send(rcEmpty);
+        // Send sentinel subType 0x6 to verify rcEmpty was dropped before sentinel arrived
+        const sentinel = PacketWriter.withOpcode(113, 2);
+        sentinel.u8(0x60); sentinel.u16(99); sentinel.u16(100);
+        pA.chClient.send(sentinel);
+        const rSent = (await pA.chClient.waitOpcode(147)).reader;
+        await pB.chClient.waitOpcode(147);
+        expect([rSent.u8(), rSent.u16(), rSent.u16()]).toEqual([0x60, 99, 100]);
+
+        room.isPlaying = false;
+      } finally {
+        pA.chClient.close();
+        pB.chClient.close();
+        await Bun.sleep(25);
+      }
+    } finally {
+      srv61.stop();
     }
   });
 });

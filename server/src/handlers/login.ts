@@ -27,7 +27,7 @@ import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { toClientGuildGrade, TW_TZ_OFFSET_MS, writeInventoryItem, writeUserSummary } from "../codec/structs.ts";
 import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER, ipv4ToHostU32 } from "../config.ts";
 import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
-import { type InventoryRow, isInventoryExpired } from "../db/database.ts";
+import { type InventoryRow, isInventoryExpired, PERMANENT_BAN_THRESHOLD_MS } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { normIp } from "../util/net.ts";
@@ -211,8 +211,8 @@ export async function handleLoginAuth(
         ban.u8(4);
         ban.u8(verified.length); // banned player slot index (0 or 1)
         const until = res.banUntil;
-        // Treat far-future bans (>= 10 years out) as permanent (0, 0); display month/day in TW time (UTC+8).
-        if (until && Number.isFinite(until) && until - Date.now() < 10 * 365 * 86400 * 1000) {
+        // Treat far-future bans (>= PERMANENT_BAN_THRESHOLD_MS) as permanent (0, 0); display month/day in TW time (UTC+8).
+        if (until && Number.isFinite(until) && until - Date.now() < PERMANENT_BAN_THRESHOLD_MS) {
           const dt = new Date(until + TW_TZ_OFFSET_MS);
           ban.u16(dt.getUTCMonth() + 1);
           ban.u16(dt.getUTCDate());

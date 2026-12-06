@@ -369,7 +369,7 @@
 
 | `subType` | 高 nibble | 尾隨欄位（在 `u8 packed, u16 x, u16 y` 之後） | 語義 |
 |---|---|---|---|
-| `0x0` | `0x00` | `u8 param1`, `u8 param2`, `u8 count`, *`[if count > 0: u32 itemUid]`* | 使用主動道具（針／飛鏢／護盾等） |
+| `0x0` | `0x00` | `u8 freeCnt`, `u8 slotIdx`, `u8 shopCnt`, *`[if shopCnt > 0: u32 itemId]`* (`L77267`) | 使用主動道具（針／飛鏢／護盾等；`S→C 147` 僅回傳前 3×`u8`） |
 | `0x1` | `0x10` | `u32 killerOrBombId`, `u32 gameTimeMs` | 騎乘載具被打下（脫離載具） |
 | `0x2` | `0x20` | `u32 killerOrBombId`, `u32 gameTimeMs` | 被水柱擊中進入包泡（Trapped） |
 | `0x3` | `0x30` | `u8 rescuerSlot` (`0xFF`=自救/無), `u8 subFlag` (`0`/`1`) | 脫離包泡（隊友救援／超時／用針） |
@@ -378,9 +378,9 @@
 | `0x7` | `0x70` | （無） | 方向鎖定／反轉觸發 |
 | `0x8` | `0x80` | `u8 tileX`, `u8 tileY`, `u8 dir` | 特殊技能／香蕉皮／地雷等 |
 | `0xA` | `0xA0` | （無） | 護盾／無敵抵擋水柱 |
-| `0xB` | `0xB0` | `u8 slotOrIdx`, `u32 itemUid` | 消耗特殊道具（帶語音） |
+| `0xB` | `0xB0` | `u8 partnerSlot`, `u32 itemId` (`L81402`) | 使用情侶針（`CGOCoupleNeedleEffect`；`S→C 147` 本機發送方於 `LABEL_65` `L254165` 讀 `u32 itemId` 扣背包顯示，巨集語音另送 `C→S 22`） |
 | `0xD` | `0xD0` | `u8 itemSubId`, `u8 1` | 觸發特殊裝備效果 |
-| `0xE` | `0xE0` | `u8 p1`, `u8 p2`, `u8 count`, *`[if count > 0: u32 itemUid]`*, `u8 voiceSlot` (`0xFF`=無語音；否則接 `str voiceText`) | 使用帶巨集語音之道具 |
+| `0xE` | `0xE0` | `u8 freeCnt`, `u8 slotIdx`, `u8 shopCnt`, *`[if shopCnt > 0: u32 itemId, u8 voiceIdx (0xFF=無；否則接 str voiceText)]`* (`L81516`) | 使用復活幣（`CGORescueCoinEffect`；`S→C 147` 本機發送方讀 `u8 flag [, if flag!=0: u32 itemId]` `L254162`） |
 
 ### `114` (`0x0072`) — 過關模式（StageClear）地圖物品生成
 - `sub_548D82` (`L292151`): `u16 p1`, `u16 p2`, `u16 count`, `count × (u8 x, u8 y)`

@@ -10,6 +10,10 @@ import { DEFAULT_STARTER_ITEMS } from "../config.ts";
 
 export const MAX_U32 = 0xffffffff;
 export const ARGON2_HASH_OPTIONS = { algorithm: "argon2id", memoryCost: 4096, timeCost: 1 } as const;
+/** Sentinel epoch-ms stored in `accounts.ban_until` for indefinite/permanent CLI bans. */
+export const PERMANENT_BAN_SENTINEL_MS = Date.UTC(2099, 0, 1);
+/** Remaining ban duration >= 10 years is formatted as permanent (month=0, day=0) in S->C 4. */
+export const PERMANENT_BAN_THRESHOLD_MS = 10 * 365 * 86_400_000;
 
 export function isInventoryExpired(row: Pick<InventoryRow, "expire_ms">, now = Date.now()): boolean {
   return row.expire_ms > 0 && row.expire_ms <= now;
@@ -716,15 +720,26 @@ export class GameDatabase {
    * otherwise deletes the row. Returns `true` iff a matching row belonging to `charId` was updated/deleted.
    */
   public consumeOneInventoryItem(charId: number, uid: number): boolean {
-    return this.db.transaction(() => {
-      const dec = this.db
-        .query("UPDATE inventory SET quantity = quantity - 1 WHERE char_id = ? AND uid = ? AND quantity > 1")
-        .run(charId, uid);
-      if (dec.changes > 0) return true;
-      const del = this.db
-        .query("DELETE FROM inventory WHERE char_id = ? AND uid = ? AND quantity <= 1")
-        .run(charId, uid);
-      return del.changes > 0;
+    return this.consumeInventoryQuantity(charId, uid, 1) > 0;
+  }
+
+  /** Atomically consume up to `count` units from a single inventory stack (deleting it when depleted). */
+  public consumeInventoryQuantity(charId: number, uid: number, count: number): number {
+    if (!Number.isInteger(count) || count <= 0) return 0;
+    return this.db.transaction((): number => {
+      const row = this.db
+        .query("SELECT quantity FROM inventory WHERE char_id = ? AND uid = ?")
+        .get(charId, uid) as { quantity: number } | null;
+      if (!row || row.quantity <= 0) return 0;
+      const taken = Math.min(row.quantity, count);
+      if (row.quantity > taken) {
+        this.db
+          .query("UPDATE inventory SET quantity = quantity - ? WHERE char_id = ? AND uid = ?")
+          .run(taken, charId, uid);
+      } else {
+        this.db.query("DELETE FROM inventory WHERE char_id = ? AND uid = ?").run(charId, uid);
+      }
+      return taken;
     })();
   }
 

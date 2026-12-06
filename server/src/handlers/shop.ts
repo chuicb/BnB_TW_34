@@ -35,7 +35,7 @@
 import { randomInt } from "node:crypto";
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { TW_TZ_OFFSET_MS, writeSlotAppearanceCompact } from "../codec/structs.ts";
-import { encodeSingleShopItemStream } from "../data/catalogs.ts";
+import { encodeSingleShopItemStream, expandPackageItems } from "../data/catalogs.ts";
 import { type GiftRow, type InventoryRow, MAX_U32, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
@@ -131,7 +131,13 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
   const days = def.days;
   const now = Date.now();
   const expireMs = days > 0 ? now + days * 86400000 : 0;
-  const pkgEntries = world.packageMap.get(def.itemId);
+  let expandedPkg: ReturnType<typeof expandPackageItems>;
+  try {
+    expandedPkg = expandPackageItems(world.packageMap, world.shopItemMap, def.itemId);
+  } catch {
+    sendBuyFail(session, 1);
+    return;
+  }
   let replyExpireMs = expireMs;
 
   const purchaseErr = world.db.db.transaction((): 0 | 1 | 5 => {
@@ -147,16 +153,11 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
       if (freshCh.lucci < def.price) return 5;
       world.db.adjustLucci(freshCh.id, -def.price);
     }
-    if (pkgEntries && pkgEntries.length > 0) {
-      // Expand package contents atomically matching S->C 66 packagemap.ini (sub_60FDFE L467932)
-      for (const entry of pkgEntries) {
-        const child = world.shopItemMap.get(entry.childItemId);
-        const childQty = Math.max(1, child?.quantity ?? 1);
-        const childDays = child?.days ?? 0;
-        const childExp = childDays > 0 ? now + childDays * 86400000 : 0;
-        for (let i = 0; i < Math.max(1, entry.repeatCount); i++) {
-          world.db.addInventoryItem(freshCh.id, entry.childItemId, childQty, childExp);
-        }
+    if (expandedPkg && expandedPkg.length > 0) {
+      // Recursively expand package DAG atomically matching S->C 66 packagemap.ini (sub_60FDFE L467932)
+      for (const item of expandedPkg) {
+        const childExp = item.days > 0 ? now + item.days * 86_400_000 : 0;
+        world.db.addInventoryItem(freshCh.id, item.itemId, item.quantity, childExp);
         if (childExp > replyExpireMs) replyExpireMs = childExp;
       }
     } else {
@@ -239,28 +240,21 @@ export function handleDeleteItem(world: WorldState, session: ClientSession, r: P
   session.send(w);
 }
 
-/** Claim one pending, unexpired gift into inventory (expanding per-instance package bundles). */
+/** Claim one pending, unexpired gift into inventory (recursively expanding per-instance package DAGs). */
 function claimPendingGift(world: WorldState, charId: number, giftId: number): boolean {
   const pending = world.db.getUnclaimedGifts(charId).find((g) => g.id === giftId);
   if (!pending) return false;
   const def = world.shopItemMap.get(pending.item_id);
-  const pkg = world.packageMap.get(pending.item_id);
-  const bundleItems = pkg?.flatMap((entry) => {
-    const child = world.shopItemMap.get(entry.childItemId);
-    const out: Array<{ itemId: number; quantity: number; days: number }> = [];
-    for (let i = 0; i < Math.max(1, entry.repeatCount); i++) {
-      out.push({
-        itemId: entry.childItemId,
-        quantity: Math.max(1, child?.quantity ?? 1),
-        days: child?.days ?? 0,
-      });
-    }
-    return out;
-  });
+  let bundleItems: ReturnType<typeof expandPackageItems>;
+  try {
+    bundleItems = expandPackageItems(world.packageMap, world.shopItemMap, pending.item_id);
+  } catch {
+    return false;
+  }
   return (
     world.db.claimGift(charId, giftId, {
       isTimed: Boolean(def && def.days > 0),
-      bundleItems,
+      bundleItems: bundleItems ?? undefined,
     }) !== null
   );
 }
@@ -1269,6 +1263,9 @@ export function handleUseGuildMarkItem(world: WorldState, session: ClientSession
  * -> S->C 356 (sub_596D8D: u8 err [0=ok, 24=NotGuildMember, 25=NotGuildMaster, 27=UseInvalidItem],
  *    [if 0: u32 itemId (sub_606E15 compares *(entry+0)), u8 playerIdx (0=1P, 1=2P)]).
  */
+const GUILD_MEMBER_LIMIT_STEP = 10;
+const GUILD_MEMBER_LIMIT_MAX = 100;
+
 export function handleUseGuildLimitItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.isAuthenticated || r.remaining < 4) return;
   const idOrItemId = r.u32();
@@ -1281,9 +1278,13 @@ export function handleUseGuildLimitItem(world: WorldState, session: ClientSessio
   }
   const expandTx = world.db.db.transaction((): boolean => {
     const g = world.db.getGuildById(resolved.guildId);
-    if (!g || g.master_id !== resolved.charId || g.member_limit >= 100) return false;
+    if (!g || g.master_id !== resolved.charId || g.member_limit >= GUILD_MEMBER_LIMIT_MAX) return false;
     if (!world.db.consumeOneInventoryItem(resolved.charId, resolved.invUid)) return false;
-    const newLimit = world.db.expandGuildMemberLimit(resolved.guildId, 10, 100);
+    const newLimit = world.db.expandGuildMemberLimit(
+      resolved.guildId,
+      GUILD_MEMBER_LIMIT_STEP,
+      GUILD_MEMBER_LIMIT_MAX,
+    );
     if (newLimit === null) throw new Error("GUILD_LIMIT_MAX");
     return true;
   });

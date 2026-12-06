@@ -361,20 +361,76 @@ export function handleDestroyItem(world: WorldState, session: ClientSession, r: 
 }
 
 /**
- * C->S 113: Player battle state event -> S->C 147 (sub_51F086: exact switch over subType 0..14)
+ * Atomically consume `count` units of an active battle consumable (`itemId`) across unexpired
+ * inventory stack(s). Cataloged non-consumables (`category !== 1` or special `role` items such as
+ * hats/flags/rename/guild/gacha tickets) and timed uncataloged cosmetics are strictly rejected.
+ * When `requireFull` is true, returns `0` without mutating inventory if fewer than `count` units exist.
+ */
+function consumeBattleConsumable(
+  world: WorldState,
+  charId: number,
+  itemId: number,
+  count: number,
+  requireFull: boolean,
+  now = Date.now(),
+): number {
+  if (!Number.isInteger(itemId) || itemId <= 0 || !Number.isInteger(count) || count <= 0) return 0;
+  const def = world.shopItemMap.get(itemId);
+  if (def && (def.category !== 1 || def.role !== undefined)) return 0;
+  return world.db.db.transaction((): number => {
+    const rows = world.db.db
+      .query(
+        def
+          ? `SELECT uid, quantity FROM inventory
+             WHERE char_id = ? AND item_id = ? AND quantity > 0 AND (expire_ms = 0 OR expire_ms > ?)
+             ORDER BY uid ASC`
+          : `SELECT uid, quantity FROM inventory
+             WHERE char_id = ? AND item_id = ? AND quantity > 0 AND expire_ms = 0
+             ORDER BY uid ASC`,
+      )
+      .all(...(def ? [charId, itemId, now] : [charId, itemId])) as Array<{ uid: number; quantity: number }>;
+    if (rows.length === 0) return 0;
+    if (requireFull) {
+      let avail = 0;
+      for (const row of rows) {
+        avail += row.quantity;
+        if (avail >= count) break;
+      }
+      if (avail < count) return 0;
+    }
+    let remaining = count;
+    let totalTaken = 0;
+    for (const row of rows) {
+      if (remaining <= 0) break;
+      const taken = world.db.consumeInventoryQuantity(charId, row.uid, remaining);
+      totalTaken += taken;
+      remaining -= taken;
+    }
+    return totalTaken;
+  })();
+}
+
+/**
+ * C->S 113 -> S->C 147 (sub_51F086) active battle state events
  * + authoritative trap/rescue/death tracking & S->C 151 settlement check.
  *
- * sub_51F086 wire format after (u8 packed=(subType<<4)|slot, u16 x, u16 y):
- *   0       : 3*u8 (use active item)
- *   1,2,6,7,9,10,12 : (empty)
- *   3       : u8 rescuerSlot
- *   4       : u8 killerSlot, u8 dropCnt, dropCnt*(u8 x, u8 y, u8 itemId)
- *             [, if AI battle (gameMode===16) or remaining>=1: u8 aiCnt, aiCnt*(u8, u16, u16)]
- *   5       : u8 cnt, cnt*(u8 id, u16 x, u16 y)
- *   8       : 3*u8
- *   11      : u8
- *   13      : 2*u8
- *   14      : u8 flag [, if flag!==0: u32 val]
+ * Wire format after `(u8 packed = (subType << 4) | slot, u16 x, u16 y)`:
+ *   0  (active item) : C->S `u8 freeCnt, u8 slotIdx, u8 shopCnt [, if shopCnt>0: u32 itemId]` (CA.exe.c:77267)
+ *                      S->C `u8 freeCnt, u8 slotIdx, u8 shopCnt` (CA.exe.c:253955)
+ *   1,2,6,7,9,10,12  : (empty)
+ *   3  (rescue)      : `u8 rescuerSlot`
+ *   4  (death)       : `u8 killerSlot, u8 dropCnt, dropCnt*(u8 x, u8 y, u8 itemId)`
+ *                      `[, if AI battle (gameMode===16) or remaining>=1: u8 aiCnt, aiCnt*(u8, u16, u16)]`
+ *   5                : `u8 cnt, cnt*(u8 id, u16 x, u16 y)`
+ *   8                : `3*u8`
+ *   11 (couple needle, CGOCoupleNeedleEffect):
+ *                      C->S `u8 partnerSlot, u32 itemId` (CA.exe.c:81402)
+ *                      S->C `u8 partnerSlot, u32 itemId` (local sender reads u32 at LABEL_65, CA.exe.c:254132/254165)
+ *   13               : `2*u8`
+ *   14 (rescue coin, CGORescueCoinEffect):
+ *                      C->S `u8 freeCnt, u8 slotIdx, u8 shopCnt [, if shopCnt>0: u32 itemId, u8 voiceIdx [, if !=0xff: str voice]]` (CA.exe.c:81516)
+ *                      (also accepts legacy 1/5-byte `u8 flag [, if flag!==0: u32 itemId]`)
+ *                      S->C `u8 flag [, if flag!==0: u32 itemId]` (CA.exe.c:254162)
  */
 export function handlePlayerBattleEvent(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
@@ -399,22 +455,18 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
   switch (subType) {
     case 0: {
       if (!isHost && !isVictim) return;
-      const b0 = r.remaining >= 1 ? r.u8() : 0;
-      const b1 = r.remaining >= 1 ? r.u8() : 0;
-      const b2 = r.remaining >= 1 ? r.u8() : 0;
-      // Consume 1 matching active consumable if the client used a tracked quickslot shop item.
-      if (victim.state === "player" && b0 > 0) {
-        const needleLike = b0 === 1 ? 5001 : b0 === 2 ? 5002 : 0;
-        if (needleLike > 0) {
-          const invRow = world.db.getInventoryByItemId(victim.charId, needleLike);
-          if (invRow && invRow.quantity > 0 && !isInventoryExpired(invRow)) {
-            world.db.consumeOneInventoryItem(victim.charId, invRow.uid);
-          }
-        }
+      const freeCnt = r.remaining >= 1 ? r.u8() : 0;
+      const itemSlot = r.remaining >= 1 ? r.u8() : 0;
+      const shopCnt = r.remaining >= 1 ? r.u8() : 0;
+      // CA.exe.c:77276: when shopCnt > 0, client appends real u32 catalog itemId (*(v28 + 8)).
+      const shopItemId = shopCnt > 0 && r.remaining >= 4 ? r.u32() : 0;
+      if (victim.state === "player" && shopCnt > 0 && shopItemId > 0) {
+        const taken = consumeBattleConsumable(world, victim.charId, shopItemId, shopCnt, freeCnt === 0);
+        if (freeCnt === 0 && taken < shopCnt) return;
       }
-      relay.u8(b0);
-      relay.u8(b1);
-      relay.u8(b2);
+      relay.u8(freeCnt);
+      relay.u8(itemSlot);
+      relay.u8(shopCnt);
       break;
     }
     case 8:
@@ -464,10 +516,19 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
       }
       break;
     }
-    case 11:
+    case 11: {
       if (!isHost && !isVictim) return;
-      relay.u8(r.remaining >= 1 ? r.u8() : 0);
+      // CA.exe.c:81402 (C->S) & L254132/L254165 (S->C LABEL_65): CGOCoupleNeedleEffect sends & reads u8 partnerSlot + u32 itemId.
+      const partnerSlot = r.remaining >= 1 ? r.u8() : 0xff;
+      const itemId = r.remaining >= 4 ? r.u32() : 0;
+      if (victim.state === "player" && itemId > 0) {
+        const taken = consumeBattleConsumable(world, victim.charId, itemId, 1, true);
+        if (taken === 0) return;
+      }
+      relay.u8(partnerSlot);
+      relay.u32(itemId);
       break;
+    }
     case 13:
       if (!isHost && !isVictim) return;
       relay.u8(r.remaining >= 1 ? r.u8() : 0);
@@ -475,10 +536,39 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
       break;
     case 14: {
       if (!isHost && !isVictim) return;
-      const flag = r.remaining >= 1 ? r.u8() : 0;
-      relay.u8(flag);
-      if (flag !== 0) {
-        relay.u32(r.remaining >= 4 ? r.u32() : 0);
+      // Authentic CA.exe.c:81516 CGORescueCoinEffect has disjoint tail length (3B free, or >=7B with shop itemId [+ voiceIdx/text])
+      // vs legacy synthetic short form (1B `u8 flag` or 5B `u8 flag, u32 val`).
+      if (r.remaining === 3 || r.remaining >= 7) {
+        const freeCnt = r.u8();
+        r.u8(); // slotIdx
+        const shopCnt = r.u8();
+        const itemId = shopCnt > 0 && r.remaining >= 4 ? r.u32() : 0;
+        if (shopCnt > 0 && r.remaining >= 1) {
+          const voiceIdx = r.u8();
+          if (voiceIdx !== 0xff && r.remaining >= 2) {
+            try {
+              r.str(); // optional macro voice text (S->C 147 case 0xE does not embed voice text)
+            } catch {
+              // ignore truncated trailing voice text
+            }
+          }
+        }
+        let taken = 0;
+        if (victim.state === "player" && shopCnt > 0 && itemId > 0) {
+          taken = consumeBattleConsumable(world, victim.charId, itemId, shopCnt, freeCnt === 0);
+          if (freeCnt === 0 && taken < shopCnt) return;
+        }
+        const deductClient = shopCnt > 0 && itemId > 0 && (victim.state !== "player" || taken > 0);
+        relay.u8(deductClient ? 1 : 0);
+        if (deductClient) {
+          relay.u32(itemId);
+        }
+      } else {
+        const flag = r.remaining >= 1 ? r.u8() : 0;
+        relay.u8(flag);
+        if (flag !== 0) {
+          relay.u32(r.remaining >= 4 ? r.u32() : 0);
+        }
       }
       break;
     }

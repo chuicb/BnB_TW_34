@@ -614,13 +614,26 @@ describe("Pack archive (.idx / .idd / .idd.zip) decoder (CA.exe sub_6FBE50 / sub
       EmoTE: emoIdx,
     });
     expect(sc.checked).toBe(19);
-    // 16 exact (Icon/Slot000, Icon/CharDeco_I0000icon, Icon/Set_defaulticon), 2 prefixed (Shield, Dart), 1 missing (Needle)
-    expect(sc.exactMatches).toBe(16);
-    expect(sc.prefixedMatches.map((m) => `${m.resourceName}->${m.matched}`).sort()).toEqual([
+    // All 19 built-in shop items match real Fx.idx keys exactly (#1001 Item/Niddle, #1002 Item/Shield, #1003 Item/Dart)
+    expect(sc.exactMatches).toBe(19);
+    expect(sc.prefixedMatches).toEqual([]);
+    expect(sc.missingResources).toEqual([]);
+
+    // Exercise prefixed & missing detection branches with synthetic unprefixed / nonexistent entries
+    const syntheticCheck = crossCheckShopItemsAgainstPacks(
+      [
+        { itemId: 9901, name: "SynShield", resourceName: "Shield" },
+        { itemId: 9902, name: "SynDart", resourceName: "Dart" },
+        { itemId: 9903, name: "SynMissing", resourceName: "Needle" },
+      ],
+      { Fx: fxIdx, CharTE: charIdx, EmoTE: emoIdx },
+    );
+    expect(syntheticCheck.exactMatches).toBe(0);
+    expect(syntheticCheck.prefixedMatches.map((m) => `${m.resourceName}->${m.matched}`).sort()).toEqual([
       "Dart->Fx:Item/Dart",
       "Shield->Fx:Item/Shield",
     ]);
-    expect(sc.missingResources.map((m) => m.resourceName)).toEqual(["Needle"]);
+    expect(syntheticCheck.missingResources.map((m) => m.resourceName)).toEqual(["Needle"]);
 
     // Verify S->C 151 writeGameResultForMode saturates kills (u8) & gainedLucci (u16) instead of wrapping modulo
     const w = PacketWriter.withOpcode(151, 3);
