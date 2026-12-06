@@ -981,7 +981,7 @@ export function handleRejectGift(world: WorldState, session: ClientSession, r: P
     }
   } else if (r.remaining >= 4) {
     // CA.exe sub_585EFA (L352438): u32 playerIdx, u32 count, count * (u32 itemId, u32 f59, u32 f74)
-    const count = Math.min(r.u32(), Math.floor(r.remaining / 12));
+    const count = Math.min(256, r.u32(), Math.floor(r.remaining / 12));
     for (let i = 0; i < count; i++) {
       r.u32();
       r.u32();

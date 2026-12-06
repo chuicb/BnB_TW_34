@@ -521,46 +521,50 @@ describe("UDP Probe & P2P Relay", () => {
       return encodeMtUdpFrame(inner);
     };
 
-    const AUTH_A = 0x11223344;
-    const AUTH_B = 0x55667788;
-    // Register both keys as valid auth tokens so the authenticated UDP relay accepts them
-    const now = Date.now();
-    srv.world.authTokens.set(AUTH_A, {
-      authKey: AUTH_A,
-      accountId: 9001,
-      charId: 9001,
-      username: "udpA",
-      nickname: "udpA",
-      targetChannelId: 1,
-      targetChannelType: 1,
-      issuedAt: now,
-    });
-    srv.world.authTokens.set(AUTH_B, {
-      authKey: AUTH_B,
-      accountId: 9002,
-      charId: 9002,
-      username: "udpB",
-      nickname: "udpB",
-      targetChannelId: 1,
-      targetChannelType: 1,
-      issuedAt: now,
-    });
-    // B registers its endpoint with type=4 keep-alive (not forwarded)
-    sockB.send(wrapRelay(AUTH_B, AUTH_A, new Uint8Array([4, 0, 1])), srv.ports.udpRelay, "127.0.0.1");
-    await Bun.sleep(40);
-    // A sends type=1 game datagram targeted to B's authKey
-    sockA.send(wrapRelay(AUTH_A, AUTH_B, new Uint8Array([1, 0xaa, 0xbb, 0xcc])), srv.ports.udpRelay, "127.0.0.1");
-    await gotB;
+    // Authenticate two real peers and join them into the same room (required by authenticated UDP relay)
+    const udpPeerA = await loginAndEnterChannel(srv, "udp_peer_a", "pass1234", 1);
+    const udpPeerB = await loginAndEnterChannel(srv, "udp_peer_b", "pass1234", 1);
+    try {
+      const mk = PacketWriter.withOpcode(75, 2);
+      mk.str("UDPRelayRm");
+      mk.str("");
+      mk.u8(0);
+      mk.u8(1);
+      mk.u8(0);
+      mk.u32(1);
+      udpPeerA.chClient.send(mk);
+      const r82 = (await udpPeerA.chClient.waitOpcode(82)).reader;
+      expect(r82.u8()).toBe(0);
+      const rid = r82.u16();
+      const rkey = r82.u32();
 
-    // CUDPPeerManBase::sub_675FE5 expects 8-byte header STRIPPED inside outer MTUDPBase frame!
-    expect(receivedByB.length).toBe(1);
-    const innerPayload = decodeMtUdpFrame(receivedByB[0]!);
-    expect([...innerPayload!]).toEqual([1, 0xaa, 0xbb, 0xcc]);
+      const jn = PacketWriter.withOpcode(76, 2);
+      jn.u16(rid);
+      jn.u32(rkey);
+      jn.u8(0);
+      jn.u8(1);
+      jn.u8(0);
+      udpPeerB.chClient.send(jn);
+      expect((await udpPeerB.chClient.waitOpcode(83)).reader.u8()).toBe(0);
 
-    srv.world.authTokens.delete(AUTH_A);
-    srv.world.authTokens.delete(AUTH_B);
-    sockA.close();
-    sockB.close();
+      // B registers its endpoint with type=4 keep-alive (not forwarded)
+      sockB.send(wrapRelay(udpPeerB.authKey, udpPeerA.authKey, new Uint8Array([4, 0, 1])), srv.ports.udpRelay, "127.0.0.1");
+      await Bun.sleep(40);
+      // A sends type=1 game datagram targeted to B's authKey
+      sockA.send(wrapRelay(udpPeerA.authKey, udpPeerB.authKey, new Uint8Array([1, 0xaa, 0xbb, 0xcc])), srv.ports.udpRelay, "127.0.0.1");
+      await gotB;
+
+      // CUDPPeerManBase::sub_675FE5 expects 8-byte header STRIPPED inside outer MTUDPBase frame!
+      expect(receivedByB.length).toBe(1);
+      const innerPayload = decodeMtUdpFrame(receivedByB[0]!);
+      expect([...innerPayload!]).toEqual([1, 0xaa, 0xbb, 0xcc]);
+    } finally {
+      udpPeerA.chClient.close();
+      udpPeerB.chClient.close();
+      sockA.close();
+      sockB.close();
+      await Bun.sleep(25);
+    }
   });
 });
 
@@ -2288,29 +2292,66 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p173.reader.remaining).toBe(0);
     expect(srv.db.getCharacterById(hRow0.id)!.lucci).toBe(hRow0.lucci + 10);
 
-    // Chatting room display items (C->S 99 -> S->C 123 sub_4D533A: no duplicate slotIdx!)
-    const disp = PacketWriter.withOpcode(99, 2);
-    disp.u8(0);
-    disp.u16(1);
-    disp.u32(1001);
-    disp.u32(2);
-    disp.u32(3);
-    h.chClient.send(disp);
-    const p123 = await m.chClient.waitOpcode(123);
-    expect(p123.reader.u8()).toBe(0);
-    expect(p123.reader.u16()).toBe(1);
-    expect(p123.reader.u32()).toBe(1001);
-    expect(p123.reader.u32()).toBe(2);
-    expect(p123.reader.u32()).toBe(3);
-    expect(p123.reader.remaining).toBe(0);
+    // Chatting room display items (C->S 99 -> S->C 123 sub_4D533A: no duplicate slotIdx!) — must run in a real chatting room
+    const chatH = await loginAndEnterChannel(srv, "modChatH", "pass1234", 4);
+    const chatM = await loginAndEnterChannel(srv, "modChatM", "pass1234", 4);
+    try {
+      const mkChat = PacketWriter.withOpcode(75, 2);
+      mkChat.u8(1); // chatting room
+      mkChat.str("ModChat");
+      mkChat.str("");
+      mkChat.u8(1);
+      mkChat.u8(0);
+      chatH.chClient.send(mkChat);
+      const c82 = (await chatH.chClient.waitOpcode(82)).reader;
+      expect(c82.u8()).toBe(0);
+      expect(c82.u8()).toBe(1);
+      const cRid = c82.u16();
+      const cRkey = c82.u32();
+      const jnChat = PacketWriter.withOpcode(76, 2);
+      jnChat.u16(cRid); jnChat.u32(cRkey); jnChat.u8(0); jnChat.u8(1); jnChat.u8(0);
+      chatM.chClient.send(jnChat);
+      expect((await chatM.chClient.waitOpcode(83)).reader.u8()).toBe(0);
 
-    // Exchange SSN confirm (C->S 101 -> S->C 132 sub_5C4352: u8 1=ok, 0=SSNMismatched)
-    const ssn = PacketWriter.withOpcode(101, 2);
-    ssn.str("A123456789");
-    h.chClient.send(ssn);
-    const p132 = await h.chClient.waitOpcode(132);
-    expect(p132.reader.u8()).toBe(1);
-    expect(p132.reader.remaining).toBe(0);
+      const disp = PacketWriter.withOpcode(99, 2);
+      disp.u8(0);
+      disp.u16(1);
+      disp.u32(1001);
+      disp.u32(2);
+      disp.u32(3);
+      chatH.chClient.send(disp);
+      const p123 = await chatM.chClient.waitOpcode(123);
+      expect(p123.reader.u8()).toBe(0);
+      expect(p123.reader.u16()).toBe(1);
+      expect(p123.reader.u32()).toBe(1001);
+      expect(p123.reader.u32()).toBe(2);
+      expect(p123.reader.u32()).toBe(3);
+      expect(p123.reader.remaining).toBe(0);
+
+      // Leave chatting room and create a real exchange room for C->S 101 SSN confirm
+      chatH.chClient.send(PacketWriter.withOpcode(78, 2));
+      const lvPing = PacketWriter.withOpcode(13, 2); lvPing.u32(1);
+      chatH.chClient.send(lvPing);
+      await chatH.chClient.waitOpcode(18);
+      const mkEx = PacketWriter.withOpcode(75, 2);
+      mkEx.u8(0); // exchange room
+      mkEx.str("ModEx");
+      mkEx.u8(1);
+      mkEx.u8(0);
+      chatH.chClient.send(mkEx);
+      expect((await chatH.chClient.waitOpcode(82)).reader.u8()).toBe(0);
+
+      // Exchange SSN confirm (C->S 101 -> S->C 132 sub_5C4352: u8 1=ok, 0=SSNMismatched)
+      const ssn = PacketWriter.withOpcode(101, 2);
+      ssn.str("A123456789");
+      chatH.chClient.send(ssn);
+      const p132 = await chatH.chClient.waitOpcode(132);
+      expect(p132.reader.u8()).toBe(1);
+      expect(p132.reader.remaining).toBe(0);
+    } finally {
+      chatH.chClient.close();
+      chatM.chClient.close();
+    }
 
     // Guild check name (349->304), create (342->296), board CRUD (338->302, 337->294), invite/decline (353->311, 357->315)
     const gchk = PacketWriter.withOpcode(349, 2);
@@ -19437,6 +19478,344 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       }
     } finally {
       srv73.stop();
+    }
+  });
+
+  test("90) Phase 74: close 24h unattached UDP relay bypass, room/square/guild invite & BBS burst limits, CS 99/101 room-kind/cap guards, Square PK ghost guards & CS 114/291 read caps", async () => {
+    const srv74 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        rateLimits: {
+          chatWindowMs: 10_000,
+          maxChatPerWindow: 2,
+          socialWindowMs: 10_000,
+          maxMemosPerWindow: 2,
+          maxInvitesPerWindow: 2,
+        },
+      }),
+    );
+    const wrapUdp = (src: number, dst: number, payload: Uint8Array): Uint8Array => {
+      const inner = new Uint8Array(8 + payload.length);
+      const dv = new DataView(inner.buffer);
+      dv.setUint32(0, src, false);
+      dv.setUint32(4, dst, false);
+      inner.set(payload, 8);
+      return encodeMtUdpFrame(inner);
+    };
+    const drain = async (c: TestClient) => {
+      while (true) {
+        try { await c.nextPacket(15); } catch { break; }
+      }
+    };
+    const pingSync = async (c: TestClient) => {
+      const p = PacketWriter.withOpcode(13, 2); p.u32(74);
+      c.send(p);
+      await c.waitOpcode(18);
+    };
+
+    try {
+      // (1) Unattached 24h authTokens with NO active TCP sessions MUST NOT relay UDP datagrams
+      const u1 = await loginAndEnterChannel(srv74, "p74_u1", "pass1234", 1);
+      const u2 = await loginAndEnterChannel(srv74, "p74_u2", "pass1234", 1);
+      const key1 = u1.authKey;
+      const key2 = u2.authKey;
+      u1.chClient.close();
+      u2.chClient.close();
+      await Bun.sleep(30);
+      expect(srv74.world.getValidAuthToken(key1)).toBeDefined();
+      expect(srv74.world.getValidAuthToken(key2)).toBeDefined();
+
+      const rxOff: Uint8Array[] = [];
+      const offA = await Bun.udpSocket({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+      const offB = await Bun.udpSocket({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: { data(_s, b) { rxOff.push(new Uint8Array(b)); } },
+      });
+      try {
+        offB.send(wrapUdp(key2, key1, new Uint8Array([4, 0, 1])), srv74.ports.udpRelay, "127.0.0.1");
+        await Bun.sleep(25);
+        offA.send(wrapUdp(key1, key2, new Uint8Array([1, 0xde, 0xad])), srv74.ports.udpRelay, "127.0.0.1");
+        await Bun.sleep(40);
+        expect(rxOff.length).toBe(0);
+      } finally {
+        offA.close();
+        offB.close();
+      }
+
+      // Standalone startUdpRelay without world still forwards directly
+      const standalone = await startUdpRelay("127.0.0.1", 0);
+      const stRx: Uint8Array[] = [];
+      const stA = await Bun.udpSocket({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+      const stB = await Bun.udpSocket({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: { data(_s, b) { stRx.push(new Uint8Array(b)); } },
+      });
+      try {
+        stB.send(wrapUdp(0x1111, 0x2222, new Uint8Array([4])), standalone.port, "127.0.0.1");
+        await Bun.sleep(20);
+        stA.send(wrapUdp(0x2222, 0x1111, new Uint8Array([7, 42])), standalone.port, "127.0.0.1");
+        await Bun.sleep(30);
+        expect(stRx.length).toBe(1);
+        expect([...decodeMtUdpFrame(stRx[0]!)!]).toEqual([7, 42]);
+      } finally {
+        stA.close();
+        stB.close();
+        standalone.close();
+      }
+
+      // (2) C->S 21 room invite burst limit + C->S 99/101 rejected in battle room + C->S 114/291 read caps
+      const bA = await loginAndEnterChannel(srv74, "p74_ba", "pass1234", 1);
+      const bB = await loginAndEnterChannel(srv74, "p74_bb", "pass1234", 1);
+      const shopA = await TestClient.open(srv74.ports.shopTcp);
+      try {
+        const s37 = PacketWriter.withOpcode(37, 2);
+        s37.u8(1); s37.u8(1); s37.str("p74_ba"); s37.u32(bA.authKey); s37.u8(0);
+        s37.u32(srv74.world.itemCatalogStream.streamHash);
+        shopA.send(s37);
+        await shopA.waitOpcode(196);
+
+        // Large C->S 291 count (500 entries) capped safely at 256 & acked with S->C 214(0)
+        const r291 = PacketWriter.withOpcode(291, 2);
+        r291.u32(0); r291.u32(500);
+        for (let i = 0; i < 500; i++) { r291.u32(1001); r291.u32(0); r291.u32(0); }
+        shopA.send(r291);
+        expect((await shopA.waitOpcode(214)).reader.u32()).toBe(0);
+
+        const mkB = PacketWriter.withOpcode(75, 2);
+        mkB.str("P74Battle"); mkB.str(""); mkB.u8(0); mkB.u8(1); mkB.u8(0); mkB.u32(1);
+        bA.chClient.send(mkB);
+        const r82b = (await bA.chClient.waitOpcode(82)).reader;
+        expect(r82b.u8()).toBe(0);
+        const bRid = r82b.u16(); const bRkey = r82b.u32();
+
+        // C->S 21 room invite: first 2 succeed (S->C 24), 3rd silently dropped!
+        await drain(bB.chClient);
+        for (let i = 0; i < 3; i++) {
+          const ri = PacketWriter.withOpcode(21, 2);
+          ri.u16(bRid); ri.u32(bRkey); ri.str("p74_bb"); ri.u8(0);
+          bA.chClient.send(ri);
+        }
+        await bB.chClient.waitOpcode(24);
+        await bB.chClient.waitOpcode(24);
+        await pingSync(bA.chClient);
+        let got3rdRoomInv = false;
+        try { await bB.chClient.waitOpcode(24, 40); got3rdRoomInv = true; } catch { got3rdRoomInv = false; }
+        expect(got3rdRoomInv).toBe(false);
+
+        // bB joins battle room -> C->S 99 & C->S 101 MUST be dropped in battle room!
+        const jnB = PacketWriter.withOpcode(76, 2);
+        jnB.u16(bRid); jnB.u32(bRkey); jnB.u8(0); jnB.u8(1); jnB.u8(0);
+        bB.chClient.send(jnB);
+        expect((await bB.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+        await drain(bA.chClient); await drain(bB.chClient);
+
+        const bad99 = PacketWriter.withOpcode(99, 2);
+        bad99.u8(0); bad99.u16(1); bad99.u32(1001); bad99.u32(1); bad99.u32(1);
+        bA.chClient.send(bad99);
+        const bad101 = PacketWriter.withOpcode(101, 2);
+        bad101.str("A123456789");
+        bA.chClient.send(bad101);
+        await pingSync(bA.chClient);
+        let leaked99 = false;
+        try { await bB.chClient.waitOpcode(123, 35); leaked99 = true; } catch { leaked99 = false; }
+        let leaked101 = false;
+        try { await bA.chClient.waitOpcode(132, 35); leaked101 = true; } catch { leaked101 = false; }
+        expect(leaked99).toBe(false);
+        expect(leaked101).toBe(false);
+
+        // Start battle match -> large C->S 114 (cnt=800) capped safely at 512 & returns S->C 154
+        const rdy = PacketWriter.withOpcode(88, 2); rdy.u8(1); rdy.u8(1);
+        bB.chClient.send(rdy);
+        await Bun.sleep(20);
+        bA.chClient.send(PacketWriter.withOpcode(93, 2));
+        await bA.chClient.waitOpcode(115);
+        await bB.chClient.waitOpcode(115);
+        const c114 = PacketWriter.withOpcode(114, 2);
+        c114.u16(7); c114.u16(9); c114.u16(800);
+        for (let i = 0; i < 800; i++) { c114.u8(i & 0xf); c114.u8((i >> 4) & 0xf); }
+        bA.chClient.send(c114);
+        const p154 = (await bB.chClient.waitOpcode(154)).reader;
+        expect(p154.u16()).toBe(7);
+        expect(p154.u16()).toBe(9);
+        expect(p154.u8()).toBe(0);
+
+        // (3) Guild BBS post burst (C->S 338 action=0/2) & Guild apply burst (C->S 340)
+        srv74.world.pruneRateLimitTrackers(Date.now() + 20_000);
+        const gc = PacketWriter.withOpcode(342, 2);
+        gc.str("p74_ba"); gc.str("P74Guild"); gc.str("intro"); gc.str("notice"); gc.str("TW");
+        bA.chClient.send(gc);
+        const gRes = (await bA.chClient.waitOpcode(296)).reader;
+        expect(gRes.u8()).toBe(1);
+        const guildId = srv74.db.getCharacterByNickname("p74_ba")!.guild_id;
+        expect(guildId).toBeGreaterThan(0);
+
+        for (let i = 1; i <= 3; i++) {
+          const bp = PacketWriter.withOpcode(338, 2);
+          bp.u8(0); bp.u32(guildId); bp.str(`post_${i}`);
+          bA.chClient.send(bp);
+          const r309 = (await bA.chClient.waitOpcode(309)).reader;
+          expect(r309.u8()).toBe(0);
+          expect(r309.u8()).toBe(i <= 2 ? 1 : 0);
+        }
+        // Notice post (action=2) also shares memo burst tracker -> rejected until window pruned!
+        const bn = PacketWriter.withOpcode(338, 2);
+        bn.u8(2); bn.u32(guildId); bn.str("T"); bn.str("B");
+        bA.chClient.send(bn);
+        const r309n = (await bA.chClient.waitOpcode(309)).reader;
+        expect(r309n.u8()).toBe(2);
+        expect(r309n.u8()).toBe(0);
+
+        // Guild apply burst (maxInvitesPerWindow=2): 3rd apply returns S->C 298(0) cleanly
+        for (let i = 1; i <= 3; i++) {
+          const ga = PacketWriter.withOpcode(340, 2);
+          ga.str("p74_bb"); ga.u32(guildId);
+          bB.chClient.send(ga);
+          const r298 = (await bB.chClient.waitOpcode(298)).reader;
+          expect(r298.u8()).toBe(i <= 2 ? 2 : 0);
+        }
+      } finally {
+        shopA.close();
+        bA.chClient.close();
+        bB.chClient.close();
+      }
+
+      // (4) C->S 99 cnt clamp (80 -> 64) + chat burst limit in chatting room, & cross-kind rejection vs C->S 101
+      const cA = await loginAndEnterChannel(srv74, "p74_ca", "pass1234", 4);
+      const cB = await loginAndEnterChannel(srv74, "p74_cb", "pass1234", 4);
+      try {
+        const mkChat = PacketWriter.withOpcode(75, 2);
+        mkChat.u8(1); mkChat.str("P74Chat"); mkChat.str(""); mkChat.u8(1); mkChat.u8(0);
+        cA.chClient.send(mkChat);
+        const cr = (await cA.chClient.waitOpcode(82)).reader;
+        expect(cr.u8()).toBe(0); expect(cr.u8()).toBe(1);
+        const cRid = cr.u16(); const cRkey = cr.u32();
+        const jnC = PacketWriter.withOpcode(76, 2);
+        jnC.u16(cRid); jnC.u32(cRkey); jnC.u8(0); jnC.u8(1); jnC.u8(0);
+        cB.chClient.send(jnC);
+        expect((await cB.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+        await drain(cA.chClient); await drain(cB.chClient);
+
+        // C->S 101 rejected in chatting room
+        const bad101c = PacketWriter.withOpcode(101, 2); bad101c.str("X");
+        cA.chClient.send(bad101c);
+        await pingSync(cA.chClient);
+        let got132InChat = false;
+        try { await cA.chClient.waitOpcode(132, 30); got132InChat = true; } catch { got132InChat = false; }
+        expect(got132InChat).toBe(false);
+
+        // C->S 99 with cnt=80 clamped to 64!
+        const big99 = PacketWriter.withOpcode(99, 2);
+        big99.u8(0); big99.u16(80);
+        for (let i = 0; i < 80; i++) { big99.u32(1001 + i); big99.u32(i); big99.u32(1); }
+        cA.chClient.send(big99);
+        const r123 = (await cB.chClient.waitOpcode(123)).reader;
+        expect(r123.u8()).toBe(0);
+        expect(r123.u16()).toBe(64);
+        expect(r123.remaining).toBe(64 * 12);
+
+        // 2nd C->S 99 succeeds, 3rd dropped by maxChatPerWindow=2!
+        for (let i = 0; i < 2; i++) {
+          const sm99 = PacketWriter.withOpcode(99, 2);
+          sm99.u8(0); sm99.u16(0);
+          cA.chClient.send(sm99);
+        }
+        await cB.chClient.waitOpcode(123);
+        await pingSync(cA.chClient);
+        let got3rd99 = false;
+        try { await cB.chClient.waitOpcode(123, 35); got3rd99 = true; } catch { got3rd99 = false; }
+        expect(got3rd99).toBe(false);
+
+        // Switch cA to exchange room -> C->S 99 rejected, C->S 101 accepted!
+        cA.chClient.send(PacketWriter.withOpcode(78, 2));
+        await pingSync(cA.chClient);
+        const mkEx = PacketWriter.withOpcode(75, 2);
+        mkEx.u8(0); mkEx.str("P74Ex"); mkEx.u8(1); mkEx.u8(0);
+        cA.chClient.send(mkEx);
+        expect((await cA.chClient.waitOpcode(82)).reader.u8()).toBe(0);
+        srv74.world.pruneRateLimitTrackers(Date.now() + 20_000);
+        await drain(cA.chClient);
+
+        const bad99ex = PacketWriter.withOpcode(99, 2); bad99ex.u8(0); bad99ex.u16(0);
+        cA.chClient.send(bad99ex);
+        const ok101 = PacketWriter.withOpcode(101, 2); ok101.str("A123456789");
+        cA.chClient.send(ok101);
+        expect((await cA.chClient.waitOpcode(132)).reader.u8()).toBe(1);
+        let got123InEx = false;
+        try { await cA.chClient.waitOpcode(123, 30); got123InEx = true; } catch { got123InEx = false; }
+        expect(got123InEx).toBe(false);
+      } finally {
+        cA.chClient.close();
+        cB.chClient.close();
+      }
+
+      // (5) Square PK challenge C->S 379 burst limit + Square PK-room ghost action guards (369..375, 386)
+      const sU1 = await loginAndEnterChannel(srv74, "p74_sq1", "pass1234", 1);
+      const sU2 = await loginAndEnterChannel(srv74, "p74_sq2", "pass1234", 1);
+      const sq1 = await TestClient.open(srv74.ports.squareTcp);
+      const sq2 = await TestClient.open(srv74.ports.squareTcp);
+      try {
+        const authSq = async (c: TestClient, nick: string, key: number) => {
+          const w = PacketWriter.withOpcode(6, 2);
+          w.u8(1); w.str(nick); w.u32(key);
+          c.send(w);
+          await c.waitOpcode(327);
+          c.send(PacketWriter.withOpcode(367, 2));
+          await c.waitOpcode(343);
+        };
+        await authSq(sq1, "p74_sq1", sU1.authKey);
+        await authSq(sq2, "p74_sq2", sU2.authKey);
+        const sess1 = [...srv74.world.sessions].find((s) => s.service === "square" && s.primary?.authKey === sU1.authKey)!;
+        const sess2 = [...srv74.world.sessions].find((s) => s.service === "square" && s.primary?.authKey === sU2.authKey)!;
+        await drain(sq1); await drain(sq2);
+
+        // C->S 379: 2 challenges forwarded (S->C 350), 3rd silently dropped!
+        for (let i = 0; i < 3; i++) {
+          const ch = PacketWriter.withOpcode(379, 2);
+          ch.u16(sess1.squareSlot); ch.u16(sess2.squareSlot);
+          sq1.send(ch);
+        }
+        await sq2.waitOpcode(350);
+        await sq2.waitOpcode(350);
+        await pingSync(sq1);
+        let got3rdPk = false;
+        try { await sq2.waitOpcode(350, 40); got3rdPk = true; } catch { got3rdPk = false; }
+        expect(got3rdPk).toBe(false);
+
+        // Simulate sess1 entering a PK battle room (roomId !== null) -> all 8 Plaza actions MUST be ignored!
+        srv74.world.pruneRateLimitTrackers(Date.now() + 20_000);
+        sess1.roomId = 999;
+        await drain(sq2);
+        const mv = PacketWriter.withOpcode(372, 2); mv.zeros(8); sq1.send(mv);
+        const bm = PacketWriter.withOpcode(369, 2); bm.u16(0); bm.u32(1); bm.u8(2); bm.u8(2); bm.u8(0); bm.u8(1); sq1.send(bm);
+        const pk = PacketWriter.withOpcode(370, 2); pk.u16(0); pk.u8(2); pk.u8(2); pk.u8(1); pk.u8(1); sq1.send(pk);
+        const bb = PacketWriter.withOpcode(371, 2); bb.u8(0); bb.str("ghost"); sq1.send(bb);
+        const em = PacketWriter.withOpcode(373, 2); em.u16(0); em.u8(1); em.u16(0); sq1.send(em);
+        const st = PacketWriter.withOpcode(374, 2); st.u16(0); st.u8(2); sq1.send(st);
+        const d1 = PacketWriter.withOpcode(375, 2); d1.u16(0); d1.u8(5); d1.u8(5); sq1.send(d1);
+        const d2 = PacketWriter.withOpcode(386, 2); d2.u16(0); d2.u32(1); d2.u8(0); d2.u8(0); sq1.send(d2);
+        await pingSync(sq1);
+        let ghostPacket = false;
+        try { await sq2.nextPacket(40); ghostPacket = true; } catch { ghostPacket = false; }
+        expect(ghostPacket).toBe(false);
+        expect(srv74.world.squareBombTimers.size).toBe(0);
+        expect(srv74.world.squareDominoes.size).toBe(0);
+        sess1.roomId = null;
+      } finally {
+        sq1.close();
+        sq2.close();
+        sU1.chClient.close();
+        sU2.chClient.close();
+      }
+    } finally {
+      srv74.stop();
     }
   });
 });

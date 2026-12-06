@@ -811,7 +811,7 @@ export function handleStageClearItems(world: WorldState, session: ClientSession,
   if (!room || room.matchSettled || r.remaining < 6) return;
   const p1 = r.u16();
   const p2 = r.u16();
-  const cnt = Math.min(r.u16(), Math.floor(r.remaining / 2));
+  const cnt = Math.min(512, r.u16(), Math.floor(r.remaining / 2));
   for (let i = 0; i < cnt; i++) {
     r.u8();
     r.u8();

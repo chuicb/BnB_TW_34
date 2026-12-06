@@ -96,7 +96,9 @@ const MAX_UDP_RELAY_PEERS = 8192;
  *     where `srcAuthKey` = sender's authKey (`*(peer+80)` written via big-endian `sub_6F2630`)
  *     and `dstAuthKey` = target peer's authKey (`*(peer+84)`).
  *   - When `world` is provided, requires both `srcAuthKey` and `dstAuthKey` to be valid issued
- *     authTokens, bounds `peersByAuthKey` size, and blocks cross-room relay between channel rooms.
+ *     authTokens, requires an active IP-matched TCP session to register/refresh `peersByAuthKey`,
+ *     bounds `peersByAuthKey` size, sweeps disconnected/expired peers periodically, and
+ *     unconditionally requires both peers to belong to the same active room before forwarding.
  *   - Records/refreshes `srcAuthKey -> (srcAddr, srcPort)`.
  *   - Drops `payload[0] === 4` (relay NAT keep-alive) after updating the peer endpoint.
  *   - Otherwise strips the 8-byte routing prefix and forwards `encodeMtUdpFrame(payload)`
@@ -109,6 +111,16 @@ export async function startUdpRelay(
 ): Promise<UdpHandle> {
   const peersByAuthKey = new Map<number, RelayPeer>();
   const PEER_TTL_MS = 60_000;
+
+  const hasActiveTcpSession = (authKey: number): boolean => {
+    if (!world) return true;
+    for (const s of world.sessions) {
+      if (!s.closed && s.players.some((p) => p.authKey === authKey)) {
+        return true;
+      }
+    }
+    return false;
+  };
 
   const findRoomForAuthKey = (authKey: number): { channelId: number; roomId: number } | null => {
     if (!world) return null;
@@ -146,24 +158,18 @@ export async function startUdpRelay(
         if (world) {
           const srcTok = world.getValidAuthToken(srcAuthKey, now);
           if (!srcTok) return;
-          // Bind srcAuthKey to the remote IP of any active TCP session holding it, or to its login issuedIp
-          // when between sockets (prevents unattached-token 60s first-sender UDP peer hijack).
+          // Require an active non-closed TCP session holding srcAuthKey matching the UDP source IP.
+          // Rejecting unattached/logged-out tokens prevents both 24h open-relay tunneling and peer-table pollution.
           let matchedSessionIp = false;
-          let hasActiveSession = false;
           for (const s of world.sessions) {
             if (!s.closed && s.players.some((p) => p.authKey === srcAuthKey)) {
-              hasActiveSession = true;
               if (normIp(s.remoteAddress) === srcIp) {
                 matchedSessionIp = true;
                 break;
               }
             }
           }
-          if (hasActiveSession) {
-            if (!matchedSessionIp) return;
-          } else if (srcTok.issuedIp && normIp(srcTok.issuedIp) !== srcIp) {
-            return;
-          }
+          if (!matchedSessionIp) return;
         }
 
         const existingPeer = peersByAuthKey.get(srcAuthKey);
@@ -202,22 +208,13 @@ export async function startUdpRelay(
         if (world) {
           const srcRoom = findRoomForAuthKey(srcAuthKey);
           const dstRoom = findRoomForAuthKey(dstAuthKey);
-          let anyActiveTcp = false;
-          for (const s of world.sessions) {
-            if (!s.closed && s.players.some((p) => p.authKey === srcAuthKey || p.authKey === dstAuthKey)) {
-              anyActiveTcp = true;
-              break;
-            }
-          }
-          if (srcRoom || dstRoom || anyActiveTcp) {
-            if (
-              !srcRoom ||
-              !dstRoom ||
-              srcRoom.channelId !== dstRoom.channelId ||
-              srcRoom.roomId !== dstRoom.roomId
-            ) {
-              return;
-            }
+          if (
+            !srcRoom ||
+            !dstRoom ||
+            srcRoom.channelId !== dstRoom.channelId ||
+            srcRoom.roomId !== dstRoom.roomId
+          ) {
+            return;
           }
         }
 
@@ -235,7 +232,12 @@ export async function startUdpRelay(
   const cleanupTimer = setInterval(() => {
     const now = Date.now();
     for (const [authKey, peer] of peersByAuthKey) {
-      if (now - peer.lastSeen > PEER_TTL_MS) peersByAuthKey.delete(authKey);
+      if (
+        now - peer.lastSeen > PEER_TTL_MS ||
+        (world && (!world.getValidAuthToken(authKey, now) || !hasActiveTcpSession(authKey)))
+      ) {
+        peersByAuthKey.delete(authKey);
+      }
     }
   }, 15_000);
   cleanupTimer.unref();

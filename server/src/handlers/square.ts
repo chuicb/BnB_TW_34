@@ -213,6 +213,7 @@ export function leaveSquare(world: WorldState, session: ClientSession): void {
 
 /** C->S 372: Square movement sync (raw 8B) -> S->C 332 (sub_5E9763: u16 cnt=1, raw(8)). */
 export function handleSquareMove(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.roomId !== null) return;
   const sp = world.squarePlayers.get(session.squareSlot);
   if (!sp || r.remaining < 8) return;
   const raw8 = Uint8Array.from(r.raw(8));
@@ -237,7 +238,7 @@ export function handleSquareMove(world: WorldState, session: ClientSession, r: P
  *    u8 x, u8 y, u8 style, u8 flags, [if (flags & 0x20): u8 srcX, u8 srcY, u8 dir], u16 seq, u16 0, u8 extraKind(0).
  */
 export function handleSquareBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.squareSlot < 0 || r.remaining < 10) return;
+  if (session.squareSlot < 0 || session.roomId !== null || r.remaining < 10) return;
   if (world.squareBombTimers.size >= MAX_SQUARE_BOMBS) return;
   r.u16(); // client slotIdx (use authoritative session.squareSlot to block spoofing)
   const slotIdx = session.squareSlot;
@@ -307,7 +308,7 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
  * -> S->C 341 (sub_5E98A9): same 6 bytes (+ optional u8, u8, u32 if item type is 97 or 99).
  */
 export function handleSquarePickItem(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.squareSlot < 0 || r.remaining < 6) return;
+  if (session.squareSlot < 0 || session.roomId !== null || r.remaining < 6) return;
   r.u16(); // client slotIdx (use authoritative session.squareSlot)
   const slotIdx = session.squareSlot;
   const tileX = r.u8();
@@ -330,7 +331,7 @@ export function handleSquarePickItem(world: WorldState, session: ClientSession, 
 
 /** C->S 371: Square speech bubble -> S->C 25 (sub_4CB8F4: str text, u8 strMode=0 literal). */
 export function handleSquareBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.squareSlot < 0 || !session.primary || r.remaining < 3) return;
+  if (session.squareSlot < 0 || session.roomId !== null || !session.primary || r.remaining < 3) return;
   r.u8(); // sender slotIdx
   const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120));
   if (!world.allowChatBurst(session.primary.account.id)) return;
@@ -342,7 +343,7 @@ export function handleSquareBubble(world: WorldState, session: ClientSession, r:
 
 /** C->S 373: Square emoticon / action -> S->C 333 (sub_5E9803: u16 slot, u8 action, u16 item, u8 0). */
 export function handleSquareEmoticon(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.squareSlot < 0 || !session.primary || r.remaining < 3) return;
+  if (session.squareSlot < 0 || session.roomId !== null || !session.primary || r.remaining < 3) return;
   r.u16(); // client slotIdx (use authoritative session.squareSlot)
   const slotIdx = session.squareSlot;
   const actionId = r.u8();
@@ -358,6 +359,7 @@ export function handleSquareEmoticon(world: WorldState, session: ClientSession, 
 
 /** C->S 374 / 392: Square state sync -> S->C 334 (sub_5EB1A0: u16 slot, u8 state). */
 export function handleSquareState(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.roomId !== null) return;
   const sp = world.squarePlayers.get(session.squareSlot);
   if (!sp || r.remaining < 3) return;
   r.u16(); // client slotIdx (use authoritative session.squareSlot)
@@ -399,7 +401,7 @@ function sendDominoError(session: ClientSession, opcode: 344 | 345, code: 1 | 3 
  * or S->C 344(4) (`DominoFull`) when the board reaches MAX_DOMINO_CHAINS.
  */
 export function handleSquareTileInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.squareSlot < 0) return;
+  if (session.squareSlot < 0 || session.roomId !== null) return;
   if (r.remaining >= 2) r.u16(); // slotIdx / objId
   const tileX = r.remaining >= 1 ? r.u8() : 0;
   const tileY = r.remaining >= 1 ? r.u8() : 0;
@@ -456,7 +458,7 @@ export function handleSquareMiscSync(_world: WorldState, session: ClientSession,
  * Falls back to raw `tileX` byte when `dominoId` is not tracked (stateless probe compatibility).
  */
 export function handleSquareExtraInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.squareSlot < 0) return;
+  if (session.squareSlot < 0 || session.roomId !== null) return;
   if (r.remaining >= 2) r.u16(); // client slotIdx (use authoritative session.squareSlot)
   const slotIdx = session.squareSlot;
   const dominoId = r.remaining >= 4 ? r.u32() : 0;
@@ -495,13 +497,14 @@ export function handleSquareExtraInteract(world: WorldState, session: ClientSess
 
 /** C->S 379: Square mini-game / PK challenge invite -> S->C 350 (sub_5EF20B: u16 challengerSlot). */
 export function handleSquareChallenge(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.squareSlot < 0 || session.roomId !== null || r.remaining < 4) return;
+  if (session.squareSlot < 0 || session.roomId !== null || !session.primary || r.remaining < 4) return;
   r.u16(); // client-reported mySlot (use authoritative session.squareSlot)
   const mySlot = session.squareSlot;
   const targetSlot = r.u16();
   if (targetSlot === mySlot) return;
   const target = world.squarePlayers.get(targetSlot);
   if (!target || target.session.closed || target.session.roomId !== null) return;
+  if (!world.allowInviteBurst(session.primary.account.id)) return;
   target.session.pendingPkChallenges.add(mySlot);
   if (target.session.pendingPkChallenges.size > 32) {
     const oldest = target.session.pendingPkChallenges.values().next().value;

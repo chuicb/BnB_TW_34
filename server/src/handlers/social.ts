@@ -763,7 +763,7 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
   if (fresh.guild_id === guildId && guildId > 0) {
     if (action === 0 && r.remaining >= 2) {
       const cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 300));
-      if (cleanBody.length > 0) {
+      if (cleanBody.length > 0 && world.allowMemoBurst(p.account.id)) {
         ok = world.db.addGuildPost(guildId, false, fresh.nickname, "", cleanBody, 200, fresh.id) !== null;
       }
     } else if (action === 1 && r.remaining >= 4) {
@@ -787,7 +787,7 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
       const title = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60));
       if (r.remaining >= 2) {
         const body = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 400));
-        if (title.length > 0 || body.length > 0) {
+        if ((title.length > 0 || body.length > 0) && world.allowMemoBurst(p.account.id)) {
           ok = world.db.addGuildPost(guildId, true, fresh.nickname, title, body, 200, fresh.id) !== null;
         }
       }
@@ -950,6 +950,13 @@ export function handleGuildApply(world: WorldState, session: ClientSession, r: P
   }
   if (fresh.level < g.min_level) {
     w.u8(4); // CannotJoinLevellimit
+    w.u8(playerIdx);
+    w.str(g.name);
+    session.send(w);
+    return;
+  }
+  if (!world.allowInviteBurst(p.account.id)) {
+    w.u8(0); // CannotJoinGuild (throttled cleanly without hanging client dialog)
     w.u8(playerIdx);
     w.str(g.name);
     session.send(w);

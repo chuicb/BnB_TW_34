@@ -204,6 +204,7 @@ export function handleRoomInvite(world: WorldState, session: ClientSession, r: P
   const target = world.findOnlineByNicknameOnService(targetName, "channel");
   if (!target || target === session || target.channelId !== room.channelId) return;
   if (world.isRoomReservedForOther(room, target)) return;
+  if (!world.allowInviteBurst(p.account.id)) return;
 
   // Record invite so invited player can bypass room password on C->S 76.
   target.pendingInviteFrom = p.character.nickname;

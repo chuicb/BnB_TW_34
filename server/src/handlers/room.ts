@@ -1077,14 +1077,17 @@ export function handleRoomOptionToggle(world: WorldState, session: ClientSession
  * C->S 99 (sub_4D4213): CChattingStage display items: u8 slotIdx, u16 cnt, cnt*(u32 a, u32 b, u32 c)
  * -> S->C 123 (sub_4D533A + sub_4D52DC): same layout (NOTE: slotIdx is already the first byte!).
  */
+const MAX_CHATTING_DISPLAY_ITEMS = 64;
+
 export function handleChattingRoomDisplay(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (r.remaining < 3) return;
+  if (r.remaining < 3 || !session.primary) return;
   const room = getSessionRoom(world, session);
-  if (!room) return;
+  if (!room || room.kind !== "chatting" || room.isPlaying) return;
   const slotIdx = r.u8();
   const sl = room.slots[slotIdx];
   if (!sl || sl.session !== session) return;
-  const cnt = Math.min(r.u16(), Math.floor(r.remaining / 12));
+  if (!world.allowChatBurst(session.primary.account.id)) return;
+  const cnt = Math.min(MAX_CHATTING_DISPLAY_ITEMS, r.u16(), Math.floor(r.remaining / 12));
   const w = PacketWriter.withOpcode(123, 3);
   w.u8(slotIdx);
   w.u16(cnt);
@@ -1102,7 +1105,7 @@ export function handleChattingRoomDisplay(world: WorldState, session: ClientSess
  */
 export function handleExchangeTargetConfirm(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getSessionRoom(world, session);
-  if (!room) return;
+  if (!room || room.kind !== "exchange" || room.isPlaying) return;
   if (r.remaining >= 2) r.str(); // SSN / target confirmation input
   const w = PacketWriter.withOpcode(132, 3);
   w.u8(1); // 1 = ok (0 = SSNMismatched)
