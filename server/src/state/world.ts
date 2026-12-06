@@ -155,6 +155,14 @@ export interface GameRoom {
   stageClearNpcKills: Set<number>;
   /** Painted/captured tile ownership `((y & 0xff) << 8) | (x & 0xff) -> teamId` (`gameMode === 2` CBulaComponent). */
   bulaTiles: Map<number, number>;
+  /** Deduplicated caught/expired rabbit NPC IDs (`C->S 120 subType=0`) this round (`gameMode === 4` CRabbitCatchComponent). */
+  caughtRabbits: Set<number>;
+  /** Per-slot caught rabbit count (`slotIdx -> count`) this round (`gameMode === 4`). */
+  rabbitSlotScores: Map<number, number>;
+  /** Per-team caught rabbit count (`teamId -> count`) this round (`gameMode === 4`). */
+  rabbitTeamScores: Map<number, number>;
+  /** Active bomb carrier slot (`0..7`), or `-1` when unassigned (`gameMode === 13` CTimebombComponent). */
+  timebombHolderSlot: number;
   /** One-shot map-load timeout timer (auto-starts round if a player stalls without C->S 130). */
   matchLoadTimer?: ReturnType<typeof setTimeout>;
   /** Wall-clock ms when all non-host human slots became ready in a waiting battle room (AFK host tracker). */
@@ -949,6 +957,10 @@ export class WorldState {
       stageClearWave: 0,
       stageClearNpcKills: new Set(),
       bulaTiles: new Map(),
+      caughtRabbits: new Set(),
+      rabbitSlotScores: new Map(),
+      rabbitTeamScores: new Map(),
+      timebombHolderSlot: -1,
     };
     rooms.set(roomId, room);
     return room;

@@ -629,6 +629,9 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
     victim.alive = false;
     victim.trapped = false;
     victim.deaths++;
+    if (room.timebombHolderSlot === slotIdx) {
+      room.timebombHolderSlot = -1;
+    }
     if (killerSlot !== 0xff && killerSlot !== slotIdx) {
       const killer = room.slots[killerSlot];
       if (
@@ -779,7 +782,8 @@ export function handleRespawn(world: WorldState, session: ClientSession, r: Pack
 export function handleTimebombEvent(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled) return;
-  if (!isRoomHost(room, session) && !hasAliveSessionSlot(room, session)) return;
+  const isHost = isRoomHost(room, session);
+  if (!isHost && !hasAliveSessionSlot(room, session)) return;
   const fallbackSlot = Math.max(0, session.slotIdx);
   let subType = 1;
   let param = fallbackSlot;
@@ -811,6 +815,20 @@ export function handleTimebombEvent(world: WorldState, session: ClientSession, r
       } else {
         subType = r.u8();
       }
+    }
+  }
+  if (room.gameMode === 13 && subType === 3 && param >= 0 && param < 8) {
+    const nextHolder = room.slots[param];
+    if (
+      nextHolder &&
+      (nextHolder.state === "player" || nextHolder.state === "ai") &&
+      nextHolder.alive &&
+      (isHost ||
+        room.timebombHolderSlot === -1 ||
+        canControlSlot(room, session, room.timebombHolderSlot) ||
+        canControlSlot(room, session, param))
+    ) {
+      room.timebombHolderSlot = param;
     }
   }
   const w = PacketWriter.withOpcode(186, 3);
@@ -965,16 +983,52 @@ export function handleMonsterAction(world: WorldState, session: ClientSession, r
  *   u16 subType + payload (0: u16, 2*u32, 2*u16 | 1: u32, 2*u16 | 2: u16 | 3: u16, u32, 2*u16 | 4: u32, 2*u16).
  * Does NOT emit S->C 180 (which destroys the live CSyncGameObject via sub_5FCBA1).
  */
+const MAX_CAUGHT_RABBITS = 512;
+
 export function handleRabbitScriptEvent(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 2) return;
   const subType = r.u16();
   if (subType === 0 && r.remaining >= 14) {
+    // CGORabbit::sub_55CC9E (L311321): u16 flag (1), u32 npcId, u32 catcherSlot (0..7 or 0xFFFFFFFF expired), u16 tileX, u16 tileY
+    const flag = r.u16();
+    const npcId = r.u32();
+    const catcherSlot = r.u32();
     r.u16();
-    r.u32();
-    r.u32();
     r.u16();
-    r.u16();
+    if (room.gameMode === 4 && flag === 1) {
+      const isHost = isRoomHost(room, session);
+      if (catcherSlot === 0xffffffff) {
+        if (isHost && room.caughtRabbits.size < MAX_CAUGHT_RABBITS) {
+          room.caughtRabbits.add(npcId);
+        }
+      } else if (catcherSlot < 8) {
+        const catcher = room.slots[catcherSlot];
+        if (
+          catcher &&
+          (catcher.state === "player" || catcher.state === "ai") &&
+          catcher.alive &&
+          (isHost || canControlSlot(room, session, catcherSlot)) &&
+          !room.caughtRabbits.has(npcId) &&
+          room.caughtRabbits.size < MAX_CAUGHT_RABBITS
+        ) {
+          room.caughtRabbits.add(npcId);
+          const playerScore = Math.min(0xffff, (room.rabbitSlotScores.get(catcherSlot) ?? 0) + 1);
+          room.rabbitSlotScores.set(catcherSlot, playerScore);
+          const teamScore = Math.min(0xffff, (room.rabbitTeamScores.get(catcher.teamId) ?? 0) + 1);
+          room.rabbitTeamScores.set(catcher.teamId, teamScore);
+          // S->C 158 (CRabbitCatchComponent::sub_55E652 L312919):
+          // u16 slotIdx (0..7), u16 playerScore, u16 deltaFlag (1 = "+1" glyph), u16 teamId, u16 teamScore (<= 99)
+          const w = PacketWriter.withOpcode(158, 3);
+          w.u16(catcherSlot);
+          w.u16(playerScore);
+          w.u16(1);
+          w.u16(catcher.teamId);
+          w.u16(Math.min(99, teamScore));
+          broadcastRoom(world, room, w);
+        }
+      }
+    }
   } else if ((subType === 1 || subType === 4) && r.remaining >= 8) {
     r.u32();
     r.u16();
@@ -1496,13 +1550,34 @@ export function checkAndSettleMatch(
           tileScores.set(teamId, (tileScores.get(teamId) ?? 0) + 1);
         }
         timeoutWinner = pickStrictLeadingTeam(tileScores);
-      } else if (room.gameMode === 10) {
-        // CSurvivalComponent (mode=10): team with strictly more kills wins on timeout.
+      } else if (room.gameMode === 4 && room.rabbitTeamScores.size > 0) {
+        // CRabbitCatchComponent (mode=4): team with strictly more caught rabbits wins on timeout.
+        const rabbitScores = new Map<number, number>();
+        for (const [teamId, score] of room.rabbitTeamScores) {
+          if (!activeTeams.has(teamId)) continue;
+          rabbitScores.set(teamId, score);
+        }
+        timeoutWinner = pickStrictLeadingTeam(rabbitScores);
+      } else if (room.gameMode === 1 || room.gameMode === 10) {
+        // CKartComponent (mode=1) & CSurvivalComponent (mode=10): respawn-enabled modes;
+        // team with strictly more kills wins on timeout.
         const killScores = new Map<number, number>();
         for (const sl of activeSlots) {
           killScores.set(sl.teamId, (killScores.get(sl.teamId) ?? 0) + Math.max(0, sl.kills));
         }
         timeoutWinner = pickStrictLeadingTeam(killScores);
+      } else if (room.gameMode === 13 && room.timebombHolderSlot >= 0 && room.timebombHolderSlot < 8) {
+        // CTimebombComponent (mode=13): if an active alive carrier holds the bomb at timeout,
+        // treat final detonation as eliminating only the carrier (without mutating sl.alive).
+        const holder = room.slots[room.timebombHolderSlot];
+        if (holder && (holder.state === "player" || holder.state === "ai") && holder.alive) {
+          const remainingTeams = new Set(
+            aliveSlots.filter((s) => s.slotIdx !== room.timebombHolderSlot).map((s) => s.teamId),
+          );
+          if (remainingTeams.size === 1) {
+            timeoutWinner = [...remainingTeams][0] ?? null;
+          }
+        }
       }
     }
     if (timeoutWinner !== null) {
@@ -1754,6 +1829,10 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
   room.stageClearWave = 0;
   room.stageClearNpcKills.clear();
   room.bulaTiles.clear();
+  room.caughtRabbits.clear();
+  room.rabbitSlotScores.clear();
+  room.rabbitTeamScores.clear();
+  room.timebombHolderSlot = -1;
   room.allReadySinceMs = undefined;
   room.hostWarnedAtMs = undefined;
   for (const sl of room.slots) {

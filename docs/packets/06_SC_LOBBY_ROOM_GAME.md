@@ -177,7 +177,7 @@ u8  hasExtraModeData;
 | `CBulaComponent` | `sub_531A9F` | `181`（`5310DF`）<br>`182`（`531842`） | `181`: `u8 cnt, cnt × (u8 x, u8 y, u8 team)`（染色）<br>`182`: `u8 a, u8 cnt1, cnt1×(u8,u8), u8 mult, u8 cnt2, cnt2×(u8,u8,u8,u8)` |
 | `CSurvivalComponent` | `sub_540F3C` | `155`（`540C4B`）<br>`162`（`54022E`） | `155`: `5 × u8`（擊殺／分數）<br>`162`: `u8 slot, u8 lives, u32 respawnTime` |
 | `CStageClearComponent` | `sub_5494BF` | `153`（`548D82`）<br>`163`（`549345`）<br>`164`（`549174`） | `153`: 關卡物品生成（並觸發 Host 回 `C→S 114`）<br>`163`: `u8 slot, u8 flag, u32 timer`（復活之光）<br>`164`: `u8 savior, u8 saved, u16 x, u16 y, u32 timer`（救活隊友） |
-| `CRabbitCatchComponent` | `sub_55E652` | `158` | `u16 rabbitId, u16 y, u16 x, u16 teamId, u16 score` |
+| `CRabbitCatchComponent` | `sub_55E652` | `158` | `u16 slotIdx, u16 playerScore, u16 deltaFlag, u16 teamId, u16 teamScore`（`sub_55E415` 更新側欄槽位 `slotIdx` 捕獲數並以 `deltaFlag != 1` 選取浮字；`sub_55EE1B` 更新 `teamScore <= 99`） |
 | `CAIBattleComponent` | `sub_562BF4` | `106`, `272`（`56299E`）, `279`（`562191`） | `106`: `u16, u8, u16, u16`<br>`272`: `u16 slot, u16 eventType, u16 msgId`（語音）<br>`279`: `u8 slot, u8 ok, [if ok: u16, u16, u32 itemId, u32 qty, u32 isDate, str name]`（黃金寶箱獎勵） |
 | `CPracticeComponent` / `CTutorialComponent` | `53BCD5` / `5748A7` | 監聽共用 `139..184` | `CPracticeComponent` 另處理 `162` (`u8, u8, u32`) |
 | `CTimebombComponent` | `542630` | `186`（`CTypedPacket`） | 見 `02` §11.2（`+36` 為 `ret 4` 空函式） |

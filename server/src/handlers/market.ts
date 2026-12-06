@@ -161,7 +161,7 @@ export function handleMarketClaim(world: WorldState, session: ClientSession, r: 
   if (r.remaining < 5) return;
   const playerIdx = r.u8();
   const amountOrListingId = r.u32();
-  const p = session.players[playerIdx] ?? session.primary;
+  const p = session.players[playerIdx];
   if (!p) return;
   const { claimed, remaining } = world.db.claimMarketProceeds(p.character.id, amountOrListingId);
   world.syncCharacterCache(p.character.id);

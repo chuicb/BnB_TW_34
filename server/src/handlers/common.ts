@@ -168,7 +168,8 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
     if (clean) lines.push(clean);
   }
   if (lines.length === 0) return;
-  const sender = session.players[playerIdx] ?? p;
+  const sender = session.players[playerIdx];
+  if (!sender) return;
 
   const now = Date.now();
   const lastAt = Math.max(session.lastMegaphoneAt, world.lastMegaphoneByCharId.get(sender.character.id) ?? 0);
@@ -305,7 +306,7 @@ export function handleFindPlayer(world: WorldState, session: ClientSession, r: P
 export function handleSaveProfile(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 13) return;
   const playerIdx = r.u8();
-  const p = session.players[playerIdx] ?? session.primary;
+  const p = session.players[playerIdx];
   if (!p) return;
   r.str(); // name (read-only)
   if (r.remaining < 2) return;
@@ -371,7 +372,7 @@ export function handleQuestAdvance(world: WorldState, session: ClientSession, r:
   // Persist only server-whitelisted incomplete quest IDs to block unbounded SQLite `quests` writes.
   if (world.questMap.has(questId)) {
     const existing = world.db.getQuest(target.character.id, questId);
-    if ((!existing || existing.completed === 0) && world.allowMemoBurst(p.account.id)) {
+    if ((!existing || existing.completed === 0) && world.allowMemoBurst(target.account.id)) {
       world.db.advanceQuest(target.character.id, questId, step, false);
     }
   }

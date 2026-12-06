@@ -24577,4 +24577,601 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("107) Phase 91: strict playerIdx validation across 11 mutating/basket handlers + 2P isolation + Mode 4 RabbitCatch (SC 158) / Mode 1 Kart / Mode 13 Timebomb timeout scoring", async () => {
+    const srv91 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        seedWelcomeCoupon: false,
+        matchReturnProbeMs: 60_000,
+        matchForceReturnMs: 60_000,
+        rateLimits: {
+          maxMemosPerWindow: 2,
+          socialWindowMs: 60_000,
+          megaphoneCooldownMs: 0,
+        },
+      }),
+    );
+    const clients: TestClient[] = [];
+    const track = (c: TestClient) => {
+      clients.push(c);
+      return c;
+    };
+    const loginOne = async (name: string) => {
+      const r = await loginAndEnterChannel(srv91, name, "pw91", 1);
+      track(r.chClient);
+      return r;
+    };
+    const mkBattleRoom = async (host: TestClient, title: string, mode: number) => {
+      const mk = PacketWriter.withOpcode(75, 2);
+      mk.str(title);
+      mk.str("");
+      mk.u8(mode);
+      mk.u8(1);
+      mk.u8(0);
+      mk.u32(1);
+      host.send(mk);
+      const s82 = await host.waitOpcode(82);
+      expect(s82.reader.u8()).toBe(0);
+      const roomId = s82.reader.u16();
+      const roomKey = s82.reader.u32();
+      return { roomId, roomKey, room: srv91.world.getRoom(1, roomId)! };
+    };
+    const joinBattleRoom = async (cli: TestClient, roomId: number, roomKey: number) => {
+      const j = PacketWriter.withOpcode(76, 2);
+      j.u16(roomId);
+      j.u32(roomKey);
+      j.u8(0);
+      j.u8(1);
+      j.u8(0);
+      cli.send(j);
+      expect((await cli.waitOpcode(83)).reader.u8()).toBe(0);
+    };
+    const setTeam = (cli: TestClient, teamId: number) => {
+      const t = PacketWriter.withOpcode(87, 2);
+      t.u8(teamId & 0x0f);
+      cli.send(t);
+    };
+    const startAndLoad = async (host: TestClient, guests: TestClient[]) => {
+      for (const g of guests) {
+        const rd = PacketWriter.withOpcode(85, 2);
+        rd.u8(0);
+        g.send(rd);
+        await g.waitOpcode(105);
+      }
+      host.send(PacketWriter.withOpcode(93, 2));
+      await host.waitOpcode(115);
+      for (const g of guests) await g.waitOpcode(115);
+      host.send(PacketWriter.withOpcode(130, 2));
+      for (const g of guests) g.send(PacketWriter.withOpcode(130, 2));
+      await host.waitOpcode(137);
+      for (const g of guests) await g.waitOpcode(137);
+    };
+    const triggerTimeout = async (
+      room: ReturnType<typeof srv91.world.getRoom> & object,
+      host: TestClient,
+      guests: TestClient[],
+    ) => {
+      room.matchStartedAt = Date.now() - (room.timeLimitSec + 5) * 1000;
+      host.send(PacketWriter.withOpcode(141, 2));
+      const p151 = await host.waitOpcode(151);
+      for (const g of guests) await g.waitOpcode(151);
+      const winTeam = p151.reader.u8();
+      p151.reader.u8(); // f1
+      const isDraw = p151.reader.u8();
+      return { winTeam, isDraw };
+    };
+    const returnToPrepare = async (host: TestClient, guests: TestClient[]) => {
+      for (const c of [host, ...guests]) {
+        const ack = PacketWriter.withOpcode(146, 2);
+        ack.u8(1);
+        c.send(ack);
+      }
+      await host.waitOpcode(156);
+      for (const g of guests) await g.waitOpcode(156);
+    };
+    const leaveRoom = async (cli: TestClient) => {
+      cli.send(PacketWriter.withOpcode(78, 2));
+      await cli.waitOpcode(70);
+    };
+
+    try {
+      // ── Part A1: All 11 tightened playerIdx handlers reject playerIdx=1 on a 1P session ──
+      const solo = await loginOne("p91_solo");
+      const soloCh = srv91.db.getCharacterByNickname("p91_solo")!;
+      const initLucci = soloCh.lucci;
+      srv91.db.updateCharacterProfile(soloCh.id, {
+        gender: 0,
+        region: "TW",
+        email: "orig@bnb.tw",
+        intro: "orig-intro",
+      });
+      srv91.db.updateCharacterStatusFlag(soloCh.id, 3);
+      srv91.db.setMacro(soloCh.id, 1, 1001, "orig-macro");
+      const textItem = srv91.db.addInventoryItem(soloCh.id, 1002, 1, 0, "orig-text");
+      const hammerItem = srv91.db.addInventoryItem(soloCh.id, 4002, 2);
+      const gift = srv91.db.addGift(soloCh.id, "GM", 1003, 1, "keep-me");
+      srv91.db.addBasketItem(soloCh.id, 1001, "solo-basket");
+      srv91.db.db
+        .query(
+          "INSERT INTO market_listings (seller_id, item_id, price, quantity, status, expires_at, created_at) VALUES (?, 1001, 500, 1, 1, ?, ?)",
+        )
+        .run(soloCh.id, Date.now() + 86_400_000, Date.now());
+      srv91.world.syncCharacterCache(soloCh.id);
+
+      // 1) CS 72 megaphone with playerIdx=1 -> dropped (no Lucci charge, no SC 80)
+      const bad72 = PacketWriter.withOpcode(72, 2);
+      bad72.u8(1);
+      bad72.u8(0);
+      bad72.u8(1);
+      bad72.str("spoof mega");
+      solo.chClient.send(bad72);
+
+      // 2) CS 65 save profile with playerIdx=1 -> dropped
+      const bad65 = PacketWriter.withOpcode(65, 2);
+      bad65.u8(1);
+      bad65.str("p91_solo");
+      bad65.str("");
+      bad65.u8(1);
+      bad65.str("JP");
+      bad65.u8(0);
+      bad65.str("hacked@bnb.tw");
+      solo.chClient.send(bad65);
+
+      // 3) CS 332 market claim with playerIdx=1 -> dropped
+      const bad332 = PacketWriter.withOpcode(332, 2);
+      bad332.u8(1);
+      bad332.u32(500);
+      solo.chClient.send(bad332);
+
+      // 4) CS 103 status_flag with playerIdx=1 -> dropped
+      const bad103 = PacketWriter.withOpcode(103, 2);
+      bad103.u8(1);
+      bad103.u8(9);
+      solo.chClient.send(bad103);
+
+      // 5) CS 275 gift accept/reject with playerIdx=1 -> dropped
+      const bad275 = PacketWriter.withOpcode(275, 2);
+      bad275.u8(1);
+      bad275.u16(1);
+      bad275.u32(gift.id);
+      bad275.u32(0); // reject attempt
+      solo.chClient.send(bad275);
+
+      // 6) CS 278 set macro with playerIdx=1 -> dropped
+      const bad278 = PacketWriter.withOpcode(278, 2);
+      bad278.u8(1);
+      bad278.u8(1);
+      bad278.u32(1002);
+      bad278.str("hacked-macro");
+      solo.chClient.send(bad278);
+
+      // 7) CS 279 batch update item text with playerIdx=1 -> dropped
+      const bad279 = PacketWriter.withOpcode(279, 2);
+      bad279.u8(1);
+      bad279.u8(1);
+      bad279.u32(textItem.uid);
+      bad279.str("hacked-text");
+      solo.chClient.send(bad279);
+
+      // 8) CS 295 update intro with playerIdx=1 -> dropped
+      const bad295 = PacketWriter.withOpcode(295, 2);
+      bad295.u8(1);
+      bad295.str("hacked-intro");
+      solo.chClient.send(bad295);
+
+      // 9) CS 318 clear basket with playerIdx=1 -> does NOT clear 1P, replies empty SC 258(0)
+      const bad318 = PacketWriter.withOpcode(318, 2);
+      bad318.u32(0);
+      bad318.u8(1);
+      solo.chClient.send(bad318);
+      const r258_318 = await solo.chClient.waitOpcode(258);
+      expect(r258_318.reader.u32()).toBe(0);
+      expect(r258_318.reader.remaining).toBe(0);
+
+      // 10) CS 317 list basket with playerIdx=1 -> returns empty SC 258(0) (no leak of 1P basket)
+      const bad317 = PacketWriter.withOpcode(317, 2);
+      bad317.u8(1);
+      solo.chClient.send(bad317);
+      const r258_317 = await solo.chClient.waitOpcode(258);
+      expect(r258_317.reader.u32()).toBe(0);
+      expect(r258_317.reader.remaining).toBe(0);
+
+      // 11) CS 315 egg break with playerIdx=1 -> byte-exact 1B SC 257(0), hammer untouched
+      const bad315 = PacketWriter.withOpcode(315, 2);
+      bad315.u8(1);
+      bad315.u32(1);
+      bad315.u32(4002);
+      bad315.u32(1);
+      bad315.u32(1);
+      solo.chClient.send(bad315);
+      const r257 = await solo.chClient.waitOpcode(257);
+      expect(r257.reader.u8()).toBe(0);
+      expect(r257.reader.remaining).toBe(0);
+
+      // Confirm no spurious SC 80 megaphone arrived & all 1P DB state is untouched
+      await expect(solo.chClient.waitOpcode(80, 60)).rejects.toThrow();
+      const afterSolo = srv91.db.getCharacterById(soloCh.id)!;
+      expect(afterSolo.lucci).toBe(initLucci);
+      expect(afterSolo.gender).toBe(0);
+      expect(afterSolo.region).toBe("TW");
+      expect(afterSolo.email).toBe("orig@bnb.tw");
+      expect(afterSolo.intro).toBe("orig-intro");
+      expect(afterSolo.status_flag).toBe(3);
+      expect(
+        (
+          srv91.db.db
+            .query("SELECT COALESCE(SUM(price), 0) AS s FROM market_listings WHERE seller_id = ? AND status = 1")
+            .get(soloCh.id) as { s: number }
+        ).s,
+      ).toBe(500);
+      expect(srv91.db.getUnclaimedGifts(soloCh.id).map((g) => g.id)).toContain(gift.id);
+      expect(srv91.db.getMacros(soloCh.id)[1]?.text).toBe("orig-macro");
+      expect(srv91.db.getInventory(soloCh.id).find((i) => i.uid === textItem.uid)?.custom_text).toBe("orig-text");
+      expect(srv91.db.getInventory(soloCh.id).find((i) => i.uid === hammerItem.uid)?.quantity).toBe(2);
+      expect(srv91.db.listBasket(soloCh.id).length).toBe(1);
+
+      // Valid playerIdx=0 basket list still shows 1P's seeded item
+      const ok317 = PacketWriter.withOpcode(317, 2);
+      ok317.u8(0);
+      solo.chClient.send(ok317);
+      expect((await solo.chClient.waitOpcode(258)).reader.u32()).toBe(1);
+
+      // ── Part A2: Real 2P session still mutates 2P cleanly + independent CS 43 burst quota ──
+      const lc = track(await TestClient.open(srv91.ports.loginTcp));
+      const auth2p = PacketWriter.withOpcode(2, 2);
+      auth2p.u8(2);
+      auth2p.encStr("p91_1p", ENC_STR_KEY_USER);
+      auth2p.encStr("pw91", ENC_STR_KEY_PASS);
+      auth2p.encStr("p91_2p", ENC_STR_KEY_USER);
+      auth2p.encStr("pw91", ENC_STR_KEY_PASS);
+      auth2p.raw(new Uint8Array(16));
+      auth2p.u32(0);
+      auth2p.u32(0x7f000001);
+      lc.send(auth2p);
+      const duoAuth = parseSc4LoginOk((await lc.waitOpcode(4)).reader);
+      expect(duoAuth.length).toBe(2);
+      lc.close();
+
+      const duoCh = track(await TestClient.open(srv91.ports.channelTcp));
+      const c6 = PacketWriter.withOpcode(6, 2);
+      c6.u8(2);
+      c6.str("p91_1p");
+      c6.u32(duoAuth[0]!.authKey);
+      c6.str("p91_2p");
+      c6.u32(duoAuth[1]!.authKey);
+      duoCh.send(c6);
+      await duoCh.waitOpcode(196);
+      await duoCh.waitOpcode(78);
+
+      const ch1p = srv91.db.getCharacterByNickname("p91_1p")!;
+      const ch2p = srv91.db.getCharacterByNickname("p91_2p")!;
+      const lucci1Before = ch1p.lucci;
+      const lucci2Before = ch2p.lucci;
+
+      // 2P (playerIdx=1) megaphone, status_flag, intro, macro, basket leave 1P untouched
+      const m2p = PacketWriter.withOpcode(72, 2);
+      m2p.u8(1);
+      m2p.u8(0);
+      m2p.u8(1);
+      m2p.str("hi-from-2p");
+      duoCh.send(m2p);
+      const sc80 = await duoCh.waitOpcode(80);
+      sc80.reader.u8();
+      expect(sc80.reader.u8()).toBe(1);
+      expect(sc80.reader.str()).toBe("p91_2p : hi-from-2p");
+      await solo.chClient.waitOpcode(80);
+
+      const s103_2p = PacketWriter.withOpcode(103, 2);
+      s103_2p.u8(1);
+      s103_2p.u8(6);
+      duoCh.send(s103_2p);
+
+      const s295_2p = PacketWriter.withOpcode(295, 2);
+      s295_2p.u8(1);
+      s295_2p.str("intro-2p");
+      duoCh.send(s295_2p);
+
+      const s278_2p = PacketWriter.withOpcode(278, 2);
+      s278_2p.u8(1);
+      s278_2p.u8(2);
+      s278_2p.u32(1001);
+      s278_2p.str("macro-2p");
+      duoCh.send(s278_2p);
+      await duoCh.waitOpcode(198);
+
+      // Out-of-bounds playerIdx=2 on a 2P session is still rejected
+      const bad295_2 = PacketWriter.withOpcode(295, 2);
+      bad295_2.u8(2);
+      bad295_2.str("oob-2");
+      duoCh.send(bad295_2);
+
+      // Exhaust 1P's memo burst quota (maxMemosPerWindow=2) via CS 43, verify 2P's quota is independent!
+      for (const qid of [1, 2]) {
+        const qa = PacketWriter.withOpcode(43, 2);
+        qa.u8(0);
+        qa.u32(qid);
+        qa.u32(1);
+        duoCh.send(qa);
+        await duoCh.waitOpcode(248);
+      }
+      // 1P 3rd quest write is rate-limited
+      const qa1Blocked = PacketWriter.withOpcode(43, 2);
+      qa1Blocked.u8(0);
+      qa1Blocked.u32(3);
+      qa1Blocked.u32(1);
+      duoCh.send(qa1Blocked);
+      await duoCh.waitOpcode(248);
+      expect(srv91.db.getQuest(ch1p.id, 3)).toBeNull();
+      // 2P still has quota (used 1 for CS 295 above -> 1 remaining!)
+      const qa2Ok = PacketWriter.withOpcode(43, 2);
+      qa2Ok.u8(1);
+      qa2Ok.u32(3);
+      qa2Ok.u32(1);
+      duoCh.send(qa2Ok);
+      await duoCh.waitOpcode(248);
+      expect(srv91.db.getQuest(ch2p.id, 3)?.step).toBe(1);
+
+      expect(srv91.db.getCharacterById(ch1p.id)!.lucci).toBe(lucci1Before);
+      expect(srv91.db.getCharacterById(ch2p.id)!.lucci).toBe(lucci2Before - srv91.config.economy.megaphoneFee);
+      expect(srv91.db.getCharacterById(ch1p.id)!.status_flag).toBe(0);
+      expect(srv91.db.getCharacterById(ch2p.id)!.status_flag).toBe(6);
+      expect(srv91.db.getCharacterById(ch1p.id)!.intro).toBe("");
+      expect(srv91.db.getCharacterById(ch2p.id)!.intro).toBe("intro-2p");
+      expect(srv91.db.getMacros(ch1p.id)[2]?.text ?? "").toBe("");
+      expect(srv91.db.getMacros(ch2p.id)[2]?.text).toBe("macro-2p");
+      duoCh.close();
+
+      // ── Part B1: Mode 4 (CRabbitCatchComponent) CS 120 subType=0 -> SC 158 + timeout scoring ──
+      const h = await loginOne("p91_host");
+      const g1 = await loginOne("p91_g1");
+      const g2 = await loginOne("p91_g2");
+      const sendRabbit0 = (cli: TestClient, npcId: number, catcherSlot: number) => {
+        const p = PacketWriter.withOpcode(120, 2);
+        p.u16(0); // subType=0 (CGORabbit::sub_55CC9E)
+        p.u16(1); // flag=1
+        p.u32(npcId);
+        p.u32(catcherSlot >>> 0);
+        p.u16(4); // tileX
+        p.u16(5); // tileY
+        cli.send(p);
+      };
+
+      const rab = await mkBattleRoom(h.chClient, "P91Rabbit", 4);
+      await joinBattleRoom(g1.chClient, rab.roomId, rab.roomKey);
+      await joinBattleRoom(g2.chClient, rab.roomId, rab.roomKey);
+      setTeam(h.chClient, 0);
+      setTeam(g1.chClient, 0);
+      setTeam(g2.chClient, 1);
+      await Bun.sleep(25);
+      await startAndLoad(h.chClient, [g1.chClient, g2.chClient]);
+
+      // Non-host spoof catch for another slot (g2 spoofs slot 0) is rejected
+      sendRabbit0(g2.chClient, 101, 0);
+      await expect(h.chClient.waitOpcode(158, 50)).rejects.toThrow();
+      expect(rab.room.caughtRabbits.size).toBe(0);
+
+      // Non-host expire (0xFFFFFFFF) is rejected
+      sendRabbit0(g2.chClient, 102, 0xffffffff);
+      await Bun.sleep(20);
+      expect(rab.room.caughtRabbits.has(102)).toBe(false);
+
+      // Host expire (0xFFFFFFFF) records npcId=102 so later catch is ignored
+      sendRabbit0(h.chClient, 102, 0xffffffff);
+      await Bun.sleep(20);
+      expect(rab.room.caughtRabbits.has(102)).toBe(true);
+      sendRabbit0(h.chClient, 102, 0);
+      await expect(h.chClient.waitOpcode(158, 50)).rejects.toThrow();
+
+      // Valid host catch (slot 0, team 0, npcId=101) -> byte-exact 10B SC 158
+      sendRabbit0(h.chClient, 101, 0);
+      const r158_1 = await g2.chClient.waitOpcode(158);
+      await h.chClient.waitOpcode(158);
+      await g1.chClient.waitOpcode(158);
+      expect(r158_1.reader.u16()).toBe(0); // slotIdx
+      expect(r158_1.reader.u16()).toBe(1); // playerScore
+      expect(r158_1.reader.u16()).toBe(1); // deltaFlag ("+1")
+      expect(r158_1.reader.u16()).toBe(0); // teamId
+      expect(r158_1.reader.u16()).toBe(1); // teamScore
+      expect(r158_1.reader.remaining).toBe(0);
+
+      // Duplicate replay of npcId=101 is ignored
+      sendRabbit0(h.chClient, 101, 0);
+      await expect(h.chClient.waitOpcode(158, 50)).rejects.toThrow();
+
+      // Teammate g1 (slot 1, team 0) catches npcId=103 -> playerScore=1, teamScore=2
+      sendRabbit0(g1.chClient, 103, 1);
+      const r158_2 = await h.chClient.waitOpcode(158);
+      await g1.chClient.waitOpcode(158);
+      await g2.chClient.waitOpcode(158);
+      expect(r158_2.reader.u16()).toBe(1); // slotIdx
+      expect(r158_2.reader.u16()).toBe(1); // playerScore
+      expect(r158_2.reader.u16()).toBe(1); // deltaFlag
+      expect(r158_2.reader.u16()).toBe(0); // teamId
+      expect(r158_2.reader.u16()).toBe(2); // teamScore
+
+      // Enemy g2 (slot 2, team 1) catches npcId=104 -> team 1 score=1
+      sendRabbit0(g2.chClient, 104, 2);
+      const r158_3 = await h.chClient.waitOpcode(158);
+      await g1.chClient.waitOpcode(158);
+      await g2.chClient.waitOpcode(158);
+      expect(r158_3.reader.u16()).toBe(2);
+      expect(r158_3.reader.u16()).toBe(1);
+      expect(r158_3.reader.u16()).toBe(1);
+      expect(r158_3.reader.u16()).toBe(1);
+      expect(r158_3.reader.u16()).toBe(1);
+
+      // Timeout: team 0 (2) > team 1 (1) -> team 0 wins!
+      const rabRes1 = await triggerTimeout(rab.room, h.chClient, [g1.chClient, g2.chClient]);
+      expect(rabRes1.isDraw).toBe(0);
+      expect(rabRes1.winTeam).toBe(0);
+      await returnToPrepare(h.chClient, [g1.chClient, g2.chClient]);
+      expect(rab.room.caughtRabbits.size).toBe(0);
+      expect(rab.room.rabbitSlotScores.size).toBe(0);
+      expect(rab.room.rabbitTeamScores.size).toBe(0);
+
+      // Round 2: wire teamScore clamps to 99 (sub_55EE1B ignores > 99) + tie ends in draw
+      await startAndLoad(h.chClient, [g1.chClient, g2.chClient]);
+      rab.room.rabbitTeamScores.set(0, 99);
+      sendRabbit0(h.chClient, 201, 0);
+      const r158Cap = await h.chClient.waitOpcode(158);
+      await g1.chClient.waitOpcode(158);
+      await g2.chClient.waitOpcode(158);
+      expect(r158Cap.reader.u16()).toBe(0);
+      expect(r158Cap.reader.u16()).toBe(1);
+      expect(r158Cap.reader.u16()).toBe(1);
+      expect(r158Cap.reader.u16()).toBe(0);
+      expect(r158Cap.reader.u16()).toBe(99); // clamped for sub_55EE1B
+      expect(rab.room.rabbitTeamScores.get(0)).toBe(100);
+      rab.room.rabbitTeamScores.set(1, 100); // exact tie
+      const rabResTie = await triggerTimeout(rab.room, h.chClient, [g1.chClient, g2.chClient]);
+      expect(rabResTie.isDraw).toBe(1);
+      expect(rabResTie.winTeam).toBe(0);
+      await returnToPrepare(h.chClient, [g1.chClient, g2.chClient]);
+      await leaveRoom(g2.chClient);
+      await leaveRoom(g1.chClient);
+      await leaveRoom(h.chClient);
+
+      // Verify Mode 0 (normal) never emits SC 158 on CS 120 subType=0
+      const norm = await mkBattleRoom(h.chClient, "P91Norm", 0);
+      await joinBattleRoom(g1.chClient, norm.roomId, norm.roomKey);
+      setTeam(h.chClient, 0);
+      setTeam(g1.chClient, 1);
+      await Bun.sleep(25);
+      await startAndLoad(h.chClient, [g1.chClient]);
+      sendRabbit0(h.chClient, 301, 0);
+      await expect(g1.chClient.waitOpcode(158, 50)).rejects.toThrow();
+      expect(norm.room.caughtRabbits.size).toBe(0);
+      const normRes = await triggerTimeout(norm.room, h.chClient, [g1.chClient]);
+      expect(normRes.isDraw).toBe(1);
+      await returnToPrepare(h.chClient, [g1.chClient]);
+      await leaveRoom(g1.chClient);
+      await leaveRoom(h.chClient);
+
+      // ── Part B2: Mode 1 (CKartComponent) kill-lead timeout scoring ──
+      const kart = await mkBattleRoom(h.chClient, "P91Kart", 1);
+      await joinBattleRoom(g1.chClient, kart.roomId, kart.roomKey);
+      setTeam(h.chClient, 0);
+      setTeam(g1.chClient, 1);
+      await Bun.sleep(25);
+      await startAndLoad(h.chClient, [g1.chClient]);
+      // Simulate g1 killed by slot 0 then respawned via CS 145 (both teams alive, kills 1 vs 0)
+      kart.room.slots[0]!.kills = 1;
+      kart.room.slots[1]!.alive = false;
+      kart.room.slots[1]!.deaths = 1;
+      const resp = PacketWriter.withOpcode(145, 2);
+      resp.u8(1);
+      g1.chClient.send(resp);
+      await g1.chClient.waitOpcode(155);
+      await h.chClient.waitOpcode(155);
+      expect(kart.room.slots[1]!.alive).toBe(true);
+      const kartWin = await triggerTimeout(kart.room, h.chClient, [g1.chClient]);
+      expect(kartWin.isDraw).toBe(0);
+      expect(kartWin.winTeam).toBe(0);
+      await returnToPrepare(h.chClient, [g1.chClient]);
+
+      // Tied kills in Mode 1 -> draw
+      await startAndLoad(h.chClient, [g1.chClient]);
+      kart.room.slots[0]!.kills = 2;
+      kart.room.slots[1]!.kills = 2;
+      const kartTie = await triggerTimeout(kart.room, h.chClient, [g1.chClient]);
+      expect(kartTie.isDraw).toBe(1);
+      expect(kartTie.winTeam).toBe(0);
+      await returnToPrepare(h.chClient, [g1.chClient]);
+      await leaveRoom(g1.chClient);
+      await leaveRoom(h.chClient);
+
+      // ── Part B3: Mode 13 (CTimebombComponent) holder tracking & timeout detonation ──
+      const tb = await mkBattleRoom(h.chClient, "P91Timebomb", 13);
+      await joinBattleRoom(g1.chClient, tb.roomId, tb.roomKey);
+      setTeam(h.chClient, 0);
+      setTeam(g1.chClient, 1);
+      await Bun.sleep(25);
+      await startAndLoad(h.chClient, [g1.chClient]);
+      expect(tb.room.timebombHolderSlot).toBe(-1);
+
+      // Pass bomb to slot 0 (team 0) -> on timeout in 1v1, team 1 wins without wiping slot 0 alive flag
+      const pass0 = PacketWriter.withOpcode(147, 2);
+      pass0.u8(3);
+      pass0.u8(0);
+      h.chClient.send(pass0);
+      await h.chClient.waitOpcode(186);
+      await g1.chClient.waitOpcode(186);
+      expect(tb.room.timebombHolderSlot).toBe(0);
+      const tbRes1v1 = await triggerTimeout(tb.room, h.chClient, [g1.chClient]);
+      expect(tbRes1v1.isDraw).toBe(0);
+      expect(tbRes1v1.winTeam).toBe(1);
+      expect(tb.room.slots[0]!.alive).toBe(true); // preserved non-destructively
+      await returnToPrepare(h.chClient, [g1.chClient]);
+      expect(tb.room.timebombHolderSlot).toBe(-1);
+
+      // 2v1: slot 0 (team 0 carrier) + slot 2 (team 0 alive teammate) vs slot 1 (team 1 alive)
+      await joinBattleRoom(g2.chClient, tb.roomId, tb.roomKey);
+      setTeam(g2.chClient, 0);
+      await Bun.sleep(25);
+      await startAndLoad(h.chClient, [g1.chClient, g2.chClient]);
+      const pass0b = PacketWriter.withOpcode(147, 2);
+      pass0b.u8(3);
+      pass0b.u8(0);
+      h.chClient.send(pass0b);
+      await h.chClient.waitOpcode(186);
+      await g1.chClient.waitOpcode(186);
+      await g2.chClient.waitOpcode(186);
+      expect(tb.room.timebombHolderSlot).toBe(0);
+
+      // Third-party non-carrier g2 (slot 2) cannot hijack holder from slot 0 onto slot 1
+      const hijack = PacketWriter.withOpcode(147, 2);
+      hijack.u8(3);
+      hijack.u8(1);
+      g2.chClient.send(hijack);
+      await h.chClient.waitOpcode(186);
+      await g1.chClient.waitOpcode(186);
+      await g2.chClient.waitOpcode(186);
+      expect(tb.room.timebombHolderSlot).toBe(0);
+
+      // Timeout with alive teammate on holder's team -> both teams survive -> draw
+      const tbRes2v1 = await triggerTimeout(tb.room, h.chClient, [g1.chClient, g2.chClient]);
+      expect(tbRes2v1.isDraw).toBe(1);
+      expect(tbRes2v1.winTeam).toBe(0);
+      await returnToPrepare(h.chClient, [g1.chClient, g2.chClient]);
+
+      // Carrier death via CS 113 0x4 clears timebombHolderSlot back to -1
+      await startAndLoad(h.chClient, [g1.chClient, g2.chClient]);
+      const pass0c = PacketWriter.withOpcode(147, 2);
+      pass0c.u8(3);
+      pass0c.u8(0);
+      h.chClient.send(pass0c);
+      await h.chClient.waitOpcode(186);
+      await g1.chClient.waitOpcode(186);
+      await g2.chClient.waitOpcode(186);
+      expect(tb.room.timebombHolderSlot).toBe(0);
+      const die0 = PacketWriter.withOpcode(113, 2);
+      die0.u8((4 << 4) | 0);
+      die0.u16(100);
+      die0.u16(100);
+      die0.u8(1);
+      die0.u8(0);
+      h.chClient.send(die0);
+      await g1.chClient.waitOpcode(147);
+      expect(tb.room.timebombHolderSlot).toBe(-1);
+    } finally {
+      for (const c of clients) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      }
+      srv91.stop();
+    }
+  });
 });

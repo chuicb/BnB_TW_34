@@ -1332,7 +1332,7 @@ export function handleRoomMiscAction(world: WorldState, session: ClientSession, 
   if (!session.isAuthenticated || r.remaining < 2) return;
   const playerIdx = r.u8();
   const optionVal = r.u8();
-  const p = session.players[playerIdx] ?? session.primary;
+  const p = session.players[playerIdx];
   if (!p) return;
   if (p.character.status_flag === optionVal) return;
   p.character.status_flag = optionVal;
@@ -1367,6 +1367,10 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
   room.stageClearWave = 0;
   room.stageClearNpcKills.clear();
   room.bulaTiles.clear();
+  room.caughtRabbits.clear();
+  room.rabbitSlotScores.clear();
+  room.rabbitTeamScores.clear();
+  room.timebombHolderSlot = -1;
   world.clearRoomTimers(room);
   room.roundId = world.nextRoundNumber();
   room.randSeed = randomBytes(4).readUInt32LE(0);

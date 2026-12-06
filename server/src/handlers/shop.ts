@@ -310,10 +310,10 @@ function claimPendingGift(world: WorldState, charId: number, giftId: number): bo
  * and u32 as a loop count reading n * 12 bytes (instant OOM / EOF crash)!
  */
 export function handleShopItemCheck(world: WorldState, session: ClientSession, r: PacketReader): void {
-  const p = session.primary;
-  if (!p || r.remaining < 3) return;
+  if (!session.primary || r.remaining < 3) return;
   const playerIdx = r.u8();
-  const target = session.players[playerIdx] ?? p;
+  const target = session.players[playerIdx];
+  if (!target) return;
   const count = Math.min(255, r.u16());
   let claimedAny = false;
   for (let i = 0; i < count && r.remaining >= 8; i++) {
@@ -400,7 +400,7 @@ export function handleSetMacro(world: WorldState, session: ClientSession, r: Pac
   if (macroSlot > 7) return;
   const itemUid = r.u32();
   const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64));
-  const p = session.players[playerIdx] ?? session.primary;
+  const p = session.players[playerIdx];
   if (!p) return;
 
   const existing = world.db.getMacros(p.character.id)[macroSlot];
@@ -415,7 +415,7 @@ export function handleBatchUpdateItemText(world: WorldState, session: ClientSess
   if (r.remaining < 2) return;
   const playerIdx = r.u8();
   const count = Math.min(24, r.u8());
-  const p = session.players[playerIdx] ?? session.primary;
+  const p = session.players[playerIdx];
   if (!p) return;
   const updates: Array<{ idOrItemId: number; text: string }> = [];
   for (let i = 0; i < count && r.remaining >= 6; i++) {
@@ -1084,7 +1084,7 @@ export function handleUpdateIntro(world: WorldState, session: ClientSession, r: 
   if (r.remaining < 3) return;
   const playerIdx = r.u8();
   const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
-  const p = session.players[playerIdx] ?? session.primary;
+  const p = session.players[playerIdx];
   if (!p || p.character.intro === intro) return;
   if (!world.allowMemoBurst(p.account.id)) return;
   world.db.updateCharacterProfile(p.character.id, { intro });
@@ -1182,7 +1182,7 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
 
 /** Send S->C 258 (sub_646C3A: u32 cnt, cnt * (u32 itemId, u32 paramA, u32 paramB, str label)). */
 function sendBasketList(world: WorldState, session: ClientSession, playerIdx = 0): void {
-  const p = session.players[playerIdx] ?? session.primary;
+  const p = session.players[playerIdx];
   const items = p ? world.db.listBasket(p.character.id) : [];
   const w = PacketWriter.withOpcode(258, 3);
   w.u32(items.length);
@@ -1231,8 +1231,8 @@ export function handleShopExtQuery(
     const hammerItemId = r.u32(); // hammerItemId (v15+4, checked via sub_6189CD)
     r.u32(); // groupId (*v16)
     r.u32(); // eggSlot (5 - v17)
-    const target = session.players[playerIdx] ?? p;
-    if (world.shopItemMap.get(hammerItemId)?.role !== "egg_hammer") {
+    const target = session.players[playerIdx];
+    if (!target || world.shopItemMap.get(hammerItemId)?.role !== "egg_hammer") {
       w.u8(0);
       session.send(w);
       return;
@@ -1287,9 +1287,9 @@ export function handleShopExtQuery(
     if (session.primary && r.remaining >= 4) {
       const itemId = r.u32();
       playerIdx = r.remaining >= 1 ? r.u8() : 0;
-      const target = session.players[playerIdx] ?? session.primary;
+      const target = session.players[playerIdx];
       const def = itemId === 0 ? undefined : world.shopItemMap.get(itemId);
-      if ((itemId === 0 || def) && world.allowMemoBurst(session.primary.account.id)) {
+      if (target && (itemId === 0 || def) && world.allowMemoBurst(target.account.id)) {
         if (itemId === 0) {
           world.db.clearBasket(target.character.id);
         } else if (def) {

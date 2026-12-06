@@ -414,9 +414,9 @@
 ### `119` (`0x0077`) — 未使用／保留（TW v34 無發送點）
 - TW v34 `CA.exe` 未實作發送端；伺服器 `router.ts` 保留為靜默 NO-OP 以避免誤報未知封包。
 
-### `120` (`0x0078`) — 怪物／Boss AI 行為事件（5 處）
+### `120` (`0x0078`) — 捉兔模式 `CGORabbit` 行為事件（5 處）
 統一前綴 `u16 subType`：
-- `0` (`sub_55CC9E`): `u16 1`, `u32 npcId`, `u32 param`, `u16 tileX`, `u16 tileY`
+- `0` (`sub_55CC9E`): `u16 1`, `u32 npcId`, `u32 catcherSlot`（`0..7` 來自 `sub_44CCCE(bomber)` 捕獲；`0xFFFFFFFF` = 消失／逾時，見 `sub_55CD18` / `L311487`）, `u16 tileX`, `u16 tileY`
 - `1` (`sub_55CB9E`): `u32 npcId`, `u16 a2`, `u16 a3`
 - `2` (`sub_55CBF7`): `u16 npcId`
 - `3` (`sub_55C9ED`): `u16 v2`, `u32 npcId`, `u16 tileX`, `u16 tileY`
