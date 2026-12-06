@@ -493,13 +493,13 @@ export function handleSquareExtraInteract(world: WorldState, session: ClientSess
 
 /** C->S 379: Square mini-game / PK challenge invite -> S->C 350 (sub_5EF20B: u16 challengerSlot). */
 export function handleSquareChallenge(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.squareSlot < 0 || r.remaining < 4) return;
+  if (session.squareSlot < 0 || session.roomId !== null || r.remaining < 4) return;
   r.u16(); // client-reported mySlot (use authoritative session.squareSlot)
   const mySlot = session.squareSlot;
   const targetSlot = r.u16();
   if (targetSlot === mySlot) return;
   const target = world.squarePlayers.get(targetSlot);
-  if (!target || target.session.closed) return;
+  if (!target || target.session.closed || target.session.roomId !== null) return;
   target.session.pendingPkChallenges.add(mySlot);
   if (target.session.pendingPkChallenges.size > 32) {
     const oldest = target.session.pendingPkChallenges.values().next().value;
@@ -536,8 +536,9 @@ export function handleSquareChallengeReply(world: WorldState, session: ClientSes
   }
 
   const targetAlive = target && !target.session.closed ? target : undefined;
+  const bothFreeForPk = session.roomId === null && targetAlive !== undefined && targetAlive.session.roomId === null;
   let pkRoom: ReturnType<WorldState["createRoom"]> = null;
-  if (code === 0 && targetAlive) {
+  if (code === 0 && bothFreeForPk) {
     const destCh =
       resolveSquareTargetChannel(world, targetAlive.session) ?? resolveSquareTargetChannel(world, session);
     const chId = destCh?.id ?? 1;
@@ -554,7 +555,7 @@ export function handleSquareChallengeReply(world: WorldState, session: ClientSes
     });
   }
 
-  // If accept (code=0) couldn't allocate a battle room (all 255 slots full), emit code=1 instead of hanging on S->C 352.
+  // If accept (code=0) couldn't allocate a battle room (busy in room or all 255 slots full), emit code=1 instead of hanging on S->C 352.
   const outCode = !targetAlive ? 1 : code === 0 && !pkRoom ? 1 : code;
 
   const w = PacketWriter.withOpcode(351, 3);

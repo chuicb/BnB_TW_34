@@ -18182,4 +18182,206 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv68.stop();
     }
   });
+
+  test("85) Phase 69: out-of-range Date formatting, writeInventoryItem equipSlot, smokeProbe token/UDP guard, CS 277 unowned preserve, CS 379/380 in-room guard, cross-service guild invite clear & memo date guard", async () => {
+    // (1) formatDateStr / formatDateTimeTw reject finite timestamps beyond JS Date ±8.64e15ms (no "NaN-NaN-NaN")
+    for (const oob of [1e16, -1e16, Number.MAX_SAFE_INTEGER, -Number.MAX_SAFE_INTEGER, 8.64e15, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(formatDateStr(oob)).toBe("1970-01-01");
+      expect(formatDateTimeTw(oob)).toBe("1970-01-01 00:00");
+    }
+    expect(formatDateStr(Date.UTC(2026, 0, 1, 16, 0, 0))).toBe("2026-01-02");
+    expect(formatDateTimeTw(Date.UTC(2026, 0, 1, 16, 30, 0))).toBe("2026-01-02 00:30");
+
+    // (2) writeInventoryItem normalizes fractional/NaN/OOB equip_slot to 0xff
+    for (const [slot, expected] of [
+      [0, 0],
+      [5, 5],
+      [2.5, 0xff],
+      [Number.NaN, 0xff],
+      [-1, 0xff],
+      [255, 0xff],
+      [256, 0xff],
+    ] as const) {
+      const pw = new PacketWriter(3);
+      writeInventoryItem(pw, {
+        uid: 1,
+        char_id: 1,
+        item_id: 1001,
+        equip_slot: slot,
+        quantity: 1,
+        custom_text: "",
+        expire_ms: 0,
+        flags: 0,
+      });
+      const pr = new PacketReader(pw.toBytes(), 3);
+      expect(pr.u32()).toBe(1001);
+      expect(pr.u8()).toBe(expected);
+    }
+
+    // (3) smokeProbe parseSmokeCliArgs trims --metrics-token & honors explicit empty override
+    expect(parseSmokeCliArgs(["--metrics-token", "  tok123  "], { BNB_METRICS_TOKEN: "envTok" }).options.metricsToken).toBe("tok123");
+    expect(parseSmokeCliArgs(["--metrics-token", "   "], { BNB_METRICS_TOKEN: "envTok" }).options.metricsToken).toBeUndefined();
+    expect(parseSmokeCliArgs([], { BNB_METRICS_TOKEN: "  envTok  " }).options.metricsToken).toBe("envTok");
+
+    // (4) Live server regressions
+    const srv69 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        channels: [
+          { id: 1, name: "自由頻道 1", serverGroup: 0, channelType: 1, maxUsers: 50, minLevel: 0, maxLevel: 999, port: 0 },
+          { id: 2, name: "自由廣場", serverGroup: 0, channelType: 1, maxUsers: 50, minLevel: 0, maxLevel: 999, port: 0, isSquare: true },
+          { id: 3, name: "激戰頻道 1", serverGroup: 0, channelType: 43, maxUsers: 50, minLevel: 0, maxLevel: 999, port: 0 },
+          { id: 4, name: "交易頻道", serverGroup: 0, channelType: 128, maxUsers: 50, minLevel: 0, maxLevel: 999, port: 0 },
+        ],
+      }),
+    );
+    try {
+      // runSmokeProbe catches synchronous dgram sock.send RangeError on invalid port cleanly
+      const badUdpRep = await runSmokeProbe({
+        host: "127.0.0.1",
+        loginPort: srv69.ports.loginTcp,
+        loginUdpPort: 70000,
+        channelPort: srv69.ports.channelTcp,
+        shopPort: srv69.ports.shopTcp,
+        squarePort: srv69.ports.squareTcp,
+        timeoutMs: 500,
+      });
+      expect(badUdpRep.ok).toBe(false);
+      expect(badUdpRep.checks[0]!.name).toBe("udp-probe:70000");
+      expect(badUdpRep.checks[0]!.ok).toBe(false);
+
+      const uA = await loginAndEnterChannel(srv69, "p69_a", "pass1234", 1);
+      const uB = await loginAndEnterChannel(srv69, "p69_b", "pass1234", 1);
+      const sqA = await TestClient.open(srv69.ports.squareTcp);
+      const sqB = await TestClient.open(srv69.ports.squareTcp);
+      try {
+        const chA = srv69.db.getCharacterByNickname("p69_a")!;
+        const chB = srv69.db.getCharacterByNickname("p69_b")!;
+
+        // (4a) C->S 277 preserves existing equipped item when given non-zero unowned itemId; 0 still clears slot
+        const ownedHat = srv69.db.addInventoryItem(chA.id, 5001, 1, 0, "", 3);
+        const eqUnowned = PacketWriter.withOpcode(277, 2);
+        eqUnowned.u8(0); eqUnowned.u8(0); eqUnowned.u16(1); eqUnowned.u8(3); eqUnowned.u32(999999);
+        uA.chClient.send(eqUnowned);
+        await uA.chClient.waitOpcode(197);
+        expect(srv69.db.getInventoryItem(chA.id, ownedHat.uid)!.equip_slot).toBe(3);
+
+        const eqClear = PacketWriter.withOpcode(277, 2);
+        eqClear.u8(0); eqClear.u8(0); eqClear.u16(1); eqClear.u8(3); eqClear.u32(0);
+        uA.chClient.send(eqClear);
+        await uA.chClient.waitOpcode(197);
+        expect(srv69.db.getInventoryItem(chA.id, ownedHat.uid)!.equip_slot).toBe(0xff);
+
+        // (4b) C->S 301 memo with out-of-range created_at emits safe 1970-01-01 08:00 (not 0/0/0/0)
+        srv69.db.db
+          .query("INSERT INTO memos (to_char_id, from_name, body, is_read, created_at) VALUES (?, ?, ?, 0, ?)")
+          .run(chA.id, "sys", "oob-date", 1e16);
+        const listMemo = PacketWriter.withOpcode(301, 2);
+        listMemo.str(chA.nickname); listMemo.u8(0);
+        uA.chClient.send(listMemo);
+        const sc243 = await uA.chClient.waitOpcode(243);
+        expect(sc243.reader.u8()).toBe(15);
+        expect(sc243.reader.u8()).toBe(1);
+        sc243.reader.u32(); // id
+        expect(sc243.reader.str()).toBe("sys");
+        expect(sc243.reader.str()).toBe("oob-date");
+        expect(sc243.reader.u16()).toBe(1970);
+        expect(sc243.reader.u16()).toBe(1);
+        expect(sc243.reader.u16()).toBe(1);
+        expect(sc243.reader.u16()).toBe(8);
+
+        // Both enter Square
+        uA.chClient.send(PacketWriter.withOpcode(388, 2));
+        expect((await uA.chClient.waitOpcode(373)).reader.u8()).toBe(1);
+        uB.chClient.send(PacketWriter.withOpcode(388, 2));
+        expect((await uB.chClient.waitOpcode(373)).reader.u8()).toBe(1);
+        for (const [cli, user, key] of [
+          [sqA, "p69_a", uA.authKey],
+          [sqB, "p69_b", uB.authKey],
+        ] as const) {
+          const w = PacketWriter.withOpcode(6, 2);
+          w.u8(1); w.str(user); w.u32(key);
+          cli.send(w);
+          await cli.waitOpcode(327);
+        }
+        const spA = [...srv69.world.squarePlayers.values()].find((p) => p.session.players[0]?.character.id === chA.id)!;
+        const spB = [...srv69.world.squarePlayers.values()].find((p) => p.session.players[0]?.character.id === chB.id)!;
+
+        // (4c) C->S 339 action=0 (approve guild request) clears pendingGuildInvite on Square session too
+        const guild = srv69.db.createGuild(chA.id, "P69公會", "intro", "notice", "P69")!;
+        srv69.world.syncCharacterCache(chA.id);
+        srv69.db.addGuildRequest(guild.id, chB.id, "hello");
+        spB.session.pendingGuildInvite = {
+          guildId: guild.id + 99,
+          fromCharId: 999,
+          fromName: "other",
+          targetCharId: chB.id,
+          issuedAt: Date.now(),
+        };
+        const approve = PacketWriter.withOpcode(339, 2);
+        approve.u8(0); approve.u32(guild.id); approve.u16(1); approve.str(chB.nickname);
+        uA.chClient.send(approve);
+        const sc300 = await uA.chClient.waitOpcode(300);
+        expect(sc300.reader.u8()).toBe(1);
+        expect(spB.session.pendingGuildInvite).toBeNull();
+
+        // (4d) C->S 379 ignored when challenger or target already has roomId !== null
+        spA.session.roomId = 77;
+        const inv1 = PacketWriter.withOpcode(379, 2);
+        inv1.u16(spA.slotIdx); inv1.u16(spB.slotIdx);
+        sqA.send(inv1);
+        expect(await sqB.waitOpcode(350, 40).then(() => true, () => false)).toBe(false);
+        expect(spB.session.pendingPkChallenges.size).toBe(0);
+        spA.session.roomId = null;
+
+        spB.session.roomId = 78;
+        const inv2 = PacketWriter.withOpcode(379, 2);
+        inv2.u16(spA.slotIdx); inv2.u16(spB.slotIdx);
+        sqA.send(inv2);
+        expect(await sqB.waitOpcode(350, 40).then(() => true, () => false)).toBe(false);
+        expect(spB.session.pendingPkChallenges.size).toBe(0);
+        spB.session.roomId = null;
+
+        // (4e) C->S 380 accept when challenger became busy (roomId !== null) returns S->C 351(code=1), no S->C 352, no orphan room
+        const invOk = PacketWriter.withOpcode(379, 2);
+        invOk.u16(spA.slotIdx); invOk.u16(spB.slotIdx);
+        sqA.send(invOk);
+        expect((await sqB.waitOpcode(350)).reader.u16()).toBe(spA.slotIdx);
+
+        spA.session.roomId = 79;
+        const roomsBefore = srv69.world.roomsByChannel.get(1)?.size ?? 0;
+        const prevTarget = srv69.world.authTokens.get(uB.authKey)!.targetChannelId;
+        const accBusy = PacketWriter.withOpcode(380, 2);
+        accBusy.u16(spB.slotIdx); accBusy.u16(spA.slotIdx); accBusy.u8(0);
+        sqB.send(accBusy);
+        const r351B = await sqB.waitOpcode(351);
+        expect(r351B.reader.u16()).toBe(spB.slotIdx);
+        expect(r351B.reader.u8()).toBe(1);
+        const r351A = await sqA.waitOpcode(351);
+        expect(r351A.reader.u16()).toBe(spB.slotIdx);
+        expect(r351A.reader.u8()).toBe(1);
+        expect(await sqB.waitOpcode(352, 40).then(() => true, () => false)).toBe(false);
+        expect(srv69.world.roomsByChannel.get(1)?.size ?? 0).toBe(roomsBefore);
+        expect(srv69.world.authTokens.get(uB.authKey)!.targetChannelId).toBe(prevTarget);
+        spA.session.roomId = null;
+
+        // (4f) adminCli ban uses formatIsoSafe cleanly
+        const banOut = await runAdminCommand(srv69.db, ["ban", "p69_b", "--hours", "2"]);
+        expect(banOut).toMatch(/^Banned account p69_b until \d{4}-\d{2}-\d{2}T/);
+      } finally {
+        sqA.close();
+        sqB.close();
+        uA.chClient.close();
+        uB.chClient.close();
+      }
+    } finally {
+      srv69.stop();
+    }
+  });
 });

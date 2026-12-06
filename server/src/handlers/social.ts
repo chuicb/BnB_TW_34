@@ -179,7 +179,8 @@ export function handleListMemos(world: WorldState, session: ClientSession, r: Pa
   w.u8(15);
   w.u8(memos.length);
   for (const m of memos) {
-    const d = new Date(m.created_at + TW_TZ_OFFSET_MS);
+    const rawDate = Number.isFinite(m.created_at) ? new Date(m.created_at + TW_TZ_OFFSET_MS) : null;
+    const d = rawDate && Number.isFinite(rawDate.getTime()) ? rawDate : new Date(TW_TZ_OFFSET_MS);
     w.u32(m.id);
     w.str(m.from_name);
     w.str(m.body);
@@ -808,11 +809,18 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
       if (approved) {
         ok = true;
         world.syncCharacterCache(approved.id);
+        for (const s of world.sessions) {
+          if (s.closed) continue;
+          if (
+            s.pendingGuildInvite &&
+            (s.pendingGuildInvite.targetCharId === approved.id ||
+              (!s.pendingGuildInvite.targetCharId && s.players.some((pl) => pl.character.id === approved.id)))
+          ) {
+            s.pendingGuildInvite = null;
+          }
+        }
         const chSess = world.findOnlineOnService(approved.id, "channel");
         if (chSess && g) {
-          if (!chSess.pendingGuildInvite?.targetCharId || chSess.pendingGuildInvite.targetCharId === approved.id) {
-            chSess.pendingGuildInvite = null;
-          }
           const approvedIdx = Math.max(0, chSess.players.findIndex((pl) => pl.character.id === approved.id));
           // S->C 298 (sub_4DFC86): code 1 = GuildJoinSuccess, u8 pIdx, str name, u32 guildId, u32 mark
           const n = PacketWriter.withOpcode(298, 3);

@@ -75,9 +75,13 @@ async function probeLoginUdp(host: string, port: number, timeoutMs: number): Pro
         LOGIN_PROBE_RESPONSE.every((b, i) => msg[i] === b);
       done(match, match ? "030002b3 OK" : `unexpected reply (${Buffer.from(msg).toString("hex")})`);
     });
-    sock.send(LOGIN_PROBE_REQUEST, port, rawHost, (err) => {
-      if (err) done(false, err.message);
-    });
+    try {
+      sock.send(LOGIN_PROBE_REQUEST, port, rawHost, (err) => {
+        if (err) done(false, err.message);
+      });
+    } catch (err) {
+      done(false, err instanceof Error ? err.message : String(err));
+    }
   });
 }
 
@@ -332,6 +336,7 @@ export function parseSmokeCliArgs(
   }
   const metricsHost = rawMetricsHost !== undefined ? rawMetricsHost.trim() : nonEmpty(env.BNB_METRICS_HOST);
 
+  const rawMetricsTok = vals.get("--metrics-token");
   return {
     json,
     options: {
@@ -346,7 +351,7 @@ export function parseSmokeCliArgs(
       squarePort: parsePort(vals.get("--square-port") ?? nonEmpty(env.BNB_SQUARE_PORT) ?? "3842", "--square-port"),
       metricsHost,
       metricsPort,
-      metricsToken: vals.get("--metrics-token") ?? nonEmpty(env.BNB_METRICS_TOKEN),
+      metricsToken: rawMetricsTok !== undefined ? nonEmpty(rawMetricsTok) : nonEmpty(env.BNB_METRICS_TOKEN),
       timeoutMs,
     },
   };

@@ -600,7 +600,7 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
         : null;
       const until = hours !== null ? Date.now() + hours * 3_600_000 : PERMANENT_BAN_SENTINEL_MS;
       db.db.query("UPDATE accounts SET ban_until = ? WHERE id = ?").run(until, acc.id);
-      return `Banned account ${acc.username} until ${new Date(until).toISOString()}`;
+      return `Banned account ${acc.username} until ${formatIsoSafe(until)}`;
     }
 
     case "unban": {

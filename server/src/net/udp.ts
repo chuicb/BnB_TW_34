@@ -197,7 +197,7 @@ export async function startUdpRelay(
           peersByAuthKey.delete(dstAuthKey);
           return;
         }
-        if (dst.address === srcAddr && dst.port === srcPort) return;
+        if (normIp(dst.address) === srcIp && dst.port === srcPort) return;
 
         if (world) {
           const srcRoom = findRoomForAuthKey(srcAuthKey);

@@ -231,7 +231,10 @@ export function writeSetPlayerOnPrepare(
  *   +188 u8  flags        (0=normal, 2=currently listed on UserMarket)
  */
 export function writeInventoryItem(w: PacketWriter, item: InventoryRow): void {
-  const wireSlot = item.equip_slot >= 0 && item.equip_slot < 0xff ? item.equip_slot : 0xff;
+  const wireSlot =
+    Number.isInteger(item.equip_slot) && item.equip_slot >= 0 && item.equip_slot < 0xff
+      ? item.equip_slot
+      : 0xff;
   const remainHours =
     item.expire_ms > 0
       ? Math.max(1, Math.min(0xffff_ffff, Math.ceil((item.expire_ms - Date.now()) / 3_600_000)))
@@ -756,6 +759,7 @@ export const TW_TZ_OFFSET_MS = 8 * 3_600_000;
 export function formatDateStr(ms: number): string {
   if (!Number.isFinite(ms)) return "1970-01-01";
   const d = new Date(ms + TW_TZ_OFFSET_MS);
+  if (!Number.isFinite(d.getTime())) return "1970-01-01";
   const yyyy = d.getUTCFullYear();
   const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
   const dd = String(d.getUTCDate()).padStart(2, "0");
@@ -766,6 +770,7 @@ export function formatDateStr(ms: number): string {
 export function formatDateTimeTw(ms: number): string {
   if (!Number.isFinite(ms)) return "1970-01-01 00:00";
   const d = new Date(ms + TW_TZ_OFFSET_MS);
+  if (!Number.isFinite(d.getTime())) return "1970-01-01 00:00";
   const yyyy = d.getUTCFullYear();
   const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
   const dd = String(d.getUTCDate()).padStart(2, "0");

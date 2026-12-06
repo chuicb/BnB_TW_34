@@ -321,7 +321,7 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
             world.db.updateInventoryEquip(p.character.id, item.uid, 0xff);
           }
         } else {
-          if (item && isInventoryExpired(item, now)) continue; // disallow equipping expired items (preserve existing slot)
+          if (idOrItemId !== 0 && (!item || isInventoryExpired(item, now))) continue; // disallow equipping unowned or expired items (preserve existing slot)
           world.db.clearInventoryEquipSlot(p.character.id, rawSlot);
           if (item) {
             world.db.updateInventoryEquip(p.character.id, item.uid, rawSlot);
@@ -1003,7 +1003,7 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
   const expireMs = picked.days > 0 ? now + picked.days * 86_400_000 : 0;
 
   const reward = world.db.db.transaction(() => {
-    const ticket = gachaItemId > 0 ? world.db.getInventoryByItemId(p.character.id, gachaItemId) : null;
+    const ticket = gachaItemId > 0 ? world.db.getInventoryByItemId(p.character.id, gachaItemId, now) : null;
     if (ticket && !isInventoryExpired(ticket, now)) {
       if (!world.db.consumeOneInventoryItem(p.character.id, ticket.uid)) return null;
     } else if (ticket && isInventoryExpired(ticket, now)) {
@@ -1103,7 +1103,7 @@ export function handleShopExtQuery(
     const now = Date.now();
     const expireMs = prize.days > 0 ? now + prize.days * 86_400_000 : 0;
     const ok = world.db.db.transaction((): boolean => {
-      const hammerInv = world.db.getInventoryByItemId(target.character.id, hammerItemId);
+      const hammerInv = world.db.getInventoryByItemId(target.character.id, hammerItemId, now);
       if (!hammerInv || isInventoryExpired(hammerInv, now)) return false;
       if (!world.db.consumeOneInventoryItem(target.character.id, hammerInv.uid)) return false;
       world.db.addInventoryItem(target.character.id, prize.itemId, Math.max(1, prize.quantity), expireMs);
