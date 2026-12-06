@@ -1146,7 +1146,7 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
     const newCharIds = new Set(authed.map((pl) => pl.character.id));
     const offlineReplaced = new Set<number>();
     for (const cid of prevCharIds) {
-      if (!newCharIds.has(cid) && !world.findOnlineGameplay(cid)) {
+      if (!newCharIds.has(cid) && !world.findActiveGameplay(cid)) {
         offlineReplaced.add(cid);
       }
     }
@@ -1439,7 +1439,7 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
     const newCharIds = new Set(authed.map((pl) => pl.character.id));
     const offlineReplaced = new Set<number>();
     for (const cid of prevShopCharIds) {
-      if (!newCharIds.has(cid) && !world.findOnlineGameplay(cid)) {
+      if (!newCharIds.has(cid) && !world.findActiveGameplay(cid)) {
         offlineReplaced.add(cid);
       }
     }

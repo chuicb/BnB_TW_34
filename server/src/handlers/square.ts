@@ -57,11 +57,8 @@ function resolveSquareTargetChannel(world: WorldState, session: ClientSession) {
   const tok = p ? world.authTokens.get(p.authKey) : undefined;
   const prev = tok?.previousChannelId ? world.getChannel(tok.previousChannelId) : undefined;
   if (prev && !prev.isSquare && !isExchangeChannel(prev.channelType)) return prev;
-  return (
-    world.config.channels.find((c) => !c.isSquare && !isExchangeChannel(c.channelType)) ??
-    world.config.channels.find((c) => !c.isSquare) ??
-    world.config.channels[0]
-  );
+  // Never fall back to a Square or Exchange channel: both callers allocate `kind: "battle"` rooms.
+  return world.config.channels.find((c) => !c.isSquare && !isExchangeChannel(c.channelType));
 }
 
 /** Restore players' authToken targetChannelId to a concrete battle channel before leaving Square. */
@@ -125,7 +122,7 @@ export function sendSquareBootstrap(world: WorldState, session: ClientSession): 
 
 /** C->S 366: Full snapshot of players currently in Square -> S->C 328 (sub_5F08BF: u16 cnt, SquarePlayer[]). */
 export function handleSquareSyncRequest(world: WorldState, session: ClientSession): void {
-  if (!session.isAuthenticated || !session.primary) return;
+  if (!session.isAuthenticated || !session.primary || session.squareSlot < 0) return;
   if (!world.allowQueryBurst(session.primary.account.id)) return;
   const now = Date.now();
   const getGuildNameCached = world.db.createGuildNameLookup();
@@ -594,18 +591,18 @@ export function handleSquareChallengeReply(world: WorldState, session: ClientSes
   if (code === 0 && bothFreeForPk) {
     const destCh =
       resolveSquareTargetChannel(world, targetAlive.session) ?? resolveSquareTargetChannel(world, session);
-    const chId = destCh?.id ?? 1;
-    const chType = destCh?.channelType ?? 43;
-    pkRoom = world.createRoom({
-      channelId: chId,
-      channelType: chType,
-      kind: "battle",
-      title: "廣場 PK 對決",
-      password: "",
-      gameMode: 0,
-      roomOption: 0,
-      mapId: 1,
-    });
+    if (destCh) {
+      pkRoom = world.createRoom({
+        channelId: destCh.id,
+        channelType: destCh.channelType,
+        kind: "battle",
+        title: "廣場 PK 對決",
+        password: "",
+        gameMode: 0,
+        roomOption: 0,
+        mapId: 1,
+      });
+    }
   }
 
   // If accept (code=0) couldn't allocate a battle room (busy in room or all 255 slots full), emit code=1 instead of hanging on S->C 352.
@@ -644,6 +641,8 @@ export function handleSquareChallengeReply(world: WorldState, session: ClientSes
 /** C->S 390 / 391: Create/quick-join PK battle room directly from Square -> S->C 352. */
 export function handleSquareRoomShortcut(world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated || session.squareSlot < 0 || session.roomId !== null) return;
+  const ch = resolveSquareTargetChannel(world, session);
+  if (!ch) return;
   const p = session.primary;
   const now = Date.now();
   const lastAt = Math.max(session.lastSquareRoomAt, p ? (world.lastSquareRoomByCharId.get(p.character.id) ?? 0) : 0);
@@ -654,8 +653,6 @@ export function handleSquareRoomShortcut(world: WorldState, session: ClientSessi
   session.lastSquareRoomAt = now;
   if (p) world.setBoundedCharEntry(world.lastSquareRoomByCharId, p.character.id, now);
 
-  const ch = resolveSquareTargetChannel(world, session);
-  if (!ch) return;
   const existing = [...(world.roomsByChannel.get(ch.id)?.values() ?? [])].find(
     (rm) =>
       rm.kind === "battle" &&

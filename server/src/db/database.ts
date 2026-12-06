@@ -1319,7 +1319,8 @@ export class GameDatabase {
     })();
   }
 
-  public getMemos(charId: number): MemoRow[] {
+  public getMemos(charId: number, limit = 255): MemoRow[] {
+    const safeLimit = clampInt(limit, 255, 1, 500);
     return this.db
       .query(
         `SELECT m.id, m.to_char_id, m.from_char_id,
@@ -1329,9 +1330,9 @@ export class GameDatabase {
            LEFT JOIN characters c ON m.from_char_id > 0 AND c.id = m.from_char_id
           WHERE m.to_char_id = ?
           ORDER BY m.id DESC
-          LIMIT 100`,
+          LIMIT ?`,
       )
-      .all(charId) as MemoRow[];
+      .all(charId, safeLimit) as MemoRow[];
   }
 
   public countMemos(charId: number): number {
@@ -1347,7 +1348,7 @@ export class GameDatabase {
   }
 
   public markMemoRead(charId: number, memoId: number): void {
-    this.db.query("UPDATE memos SET is_read = 1 WHERE to_char_id = ? AND id = ?").run(charId, memoId);
+    this.db.query("UPDATE memos SET is_read = 1 WHERE to_char_id = ? AND id = ? AND is_read = 0").run(charId, memoId);
   }
 
   public deleteMemo(charId: number, memoId: number): boolean {
@@ -1711,11 +1712,47 @@ export class GameDatabase {
     return row.c;
   }
 
+  /**
+   * Look up a member of `guildId` by nickname, preferring an exact match inside that guild and falling back
+   * to a guild-scoped ASCII-only `COLLATE NOCASE` lookup so legacy `BINARY`-collation databases match mixed-case
+   * ASCII nicknames without masking cross-guild legacy collisions or folding CP950 fullwidth characters.
+   */
+  public findGuildMemberByNickname(guildId: number, nickname: string): CharacterRow | null {
+    const exact = this.getCharacterByNickname(nickname);
+    if (exact && exact.guild_id === guildId) return exact;
+    return (
+      (this.db
+        .query("SELECT * FROM characters WHERE guild_id = ? AND nickname = ? COLLATE NOCASE ORDER BY id ASC LIMIT 1")
+        .get(guildId, nickname) as CharacterRow | null) ?? null
+    );
+  }
+
+  private findGuildRequesterByNickname(guildId: number, nickname: string): CharacterRow | null {
+    const exact = this.getCharacterByNickname(nickname);
+    if (
+      exact &&
+      this.db.query("SELECT 1 FROM guild_requests WHERE guild_id = ? AND char_id = ?").get(guildId, exact.id) !== null
+    ) {
+      return exact;
+    }
+    return (
+      (this.db
+        .query(
+          `SELECT c.*
+           FROM guild_requests r
+           JOIN characters c ON c.id = r.char_id
+           WHERE r.guild_id = ? AND c.nickname = ? COLLATE NOCASE
+           ORDER BY c.id ASC LIMIT 1`,
+        )
+        .get(guildId, nickname) as CharacterRow | null) ?? null
+    );
+  }
+
   public approveGuildRequest(guildId: number, nickname: string): CharacterRow | null {
     return this.db.transaction(() => {
       const guild = this.getGuildById(guildId);
       if (!guild || guild.member_count >= guild.member_limit) return null;
-      const ch = this.getCharacterByNickname(nickname);
+      const ch = this.findGuildRequesterByNickname(guildId, nickname);
       if (!ch || ch.guild_id > 0) return null;
       // Require an actual pending join request row so officers cannot hijack arbitrary players.
       const del = this.db
@@ -1779,7 +1816,7 @@ export class GameDatabase {
 
   public transferGuildMaster(guildId: number, oldMasterId: number, newMasterNick: string): boolean {
     return this.db.transaction(() => {
-      const target = this.getCharacterByNickname(newMasterNick);
+      const target = this.findGuildMemberByNickname(guildId, newMasterNick);
       if (!target || target.guild_id !== guildId || target.id === oldMasterId) return false;
       const demoted = this.db
         .query("UPDATE characters SET guild_grade = 2 WHERE id = ? AND guild_id = ? AND guild_grade = 1")
@@ -1792,7 +1829,7 @@ export class GameDatabase {
   }
 
   public rejectGuildRequest(guildId: number, nickname: string): boolean {
-    const ch = this.getCharacterByNickname(nickname);
+    const ch = this.findGuildRequesterByNickname(guildId, nickname);
     if (!ch) return false;
     const res = this.db.query("DELETE FROM guild_requests WHERE guild_id = ? AND char_id = ?").run(guildId, ch.id);
     return res.changes > 0;
@@ -1802,13 +1839,7 @@ export class GameDatabase {
     // Only non-master grades (2..5) may be assigned directly; master transfer must go through transferGuildMaster.
     if (!Number.isInteger(grade) || grade < 2 || grade > 5) return false;
     return this.db.transaction(() => {
-      const ch =
-        this.getCharacterByNickname(nickname) ??
-        (this.db
-          .query(
-            "SELECT * FROM characters WHERE guild_id = ? AND nickname = ? COLLATE NOCASE ORDER BY id ASC LIMIT 1",
-          )
-          .get(guildId, nickname) as CharacterRow | null);
+      const ch = this.findGuildMemberByNickname(guildId, nickname);
       if (!ch || ch.guild_id !== guildId || ch.guild_grade === 1) return false;
       const res = this.db
         .query("UPDATE characters SET guild_grade = ? WHERE id = ? AND guild_id = ? AND guild_grade != 1")
@@ -1819,7 +1850,7 @@ export class GameDatabase {
 
   public removeGuildMember(guildId: number, nickname: string): CharacterRow | null {
     return this.db.transaction(() => {
-      const ch = this.getCharacterByNickname(nickname);
+      const ch = this.findGuildMemberByNickname(guildId, nickname);
       // Refuse removing the guild master directly (prevents orphaned guilds.master_id; use disbandGuild/transferGuildMaster).
       if (!ch || ch.guild_id !== guildId || ch.guild_grade === 1) return null;
       this.db.query("UPDATE characters SET guild_id = 0, guild_grade = 0 WHERE id = ?").run(ch.id);

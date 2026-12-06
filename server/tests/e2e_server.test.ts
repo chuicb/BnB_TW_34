@@ -32114,4 +32114,435 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv115.stop();
     }
   });
+
+  test("132) Phase 116: findActiveGameplay cleanup on disconnect & CS 6/37 re-auth, CS 366 detached guard, Square PK/shortcut battle-channel-only guard, getMemos(limit=255) & markMemoRead no-op, legacy BINARY guild parity, CS 338 action=4 throttle/no-op & CS 352 disband safety", async () => {
+    const openSockets: TestClient[] = [];
+    const expectNoOp = async (client: TestClient, opcode: number, timeoutMs = 40): Promise<void> => {
+      let got = false;
+      try {
+        await client.waitOpcode(opcode, timeoutMs);
+        got = true;
+      } catch {
+        // expected timeout
+      }
+      expect(got).toBe(false);
+    };
+    const openShop = async (port: number, nick: string, authKey: number): Promise<TestClient> => {
+      const cli = await TestClient.open(port);
+      openSockets.push(cli);
+      const w = PacketWriter.withOpcode(37, 2);
+      w.u8(1).u8(1).str(nick).u32(authKey).u32(0).u8(0);
+      cli.send(w);
+      await cli.waitOpcode(199);
+      return cli;
+    };
+    const openSquare = async (port: number, nick: string, authKey: number): Promise<TestClient> => {
+      const cli = await TestClient.open(port);
+      openSockets.push(cli);
+      const w = PacketWriter.withOpcode(6, 2);
+      w.u8(1).str(nick).u32(authKey);
+      cli.send(w);
+      await cli.waitOpcode(327);
+      return cli;
+    };
+
+    const srv116 = await startBnbServer(
+      loadConfig({
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        dbPath: ":memory:",
+        autoRegister: true,
+        economy: {
+          ...loadConfig().economy,
+          maxMemosPerChar: 150,
+        },
+        rateLimits: {
+          ...loadConfig().rateLimits,
+          maxMemosPerWindow: 2,
+          socialWindowMs: 60_000,
+        },
+      }),
+    );
+
+    const legacyDir = mkdtempSync(join(tmpdir(), "bnb-p116-legacy-"));
+    const legacyPath = join(legacyDir, "legacy.sqlite");
+    let srvLegacy: Awaited<ReturnType<typeof startBnbServer>> | null = null;
+    let srvNoBattle: Awaited<ReturnType<typeof startBnbServer>> | null = null;
+
+    try {
+      const uA = await loginAndEnterChannel(srv116, "p116_a", "pass1234", 1);
+      const uB = await loginAndEnterChannel(srv116, "p116_b", "pass1234", 1);
+      const uC = await loginAndEnterChannel(srv116, "p116_c", "pass1234", 1);
+      openSockets.push(uA.chClient, uB.chClient, uC.chClient);
+      const chA = srv116.db.getCharacterByNickname("p116_a")!;
+      const chB = srv116.db.getCharacterByNickname("p116_b")!;
+      const sessB = srv116.world.findOnlineOnService(chB.id, "channel")!;
+
+      const g116 = srv116.db.createGuild(chA.id, "P116Guild", "intro", "notice", "116")!;
+      srv116.world.syncCharacterCache(chA.id);
+      const sendPropAndInv = async (sender: TestClient): Promise<void> => {
+        const p307 = PacketWriter.withOpcode(307, 2);
+        p307.u8(0).str("p116_b").str("hi").u8(1);
+        sender.send(p307);
+        await uB.chClient.waitOpcode(251);
+        const ack253 = (await sender.waitOpcode(253)).reader;
+        ack253.u8();
+        expect(ack253.u8()).toBe(2);
+        const p354 = PacketWriter.withOpcode(354, 2);
+        p354.str("p116_a").str("p116_b").u32(g116.id).u32(0);
+        sender.send(p354);
+        await uB.chClient.waitOpcode(311);
+        expect(sessB.pendingProposals.get(chB.id)?.fromCharId).toBe(chA.id);
+        expect(sessB.pendingGuildInvite?.fromCharId).toBe(chA.id);
+      };
+
+      // 1a) cleanupSession: closing last ACTIVE socket while a DETACHED channel socket remains sweeps outbound pending
+      const shopA1 = await openShop(srv116.ports.shopTcp, "p116_a", uA.authKey);
+      uA.chClient.send(PacketWriter.withOpcode(12, 2)); // detach channel socket (channelId=0, stage="select_server")
+      await uA.chClient.waitOpcode(12);
+      await sendPropAndInv(shopA1);
+      // Opening another active socket first: closing shopA1 keeps outbound pending alive
+      const sqAKeep = await openSquare(srv116.ports.squareTcp, "p116_a", uA.authKey);
+      shopA1.close();
+      await Bun.sleep(25);
+      expect(sessB.pendingProposals.get(chB.id)?.fromCharId).toBe(chA.id);
+      expect(sessB.pendingGuildInvite?.fromCharId).toBe(chA.id);
+      // Now close sqAKeep so ONLY the detached channel socket remains -> must sweep outbound pending
+      sqAKeep.close();
+      await Bun.sleep(25);
+      expect(srv116.world.findOnlineGameplay(chA.id)).toBeDefined();
+      expect(srv116.world.findActiveGameplay(chA.id)).toBeUndefined();
+      expect(sessB.pendingProposals.has(chB.id)).toBe(false);
+      expect(sessB.pendingGuildInvite).toBeNull();
+
+      // 1b) CS 37 cross-account re-auth on last ACTIVE shop socket while detached channel socket remains -> sweeps
+      const shopA2 = await openShop(srv116.ports.shopTcp, "p116_a", uA.authKey);
+      await sendPropAndInv(shopA2);
+      const re37 = PacketWriter.withOpcode(37, 2);
+      re37.u8(1).u8(1).str("p116_c").u32(uC.authKey).u32(0).u8(0);
+      shopA2.send(re37);
+      await shopA2.waitOpcode(199);
+      expect(sessB.pendingProposals.has(chB.id)).toBe(false);
+      expect(sessB.pendingGuildInvite).toBeNull();
+
+      // 1c) CS 6 cross-account re-auth on last ACTIVE channel socket while detached shop socket remains -> sweeps
+      const shopADet = await openShop(srv116.ports.shopTcp, "p116_a", uA.authKey);
+      shopADet.send(PacketWriter.withOpcode(12, 2));
+      await shopADet.waitOpcode(12);
+      const chAAct = await TestClient.open(srv116.ports.channelTcp);
+      openSockets.push(chAAct);
+      const auth6A = PacketWriter.withOpcode(6, 2);
+      auth6A.u8(1).str("p116_a").u32(uA.authKey);
+      chAAct.send(auth6A);
+      await chAAct.waitOpcode(78);
+      await sendPropAndInv(chAAct);
+      const re6C = PacketWriter.withOpcode(6, 2);
+      re6C.u8(1).str("p116_c").u32(uC.authKey);
+      chAAct.send(re6C);
+      await chAAct.waitOpcode(78);
+      expect(sessB.pendingProposals.has(chB.id)).toBe(false);
+      expect(sessB.pendingGuildInvite).toBeNull();
+      shopADet.close();
+      shopA2.close();
+      chAAct.close();
+      await Bun.sleep(25);
+
+      // 2) CS 366 detached Square guard (squareSlot < 0 returns before query/DB inventory scans)
+      const sqSync = await openSquare(srv116.ports.squareTcp, "p116_a", uA.authKey);
+      sqSync.send(PacketWriter.withOpcode(366, 2));
+      const r328 = (await sqSync.waitOpcode(328)).reader;
+      expect(r328.u16()).toBeGreaterThanOrEqual(1);
+      const origGetEquipped = srv116.db.getEquippedInventory.bind(srv116.db);
+      let eqReads = 0;
+      srv116.db.getEquippedInventory = (cid: number, nowMs?: number) => {
+        eqReads++;
+        return origGetEquipped(cid, nowMs);
+      };
+      sqSync.send(PacketWriter.withOpcode(368, 2)); // leave square floor -> squareSlot = -1
+      await Bun.sleep(20);
+      eqReads = 0;
+      sqSync.send(PacketWriter.withOpcode(366, 2));
+      await expectNoOp(sqSync, 328, 40);
+      expect(eqReads).toBe(0);
+      sqSync.close();
+
+      // Also verify after CS 12 on Square socket
+      const sqSync2 = await openSquare(srv116.ports.squareTcp, "p116_a", uA.authKey);
+      sqSync2.send(PacketWriter.withOpcode(12, 2));
+      await sqSync2.waitOpcode(12);
+      eqReads = 0;
+      sqSync2.send(PacketWriter.withOpcode(366, 2));
+      await expectNoOp(sqSync2, 328, 40);
+      expect(eqReads).toBe(0);
+      srv116.db.getEquippedInventory = origGetEquipped;
+      sqSync2.close();
+      await Bun.sleep(25);
+
+      // 3) Square-only / Exchange-only config: CS 380 PK accept & CS 390/391 shortcut must NOT spawn battle rooms in Square/Exchange
+      srvNoBattle = await startBnbServer(
+        loadConfig({
+          loginPort: 0,
+          loginUdpPort: 0,
+          channelPort: 0,
+          shopPort: 0,
+          squarePort: 0,
+          udpRelayPort: 0,
+          dbPath: ":memory:",
+          autoRegister: true,
+          channels: [
+            {
+              id: 3,
+              serverGroup: 10,
+              name: "交易頻道",
+              channelType: 128,
+              port: 0,
+              maxUsers: 100,
+              minLevel: 0,
+              maxLevel: 999,
+              isSquare: false,
+            },
+            {
+              id: 99,
+              serverGroup: 10,
+              name: "祕密花園",
+              channelType: 120,
+              port: 0,
+              maxUsers: 100,
+              minLevel: 0,
+              maxLevel: 999,
+              isSquare: true,
+            },
+          ],
+        }),
+      );
+      const mintTok = async (nick: string): Promise<number> => {
+        const lg = await TestClient.open(srvNoBattle!.ports.loginTcp);
+        openSockets.push(lg);
+        const w2 = PacketWriter.withOpcode(2, 2);
+        w2.u8(1);
+        w2.encStr(nick, ENC_STR_KEY_USER);
+        w2.encStr("pass1234", ENC_STR_KEY_PASS);
+        w2.raw(new Uint8Array(16));
+        w2.u32(0);
+        w2.u32(ipv4ToHostU32("127.0.0.1"));
+        lg.send(w2);
+        const p4 = await lg.waitOpcode(4);
+        const players = parseSc4LoginOk(p4.reader);
+        lg.close();
+        return players[0]!.authKey;
+      };
+      const nbKey1 = await mintTok("nb_u1");
+      const nbKey2 = await mintTok("nb_u2");
+      const nbSq1 = await openSquare(srvNoBattle.ports.squareTcp, "nb_u1", nbKey1);
+      const nbSq2 = await openSquare(srvNoBattle.ports.squareTcp, "nb_u2", nbKey2);
+      const nbCh1 = srvNoBattle.db.getCharacterByNickname("nb_u1")!;
+      const nbCh2 = srvNoBattle.db.getCharacterByNickname("nb_u2")!;
+      const nbSess1 = srvNoBattle.world.findOnlineOnService(nbCh1.id, "square")!;
+      const nbSess2 = srvNoBattle.world.findOnlineOnService(nbCh2.id, "square")!;
+      // CS 390 & CS 391: silent no-op, zero rooms created, cooldown NOT burned
+      nbSq1.send(PacketWriter.withOpcode(390, 2));
+      await expectNoOp(nbSq1, 352, 40);
+      nbSq1.send(PacketWriter.withOpcode(391, 2));
+      await expectNoOp(nbSq1, 352, 40);
+      expect(nbSess1.lastSquareRoomAt).toBe(0);
+      expect(srvNoBattle.world.lastSquareRoomByCharId.has(nbCh1.id)).toBe(false);
+      expect(srvNoBattle.world.roomsByChannel.get(3)?.size ?? 0).toBe(0);
+      expect(srvNoBattle.world.roomsByChannel.get(99)?.size ?? 0).toBe(0);
+      // CS 379 -> CS 380 accept returns SC 351(slot2, 1) without SC 352 or ghost room
+      const pkReq = PacketWriter.withOpcode(379, 2);
+      pkReq.u16(nbSess1.squareSlot).u16(nbSess2.squareSlot);
+      nbSq1.send(pkReq);
+      expect((await nbSq2.waitOpcode(350)).reader.u16()).toBe(nbSess1.squareSlot);
+      const pkAcc = PacketWriter.withOpcode(380, 2);
+      pkAcc.u16(nbSess2.squareSlot).u16(nbSess1.squareSlot).u8(0);
+      nbSq2.send(pkAcc);
+      const r351 = (await nbSq1.waitOpcode(351)).reader;
+      expect(r351.u16()).toBe(nbSess2.squareSlot);
+      expect(r351.u8()).toBe(1);
+      await expectNoOp(nbSq1, 352, 40);
+      await expectNoOp(nbSq2, 352, 40);
+      expect(srvNoBattle.world.roomsByChannel.get(3)?.size ?? 0).toBe(0);
+      expect(srvNoBattle.world.roomsByChannel.get(99)?.size ?? 0).toBe(0);
+
+      // 4) db.getMemos(charId, limit=255) exposes memos 101..255 + S->C 243 returns all 130 + markMemoRead skips already-read row
+      for (let i = 1; i <= 130; i++) {
+        const row = srv116.db.tryAddMemo(chB.id, "p116_a", `m${i}`, 150, chA.id);
+        expect(row).not.toBeNull();
+      }
+      const allMemos = srv116.db.getMemos(chB.id);
+      expect(allMemos.length).toBe(130);
+      expect(allMemos[0]!.body).toBe("m130");
+      expect(allMemos[129]!.body).toBe("m1");
+      expect(srv116.db.getMemos(chB.id, 10).length).toBe(10);
+      const req301 = PacketWriter.withOpcode(301, 2);
+      req301.str("p116_b").u8(0);
+      uB.chClient.send(req301);
+      const r243 = (await uB.chClient.waitOpcode(243)).reader;
+      expect(r243.u8()).toBe(15);
+      expect(r243.u8()).toBe(130);
+      const readTargetId = allMemos[0]!.id;
+      const getTotalChanges = () =>
+        (srv116.db.db.query("SELECT total_changes() AS c").get() as { c: number }).c;
+      const tc0 = getTotalChanges();
+      srv116.db.markMemoRead(chB.id, readTargetId);
+      const tc1 = getTotalChanges();
+      expect(tc1).toBe(tc0 + 1);
+      srv116.db.markMemoRead(chB.id, readTargetId); // already read -> 0 SQLite row mutations
+      expect(getTotalChanges()).toBe(tc1);
+
+      // 5) CS 338 action=4: empty skips quota+DB; missing postId throttled BEFORE getGuildPostById; identical edit skips UPDATE
+      const uARe = await loginAndEnterChannel(srv116, "p116_a", "pass1234", 1);
+      openSockets.push(uARe.chClient);
+      const noticeId = srv116.db.addGuildPost(g116.id, true, "p116_a", "Title1", "Body1", 200, chA.id)!;
+      const origGetPost = srv116.db.getGuildPostById.bind(srv116.db);
+      const origEditPost = srv116.db.editGuildPost.bind(srv116.db);
+      let postReads = 0;
+      let postEdits = 0;
+      srv116.db.getGuildPostById = (gid: number, pid: number) => {
+        postReads++;
+        return origGetPost(gid, pid);
+      };
+      srv116.db.editGuildPost = (gid: number, pid: number, t: string, b: string) => {
+        postEdits++;
+        return origEditPost(gid, pid, t, b);
+      };
+      srv116.world.memoAttemptsByAccount.clear();
+      // Empty edit: 0 DB reads, 0 quota consumed
+      const edEmpty = PacketWriter.withOpcode(338, 2);
+      edEmpty.u8(4).u32(g116.id).u32(noticeId).str("  ").str("");
+      uARe.chClient.send(edEmpty);
+      const reEmpty = (await uARe.chClient.waitOpcode(309)).reader;
+      expect(reEmpty.u8()).toBe(4);
+      expect(reEmpty.u8()).toBe(0);
+      expect(postReads).toBe(0);
+      // 3 non-empty edits on non-existent postId: maxMemosPerWindow=2 -> 3rd skipped BEFORE getGuildPostById
+      const memoRl0 = srv116.world.metrics.memoRateLimited;
+      for (let i = 0; i < 3; i++) {
+        const edMiss = PacketWriter.withOpcode(338, 2);
+        edMiss.u8(4).u32(g116.id).u32(999_999).str("X").str("Y");
+        uARe.chClient.send(edMiss);
+        const rr = (await uARe.chClient.waitOpcode(309)).reader;
+        expect(rr.u8()).toBe(4);
+        expect(rr.u8()).toBe(0);
+      }
+      expect(postReads).toBe(2);
+      expect(srv116.world.metrics.memoRateLimited).toBe(memoRl0 + 1);
+      // Unchanged notice edit returns ok=1 with 0 editGuildPost writes; changed edit writes once
+      srv116.world.memoAttemptsByAccount.clear();
+      const edSame = PacketWriter.withOpcode(338, 2);
+      edSame.u8(4).u32(g116.id).u32(noticeId).str("Title1").str("Body1");
+      uARe.chClient.send(edSame);
+      const rSame = (await uARe.chClient.waitOpcode(309)).reader;
+      expect(rSame.u8()).toBe(4);
+      expect(rSame.u8()).toBe(1);
+      expect(postEdits).toBe(0);
+      const edChg = PacketWriter.withOpcode(338, 2);
+      edChg.u8(4).u32(g116.id).u32(noticeId).str("Title1").str("Body2");
+      uARe.chClient.send(edChg);
+      const rChg = (await uARe.chClient.waitOpcode(309)).reader;
+      expect(rChg.u8()).toBe(4);
+      expect(rChg.u8()).toBe(1);
+      expect(postEdits).toBe(1);
+      srv116.db.getGuildPostById = origGetPost;
+      srv116.db.editGuildPost = origEditPost;
+
+      // 6) CS 352 concurrent-disband safety: missing guild row returns SC 312(0) and skips updateGuildSettings
+      srv116.world.memoAttemptsByAccount.clear();
+      const origGetGuild = srv116.db.getGuildById.bind(srv116.db);
+      const origUpdGuild = srv116.db.updateGuildSettings.bind(srv116.db);
+      let updCalls = 0;
+      srv116.db.getGuildById = () => null;
+      srv116.db.updateGuildSettings = (gid: number, jm: number, intro: string, ml: number, notice: string) => {
+        updCalls++;
+        return origUpdGuild(gid, jm, intro, ml, notice);
+      };
+      const w352 = PacketWriter.withOpcode(352, 2);
+      w352.u32(g116.id).u8(1).str("new intro").u32(5).str("new notice");
+      uARe.chClient.send(w352);
+      expect((await uARe.chClient.waitOpcode(312)).reader.u8()).toBe(0);
+      expect(updCalls).toBe(0);
+      srv116.db.getGuildById = origGetGuild;
+      srv116.db.updateGuildSettings = origUpdGuild;
+
+      // 7) Legacy BINARY characters table: full guild-by-nickname parity (DB methods + live CS 339 action=0..3)
+      {
+        const { Database } = await import("bun:sqlite");
+        const legacySchema = readFileSync(join(import.meta.dir, "../src/db/schema.sql"), "utf8").replaceAll(
+          "COLLATE NOCASE",
+          "",
+        );
+        const raw = new Database(legacyPath);
+        raw.exec(legacySchema);
+        raw.close();
+      }
+      srvLegacy = await startBnbServer(
+        loadConfig({
+          loginPort: 0,
+          loginUdpPort: 0,
+          channelPort: 0,
+          shopPort: 0,
+          squarePort: 0,
+          udpRelayPort: 0,
+          dbPath: legacyPath,
+          autoRegister: true,
+        }),
+      );
+      const lMaster = (await srvLegacy.db.createAccount("l_master", "pass1234", "LegMaster")).character;
+      const lOtherM = (await srvLegacy.db.createAccount("l_otherm", "pass1234", "OtherMaster")).character;
+      const lMem1 = (await srvLegacy.db.createAccount("l_mem1", "pass1234", "MixedCase")).character;
+      const lMem2 = (await srvLegacy.db.createAccount("l_mem2", "pass1234", "mixedcase")).character; // distinct row on BINARY!
+      const lReqRej = (await srvLegacy.db.createAccount("l_reqrej", "pass1234", "MixedReq")).character;
+      const lFwUpper = (await srvLegacy.db.createAccount("l_fwu", "pass1234", "Ａｌｉｃｅ")).character;
+      const lFwLower = (await srvLegacy.db.createAccount("l_fwl", "pass1234", "ａｌｉｃｅ")).character;
+      const lg1 = srvLegacy.db.createGuild(lMaster.id, "LegGuild1", "", "", "L1")!;
+      const lg2 = srvLegacy.db.createGuild(lOtherM.id, "LegGuild2", "", "", "L2")!;
+      expect(srvLegacy.db.addGuildMemberDirect(lg2.id, lMem2.id)).not.toBeNull();
+      // Exact cross-guild requester / mixed-case approve & reject + fullwidth distinctness
+      expect(srvLegacy.db.addGuildRequest(lg1.id, lMem1.id, "hi")).toBe(true);
+      expect(srvLegacy.db.addGuildRequest(lg1.id, lReqRej.id, "hi")).toBe(true);
+      expect(srvLegacy.db.addGuildRequest(lg1.id, lFwUpper.id, "fw")).toBe(true);
+      // Fullwidth lower MUST NOT match fullwidth upper requester
+      expect(srvLegacy.db.approveGuildRequest(lg1.id, "ａｌｉｃｅ")).toBeNull();
+      expect(srvLegacy.db.rejectGuildRequest(lg1.id, "ａｌｉｃｅ")).toBe(false);
+      expect(srvLegacy.db.getCharacterById(lFwLower.id)?.guild_id).toBe(0);
+      // Lowercase "mixedcase" exists in lg2 as an exact row, yet approveGuildRequest(lg1, "mixedcase") resolves lg1's "MixedCase"!
+      expect(srvLegacy.db.approveGuildRequest(lg1.id, "mixedcase")?.id).toBe(lMem1.id);
+      expect(srvLegacy.db.rejectGuildRequest(lg1.id, "MIXEDREQ")).toBe(true);
+      // Cross-guild legacy collision: findGuildMemberByNickname(lg1, "mixedcase") returns lMem1 (not masked by lg2's lMem2)
+      expect(srvLegacy.db.findGuildMemberByNickname(lg1.id, "mixedcase")?.id).toBe(lMem1.id);
+      expect(srvLegacy.db.findGuildMemberByNickname(lg2.id, "MIXEDCASE")?.id).toBe(lMem2.id);
+
+      // Live CS 339 action=2 (promote + transfer) & action=3 (kick) using mixed-case ASCII on legacy BINARY DB
+      const lmConn = await loginAndEnterChannel(srvLegacy, "l_master", "pass1234", 1);
+      const l1Conn = await loginAndEnterChannel(srvLegacy, "l_mem1", "pass1234", 1);
+      openSockets.push(lmConn.chClient, l1Conn.chClient);
+      const prom = PacketWriter.withOpcode(339, 2);
+      prom.u8(2).u32(lg1.id).str("mixedcase").u16(2); // promote MixedCase -> submaster (grade 2)
+      lmConn.chClient.send(prom);
+      expect((await lmConn.chClient.waitOpcode(300)).reader.u8()).toBe(1);
+      expect(srvLegacy.db.getCharacterById(lMem1.id)?.guild_grade).toBe(2);
+
+      const xfer = PacketWriter.withOpcode(339, 2);
+      xfer.u8(2).u32(lg1.id).str("MIXEDCASE").u16(3); // transfer master -> MixedCase
+      lmConn.chClient.send(xfer);
+      expect((await lmConn.chClient.waitOpcode(300)).reader.u8()).toBe(1);
+      expect(srvLegacy.db.getGuildById(lg1.id)?.master_id).toBe(lMem1.id);
+
+      const kickOld = PacketWriter.withOpcode(339, 2);
+      kickOld.u8(3).u32(lg1.id).str("legmaster"); // new master kicks old master using lowercase ASCII
+      l1Conn.chClient.send(kickOld);
+      expect((await l1Conn.chClient.waitOpcode(300)).reader.u8()).toBe(1);
+      expect(srvLegacy.db.getCharacterById(lMaster.id)?.guild_id).toBe(0);
+    } finally {
+      for (const s of openSockets) s.close();
+      srvLegacy?.stop();
+      srvNoBattle?.stop();
+      srv116.stop();
+      rmSync(legacyDir, { recursive: true, force: true });
+    }
+  });
 });

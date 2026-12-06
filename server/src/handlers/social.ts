@@ -943,10 +943,13 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
       const title = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60));
       if (r.remaining >= 2) {
         const body = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 400));
-        if (title.length > 0 || body.length > 0) {
+        if ((title.length > 0 || body.length > 0) && world.allowMemoBurst(p.account.id)) {
           const post = world.db.getGuildPostById(guildId, postId);
-          if (post && post.is_notice === 1 && world.allowMemoBurst(p.account.id)) {
-            ok = world.db.editGuildPost(guildId, postId, title, body);
+          if (post && post.is_notice === 1) {
+            ok =
+              post.title === title && post.body === body
+                ? true
+                : world.db.editGuildPost(guildId, postId, title, body);
           }
         }
       }
@@ -1011,7 +1014,7 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
     if (r.remaining >= 2) {
       // CA.exe L389180 writes dword_8C59D8[comboIdx]: 3=master, 2=submaster, 1=officer, 0=member
       const clientGrade = r.u16();
-      const target = world.db.getCharacterByNickname(name);
+      const target = world.db.findGuildMemberByNickname(guildId, name);
       if (target && target.guild_id === guildId && target.id !== fresh.id) {
         if (clientGrade === 3 && fresh.guild_grade === 1) {
           if (world.db.transferGuildMaster(guildId, fresh.id, target.nickname)) {
@@ -1041,7 +1044,7 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
     }
   } else if (action === 3 && r.remaining >= 2) {
     const name = r.str().trim();
-    const target = world.db.getCharacterByNickname(name);
+    const target = world.db.findGuildMemberByNickname(guildId, name);
     // Cannot kick self, guild master, or equal/higher grade member.
     if (
       target &&
@@ -1277,8 +1280,13 @@ export function handleGuildUpdateSettings(world: WorldState, session: ClientSess
     return;
   }
   const curGuild = world.db.getGuildById(guildId);
+  if (!curGuild) {
+    const fail = PacketWriter.withOpcode(312, 3);
+    fail.u8(0);
+    session.send(fail);
+    return;
+  }
   if (
-    !curGuild ||
     curGuild.join_mode !== joinMode ||
     curGuild.intro !== intro ||
     curGuild.min_level !== minLevel ||

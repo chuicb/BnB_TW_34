@@ -480,11 +480,12 @@ function cleanupSession(world: WorldState, session: ClientSession | undefined): 
   // Notify any pending couple proposers that the target disconnected (SC 252 sub_63FD1D: u8 pIdx, u8 15, str nick, str "").
   abortIncomingCoupleProposals(world, session);
   // Clear outbound pending couple proposals & guild invites only for characters with no remaining
-  // online gameplay session (closing a secondary login/shop socket must not drop a live channel proposal).
+  // active gameplay session (closing a secondary login/shop socket must not drop a live channel
+  // proposal, while a leftover detached socket after C->S 12 / 368 / 389 must not keep one alive).
   if (session.players.length > 0) {
     const offlineIds = new Set<number>();
     for (const pl of session.players) {
-      if (!world.findOnlineGameplay(pl.character.id)) {
+      if (!world.findActiveGameplay(pl.character.id)) {
         offlineIds.add(pl.character.id);
       }
     }
