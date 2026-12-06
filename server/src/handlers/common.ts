@@ -62,7 +62,7 @@ export function handleTeamChat(world: WorldState, session: ClientSession, r: Pac
   w.u8(0);
   const sent = new Set<ClientSession>();
   for (const sl of room.slots) {
-    if (sl.state === "player" && sl.session && sl.teamId === myTeam && !sent.has(sl.session)) {
+    if (sl.state === "player" && sl.session && !sl.session.closed && sl.teamId === myTeam && !sent.has(sl.session)) {
       sent.add(sl.session);
       sl.session.send(w);
     }

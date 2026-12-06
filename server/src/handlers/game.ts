@@ -48,6 +48,7 @@ export function maybeEmitMatchStart(world: WorldState, room: GameRoom): boolean 
   if (!allLoaded) return false;
 
   room.matchStarted = true;
+  room.matchStartedAt = Date.now();
   world.metrics.matchesStarted++;
   if (room.matchLoadTimer) {
     clearTimeout(room.matchLoadTimer);
@@ -123,9 +124,11 @@ function allocRoomObjId(room: GameRoom): number {
   return id;
 }
 
-/** Clamped non-negative elapsed match time in ms (protects u32 wire ticks from backward NTP clock skew). */
+/** Clamped non-negative elapsed match time in ms (protects u32 wire ticks from backward NTP clock skew & >49.7d wrap). */
 function elapsedMatchMs(room: GameRoom): number {
-  return Math.max(0, Date.now() - room.matchStartedAt) >>> 0;
+  const diff = Date.now() - room.matchStartedAt;
+  if (!Number.isFinite(diff) || diff <= 0) return 0;
+  return Math.min(0xffff_ffff, Math.trunc(diff));
 }
 
 /** C->S 107: Place water bomb -> S->C 140 (sub_5186CA). */
@@ -450,9 +453,11 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
   relay.u16(y);
 
   let killerSlot = 0xff;
+  let coupleRescuedSlot = 0xff;
   switch (subType) {
     case 0: {
-      if (!isHost && !isVictim) return;
+      // CA.exe.c:77267: local slot owner activates and pays from their own inventory (block host draining guest items).
+      if (!canControlSlot(room, session, slotIdx)) return;
       const freeCnt = r.remaining >= 1 ? r.u8() : 0;
       const itemSlot = r.remaining >= 1 ? r.u8() : 0;
       const shopCnt = r.remaining >= 1 ? r.u8() : 0;
@@ -515,14 +520,16 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
       break;
     }
     case 11: {
-      if (!isHost && !isVictim) return;
-      // CA.exe.c:81402 (C->S) & L254132/L254165 (S->C LABEL_65): CGOCoupleNeedleEffect sends & reads u8 partnerSlot + u32 itemId.
+      // CA.exe.c:81402 (C->S) & L254132/L254165 (S->C LABEL_65): CGOCoupleNeedleEffect sends & reads u8 partnerSlot + u32 itemId
+      // from the local player's own client & inventory (block host from draining another human player's couple needles).
+      if (!canControlSlot(room, session, slotIdx)) return;
       const partnerSlot = r.remaining >= 1 ? r.u8() : 0xff;
       const itemId = r.remaining >= 4 ? r.u32() : 0;
       if (victim.state === "player" && itemId > 0) {
         const taken = consumeBattleConsumable(world, victim.charId, itemId, 1, true);
         if (taken === 0) return;
       }
+      coupleRescuedSlot = partnerSlot;
       relay.u8(partnerSlot);
       relay.u32(itemId);
       break;
@@ -533,7 +540,8 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
       relay.u8(r.remaining >= 1 ? r.u8() : 0);
       break;
     case 14: {
-      if (!isHost && !isVictim) return;
+      // CA.exe.c:81515: local slot owner activates and pays for their own rescue coin (block host draining guest coins).
+      if (!canControlSlot(room, session, slotIdx)) return;
       // Authentic CA.exe.c:81516 CGORescueCoinEffect has disjoint tail length (3B free, or >=7B with shop itemId [+ voiceIdx/text])
       // vs legacy synthetic short form (1B `u8 flag` or 5B `u8 flag, u32 val`).
       if (r.remaining === 3 || r.remaining >= 7) {
@@ -587,8 +595,13 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
   // Authoritative state updates
   if (subType === 0x2 && victim) {
     victim.trapped = true;
-  } else if (subType === 0x3 && victim) {
+  } else if ((subType === 0x3 || subType === 0xe) && victim) {
     victim.trapped = false;
+  } else if (subType === 0xb && coupleRescuedSlot < room.slots.length) {
+    const partner = room.slots[coupleRescuedSlot];
+    if (partner && (partner.state === "player" || partner.state === "ai")) {
+      partner.trapped = false;
+    }
   } else if (subType === 0x4 && victim && victim.alive) {
     victim.alive = false;
     victim.trapped = false;

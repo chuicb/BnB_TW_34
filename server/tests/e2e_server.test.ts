@@ -17265,4 +17265,191 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv64.stop();
     }
   });
+
+  test("81) Phase 65: block host C->S 113 cross-player consumable drain, couple/coin trapped reset, matchStartedAt sync on S->C 137, elapsedMatchMs saturation, DB NaN/cap guards & CLI strictness", async () => {
+    // (1) makeMultisvr rejects combining --inspect with build options
+    expect(() => parseMakeMultisvrArgs(["--inspect", "../multisvr.ssd", "--host", "127.0.0.1"])).toThrow(
+      /Cannot combine --inspect/,
+    );
+    expect(() => parseMakeMultisvrArgs(["--inspect", "../multisvr.ssd", "--out", "x.ssd"])).toThrow(
+      /Cannot combine --inspect/,
+    );
+    expect(() => parseMakeMultisvrArgs(["--inspect", "../multisvr.ssd", "--entry", "127.0.0.1:3838"])).toThrow(
+      /Cannot combine --inspect/,
+    );
+
+    const srv65 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        assetsDir: "",
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        seedWelcomeCoupon: false,
+        economy: { matchTimeLimitSec: 30 },
+      }),
+    );
+    try {
+      // (2) adminCli check-config / inspect-assets reject trailing extra positional args
+      await expect(runAdminCommand(srv65.db, ["check-config", "a.json", "extra"])).rejects.toThrow(/Usage: check-config/);
+      await expect(runAdminCommand(srv65.db, ["inspect-assets", "..", "extra"])).rejects.toThrow(
+        /Usage: inspect-assets/,
+      );
+
+      const host = await loginAndEnterChannel(srv65, "p65_h", "pass1234");
+      const guest = await loginAndEnterChannel(srv65, "p65_g", "pass1234");
+      try {
+        const chH = srv65.db.getCharacterByNickname("p65_h")!;
+        const chG = srv65.db.getCharacterByNickname("p65_g")!;
+
+        // (3) Remaining DB NaN / equipSlot / cap-bypass guards
+        const invNanSlot = srv65.db.addInventoryItem(chH.id, 2001, 1, 0, "", Number.NaN);
+        expect(invNanSlot.equip_slot).toBe(0xff); // MUST stay unequipped (not NaN & 0xff === 0!)
+        const invNanId = srv65.db.addInventoryItem(chH.id, Number.NaN, 1, 0);
+        expect(invNanId.item_id).toBe(0);
+        srv65.db.setMacro(chH.id, 0, Number.NaN, "bad");
+        expect(srv65.db.getMacros(chH.id)[0]!.item_id).toBe(0);
+
+        const futureExp = Date.now() + 3_600_000;
+        const pastExp = Date.now() - 3_600_000;
+        const expInv = srv65.db.addInventoryItem(chH.id, 2099, 1, pastExp);
+        const liveInv = srv65.db.addInventoryItem(chH.id, 2099, 1, futureExp);
+        expect(expInv.uid).toBeLessThan(liveInv.uid);
+        // Passing NaN `now` must fall back to Date.now() and still prefer unexpired row!
+        expect(srv65.db.getInventoryByItemId(chH.id, 2099, Number.NaN)!.uid).toBe(liveInv.uid);
+
+        const gRow = srv65.db.addGift(chH.id, "p65_g", Number.NaN, 1, "hi", Number.NaN, futureExp);
+        expect(gRow.item_id).toBe(0);
+        expect(gRow.gift_type).toBe(200);
+        expect(srv65.db.getUnclaimedGifts(chH.id, Number.NaN).some((x) => x.id === gRow.id)).toBe(true);
+
+        const gd = srv65.db.createGuild(chH.id, "P65G", "i", "n", "P65")!;
+        expect(srv65.db.addGuildPost(gd.id, false, "p65_h", "", "p1", Number.NaN)).not.toBeNull();
+        expect(srv65.db.addGuildPost(gd.id, false, "p65_h", "", "p2", 1)).toBeNull(); // cap=1 enforced
+        expect(srv65.db.addGuildRequest(gd.id, chG.id, "join", 0, 10)).toBe(false);
+        expect(srv65.db.addGuildRequest(gd.id, chG.id, "join", Number.NaN, Number.NaN)).toBe(true);
+
+        expect(srv65.db.tryConsumeDailyQmark(chH.id, Number.NaN, 5)).toBeNull();
+        expect(srv65.db.tryConsumeDailyQmark(chH.id, 20000, Number.NaN)).toBeNull();
+        expect(srv65.db.tryConsumeDailyQmark(chH.id, 20000, 1)).toBe(1);
+        expect(srv65.db.tryConsumeDailyQmark(chH.id, 20000, 1)).toBeNull();
+
+        // (4) Seed guest consumables & start 2P match
+        for (const r of srv65.db.getInventory(chG.id).filter((row) => row.item_id === 1001)) {
+          srv65.db.deleteInventoryItem(chG.id, r.uid);
+        }
+        srv65.db.addInventoryItem(chG.id, 1001, 5, 0); // needle
+        srv65.db.addInventoryItem(chG.id, 1099, 3, 0); // couple needle
+        srv65.db.addInventoryItem(chG.id, 1098, 4, 0); // rescue coin
+        srv65.db.addInventoryItem(chH.id, 1099, 2, 0); // host's own couple needle
+
+        const cr = PacketWriter.withOpcode(75, 2);
+        cr.str("p65room"); cr.str(""); cr.u8(0); cr.u8(1); cr.u8(0); cr.u32(1);
+        host.chClient.send(cr);
+        const r82 = (await host.chClient.waitOpcode(82)).reader;
+        expect(r82.u8()).toBe(0);
+        const rid = r82.u16();
+        const rkey = r82.u32();
+
+        const jn = PacketWriter.withOpcode(76, 2);
+        jn.u16(rid); jn.u32(rkey); jn.str("");
+        guest.chClient.send(jn);
+        await guest.chClient.waitOpcode(83);
+
+        const tm = PacketWriter.withOpcode(87, 2); tm.u8(1); guest.chClient.send(tm);
+        const rd = PacketWriter.withOpcode(85, 2); rd.u8(1); rd.u32(0); guest.chClient.send(rd);
+        await Bun.sleep(20);
+
+        const st = PacketWriter.withOpcode(93, 2);
+        st.u32(1); st.u32(0); st.u8(0); st.u32(1);
+        host.chClient.send(st);
+        await host.chClient.waitOpcode(115);
+        await guest.chClient.waitOpcode(115);
+
+        const room = srv65.world.getRoom(1, rid)!;
+        // Simulate 29s map-loading stall BEFORE S->C 137 emits; maybeEmitMatchStart MUST reset matchStartedAt!
+        room.matchStartedAt = Date.now() - 29_000;
+        host.chClient.send(PacketWriter.withOpcode(130, 2));
+        guest.chClient.send(PacketWriter.withOpcode(130, 2));
+        await host.chClient.waitOpcode(137);
+        await guest.chClient.waitOpcode(137);
+        expect(Date.now() - room.matchStartedAt).toBeLessThan(2_000);
+
+        // Immediate C->S 141 right after S->C 137 must NOT prematurely settle after long map load!
+        const early141 = PacketWriter.withOpcode(141, 2); early141.u8(0);
+        host.chClient.send(early141);
+        await Bun.sleep(25);
+        expect(room.matchSettled).toBe(false);
+
+        // Malicious host attempting C->S 113 subType 0x0 / 0xB / 0xE on guest slot 1 MUST be dropped!
+        const drain0 = PacketWriter.withOpcode(113, 2);
+        drain0.u8((0x0 << 4) | 1); drain0.u16(10); drain0.u16(10);
+        drain0.u8(0); drain0.u8(0); drain0.u8(3); drain0.u32(1001);
+        host.chClient.send(drain0);
+
+        const drainB = PacketWriter.withOpcode(113, 2);
+        drainB.u8((0xb << 4) | 1); drainB.u16(10); drainB.u16(10);
+        drainB.u8(0); drainB.u32(1099);
+        host.chClient.send(drainB);
+
+        const drainE = PacketWriter.withOpcode(113, 2);
+        drainE.u8((0xe << 4) | 1); drainE.u16(10); drainE.u16(10);
+        drainE.u8(0); drainE.u8(1); drainE.u8(2); drainE.u32(1098); drainE.u8(0xff);
+        host.chClient.send(drainE);
+
+        // Send valid host-own sentinel subType 0x6 to flush FIFO order
+        const sent = PacketWriter.withOpcode(113, 2);
+        sent.u8((0x6 << 4) | 0); sent.u16(9); sent.u16(9);
+        host.chClient.send(sent);
+        expect((await guest.chClient.waitOpcode(147)).reader.u8()).toBe(0x60);
+        await host.chClient.waitOpcode(147);
+
+        const qty = (cid: number, iid: number) =>
+          srv65.db.getInventory(cid).filter((x) => x.item_id === iid).reduce((s, x) => s + x.quantity, 0);
+        expect(qty(chG.id, 1001)).toBe(5);
+        expect(qty(chG.id, 1099)).toBe(3);
+        expect(qty(chG.id, 1098)).toBe(4);
+
+        // (5) Bubble rescue state updates: 0xB clears partnerSlot.trapped; 0xE clears self victim.trapped
+        room.slots[1]!.trapped = true;
+        const cpRescue = PacketWriter.withOpcode(113, 2);
+        cpRescue.u8((0xb << 4) | 0); cpRescue.u16(20); cpRescue.u16(20);
+        cpRescue.u8(1); cpRescue.u32(1099);
+        host.chClient.send(cpRescue);
+        await host.chClient.waitOpcode(147);
+        await guest.chClient.waitOpcode(147);
+        expect(room.slots[1]!.trapped).toBe(false);
+        expect(qty(chH.id, 1099)).toBe(1);
+
+        room.slots[1]!.trapped = true;
+        const coinSelf = PacketWriter.withOpcode(113, 2);
+        coinSelf.u8((0xe << 4) | 1); coinSelf.u16(30); coinSelf.u16(30);
+        coinSelf.u8(0); coinSelf.u8(1); coinSelf.u8(1); coinSelf.u32(1098); coinSelf.u8(0xff);
+        guest.chClient.send(coinSelf);
+        await host.chClient.waitOpcode(147);
+        await guest.chClient.waitOpcode(147);
+        expect(room.slots[1]!.trapped).toBe(false);
+        expect(qty(chG.id, 1098)).toBe(3);
+
+        // (6) elapsedMatchMs saturates at 0xFFFFFFFF instead of wrapping via >>> 0 on >49.7d jump
+        room.matchStartedAt = Date.now() - 5_000_000_000;
+        const wv = PacketWriter.withOpcode(131, 2); wv.u8(1);
+        host.chClient.send(wv);
+        const r171 = (await host.chClient.waitOpcode(171)).reader;
+        r171.u32(); r171.u32();
+        expect(r171.u32()).toBe(0xffff_ffff);
+      } finally {
+        host.chClient.close();
+        guest.chClient.close();
+      }
+    } finally {
+      srv65.stop();
+    }
+  });
 });

@@ -74,7 +74,7 @@ export function parseMakeMultisvrArgs(args: readonly string[]): MakeMultisvrCliA
   let host: string | undefined;
   let portStr: string | undefined;
   let groupStr: string | undefined;
-  let outPath = "data/multisvr.local.ssd";
+  let outPath: string | undefined;
   const entries: MultiSvrEntry[] = [];
 
   for (let i = 0; i < args.length; i++) {
@@ -113,6 +113,15 @@ export function parseMakeMultisvrArgs(args: readonly string[]): MakeMultisvrCliA
 
   if (inspectPath !== undefined) {
     if (!inspectPath.trim()) throw new Error("--inspect path cannot be empty");
+    if (
+      entries.length > 0 ||
+      host !== undefined ||
+      portStr !== undefined ||
+      groupStr !== undefined ||
+      outPath !== undefined
+    ) {
+      throw new Error("Cannot combine --inspect with build options (--host/--ip/--port/--group/--entry/--out)");
+    }
     return { mode: "inspect", inspectPath };
   }
 
@@ -139,8 +148,9 @@ export function parseMakeMultisvrArgs(args: readonly string[]): MakeMultisvrCliA
     entries.push({ host: finalHost, port, groupIdx });
   }
 
-  if (!outPath.trim()) throw new Error("--out path cannot be empty");
-  return { mode: "build", entries, outPath };
+  const finalOutPath = outPath ?? "data/multisvr.local.ssd";
+  if (!finalOutPath.trim()) throw new Error("--out path cannot be empty");
+  return { mode: "build", entries, outPath: finalOutPath };
 }
 
 if (import.meta.main) {

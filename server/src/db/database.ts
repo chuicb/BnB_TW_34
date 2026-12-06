@@ -673,6 +673,7 @@ export class GameDatabase {
   }
 
   public getInventoryByItemId(charId: number, itemId: number, now = Date.now()): InventoryRow | null {
+    const safeNow = Number.isFinite(now) ? Math.trunc(now) : Date.now();
     return (
       (this.db
         .query(
@@ -681,7 +682,7 @@ export class GameDatabase {
            ORDER BY CASE WHEN expire_ms = 0 OR expire_ms > ? THEN 0 ELSE 1 END ASC, uid ASC
            LIMIT 1`,
         )
-        .get(charId, itemId, now) as InventoryRow | null) ?? null
+        .get(charId, itemId, safeNow) as InventoryRow | null) ?? null
     );
   }
 
@@ -704,6 +705,8 @@ export class GameDatabase {
     customText = "",
     equipSlot = 0xff,
   ): InventoryRow {
+    const safeItemId = clampInt(itemId, 0, 0, MAX_U32);
+    const safeEquipSlot = Number.isInteger(equipSlot) && equipSlot >= 0 && equipSlot <= 0xff ? equipSlot : 0xff;
     const safeQty = clampInt(quantity, 1, 1, MAX_U32);
     const safeExpire = Number.isFinite(expireMs) ? Math.max(0, Math.trunc(expireMs)) : 0;
     const res = this.db
@@ -711,7 +714,7 @@ export class GameDatabase {
         `INSERT INTO inventory (char_id, item_id, equip_slot, quantity, custom_text, expire_ms, flags)
          VALUES (?, ?, ?, ?, ?, ?, 0)`,
       )
-      .run(charId, itemId, equipSlot & 0xff, safeQty, customText, safeExpire);
+      .run(charId, safeItemId, safeEquipSlot, safeQty, customText, safeExpire);
     return this.db
       .query("SELECT * FROM inventory WHERE uid = ?")
       .get(Number(res.lastInsertRowid)) as InventoryRow;
@@ -789,6 +792,7 @@ export class GameDatabase {
 
   public setMacro(charId: number, slotIdx: number, itemId: number, text: string): void {
     if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx > 7) return;
+    if (!Number.isInteger(itemId) || itemId < 0 || itemId > MAX_U32) return;
     this.db
       .query(
         `INSERT INTO macros (char_id, slot_idx, item_id, text) VALUES (?, ?, ?, ?)
@@ -808,6 +812,8 @@ export class GameDatabase {
     giftType = 200,
     expireAt = 0,
   ): GiftRow {
+    const cleanItemId = clampInt(itemId, 0, 0, MAX_U32);
+    const cleanGiftType = clampInt(giftType, 200, 0, 0xffff);
     const cleanExpire = Number.isFinite(expireAt) ? Math.max(0, Math.trunc(expireAt)) : 0;
     const cleanQtyOrDays = clampInt(qtyOrDays, 1, 1, MAX_U32);
     const res = this.db
@@ -815,16 +821,17 @@ export class GameDatabase {
         `INSERT INTO gifts (to_char_id, sender_name, gift_type, item_id, qty_or_days, message, claimed, expire_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       )
-      .run(toCharId, senderName, giftType, itemId, cleanQtyOrDays, message, cleanExpire, Date.now());
+      .run(toCharId, senderName, cleanGiftType, cleanItemId, cleanQtyOrDays, message, cleanExpire, Date.now());
     return this.db.query("SELECT * FROM gifts WHERE id = ?").get(Number(res.lastInsertRowid)) as GiftRow;
   }
 
   public getUnclaimedGifts(charId: number, now = Date.now()): GiftRow[] {
+    const safeNow = Number.isFinite(now) ? Math.trunc(now) : Date.now();
     return this.db
       .query(
         "SELECT * FROM gifts WHERE to_char_id = ? AND claimed = 0 AND (expire_at = 0 OR expire_at > ?) ORDER BY id DESC",
       )
-      .all(charId, now) as GiftRow[];
+      .all(charId, safeNow) as GiftRow[];
   }
 
   public rejectGift(charId: number, giftId: number): boolean {
@@ -1153,11 +1160,12 @@ export class GameDatabase {
     body: string,
     maxPosts = 200,
   ): number | null {
+    const safeMaxPosts = clampInt(maxPosts, 200, 0, 1_000_000);
     return this.db.transaction(() => {
       const cnt = (
         this.db.query("SELECT COUNT(*) AS c FROM guild_posts WHERE guild_id = ?").get(guildId) as { c: number }
       ).c;
-      if (cnt >= maxPosts) return null;
+      if (cnt >= safeMaxPosts) return null;
       const res = this.db
         .query(
           "INSERT INTO guild_posts (guild_id, is_notice, author_name, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -1188,6 +1196,8 @@ export class GameDatabase {
     maxPerGuild = 200,
     maxPerChar = 10,
   ): boolean {
+    const safeMaxGuild = clampInt(maxPerGuild, 200, 0, 1_000_000);
+    const safeMaxChar = clampInt(maxPerChar, 10, 0, 1_000_000);
     return this.db.transaction(() => {
       const existing = this.db
         .query("SELECT 1 FROM guild_requests WHERE guild_id = ? AND char_id = ?")
@@ -1196,11 +1206,11 @@ export class GameDatabase {
         const gCnt = (
           this.db.query("SELECT COUNT(*) AS c FROM guild_requests WHERE guild_id = ?").get(guildId) as { c: number }
         ).c;
-        if (gCnt >= maxPerGuild) return false;
+        if (gCnt >= safeMaxGuild) return false;
         const cCnt = (
           this.db.query("SELECT COUNT(*) AS c FROM guild_requests WHERE char_id = ?").get(charId) as { c: number }
         ).c;
-        if (cCnt >= maxPerChar) return false;
+        if (cCnt >= safeMaxChar) return false;
       }
       this.db
         .query("INSERT OR REPLACE INTO guild_requests (guild_id, char_id, message, created_at) VALUES (?, ?, ?, ?)")
@@ -1910,12 +1920,14 @@ export class GameDatabase {
    * Returns the updated daily count on success, or null when `maxClaims` is already reached.
    */
   public tryConsumeDailyQmark(charId: number, twDay: number, maxClaims: number): number | null {
+    if (!Number.isInteger(twDay) || !Number.isFinite(maxClaims)) return null;
+    const safeMaxClaims = Math.max(0, Math.min(1_000_000, Math.trunc(maxClaims)));
     return this.db.transaction(() => {
       const row = this.db
         .query("SELECT tw_day, count FROM qmark_daily WHERE char_id = ?")
         .get(charId) as { tw_day: number; count: number } | null;
       const used = row && row.tw_day === twDay ? row.count : 0;
-      if (used >= maxClaims) return null;
+      if (used >= safeMaxClaims) return null;
       const next = used + 1;
       this.db
         .query(
@@ -1935,7 +1947,7 @@ export class GameDatabase {
 
   /** Query coupon redemption audit history (`coupon_redemptions.redeemed_at`), newest first. */
   public listCouponRedemptions(code?: string, limit = 50): CouponRedemptionRow[] {
-    const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(500, limit)) : 50;
+    const safeLimit = clampInt(limit, 50, 1, 500);
     const trimmed = code?.trim();
     if (trimmed) {
       return this.db

@@ -58,7 +58,11 @@ export async function startLoginUdpProbe(hostname: string, port: number): Promis
         if (!payload || payload.length < 2) return;
         const op = (payload[0]! << 8) | payload[1]!;
         if (op === 5) {
-          sock.send(LOGIN_PROBE_RESPONSE, srcPort, srcAddr);
+          try {
+            sock.send(LOGIN_PROBE_RESPONSE, srcPort, srcAddr);
+          } catch {
+            // ignore transient send errors
+          }
         }
       },
     },
@@ -198,9 +202,13 @@ export async function startUdpRelay(
         if (world) {
           const srcRoom = findRoomForAuthKey(srcAuthKey);
           const dstRoom = findRoomForAuthKey(dstAuthKey);
-          const anyActiveTcp = [...world.sessions].some(
-            (s) => !s.closed && s.players.some((p) => p.authKey === srcAuthKey || p.authKey === dstAuthKey),
-          );
+          let anyActiveTcp = false;
+          for (const s of world.sessions) {
+            if (!s.closed && s.players.some((p) => p.authKey === srcAuthKey || p.authKey === dstAuthKey)) {
+              anyActiveTcp = true;
+              break;
+            }
+          }
           if (srcRoom || dstRoom || anyActiveTcp) {
             if (
               !srcRoom ||

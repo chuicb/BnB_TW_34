@@ -318,9 +318,15 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
   }
   assertCommandFlags(cmd, flags);
   if (cmd === "check-config") {
+    if (positional.length > 2) {
+      throw new Error("Usage: check-config [config.json]");
+    }
     return runCheckConfig(positional[1]);
   }
   if (cmd === "inspect-assets") {
+    if (positional.length > 2) {
+      throw new Error("Usage: inspect-assets [assetsDir] [--config <path>] [--maps] [--all-maps] [--json]");
+    }
     const res = await runInspectAssets(positional[1], {
       json: flags.has("json"),
       configPath: flags.get("config"),
@@ -827,6 +833,9 @@ if (import.meta.main) {
         console.log(HELP_TEXT);
       } else {
         assertCommandFlags("check-config", flags);
+        if (positional.length > 2) {
+          throw new Error("Usage: check-config [config.json]");
+        }
         console.log(runCheckConfig(positional[1]));
       }
     } catch (err) {
@@ -842,6 +851,9 @@ if (import.meta.main) {
         console.log(HELP_TEXT);
       } else {
         assertCommandFlags("inspect-assets", flags);
+        if (positional.length > 2) {
+          throw new Error("Usage: inspect-assets [assetsDir] [--config <path>] [--maps] [--all-maps] [--json]");
+        }
         const res = await runInspectAssets(positional[1], {
           json: flags.has("json"),
           configPath: flags.get("config"),
