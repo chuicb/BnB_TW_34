@@ -352,7 +352,7 @@ export function handleCouplePropose(world: WorldState, session: ClientSession, r
     return;
   }
   const target = world.findOnlineOnService(targetChar.id, "channel");
-  if (!target || target.closed || target.channelId !== session.channelId) {
+  if (!target || target.closed || session.channelId <= 0 || target.channelId !== session.channelId) {
     sendCoupleProposeAck(session, playerIdx, 6, targetChar.nickname); // NotSameChennel
     return;
   }
@@ -833,9 +833,9 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
               ? pl.character.id === post.author_char_id
               : pl.character.nickname.toLowerCase() === post.author_name.toLowerCase()),
         );
-      // Non-officers may only delete their own regular board posts (never official is_notice=1 guild notices,
-      // even if originally authored before being demoted).
-      if (post && (isOfficer || (post.is_notice === 0 && isAuthorOnSession))) {
+      // action=1 is regular BBS post delete (triggers BBS reload in sub_5BC7C1); official is_notice=1
+      // notices must be deleted via action=3 (notice delete) regardless of officer rank.
+      if (post && post.is_notice === 0 && (isOfficer || isAuthorOnSession)) {
         ok = world.db.deleteGuildPost(guildId, postId);
       }
     } else if (action === 2 && isOfficer && r.remaining >= 4) {
@@ -1079,7 +1079,7 @@ export function handleGuildQuit(world: WorldState, session: ClientSession, r: Pa
       world.syncCharacterCache(mid);
       if (mid !== fresh.id) {
         const memberSess = world.findOnlineOnService(mid, "channel");
-        if (memberSess) memberSess.sendEmpty(316);
+        if (memberSess && !memberSess.closed) memberSess.sendEmpty(316);
       }
     }
   } else {
@@ -1168,7 +1168,16 @@ export function handleGuildUpdateSettings(world: WorldState, session: ClientSess
     session.send(fail);
     return;
   }
-  world.db.updateGuildSettings(guildId, joinMode, intro, minLevel, notice);
+  const curGuild = world.db.getGuildById(guildId);
+  if (
+    !curGuild ||
+    curGuild.join_mode !== joinMode ||
+    curGuild.intro !== intro ||
+    curGuild.min_level !== minLevel ||
+    curGuild.notice !== notice
+  ) {
+    world.db.updateGuildSettings(guildId, joinMode, intro, minLevel, notice);
+  }
   const w = PacketWriter.withOpcode(312, 3);
   w.u8(1); // GuildInfoChangeSuccess (sub_5BD11B)
   w.u8(joinMode); // -> *(this + 4100)
@@ -1222,7 +1231,7 @@ export function handleGuildInvite(world: WorldState, session: ClientSession, r: 
   }
 
   const target = world.findOnlineByNicknameOnService(targetName, "channel");
-  if (target && !target.closed) {
+  if (target && !target.closed && target.channelId > 0) {
     target.pendingGuildInvite = {
       guildId: g.id,
       fromCharId: fresh.id,

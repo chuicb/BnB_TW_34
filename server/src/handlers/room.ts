@@ -740,7 +740,7 @@ export function buildSetPlayerOnPreparePacket(world: WorldState, room: GameRoom,
     character: ch,
     guildName: world.db.getGuildName(ch.guild_id),
     channelType: room.channelType,
-    accessory: buildSlotAccessoryFromInventory(inv),
+    accessory: buildSlotAccessoryFromInventory(inv, now),
   });
   return w;
 }
@@ -1373,7 +1373,7 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
         // HasFlag(13) TW=True
         w.str(ch.custom_title);
         w.u32(ch.title_style);
-        writeSlotAccessory(w, buildSlotAccessoryFromInventory(inv));
+        writeSlotAccessory(w, buildSlotAccessoryFromInventory(inv, now));
       }
     }
   }

@@ -22827,4 +22827,261 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv84.stop();
     }
   });
+
+  test("101) Phase 85: CS 113 dead-slot guards & dup-death dedup, blank CS 123 quota, match return full reset, CS 338 action=1 notice guard, CS 352 settings dedup & channelId=0 CS 307/354 guards", async () => {
+    const srv85 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        rateLimits: {
+          chatWindowMs: 60_000,
+          maxChatPerWindow: 1,
+          maxInvitesPerWindow: 0,
+          maxMemosPerWindow: 0,
+        },
+      }),
+    );
+    const pingSync = async (cli: TestClient, seq = 85): Promise<number[]> => {
+      const p = PacketWriter.withOpcode(13, 2);
+      p.u32(seq);
+      cli.send(p);
+      const ops: number[] = [];
+      for (let i = 0; i < 60; i++) {
+        const pkt = await cli.nextPacket(1000);
+        if (pkt.opcode === 18) break;
+        ops.push(pkt.opcode);
+      }
+      return ops;
+    };
+    try {
+      const h = await loginAndEnterChannel(srv85, "p85_h", "pw1234", 1);
+      const g = await loginAndEnterChannel(srv85, "p85_g", "pw1234", 1);
+      const w = await loginAndEnterChannel(srv85, "p85_w", "pw1234", 1);
+      const chH = srv85.db.getCharacterByNickname("p85_h")!;
+      const chG = srv85.db.getCharacterByNickname("p85_g")!;
+      const sessG = [...srv85.world.sessions].find((s) => !s.closed && s.service === "channel" && s.primary?.character.id === chG.id)!;
+      try {
+        const qtyOf = (cid: number, iid: number) =>
+          srv85.db.getInventory(cid).filter((x) => x.item_id === iid).reduce((sum, x) => sum + x.quantity, 0);
+        // Clear starter needles for exact accounting, then seed 2 of each
+        srv85.db.db.query("DELETE FROM inventory WHERE char_id = ?").run(chG.id);
+        srv85.db.addInventoryItem(chG.id, 1001, 2, 0);
+        srv85.db.addInventoryItem(chG.id, 1099, 2, 0);
+        srv85.db.addInventoryItem(chG.id, 1098, 2, 0);
+
+        // Create 3-player room: h(team 0), g(team 1), w(team 1)
+        const mk = PacketWriter.withOpcode(75, 2);
+        mk.str("P85戰房"); mk.str(""); mk.u8(0); mk.u8(1); mk.u8(0);
+        h.chClient.send(mk);
+        const r82 = (await h.chClient.waitOpcode(82, 1000)).reader;
+        expect(r82.u8()).toBe(0);
+        const rid = r82.u16();
+        const rkey = r82.u32();
+        for (const guest of [g, w]) {
+          const jr = PacketWriter.withOpcode(76, 2);
+          jr.u16(rid); jr.u32(rkey); jr.str(""); jr.u8(1); jr.u8(0);
+          guest.chClient.send(jr);
+          expect((await guest.chClient.waitOpcode(83, 1000)).reader.u8()).toBe(0);
+          const tm = PacketWriter.withOpcode(87, 2); tm.u8(1);
+          guest.chClient.send(tm);
+          const rd = PacketWriter.withOpcode(85, 2); rd.u8(1);
+          guest.chClient.send(rd);
+        }
+        await pingSync(h.chClient, 850);
+        await pingSync(g.chClient, 851);
+        await pingSync(w.chClient, 852);
+
+        const st = PacketWriter.withOpcode(93, 2); st.u32(1);
+        h.chClient.send(st);
+        await h.chClient.waitOpcode(115, 1000);
+        await g.chClient.waitOpcode(115, 1000);
+        await w.chClient.waitOpcode(115, 1000);
+        h.chClient.send(PacketWriter.withOpcode(130, 2));
+        g.chClient.send(PacketWriter.withOpcode(130, 2));
+        w.chClient.send(PacketWriter.withOpcode(130, 2));
+        await h.chClient.waitOpcode(137, 1000);
+        await g.chClient.waitOpcode(137, 1000);
+        await w.chClient.waitOpcode(137, 1000);
+
+        const room = srv85.world.getRoom(1, rid)!;
+        // Place 2 bombs & seed a syncObject + captain fields so we can verify full cleanup on return
+        for (let i = 1; i <= 2; i++) {
+          const pb = PacketWriter.withOpcode(107, 2);
+          pb.u16(1); pb.u8(0); pb.u32(i); pb.u8(i); pb.u8(1); pb.u8(0); pb.u8(1);
+          h.chClient.send(pb);
+          await h.chClient.waitOpcode(140, 1000);
+        }
+        room.syncObjects.set(1, { objId: 1, ownerSlot: 0, classType: 1, initData: new Uint8Array(0) });
+        room.captainTeamsAssigned = 2;
+        room.captainKillerSlot = 0;
+        expect(room.bombs.size).toBe(2);
+
+        // 1) Kill g (slot 1) by h (slot 0); w (slot 2) still alive so match continues
+        const killG = PacketWriter.withOpcode(113, 2);
+        killG.u8((0x4 << 4) | 1); killG.u16(10); killG.u16(10); killG.u8(0); killG.u8(0);
+        h.chClient.send(killG);
+        await h.chClient.waitOpcode(147, 1000);
+        expect(room.slots[1]!.alive).toBe(false);
+        expect(room.slots[0]!.kills).toBe(1);
+        expect(room.slots[1]!.deaths).toBe(1);
+        room.slots[2]!.trapped = true;
+        await pingSync(h.chClient, 853);
+        await pingSync(g.chClient, 854);
+        await pingSync(w.chClient, 855);
+
+        // Duplicate death from both host & dead g dropped (no SC 147)
+        const dupKillH = PacketWriter.withOpcode(113, 2);
+        dupKillH.u8((0x4 << 4) | 1); dupKillH.u16(10); dupKillH.u16(10); dupKillH.u8(0); dupKillH.u8(0);
+        h.chClient.send(dupKillH);
+        const dupKillG = PacketWriter.withOpcode(113, 2);
+        dupKillG.u8((0x4 << 4) | 1); dupKillG.u16(10); dupKillG.u16(10); dupKillG.u8(0); dupKillG.u8(0);
+        g.chClient.send(dupKillG);
+
+        // Dead g cannot use active item (0x0), couple needle (0xB), rescue coin (0xE), self-rescue (0x3), or rescue w (0x3)
+        const dead0 = PacketWriter.withOpcode(113, 2);
+        dead0.u8((0x0 << 4) | 1); dead0.u16(10); dead0.u16(10);
+        dead0.u8(0); dead0.u8(0); dead0.u8(1); dead0.u32(1001);
+        g.chClient.send(dead0);
+        const deadB = PacketWriter.withOpcode(113, 2);
+        deadB.u8((0xb << 4) | 1); deadB.u16(10); deadB.u16(10);
+        deadB.u8(2); deadB.u32(1099);
+        g.chClient.send(deadB);
+        const deadE = PacketWriter.withOpcode(113, 2);
+        deadE.u8((0xe << 4) | 1); deadE.u16(10); deadE.u16(10);
+        deadE.u8(0); deadE.u8(1); deadE.u8(1); deadE.u32(1098); deadE.u8(0xff);
+        g.chClient.send(deadE);
+        const deadSelfResc = PacketWriter.withOpcode(113, 2);
+        deadSelfResc.u8((0x3 << 4) | 1); deadSelfResc.u16(10); deadSelfResc.u16(10); deadSelfResc.u8(1);
+        g.chClient.send(deadSelfResc);
+        const deadRescW = PacketWriter.withOpcode(113, 2);
+        deadRescW.u8((0x3 << 4) | 2); deadRescW.u16(10); deadRescW.u16(10); deadRescW.u8(1);
+        g.chClient.send(deadRescW);
+        await pingSync(g.chClient, 856);
+        expect(await pingSync(w.chClient, 857)).not.toContain(147);
+        expect(qtyOf(chG.id, 1001)).toBe(2);
+        expect(qtyOf(chG.id, 1099)).toBe(2);
+        expect(qtyOf(chG.id, 1098)).toBe(2);
+        expect(room.slots[2]!.trapped).toBe(true);
+        expect(room.slots[0]!.kills).toBe(1);
+        expect(room.slots[1]!.deaths).toBe(1);
+
+        // subType 0x2 (trap) on dead slot does NOT flip trapped=true
+        const trapDead = PacketWriter.withOpcode(113, 2);
+        trapDead.u8((0x2 << 4) | 1); trapDead.u16(10); trapDead.u16(10);
+        h.chClient.send(trapDead);
+        await h.chClient.waitOpcode(147, 1000);
+        expect(room.slots[1]!.trapped).toBe(false);
+
+        // 2) Blank CS 123 in-game bubble does not consume allowChatBurst (maxChatPerWindow=1)
+        await pingSync(h.chClient, 858);
+        for (let i = 0; i < 3; i++) {
+          const ws123 = PacketWriter.withOpcode(123, 2); ws123.u8(2); ws123.str("   \t  ");
+          w.chClient.send(ws123);
+        }
+        await pingSync(w.chClient, 859);
+        expect(await pingSync(h.chClient, 860)).not.toContain(25);
+        const ok123 = PacketWriter.withOpcode(123, 2); ok123.u8(2); ok123.str("GG85");
+        w.chClient.send(ok123);
+        expect((await h.chClient.waitOpcode(25, 1000)).reader.str()).toBe("GG85");
+        const over123 = PacketWriter.withOpcode(123, 2); over123.u8(2); over123.str("blocked");
+        w.chClient.send(over123);
+        await pingSync(w.chClient, 861);
+        expect(await pingSync(h.chClient, 862)).not.toContain(25);
+
+        // 3) Settle match & return -> bombs, syncObjects, captain state & slot kills/deaths/trapped/alive all reset
+        const killW = PacketWriter.withOpcode(113, 2);
+        killW.u8((0x4 << 4) | 2); killW.u16(10); killW.u16(10); killW.u8(0); killW.u8(0);
+        h.chClient.send(killW);
+        await h.chClient.waitOpcode(151, 1000);
+        await g.chClient.waitOpcode(151, 1000);
+        await w.chClient.waitOpcode(151, 1000);
+        for (const cli of [h.chClient, g.chClient, w.chClient]) {
+          const ack = PacketWriter.withOpcode(146, 2); ack.u8(1);
+          cli.send(ack);
+        }
+        await h.chClient.waitOpcode(156, 1000);
+        expect(room.bombs.size).toBe(0);
+        expect(room.syncObjects.size).toBe(0);
+        expect(room.captainTeamsAssigned).toBe(0);
+        expect(room.captainKillerSlot).toBe(0xffffffff);
+        expect(room.slots[0]!.kills).toBe(0);
+        expect(room.slots[1]!.deaths).toBe(0);
+        expect(room.slots[1]!.trapped).toBe(false);
+        expect(room.slots[1]!.alive).toBe(true);
+
+        // 4) CS 338 action=1 rejects is_notice=1 even for guild master; CS 352 unchanged settings skip SQLite UPDATE
+        const guild = srv85.db.createGuild(chH.id, "P85Guild", "initI", "initN", "P85")!;
+        srv85.world.syncCharacterCache(chH.id);
+        const noticeId = srv85.db.addGuildPost(guild.id, true, "p85_h", "NT", "NB", 200, chH.id)!;
+        const bbsId = srv85.db.addGuildPost(guild.id, false, "p85_h", "", "BBS", 200, chH.id)!;
+
+        const badAct1 = PacketWriter.withOpcode(338, 2);
+        badAct1.u8(1); badAct1.u32(guild.id); badAct1.u32(noticeId);
+        h.chClient.send(badAct1);
+        const rBad1 = (await h.chClient.waitOpcode(309, 1000)).reader;
+        expect([rBad1.u8(), rBad1.u8()]).toEqual([1, 0]);
+        expect(srv85.db.getGuildPostById(guild.id, noticeId)).not.toBeNull();
+
+        const okAct1 = PacketWriter.withOpcode(338, 2);
+        okAct1.u8(1); okAct1.u32(guild.id); okAct1.u32(bbsId);
+        h.chClient.send(okAct1);
+        const rOk1 = (await h.chClient.waitOpcode(309, 1000)).reader;
+        expect([rOk1.u8(), rOk1.u8()]).toEqual([1, 1]);
+        expect(srv85.db.getGuildPostById(guild.id, bbsId)).toBeNull();
+
+        const okAct3 = PacketWriter.withOpcode(338, 2);
+        okAct3.u8(3); okAct3.u32(guild.id); okAct3.u32(noticeId);
+        h.chClient.send(okAct3);
+        const rOk3 = (await h.chClient.waitOpcode(309, 1000)).reader;
+        expect([rOk3.u8(), rOk3.u8()]).toEqual([3, 1]);
+        expect(srv85.db.getGuildPostById(guild.id, noticeId)).toBeNull();
+
+        let gWrites = 0;
+        const origGS = srv85.db.updateGuildSettings.bind(srv85.db);
+        srv85.db.updateGuildSettings = (gid, jm, intro, ml, notice) => {
+          gWrites++;
+          return origGS(gid, jm, intro, ml, notice);
+        };
+        for (let i = 0; i < 2; i++) {
+          const gs = PacketWriter.withOpcode(352, 2);
+          gs.u32(guild.id); gs.u8(1); gs.str("newI"); gs.u32(5); gs.str("newN");
+          h.chClient.send(gs);
+          expect((await h.chClient.waitOpcode(312, 1000)).reader.u8()).toBe(1);
+        }
+        expect(gWrites).toBe(1);
+
+        // 5) Detached channelId=0 blocks CS 354 guild invite & CS 307 couple proposal (0===0 bypass)
+        g.chClient.send(PacketWriter.withOpcode(12, 2));
+        await g.chClient.waitOpcode(10, 1000);
+        expect(sessG.channelId).toBe(0);
+        await pingSync(g.chClient, 863);
+        const gInv = PacketWriter.withOpcode(354, 2);
+        gInv.str("p85_h"); gInv.str("p85_g"); gInv.u32(guild.id); gInv.u32(0);
+        h.chClient.send(gInv);
+        await pingSync(h.chClient, 864);
+        expect(await pingSync(g.chClient, 865)).not.toContain(311);
+        expect(sessG.pendingGuildInvite).toBeNull();
+
+        h.chClient.send(PacketWriter.withOpcode(12, 2));
+        await h.chClient.waitOpcode(10, 1000);
+        const cp = PacketWriter.withOpcode(307, 2);
+        cp.u8(0); cp.str("p85_g"); cp.str("marry?"); cp.u8(1);
+        h.chClient.send(cp);
+        const r253 = (await h.chClient.waitOpcode(253, 1000)).reader;
+        expect([r253.u8(), r253.u8()]).toEqual([0, 6]); // NotSameChennel when both channelId=0
+        expect(await pingSync(g.chClient, 866)).not.toContain(251);
+      } finally {
+        h.chClient.close();
+        g.chClient.close();
+        w.chClient.close();
+      }
+    } finally {
+      srv85.stop();
+    }
+  });
 });

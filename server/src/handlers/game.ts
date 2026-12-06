@@ -406,10 +406,10 @@ function consumeBattleConsumable(
         def
           ? `SELECT uid, quantity FROM inventory
              WHERE char_id = ? AND item_id = ? AND quantity > 0 AND (expire_ms = 0 OR expire_ms > ?)
-             ORDER BY uid ASC`
+             ORDER BY uid ASC LIMIT 2048`
           : `SELECT uid, quantity FROM inventory
              WHERE char_id = ? AND item_id = ? AND quantity > 0 AND expire_ms = 0
-             ORDER BY uid ASC`,
+             ORDER BY uid ASC LIMIT 2048`,
       )
       .all(...(def ? [charId, itemId, now] : [charId, itemId])) as Array<{ uid: number; quantity: number }>;
     if (rows.length === 0) return 0;
@@ -478,8 +478,8 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
   let coupleRescuedSlot = 0xff;
   switch (subType) {
     case 0: {
-      // CA.exe.c:77267: local slot owner activates and pays from their own inventory (block host draining guest items).
-      if (!canControlSlot(room, session, slotIdx)) return;
+      // CA.exe.c:77267: local slot owner activates and pays from their own inventory (block host draining guest items & dead ghosts).
+      if (!canControlSlot(room, session, slotIdx) || !victim.alive) return;
       const freeCnt = r.remaining >= 1 ? r.u8() : 0;
       const itemSlot = r.remaining >= 1 ? r.u8() : 0;
       const shopCnt = r.remaining >= 1 ? r.u8() : 0;
@@ -502,15 +502,16 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
       break;
     case 3: {
       const rescuerSlot = r.remaining >= 1 ? r.u8() : 0xff;
-      const isRescuer = rescuerSlot < room.slots.length && room.slots[rescuerSlot]?.session === session;
-      if (!isHost && !isVictim && !isRescuer) return;
+      const rescuer = rescuerSlot < room.slots.length ? room.slots[rescuerSlot] : undefined;
+      const isRescuer = Boolean(rescuer && rescuer.session === session && rescuer.alive);
+      if (!isHost && (!victim.alive || (!isVictim && !isRescuer))) return;
       relay.u8(rescuerSlot);
       break;
     }
     case 4: {
       killerSlot = r.remaining >= 1 ? r.u8() : 0xff;
-      // Only the room P2P host or the victim themselves may report a death (blocks instakill spoofing).
-      if (!isHost && !isVictim) return;
+      // Only the room P2P host or the victim themselves may report a death (blocks instakill spoofing & duplicate death spam).
+      if ((!isHost && !isVictim) || !victim.alive) return;
       const dropCnt = r.remaining >= 1 ? Math.min(r.u8(), Math.floor(r.remaining / 3)) : 0;
       relay.u8(killerSlot);
       relay.u8(dropCnt);
@@ -543,8 +544,8 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
     }
     case 11: {
       // CA.exe.c:81402 (C->S) & L254132/L254165 (S->C LABEL_65): CGOCoupleNeedleEffect sends & reads u8 partnerSlot + u32 itemId
-      // from the local player's own client & inventory (block host from draining another human player's couple needles).
-      if (!canControlSlot(room, session, slotIdx)) return;
+      // from the local player's own client & inventory (block host draining guest needles & dead-player activation).
+      if (!canControlSlot(room, session, slotIdx) || !victim.alive) return;
       const partnerSlot = r.remaining >= 1 ? r.u8() : 0xff;
       const itemId = r.remaining >= 4 ? r.u32() : 0;
       if (victim.state === "player" && itemId > 0) {
@@ -562,8 +563,8 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
       relay.u8(r.remaining >= 1 ? r.u8() : 0);
       break;
     case 14: {
-      // CA.exe.c:81515: local slot owner activates and pays for their own rescue coin (block host draining guest coins).
-      if (!canControlSlot(room, session, slotIdx)) return;
+      // CA.exe.c:81515: local slot owner activates and pays for their own rescue coin (block host draining guest coins & dead-player activation).
+      if (!canControlSlot(room, session, slotIdx) || !victim.alive) return;
       // Authentic CA.exe.c:81516 CGORescueCoinEffect has disjoint tail length (3B free, or >=7B with shop itemId [+ voiceIdx/text])
       // vs legacy synthetic short form (1B `u8 flag` or 5B `u8 flag, u32 val`).
       if (r.remaining === 3 || r.remaining >= 7) {
@@ -615,13 +616,13 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
   broadcastRoom(world, room, relay);
 
   // Authoritative state updates
-  if (subType === 0x2 && victim) {
+  if (subType === 0x2 && victim && victim.alive) {
     victim.trapped = true;
-  } else if ((subType === 0x3 || subType === 0xe) && victim) {
+  } else if ((subType === 0x3 || subType === 0xe) && victim && victim.alive) {
     victim.trapped = false;
   } else if (subType === 0xb && coupleRescuedSlot < room.slots.length) {
     const partner = room.slots[coupleRescuedSlot];
-    if (partner && (partner.state === "player" || partner.state === "ai")) {
+    if (partner && partner.alive && (partner.state === "player" || partner.state === "ai")) {
       partner.trapped = false;
     }
   } else if (subType === 0x4 && victim && victim.alive) {
@@ -650,7 +651,8 @@ export function handleGameBubble(world: WorldState, session: ClientSession, r: P
   const room = getPlayingRoom(world, session);
   if (!room || !session.primary || r.remaining < 3) return;
   r.u8(); // slotIdx (sender)
-  const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120));
+  const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120)).trim();
+  if (!text) return;
   if (!world.allowChatBurst(session.primary.account.id)) return;
   const w = PacketWriter.withOpcode(25, 3);
   w.str(text);
@@ -1731,7 +1733,11 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
   room.isPlaying = false;
   room.matchStarted = false;
   room.matchSettled = false;
+  room.bombs.clear();
+  room.syncObjects.clear();
   room.brokenBricks.clear();
+  room.captainTeamsAssigned = 0;
+  room.captainKillerSlot = 0xffffffff;
   room.stageClearWave = 0;
   room.stageClearNpcKills.clear();
   room.bulaTiles.clear();
@@ -1739,7 +1745,10 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
   room.hostWarnedAtMs = undefined;
   for (const sl of room.slots) {
     sl.isCaptain = false;
+    sl.kills = 0;
     sl.deaths = 0;
+    sl.trapped = false;
+    sl.alive = sl.state === "player" || sl.state === "ai";
     if (sl.state === "player") {
       sl.ready = false;
       sl.loaded = false;
@@ -1768,7 +1777,7 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
         // HasFlag(13) TW=True
         w.str(ch.custom_title);
         w.u32(ch.title_style);
-        writeSlotAccessory(w, buildSlotAccessoryFromInventory(inv));
+        writeSlotAccessory(w, buildSlotAccessoryFromInventory(inv, now));
       }
     }
   }
