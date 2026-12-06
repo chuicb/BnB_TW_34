@@ -216,6 +216,10 @@ export function leaveSquare(world: WorldState, session: ClientSession): void {
   for (const other of world.squarePlayers.values()) {
     other.session.pendingPkChallenges.delete(slotIdx);
   }
+  // Detach in-flight bomb ownership so a new player assigned the recycled slotIdx isn't quota-blocked.
+  for (const [bombId, ownerSlot] of world.squareBombOwnerById) {
+    if (ownerSlot === slotIdx) world.squareBombOwnerById.delete(bombId);
+  }
 
   if (world.squarePlayers.size === 0) {
     world.squareDominoes.clear();
@@ -357,7 +361,8 @@ export function handleSquarePickItem(world: WorldState, session: ClientSession, 
 export function handleSquareBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (session.squareSlot < 0 || session.roomId !== null || !session.primary || r.remaining < 3) return;
   r.u8(); // sender slotIdx
-  const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120));
+  const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120)).trim();
+  if (!text) return;
   if (!world.allowChatBurst(session.primary.account.id)) return;
   const w = PacketWriter.withOpcode(25, 3);
   w.str(text);

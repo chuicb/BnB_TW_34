@@ -27,7 +27,7 @@ import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { toClientGuildGrade, TW_TZ_OFFSET_MS, writeInventoryItem, writeUserSummary } from "../codec/structs.ts";
 import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER, ipv4ToHostU32 } from "../config.ts";
 import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
-import { type InventoryRow, isInventoryExpired, PERMANENT_BAN_THRESHOLD_MS } from "../db/database.ts";
+import { type InventoryRow, isInventoryEquipped, isInventoryExpired, PERMANENT_BAN_THRESHOLD_MS } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { normIp } from "../util/net.ts";
@@ -47,6 +47,8 @@ function kickDuplicateSessions(world: WorldState, accountId: number, except: Cli
     if (s.roomId !== null) leaveCurrentRoom(world, s);
     if (s.service === "square" || s.squareSlot >= 0) leaveSquare(world, s);
     abortIncomingCoupleProposals(world, s);
+    s.pendingGuildInvite = null;
+    s.pendingPkChallenges.clear();
     s.close();
   }
 }
@@ -392,10 +394,11 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
             const now = Date.now();
             const findValidRenameCard = (charId: number): InventoryRow | null => {
               for (const rid of world.getShopItemIdsByRole("rename_card")) {
-                const cand = world.db.getInventoryByItemId(charId, rid, now);
+                const cand = world.db.getUnequippedInventoryByItemId(charId, rid, now);
                 if (
                   cand &&
                   world.shopItemMap.get(cand.item_id)?.role === "rename_card" &&
+                  !isInventoryEquipped(cand) &&
                   !isInventoryExpired(cand, now)
                 ) {
                   return cand;

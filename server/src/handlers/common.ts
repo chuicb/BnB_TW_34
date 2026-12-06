@@ -306,7 +306,6 @@ export function handleSaveProfile(world: WorldState, session: ClientSession, r: 
   const playerIdx = r.u8();
   const p = session.players[playerIdx] ?? session.primary;
   if (!p) return;
-  if (!world.allowMemoBurst(p.account.id)) return;
   r.str(); // name (read-only)
   if (r.remaining < 2) return;
   r.str(); // field2
@@ -320,8 +319,12 @@ export function handleSaveProfile(world: WorldState, session: ClientSession, r: 
   const email = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64);
   if (r.remaining < 2) return;
   const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
-  world.db.updateCharacterProfile(p.character.id, { gender, region, email, intro });
-  world.syncCharacterCache(p.character.id);
+  if (!world.allowMemoBurst(p.account.id)) return;
+  const cur = p.character;
+  if (cur.gender !== gender || cur.region !== region || cur.email !== email || cur.intro !== intro) {
+    world.db.updateCharacterProfile(cur.id, { gender, region, email, intro });
+    world.syncCharacterCache(cur.id);
+  }
   sendSystemNotice(session, "個人資料已儲存");
 }
 
@@ -364,9 +367,12 @@ export function handleQuestAdvance(world: WorldState, session: ClientSession, r:
   const step = r.remaining >= 4 ? r.u32() : r.remaining >= 1 ? r.u8() : 1;
   const target = session.players[playerIdx] ?? p;
   const replyIdx = session.players[playerIdx] ? playerIdx : 0;
-  // Persist only server-whitelisted quest IDs to block unbounded SQLite `quests` table bloat.
+  // Persist only server-whitelisted incomplete quest IDs to block unbounded SQLite `quests` writes.
   if (world.questMap.has(questId)) {
-    world.db.advanceQuest(target.character.id, questId, step, false);
+    const existing = world.db.getQuest(target.character.id, questId);
+    if (!existing || existing.completed === 0) {
+      world.db.advanceQuest(target.character.id, questId, step, false);
+    }
   }
 
   const w = PacketWriter.withOpcode(248, 3);

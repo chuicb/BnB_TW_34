@@ -22540,4 +22540,291 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv83.stop();
     }
   });
+
+  test("100) Phase 84: duplicate equipped+unequipped consumables (CS 4/287/310/315/377/383), CS 295/65/43 write+quota dedup, Square bomb slot recycle & blank CS 371, kickDuplicateSessions pending cleanup", async () => {
+    const srv84 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        rateLimits: {
+          chatWindowMs: 60_000,
+          maxChatPerWindow: 1,
+          maxInvitesPerWindow: 0,
+          socialWindowMs: 60_000,
+          maxMemosPerWindow: 2,
+        },
+      }),
+    );
+    const pingSync = async (cli: TestClient, seq = 84): Promise<number[]> => {
+      const p = PacketWriter.withOpcode(13, 2);
+      p.u32(seq);
+      cli.send(p);
+      const ops: number[] = [];
+      for (let i = 0; i < 60; i++) {
+        const pkt = await cli.nextPacket(1000);
+        if (pkt.opcode === 18) break;
+        ops.push(pkt.opcode);
+      }
+      return ops;
+    };
+    const connectLogin = async (user: string, pass: string): Promise<TestClient> => {
+      const lc = await TestClient.open(srv84.ports.loginTcp);
+      const auth = PacketWriter.withOpcode(2, 2);
+      auth.u8(1);
+      auth.encStr(user, 0x11223344);
+      auth.encStr(pass, 0x44332211);
+      lc.send(auth);
+      expect((await lc.waitOpcode(4, 1000)).reader.u8()).toBe(0);
+      await lc.waitOpcode(10, 1000);
+      return lc;
+    };
+    const connectSquare = async (nick: string, authKey: number): Promise<TestClient> => {
+      const sc = await TestClient.open(srv84.ports.squareTcp);
+      const auth = PacketWriter.withOpcode(6, 2);
+      auth.u8(1); auth.str(nick); auth.u32(authKey);
+      sc.send(auth);
+      await sc.waitOpcode(327, 1000);
+      return sc;
+    };
+    try {
+      const renameId = srv84.world.getShopItemIdsByRole("rename_card")[0]!;
+      const gachaId = srv84.world.getShopItemIdsByRole("gacha_ticket")[0]!;
+      const hammerId = srv84.world.getShopItemIdsByRole("egg_hammer")[0]!;
+      const markId = srv84.world.getShopItemIdsByRole("guild_mark")[0]!;
+      const limitId = srv84.world.getShopItemIdsByRole("guild_limit")[0]!;
+
+      // 1) C->S 4 authenticated TW Beanfun rename: rejects equipped-only card, prefers unequipped duplicate
+      const lcR = await connectLogin("p84_r", "pw1234");
+      const chR = srv84.db.getCharacterByNickname("p84_r")!;
+      let lcDupe: TestClient | null = null;
+      let sq1: TestClient | null = null;
+      let sqKeep: TestClient | null = null;
+      let sq2: TestClient | null = null;
+      const a = await loginAndEnterChannel(srv84, "p84_a", "pw1234", 1);
+      const k = await loginAndEnterChannel(srv84, "p84_k", "pw1234", 1);
+      const b = await loginAndEnterChannel(srv84, "p84_b", "pw1234", 1);
+      try {
+        const eqR = srv84.db.addInventoryItem(chR.id, renameId, 1, 0);
+        srv84.db.updateInventoryEquip(chR.id, eqR.uid, 0);
+        const r4Fail = PacketWriter.withOpcode(4, 2);
+        r4Fail.u8(1); r4Fail.str("p84_r_new"); r4Fail.u8(0);
+        lcR.send(r4Fail);
+        expect((await lcR.waitOpcode(6, 1000)).reader.u8()).toBe(1);
+        expect(srv84.db.getCharacterById(chR.id)!.nickname).toBe("p84_r");
+        expect(srv84.db.getInventoryItem(chR.id, eqR.uid)).not.toBeNull();
+
+        const unR = srv84.db.addInventoryItem(chR.id, renameId, 1, 0);
+        const r4Ok = PacketWriter.withOpcode(4, 2);
+        r4Ok.u8(1); r4Ok.str("p84_r_new"); r4Ok.u8(0);
+        lcR.send(r4Ok);
+        expect((await lcR.waitOpcode(6, 1000)).reader.u8()).toBe(0);
+        expect(srv84.db.getCharacterById(chR.id)!.nickname).toBe("p84_r_new");
+        expect(srv84.db.getInventoryItem(chR.id, eqR.uid)).not.toBeNull(); // equipped preserved
+        expect(srv84.db.getInventoryItem(chR.id, unR.uid)).toBeNull(); // unequipped consumed
+
+        // 2) Duplicate equipped+unequipped consumables across CS 287, 310, 315, 377, 383
+        const chA = srv84.db.getCharacterByNickname("p84_a")!;
+        const guild = srv84.db.createGuild(chA.id, "P84Guild", "intro", "notice", "P84")!;
+        const origLimit = guild.member_limit;
+        const origCash = srv84.db.getAccountById(chA.account_id)!.cash_balance;
+        srv84.world.syncCharacterCache(chA.id);
+
+        // 2a) CS 287 rename_card
+        const eqRen = srv84.db.addInventoryItem(chA.id, renameId, 1, 0);
+        srv84.db.updateInventoryEquip(chA.id, eqRen.uid, 0);
+        const ren1 = PacketWriter.withOpcode(287, 2); ren1.u8(0); ren1.str("p84_a2");
+        a.chClient.send(ren1);
+        expect((await a.chClient.waitOpcode(213, 1000)).reader.u8()).toBe(0);
+        const unRen = srv84.db.addInventoryItem(chA.id, renameId, 1, 0);
+        const ren2 = PacketWriter.withOpcode(287, 2); ren2.u8(0); ren2.str("p84_a2");
+        a.chClient.send(ren2);
+        expect((await a.chClient.waitOpcode(213, 1000)).reader.u8()).toBe(1);
+        expect(srv84.db.getCharacterById(chA.id)!.nickname).toBe("p84_a2");
+        expect(srv84.db.getInventoryItem(chA.id, eqRen.uid)).not.toBeNull();
+        expect(srv84.db.getInventoryItem(chA.id, unRen.uid)).toBeNull();
+
+        // 2b) CS 310 gacha_ticket (no Cash fallback on equipped-only; uses unequipped when both exist)
+        const eqG = srv84.db.addInventoryItem(chA.id, gachaId, 1, 0);
+        srv84.db.updateInventoryEquip(chA.id, eqG.uid, 1);
+        const g1 = PacketWriter.withOpcode(310, 2); g1.u32(gachaId);
+        a.chClient.send(g1);
+        expect((await a.chClient.waitOpcode(255, 1000)).reader.u8()).toBe(0);
+        expect(srv84.db.getAccountById(chA.account_id)!.cash_balance).toBe(origCash);
+        const unG = srv84.db.addInventoryItem(chA.id, gachaId, 1, 0);
+        const g2 = PacketWriter.withOpcode(310, 2); g2.u32(gachaId);
+        a.chClient.send(g2);
+        expect((await a.chClient.waitOpcode(255, 1000)).reader.u8()).toBe(1);
+        expect(srv84.db.getAccountById(chA.account_id)!.cash_balance).toBe(origCash);
+        expect(srv84.db.getInventoryItem(chA.id, eqG.uid)).not.toBeNull();
+        expect(srv84.db.getInventoryItem(chA.id, unG.uid)).toBeNull();
+
+        // 2c) CS 315 egg_hammer
+        const eqH = srv84.db.addInventoryItem(chA.id, hammerId, 1, 0);
+        srv84.db.updateInventoryEquip(chA.id, eqH.uid, 2);
+        const h1 = PacketWriter.withOpcode(315, 2);
+        h1.u8(0); h1.u32(1); h1.u32(hammerId); h1.u32(1); h1.u32(1);
+        a.chClient.send(h1);
+        expect((await a.chClient.waitOpcode(257, 1000)).reader.u8()).toBe(0);
+        const unH = srv84.db.addInventoryItem(chA.id, hammerId, 1, 0);
+        const h2 = PacketWriter.withOpcode(315, 2);
+        h2.u8(0); h2.u32(1); h2.u32(hammerId); h2.u32(1); h2.u32(1);
+        a.chClient.send(h2);
+        expect((await a.chClient.waitOpcode(257, 1000)).reader.u8()).toBe(1);
+        expect(srv84.db.getInventoryItem(chA.id, eqH.uid)).not.toBeNull();
+        expect(srv84.db.getInventoryItem(chA.id, unH.uid)).toBeNull();
+
+        // 2d) CS 377 guild_mark
+        const eqM = srv84.db.addInventoryItem(chA.id, markId, 1, 0);
+        srv84.db.updateInventoryEquip(chA.id, eqM.uid, 3);
+        const m1 = PacketWriter.withOpcode(377, 2); m1.u32(markId); m1.u32(0x1234);
+        a.chClient.send(m1);
+        expect((await a.chClient.waitOpcode(353, 1000)).reader.u8()).toBe(27);
+        const unM = srv84.db.addInventoryItem(chA.id, markId, 1, 0);
+        const m2 = PacketWriter.withOpcode(377, 2); m2.u32(markId); m2.u32(0x1234);
+        a.chClient.send(m2);
+        expect((await a.chClient.waitOpcode(353, 1000)).reader.u8()).toBe(0);
+        expect(srv84.db.getGuildById(guild.id)!.mark).toBe(0x1234);
+        expect(srv84.db.getInventoryItem(chA.id, eqM.uid)).not.toBeNull();
+        expect(srv84.db.getInventoryItem(chA.id, unM.uid)).toBeNull();
+
+        // 2e) CS 383 guild_limit
+        const eqL = srv84.db.addInventoryItem(chA.id, limitId, 1, 0);
+        srv84.db.updateInventoryEquip(chA.id, eqL.uid, 4);
+        const l1 = PacketWriter.withOpcode(383, 2); l1.u32(limitId);
+        a.chClient.send(l1);
+        expect((await a.chClient.waitOpcode(356, 1000)).reader.u8()).toBe(27);
+        const unL = srv84.db.addInventoryItem(chA.id, limitId, 1, 0);
+        const l2 = PacketWriter.withOpcode(383, 2); l2.u32(limitId);
+        a.chClient.send(l2);
+        expect((await a.chClient.waitOpcode(356, 1000)).reader.u8()).toBe(0);
+        expect(srv84.db.getGuildById(guild.id)!.member_limit).toBeGreaterThan(origLimit);
+        expect(srv84.db.getInventoryItem(chA.id, eqL.uid)).not.toBeNull();
+        expect(srv84.db.getInventoryItem(chA.id, unL.uid)).toBeNull();
+
+        // 3) CS 295 unchanged intro & CS 65 truncated + unchanged profile dedup & CS 43 post-complete skip
+        await pingSync(a.chClient, 840);
+        let profileWrites = 0;
+        const origProf = srv84.db.updateCharacterProfile.bind(srv84.db);
+        srv84.db.updateCharacterProfile = (cid, fields) => {
+          profileWrites++;
+          return origProf(cid, fields);
+        };
+        const u1 = PacketWriter.withOpcode(295, 2); u1.u8(0); u1.str("hello84");
+        a.chClient.send(u1);
+        for (let i = 0; i < 4; i++) {
+          const dup = PacketWriter.withOpcode(295, 2); dup.u8(0); dup.str("hello84");
+          a.chClient.send(dup); // unchanged -> no DB write, no burst consumed
+        }
+        for (let i = 0; i < 3; i++) {
+          const trunc65 = PacketWriter.withOpcode(65, 2);
+          trunc65.u8(0); trunc65.str("p84_a2"); trunc65.str("x"); trunc65.u8(0); trunc65.str("TW");
+          // truncated before email/intro -> must NOT burn memo quota (remaining slot = 1 of 2)
+          a.chClient.send(trunc65);
+        }
+        await pingSync(a.chClient, 841);
+        expect(profileWrites).toBe(1);
+        const curA = srv84.db.getCharacterById(chA.id)!;
+        const same65 = PacketWriter.withOpcode(65, 2);
+        same65.u8(0); same65.str(curA.nickname); same65.str(""); same65.u8(curA.gender);
+        same65.str(curA.region); same65.u8(0); same65.str(curA.email); same65.str("hello84");
+        a.chClient.send(same65);
+        await a.chClient.waitOpcode(21, 1000); // quota still available -> reply sent
+        expect(profileWrites).toBe(1); // unchanged fields skipped SQLite UPDATE!
+
+        const qId = [...srv84.world.questMap.keys()][0]!;
+        const qComp = PacketWriter.withOpcode(44, 2); qComp.u8(0); qComp.u32(qId); qComp.u32(0);
+        a.chClient.send(qComp);
+        await a.chClient.waitOpcode(248, 1000);
+        let qWrites = 0;
+        const origAdv = srv84.db.advanceQuest.bind(srv84.db);
+        srv84.db.advanceQuest = (cid, q, st, comp) => {
+          qWrites++;
+          return origAdv(cid, q, st, comp);
+        };
+        const qPost = PacketWriter.withOpcode(43, 2); qPost.u8(0); qPost.u32(qId); qPost.u32(5);
+        a.chClient.send(qPost);
+        await a.chClient.waitOpcode(248, 1000);
+        expect(qWrites).toBe(0); // already-completed quest skips redundant write
+
+        // 4) Square leaveSquare detaches bomb ownership on recycled slotIdx + blank CS 371 skips chat burst
+        sq1 = await connectSquare("p84_b", b.authKey);
+        sqKeep = await connectSquare("p84_k", k.authKey);
+        const sq1Sess = [...srv84.world.sessions].find((s) => !s.closed && s.service === "square" && s.primary?.authKey === b.authKey)!;
+        const recycledSlot = sq1Sess.squareSlot;
+        expect(recycledSlot).toBeGreaterThanOrEqual(0);
+        for (let i = 0; i < 16; i++) {
+          const bm = PacketWriter.withOpcode(369, 2);
+          bm.u16(recycledSlot); bm.u32(i + 1); bm.u8(i % 10); bm.u8(2); bm.u8(0); bm.u8(1);
+          sq1.send(bm);
+          await sq1.waitOpcode(340, 1000);
+        }
+        await pingSync(sqKeep, 842);
+        sq1.send(PacketWriter.withOpcode(368, 2)); // leaveSquare while sqKeep keeps timers armed
+        await sqKeep.waitOpcode(331, 1000);
+        expect(srv84.world.squareBombTimers.size).toBe(16);
+        expect([...srv84.world.squareBombOwnerById.values()].filter((v) => v === recycledSlot).length).toBe(0);
+
+        sq2 = await connectSquare("p84_a2", a.authKey);
+        const sq2Sess = [...srv84.world.sessions].find((s) => !s.closed && s.service === "square" && s.primary?.authKey === a.authKey)!;
+        // Simulate counter wrap recycling sq1's slotIdx while sq1's 16 bombs are still ticking
+        const sp2 = srv84.world.squarePlayers.get(sq2Sess.squareSlot)!;
+        srv84.world.squarePlayers.delete(sq2Sess.squareSlot);
+        sp2.slotIdx = recycledSlot;
+        sq2Sess.squareSlot = recycledSlot;
+        srv84.world.squarePlayers.set(recycledSlot, sp2);
+        await pingSync(sq2, 843);
+        const bmNew = PacketWriter.withOpcode(369, 2);
+        bmNew.u16(recycledSlot); bmNew.u32(99); bmNew.u8(1); bmNew.u8(1); bmNew.u8(0); bmNew.u8(1);
+        sq2.send(bmNew);
+        await sq2.waitOpcode(340, 1000); // NOT blocked by sq1's pending bombs!
+
+        await pingSync(sqKeep, 844);
+        for (let i = 0; i < 3; i++) {
+          const blankBub = PacketWriter.withOpcode(371, 2); blankBub.u8(0); blankBub.str("  \t  ");
+          sq2.send(blankBub);
+        }
+        await pingSync(sq2, 845);
+        expect(await pingSync(sqKeep, 846)).not.toContain(25);
+        const realBub = PacketWriter.withOpcode(371, 2); realBub.u8(0); realBub.str("hi-sq84");
+        sq2.send(realBub);
+        expect((await sqKeep.waitOpcode(25, 1000)).reader.str()).toBe("hi-sq84");
+        const overBub = PacketWriter.withOpcode(371, 2); overBub.u8(0); overBub.str("throttled");
+        sq2.send(overBub);
+        await pingSync(sq2, 847);
+        expect(await pingSync(sqKeep, 848)).not.toContain(25);
+
+        // 5) kickDuplicateSessions clears pendingGuildInvite & pendingPkChallenges
+        const sessA = [...srv84.world.sessions].find((s) => !s.closed && s.service === "channel" && s.primary?.character.id === chA.id)!;
+        sessA.pendingGuildInvite = {
+          guildId: guild.id,
+          fromCharId: 999,
+          fromName: "inviter",
+          targetCharId: chA.id,
+          targetName: "p84_a2",
+          issuedAt: Date.now(),
+        };
+        sessA.pendingPkChallenges.add(7);
+        lcDupe = await connectLogin("p84_a", "pw1234");
+        await a.chClient.waitOpcode(14, 1000);
+        expect(sessA.pendingGuildInvite).toBeNull();
+        expect(sessA.pendingPkChallenges.size).toBe(0);
+      } finally {
+        lcR.close();
+        lcDupe?.close();
+        sq1?.close();
+        sqKeep?.close();
+        sq2?.close();
+        a.chClient.close();
+        k.chClient.close();
+        b.chClient.close();
+      }
+    } finally {
+      srv84.stop();
+    }
+  });
 });

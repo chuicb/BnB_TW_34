@@ -495,6 +495,7 @@ function cleanupSession(world: WorldState, session: ClientSession | undefined): 
     }
   }
   session.pendingGuildInvite = null;
+  session.pendingPkChallenges.clear();
   if (session.roomId !== null) {
     leaveCurrentRoom(world, session);
   }

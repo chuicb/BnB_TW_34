@@ -868,7 +868,9 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
     card = world.db.getInventoryItem(target.character.id, itemUid);
   } else {
     for (const rid of world.getShopItemIdsByRole("rename_card")) {
-      const cand = world.db.getInventoryByItemId(target.character.id, rid, now);
+      const cand =
+        world.db.getUnequippedInventoryByItemId(target.character.id, rid, now) ??
+        world.db.getInventoryByItemId(target.character.id, rid, now);
       if (cand && !isInventoryEquipped(cand) && !isInventoryExpired(cand, now)) {
         card = cand;
         break;
@@ -1066,7 +1068,7 @@ export function handleUpdateIntro(world: WorldState, session: ClientSession, r: 
   const playerIdx = r.u8();
   const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
   const p = session.players[playerIdx] ?? session.primary;
-  if (!p) return;
+  if (!p || p.character.intro === intro) return;
   if (!world.allowMemoBurst(p.account.id)) return;
   world.db.updateCharacterProfile(p.character.id, { intro });
   p.character.intro = intro;
@@ -1108,7 +1110,11 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
 
   let usedCash = false;
   const reward = world.db.db.transaction(() => {
-    const ticket = gachaItemId > 0 ? world.db.getInventoryByItemId(p.character.id, gachaItemId, now) : null;
+    const ticket =
+      gachaItemId > 0
+        ? (world.db.getUnequippedInventoryByItemId(p.character.id, gachaItemId, now) ??
+          world.db.getInventoryByItemId(p.character.id, gachaItemId, now))
+        : null;
     if (ticket && (isInventoryEquipped(ticket) || isInventoryExpired(ticket, now))) {
       return null;
     }
@@ -1218,7 +1224,9 @@ export function handleShopExtQuery(
     const now = Date.now();
     const expireMs = prize.days > 0 ? now + prize.days * 86_400_000 : 0;
     const ok = world.db.db.transaction((): boolean => {
-      const hammerInv = world.db.getInventoryByItemId(target.character.id, hammerItemId, now);
+      const hammerInv =
+        world.db.getUnequippedInventoryByItemId(target.character.id, hammerItemId, now) ??
+        world.db.getInventoryByItemId(target.character.id, hammerItemId, now);
       if (!hammerInv || isInventoryEquipped(hammerInv) || isInventoryExpired(hammerInv, now)) return false;
       const netDelta = hammerInv.quantity <= 1 ? 0 : 1;
       if (world.db.countInventoryItems(target.character.id) + netDelta > world.config.economy.maxInventoryItems) {
@@ -1331,7 +1339,9 @@ function resolveGuildMasterItemUser(
     const guild = world.db.getGuildById(pl.character.guild_id);
     if (!guild || guild.master_id !== pl.character.id) continue;
     anyMaster = true;
-    const inv = world.db.resolveInventoryItem(pl.character.id, idOrItemId, now);
+    const inv =
+      world.db.getUnequippedInventoryByItemId(pl.character.id, idOrItemId, now) ??
+      world.db.resolveInventoryItem(pl.character.id, idOrItemId, now);
     if (
       inv &&
       world.shopItemMap.get(inv.item_id)?.role === role &&
