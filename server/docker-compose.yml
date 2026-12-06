@@ -5,6 +5,15 @@ services:
       dockerfile: Dockerfile
     container_name: bnb-tw34-server
     restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    pids_limit: 256
+    mem_limit: 512m
     ports:
       - "${BNB_LOGIN_PORT:-3838}:${BNB_LOGIN_PORT:-3838}/tcp"
       - "${BNB_LOGIN_UDP_PORT:-3839}:${BNB_LOGIN_UDP_PORT:-3839}/udp"

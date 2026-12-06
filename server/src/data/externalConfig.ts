@@ -147,7 +147,16 @@ const ALLOWED_MAP_DEF_KEYS = new Set([
 ]);
 
 const ALLOWED_PACKAGE_ENTRY_KEYS = new Set(["packageItemId", "childItemId", "repeatCount", "flags"]);
-const ALLOWED_QUEST_DEF_KEYS = new Set(["questId", "rewardLucci", "rewardExp"]);
+const ALLOWED_QUEST_DEF_KEYS = new Set([
+  "questId",
+  "rewardLucci",
+  "rewardExp",
+  "requireAdvance",
+  "minStep",
+  "minLevel",
+  "minMatches",
+  "minWins",
+]);
 const ALLOWED_STARTER_ITEM_KEYS = new Set(["itemId", "quantity"]);
 const ALLOWED_WEIGHTED_POOL_ENTRY_KEYS = new Set(["itemId", "weight"]);
 
@@ -352,11 +361,24 @@ function parseQuestDef(raw: unknown, idx: number): QuestDef {
   const p = `extraQuests[${idx}]`;
   if (!isRecord(raw)) throw new Error(`${p} must be an object`);
   assertAllowedKeys(raw, ALLOWED_QUEST_DEF_KEYS, p);
-  return {
+  if (raw.requireAdvance !== undefined && typeof raw.requireAdvance !== "boolean") {
+    throw new Error(`${p}.requireAdvance must be boolean`);
+  }
+  const minStep = readOptInt(raw, "minStep", 0, MAX_U32_VAL, p);
+  const minLevel = readOptInt(raw, "minLevel", 1, 999, p);
+  const minMatches = readOptInt(raw, "minMatches", 0, MAX_U32_VAL, p);
+  const minWins = readOptInt(raw, "minWins", 0, MAX_U32_VAL, p);
+  const def: QuestDef = {
     questId: readInt(raw, "questId", 1, MAX_U32_VAL, p),
     rewardLucci: readInt(raw, "rewardLucci", 0, MAX_U32_VAL, p),
     rewardExp: readOptInt(raw, "rewardExp", 0, MAX_U32_VAL, p) ?? 0,
   };
+  if (raw.requireAdvance !== undefined) def.requireAdvance = raw.requireAdvance;
+  if (minStep !== undefined) def.minStep = minStep;
+  if (minLevel !== undefined) def.minLevel = minLevel;
+  if (minMatches !== undefined) def.minMatches = minMatches;
+  if (minWins !== undefined) def.minWins = minWins;
+  return def;
 }
 
 function parseWeightedPool(raw: unknown, fieldName: "gachaPool" | "eggPool"): WeightedPoolEntry[] {

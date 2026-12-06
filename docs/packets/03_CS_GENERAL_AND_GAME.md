@@ -411,6 +411,9 @@
 - `subType=4` (`sub_516A31`): `u8 a5, u8 a4, u8 a3`
 - `subType=6` (`sub_554DB5` 飛彈): `u8 1, u8 x, u8 y`
 
+### `119` (`0x0077`) — 未使用／保留（TW v34 無發送點）
+- TW v34 `CA.exe` 未實作發送端；伺服器 `router.ts` 保留為靜默 NO-OP 以避免誤報未知封包。
+
 ### `120` (`0x0078`) — 怪物／Boss AI 行為事件（5 處）
 統一前綴 `u16 subType`：
 - `0` (`sub_55CC9E`): `u16 1`, `u32 npcId`, `u32 param`, `u16 tileX`, `u16 tileY`

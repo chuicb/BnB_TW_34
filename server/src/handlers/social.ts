@@ -138,13 +138,11 @@ export function handleSendMemo(world: WorldState, session: ClientSession, r: Pac
     session.send(w);
     return;
   }
-  if (world.db.countMemos(receiver.id) >= 100) {
+  if (!world.db.tryAddMemo(receiver.id, p.character.nickname, body)) {
     w.u8(14); // BoxFull
     session.send(w);
     return;
   }
-
-  world.db.addMemo(receiver.id, p.character.nickname, body);
   w.u8(10); // MessageSuccess / MessageSuccessCouple
   session.send(w);
 

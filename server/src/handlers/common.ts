@@ -371,7 +371,7 @@ export function handleQuestAdvance(world: WorldState, session: ClientSession, r:
   // Persist only server-whitelisted incomplete quest IDs to block unbounded SQLite `quests` writes.
   if (world.questMap.has(questId)) {
     const existing = world.db.getQuest(target.character.id, questId);
-    if (!existing || existing.completed === 0) {
+    if ((!existing || existing.completed === 0) && world.allowMemoBurst(p.account.id)) {
       world.db.advanceQuest(target.character.id, questId, step, false);
     }
   }
@@ -398,11 +398,29 @@ export function handleQuestComplete(world: WorldState, session: ClientSession, r
   const replyIdx = session.players[playerIdx] ? playerIdx : 0;
 
   const questDef = world.questMap.get(questId);
-  // Only reward server-whitelisted quests once per character (atomic DB transaction).
+  // Only reward server-whitelisted quests once per character when all configured prerequisites hold (atomic DB transaction).
   if (questDef) {
     const rewarded = world.db.db.transaction((): { lucci?: number; exp?: number; level?: number } | null => {
       const existing = world.db.getQuest(target.character.id, questId);
       if (existing && existing.completed !== 0) return null;
+      if (questDef.requireAdvance && !existing) return null;
+      if (questDef.minStep !== undefined && (!existing || existing.step < questDef.minStep)) return null;
+      if (
+        questDef.minLevel !== undefined ||
+        questDef.minMatches !== undefined ||
+        questDef.minWins !== undefined
+      ) {
+        const fresh = world.db.getCharacterById(target.character.id);
+        if (!fresh) return null;
+        if (questDef.minLevel !== undefined && fresh.level < questDef.minLevel) return null;
+        if (questDef.minWins !== undefined && fresh.wins < questDef.minWins) return null;
+        if (
+          questDef.minMatches !== undefined &&
+          fresh.wins + fresh.losses + fresh.draws < questDef.minMatches
+        ) {
+          return null;
+        }
+      }
       world.db.advanceQuest(target.character.id, questId, 99, true);
       const out: { lucci?: number; exp?: number; level?: number } = {};
       if (questDef.rewardLucci > 0) {

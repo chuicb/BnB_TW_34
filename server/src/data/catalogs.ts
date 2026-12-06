@@ -153,6 +153,16 @@ export interface QuestDef {
   questId: number;
   rewardLucci: number;
   rewardExp: number;
+  /** Optional: require at least one prior `C->S 43` quest record before `C->S 44` grants reward. */
+  requireAdvance?: boolean;
+  /** Optional: minimum `quests.step` recorded via `C->S 43` before `C->S 44` grants reward. */
+  minStep?: number;
+  /** Optional: minimum character level required before `C->S 44` grants reward. */
+  minLevel?: number;
+  /** Optional: minimum total settled matches (`wins + losses + draws`) required before `C->S 44`. */
+  minMatches?: number;
+  /** Optional: minimum settled wins required before `C->S 44` grants reward. */
+  minWins?: number;
 }
 
 /** Authoritative server-side quest catalog (blocks arbitrary questId 1..9999 Lucci farming on C->S 44). */

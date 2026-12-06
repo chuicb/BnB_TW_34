@@ -102,16 +102,20 @@ export function handleVersionSync(world: WorldState, session: ClientSession, r: 
   syncTable(51, filterVer, world.ssdAssets.filterstr);
 }
 
-/** Shared login credential processor for C->S 2 and C->S 31 (limits read from `world.config.rateLimits`). */
-function allowRegisterForIp(world: WorldState, ip: string, now: number): boolean {
+/**
+ * Atomically reserve `count` account-registration slots for `ip` within `loginWindowMs`.
+ * Returns `false` without adding partial timestamps if `recent.length + needed > maxRegistersPerIp`.
+ */
+function allowRegisterForIp(world: WorldState, ip: string, now: number, count = 1): boolean {
   const { loginWindowMs, maxRegistersPerIp } = world.config.rateLimits;
+  const needed = Math.max(1, Math.trunc(count));
   const prev = world.registerAttemptsByIp.get(ip) ?? [];
   const recent = prev.filter((ts) => now - ts < loginWindowMs);
-  if (recent.length >= maxRegistersPerIp) {
+  if (recent.length + needed > maxRegistersPerIp) {
     world.registerAttemptsByIp.set(ip, recent);
     return false;
   }
-  recent.push(now);
+  for (let i = 0; i < needed; i++) recent.push(now);
   world.registerAttemptsByIp.set(ip, recent);
   return true;
 }
@@ -187,17 +191,35 @@ export async function handleLoginAuth(
   }> = [];
 
   const MAX_PASSWORD_LEN = 128;
+  // Validate syntax for all credentials up front so a malformed 2P entry never auto-registers 1P first.
   for (const c of creds) {
     if (!c.username || c.username.length > 32 || /[\x00-\x1f\x7f]/.test(c.username) || c.password.length > MAX_PASSWORD_LEN) {
       recordLoginFailure(world, clientIp, Date.now());
       sendLoginFail(session, 1); // ErrLoginNotRegistered
       return;
     }
-    const allowAutoReg =
-      world.config.autoRegister &&
-      c.username.length <= 24 &&
-      c.password.length >= world.config.minPasswordLength &&
-      !world.containsFilteredWord(c.username);
+  }
+
+  // Reserve per-IP registration quota atomically ONLY for genuinely missing accounts eligible for auto-register,
+  // so existing users on the same NAT IP can still log in while preventing unbounded CS 2/31 account creation.
+  const pendingAutoRegs = new Set<string>();
+  if (world.config.autoRegister) {
+    for (const c of creds) {
+      if (
+        c.username.length <= 24 &&
+        c.password.length >= world.config.minPasswordLength &&
+        !world.containsFilteredWord(c.username) &&
+        world.db.findAccountByUsername(c.username) === null
+      ) {
+        pendingAutoRegs.add(c.username.toLowerCase());
+      }
+    }
+  }
+  const autoRegQuotaOk =
+    pendingAutoRegs.size === 0 || allowRegisterForIp(world, clientIp, Date.now(), pendingAutoRegs.size);
+
+  for (const c of creds) {
+    const allowAutoReg = autoRegQuotaOk && pendingAutoRegs.has(c.username.toLowerCase());
     const res = await world.db.verifyLogin(c.username, c.password, allowAutoReg);
     if (!res.ok) {
       if (res.code === "not_found" || res.code === "wrong_password") {
@@ -444,7 +466,7 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
             }
           } else {
             const clientIp = normIp(session.remoteAddress) || "unknown";
-            if (!allowRegisterForIp(world, clientIp, Date.now())) {
+            if (!allowRegisterForIp(world, clientIp, Date.now(), mode === 2 ? 2 : 1)) {
               w.u8(1);
               session.send(w);
               return;

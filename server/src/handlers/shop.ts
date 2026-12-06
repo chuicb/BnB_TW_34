@@ -35,7 +35,14 @@
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { TW_TZ_OFFSET_MS, writeSlotAppearanceCompact } from "../codec/structs.ts";
 import { encodeSingleShopItemStream, expandPackageItems, pickWeightedShopItem } from "../data/catalogs.ts";
-import { type GiftRow, type InventoryRow, MAX_U32, isInventoryEquipped, isInventoryExpired } from "../db/database.ts";
+import {
+  type GiftRow,
+  type InventoryRow,
+  MAX_U32,
+  MAX_UNCLAIMED_GIFTS_PER_CHAR,
+  isInventoryEquipped,
+  isInventoryExpired,
+} from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { pushShopCash, pushShopLucci } from "./common.ts";
@@ -438,7 +445,11 @@ export function handleRequestFxStock(world: WorldState, session: ClientSession):
   session.send(p65);
 }
 
-/** C->S 281 (sub_60CF5B): Request cash charge URL -> S->C 202 (sub_60F3F8: u8 status, u32 a, u32 b). */
+/**
+ * C->S 281 (sub_60CF5B): Billing/charge status probe -> S->C 202 (sub_60F3F8: u8 status, u32 a, u32 b).
+ * Note: actual `config.chargeUrl` string is delivered via S->C 16 (shop auth) and S->C 224 (MyPage sync);
+ * this endpoint returns zeroed billing stub fields until an external payment gateway is integrated.
+ */
 export function handleRequestChargeUrl(_world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated) return;
   const p202 = PacketWriter.withOpcode(202, 3);
@@ -499,9 +510,10 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
   }
 
   const qtyOrDays = def.days > 0 ? def.days : Math.max(1, def.quantity);
+  const now = Date.now();
   const txRes = world.db.db.transaction(
     (): { ok: true; gift: GiftRow } | { ok: false; err: 1 | 5 } => {
-      if (world.db.getUnclaimedGifts(target.id).length >= 255) {
+      if (world.db.countUnclaimedGifts(target.id, now) >= MAX_UNCLAIMED_GIFTS_PER_CHAR) {
         return { ok: false, err: 1 };
       }
       const acc = world.db.getAccountById(p.account.id);
@@ -515,7 +527,7 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
         world.db.adjustLucci(ch.id, -def.price);
       }
       const giftExpireDays = world.config.economy.giftExpireDays;
-      const expireAt = giftExpireDays > 0 ? Date.now() + giftExpireDays * 86_400_000 : 0;
+      const expireAt = giftExpireDays > 0 ? now + giftExpireDays * 86_400_000 : 0;
       const created = world.db.addGift(target.id, ch.nickname, def.itemId, qtyOrDays, giftMsg, 200, expireAt);
       return { ok: true, gift: created };
     },
@@ -934,7 +946,7 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
   const p = session.primary;
   if (!p) return;
   const localPlayers = session.players.slice(0, 2);
-  const buckets = localPlayers.map((pl) => world.db.getUnclaimedGifts(pl.character.id).slice(0, 255));
+  const buckets = localPlayers.map((pl) => world.db.getUnclaimedGifts(pl.character.id).slice(0, MAX_UNCLAIMED_GIFTS_PER_CHAR));
   if (buckets.some((list) => list.length > 0)) {
     sendGiftBatch(world, session, buckets);
     return;

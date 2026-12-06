@@ -10,6 +10,10 @@ import { DEFAULT_STARTER_ITEMS } from "../config.ts";
 
 export const MAX_U32 = 0xffffffff;
 export const ARGON2_HASH_OPTIONS = { algorithm: "argon2id", memoryCost: 4096, timeCost: 1 } as const;
+/** Default maximum memos stored per character inbox (`C->S 300` & `adminCli send-memo`). */
+export const MAX_MEMOS_PER_CHAR = 100;
+/** Default maximum active unclaimed gifts per character (`S->C 204` count is `u8`, max 255). */
+export const MAX_UNCLAIMED_GIFTS_PER_CHAR = 255;
 /** Sentinel epoch-ms stored in `accounts.ban_until` for indefinite/permanent CLI bans. */
 export const PERMANENT_BAN_SENTINEL_MS = Date.UTC(2099, 0, 1);
 /** Remaining ban duration >= 10 years is formatted as permanent (month=0, day=0) in S->C 4. */
@@ -889,6 +893,38 @@ export class GameDatabase {
     return this.db.query("SELECT * FROM gifts WHERE id = ?").get(Number(res.lastInsertRowid)) as GiftRow;
   }
 
+  public countUnclaimedGifts(charId: number, now = Date.now()): number {
+    const safeNow = Number.isFinite(now) ? Math.trunc(now) : Date.now();
+    const row = this.db
+      .query(
+        "SELECT COUNT(*) AS c FROM gifts WHERE to_char_id = ? AND claimed = 0 AND (expire_at = 0 OR expire_at > ?)",
+      )
+      .get(charId, safeNow) as { c: number };
+    return row.c;
+  }
+
+  /**
+   * Atomically enqueue a gift only when active unclaimed gifts for `toCharId` are below `maxUnclaimed`.
+   * Returns `null` when the recipient giftbox is full.
+   */
+  public tryAddGift(
+    toCharId: number,
+    senderName: string,
+    itemId: number,
+    qtyOrDays: number,
+    message: string,
+    giftType = 200,
+    expireAt = 0,
+    maxUnclaimed = MAX_UNCLAIMED_GIFTS_PER_CHAR,
+    now = Date.now(),
+  ): GiftRow | null {
+    const safeMax = clampInt(maxUnclaimed, MAX_UNCLAIMED_GIFTS_PER_CHAR, 0, 10_000);
+    return this.db.transaction(() => {
+      if (this.countUnclaimedGifts(toCharId, now) >= safeMax) return null;
+      return this.addGift(toCharId, senderName, itemId, qtyOrDays, message, giftType, expireAt);
+    })();
+  }
+
   public getUnclaimedGifts(charId: number, now = Date.now()): GiftRow[] {
     const safeNow = Number.isFinite(now) ? Math.trunc(now) : Date.now();
     return this.db
@@ -1029,6 +1065,23 @@ export class GameDatabase {
       .query("INSERT INTO memos (to_char_id, from_name, body, is_read, created_at) VALUES (?, ?, ?, 0, ?)")
       .run(toCharId, fromName, body, Date.now());
     return this.db.query("SELECT * FROM memos WHERE id = ?").get(Number(res.lastInsertRowid)) as MemoRow;
+  }
+
+  /**
+   * Atomically insert a memo only when `toCharId` has fewer than `maxMemos` rows.
+   * Returns `null` when the recipient memo inbox is full.
+   */
+  public tryAddMemo(
+    toCharId: number,
+    fromName: string,
+    body: string,
+    maxMemos = MAX_MEMOS_PER_CHAR,
+  ): MemoRow | null {
+    const safeMax = clampInt(maxMemos, MAX_MEMOS_PER_CHAR, 0, 10_000);
+    return this.db.transaction(() => {
+      if (this.countMemos(toCharId) >= safeMax) return null;
+      return this.addMemo(toCharId, fromName, body);
+    })();
   }
 
   public getMemos(charId: number): MemoRow[] {

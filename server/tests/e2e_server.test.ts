@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import dgram from "node:dgram";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Socket } from "bun";
@@ -23,6 +23,7 @@ import {
   writeStockContainer,
 } from "../src/codec/structs.ts";
 import {
+  collectInsecureConfigWarnings,
   ENC_STR_KEY_PASS,
   ENC_STR_KEY_USER,
   ipv4ToHostU32,
@@ -85,10 +86,13 @@ import { checkAndSettleMatch } from "../src/handlers/game.ts";
 import { ClientSession, type SessionSocketData } from "../src/net/session.ts";
 import {
   GameDatabase,
+  MAX_MEMOS_PER_CHAR,
   MAX_U32,
+  MAX_UNCLAIMED_GIFTS_PER_CHAR,
   PERMANENT_BAN_SENTINEL_MS,
   PERMANENT_BAN_THRESHOLD_MS,
 } from "../src/db/database.ts";
+import { isLoopbackHost } from "../src/util/net.ts";
 import {
   decodeMtUdpFrame,
   encodeMtUdpFrame,
@@ -472,6 +476,11 @@ beforeAll(async () => {
     udpRelayPort: 0,
   });
   srv = await startBnbServer(cfg);
+});
+
+beforeEach(() => {
+  // Isolate shared-server per-IP registration window across independent tests while keeping default maxRegistersPerIp=20.
+  srv?.world.registerAttemptsByIp.clear();
 });
 
 afterAll(() => {
@@ -23845,6 +23854,361 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       }
     } finally {
       srv88.stop();
+    }
+  });
+
+  test("105) Phase 89: CS 2/31 autoRegister IP quota, CS 4 2P slot accounting, QuestDef prerequisites & CS 43 burst cap, atomic DB memo/gift caps, startup security warnings & compose hardening", async () => {
+    const srv89 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        autoRegister: true,
+        rateLimits: {
+          loginWindowMs: 60_000,
+          maxLoginFailsPerIp: 50,
+          maxRegistersPerIp: 3,
+          maxMemosPerWindow: 3,
+          socialWindowMs: 60_000,
+        },
+        extraQuests: [
+          {
+            questId: 8901,
+            rewardLucci: 750,
+            rewardExp: 150,
+            requireAdvance: true,
+            minStep: 3,
+            minLevel: 2,
+            minMatches: 2,
+            minWins: 1,
+          },
+          {
+            questId: 8902,
+            rewardLucci: 100,
+            rewardExp: 0,
+          },
+        ],
+      }),
+    );
+
+    const openLogin = async () => await TestClient.open(srv89.ports.loginTcp);
+    const sendCs2 = (cli: TestClient, creds: Array<[string, string]>, opcode = 2) => {
+      const w = PacketWriter.withOpcode(opcode, 2);
+      w.u8(creds.length);
+      for (const [u, p] of creds) {
+        w.encStr(u, ENC_STR_KEY_USER);
+        w.encStr(p, ENC_STR_KEY_PASS);
+      }
+      if (opcode === 2) {
+        w.raw(new Uint8Array(16));
+        w.u32(0);
+        w.u32(ipv4ToHostU32("127.0.0.1"));
+      }
+      cli.send(w);
+    };
+
+    try {
+      // 1) CS 2 / CS 31 autoRegister enforces maxRegistersPerIp=3 atomically without blocking existing users
+      const lc1 = await openLogin();
+      try {
+        sendCs2(lc1, [["p89_u1", "pw1"]]);
+        const ok1 = await lc1.waitOpcode(4);
+        expect(ok1.reader.u8()).toBe(0);
+        await lc1.waitOpcode(10);
+        await lc1.waitOpcode(12);
+
+        sendCs2(lc1, [["p89_u2", "pw2"]]);
+        const ok2 = await lc1.waitOpcode(4);
+        expect(ok2.reader.u8()).toBe(0);
+        await lc1.waitOpcode(10);
+        await lc1.waitOpcode(12);
+
+        // 2 slots used, 1 remaining -> 2P CS 2 with 2 brand-new users MUST fail atomically (0 accounts created)
+        sendCs2(lc1, [
+          ["p89_2p_a", "pw"],
+          ["p89_2p_b", "pw"],
+        ]);
+        const fail2p = await lc1.waitOpcode(4);
+        expect(fail2p.reader.u8()).toBe(1);
+        expect(srv89.db.findAccountByUsername("p89_2p_a")).toBeNull();
+        expect(srv89.db.findAccountByUsername("p89_2p_b")).toBeNull();
+
+        // Malformed 2P second credential MUST fail syntax pre-check before auto-registering 1P
+        sendCs2(lc1, [
+          ["p89_pre_ok", "pw"],
+          ["", "pw"],
+        ]);
+        const failSyntax = await lc1.waitOpcode(4);
+        expect(failSyntax.reader.u8()).toBe(1);
+        expect(srv89.db.findAccountByUsername("p89_pre_ok")).toBeNull();
+
+        // Remaining 3rd slot still available for single CS 31 auto-register
+        sendCs2(lc1, [["p89_u3", "pw3"]], 31);
+        const ok3 = await lc1.waitOpcode(4);
+        expect(ok3.reader.u8()).toBe(0);
+        await lc1.waitOpcode(10);
+        await lc1.waitOpcode(12);
+        expect(srv89.db.findAccountByUsername("p89_u3")).not.toBeNull();
+
+        // 4th new auto-register is blocked by maxRegistersPerIp=3
+        sendCs2(lc1, [["p89_u4", "pw4"]]);
+        const fail4 = await lc1.waitOpcode(4);
+        expect(fail4.reader.u8()).toBe(1);
+        expect(srv89.db.findAccountByUsername("p89_u4")).toBeNull();
+
+        // Existing account login STILL succeeds while IP registration window is full
+        sendCs2(lc1, [["p89_u1", "pw1"]]);
+        const okExisting = await lc1.waitOpcode(4);
+        expect(okExisting.reader.u8()).toBe(0);
+        await lc1.waitOpcode(10);
+        await lc1.waitOpcode(12);
+
+        // 2) CS 4 Beanfun 2P registration (mode === 2) consumes 2 registration slots atomically (unauthenticated socket)
+        const lcBf = await openLogin();
+        try {
+          srv89.world.registerAttemptsByIp.clear();
+          const ipKey = [...srv89.world.sessions].find((s) => s.service === "login")?.remoteAddress || "127.0.0.1";
+          const normKey = ipKey.replace(/^::ffff:/i, "");
+          const nowTs = Date.now();
+          srv89.world.registerAttemptsByIp.set(normKey, [nowTs, nowTs]); // 2/3 used -> 1 left
+          const bfDeny = PacketWriter.withOpcode(4, 2);
+          bfDeny.u8(2);
+          bfDeny.str("p89_bf1");
+          bfDeny.u8(0);
+          bfDeny.str("p89_bf2");
+          bfDeny.u8(1);
+          lcBf.send(bfDeny);
+          expect((await lcBf.waitOpcode(6)).reader.u8()).toBe(1);
+          expect(srv89.db.findAccountByUsername("p89_bf1")).toBeNull();
+          expect(srv89.db.findAccountByUsername("p89_bf2")).toBeNull();
+
+          srv89.world.registerAttemptsByIp.clear();
+          const bfOk = PacketWriter.withOpcode(4, 2);
+          bfOk.u8(2);
+          bfOk.str("p89_bf1");
+          bfOk.u8(0);
+          bfOk.str("p89_bf2");
+          bfOk.u8(1);
+          lcBf.send(bfOk);
+          expect((await lcBf.waitOpcode(6)).reader.u8()).toBe(0);
+          expect(srv89.db.findAccountByUsername("p89_bf1")).not.toBeNull();
+          expect(srv89.db.findAccountByUsername("p89_bf2")).not.toBeNull();
+          expect(srv89.world.registerAttemptsByIp.get(normKey)?.length).toBe(2);
+
+          // Case-insensitive duplicate new username in 2P CS 2 consumes only 1 quota slot (not 2)
+          srv89.world.registerAttemptsByIp.clear();
+          sendCs2(lcBf, [
+            ["p89_dup", "pw"],
+            ["P89_DUP", "pw"],
+          ]);
+          await lcBf.waitOpcode(4);
+          expect(srv89.world.registerAttemptsByIp.get(normKey)?.length).toBe(1);
+        } finally {
+          lcBf.close();
+        }
+      } finally {
+        lc1.close();
+      }
+
+      // 3) Authoritative QuestDef validation & CS 43/44 enforcement
+      const parsedQ = parseExternalConfigJson(
+        JSON.stringify({
+          extraQuests: [
+            { questId: 9901, rewardLucci: 500, rewardExp: 50, requireAdvance: true, minStep: 2, minLevel: 3, minMatches: 5, minWins: 2 },
+          ],
+        }),
+        3840,
+        3842,
+      );
+      expect(parsedQ.extraQuests?.[0]).toEqual({
+        questId: 9901,
+        rewardLucci: 500,
+        rewardExp: 50,
+        requireAdvance: true,
+        minStep: 2,
+        minLevel: 3,
+        minMatches: 5,
+        minWins: 2,
+      });
+      for (const bad of [
+        { questId: 1, rewardLucci: 0, requireAdvance: "yes" },
+        { questId: 1, rewardLucci: 0, minLevel: 0 },
+        { questId: 1, rewardLucci: 0, minLevel: 1000 },
+        { questId: 1, rewardLucci: 0, minStep: -1 },
+        { questId: 1, rewardLucci: 0, minMatches: -1 },
+        { questId: 1, rewardLucci: 0, minWins: -1 },
+      ]) {
+        expect(() => parseExternalConfigJson(JSON.stringify({ extraQuests: [bad] }), 3840, 3842)).toThrow();
+      }
+
+      srv89.world.registerAttemptsByIp.clear();
+      const qUser = await loginAndEnterChannel(srv89, "p89_u1", "pw1", 1);
+      try {
+        const ch = srv89.db.getCharacterByNickname("p89_u1")!;
+        const startLucci = ch.lucci;
+        const sendQ43 = (qid: number, step: number) => {
+          const w = PacketWriter.withOpcode(43, 2);
+          w.u8(0);
+          w.u32(qid);
+          w.u32(step);
+          qUser.chClient.send(w);
+        };
+        const sendQ44 = (qid: number) => {
+          const w = PacketWriter.withOpcode(44, 2);
+          w.u8(0);
+          w.u32(qid);
+          w.u32(0);
+          qUser.chClient.send(w);
+        };
+
+        // Missing advance -> denied, still returns wire-exact SC 248, does NOT lock out quest
+        sendQ44(8901);
+        expect((await qUser.chClient.waitOpcode(248)).reader.remaining).toBe(43);
+        expect(srv89.db.getCharacterById(ch.id)!.lucci).toBe(startLucci);
+        expect(srv89.db.getQuest(ch.id, 8901)).toBeNull();
+
+        // Advance step=1 (< minStep=3) -> still denied
+        sendQ43(8901, 1);
+        await qUser.chClient.waitOpcode(248);
+        sendQ44(8901);
+        await qUser.chClient.waitOpcode(248);
+        expect(srv89.db.getCharacterById(ch.id)!.lucci).toBe(startLucci);
+        expect(srv89.db.getQuest(ch.id, 8901)?.completed).toBe(0);
+
+        // Advance step=3, but level=1 / matches=0 / wins=0 -> denied
+        sendQ43(8901, 3);
+        await qUser.chClient.waitOpcode(248);
+        sendQ44(8901);
+        await qUser.chClient.waitOpcode(248);
+        expect(srv89.db.getCharacterById(ch.id)!.lucci).toBe(startLucci);
+
+        // 1 loss + level 2 (matches=1 < 2, wins=0 < 1) -> denied
+        srv89.db.applyMatchReward(ch.id, "loss", 1_000, 0, 0);
+        sendQ44(8901);
+        await qUser.chClient.waitOpcode(248);
+        expect(srv89.db.getCharacterById(ch.id)!.lucci).toBe(startLucci);
+
+        // 1 win (now level=2, matches=2, wins=1, step=3) -> GRANTED ONCE!
+        srv89.db.applyMatchReward(ch.id, "win", 0, 0, 3);
+        const preGrant = srv89.db.getCharacterById(ch.id)!;
+        sendQ44(8901);
+        await qUser.chClient.waitOpcode(248);
+        const postGrant = srv89.db.getCharacterById(ch.id)!;
+        expect(postGrant.lucci).toBe(preGrant.lucci + 750);
+        expect(postGrant.exp).toBe(preGrant.exp + 150);
+        expect(srv89.db.getQuest(ch.id, 8901)?.completed).toBe(1);
+
+        // Replay does not grant again
+        sendQ44(8901);
+        await qUser.chClient.waitOpcode(248);
+        expect(srv89.db.getCharacterById(ch.id)!.lucci).toBe(postGrant.lucci);
+
+        // CS 43 burst throttle (maxMemosPerWindow=3; 2 already spent on 8901 above -> 1 left!)
+        // Unknown & already-completed CS 43 MUST NOT consume burst quota
+        sendQ43(999_999, 1);
+        await qUser.chClient.waitOpcode(248);
+        sendQ43(8901, 9);
+        await qUser.chClient.waitOpcode(248);
+
+        sendQ43(8902, 5); // 3rd burst slot -> written
+        await qUser.chClient.waitOpcode(248);
+        expect(srv89.db.getQuest(ch.id, 8902)?.step).toBe(5);
+
+        sendQ43(8902, 10); // 4th -> throttled (no SQLite write, SC 248 still emitted)
+        await qUser.chClient.waitOpcode(248);
+        expect(srv89.db.getQuest(ch.id, 8902)?.step).toBe(5);
+      } finally {
+        qUser.chClient.close();
+      }
+
+      // 4) Atomic DB memo/gift caps, countUnclaimedGifts expiry filter, adminCli send-memo --force & PRAGMA synchronous
+      const syncRow = srv89.db.db.query("PRAGMA synchronous").get() as { synchronous: number };
+      expect(syncRow.synchronous).toBe(1); // NORMAL
+      expect(MAX_MEMOS_PER_CHAR).toBe(100);
+      expect(MAX_UNCLAIMED_GIFTS_PER_CHAR).toBe(255);
+
+      const ch2 = srv89.db.getCharacterByNickname("p89_u2")!;
+      expect(srv89.db.tryAddMemo(ch2.id, "GM", "m1", 2)).not.toBeNull();
+      expect(srv89.db.tryAddMemo(ch2.id, "GM", "m2", 2)).not.toBeNull();
+      expect(srv89.db.tryAddMemo(ch2.id, "GM", "m3", 2)).toBeNull();
+      expect(srv89.db.countMemos(ch2.id)).toBe(2);
+
+      // Expired gift must NOT block active gift cap
+      const nowGift = Date.now();
+      srv89.db.addGift(ch2.id, "GM", 1001, 1, "expired", 200, nowGift - 10_000);
+      expect(srv89.db.countUnclaimedGifts(ch2.id, nowGift)).toBe(0);
+      expect(srv89.db.tryAddGift(ch2.id, "GM", 1001, 1, "active1", 200, 0, 1, nowGift)).not.toBeNull();
+      expect(srv89.db.tryAddGift(ch2.id, "GM", 1001, 1, "active2", 200, 0, 1, nowGift)).toBeNull();
+      expect(srv89.db.countUnclaimedGifts(ch2.id, nowGift)).toBe(1);
+
+      // Fill ch2 memos to 100 -> adminCli send-memo refuses unless --force
+      for (let i = 2; i < MAX_MEMOS_PER_CHAR; i++) {
+        srv89.db.addMemo(ch2.id, "seed", `s${i}`);
+      }
+      await expect(runAdminCommand(srv89.db, ["send-memo", "p89_u2", "blocked"])).rejects.toThrow(/Memo inbox is full/);
+      const forced = await runAdminCommand(srv89.db, ["send-memo", "p89_u2", "override", "--force"]);
+      expect(forced).toContain("Delivered memo #");
+      expect(srv89.db.countMemos(ch2.id)).toBe(MAX_MEMOS_PER_CHAR + 1);
+
+      // 5) collectInsecureConfigWarnings, isLoopbackHost, docker-compose hardening & CS 119 doc sync
+      expect(isLoopbackHost("127.0.0.1")).toBe(true);
+      expect(isLoopbackHost("::ffff:127.0.0.1")).toBe(true);
+      expect(isLoopbackHost("[::1]")).toBe(true);
+      expect(isLoopbackHost("localhost")).toBe(true);
+      expect(isLoopbackHost("0.0.0.0")).toBe(false);
+
+      const localCfg = loadConfig({ bindHost: "127.0.0.1", publicIp: "127.0.0.1", enableOpenGmCommands: false });
+      expect(collectInsecureConfigWarnings(localCfg)).toEqual([]);
+      expect(
+        collectInsecureConfigWarnings(loadConfig({ bindHost: "127.0.0.1", publicIp: "127.0.0.1", enableOpenGmCommands: true })).length,
+      ).toBe(1);
+
+      const exposedDev = loadConfig({
+        bindHost: "0.0.0.0",
+        publicIp: "127.0.0.1",
+        autoRegister: true,
+        minPasswordLength: 1,
+        argon2MemoryKb: 4096,
+        argon2TimeCost: 1,
+        seedWelcomeCoupon: true,
+        idleTimeoutMs: 0,
+        maintenanceIntervalMs: 0,
+        enableOpenGmCommands: false,
+      });
+      expect(collectInsecureConfigWarnings(exposedDev).length).toBe(6);
+
+      const exposedProd = loadConfig({
+        bindHost: "0.0.0.0",
+        publicIp: "203.0.113.10",
+        autoRegister: false,
+        minPasswordLength: 8,
+        argon2MemoryKb: 19456,
+        argon2TimeCost: 2,
+        seedWelcomeCoupon: false,
+        idleTimeoutMs: 300_000,
+        maintenanceIntervalMs: 300_000,
+        enableOpenGmCommands: false,
+      });
+      expect(collectInsecureConfigWarnings(exposedProd)).toEqual([]);
+
+      const compose = readFileSync(join(import.meta.dir, "..", "docker-compose.yml"), "utf8");
+      expect(compose).toContain("read_only: true");
+      expect(compose).toContain("no-new-privileges:true");
+      expect(compose).toContain("cap_drop:");
+      expect(compose).toContain("- ALL");
+      expect(compose).toContain("pids_limit: 256");
+      expect(compose).toContain("mem_limit: 512m");
+
+      const csDoc = readFileSync(join(import.meta.dir, "..", "..", "docs", "packets", "03_CS_GENERAL_AND_GAME.md"), "utf8");
+      expect(csDoc).toContain("### `119` (`0x0077`)");
+    } finally {
+      srv89.stop();
     }
   });
 });

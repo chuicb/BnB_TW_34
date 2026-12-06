@@ -32,7 +32,7 @@ import {
   parsePackIndex,
 } from "../crypto/packArchive.ts";
 import { mergeServerCatalogs } from "../data/catalogs.ts";
-import { GameDatabase, MAX_U32, PERMANENT_BAN_SENTINEL_MS } from "../db/database.ts";
+import { GameDatabase, MAX_MEMOS_PER_CHAR, MAX_U32, PERMANENT_BAN_SENTINEL_MS } from "../db/database.ts";
 
 const MAX_BAN_HOURS = 876_000; // ~100 years (prevents Date overflow / Invalid time value)
 
@@ -57,7 +57,8 @@ Commands:
   list-coupons                                       List all configured coupon codes & usage
   list-coupon-redemptions [code] [--limit N]         List coupon redemption history & timestamps (max 500)
   delete-coupon <code>                               Delete a coupon code (e.g. WELCOME2026)
-  send-memo <nickname> <message> [--from GM]         Deliver an offline memo to a character
+  send-memo <nickname> <message> [--from GM] [--force]
+                                                     Deliver an offline memo to a character (enforces 100-memo cap unless --force)
   ban <username> [--hours H]                         Ban account (omit --hours for permanent)
   unban <username>                                   Remove account ban
   set-gm <username> <0|1>                            Grant (1) or revoke (0) GM slash command privilege
@@ -87,7 +88,7 @@ interface ParsedArgs {
   flags: Map<string, string>;
 }
 
-const BOOLEAN_FLAGS = new Set(["help", "json", "maps", "all-maps", "confirm"]);
+const BOOLEAN_FLAGS = new Set(["help", "json", "maps", "all-maps", "confirm", "force"]);
 const VALUE_FLAGS = new Set(["config", "limit", "qty", "days", "exp", "max-uses", "expire-hours", "from", "hours"]);
 const EMPTY_FLAG_SET: ReadonlySet<string> = new Set();
 const COMMAND_FLAGS: Record<string, ReadonlySet<string>> = {
@@ -97,7 +98,7 @@ const COMMAND_FLAGS: Record<string, ReadonlySet<string>> = {
   "set-level": new Set(["exp"]),
   "create-coupon": new Set(["qty", "days", "max-uses", "expire-hours"]),
   "list-coupon-redemptions": new Set(["limit"]),
-  "send-memo": new Set(["from"]),
+  "send-memo": new Set(["from", "force"]),
   ban: new Set(["hours"]),
   "delete-account": new Set(["confirm"]),
 };
@@ -640,12 +641,17 @@ export async function runAdminCommand(db: GameDatabase, argv: string[]): Promise
     case "send-memo": {
       const nick = positional[1];
       const body = positional.slice(2).join(" ").replace(/[\x00-\x1f\x7f]/g, " ").trim();
-      if (!nick || !body) throw new Error("Usage: send-memo <nickname> <message> [--from GM]");
+      if (!nick || !body) throw new Error("Usage: send-memo <nickname> <message> [--from GM] [--force]");
       const ch = db.getCharacterByNickname(nick);
       if (!ch) throw new Error(`Character not found: ${nick}`);
       const cleanFrom = (flags.get("from") ?? "GM").replace(/[\x00-\x1f\x7f]/g, "").trim();
       const from = (cleanFrom || "GM").slice(0, 20);
-      const row = db.addMemo(ch.id, from, body.slice(0, 200));
+      const row = flags.has("force")
+        ? db.addMemo(ch.id, from, body.slice(0, 200))
+        : db.tryAddMemo(ch.id, from, body.slice(0, 200));
+      if (!row) {
+        throw new Error(`Memo inbox is full for ${ch.nickname} (limit ${MAX_MEMOS_PER_CHAR}; pass --force to override)`);
+      }
       return `Delivered memo #${row.id} from ${from} to ${ch.nickname}`;
     }
 

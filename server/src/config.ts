@@ -6,6 +6,7 @@ import {
   DEFAULT_GUILD_TIER_THRESHOLDS,
   validateGuildTierThresholds,
 } from "./codec/structs.ts";
+import { isLoopbackHost } from "./util/net.ts";
 import {
   MAX_WEIGHTED_POOL_ENTRIES,
   MAX_WEIGHTED_POOL_WEIGHT,
@@ -735,4 +736,39 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       },
     ],
   };
+}
+
+/**
+ * Collect advisory security/operational warnings for permissive development defaults.
+ * `enableOpenGmCommands` always warns; other checks trigger when `bindHost` or `publicIp` is non-loopback.
+ */
+export function collectInsecureConfigWarnings(config: ServerConfig): string[] {
+  const warnings: string[] = [];
+  if (config.enableOpenGmCommands) {
+    warnings.push("BNB_OPEN_GM_COMMANDS=true grants /lucci, /cash, /notice to every authenticated player");
+  }
+  const exposed = !isLoopbackHost(config.bindHost) || !isLoopbackHost(config.publicIp);
+  if (exposed) {
+    if (config.autoRegister) {
+      warnings.push("BNB_AUTO_REGISTER=true allows automatic account creation on login (set false in production)");
+    }
+    if (config.minPasswordLength < 6) {
+      warnings.push(`BNB_MIN_PASSWORD_LEN=${config.minPasswordLength} allows weak passwords (recommend >= 6)`);
+    }
+    if (config.argon2MemoryKb < 19456 || config.argon2TimeCost < 2) {
+      warnings.push(
+        `Argon2id cost (${config.argon2MemoryKb} KiB, time=${config.argon2TimeCost}) is below production baseline (19456 KiB, time=2)`,
+      );
+    }
+    if (config.seedWelcomeCoupon) {
+      warnings.push("BNB_SEED_WELCOME_COUPON=true seeds the default WELCOME2026 coupon on startup");
+    }
+    if (config.idleTimeoutMs === 0) {
+      warnings.push("BNB_IDLE_TIMEOUT_MS=0 disables idle TCP session reaping");
+    }
+    if (config.maintenanceIntervalMs === 0) {
+      warnings.push("BNB_MAINTENANCE_INTERVAL_MS=0 disables periodic DB expiry/WAL maintenance");
+    }
+  }
+  return warnings;
 }
