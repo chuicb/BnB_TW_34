@@ -21457,4 +21457,267 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv79.stop();
     }
   });
+
+  test("96) Phase 80: Host-only CS 114/127/155, Mode 14 CS 128/138 score anti-inflation, CS 145 alive bubble-escape block, dead-player ghost guards (CS 116/121/122/126/129/135/138/143/147/159), CS 70 kind/mid-match AskExBusy guard & duplicate CS 100 confirm dedup", async () => {
+    const srv80 = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        economy: { starterLucci: 5_000 },
+        rateLimits: { socialWindowMs: 60_000, maxInvitesPerWindow: 20 },
+      }),
+    );
+    const drainOps = async (c: TestClient) => {
+      while (await c.nextPacket(15).then(() => true, () => false)) {
+        // drain
+      }
+    };
+    const pingSync = async (c: TestClient, seq: number) => {
+      const p = PacketWriter.withOpcode(13, 2);
+      p.u32(seq);
+      c.send(p);
+      await c.waitOpcode(18, 1000);
+    };
+    try {
+      // --- Part A + B: Mode 14 battle anti-cheat & CS 70 direct-invite mid-match guards ---
+      const h = await loginAndEnterChannel(srv80, "p80_h", "pw1234", 1);
+      const g1 = await loginAndEnterChannel(srv80, "p80_g1", "pw1234", 1);
+      const g2 = await loginAndEnterChannel(srv80, "p80_g2", "pw1234", 1);
+      const idle = await loginAndEnterChannel(srv80, "p80_idle", "pw1234", 1);
+      try {
+        const cr = PacketWriter.withOpcode(75, 2);
+        cr.str("p80mode14"); cr.str(""); cr.u8(14); cr.u8(1); cr.u8(0);
+        h.chClient.send(cr);
+        const r82 = (await h.chClient.waitOpcode(82, 1000)).reader;
+        expect(r82.u8()).toBe(0);
+        const rid = r82.u16();
+        const rkey = r82.u32();
+
+        for (const g of [g1, g2]) {
+          const jr = PacketWriter.withOpcode(76, 2);
+          jr.u16(rid); jr.u32(rkey); jr.u8(0); jr.u8(1); jr.u8(0);
+          g.chClient.send(jr);
+          expect((await g.chClient.waitOpcode(83, 1000)).reader.u8()).toBe(0);
+          await h.chClient.waitOpcode(103, 1000);
+        }
+        const tmH = PacketWriter.withOpcode(87, 2); tmH.u8(0x00); h.chClient.send(tmH);
+        const tm1 = PacketWriter.withOpcode(87, 2); tm1.u8(0x01); g1.chClient.send(tm1);
+        const tm2 = PacketWriter.withOpcode(87, 2); tm2.u8(0x01); g2.chClient.send(tm2);
+        for (const g of [g1, g2]) {
+          const rdy = PacketWriter.withOpcode(85, 2); rdy.u8(1);
+          g.chClient.send(rdy);
+        }
+        await pingSync(h.chClient, 10);
+        await pingSync(g1.chClient, 11);
+        await pingSync(g2.chClient, 1);
+
+        h.chClient.send(PacketWriter.withOpcode(93, 2));
+        await h.chClient.waitOpcode(115, 1000);
+        await g1.chClient.waitOpcode(115, 1000);
+        await g2.chClient.waitOpcode(115, 1000);
+        for (const c of [h, g1, g2]) c.chClient.send(PacketWriter.withOpcode(130, 2));
+        await h.chClient.waitOpcode(137, 1000);
+        await g1.chClient.waitOpcode(137, 1000);
+        await g2.chClient.waitOpcode(137, 1000);
+        await drainOps(h.chClient);
+        await drainOps(g1.chClient);
+        await drainOps(g2.chClient);
+        await drainOps(idle.chClient);
+
+        const rm = srv80.world.getRoom(1, rid)!;
+        expect(rm.matchStarted).toBe(true);
+
+        // (A1) Non-host alive trapped player cannot free themselves with CS 145 in single-life OR Survival mode
+        rm.slots[1]!.trapped = true;
+        const esc14 = PacketWriter.withOpcode(145, 2); esc14.u8(1);
+        g1.chClient.send(esc14);
+        await pingSync(g1.chClient, 2);
+        expect(rm.slots[1]!.trapped).toBe(true);
+        expect(await h.chClient.nextPacket(25).then((p) => p.opcode, () => null)).toBeNull();
+
+        rm.gameMode = 10; // Survival
+        const esc10 = PacketWriter.withOpcode(145, 2); esc10.u8(1);
+        g1.chClient.send(esc10);
+        await pingSync(g1.chClient, 3);
+        expect(rm.slots[1]!.trapped).toBe(true);
+        expect(await h.chClient.nextPacket(25).then((p) => p.opcode, () => null)).toBeNull();
+        rm.gameMode = 14;
+        rm.slots[1]!.trapped = false;
+
+        // (A2) Non-host CS 114 / CS 127 / CS 155 are strictly rejected (host-only script/NPC authority)
+        const nh114 = PacketWriter.withOpcode(114, 2);
+        nh114.u16(1); nh114.u16(2); nh114.u16(0);
+        g1.chClient.send(nh114);
+        const nh127 = PacketWriter.withOpcode(127, 2); nh127.u8(3);
+        g1.chClient.send(nh127);
+        const nh155 = PacketWriter.withOpcode(155, 2);
+        nh155.u16(99); nh155.u8(4); nh155.u8(5); nh155.u8(1);
+        g1.chClient.send(nh155);
+        await pingSync(g1.chClient, 4);
+        expect(await h.chClient.nextPacket(25).then((p) => p.opcode, () => null)).toBeNull();
+
+        // (A3) Non-host CS 138 & CS 128 still relay SC 180 / SC 169, but must NOT inflate Mode 14 score counters
+        const nh138 = PacketWriter.withOpcode(138, 2); nh138.u16(901); nh138.u32(1);
+        g1.chClient.send(nh138);
+        expect((await h.chClient.waitOpcode(180, 1000)).reader.u16()).toBe(901);
+        expect(rm.stageClearNpcKills.size).toBe(0);
+
+        const nh128 = PacketWriter.withOpcode(128, 2); nh128.u8(1);
+        g1.chClient.send(nh128);
+        expect((await h.chClient.waitOpcode(169, 1000)).reader.u8()).toBe(1);
+        expect(rm.stageClearWave).toBe(0);
+
+        // (A4) Host CS 114 / 127 / 155 / 138 / 128 all succeed and record Mode 14 counters
+        await drainOps(g2.chClient);
+        const h114 = PacketWriter.withOpcode(114, 2); h114.u16(7); h114.u16(8); h114.u16(0);
+        h.chClient.send(h114);
+        await g2.chClient.waitOpcode(154, 1000);
+        const h127 = PacketWriter.withOpcode(127, 2); h127.u8(4);
+        h.chClient.send(h127);
+        await g2.chClient.waitOpcode(160, 1000);
+        const h155 = PacketWriter.withOpcode(155, 2); h155.u16(55); h155.u8(2); h155.u8(3); h155.u8(1);
+        h.chClient.send(h155);
+        await g2.chClient.waitOpcode(270, 1000);
+        const h138 = PacketWriter.withOpcode(138, 2); h138.u16(902); h138.u32(1);
+        h.chClient.send(h138);
+        await g2.chClient.waitOpcode(180, 1000);
+        const h128 = PacketWriter.withOpcode(128, 2); h128.u8(1);
+        h.chClient.send(h128);
+        await g2.chClient.waitOpcode(169, 1000);
+        expect([...rm.stageClearNpcKills]).toEqual([902]);
+        expect(rm.stageClearWave).toBe(1);
+
+        // (A5) Eliminate g1 (slot 1); all 10 dead-player ghost actions are dropped silently
+        const kill1 = PacketWriter.withOpcode(113, 2);
+        kill1.u8((0x04 << 4) | 1); kill1.u16(50); kill1.u16(50); kill1.u8(0); kill1.u8(0);
+        h.chClient.send(kill1);
+        await h.chClient.waitOpcode(147, 1000);
+        expect(rm.slots[1]!.alive).toBe(false);
+        expect(rm.matchSettled).toBe(false);
+        await drainOps(h.chClient);
+        await drainOps(g1.chClient);
+        await drainOps(g2.chClient);
+
+        const sendBattleBatch = (c: TestClient, slot: number) => {
+          const p116 = PacketWriter.withOpcode(116, 2); p116.u16(10); p116.u16(slot); c.send(p116);
+          const p121 = PacketWriter.withOpcode(121, 2); p121.u8(1); c.send(p121);
+          const p122 = PacketWriter.withOpcode(122, 2); p122.u8(slot); p122.u8(1); p122.u8(2); p122.u8(3); c.send(p122);
+          const p126 = PacketWriter.withOpcode(126, 2); p126.u8(4); p126.u8(5); p126.u8(slot); p126.u8(1); c.send(p126);
+          const p129 = PacketWriter.withOpcode(129, 2); p129.u8(slot); p129.u8(2); p129.u8(3); c.send(p129);
+          const p135 = PacketWriter.withOpcode(135, 2); for (let i = 0; i < 6; i++) p135.u8(i + 1); c.send(p135);
+          const p138 = PacketWriter.withOpcode(138, 2); p138.u16(903); p138.u32(7); c.send(p138);
+          const p143 = PacketWriter.withOpcode(143, 2); p143.u8(slot); p143.u8(1); p143.u8(2); p143.u8(3); c.send(p143);
+          const p147 = PacketWriter.withOpcode(147, 2); p147.u8(4); c.send(p147);
+          const p159 = PacketWriter.withOpcode(159, 2); p159.u8(slot); p159.u16(1); p159.u16(2); c.send(p159);
+        };
+        sendBattleBatch(g1.chClient, 1);
+        await pingSync(g1.chClient, 5);
+        expect(await h.chClient.nextPacket(30).then((p) => p.opcode, () => null)).toBeNull();
+
+        // Alive g2 (slot 2) sends the exact same 10 packets -> all 10 succeed!
+        sendBattleBatch(g2.chClient, 2);
+        for (const expectedOp of [152, 148, 184, 184, 157, 174, 180, 183, 186, 279]) {
+          await h.chClient.waitOpcode(expectedOp, 1000);
+        }
+        expect(rm.stageClearNpcKills.has(903)).toBe(false); // g2 is non-host
+
+        // (B) CS 70 direct invite: non-0 kind=3 cannot bypass target AskExBusy, and playing sender gets AskExBusy
+        await drainOps(g2.chClient);
+        await drainOps(idle.chClient);
+        const bypass70 = PacketWriter.withOpcode(70, 2);
+        bypass70.u8(3); bypass70.str("p80_g2");
+        idle.chClient.send(bypass70);
+        const bRes = (await idle.chClient.waitOpcode(76, 1000)).reader;
+        expect(bRes.u8()).toBe(8); // AskExBusy
+        expect(bRes.str()).toBe("p80_g2");
+        expect(await g2.chClient.nextPacket(25).then((p) => p.opcode, () => null)).toBeNull();
+
+        for (const k of [0, 5]) {
+          const fromMatch = PacketWriter.withOpcode(70, 2);
+          fromMatch.u8(k); fromMatch.str("p80_idle");
+          g2.chClient.send(fromMatch);
+          const sRes = (await g2.chClient.waitOpcode(76, 1000)).reader;
+          expect(sRes.u8()).toBe(8); // AskExBusy
+          expect(sRes.str()).toBe("p80_idle");
+        }
+        expect(await idle.chClient.nextPacket(25).then((p) => p.opcode, () => null)).toBeNull();
+
+        // Decline reply (kind=2) remains allowed
+        const dec70 = PacketWriter.withOpcode(70, 2);
+        dec70.u8(2); dec70.str("p80_idle");
+        g2.chClient.send(dec70);
+        const dRes = (await idle.chClient.waitOpcode(76, 1000)).reader;
+        expect(dRes.u8()).toBe(2);
+        expect(dRes.str()).toBe("p80_g2");
+      } finally {
+        h.chClient.close();
+        g1.chClient.close();
+        g2.chClient.close();
+        idle.chClient.close();
+      }
+
+      // --- Part C: C->S 100 duplicate exchange confirm dedup (channel 4, type=128) ---
+      const exA = await loginAndEnterChannel(srv80, "p80_exa", "pw1234", 4);
+      const exB = await loginAndEnterChannel(srv80, "p80_exb", "pw1234", 4);
+      try {
+        const crEx = PacketWriter.withOpcode(75, 2);
+        crEx.u8(0); crEx.str("p80trade"); crEx.u8(1); crEx.u8(0); // subFlag=0 (CExchangeStage, no password)
+        exA.chClient.send(crEx);
+        const ex82 = (await exA.chClient.waitOpcode(82, 1000)).reader;
+        expect(ex82.u8()).toBe(0);
+        expect(ex82.u8()).toBe(0); // isChatting=0
+        const exRid = ex82.u16();
+        const exRkey = ex82.u32();
+
+        const jrEx = PacketWriter.withOpcode(76, 2);
+        jrEx.u16(exRid); jrEx.u32(exRkey); jrEx.u8(0); jrEx.u8(1); jrEx.u8(0);
+        exB.chClient.send(jrEx);
+        expect((await exB.chClient.waitOpcode(83, 1000)).reader.u8()).toBe(0);
+        await exA.chClient.waitOpcode(103, 1000);
+        await drainOps(exA.chClient);
+        await drainOps(exB.chClient);
+
+        // exA locks 100 Lucci offer
+        const offA = PacketWriter.withOpcode(100, 2);
+        offA.u8(3); offA.u32(100); offA.u8(0);
+        exA.chClient.send(offA);
+        await exB.chClient.waitOpcode(130, 1000);
+        await drainOps(exB.chClient);
+
+        // exA sends action=4 (confirm) TWICE -> exB sees exactly ONE SC 129(4, "p80_exa")
+        const cfmA1 = PacketWriter.withOpcode(100, 2); cfmA1.u8(4); exA.chClient.send(cfmA1);
+        const cfmA2 = PacketWriter.withOpcode(100, 2); cfmA2.u8(4); exA.chClient.send(cfmA2);
+        const first129 = (await exB.chClient.waitOpcode(129, 1000)).reader;
+        expect(first129.u8()).toBe(4);
+        expect(first129.str()).toBe("p80_exa");
+        await pingSync(exA.chClient, 6);
+        expect(await exB.chClient.nextPacket(25).then((p) => p.opcode, () => null)).toBeNull();
+
+        // exB locks 0 Lucci and confirms -> atomic trade completes (SC 129 case 10)
+        const offB = PacketWriter.withOpcode(100, 2);
+        offB.u8(3); offB.u32(0); offB.u8(0);
+        exB.chClient.send(offB);
+        await exA.chClient.waitOpcode(130, 1000);
+        // exB changing offer resets exA's confirm (anti-bait-and-switch), so both confirm cleanly now
+        const cfmA3 = PacketWriter.withOpcode(100, 2); cfmA3.u8(4); exA.chClient.send(cfmA3);
+        await exB.chClient.waitOpcode(129, 1000);
+        await drainOps(exA.chClient);
+        const cfmB = PacketWriter.withOpcode(100, 2); cfmB.u8(4); exB.chClient.send(cfmB);
+        const done129 = (await exA.chClient.waitOpcode(129, 1000)).reader;
+        expect(done129.u8()).toBe(10);
+        expect(srv80.db.getCharacterByNickname("p80_exa")!.lucci).toBe(4_900);
+        expect(srv80.db.getCharacterByNickname("p80_exb")!.lucci).toBe(5_100);
+      } finally {
+        exA.chClient.close();
+        exB.chClient.close();
+      }
+    } finally {
+      srv80.stop();
+    }
+  });
 });

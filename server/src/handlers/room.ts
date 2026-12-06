@@ -1420,7 +1420,8 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
   }
 
   if (action === 4 && mySlot.exchangeOffer) {
-    if (!otherSlot) return;
+    if (!otherSlot || otherSlot.session?.closed) return;
+    if (mySlot.exchangeOffer.confirmed && !otherSlot.exchangeOffer?.confirmed) return;
     mySlot.exchangeOffer.confirmed = true;
     const myChar = world.db.getCharacterById(mySlot.charId);
     if (otherSlot?.exchangeOffer?.confirmed && otherSlot.charId !== mySlot.charId) {
