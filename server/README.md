@@ -232,3 +232,5 @@ Before launching the original TW v34 `CA.exe` against this server on Windows (ke
 7. **Toolchain note**: `server/package.json` uses `typescript 7.1.1-rc` (checked `npm view typescript dist-tags`: `latest` is `7.0.2`, `rc` is `7.1.1-rc`; no newer stable `7.1.x` exists yet).
 
 
+
+Phase 170 applies the same Bula sub-tile-to-parent conversion with or without map assets, using stock `26×45` sub-tile bounds when no grid is available. This fixes inconsistent relay and scoring coordinates, **not** the full original Bula capture/weighted scoring rules; timeout settlement remains an approximation (audit item 23). Custom maps without assets use the stock conservative fallback.

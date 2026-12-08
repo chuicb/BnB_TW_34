@@ -1,10 +1,10 @@
-# TW v34 伺服器缺口與硬編碼盤點（Phase 166–168）
+# TW v34 伺服器缺口與硬編碼盤點（Phase 166–170）
 
 ## 範圍與結論
 
 本輪對照 `server/src`（37 個 TypeScript 檔）、`handlers/router.ts`、兩份 C→S 協定文件、`CA.exe.c` 的相關讀寫函式，以及既有自動測試。這是目前**已辨識的問題／風險清單**，不是對整個反編譯客戶端的形式驗證，也不表示列外沒有缺陷。
 
-以「可獨立追蹤的審查項目」分組，本表共 **21 項：9 項已修（Phase 166、167 各 3 項，168 為 2 項，169 為 1 項）、6 項未完成／整合限制、3 類刻意保留的常數、3 項部署／信任邊界**。分組數不是所有 bug 或所有數字字面值的總數。未完成項不應被計入已實作功能。
+以「可獨立追蹤的審查項目」分組，本表共 **23 項：10 項已修（Phase 166、167 各 3 項，168 為 2 項，169、170 各 1 項）、7 項未完成／整合限制、3 類刻意保留的常數、3 項部署／信任邊界**。分組數不是所有 bug 或所有數字字面值的總數。未完成項不應被計入已實作功能。
 
 交叉檢查：從 `03_CS_GENERAL_AND_GAME.md` 的標題及 `04_CS_EXTENDED.md` 的表格抽取，共有 **235 個不同 C→S opcode**，與 router 的 **235 個數字 case** 相符，無文件有而 router 沒有的編號。然而部分 case 刻意忽略，部分只回覆相容資料；**有 case 不等於完整實作**。235 包含未使用的 C→S 119 說明；扣除該項後為文件索引所列的 234 個活躍 opcode（一般／核心 120 + 擴充 114）。不要把含保留條目的靜態計數誤認為額外已完成的功能。
 
@@ -33,6 +33,14 @@
 | 19 | 缺陷：Phase 168 已修 | `game.ts handleInteractiveTile`（C→S 121 → S→C 148）只在有 collision grid 時檢查 `dir <=3`。`sub_5177BC` 將 dir 交給 `sub_439C25`，之後 `CGODart::sub_43E6FF` 直接使用 `dword_8C81BC/C0[2*dir]`。這是客戶端方向表邊界，不是可選的地圖碰撞檢查。現在無 assets 也拒絕 4..255；#192 逐一送入這 252 個值，確認不會廣播且 rejected 計數精確 +252，同時 0..3 保持完整欄位回覆。修前首個收到的方向為非法 4。 |
 | 20 | 缺陷：Phase 168 已修 | `game.ts handleSlideBomb`（C→S 135 → S→C 174）未驗證 packed 低四位的 acting bomber 及高四位方向。`sub_51260C` 發送本地槽位與方向；`sub_519A3A → sub_45ECE2` 將高四位存為方向，`sub_45ED7C` 直接用其索引方向向量表。現在 actor 必須為發起 session 所控制的存活、已佔用 `<8` 玩家／host AI，dir 限 0..3，與 kick 共用 actor 驗證以防漂移。#193 修前首個收到冒充 host 的 packed=0；修後拒絕冒充／空槽／死亡 actor／4..15 方向，保留四種合法方向與合成 2P／host AI 控制分支。 |
 | 21 | 缺陷：Phase 169 已修 | 交叉比對 client vtable 與 sender/receiver 後修正三處錯接：CS 122 (actor, flags, y, x) → SC 149 (flags, y, x)；CS 124 (y, x, actor/dir) → SC 157；CS 129 是競速圈數／checkpoint 回報，不再錯送 SC 157。#194 驗證欄位、flags、方向與 actor 邊界。伺服器仍未建立權威地面狀態或競速路線／計分，真實 Windows 客戶端效果尚待驗證。 |
+
+| 22 | 缺陷：Phase 170 已修 | 無地圖資源時 CS 139 曾把 `(subY,subX)` 當作父格 `(x,y)`，錯誤記分並轉送超出 26×45 的子格；有效右側子格亦不能正確記分。有／無 grid 現均將 `(subY,subX)` 映射到 `(floor(subX/3),floor(subY/2))`，無 grid 使用原版 battle 地圖 15×13 作回退，無效項不廣播或記分；有 grid 時仍過濾靜態牆。#195 修前轉送 5 筆（應為 2），修後檢查邊界、同父格去重、CS 140 覆寫與全無效封包。自訂地圖無 assets 時僅有保守回退，不代表已知其真實尺寸。 |
+| 23 | 功能：部分實作 | Mode 2 timeout 仍依伺服器 parent-tile ownership 近似計分；client `sub_531842` 對 capture 計算 `tileCnt × multiplier` 並更新分數，其他染色、圍地、區域權重和地圖狀態邏輯未完整重建。不能宣稱目前計分、勝負或抗作弊與原版一致；應在掌握完整規則與測試資料後另行實作。 |
+
+## Phase 170 驗證
+
+- 完整回歸：**215 pass / 0 fail / 47,958 expect()**（Bun 1.4.5、3 個測試檔）；typecheck、check-config（Fx 地圖／theme **12/12**）、`git diff --check` 通過。
+- 新 #195 在無 collision assets 的情境檢查有效與越界子格、父格轉換及 CS 140 的座標一致性；舊 #94/#139 的樣本已依客戶端子格座標修正。合成封包不等同原版 Windows 效果驗證。
 
 ## Phase 168 驗證
 

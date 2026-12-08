@@ -488,7 +488,7 @@
 - `sub_5FC494` (`L448168`): `u16 objId`, `u32 eventVal`
 
 ### `139` (`0x008B`) — 染色／塗鴉子格回報（Mode 2 `CBulaComponent`）
-- `sub_514BC6` (`L244629`): `u8 slotIdx`, `u8 count`, **`count × (u8 subY, u8 subX)`**（子格解析度為 **`(2×height) × (3×width)`** = `26×45`（`sub_5329D7` `L272026`、`sub_533AE9` `L273046` 步幅 `1530/34=45`）；父格座標 `tileY = subY >> 1, tileX = floor(subX / 3)`）
+- `sub_514BC6` (`L244629`): `u8 slotIdx`, `u8 count`, **`count × (u8 subY, u8 subX)`**（子格解析度為 **`(2×height) × (3×width)`** = `26×45`（`sub_5329D7` `L272026`、`sub_533AE9` `L273046` 步幅 `1530/34=45`）；父格座標 `tileY = subY >> 1, tileX = floor(subX / 3)`）；無 grid 時使用原版 `26×45` 邊界，計分仍為父格佔有近似而非完整原版規則。
 
 ### `140` (`0x008C`) — 區域佔領與道具更新（Host）
 - `sub_533807` (`L272997`): `u8 slot`, `u8 tileCnt`, `tileCnt × (u8 y [0..12], u8 x [0..14])`, `u8 objCnt`, **`objCnt × (u8 type [0..115], u8 objY, u8 objX)`**（`sub_531842` `L270846..270888` 堆疊點陣 `v22[196]` 固定 `13×15 = 195`，並呼叫 `sub_52677D` `L259954` 步幅 `3213/63=51`）

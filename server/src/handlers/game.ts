@@ -1763,8 +1763,8 @@ function recordBulaTile(
     if (liveGrid.staticMask[y * liveGrid.width + x] !== 0) return false;
   }
   if (room.gameMode !== 2) return true;
-  // All 569 TW v34 battle maps are 15x13; reject off-map coords (>= 32) so clients cannot win Bula via unpaintable fake tiles.
-  if (x < 0 || y < 0 || x >= 32 || y >= 32) return false;
+  // All stock TW v34 battle maps are 15x13; without a grid use that conservative fallback.
+  if (!liveGrid && (x < 0 || y < 0 || x >= TW_V34_BATTLE_MAP_WIDTH || y >= TW_V34_BATTLE_MAP_HEIGHT)) return false;
   const owner = room.slots[slotIdx];
   if (!owner || (owner.state !== "player" && owner.state !== "ai")) return false;
   const key = ((y & 0xff) << 8) | (x & 0xff);
@@ -1811,26 +1811,22 @@ export function handlePaintTiles(world: WorldState, session: ClientSession, r: P
   for (let i = 0; i < cnt; i++) {
     const b0 = r.u8();
     const b1 = r.u8();
-    if (liveGrid) {
-      const subY = b0;
-      const subX = b1;
-      if (subY >= liveGrid.height * 2 || subX >= liveGrid.width * 3) {
-        world.metrics.mapTileRejected++;
-        continue;
-      }
-      const parentY = subY >> 1;
-      const parentX = Math.floor(subX / 3);
-      if (liveGrid.staticMask[parentY * liveGrid.width + parentX] !== 0) {
-        world.metrics.mapTileRejected++;
-        continue;
-      }
-      recordBulaTile(room, slotIdx, parentX, parentY, liveGrid);
-    } else {
-      recordBulaTile(room, slotIdx, b0, b1);
+    const width = liveGrid?.width ?? TW_V34_BATTLE_MAP_WIDTH;
+    const height = liveGrid?.height ?? TW_V34_BATTLE_MAP_HEIGHT;
+    if (b0 >= height * 2 || b1 >= width * 3) {
+      world.metrics.mapTileRejected++;
+      continue;
     }
+    const parentY = b0 >> 1;
+    const parentX = Math.floor(b1 / 3);
+    if (liveGrid && liveGrid.staticMask[parentY * width + parentX] !== 0) {
+      world.metrics.mapTileRejected++;
+      continue;
+    }
+    recordBulaTile(room, slotIdx, parentX, parentY, liveGrid);
     accepted.push([b0, b1]);
   }
-  if (liveGrid && cnt > 0 && accepted.length === 0) return;
+  if (cnt > 0 && accepted.length === 0) return;
   const w = PacketWriter.withOpcode(181, 3);
   w.u8(accepted.length);
   for (const [b0, b1] of accepted) {
@@ -2241,7 +2237,7 @@ export function checkAndSettleMatch(
     let timeoutWinner: number | null = null;
     if (activeSlots.length > 1 && activeTeams.size > 1) {
       if (room.gameMode === 2 && room.bulaTiles.size > 0) {
-        // CBulaComponent (mode=2): team owning strictly more painted/captured tiles wins on timeout.
+        // Approximation: parent-tile ownership, not the client’s full weighted Bula capture rules.
         const tileScores = new Map<number, number>();
         for (const teamId of room.bulaTiles.values()) {
           if (!activeTeams.has(teamId)) continue;

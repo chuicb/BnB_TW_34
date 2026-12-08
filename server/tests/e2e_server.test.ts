@@ -20922,12 +20922,12 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         await drain(a.chClient);
         await drain(b.chClient);
 
-        // Team 0 paints 3 tiles via CS 139: (1,1), (2,1), (3,1)
+        // Team 0 paints three parent tiles (y=1, x=1/2/3) via sub-tile coordinates
         const p139 = PacketWriter.withOpcode(139, 2);
         p139.u8(0); p139.u8(3);
-        p139.u8(1); p139.u8(1);
-        p139.u8(2); p139.u8(1);
-        p139.u8(3); p139.u8(1);
+        p139.u8(2); p139.u8(3);
+        p139.u8(2); p139.u8(6);
+        p139.u8(2); p139.u8(9);
         a.chClient.send(p139);
         await a.chClient.waitOpcode(181);
         await b.chClient.waitOpcode(181);
@@ -20979,9 +20979,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
 
         const bPaint = PacketWriter.withOpcode(139, 2);
         bPaint.u8(1); bPaint.u8(3);
-        bPaint.u8(5); bPaint.u8(5);
-        bPaint.u8(6); bPaint.u8(5);
-        bPaint.u8(7); bPaint.u8(5);
+        bPaint.u8(4); bPaint.u8(3);
+        bPaint.u8(6); bPaint.u8(3);
+        bPaint.u8(8); bPaint.u8(3);
         b.chClient.send(bPaint);
         await a.chClient.waitOpcode(181);
         await b.chClient.waitOpcode(181);
@@ -34893,7 +34893,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     }
   });
 
-  test("139) Phase 123: disabled Beanfun CS 4 zero-DB/zero-quota early reject, Bula off-map tile bounds (<32x32), allowRoomAction lobby S->C 85 anti-amplification & prune, and CS 89 AI tweak lobby broadcast skip", async () => {
+  test("139) Phase 123: disabled Beanfun CS 4 zero-DB/zero-quota early reject, Bula sub-tile and parent bounds, allowRoomAction lobby S->C 85 anti-amplification & prune, and CS 89 AI tweak lobby broadcast skip", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "bnb-p123-"));
     const srv123 = await startBnbServer(
       loadConfig({
@@ -35009,14 +35009,14 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv123.world.pruneRateLimitTrackers(seedNow);
       expect(srv123.world.roomActionAttemptsByAccount.has(hostAccId)).toBe(false);
 
-      // 4) Bula mode (gameMode=2) rejects off-map tile coords (>= 32) on both CS 139 and CS 140
+      // 4) Bula mode: CS 139 uses 26x45 sub-tiles, CS 140 uses 13x15 parents
       const st = PacketWriter.withOpcode(93, 2);
       st.u32(1);
       host.chClient.send(st);
       await host.chClient.waitOpcode(115);
       rm.matchStarted = true;
 
-      // CS 139: 3 off-map coords + 2 valid coords (14,12) & (31,31)
+      // CS 139: (0,32) and (14,12) are valid sub-tiles; the others are outside 26x45.
       const p139 = PacketWriter.withOpcode(139, 2);
       p139.u8(0).u8(5);
       p139.u8(32).u8(0);
@@ -35027,8 +35027,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       host.chClient.send(p139);
       await host.chClient.waitOpcode(181);
       expect(rm.bulaTiles.size).toBe(2);
-      expect(rm.bulaTiles.has((12 << 8) | 14)).toBe(true);
-      expect(rm.bulaTiles.has((31 << 8) | 31)).toBe(true);
+      expect(rm.bulaTiles.has((0 << 8) | 10)).toBe(true);
+      expect(rm.bulaTiles.has((7 << 8) | 4)).toBe(true);
       expect(rm.bulaTiles.has((200 << 8) | 200)).toBe(false);
 
       // CS 140 (wire order y, x): off-map (40, 5) ignored, valid (3, 4) recorded
@@ -44695,8 +44695,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(local.world.squareBombTimers.size).toBe(1);
     } finally { for (const c of clients) c.close(); local.stop(); }
   });
-  for (const [number, scenario] of [[192, "dart"], [193, "slide"], [194, "tile"]] as const) {
-    test(`${number}) Phase ${number === 194 ? 169 : 168}: ${scenario} wire validation without optional collision assets`, async () => {
+  for (const [number, scenario] of [[192, "dart"], [193, "slide"], [194, "tile"], [195, "paint"]] as const) {
+    test(`${number}) Phase ${number === 195 ? 170 : number === 194 ? 169 : 168}: ${scenario} wire validation without optional collision assets`, async () => {
       const local = await startBnbServer(loadConfig({ bindHost: "127.0.0.1", publicIp: "127.0.0.1",
         loginPort: 0, loginUdpPort: 0, channelPort: 0, shopPort: 0, squarePort: 0,
         udpRelayPort: 0, metricsPort: -1, dbPath: ":memory:", assetsDir: "", autoRegister: true,
@@ -44758,7 +44758,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
             host.chClient.send(slide(actor));
             expect((await guest.chClient.waitOpcode(174)).reader.u8()).toBe(actor);
           }
-        } else {
+        } else if (scenario === "tile") {
           // sub_453209 -> CGOGameBomber vtable+420 -> sub_45A142 ->
           // sub_518CAA sends CS 122(slot, groundFlags, y, x), not a box ID.
           const ground = (slot: number, flags: number) => PacketWriter.withOpcode(122, 2)
@@ -44796,6 +44796,33 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
             if (packet.opcode === 148) break;
             expect([149, 157]).not.toContain(packet.opcode);
           }
+        } else {
+          // 139 is subY/subX, while 140 reports parent tileY/tileX.
+          room.gameMode = 2;
+          room.bulaTiles.clear();
+          host.chClient.send(PacketWriter.withOpcode(139, 2).u8(0).u8(5)
+            .u8(25).u8(44) // valid last sub-tile -> parent (12,14)
+            .u8(24).u8(42) // same parent, no second score
+            .u8(26).u8(0).u8(0).u8(45).u8(31).u8(31));
+          const paint = (await guest.chClient.waitOpcode(181)).reader;
+          expect(paint.u8()).toBe(2);
+          expect([paint.u8(), paint.u8(), paint.u8(), paint.u8(), paint.u8(), paint.u8()])
+            .toEqual([25, 44, 0, 24, 42, 0]);
+          expect(paint.remaining).toBe(0);
+          expect(room.bulaTiles.size).toBe(1);
+          expect(room.bulaTiles.get((12 << 8) | 14)).toBe(0);
+          guest.chClient.send(PacketWriter.withOpcode(140, 2).u8(1).u8(1).u8(12).u8(14).u8(0));
+          await guest.chClient.waitOpcode(182);
+          expect(room.bulaTiles.size).toBe(1);
+          expect(room.bulaTiles.get((12 << 8) | 14)).toBe(1);
+          host.chClient.send(PacketWriter.withOpcode(139, 2).u8(0).u8(2).u8(26).u8(0).u8(0).u8(45));
+          host.chClient.send(PacketWriter.withOpcode(121, 2).u8(1));
+          while (true) {
+            const packet = await guest.chClient.nextPacket();
+            if (packet.opcode === 148) break;
+            expect(packet.opcode).not.toBe(181);
+          }
+          expect(room.bulaTiles.size).toBe(1);
         }
       } finally { for (const c of clients) c.close(); local.stop(); }
     });
