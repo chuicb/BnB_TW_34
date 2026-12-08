@@ -12,6 +12,7 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { TCPSocketListener } from "bun";
+import { MAX_CLIENT_CHANNELS } from "./codec/channelIdentity.ts";
 import { PROTOCOL_VERSION, type ServerConfig } from "./config.ts";
 import { encodeMultisvrAsset } from "./data/catalogs.ts";
 import { GameDatabase } from "./db/database.ts";
@@ -48,6 +49,10 @@ export interface RunningServer {
 }
 
 export async function startBnbServer(config: ServerConfig): Promise<RunningServer> {
+  // Fail before opening SQLite or listeners; sub_65D3FB allocates only 1024 entries.
+  if (config.channels.length > MAX_CLIENT_CHANNELS) {
+    throw new Error(`channels exceeds client limit of ${MAX_CLIENT_CHANNELS}`);
+  }
   const db = new GameDatabase(config.dbPath, {
     seedWelcomeCoupon: config.seedWelcomeCoupon,
     welcomeCoupon: config.welcomeCoupon,

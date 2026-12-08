@@ -133,7 +133,7 @@
 | `12, 20, 82, 83, 208, 261, 374` | — | 專屬覆寫 | `82`: 廣場 PK 開房回覆；`83`: PK 加入回覆（`0`=`u8, u16, u8, u8`）；其餘同共通／大廳 | 廣場共用封包 |
 | `327` | `0x0147` | `sub_5EACED` | `str mapName, str themeName, u32 serverTickMs` | **廣場地圖資訊**（`Map/<mapName>` 如 `Square01`、`Theme/<themeName>` 如 `Square`，對應 `C→S 366`） |
 | `328` | `0x0148` | `sub_5F08BF` → `5F08A0` | `u16 playerCnt, playerCnt × SquarePlayer` | **廣場初始全體玩家清單**（見下；本服精確計算序列化長度，僅送一包含自己的 328，溢出由後續 330 補齊） |
-| `330` | `0x014A` | `sub_5F0878` | `SquarePlayer` | **新玩家進入廣場** |
+| `330` | `0x014A` | `sub_5F0878` | `SquarePlayer` | **新玩家進入廣場**（`UserSummary` 條件尾欄依接收者當前 channelType 序列化） |
 | `331` | `0x014B` | `sub_5EAE0D` | `u16 slotIdx` | **玩家離開廣場** |
 | `332` | `0x014C` | `sub_5E9763` | `u16 cnt, cnt × raw(8)`（2×`u32_LE`: `slot\|(x<<16)`, `y\|(dir<<16)`） | **批次移動同步**（對應 `C→S 372`） |
 | `333` | `0x014D` | `sub_5E9803` | `u16 slot, u8 act, u16 itemId, u8 hasExtra, [if !=0: u8]` | 廣場表情動作（對應 `C→S 373`） |

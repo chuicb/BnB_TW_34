@@ -184,12 +184,15 @@ export function sendSquareBootstrap(world: WorldState, session: ClientSession, s
   p327.u32((world.squareGlobalState || Date.now()) >>> 0);
   session.send(p327);
 
-  // Notify existing square players about the new player via S->C 330 (sub_5F0878)
-  const joinPkt = buildSquarePlayerPacket(world, 330, sp);
-  if (joinPkt) {
-    for (const other of world.squarePlayers.values()) {
-      if (other.slotIdx !== slotIdx && !other.session.closed) other.session.send(joinPkt);
-    }
+  // UserSummary's ladder tail is selected by the receiving client's current
+  // channel, not the joining player's. A shared plaza can span channel types.
+  const packets = new Map<number, PacketWriter | null>();
+  for (const other of world.squarePlayers.values()) {
+    if (other.slotIdx === slotIdx || other.session.closed) continue;
+    const type = other.session.channelType;
+    if (!packets.has(type)) packets.set(type, buildSquarePlayerPacket(world, 330, sp, type));
+    const joinPkt = packets.get(type);
+    if (joinPkt) other.session.send(joinPkt);
   }
 }
 
@@ -972,7 +975,7 @@ export function handleSquareRoomShortcut(world: WorldState, session: ClientSessi
   session.send(go);
 }
 
-function buildSquarePlayerPacket(world: WorldState, opcode: number, sp: SquarePlayerState): PacketWriter | null {
+function buildSquarePlayerPacket(world: WorldState, opcode: number, sp: SquarePlayerState, channelType: number): PacketWriter | null {
   const ch =
     sp.session.players.find((pl) => pl.character.id === sp.charId)?.character ??
     world.db.getCharacterById(sp.charId);
@@ -985,7 +988,7 @@ function buildSquarePlayerPacket(world: WorldState, opcode: number, sp: SquarePl
     authKey: sp.authKey,
     character: ch,
     guildName: world.db.getGuildName(ch.guild_id),
-    channelType: sp.session.channelType,
+    channelType,
     charId: sp.selectedChar,
     teamOrColor: sp.teamOrColor,
     x: sp.x,

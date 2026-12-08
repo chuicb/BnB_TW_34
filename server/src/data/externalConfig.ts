@@ -5,6 +5,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { MAX_CLIENT_CHANNELS } from "../codec/channelIdentity.ts";
 import { MAX_SQUARE_PLAYER_SLOTS } from "../codec/clientLimits.ts";
 import { validateCoupleRingThresholds, validateGuildTierThresholds } from "../codec/structs.ts";
 import type {
@@ -727,6 +728,9 @@ export function parseExternalConfigJson(
   if (root.channels !== undefined) {
     if (!Array.isArray(root.channels) || root.channels.length === 0) {
       throw new Error("root.channels must be a non-empty array");
+    }
+    if (root.channels.length > MAX_CLIENT_CHANNELS) {
+      throw new Error(`root.channels exceeds client limit of ${MAX_CLIENT_CHANNELS}`);
     }
     const seenIds = new Set<number>();
     out.channels = root.channels.map((ch, i) => {

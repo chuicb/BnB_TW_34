@@ -14,6 +14,7 @@
  *   S->C 373  Square redirect (sub_4E789C: u8 1, u8 chType, u32 chId, u32 ipv4_host, u16 port)
  */
 
+import { channelWireIdentity } from "../codec/channelIdentity.ts";
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { clampFiniteUInt, isExchangeChannel, writeRoomListEntryBattle, writeUserSummary } from "../codec/structs.ts";
 import { ipv4ToHostU32 } from "../config.ts";
@@ -355,8 +356,11 @@ export function handleRequestSquareRedirect(world: WorldState, session: ClientSe
   session.prevRoomKey = 0;
   const w = PacketWriter.withOpcode(373, 3);
   w.u8(1); // v3 == 1 ok
-  w.u8(sqType); // sub_6214E5() ladder/square predicate matches 120 | 121
-  w.u32(sqId);
+  const wire = channelWireIdentity(world.config.channels, sqId);
+  // A configured entry must resolve through sub_65D050; the legacy no-entry
+  // fallback remains best-effort until a Square entry is present in the client list.
+  w.u8(wire?.group ?? sqType);
+  w.u32(wire?.ordinal ?? sqId);
   w.u32(ipv4ToHostU32(world.config.publicIp)); // host-order IPv4 (client calls htonl!)
   w.u16(world.config.squarePort);
   session.send(w);

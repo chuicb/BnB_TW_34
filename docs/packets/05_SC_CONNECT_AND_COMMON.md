@@ -104,7 +104,7 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 |---|---|---|---|---|---|
 | `5` | `0x0005` | Login | `sub_5D2FD8` | `u8 status`（`0`=可用 `ErrIdOk`, `1`=已存在 `ErrAlreadyId`, 其他=`ErrInCheckingId`；JP `status==0` 多 `u8`） | 檢查帳號重複結果 |
 | `6` | `0x0006` | Login | `sub_5D4D12` | `u8 status`（`0`=成功, `1`=已存在, 其他=`ErrInRegisteringId`） | 註冊／建角結果 |
-| `7` | `0x0007` | SelectServer / Lobby / Session / Credit | `5D7652`, `4E75E8`, `4D9281`, `4D4B07`, `4D861A` | `u8 code`：<br>**SelectServer**：`1`（或非下列錯誤碼）接 `u8 chType, u32 chId, u32 ipv4, u16 port`；`0`=ErrCannotConnect, `2`=PremiumRecommend, `4`=ErrVersionMisMatch, `5`=ErrServerNotActive, `11`=ErrCheckingServer, `12`=AdultOnlyCh, `13`=NexClubRegNotice, `14`=`str customMsg`, `15`=TournamentAlreadyStarted, `16`=2PCannotEnterTournament, `17`=TournamentChannelChecking<br>**Lobby/Session**：`u8 ok`（`!=0` 接 `u8 chType, u32 chId, u32 ipv4, u16 port`） | **頻道／伺服器轉移位址回覆**（收到後連向新 IP:Port 並送 `C→S 6`） |
+| `7` | `0x0007` | SelectServer / Lobby / Session / Credit | `5D7652`, `4E75E8`, `4D9281`, `4D4B07`, `4D861A` | `u8 code`：<br>**SelectServer**：`1`（或非下列錯誤碼）接 `u8 selectionGroup, u32 groupOrdinal, u32 ipv4, u16 port`；`0`=ErrCannotConnect, `2`=PremiumRecommend, `4`=ErrVersionMisMatch, `5`=ErrServerNotActive, `11`=ErrCheckingServer, `12`=AdultOnlyCh, `13`=NexClubRegNotice, `14`=`str customMsg`, `15`=TournamentAlreadyStarted, `16`=2PCannotEnterTournament, `17`=TournamentChannelChecking<br>**Lobby/Session**：`u8 ok`（`!=0` 接 `u8 selectionGroup, u32 groupOrdinal, u32 ipv4, u16 port`） | **頻道／伺服器轉移位址回覆**（收到後連向新 IP:Port 並送 `C→S 6`） |
 | `9` | `0x0009` | CStage | `sub_4DAA8D` | `u32 value` | 伺服器驗證／會話控制 |
 | `10` | `0x000A` | CStage | `sub_65D2A1` → `65CE39` | `u8 needUpdate`, *`[if != 0: SmartStream]`* | **伺服器／頻道清單**（後呼 `sub_661200`） |
 | `11` | `0x000B` | Login | `sub_5D3AB8` | `SmartStream`（內含 `str, u16, u16, u16, u8 mode, ...`） | 登入畫面公告／活動資訊 |
@@ -117,6 +117,8 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | `59` | `0x003B` | Login | `sub_5D59B3` | *`[HasFlag(11) TW=停用]`* `u8 code` (`0`=`str, str`) | 密碼變更回覆 |
 | `60` | `0x003C` | LoginChina | `sub_4AFEBF` | `u8 ok` | CN 驗證對話框結果 |
 | `357..359` | `0x165..0x167` | LoginChina | `5CF2CD, 5CF44A, 5D0728` | `357`: `u8 idx, 3×u8 coord`；`358`: `2×(u8 has, [u8, 3×u8])`；`359`: E-Key 挑戰 | CN 密保卡／E-Key 驗證請求 |
+
+> 頻道 SmartStream 每項 `name, u16 id` 後的兩個 `u8` 依 `sub_65D2A1 → sub_65D144` 分別是 **遊戲 channelType**（`sub_62132B`）及 **selectionGroup**（`sub_65D027`，`18` 映為 `10`）。`C→S 5`／`S→C 7` 使用 group 與同組零起始序號，由 `sub_65D050` 反查；非內部 id。`CChannelInfo::sub_65D3FB` 配置 1024 項，本服拒絕超過上限的設定。
 
 ---
 

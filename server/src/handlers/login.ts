@@ -23,6 +23,7 @@
  *   C->S 82  Channel lobby init ready -> S->C 256 (sub_4C51BC), room list (S->C 70 + 87[]), MOTD (S->C 21)
  */
 
+import { findChannelByWireIdentity } from "../codec/channelIdentity.ts";
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import {
   clampCoupleRingLevel,
@@ -944,9 +945,9 @@ export function handleRequestServerList(world: WorldState, session: ClientSessio
 /** C->S 5: select channel -> S->C 7 (sub_5D7652: host-order u32 IPv4 + port!). */
 export function handleSelectChannel(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 5) return;
-  const chType = r.u8();
-  const chId = r.u32();
-  const ch = world.getChannel(chId);
+  const chType = r.u8(); // selection group, not gameplay channelType
+  const chId = r.u32(); // zero-based ordinal among channels in that group
+  const ch = findChannelByWireIdentity(world.config.channels, chType, chId);
   const inPlayingMatch =
     session.roomId !== null &&
     Boolean(world.getRoom(session.roomChannelId ?? session.channelId, session.roomId)?.isPlaying);
@@ -979,13 +980,9 @@ export function handleSelectChannel(world: WorldState, session: ClientSession, r
     }
     capacityOk = otherUsers + session.players.length <= ch.maxUsers;
   }
-  // CS 6 bootstraps against the first configured Square channel, even if another
-  // Square entry was selected; do not approve a handoff that it would reject on level.
-  const squareAuthDef = ch.isSquare ? world.config.channels.find((c) => c.isSquare) : undefined;
   const levelOk = session.players.every((p) => {
     const level = world.db.getCharacterById(p.character.id)?.level ?? p.character.level;
-    return level >= ch.minLevel && level <= ch.maxLevel &&
-      (!squareAuthDef || (level >= squareAuthDef.minLevel && level <= squareAuthDef.maxLevel));
+    return level >= ch.minLevel && level <= ch.maxLevel;
   });
   if (!capacityOk || !levelOk) {
     sendDeny();
@@ -1008,8 +1005,8 @@ export function handleSelectChannel(world: WorldState, session: ClientSession, r
   const targetPort = ch.isSquare ? world.config.squarePort : (ch.port || world.config.channelPort);
   const w = PacketWriter.withOpcode(7, 3);
   w.u8(1); // ok = 1
-  w.u8(ch.channelType);
-  w.u32(ch.id);
+  w.u8(chType);
+  w.u32(chId);
   w.u32(ipv4ToHostU32(world.config.publicIp));
   w.u16(targetPort);
   session.send(w);
@@ -1157,7 +1154,8 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
   } else if (session.service === "square") {
     // Validate before removing an existing slot or evicting duplicate sessions. This
     // also applies to the direct Square fallback when no channel is configured.
-    const sqDef = world.config.channels.find((c) => c.isSquare);
+    const selected = world.getChannel(targetChannelId);
+    const sqDef = selected?.isSquare ? selected : world.config.channels.find((c) => c.isSquare);
     const levelOk = !sqDef || authed.every(
       (pl) => pl.character.level >= sqDef.minLevel && pl.character.level <= sqDef.maxLevel,
     );
@@ -1220,7 +1218,8 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
     clearOutboundSocialPending(world, offlineReplaced, session);
   }
   if (session.service === "square") {
-    const sq = world.config.channels.find((c) => c.isSquare);
+    const selected = world.getChannel(targetChannelId);
+    const sq = selected?.isSquare ? selected : world.config.channels.find((c) => c.isSquare);
     session.channelId = sq?.id ?? 99;
     session.channelType = sq?.channelType ?? 120;
     sendSquareBootstrap(world, session, squareSlot);

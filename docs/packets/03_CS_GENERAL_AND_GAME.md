@@ -55,8 +55,8 @@
 ### `5` (`0x0005`) — 請求選擇頻道／伺服器連線資訊
 - **呼叫點**：`sub_4C1124` (`L172184`)
 - **欄位**：
-  - `u8` `channelType`
-  - `u32` `channelId`
+  - `u8` `selectionGroup`（`sub_65D027`；將值 `18` 視為 `10`）
+  - `u32` `groupOrdinal`（`sub_65D0AB`：同 group 前面項目數，從 `0` 起；**不是**伺服器內部 `ChannelDef.id`）
   - *`[if HasFlag(5), TW=停用]`* `u16` `pcBangOrSubId`
 
 ### `6` (`0x0006`) — 會話轉移驗證（切換頻道／商場／廣場／市集 Token Auth）

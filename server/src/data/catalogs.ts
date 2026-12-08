@@ -8,6 +8,7 @@
 import { randomInt } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { MAX_CLIENT_CHANNELS } from "../codec/channelIdentity.ts";
 import { effectiveSquareCapacity } from "../codec/clientLimits.ts";
 import {
   type EncodedSmartStream,
@@ -968,16 +969,21 @@ export function expandPackageItems(
 
 /** Build S->C 10 channel list SmartStream matching CA.exe sub_65CCC7. */
 export function encodeChannelListStream(channels: ChannelDef[]): EncodedSmartStream {
+  if (channels.length > MAX_CLIENT_CHANNELS) {
+    throw new Error(`channels exceeds client limit of ${MAX_CLIENT_CHANNELS}`);
+  }
   const s = new SmartStreamWriter(512);
-  const count = Math.min(0xffff, channels.length);
+  const count = channels.length;
   const squareCapacity = effectiveSquareCapacity(channels);
   s.u16(count);
   for (let i = 0; i < count; i++) {
     const ch = channels[i]!;
     s.str(ch.name);
     s.u16(ch.id);
-    s.u8(ch.serverGroup);
+    // sub_65D2A1 -> sub_65D144 stores the first byte as the gameplay
+    // channel type (sub_62132B) and the second as the selection group.
     s.u8(ch.channelType);
+    s.u8(ch.serverGroup);
     s.u16(ch.isSquare ? squareCapacity : ch.maxUsers);
     s.u8(0); // subTypeA
     s.u8(i % 5); // subIdx (avoid /5==1 && chType==10 remap)

@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Socket } from "bun";
+import { channelWireIdentity } from "../src/codec/channelIdentity.ts";
 import { encodeCp950, hasUnencodableCp950, truncateCp950 } from "../src/codec/cp950.ts";
 import { oleDateToUnixMs, PacketReader, PacketWriter, unixMsToOleDate } from "../src/codec/packet.ts";
 import { decodeSmartStream, SmartStreamReader, SmartStreamWriter } from "../src/codec/smartStream.ts";
@@ -72,6 +73,7 @@ import { broadcastRoomDelete, resolveMatchSlotCharId } from "../src/handlers/roo
 import {
   DEFAULT_MAPS,
   DEFAULT_SHOP_ITEMS,
+  encodeChannelListStream,
   encodeItemCatalogStream,
   encodePackageMapStream,
   encodeShopStockStream,
@@ -410,15 +412,14 @@ async function loginAndEnterChannel(
   expect(p12.reader.remaining).toBe(0);
 
   // C->S 5: select channel -> S->C 7 (host-order u32 IPv4!)
-  const sel = PacketWriter.withOpcode(5, 2);
-  sel.u8(1);
-  sel.u32(channelId);
+  const wire = channelWireIdentity(srv.config.channels, channelId)!;
+  const sel = PacketWriter.withOpcode(5, 2).u8(wire.group).u32(wire.ordinal);
   lc.send(sel);
 
   const p7 = await lc.waitOpcode(7);
   expect(p7.reader.u8()).toBe(1);
-  p7.reader.u8(); // chType
-  expect(p7.reader.u32()).toBe(channelId);
+  expect(p7.reader.u8()).toBe(wire.group);
+  expect(p7.reader.u32()).toBe(wire.ordinal);
   expect(p7.reader.u32()).toBe(0x7f000001); // 127.0.0.1 host byte order!
   const chPort = p7.reader.u16();
   expect(chPort).toBe(srv.ports.channelTcp);
@@ -13654,15 +13655,15 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         expect((await loginDual.waitOpcode(4)).reader.u8()).toBe(0);
 
         const selDual = PacketWriter.withOpcode(5, 2);
-        selDual.u8(1);
-        selDual.u32(1); // ch1 has 1/2 -> 2P needs 2 slots (1+2=3 > 2)!
+        selDual.u8(channelWireIdentity(srv52.config.channels, 1)!.group);
+        selDual.u32(channelWireIdentity(srv52.config.channels, 1)!.ordinal); // ch1 has 1/2 -> 2P needs 2 slots (1+2=3 > 2)!
         loginDual.send(selDual);
         expect((await loginDual.waitOpcode(7)).reader.u8()).toBe(0);
 
         // Channel 2 has plenty of space -> 2P succeeds there
         const selDualOk = PacketWriter.withOpcode(5, 2);
-        selDualOk.u8(1);
-        selDualOk.u32(2);
+        selDualOk.u8(channelWireIdentity(srv52.config.channels, 2)!.group);
+        selDualOk.u32(channelWireIdentity(srv52.config.channels, 2)!.ordinal);
         loginDual.send(selDualOk);
         expect((await loginDual.waitOpcode(7)).reader.u8()).toBe(1);
 
@@ -16064,7 +16065,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         srv59.world.sessions.add(ghost);
 
         const sel = PacketWriter.withOpcode(5, 2);
-        sel.u8(1).u32(2);
+        sel.u8(channelWireIdentity(srv59.config.channels, 2)!.group).u32(channelWireIdentity(srv59.config.channels, 2)!.ordinal);
         lc.send(sel);
         const r7 = (await lc.waitOpcode(7)).reader;
         expect(r7.u8()).toBe(1); // accepted despite closed ghost filling maxUsers=1!
@@ -17956,12 +17957,12 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         lc.send(lg);
         await lc.waitOpcode(12);
         // lv1 denied on ch 3 (minLevel=5)
-        const s5a = PacketWriter.withOpcode(5, 2); s5a.u8(10); s5a.u32(3);
+        const s5a = PacketWriter.withOpcode(5, 2); s5a.u8(channelWireIdentity(srv67.config.channels, 3)!.group); s5a.u32(channelWireIdentity(srv67.config.channels, 3)!.ordinal);
         lc.send(s5a);
         expect((await lc.waitOpcode(7)).reader.u8()).toBe(0);
         // Promote via adminCli without re-login -> ch 3 now allowed!
         await runAdminCommand(srv67.db, ["set-level", "p67_gnan", "10"]);
-        const s5b = PacketWriter.withOpcode(5, 2); s5b.u8(10); s5b.u32(3);
+        const s5b = PacketWriter.withOpcode(5, 2); s5b.u8(channelWireIdentity(srv67.config.channels, 3)!.group); s5b.u32(channelWireIdentity(srv67.config.channels, 3)!.ordinal);
         lc.send(s5b);
         expect((await lc.waitOpcode(7)).reader.u8()).toBe(1);
       } finally {
@@ -22193,7 +22194,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         sqSessA.channelId = 1;
 
         const selSqFull = PacketWriter.withOpcode(5, 2);
-        selSqFull.u8(120); selSqFull.u32(9);
+        selSqFull.u8(channelWireIdentity(srv82.config.channels, 9)!.group); selSqFull.u32(channelWireIdentity(srv82.config.channels, 9)!.ordinal);
         b.chClient.send(selSqFull);
         expect((await b.chClient.waitOpcode(7, 1000)).reader.u8()).toBe(0); // rejected: Square full (1/1)
 
@@ -22202,7 +22203,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         await Bun.sleep(40);
 
         const selSqOk = PacketWriter.withOpcode(5, 2);
-        selSqOk.u8(120); selSqOk.u32(9);
+        selSqOk.u8(channelWireIdentity(srv82.config.channels, 9)!.group); selSqOk.u32(channelWireIdentity(srv82.config.channels, 9)!.ordinal);
         b.chClient.send(selSqOk);
         expect((await b.chClient.waitOpcode(7, 1000)).reader.u8()).toBe(1); // now allowed
 
@@ -31782,7 +31783,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(sqSessA.squareSlot).toBeGreaterThanOrEqual(0);
 
       const selSqB1 = PacketWriter.withOpcode(5, 2);
-      selSqB1.u8(120).u32(99);
+      selSqB1.u8(channelWireIdentity(srv115.config.channels, 99)!.group).u32(channelWireIdentity(srv115.config.channels, 99)!.ordinal);
       uB.chClient.send(selSqB1);
       expect((await uB.chClient.waitOpcode(7)).reader.u8()).toBe(0); // full while sqA stands on floor
 
@@ -31792,7 +31793,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(sqSessA.squareSlot).toBe(-1);
       expect(sqSessA.channelId).toBe(99);
       const selSqB2 = PacketWriter.withOpcode(5, 2);
-      selSqB2.u8(120).u32(99);
+      selSqB2.u8(channelWireIdentity(srv115.config.channels, 99)!.group).u32(channelWireIdentity(srv115.config.channels, 99)!.ordinal);
       uB.chClient.send(selSqB2);
       expect((await uB.chClient.waitOpcode(7)).reader.u8()).toBe(1);
 
@@ -31813,14 +31814,14 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       // 2) CS 388/389 detached & cross-channel ACL bypass blocking
       // uA on ch1 sends CS 5(ch2) while ch2 is open -> sets tok.previousChannelId = 2
       const selCh2A = PacketWriter.withOpcode(5, 2);
-      selCh2A.u8(10).u32(2);
+      selCh2A.u8(channelWireIdentity(srv115.config.channels, 2)!.group).u32(channelWireIdentity(srv115.config.channels, 2)!.ordinal);
       uA.chClient.send(selCh2A);
       expect((await uA.chClient.waitOpcode(7)).reader.u8()).toBe(1);
       expect(srv115.world.authTokens.get(uA.authKey)?.previousChannelId).toBe(2);
 
       // Fill ch2 (maxUsers=1) with uC
       const selCh2C = PacketWriter.withOpcode(5, 2);
-      selCh2C.u8(10).u32(2);
+      selCh2C.u8(channelWireIdentity(srv115.config.channels, 2)!.group).u32(channelWireIdentity(srv115.config.channels, 2)!.ordinal);
       uC.chClient.send(selCh2C);
       expect((await uC.chClient.waitOpcode(7)).reader.u8()).toBe(1);
       const ch2CliC = await TestClient.open(srv115.ports.channelTcp);
@@ -38000,7 +38001,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       rLogin.u16();
       rLogin.u32();
       const authKey = rLogin.u32();
-      login.send(PacketWriter.withOpcode(5, 2).u8(1).u32(chId));
+      login.send(PacketWriter.withOpcode(5, 2).u8(channelWireIdentity(srv138.config.channels, chId)!.group).u32(channelWireIdentity(srv138.config.channels, chId)!.ordinal));
       expect((await login.waitOpcode(7)).reader.u8()).toBe(1);
       login.close();
       const chClient = await TestClient.open(srv138.ports.channelTcp);
@@ -43921,7 +43922,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(srv163.world.squarePlayers.size).toBe(208); // one physical slot free, but account capacity is full
       const cToken = srv163.world.authTokens.get(c.authKey)!;
       const targetBefore = [cToken.targetChannelId, cToken.targetChannelType];
-      c.chClient.send(PacketWriter.withOpcode(5, 2).u8(120).u32(99));
+      c.chClient.send(PacketWriter.withOpcode(5, 2).u8(channelWireIdentity(cfg.channels, 99)!.group).u32(channelWireIdentity(cfg.channels, 99)!.ordinal));
       expect((await c.chClient.waitOpcode(7)).reader.u8()).toBe(0);
       c.chClient.send(PacketWriter.withOpcode(388, 2));
       expect((await c.chClient.waitOpcode(373)).reader.u8()).toBe(0);
@@ -43952,7 +43953,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       clients.push(chCD);
       chCD.send(squareAuth(c, d));
       await chCD.waitOpcode(78);
-      chCD.send(PacketWriter.withOpcode(5, 2).u8(120).u32(99));
+      chCD.send(PacketWriter.withOpcode(5, 2).u8(channelWireIdentity(cfg.channels, 99)!.group).u32(channelWireIdentity(cfg.channels, 99)!.ordinal));
       expect((await chCD.waitOpcode(7)).reader.u8()).toBe(0);
       chCD.send(PacketWriter.withOpcode(388, 2));
       expect((await chCD.waitOpcode(373)).reader.u8()).toBe(0);
@@ -44343,5 +44344,105 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       for (const c of clients) c.close();
       srv163.stop();
     }
+  });
+  test("184) Phase 164: CA channel list types, group ordinals and Square redirects", async () => {
+    const cfg = loadConfig({ bindHost: "127.0.0.1", publicIp: "127.0.0.1", loginPort: 0,
+      loginUdpPort: 0, channelPort: 0, shopPort: 0, squarePort: 0, udpRelayPort: 0,
+      metricsPort: -1, dbPath: ":memory:", assetsDir: "", autoRegister: true,
+      rateLimits: { maxQueriesPerWindow: 0 } });
+    cfg.channels[0] = { ...cfg.channels[0]!, id: 37, serverGroup: 7, channelType: 1 };
+    cfg.channels[1] = { ...cfg.channels[1]!, id: 42, serverGroup: 18, channelType: 43 };
+    cfg.channels[2] = { ...cfg.channels[2]!, id: 71, serverGroup: 10, channelType: 128 };
+    cfg.channels[3] = { ...cfg.channels[3]!, id: 99, serverGroup: 10, channelType: 120, isSquare: true, maxUsers: 20 };
+    const srv164 = await startBnbServer(cfg);
+    let client: TestClient | undefined;
+    try {
+      // Independently decode the stream fields and emulate sub_65D027/65D0AB.
+      const sr = new SmartStreamReader(decodeSmartStream(srv164.world.channelListStream.encoded).raw);
+      expect(sr.u16()).toBe(4);
+      const groups: number[] = [];
+      const types: number[] = [];
+      for (let i = 0; i < 4; i++) {
+        sr.str(); sr.u16(); types.push(sr.u8()); groups.push(sr.u8()); sr.u16();
+        for (let j = 0; j < 4; j++) sr.u8();
+        sr.u16(); sr.u16(); sr.u8(); sr.u8();
+      }
+      expect(types).toEqual([1, 43, 128, 120]);
+      expect(groups).toEqual([7, 18, 10, 10]);
+      const a = await loginAndEnterChannel(srv164, "p164_wire", "pass1234", 37);
+      client = a.chClient;
+      for (const [group, ordinal, id] of [[10, 0, 42], [10, 1, 71], [7, 0, 37]] as const) {
+        client.send(PacketWriter.withOpcode(5, 2).u8(group).u32(ordinal));
+        const r = (await client.waitOpcode(7)).reader;
+        expect([r.u8(), r.u8(), r.u32()]).toEqual([1, group, ordinal]);
+        expect(srv164.world.authTokens.get(a.authKey)!.targetChannelId).toBe(id);
+      }
+      client.send(PacketWriter.withOpcode(5, 2).u8(10).u32(42)); // ID is not an ordinal
+      expect((await client.waitOpcode(7)).reader.u8()).toBe(0);
+      client.send(PacketWriter.withOpcode(388, 2));
+      const r = (await client.waitOpcode(373)).reader;
+      expect([r.u8(), r.u8(), r.u32()]).toEqual([1, 10, 2]);
+      expect(r.u32()).toBe(0x7f000001);
+      expect(r.u16()).toBe(srv164.ports.squareTcp);
+      expect(r.remaining).toBe(0);
+    } finally { client?.close(); srv164.stop(); }
+  });
+  test("185) Phase 164: client channel table accepts 1024 and rejects 1025 before startup", async () => {
+    const cfg = loadConfig({ dbPath: ":memory:", assetsDir: "", metricsPort: -1 });
+    const channels = Array.from({ length: 1025 }, (_, i) => ({ ...cfg.channels[0]!, id: i + 1 }));
+    expect(() => encodeChannelListStream(channels.slice(0, 1024))).not.toThrow();
+    expect(() => encodeChannelListStream(channels)).toThrow(/1024/);
+    expect(() => parseExternalConfigJson(JSON.stringify({ channels }), 3840, 3842)).toThrow(/1024/);
+    expect(parseExternalConfigJson(JSON.stringify({ channels: channels.slice(0, 1024) }), 3840, 3842).channels!.length).toBe(1024);
+    await expect(startBnbServer({ ...cfg, channels })).rejects.toThrow(/1024/);
+  });
+  test("186) Phase 164: shared Square entries retain selected type and serialize 330 for each recipient", async () => {
+    const cfg = loadConfig({ bindHost: "127.0.0.1", publicIp: "127.0.0.1", loginPort: 0,
+      loginUdpPort: 0, channelPort: 0, shopPort: 0, squarePort: 0, udpRelayPort: 0,
+      metricsPort: -1, dbPath: ":memory:", assetsDir: "", autoRegister: true,
+      rateLimits: { maxQueriesPerWindow: 0 } });
+    cfg.channels[2] = { ...cfg.channels[2]!, id: 50, isSquare: true, channelType: 1, maxUsers: 10 };
+    cfg.channels[3] = { ...cfg.channels[3]!, id: 60, isSquare: true, channelType: 120, maxUsers: 10 };
+    const srv164 = await startBnbServer(cfg);
+    const clients: TestClient[] = [];
+    try {
+      const a = await loginAndEnterChannel(srv164, "p164_sqa", "pass1234");
+      const b = await loginAndEnterChannel(srv164, "p164_sqb", "pass1234");
+      clients.push(a.chClient, b.chClient);
+      const enter = async (pl: typeof a, ordinal: number) => {
+        pl.chClient.send(PacketWriter.withOpcode(5, 2).u8(0).u32(ordinal));
+        expect((await pl.chClient.waitOpcode(7)).reader.u8()).toBe(1);
+        const sq = await TestClient.open(srv164.ports.squareTcp);
+        clients.push(sq);
+        sq.send(PacketWriter.withOpcode(6, 2).u8(1).str(pl.nickname).u32(pl.authKey));
+        await sq.waitOpcode(327);
+        return sq;
+      };
+      const sqA = await enter(a, 2);
+      const sqB = await enter(b, 3);
+      const aSess = srv164.world.findOnlineOnService(srv164.db.getCharacterByNickname(a.nickname)!.id, "square")!;
+      const bSess = srv164.world.findOnlineOnService(srv164.db.getCharacterByNickname(b.nickname)!.id, "square")!;
+      expect([aSess.channelId, aSess.channelType, bSess.channelId, bSess.channelType]).toEqual([50, 1, 60, 120]);
+      const readPlayer = (r: PacketReader, ladder: boolean) => {
+        r.u16(); r.u32(); const nick = r.str(); r.u8(); r.u8(); r.u32(); r.u16();
+        r.u32(); r.u32(); r.u32(); r.u32(); r.u8(); r.u32(); r.str();
+        r.u16(); r.u16(); r.u16(); if (ladder) r.u16();
+        r.str(); r.u32(); r.u8(); r.u8(); r.u16(); r.u16(); r.u8();
+        if (r.u16()) r.u32();
+        r.u16(); const shorts = r.u8(); for (let i = 0; i < shorts; i++) { r.u8(); r.u16(); }
+        const equips = r.u8(); for (let i = 0; i < equips; i++) { r.u32(); r.u32(); r.u32(); }
+        r.u8(); r.u8(); r.u32(); const acc = r.u8();
+        for (let i = 0; i < acc; i++) { r.u32(); r.u32(); r.u32(); }
+        return nick;
+      };
+      const join = (await sqA.waitOpcode(330)).reader;
+      expect(readPlayer(join, false)).toBe(b.nickname);
+      expect(join.remaining).toBe(0);
+      sqB.send(PacketWriter.withOpcode(366, 2));
+      const snapshot = (await sqB.waitOpcode(328)).reader;
+      expect(snapshot.u16()).toBe(2);
+      expect(new Set([readPlayer(snapshot, true), readPlayer(snapshot, true)])).toEqual(new Set([a.nickname, b.nickname]));
+      expect(snapshot.remaining).toBe(0);
+    } finally { for (const c of clients) c.close(); srv164.stop(); }
   });
 });
