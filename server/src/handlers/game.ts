@@ -36,8 +36,22 @@ import {
 import { ipv4ToHostU32 } from "../config.ts";
 import type { ClientSession } from "../net/session.ts";
 import { pushShopLucci } from "./common.ts";
+import { syncSiblingInventory } from "./login.ts";
 import type { GameRoom, WorldState } from "../state/world.ts";
 import { broadcastRoomUpdate, syncBattleRoomMaxPlayers } from "./room.ts";
+
+/** Populated item count in official TW v34 `Fx:Attr/ItemAttr` (`CItemResourceMan` allocates 256 slots; `116..255` uninitialized). */
+export const TW_V34_ITEM_ATTR_COUNT = 116;
+
+/** Active dropped-item object slot count in `CA.exe` `CItemBoxMan::sub_60879C` (`CA.exe.c:460116`: `a2 <= 0xF9`, i.e. `0..249`). */
+const TW_V34_ITEM_BOX_COUNT = 250;
+
+/** Exact NPC / mount slot count in `CA.exe` `CGameStage` (`CA.exe.c:292053`: `20224 / 2528 = 8`, right before `CPlayMap*` at `+20260`). */
+const TW_V34_NPC_MOUNT_SLOTS = 8;
+
+/** Hardcoded Mode 2 territory stack bitmap `v22[196]` (`0xC3 = 195 = 13 × 15`) in `CA.exe` `sub_531842` (`CA.exe.c:270846..270888`). */
+const TW_V34_BULA_STACK_WIDTH = 15;
+const TW_V34_BULA_STACK_HEIGHT = 13;
 
 /** Broadcast S->C 137 when all remaining human players in `room` have finished loading. */
 export function maybeEmitMatchStart(world: WorldState, room: GameRoom): boolean {
@@ -126,6 +140,23 @@ function allocRoomObjId(room: GameRoom): number {
   return id;
 }
 
+/**
+ * Allocate next room `CItemBoxMan` byte ID strictly in `1..249` (`<= 0xF9`), advancing `room.nextBombId` (`1..0xFFFE`).
+ * Prevents unguarded `sub_608B39` (`CA.exe.c:460348`) OOB heap writes past `+64,204` into `Src[100]` (`+64,212`) on `250..255`.
+ */
+function allocItemBoxObjId(room: GameRoom): number {
+  return ((allocRoomObjId(room) - 1) % (TW_V34_ITEM_BOX_COUNT - 1)) + 1;
+}
+
+/**
+ * Allocate next room byte ID strictly in `1..115` (`< TW_V34_ITEM_ATTR_COUNT` and `< TW_V34_ITEM_BOX_COUNT`),
+ * advancing `room.nextBombId` (`1..0xFFFE`). Safe for both `sub_44CF3E` (`CItemAttr[0..115]`) and `sub_608B39` (`0..249`)
+ * in `sub_52677D` (`S->C 173` `sub_51788F` / `S->C 182` `sub_531842`).
+ */
+function allocItemAttrObjId(room: GameRoom): number {
+  return ((allocRoomObjId(room) - 1) % (TW_V34_ITEM_ATTR_COUNT - 1)) + 1;
+}
+
 /** Clamped non-negative elapsed match time in ms (protects u32 wire ticks from backward NTP clock skew & >49.7d wrap). */
 function elapsedMatchMs(room: GameRoom): number {
   const diff = Date.now() - room.matchStartedAt;
@@ -133,10 +164,32 @@ function elapsedMatchMs(room: GameRoom): number {
   return Math.min(0xffff_ffff, Math.trunc(diff));
 }
 
-/** C->S 107: Place water bomb -> S->C 140 (sub_5186CA). */
+/** Returns the active map's authoritative tile grid & synced per-round mutable box mask, if loaded. */
+function getRoomLiveTileGrid(
+  world: WorldState,
+  room: GameRoom,
+): { grid: import("../crypto/packArchive.ts").MapDestructibleGrid; liveBoxMask: Uint8Array } | null {
+  const mapDef = world.mapDefMap.get(room.mapId);
+  const grid = mapDef ? world.mapDestructibleGrids.get(mapDef.fileName.toLowerCase()) : undefined;
+  if (!grid) return null;
+  if (room.liveBoxGridRef !== grid || !room.liveBoxMask || room.liveBoxMask.length !== grid.destructibleMask.length) {
+    room.liveBoxGridRef = grid;
+    room.liveBoxMask = new Uint8Array(grid.destructibleMask);
+    if (room.brokenBricks.size === 0) room.brokenBrickCount = 0;
+  }
+  return { grid, liveBoxMask: room.liveBoxMask };
+}
+
+/**
+ * C->S 107 (sub_5119F5 -> L242193): Place water bomb -> S->C 140 (sub_5186CA -> sub_4482AB).
+ * Wire tile order on BOTH C->S 107 and S->C 140 is (u8 tileY, u8 tileX) — row first (`*(bomb+39)`),
+ * col second (`*(bomb+42)`), mapped to pixel `(40 * tileX, 40 * tileY + 39)` at CA.exe.c:71707;
+ * throw-tail (`flagsAndPower & 0x20`) is `(u8 dstY, u8 dstX, u8 dir, u16 extra)` (sub_446FE0 L70732).
+ */
 export function handlePlaceBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 11) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
 
   const mapSeq = r.u16();
   const ownerSlot = r.u8();
@@ -144,20 +197,34 @@ export function handlePlaceBomb(world: WorldState, session: ClientSession, r: Pa
   const owner = room.slots[ownerSlot];
   if (!owner || !owner.alive) return;
   const clientBombId = r.u32();
-  const tileX = r.u8();
   const tileY = r.u8();
+  const tileX = r.u8();
   const bombStyle = r.u8();
   const flagsAndPower = r.u8();
   const hasExtra = (flagsAndPower & 0x20) !== 0;
-  let ex1 = 0;
-  let ex2 = 0;
-  let ex3 = 0;
+  let ex1 = 0; // dstY when thrown
+  let ex2 = 0; // dstX when thrown
+  let ex3 = 0; // dir
   let ex4 = 0;
-  if (hasExtra && r.remaining >= 5) {
+  const hasParsedExtra = hasExtra && r.remaining >= 5;
+  if (hasParsedExtra) {
     ex1 = r.u8();
     ex2 = r.u8();
     ex3 = r.u8();
     ex4 = r.u16();
+  }
+  const liveTile = getRoomLiveTileGrid(world, room);
+  if (liveTile) {
+    const { grid } = liveTile;
+    if (
+      tileX >= grid.width ||
+      tileY >= grid.height ||
+      grid.staticMask[tileY * grid.width + tileX] !== 0 ||
+      (hasParsedExtra && (ex2 >= grid.width || ex1 >= grid.height))
+    ) {
+      world.metrics.mapTileRejected++;
+      return;
+    }
   }
 
   // Wrap within 1..0xFFFE: sub_50DFBD uses -1 (0xFFFF) as "unassigned serverBombId".
@@ -190,15 +257,15 @@ export function handlePlaceBomb(world: WorldState, session: ClientSession, r: Pa
     placedAt: Date.now(),
   });
 
-  // S->C 140 (sub_5186CA) exact fields
+  // S->C 140 (sub_5186CA) exact fields: wire order (tileY, tileX)
   const w = PacketWriter.withOpcode(140, 3);
   w.u16(mapSeq || room.mapSeq);
   w.u8(ownerSlot);
   w.u32(clientBombId);
   w.u32(serverBombId);
   w.u32(elapsedMatchMs(room));
-  w.u8(tileX);
   w.u8(tileY);
+  w.u8(tileX);
   w.u8(bombStyle);
   w.u8(flagsAndPower);
   if (hasExtra) {
@@ -213,17 +280,37 @@ export function handlePlaceBomb(world: WorldState, session: ClientSession, r: Pa
 }
 
 /** C->S 108: Kick / throw bomb -> S->C 142 (sub_519BF3). */
+/**
+ * C->S 108 (sub_511CDE -> L242384): Kick bomb -> S->C 142.
+ * Wire order per CA.exe.c:86982 / 71264 is `(u8 packed, u16 bombId, u8 srcY, u8 srcX, u8 dstY, u8 dstX[, u16 ms])`.
+ */
 export function handleKickBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 7) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   if (!isRoomHost(room, session) && !hasAliveSessionSlot(room, session)) return;
 
   const packed = r.u8();
   const bombId = r.u16();
-  const srcX = r.u8();
   const srcY = r.u8();
-  const dstX = r.u8();
+  const srcX = r.u8();
   const dstY = r.u8();
+  const dstX = r.u8();
+
+  const liveTile = getRoomLiveTileGrid(world, room);
+  if (liveTile) {
+    const { grid } = liveTile;
+    if (
+      srcX >= grid.width ||
+      srcY >= grid.height ||
+      dstX >= grid.width ||
+      dstY >= grid.height ||
+      grid.staticMask[dstY * grid.width + dstX] !== 0
+    ) {
+      world.metrics.mapTileRejected++;
+      return;
+    }
+  }
 
   const bomb = room.bombs.get(bombId);
   if (bomb) {
@@ -234,15 +321,16 @@ export function handleKickBomb(world: WorldState, session: ClientSession, r: Pac
   const w = PacketWriter.withOpcode(142, 3);
   w.u8(packed);
   w.u16(bombId);
-  w.u8(srcX);
   w.u8(srcY);
-  w.u8(dstX);
+  w.u8(srcX);
   w.u8(dstY);
+  w.u8(dstX);
   broadcastRoom(world, room, w);
 }
 
 /**
- * C->S 109: Explode bomb (u16 serverBombId[, u8 tileX, u8 tileY, u16 param])
+ * C->S 109 (sub_44BDB6 L75386): Explode bomb `(u16 serverBombId[, u8 tileY, u8 tileX, u16 delayMs])`
+ *   (`v3+156 = *(bomb+39) = tileY`, `v3+168 = *(bomb+42) = tileX`).
  * -> S->C 139 (sub_51791E -> sub_50DFBD -> sub_52D9BE):
  *    u8 cnt, cnt * (u16 serverBombId [*(bomb+144)], u8 action [0=explode + u32 a4, 1=land kicked bomb]).
  * Note: S->C 141 (sub_518882 -> sub_4394AA) cancels an unconfirmed bomb by clientBombId (*(bomb+316)), NOT explosion!
@@ -250,6 +338,7 @@ export function handleKickBomb(world: WorldState, session: ClientSession, r: Pac
 export function handleExplodeBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 2) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
 
   const bombId = r.u16();
   const bomb = room.bombs.get(bombId);
@@ -262,8 +351,17 @@ export function handleExplodeBomb(world: WorldState, session: ClientSession, r: 
     return;
   }
   if (r.remaining >= 2) {
-    r.u8(); // tileX
-    r.u8(); // tileY
+    const tileY = r.u8();
+    const tileX = r.u8();
+    // For untracked bomb IDs, enforce authoritative map bounds when strictMapTileValidation is active
+    // (never block legitimately tracked bombs in `room.bombs` from completing detonation).
+    if (!bomb) {
+      const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
+      if (liveGrid && (tileX >= liveGrid.width || tileY >= liveGrid.height)) {
+        world.metrics.mapTileRejected++;
+        return;
+      }
+    }
   }
   const param = r.remaining >= 2 ? r.u16() : 0;
   room.bombs.delete(bombId);
@@ -294,25 +392,57 @@ function hasAliveSessionSlot(room: GameRoom, session: ClientSession): boolean {
   return room.slots.some((sl) => sl.state === "player" && sl.session === session && sl.alive);
 }
 
-/** C->S 110: Push map block -> S->C 143 (sub_5188E5). */
+/**
+ * C->S 110 (sub_511C0C -> sub_5124DA L242356): Push movable map box -> S->C 143 (sub_5188E5 -> sub_52D801).
+ * Exact CA.exe.c:248635 wire layout: `(u8 boxId, u8 srcY, u8 srcX, u8 dstY, u8 dstX, u8 slotIdx)`.
+ */
 export function handlePushBlock(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 6) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
 
-  const srcX = r.u8();
+  const boxId = r.u8();
   const srcY = r.u8();
-  const dstX = r.u8();
+  const srcX = r.u8();
   const dstY = r.u8();
-  const dir = r.u8();
+  const dstX = r.u8();
   const slotIdx = r.u8();
   if (!canControlSlot(room, session, slotIdx) || !room.slots[slotIdx]?.alive) return;
 
+  const liveTile = getRoomLiveTileGrid(world, room);
+  if (liveTile) {
+    const { grid, liveBoxMask } = liveTile;
+    if (
+      grid.movableBoxCount === 0 ||
+      srcX >= grid.width ||
+      srcY >= grid.height ||
+      dstX >= grid.width ||
+      dstY >= grid.height ||
+      Math.abs(dstX - srcX) + Math.abs(dstY - srcY) !== 1
+    ) {
+      world.metrics.mapTileRejected++;
+      return;
+    }
+    const srcCell = srcY * grid.width + srcX;
+    const dstCell = dstY * grid.width + dstX;
+    // Source must hold a live movable box (CGOTileMovableBox); destination cannot be static or another live movable box.
+    // (Fixed boxes at dstCell may have been bombed earlier without emitting C->S 134, so they are allowed.)
+    if (liveBoxMask[srcCell] !== 2 || grid.staticMask[dstCell] !== 0 || liveBoxMask[dstCell] === 2) {
+      world.metrics.mapTileRejected++;
+      return;
+    }
+    liveBoxMask[srcCell] = 0;
+    liveBoxMask[dstCell] = 2;
+    // Allow a freshly pushed movable box on a previously cleared coordinate to credit once (total still capped by brokenBrickCount).
+    room.brokenBricks.delete(((dstY & 0xff) << 8) | (dstX & 0xff));
+  }
+
   const w = PacketWriter.withOpcode(143, 3);
-  w.u8(srcX);
+  w.u8(boxId);
   w.u8(srcY);
-  w.u8(dstX);
+  w.u8(srcX);
   w.u8(dstY);
-  w.u8(dir);
+  w.u8(dstX);
   w.u8(slotIdx);
   broadcastRoom(world, room, w);
 }
@@ -326,6 +456,7 @@ export function handlePushBlock(world: WorldState, session: ClientSession, r: Pa
 export function handlePickItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 5) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
 
   const slotIdx = r.u8();
   if (!canControlSlot(room, session, slotIdx) || !room.slots[slotIdx]?.alive) return;
@@ -333,9 +464,19 @@ export function handlePickItem(world: WorldState, session: ClientSession, r: Pac
   const tileX = r.u8();
   const objIdx = r.u8();
   const itemId = r.u8();
+  const liveTile = getRoomLiveTileGrid(world, room);
+  if (
+    liveTile &&
+    (tileX >= liveTile.grid.width || tileY >= liveTile.grid.height || itemId >= TW_V34_ITEM_ATTR_COUNT)
+  ) {
+    world.metrics.mapTileRejected++;
+    return;
+  }
 
   // Real CA.exe C->S 111 (L242258) writes trailing (u32 p1, u32 p2, u32 p3, str tag);
-  // S->C 144 (sub_519D37) reads trailing (u8 rewardSlot, u8 rewardParam, u32 rewardVal) when itemKind is 97|99.
+  // S->C 144 (sub_519D37 L249804) reads trailing (u8 rewardSlot, u8 rewardParam, u32 rewardVal)
+  // when CItemAttr[itemId].attrs[2] (offset +192) is 97 (TW v34 indices 50..54) or 99 (indices 37..47).
+  // Retain non-zero trailing payload heuristic so both official CA.exe indices and legacy itemId=97 tests work.
   let extraReward: { slot: number; param: number; val: number } | null = null;
   if (r.remaining >= 12) {
     const p1 = r.u32();
@@ -370,20 +511,31 @@ export function handlePickItem(world: WorldState, session: ClientSession, r: Pac
 }
 
 /** C->S 112: Destroy dropped map item by explosion -> S->C 145 (sub_518971). */
+/**
+ * C->S 112 (L242298): Destroy map item -> S->C 145 (sub_518971 L248658).
+ * Wire order on BOTH C->S 112 and S->C 145 is `(u8 slotIdx, u8 tileY, u8 tileX)`.
+ */
 export function handleDestroyItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 3) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
 
   const slotIdx = r.u8();
-  const tileX = r.u8();
   const tileY = r.u8();
-  if (slotIdx >= room.slots.length) return;
+  const tileX = r.u8();
+  const sl = room.slots[slotIdx];
+  if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
   if (!canControlSlot(room, session, slotIdx) && !isRoomHost(room, session)) return;
+  const liveTile = getRoomLiveTileGrid(world, room);
+  if (liveTile && (tileX >= liveTile.grid.width || tileY >= liveTile.grid.height)) {
+    world.metrics.mapTileRejected++;
+    return;
+  }
 
   const w = PacketWriter.withOpcode(145, 3);
   w.u8(slotIdx);
-  w.u8(tileX);
   w.u8(tileY);
+  w.u8(tileX);
   broadcastRoom(world, room, w);
 }
 
@@ -412,13 +564,14 @@ function consumeBattleConsumable(
   count: number,
   requireFull: boolean,
   accountId?: number,
+  excludeSession?: ClientSession,
   now = Date.now(),
 ): number {
   if (!Number.isInteger(itemId) || itemId <= 0 || !Number.isInteger(count) || count <= 0) return 0;
   const def = world.shopItemMap.get(itemId);
   if (def && (def.category !== 1 || def.role !== undefined)) return 0;
   if (accountId !== undefined && !world.allowWriteBurst(accountId)) return -1;
-  return world.db.db.transaction((): number => {
+  const consumed = world.db.db.transaction((): number => {
     const rows = world.db.db
       .query(
         def
@@ -449,6 +602,10 @@ function consumeBattleConsumable(
     }
     return totalTaken;
   })();
+  if (consumed > 0) {
+    syncSiblingInventory(world, charId, excludeSession);
+  }
+  return consumed;
 }
 
 /**
@@ -487,6 +644,11 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
   const isHost = room.slots[room.hostSlot]?.session === session;
   const isVictim = victim.session === session;
 
+  // Never drop authoritative alive->dead settlement transitions (`subType === 4`), which are strictly
+  // one-shot per alive slot per round; prevents bomb-spamming players from becoming temporarily unkillable.
+  const isAuthoritativeDeath = subType === 4 && victim.alive && (isHost || isVictim);
+  if (!isAuthoritativeDeath && session.primary && !world.allowBattleAction(session.primary.account.id)) return;
+
   const relay = PacketWriter.withOpcode(147, 3);
   relay.u8(packed);
   relay.u16(x);
@@ -503,22 +665,45 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
       const shopCnt = r.remaining >= 1 ? r.u8() : 0;
       // CA.exe.c:77276: when shopCnt > 0, client appends real u32 catalog itemId (*(v28 + 8)).
       const shopItemId = shopCnt > 0 && r.remaining >= 4 ? r.u32() : 0;
-      if (victim.state === "player" && shopCnt > 0 && shopItemId > 0) {
-        const ownerAccId = resolveSlotAccountId(victim, session);
-        const taken = consumeBattleConsumable(world, victim.charId, shopItemId, shopCnt, freeCnt === 0, ownerAccId);
-        if (taken < 0 || (freeCnt === 0 && taken < shopCnt)) return;
+      if (victim.state === "player" && shopCnt > 0) {
+        // Block omitting trailing u32 itemId when freeCnt === 0 to bypass inventory deduction.
+        if (shopItemId === 0) {
+          if (freeCnt === 0) return;
+        } else {
+          const ownerAccId = resolveSlotAccountId(victim, session);
+          const taken = consumeBattleConsumable(
+            world,
+            victim.charId,
+            shopItemId,
+            shopCnt,
+            freeCnt === 0,
+            ownerAccId,
+            session,
+          );
+          if (taken < 0 || (freeCnt === 0 && taken < shopCnt)) return;
+        }
       }
       relay.u8(freeCnt);
       relay.u8(itemSlot);
       relay.u8(shopCnt);
       break;
     }
-    case 8:
+    case 8: {
+      // CA.exe.c:254087 -> sub_44AA3C (L74328..74334): wire order is (u8 tileY, u8 tileX, u8 packed [(kind<<4)|(dir&0xF)])
       if (!isHost && (!isVictim || !victim.alive)) return;
-      relay.u8(r.remaining >= 1 ? r.u8() : 0);
-      relay.u8(r.remaining >= 1 ? r.u8() : 0);
-      relay.u8(r.remaining >= 1 ? r.u8() : 0);
+      const tileY = r.remaining >= 1 ? r.u8() : 0;
+      const tileX = r.remaining >= 1 ? r.u8() : 0;
+      const skillPacked = r.remaining >= 1 ? r.u8() : 0;
+      const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
+      if (liveGrid && (tileX >= liveGrid.width || tileY >= liveGrid.height)) {
+        world.metrics.mapTileRejected++;
+        return;
+      }
+      relay.u8(tileY);
+      relay.u8(tileX);
+      relay.u8(skillPacked);
       break;
+    }
     case 3: {
       const rescuerSlot = r.remaining >= 1 ? r.u8() : 0xff;
       const rescuer = rescuerSlot < room.slots.length ? room.slots[rescuerSlot] : undefined;
@@ -531,45 +716,106 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
       killerSlot = r.remaining >= 1 ? r.u8() : 0xff;
       // Only the room P2P host or the victim themselves may report a death (blocks instakill spoofing & duplicate death spam).
       if ((!isHost && !isVictim) || !victim.alive) return;
+      // CA.exe.c:254020..254055 (sub_51F086): filter invalid/static death drops under strictMapTileValidation
+      // WITHOUT dropping the death transition itself (so a client cannot spoof an OOB drop to avoid dying).
+      const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
       const dropCnt = r.remaining >= 1 ? Math.min(r.u8(), Math.floor(r.remaining / 3)) : 0;
-      relay.u8(killerSlot);
-      relay.u8(dropCnt);
+      const keptDrops: Array<[number, number, number]> = [];
       for (let i = 0; i < dropCnt; i++) {
-        relay.u8(r.u8());
-        relay.u8(r.u8());
-        relay.u8(r.u8());
+        const dy = r.u8();
+        const dx = r.u8();
+        const itemBoxIdx = r.u8(); // CItemBoxMan slot (sub_5266A9 -> sub_60879C L460116: 0..249)
+        if (
+          liveGrid &&
+          (dx >= liveGrid.width ||
+            dy >= liveGrid.height ||
+            itemBoxIdx >= TW_V34_ITEM_BOX_COUNT ||
+            liveGrid.staticMask[dy * liveGrid.width + dx] !== 0)
+        ) {
+          world.metrics.mapTileRejected++;
+          continue;
+        }
+        keptDrops.push([dy, dx, itemBoxIdx]);
+      }
+      relay.u8(killerSlot);
+      relay.u8(keptDrops.length);
+      for (const [dy, dx, itemBoxIdx] of keptDrops) {
+        relay.u8(dy);
+        relay.u8(dx);
+        relay.u8(itemBoxIdx);
       }
       if (room.gameMode === 16 || r.remaining >= 1) {
+        // Mode 16 (site14) extra drops: u8 itemBoxIdx (0..249), u16 tileY, u16 tileX (sub_52677D stride 51, CA.exe.c:254055)
         const aiCnt = r.remaining >= 1 ? Math.min(r.u8(), Math.floor(r.remaining / 5)) : 0;
-        relay.u8(aiCnt);
+        const keptAi: Array<[number, number, number]> = [];
         for (let i = 0; i < aiCnt; i++) {
-          relay.u8(r.u8());
-          relay.u16(r.u16());
-          relay.u16(r.u16());
+          const itemBoxIdx = r.u8();
+          const ay = r.u16();
+          const ax = r.u16();
+          if (liveGrid && (ax >= liveGrid.width || ay >= liveGrid.height || itemBoxIdx >= TW_V34_ITEM_BOX_COUNT)) {
+            world.metrics.mapTileRejected++;
+            continue;
+          }
+          keptAi.push([itemBoxIdx, ay, ax]);
+        }
+        relay.u8(keptAi.length);
+        for (const [itemType, ay, ax] of keptAi) {
+          relay.u8(itemType);
+          relay.u16(ay);
+          relay.u16(ax);
         }
       }
       break;
     }
     case 5: {
+      // CA.exe.c:254059 (SC 147 case 5): u8 cnt, cnt * (u8 targetSlot, u16 px, u16 py) [9999 = keep pos sentinel].
+      // Filter OOB targetSlot (>= room.slots.length) so peers never dereference NULL in sub_50D35D(v17).
       if (!isHost && (!isVictim || !victim.alive)) return;
-      const cnt = r.remaining >= 1 ? Math.min(r.u8(), Math.floor(r.remaining / 5)) : 0;
-      relay.u8(cnt);
-      for (let i = 0; i < cnt; i++) {
-        relay.u8(r.u8());
-        relay.u16(r.u16());
-        relay.u16(r.u16());
+      const rawCnt = r.remaining >= 1 ? Math.min(r.u8(), Math.floor(r.remaining / 5), 16) : 0;
+      const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
+      const entries: Array<{ targetSlot: number; px: number; py: number }> = [];
+      for (let i = 0; i < rawCnt; i++) {
+        const targetSlot = r.u8();
+        const px = r.u16();
+        const py = r.u16();
+        const tSl = room.slots[targetSlot];
+        if (!tSl || (tSl.state !== "player" && tSl.state !== "ai")) continue;
+        // CA.exe.c:254069: `if (v46 != 9999 && v59 != 9999)` — either axis == 9999 skips movement.
+        if (
+          liveGrid &&
+          px !== 9999 &&
+          py !== 9999 &&
+          (px > liveGrid.width * 40 || py > liveGrid.height * 40)
+        ) {
+          world.metrics.mapTileRejected++;
+          continue;
+        }
+        entries.push({ targetSlot, px, py });
+      }
+      if (rawCnt > 0 && entries.length === 0) return;
+      relay.u8(entries.length);
+      for (const e of entries) {
+        relay.u8(e.targetSlot);
+        relay.u16(e.px);
+        relay.u16(e.py);
       }
       break;
     }
     case 11: {
       // CA.exe.c:81402 (C->S) & L254132/L254165 (S->C LABEL_65): CGOCoupleNeedleEffect sends & reads u8 partnerSlot + u32 itemId
-      // from the local player's own client & inventory (block host draining guest needles & dead-player activation).
+      // from the local player's own client & inventory (block host draining guest needles, dead-player activation, and itemId=0 free untrap).
       if (!canControlSlot(room, session, slotIdx) || !victim.alive) return;
       const partnerSlot = r.remaining >= 1 ? r.u8() : 0xff;
       const itemId = r.remaining >= 4 ? r.u32() : 0;
-      if (victim.state === "player" && itemId > 0) {
+      const partner = partnerSlot < room.slots.length ? room.slots[partnerSlot] : undefined;
+      if (!partner || partnerSlot === slotIdx || (partner.state !== "player" && partner.state !== "ai") || !partner.alive) {
+        return;
+      }
+      if (victim.state === "player") {
+        // Require a valid non-zero consumable itemId so forged itemId=0 cannot untrap anyone for free.
+        if (itemId === 0) return;
         const ownerAccId = resolveSlotAccountId(victim, session);
-        const taken = consumeBattleConsumable(world, victim.charId, itemId, 1, true, ownerAccId);
+        const taken = consumeBattleConsumable(world, victim.charId, itemId, 1, true, ownerAccId, session);
         if (taken <= 0) return;
       }
       coupleRescuedSlot = partnerSlot;
@@ -603,10 +849,36 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
           }
         }
         let taken = 0;
-        if (victim.state === "player" && shopCnt > 0 && itemId > 0) {
-          const ownerAccId = resolveSlotAccountId(victim, session);
-          taken = consumeBattleConsumable(world, victim.charId, itemId, shopCnt, freeCnt === 0, ownerAccId);
-          if (taken < 0 || (freeCnt === 0 && taken < shopCnt)) return;
+        if (victim.state === "player") {
+          if (shopCnt > 0) {
+            if (itemId === 0) {
+              if (freeCnt === 0 || victim.freeRescuesLeft <= 0) return;
+              victim.freeRescuesLeft--;
+            } else {
+              const ownerAccId = resolveSlotAccountId(victim, session);
+              taken = consumeBattleConsumable(
+                world,
+                victim.charId,
+                itemId,
+                shopCnt,
+                freeCnt === 0,
+                ownerAccId,
+                session,
+              );
+              if (taken < 0 || (freeCnt === 0 && taken < shopCnt)) return;
+              // Unowned/empty shop itemId falling back to freeCnt must still consume per-round free rescue quota.
+              if (taken === 0) {
+                if (victim.freeRescuesLeft <= 0) return;
+                victim.freeRescuesLeft--;
+              }
+            }
+          } else if (freeCnt > 0) {
+            // Bound free rescue-coin activations per round to prevent infinite bubble-escape spam.
+            if (victim.freeRescuesLeft <= 0) return;
+            victim.freeRescuesLeft--;
+          } else {
+            return;
+          }
         }
         const deductClient = shopCnt > 0 && itemId > 0 && (victim.state !== "player" || taken > 0);
         relay.u8(deductClient ? 1 : 0);
@@ -614,6 +886,11 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
           relay.u32(itemId);
         }
       } else {
+        // Legacy short-form rescue-coin tail also shares the per-round freeRescuesLeft cap (blocks 1B/5B bypass).
+        if (victim.state === "player") {
+          if (victim.freeRescuesLeft <= 0) return;
+          victim.freeRescuesLeft--;
+        }
         const flag = r.remaining >= 1 ? r.u8() : 0;
         relay.u8(flag);
         if (flag !== 0) {
@@ -650,6 +927,8 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
     victim.alive = false;
     victim.trapped = false;
     victim.deaths++;
+    victim.lives = Math.max(0, victim.lives - 1);
+    victim.lastKillerSlot = 0xff;
     if (room.timebombHolderSlot === slotIdx) {
       room.timebombHolderSlot = -1;
     }
@@ -660,7 +939,8 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
         (killer.state === "player" || killer.state === "ai") &&
         killer.teamId !== victim.teamId
       ) {
-        killer.kills++;
+        if (killer.kills < 99) killer.kills++;
+        if (killerSlot <= 7) victim.lastKillerSlot = killerSlot;
         if (room.gameMode === 12 && victim.isCaptain && killerSlot < 8) {
           room.captainKillerSlot = killerSlot;
         }
@@ -685,16 +965,26 @@ export function handleGameBubble(world: WorldState, session: ClientSession, r: P
 }
 
 /** C->S 124: Throw dart / projectile -> S->C 149 (sub_5198E5). */
+/**
+ * C->S 124 (sub_452FC9 L80533): Throw dart / remote tool: `(u8 tileY, u8 tileX, u8 packed)`.
+ * Note: passthrough bytes preserved on S->C 149 (sub_5198E5 L249585 ground-trap format documented in 06_SC_LOBBY_ROOM_GAME.md).
+ */
 export function handleThrowDart(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 3) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   if (!isRoomHost(room, session) && !hasAliveSessionSlot(room, session)) return;
-  const x = r.u8();
-  const y = r.u8();
+  const tileY = r.u8();
+  const tileX = r.u8();
   const packed = r.u8();
+  const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
+  if (liveGrid && (tileX >= liveGrid.width || tileY >= liveGrid.height)) {
+    world.metrics.mapTileRejected++;
+    return;
+  }
   const w = PacketWriter.withOpcode(149, 3);
-  w.u8(x);
-  w.u8(y);
+  w.u8(tileY);
+  w.u8(tileX);
   w.u8(packed);
   broadcastRoom(world, room, w);
 }
@@ -704,27 +994,55 @@ export function handleThrowDart(world: WorldState, session: ClientSession, r: Pa
  * -> S->C 172 (sub_52463F): u16 mapSeq, u16 mapCode, u8 ownerSlot, u32 serverTickMs, u8 cnt,
  *    cnt*(u8 itemId, u8 itemObjId, u8 tileY, u8 tileX).
  */
+const MAX_DROPPED_ITEMS_PER_ROUND = 256;
+const MAX_DROPPED_ITEMS_PER_PACKET = 32;
+
 export function handleDropItems(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || !isRoomHost(room, session) || r.remaining < 5) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const mapSeq = r.u16();
   const mapCode = r.u16();
-  const cnt = Math.min(r.u8(), Math.floor(r.remaining / 3));
+  const remainingQuota = Math.max(0, MAX_DROPPED_ITEMS_PER_ROUND - room.droppedItemCount);
+  const rawCnt = Math.min(r.u8(), Math.floor(r.remaining / 3), MAX_DROPPED_ITEMS_PER_PACKET);
+  if (rawCnt <= 0 || remainingQuota <= 0) return;
+  const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
+  // CA.exe sub_52463F drops the entire S->C 172 packet if cnt > sub_527F92(map) (map.width = 15).
+  const batchLimit = liveGrid ? Math.min(remainingQuota, liveGrid.width) : remainingQuota;
+  const validItems: Array<{ itemId: number; tileY: number; tileX: number }> = [];
+  for (let i = 0; i < rawCnt; i++) {
+    const itemId = r.u8();
+    const tileY = r.u8();
+    const tileX = r.u8();
+    if (liveGrid) {
+      if (
+        itemId >= TW_V34_ITEM_ATTR_COUNT ||
+        tileX >= liveGrid.width ||
+        tileY >= liveGrid.height ||
+        liveGrid.staticMask[tileY * liveGrid.width + tileX] !== 0
+      ) {
+        world.metrics.mapTileRejected++;
+        continue;
+      }
+    }
+    if (validItems.length < batchLimit) {
+      validItems.push({ itemId, tileY, tileX });
+    }
+  }
+  if (validItems.length === 0) return;
+  room.droppedItemCount += validItems.length;
   const w = PacketWriter.withOpcode(172, 3);
   w.u16(mapSeq);
   w.u16(mapCode);
   w.u8(Math.max(0, room.hostSlot));
   w.u32(elapsedMatchMs(room));
-  w.u8(cnt);
-  for (let i = 0; i < cnt; i++) {
-    const itemId = r.u8();
-    const tileY = r.u8();
-    const tileX = r.u8();
-    const objId = (allocRoomObjId(room) & 0xff) || 1;
-    w.u8(itemId);
+  w.u8(validItems.length);
+  for (const it of validItems) {
+    const objId = allocItemBoxObjId(room);
+    w.u8(it.itemId);
     w.u8(objId);
-    w.u8(tileY);
-    w.u8(tileX);
+    w.u8(it.tileY);
+    w.u8(it.tileX);
   }
   broadcastRoom(world, room, w);
 }
@@ -733,12 +1051,43 @@ export function handleDropItems(world: WorldState, session: ClientSession, r: Pa
  * C->S 135 (sub_51260C): Slide / pushed water bomb: 6*u8 + u16 durationMs (8 B)
  * -> S->C 174 (sub_519A3A): 6*u8 (6 B exact, without trailing u16 durationMs).
  */
+/**
+ * C->S 135 (sub_51260C L242415): Special sliding/bouncing bomb:
+ *   `(u8 packed, u8 param, u8 srcY, u8 srcX, u8 dstY, u8 dstX[, u16 durationMs])`
+ * -> S->C 174 (sub_519A3A L249667..249701, exact 6 B): checks `srcY/dstY < height`, `srcX/dstX < width`, `!blocked(dstY, dstX)`.
+ */
 export function handleSlideBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 6) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   if (!isRoomHost(room, session) && !hasAliveSessionSlot(room, session)) return;
+  const packed = r.u8();
+  const param = r.u8();
+  const srcY = r.u8();
+  const srcX = r.u8();
+  const dstY = r.u8();
+  const dstX = r.u8();
+  const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
+  // sub_519A3A (CA.exe.c:249701) passes param as CItemBoxMan box index a6 to sub_5266A9 -> unguarded sub_608B39 (0..249).
+  if (
+    liveGrid &&
+    (param >= TW_V34_ITEM_BOX_COUNT ||
+      srcX >= liveGrid.width ||
+      srcY >= liveGrid.height ||
+      dstX >= liveGrid.width ||
+      dstY >= liveGrid.height ||
+      liveGrid.staticMask[dstY * liveGrid.width + dstX] !== 0)
+  ) {
+    world.metrics.mapTileRejected++;
+    return;
+  }
   const w = PacketWriter.withOpcode(174, 3);
-  for (let i = 0; i < 6; i++) w.u8(r.u8());
+  w.u8(packed);
+  w.u8(param);
+  w.u8(srcY);
+  w.u8(srcX);
+  w.u8(dstY);
+  w.u8(dstX);
   broadcastRoom(world, room, w);
 }
 
@@ -746,6 +1095,7 @@ export function handleSlideBomb(world: WorldState, session: ClientSession, r: Pa
 export function handleNetSyncEvent(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 6) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const isHost = isRoomHost(room, session);
   if (!isHost && !hasAliveSessionSlot(room, session)) return;
   const objId = r.u16();
@@ -769,21 +1119,31 @@ export function handleNetSyncEvent(world: WorldState, session: ClientSession, r:
 export function handleRespawn(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 1) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const slotIdx = r.u8();
   const sl = room.slots[slotIdx];
   if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
   const isHost = room.slots[room.hostSlot]?.session === session;
   if (!canControlSlot(room, session, slotIdx) && !isHost) return;
-  // Non-host callers may only respawn when actually dead in respawn-capable modes
+  // Non-host callers may only respawn when actually dead with remaining lives in respawn-capable modes
   // (Kart mode=1 and Survival CSurvivalComponent mode=10); prevents free bubble escape (trapped=false)
   // in single-life and respawn modes alike as well as alive S->C 155 spam.
-  if (!isHost && (sl.alive || (room.gameMode !== 1 && room.gameMode !== 10))) return;
+  const isRespawnMode = room.gameMode === 1 || room.gameMode === 10;
+  if (!isHost && (sl.alive || !isRespawnMode || sl.lives <= 0)) return;
+  // In single-life classic/standard modes (not respawn modes), even host cannot resurrect a dead 0-life player.
+  if (isHost && !isRespawnMode && !sl.alive && sl.lives <= 0) return;
+  const killerSlot = sl.lastKillerSlot <= 7 ? sl.lastKillerSlot : 0xff;
+  const killerScore =
+    killerSlot <= 7
+      ? Math.min(99, Math.max(0, Math.trunc(room.slots[killerSlot]?.kills ?? 0)))
+      : 0;
   sl.alive = true;
   sl.trapped = false;
+  sl.lastKillerSlot = 0xff;
   const w = PacketWriter.withOpcode(155, 3);
-  w.u8(0xff); // killerSlot (0xff = none / self respawn; sub_540C4B skips > 7)
+  w.u8(killerSlot); // killerSlot (0xff = none / self respawn; sub_540C4B updates scoreboard when <= 7)
   w.u8(slotIdx); // victimSlot
-  w.u8(0); // killerScore
+  w.u8(killerScore); // killerScore (sub_540C4B +1390)
   w.u8(0); // extra
   w.u8(Math.min(99, Math.max(0, Math.trunc(sl.deaths)))); // victimDeaths (sub_540C4B renders 1..99 sprite)
   broadcastRoom(world, room, w);
@@ -803,6 +1163,7 @@ export function handleRespawn(world: WorldState, session: ClientSession, r: Pack
 export function handleTimebombEvent(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const isHost = isRoomHost(room, session);
   if (!isHost && !hasAliveSessionSlot(room, session)) return;
   const fallbackSlot = Math.max(0, session.slotIdx);
@@ -838,15 +1199,14 @@ export function handleTimebombEvent(world: WorldState, session: ClientSession, r
       }
     }
   }
-  if (room.gameMode === 13 && subType === 3 && param >= 0 && param < 8) {
+  if (room.gameMode === 13 && subType === 3 && param >= 0 && param < room.slots.length) {
     const nextHolder = room.slots[param];
     if (
       nextHolder &&
       (nextHolder.state === "player" || nextHolder.state === "ai") &&
       nextHolder.alive &&
       (isHost ||
-        room.timebombHolderSlot === -1 ||
-        canControlSlot(room, session, room.timebombHolderSlot) ||
+        (room.timebombHolderSlot >= 0 && canControlSlot(room, session, room.timebombHolderSlot)) ||
         canControlSlot(room, session, param))
     ) {
       room.timebombHolderSlot = param;
@@ -865,17 +1225,27 @@ export function handleTimebombEvent(world: WorldState, session: ClientSession, r
 export function handleStageClearItems(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || !isRoomHost(room, session) || r.remaining < 6) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const p1 = r.u16();
   const p2 = r.u16();
   const cnt = Math.min(512, r.u16(), Math.floor(r.remaining / 2));
+  const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
+  let validCnt = 0;
   for (let i = 0; i < cnt; i++) {
-    r.u8();
-    r.u8();
+    // sub_548D82 -> sub_50F463 (CA.exe.c:238672): i = tileX (0..sub_527F92-1), j = tileY (0..sub_527F9D-1)
+    const tx = r.u8();
+    const ty = r.u8();
+    if (liveGrid && (tx >= liveGrid.width || ty >= liveGrid.height)) {
+      world.metrics.mapTileRejected++;
+      continue;
+    }
+    validCnt++;
   }
+  if (liveGrid && cnt > 0 && validCnt === 0) return;
   const w = PacketWriter.withOpcode(154, 3);
   w.u16(p1);
   w.u16(p2);
-  w.u8(0); // groupCnt (each group would carry u8 subCnt, u16 itemType, subCnt*(u16 objId, u8 y, u8 x))
+  w.u8(0); // groupCnt (sub_51EED5 L253860..253866: u8 subCnt, u16 itemType, subCnt*(u16 objId, u8 tileX, u8 tileY))
   broadcastRoom(world, room, w);
 }
 
@@ -886,6 +1256,7 @@ export function handleStageClearItems(world: WorldState, session: ClientSession,
 export function handleNpcStateChange(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || !isRoomHost(room, session) || r.remaining < 4) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const npcId = r.u16();
   const newState = r.u16();
   const w = PacketWriter.withOpcode(179, 3);
@@ -901,6 +1272,7 @@ export function handleNpcStateChange(world: WorldState, session: ClientSession, 
 export function handleNpcAttack(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 2) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   if (!isRoomHost(room, session) && !hasAliveSessionSlot(room, session)) return;
   const npcId = r.u16();
   if (r.remaining >= 2) r.u16(); // targetSlot
@@ -921,6 +1293,7 @@ export function handleNpcAttack(world: WorldState, session: ClientSession, r: Pa
 export function handleNpcScriptEvent(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 4) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   r.u16(); // objId
   const subCmd = r.u16();
   switch (subCmd) {
@@ -941,11 +1314,8 @@ export function handleNpcScriptEvent(world: WorldState, session: ClientSession, 
     case 2:
       if (r.remaining >= 6) {
         r.u32();
-        const subType = r.u16();
-        if (subType === 6 && r.remaining >= 4) {
-          r.u16();
-          r.u16();
-        } else if (r.remaining >= 4) {
+        r.u16(); // subType
+        if (r.remaining >= 4) {
           r.u16();
           r.u16();
         }
@@ -980,18 +1350,28 @@ export function handleNpcScriptEvent(world: WorldState, session: ClientSession, 
  *     2 (sub_516ABB): 3*u8
  *     3 (sub_516B45): u8 flags|0x20, 3*u8, u16 fuseMs(2000), 2*u8
  *     4 (sub_516A31): 3*u8
- *     6 (sub_554DB5): u8 1, u8 x, u8 y (missile)
+ *     6 (CGONpcBombMissile::sub_554DB5, CA.exe.c:303732..303753): u8 1, u8 tileY (row 0..12), u8 tileX (col 0..14)
  * Does NOT emit S->C 180 (which destroys the live CSyncGameObject via sub_5FCBA1).
  */
 export function handleMonsterAction(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 3) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   r.u16(); // objId
   const subCmd = r.u8();
   if (subCmd === 1 && r.remaining >= 4) {
     r.raw(4);
-  } else if ((subCmd === 2 || subCmd === 4 || subCmd === 6) && r.remaining >= 3) {
+  } else if ((subCmd === 2 || subCmd === 4) && r.remaining >= 3) {
     r.raw(3);
+  } else if (subCmd === 6 && r.remaining >= 3) {
+    r.u8(); // flag (1)
+    const tileY = r.u8();
+    const tileX = r.u8();
+    const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
+    if (liveGrid && (tileX >= liveGrid.width || tileY >= liveGrid.height)) {
+      world.metrics.mapTileRejected++;
+      return;
+    }
   } else if (subCmd === 3 && r.remaining >= 8) {
     r.raw(4);
     r.u16();
@@ -1009,14 +1389,21 @@ const MAX_CAUGHT_RABBITS = 512;
 export function handleRabbitScriptEvent(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 2) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const subType = r.u16();
   if (subType === 0 && r.remaining >= 14) {
-    // CGORabbit::sub_55CC9E (L311321): u16 flag (1), u32 npcId, u32 catcherSlot (0..7 or 0xFFFFFFFF expired), u16 tileX, u16 tileY
+    // CGORabbit::sub_55CC9E (CA.exe.c:311337..311340): u16 flag (1), u32 npcId, u32 catcherSlot (0..7 or 0xFFFFFFFF expired),
+    // u16 tileY (sub_462652/40, row 0..12), u16 tileX (sub_46261A/40, col 0..14).
     const flag = r.u16();
     const npcId = r.u32();
     const catcherSlot = r.u32();
-    r.u16();
-    r.u16();
+    const tileY = r.u16();
+    const tileX = r.u16();
+    const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
+    if (liveGrid && (tileX >= liveGrid.width || tileY >= liveGrid.height)) {
+      world.metrics.mapTileRejected++;
+      return;
+    }
     if (room.gameMode === 4 && flag === 1) {
       const isHost = isRoomHost(room, session);
       if (catcherSlot === 0xffffffff) {
@@ -1065,78 +1452,115 @@ export function handleRabbitScriptEvent(world: WorldState, session: ClientSessio
 }
 
 /**
- * C->S 121 (sub_512458): Interactive tile trigger: u8 type, [if 0: u16 p1, u16 p2, u8 p3, u16 p4]
- * -> S->C 148 (sub_5177BC: exact matching layout, 8 B when type===0).
+ * C->S 121 (sub_512458 L242314 / sub_511DDA L80395): Thrown dart (`CGODart`):
+ *   `u8 type`, `[if 0: u16 pixelX (40*tileX), u16 pixelY (40*(tileY+1)), u8 dir (0..3), u16 distPx]`
+ * -> S->C 148 (sub_5177BC L247547 -> CGODart::sub_439C25: exact matching layout, 8 B when type===0).
  */
 export function handleInteractiveTile(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 1) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   if (!isRoomHost(room, session) && !hasAliveSessionSlot(room, session)) return;
   const type = r.u8();
   const w = PacketWriter.withOpcode(148, 3);
   w.u8(type);
   if (type === 0) {
     if (r.remaining < 7) return;
-    w.u16(r.u16());
-    w.u16(r.u16());
-    w.u8(r.u8());
-    w.u16(r.u16());
+    const pixelX = r.u16();
+    const pixelY = r.u16();
+    const dir = r.u8();
+    const distPx = r.u16();
+    const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
+    if (
+      liveGrid &&
+      (pixelX > liveGrid.width * 40 ||
+        pixelY > liveGrid.height * 40 ||
+        dir > 3 ||
+        distPx > (Math.max(liveGrid.width, liveGrid.height) + 1) * 40)
+    ) {
+      world.metrics.mapTileRejected++;
+      return;
+    }
+    w.u16(pixelX);
+    w.u16(pixelY);
+    w.u8(dir);
+    w.u16(distPx);
   }
   broadcastRoom(world, room, w);
 }
 
 /**
- * C->S 122 (sub_518CAA): Block damage / tile state: 4*u8
- * -> S->C 184 (sub_51BC2E: u8 slot, u8 state, u8 x, u8 y, 4 B exact).
+ * C->S 122 (sub_518CAA): Block damage / tile state: `u8 slot, u8 state, u8 tileY, u8 tileX`
+ * -> S->C 184 (sub_51BC2E L251335: `u8 slot, u8 state, u8 tileY, u8 tileX`, 4 B exact).
  */
 export function handleBlockDamage(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 4) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const slot = r.u8();
   const sl = room.slots[slot];
-  if (!sl) return;
+  if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
   const isHost = isRoomHost(room, session);
   if (!isHost && (!canControlSlot(room, session, slot) || !sl.alive)) return;
+  const state = r.u8();
+  const tileY = r.u8();
+  const tileX = r.u8();
+  const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
+  // sub_51BC2E (CA.exe.c:251358) passes state as CItemBoxMan box index a6 to sub_5266A9 -> unguarded sub_608B39 (0..249).
+  if (liveGrid && (state >= TW_V34_ITEM_BOX_COUNT || tileX >= liveGrid.width || tileY >= liveGrid.height)) {
+    world.metrics.mapTileRejected++;
+    return;
+  }
   const w = PacketWriter.withOpcode(184, 3);
   w.u8(slot);
-  w.u8(r.u8());
-  w.u8(r.u8());
-  w.u8(r.u8());
+  w.u8(state);
+  w.u8(tileY);
+  w.u8(tileX);
   broadcastRoom(world, room, w);
 }
 
 /**
- * C->S 126 (sub_51A70F): Portal / mechanism tile trigger: u8 x, u8 y, u8 slot, u8 flag
- * -> S->C 184 (sub_51BC2E: u8 slot, u8 flag, u8 x, u8 y, 4 B exact).
+ * C->S 126 (sub_51A70F L96741 / CGOTile::sub_464C79 L96165): Portal / mechanism tile trigger:
+ *   `(u8 tileY, u8 tileX, u8 slot, u8 flag)`
+ * -> S->C 184 (sub_51BC2E L251335: `u8 slot, u8 flag [< 250], u8 tileY [< height], u8 tileX [< width]`, 4 B exact).
  */
 export function handlePortalTrigger(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 4) return;
-  const x = r.u8();
-  const y = r.u8();
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
+  const tileY = r.u8();
+  const tileX = r.u8();
   const slot = r.u8();
   const flag = r.u8();
   const sl = room.slots[slot];
-  if (!sl) return;
+  if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
   const isHost = isRoomHost(room, session);
   if (!isHost && (!canControlSlot(room, session, slot) || !sl.alive)) return;
+  const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
+  if (liveGrid && (flag >= TW_V34_ITEM_BOX_COUNT || tileX >= liveGrid.width || tileY >= liveGrid.height)) {
+    world.metrics.mapTileRejected++;
+    return;
+  }
   const w = PacketWriter.withOpcode(184, 3);
   w.u8(slot);
   w.u8(flag);
-  w.u8(x);
-  w.u8(y);
+  w.u8(tileY);
+  w.u8(tileX);
   broadcastRoom(world, room, w);
 }
 
 /**
- * C->S 127 (sub_52011D / sub_548BF5): NPC death / mount dismount: u8 npcSlot
- * -> S->C 160 (sub_51A12A: u8 npcSlot, 1 B exact).
+ * C->S 127 (sub_52011D / sub_548BF5): NPC death / mount dismount: u8 npcSlot (0..7)
+ * -> S->C 160 (sub_51A12A L249952: `*(base + 2528 * npcSlot + 8)` vcall on 8-slot array [20224 B, L292053], 1 B exact).
  */
 export function handleNpcDeath(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || !isRoomHost(room, session) || r.remaining < 1) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
+  const npcSlot = r.u8();
+  if (npcSlot >= TW_V34_NPC_MOUNT_SLOTS) return;
   const w = PacketWriter.withOpcode(160, 3);
-  w.u8(r.u8());
+  w.u8(npcSlot);
   broadcastRoom(world, room, w);
 }
 
@@ -1148,9 +1572,12 @@ export function handleNpcDeath(world: WorldState, session: ClientSession, r: Pac
 export function handleNextStageRequest(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 1) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
+  const isHost = isRoomHost(room, session);
+  if (!isHost && !hasAliveSessionSlot(room, session)) return;
   const stageVal = r.u8();
   if (
-    isRoomHost(room, session) &&
+    isHost &&
     room.gameMode === 14 &&
     room.matchStarted &&
     !room.matchSettled &&
@@ -1174,15 +1601,18 @@ export function handleNextStageRequest(world: WorldState, session: ClientSession
 }
 
 /**
- * C->S 129 (sub_450204 / sub_453DDB): Combo / action step: u8 slot, u8 actionId, u8 nextStep
- * -> S->C 157 (sub_517974: u8 slot, u8 actionId, u8 nextStep, 3 B exact).
+ * C->S 129 (sub_450204 L78492 / sub_453DDB L81303): Race/lap checkpoint step:
+ *   `u8 slotIdx, u8 lapCount, u8 nextCheckpoint`
+ * -> S->C 157 (3 B passthrough retained for compatibility; note CA.exe sub_517974 L247637 reads
+ *    `u8 tileY, u8 tileX, u8 packed[(slotIdx<<4)|(dir&0xF)]` and calls `sub_527FA8` bounds check).
  */
 export function handleComboAction(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 3) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const slot = r.u8();
   const sl = room.slots[slot];
-  if (!sl) return;
+  if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
   const isHost = isRoomHost(room, session);
   if (!isHost && (!canControlSlot(room, session, slot) || !sl.alive)) return;
   const w = PacketWriter.withOpcode(157, 3);
@@ -1199,6 +1629,7 @@ export function handleComboAction(world: WorldState, session: ClientSession, r: 
 export function handleStageClearWaveStart(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || !isRoomHost(room, session)) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   // CA.exe L250309 sends u8(1); also accept optional u32 seed for deterministic replay/tests
   let seed = room.randSeed;
   if (r.remaining >= 4) {
@@ -1221,34 +1652,60 @@ export function handleStageClearWaveStart(world: WorldState, session: ClientSess
 export function handleBonusRewardDrop(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || !isRoomHost(room, session) || r.remaining < 8) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const rawCnt = r.u8();
   const a5 = r.u16();
   const a4 = r.u16();
   const a2 = r.u8();
   const a9 = r.u16();
   const cnt = Math.min(rawCnt, Math.floor(r.remaining / 2));
+  const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
+  const accepted: Array<[number, number]> = [];
+  for (let i = 0; i < cnt; i++) {
+    const ty = r.u8(); // tileY
+    const tx = r.u8(); // tileX
+    if (liveGrid && (tx >= liveGrid.width || ty >= liveGrid.height || liveGrid.staticMask[ty * liveGrid.width + tx] !== 0)) {
+      world.metrics.mapTileRejected++;
+      continue;
+    }
+    accepted.push([ty, tx]);
+  }
+  if (liveGrid && cnt > 0 && accepted.length === 0) return;
   const w = PacketWriter.withOpcode(176, 3);
   w.u32(((a5 << 16) | a4) >>> 0);
   w.u32(a9);
   w.u8(a2);
-  w.u8(cnt);
-  for (let i = 0; i < cnt; i++) {
-    w.u8(r.u8()); // tileY
-    w.u8(r.u8()); // tileX
+  w.u8(accepted.length);
+  for (const [ty, tx] of accepted) {
+    w.u8(ty);
+    w.u8(tx);
   }
   broadcastRoom(world, room, w);
 }
 
 const MAX_BULA_TILES = 1024;
 
-function recordBulaTile(room: GameRoom, slotIdx: number, x: number, y: number): void {
-  if (room.gameMode !== 2) return;
+function recordBulaTile(
+  room: GameRoom,
+  slotIdx: number,
+  x: number,
+  y: number,
+  liveGrid?: import("../crypto/packArchive.ts").MapDestructibleGrid,
+): boolean {
+  if (liveGrid) {
+    if (x < 0 || y < 0 || x >= liveGrid.width || y >= liveGrid.height) return false;
+    if (liveGrid.staticMask[y * liveGrid.width + x] !== 0) return false;
+  }
+  if (room.gameMode !== 2) return true;
+  // All 569 TW v34 battle maps are 15x13; reject off-map coords (>= 32) so clients cannot win Bula via unpaintable fake tiles.
+  if (x < 0 || y < 0 || x >= 32 || y >= 32) return false;
   const owner = room.slots[slotIdx];
-  if (!owner || (owner.state !== "player" && owner.state !== "ai")) return;
+  if (!owner || (owner.state !== "player" && owner.state !== "ai")) return false;
   const key = ((y & 0xff) << 8) | (x & 0xff);
   if (room.bulaTiles.has(key) || room.bulaTiles.size < MAX_BULA_TILES) {
     room.bulaTiles.set(key, owner.teamId);
   }
+  return true;
 }
 
 function pickStrictLeadingTeam(scores: Map<number, number>): number | null {
@@ -1268,24 +1725,50 @@ function pickStrictLeadingTeam(scores: Map<number, number>): number | null {
 }
 
 /**
- * C->S 139 (sub_514BC6): Paint / Bula tile report: u8 slotIdx, u8 cnt, cnt*(u8 x, u8 y)
- * -> S->C 181 (CBulaComponent::sub_5310DF: u8 cnt, cnt*(u8 x, u8 y, u8 slotIdx)).
+ * C->S 139 (sub_514BC6): Paint / Bula sub-tile report: `u8 slotIdx, u8 cnt, cnt*(u8 subY, u8 subX)`
+ * -> S->C 181 (CBulaComponent::sub_5310DF -> sub_533AE9 L273046 / sub_5329D7 L272026:
+ *    `u8 cnt, cnt*(u8 subY, u8 subX, u8 slotIdx)`).
+ * Note: CBulaComponent partitions each 15x13 map into a `(2*height) x (3*width)` = `26 x 45` sub-tile paint grid
+ * (stride `1530 / 34 = 45` cols, parent tile `tileY = subY >> 1`, `tileX = Math.floor(subX / 3)`).
  */
 export function handlePaintTiles(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 2) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const slotIdx = r.u8();
   if (!canControlSlot(room, session, slotIdx) && !isRoomHost(room, session)) return;
   if (!room.slots[slotIdx]?.alive) return;
   const cnt = Math.min(r.u8(), Math.floor(r.remaining / 2));
-  const w = PacketWriter.withOpcode(181, 3);
-  w.u8(cnt);
+  const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
+  const accepted: Array<[number, number]> = [];
   for (let i = 0; i < cnt; i++) {
-    const tx = r.u8(); // tileX
-    const ty = r.u8(); // tileY
-    recordBulaTile(room, slotIdx, tx, ty);
-    w.u8(tx);
-    w.u8(ty);
+    const b0 = r.u8();
+    const b1 = r.u8();
+    if (liveGrid) {
+      const subY = b0;
+      const subX = b1;
+      if (subY >= liveGrid.height * 2 || subX >= liveGrid.width * 3) {
+        world.metrics.mapTileRejected++;
+        continue;
+      }
+      const parentY = subY >> 1;
+      const parentX = Math.floor(subX / 3);
+      if (liveGrid.staticMask[parentY * liveGrid.width + parentX] !== 0) {
+        world.metrics.mapTileRejected++;
+        continue;
+      }
+      recordBulaTile(room, slotIdx, parentX, parentY, liveGrid);
+    } else {
+      recordBulaTile(room, slotIdx, b0, b1);
+    }
+    accepted.push([b0, b1]);
+  }
+  if (liveGrid && cnt > 0 && accepted.length === 0) return;
+  const w = PacketWriter.withOpcode(181, 3);
+  w.u8(accepted.length);
+  for (const [b0, b1] of accepted) {
+    w.u8(b0);
+    w.u8(b1);
     w.u8(slotIdx);
   }
   broadcastRoom(world, room, w);
@@ -1293,30 +1776,55 @@ export function handlePaintTiles(world: WorldState, session: ClientSession, r: P
 
 /**
  * C->S 140 (sub_533807): Territory capture & item spawn:
- *   u8 slot, u8 tileCnt, tileCnt*(u8 y, u8 x), u8 objCnt, objCnt*(u8 type, u8 x, u8 y)
- * -> S->C 182 (CBulaComponent::sub_531842):
- *   u8 slot, u8 tileCnt, tileCnt*(u8 y, u8 x), u8 scorePerTile(1),
- *   u8 objCnt, objCnt*(u8 objId, u8 type, u8 x, u8 y).
+ *   `u8 slot, u8 tileCnt, tileCnt*(u8 y, u8 x), u8 objCnt, objCnt*(u8 type, u8 objY, u8 objX)`
+ * -> S->C 182 (CBulaComponent::sub_531842 L270888 -> sub_52677D L259954 stride 51):
+ *   `u8 slot, u8 tileCnt, tileCnt*(u8 y, u8 x), u8 scorePerTile(1), u8 objCnt, objCnt*(u8 objId, u8 type, u8 objY, u8 objX)`.
  */
 export function handleTerritoryCapture(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 2) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const slot = r.u8();
   if (!canControlSlot(room, session, slot) && !isRoomHost(room, session)) return;
   if (!room.slots[slot]?.alive) return;
+  const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
   const tileCnt = Math.min(r.u8(), Math.floor(r.remaining / 2));
   const tiles: Array<[number, number]> = [];
   for (let i = 0; i < tileCnt; i++) {
     const ty = r.u8();
     const tx = r.u8();
-    recordBulaTile(room, slot, tx, ty);
+    // Always enforce 13x15 cap to prevent stack overflow in CA.exe sub_531842 v22[196] (v22[15 * ty + tx] = 1).
+    if (liveGrid) {
+      if (
+        tx >= liveGrid.width ||
+        ty >= liveGrid.height ||
+        tx >= TW_V34_BULA_STACK_WIDTH ||
+        ty >= TW_V34_BULA_STACK_HEIGHT ||
+        liveGrid.staticMask[ty * liveGrid.width + tx] !== 0
+      ) {
+        world.metrics.mapTileRejected++;
+        continue;
+      }
+    } else if (tx >= TW_V34_BULA_STACK_WIDTH || ty >= TW_V34_BULA_STACK_HEIGHT) {
+      continue;
+    }
+    recordBulaTile(room, slot, tx, ty, liveGrid);
     tiles.push([ty, tx]);
   }
-  const objCnt = r.remaining >= 1 ? Math.min(r.u8(), Math.floor(r.remaining / 3)) : 0;
+  const objCnt = r.remaining >= 1 ? Math.min(r.u8(), 32, Math.floor(r.remaining / 3)) : 0;
   const objs: Array<[number, number, number]> = [];
   for (let i = 0; i < objCnt; i++) {
-    objs.push([r.u8(), r.u8(), r.u8()]); // type, x, y
+    const type = r.u8();
+    const oy = r.u8();
+    const ox = r.u8();
+    // sub_531842 (CA.exe.c:270886) forwards byte1 (type) as sub_52677D a6 (CItemBoxMan 0..249) and type is an item attr (< 116).
+    if (liveGrid && (type >= TW_V34_ITEM_ATTR_COUNT || ox >= liveGrid.width || oy >= liveGrid.height)) {
+      world.metrics.mapTileRejected++;
+      continue;
+    }
+    objs.push([type, oy, ox]); // type, tileY, tileX
   }
+  if ((tileCnt > 0 || objCnt > 0) && tiles.length === 0 && objs.length === 0) return;
   const w = PacketWriter.withOpcode(182, 3);
   w.u8(slot);
   w.u8(tiles.length);
@@ -1326,12 +1834,12 @@ export function handleTerritoryCapture(world: WorldState, session: ClientSession
   }
   w.u8(1); // scorePerTile (sub_531842 L36: v6 = tileCnt * R_u8)
   w.u8(objs.length);
-  for (const [type, ox, oy] of objs) {
-    const objId = (allocRoomObjId(room) & 0xff) || 1;
+  for (const [type, oy, ox] of objs) {
+    const objId = allocItemAttrObjId(room);
     w.u8(objId);
     w.u8(type);
-    w.u8(ox);
     w.u8(oy);
+    w.u8(ox);
   }
   broadcastRoom(world, room, w);
 }
@@ -1354,22 +1862,34 @@ export function handleModeTimerDone(world: WorldState, session: ClientSession): 
 }
 
 /**
- * C->S 143 (sub_511E5D): Player special interact cache: u8 slot, u8 p1, u8 p2, u8 p3
- * -> S->C 183 (sub_517F13: 4*u8 exact).
+ * C->S 143 (CGameMsgCache::sub_511E5D L242025): Spawn / drop map item effect cache:
+ *   `u8 slotIdx, u8 itemType, u8 tileY, u8 tileX`
+ * -> S->C 183 (sub_517F13 L247971: calls `sub_5289D0(map, itemType, tileY, tileX)` [px=40*tileX, py=40*tileY+39]
+ *    and `sub_52677D(map, -1, -1, tileY, tileX, slotIdx, itemType, 10)`, 4 B exact).
  */
 export function handlePlayerSpecialInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 4) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const slot = r.u8();
   const sl = room.slots[slot];
-  if (!sl) return;
+  if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
   const isHost = isRoomHost(room, session);
   if (!isHost && (!canControlSlot(room, session, slot) || !sl.alive)) return;
+  const itemType = r.u8();
+  const tileY = r.u8();
+  const tileX = r.u8();
+  const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
+  // sub_517F13 -> sub_5289D0 (CA.exe.c:262744) & sub_44CF3E copy CItemAttr[itemType] (`244 * itemType + dword_8D1AC4 + 20`).
+  if (liveGrid && (itemType >= TW_V34_ITEM_ATTR_COUNT || tileX >= liveGrid.width || tileY >= liveGrid.height)) {
+    world.metrics.mapTileRejected++;
+    return;
+  }
   const w = PacketWriter.withOpcode(183, 3);
   w.u8(slot);
-  w.u8(r.u8());
-  w.u8(r.u8());
-  w.u8(r.u8());
+  w.u8(itemType);
+  w.u8(tileY);
+  w.u8(tileX);
   broadcastRoom(world, room, w);
 }
 
@@ -1380,6 +1900,7 @@ export function handlePlayerSpecialInteract(world: WorldState, session: ClientSe
 export function handleBattleSyncGeneric(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 4) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const slot = r.u16();
   if (!canControlSlot(room, session, slot) && !isRoomHost(room, session)) return;
   const sl = room.slots[slot];
@@ -1408,10 +1929,16 @@ export function handleBattleSyncGeneric(world: WorldState, session: ClientSessio
 export function handleScriptBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || !isRoomHost(room, session) || r.remaining < 5) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   r.u16(); // objId (stripped in S->C 270)
   const tileX = r.u8();
   const tileY = r.u8();
   const type = r.u8();
+  const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
+  if (liveGrid && (tileX >= liveGrid.width || tileY >= liveGrid.height)) {
+    world.metrics.mapTileRejected++;
+    return;
+  }
   const w = PacketWriter.withOpcode(270, 3);
   w.u8(type);
   w.u8(tileX);
@@ -1452,9 +1979,10 @@ export function handleAiBattleSpecialItem(world: WorldState, session: ClientSess
   if (!room || room.matchSettled || r.remaining < 5) return;
   const slotIdx = r.u8();
   const sl = room.slots[slotIdx];
-  if (!sl) return;
+  if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
   const isHost = isRoomHost(room, session);
   if (!isHost && (!canControlSlot(room, session, slotIdx) || !sl.alive)) return;
+  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   const paramA = r.u16();
   const paramB = r.u16();
   const w = PacketWriter.withOpcode(279, 3);
@@ -1477,37 +2005,105 @@ export function handleAiBattleSpecialItem(world: WorldState, session: ClientSess
 export function handlePickLucciBrick(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 3) return;
+  // Dead non-host spectators cannot trigger brick rewards or spam S->C 173 broadcasts.
+  const isHost = isRoomHost(room, session);
+  const aliveSlot = room.slots.find((sl) => sl.state === "player" && sl.session === session && sl.alive);
+  if (!isHost && !aliveSlot) return;
+  if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
+
   const kind = r.u8();
   const lucciA = r.remaining >= 4 ? r.u32() : 0;
   const lucciB = r.remaining >= 4 ? r.u32() : 0;
-  const tileY = r.remaining >= 1 ? r.u8() : 0;
-  const tileX = r.remaining >= 1 ? r.u8() : 0;
-  if (tileX >= 32 || tileY >= 32) return;
-  const brickKey = ((tileY & 0xff) << 8) | (tileX & 0xff);
-  const maxBrickRewards = world.config.economy.maxBrickRewardsPerRound;
-  const p = session.primary;
-  const hasAliveSlot = room.slots.some((sl) => sl.state === "player" && sl.session === session && sl.alive);
-  if (p && hasAliveSlot && !room.brokenBricks.has(brickKey) && room.brokenBricks.size < maxBrickRewards) {
-    room.brokenBricks.add(brickKey);
-    const brickReward = Math.min(
-      0xffffffff,
-      Math.max(0, Math.round(world.config.economy.lucciBrickReward * world.config.economy.lucciRate)),
-    );
-    if (brickReward > 0) {
-      p.character.lucci = world.db.adjustLucci(p.character.id, brickReward);
-      world.syncCharacterCache(p.character.id);
-      pushShopLucci(world, p.character.id, p.character.lucci);
-    }
+  // Parse all (tileY, tileX) pairs emitted by CGOTileStaticLucci::sub_546DFF (capped at 32 per packet).
+  const pairs: Array<{ tileY: number; tileX: number }> = [];
+  let sawPair = false;
+  while (r.remaining >= 2 && pairs.length < 32) {
+    sawPair = true;
+    const tileY = r.u8();
+    const tileX = r.u8();
+    if (tileX < 32 && tileY < 32) pairs.push({ tileY, tileX });
   }
-  const brickId = (allocRoomObjId(room) & 0xff) || 1;
-  const w = PacketWriter.withOpcode(173, 3);
-  w.u8(brickId);
-  w.u8(kind);
-  w.u32(lucciA);
-  w.u32(lucciB);
-  w.u8(tileY);
-  w.u8(tileX);
-  broadcastRoom(world, room, w);
+  if (sawPair && pairs.length === 0) return;
+  if (!sawPair) {
+    const tileY = r.remaining >= 1 ? r.u8() : 0;
+    const tileX = 0;
+    if (tileY >= 32) return;
+    pairs.push({ tileY, tileX });
+  }
+
+  const maxBrickRewards = world.config.economy.maxBrickRewardsPerRound;
+  const liveTile = getRoomLiveTileGrid(world, room);
+  const tileGrid = liveTile?.grid;
+  const liveBoxMask = liveTile?.liveBoxMask;
+  // sub_51788F (CA.exe.c:247606) forwards kind as CItemBoxMan box index a6 to sub_52677D -> unguarded sub_608B39 (0..249).
+  if (tileGrid && kind >= TW_V34_ITEM_BOX_COUNT) {
+    world.metrics.mapTileRejected++;
+    return;
+  }
+  const effectiveMaxBrickRewards = tileGrid
+    ? Math.min(maxBrickRewards, tileGrid.totalDestructible)
+    : maxBrickRewards;
+  // Credit the alive local player slot (supports 2P when 1P is dead and 2P picks the brick).
+  const rewardPlayer = aliveSlot
+    ? (session.players[aliveSlot.playerIdx] ?? session.primary)
+    : undefined;
+  const brickReward = Math.min(
+    0xffffffff,
+    Math.max(0, Math.round(world.config.economy.lucciBrickReward * world.config.economy.lucciRate)),
+  );
+  const pendingBrickKeys: number[] = [];
+  const pendingCells: number[] = [];
+  const pendingBrickSet = new Set<number>();
+  let totalCredited = 0;
+  for (const { tileY, tileX } of pairs) {
+    let cell = -1;
+    if (tileGrid && liveBoxMask) {
+      if (tileX >= tileGrid.width || tileY >= tileGrid.height) {
+        world.metrics.mapTileRejected++;
+        continue;
+      }
+      cell = tileY * tileGrid.width + tileX;
+      // Reject permanent static obstacles / blocked ground and cells without a live destructible/pushed box.
+      if (tileGrid.staticMask[cell] !== 0 || liveBoxMask[cell] === 0) {
+        world.metrics.mapTileRejected++;
+        continue;
+      }
+    }
+    const brickKey = ((tileY & 0xff) << 8) | (tileX & 0xff);
+    if (
+      rewardPlayer &&
+      brickReward > 0 &&
+      !room.brokenBricks.has(brickKey) &&
+      !pendingBrickSet.has(brickKey) &&
+      Math.max(room.brokenBricks.size, room.brokenBrickCount) + pendingBrickKeys.length <
+        effectiveMaxBrickRewards
+    ) {
+      pendingBrickSet.add(brickKey);
+      pendingBrickKeys.push(brickKey);
+      if (cell >= 0) pendingCells.push(cell);
+      totalCredited = Math.min(0xffffffff, totalCredited + brickReward);
+    }
+    const brickId = allocItemAttrObjId(room);
+    const w = PacketWriter.withOpcode(173, 3);
+    w.u8(brickId);
+    w.u8(kind);
+    w.u32(lucciA);
+    w.u32(lucciB);
+    w.u8(tileY);
+    w.u8(tileX);
+    broadcastRoom(world, room, w);
+  }
+  // Only mark bricks broken once allowWriteBurst allows crediting so throttled players do not lose unclaimed brick rewards.
+  if (rewardPlayer && totalCredited > 0 && world.allowWriteBurst(rewardPlayer.account.id)) {
+    for (const k of pendingBrickKeys) room.brokenBricks.add(k);
+    room.brokenBrickCount += pendingBrickKeys.length;
+    if (liveBoxMask) {
+      for (const c of pendingCells) liveBoxMask[c] = 0;
+    }
+    rewardPlayer.character.lucci = world.db.adjustLucci(rewardPlayer.character.id, totalCredited);
+    world.syncCharacterCache(rewardPlayer.character.id);
+    pushShopLucci(world, rewardPlayer.character.id, rewardPlayer.character.lucci);
+  }
 }
 
 export interface SettleMatchOptions {
@@ -1532,6 +2128,7 @@ export function checkAndSettleMatch(
 
   const activeSlots = room.slots.filter((s) => s.state === "player" || s.state === "ai");
   const aliveSlots = activeSlots.filter((s) => s.alive);
+  const activeTeams = new Set(activeSlots.map((s) => s.teamId));
   const aliveTeams = new Set(aliveSlots.map((s) => s.teamId));
   // CCaptainComponent (gameMode === 12): when >= 2 teams started with captains, losing your team's captain ends the round.
   const aliveCaptainTeams =
@@ -1559,8 +2156,7 @@ export function checkAndSettleMatch(
   if (aliveCaptainTeams !== null && aliveCaptainTeams.size <= 1) {
     isDraw = aliveCaptainTeams.size === 0;
     winTeam = isDraw ? 0xff : ([...aliveCaptainTeams][0] ?? 0);
-  } else if (isTimeout && (aliveTeams.size !== 1 || activeSlots.length <= 1)) {
-    const activeTeams = new Set(activeSlots.map((s) => s.teamId));
+  } else if (isTimeout && (aliveTeams.size !== 1 || activeSlots.length <= 1 || activeTeams.size <= 1)) {
     let timeoutWinner: number | null = null;
     if (activeSlots.length > 1 && activeTeams.size > 1) {
       if (room.gameMode === 2 && room.bulaTiles.size > 0) {
@@ -1587,7 +2183,7 @@ export function checkAndSettleMatch(
           killScores.set(sl.teamId, (killScores.get(sl.teamId) ?? 0) + Math.max(0, sl.kills));
         }
         timeoutWinner = pickStrictLeadingTeam(killScores);
-      } else if (room.gameMode === 13 && room.timebombHolderSlot >= 0 && room.timebombHolderSlot < 8) {
+      } else if (room.gameMode === 13 && room.timebombHolderSlot >= 0 && room.timebombHolderSlot < room.slots.length) {
         // CTimebombComponent (mode=13): if an active alive carrier holds the bomb at timeout,
         // treat final detonation as eliminating only the carrier (without mutating sl.alive).
         const holder = room.slots[room.timebombHolderSlot];
@@ -1615,12 +2211,17 @@ export function checkAndSettleMatch(
           timeoutWinner = pickStrictLeadingTeam(killScores);
         }
       }
+    } else if (room.gameMode === 14 && aliveSlots.length > 0 && room.stageClearWave > 0) {
+      // CStageClearComponent (mode=14): surviving team that cleared at least one wave wins on timeout.
+      if (aliveTeams.size === 1) {
+        timeoutWinner = [...aliveTeams][0] ?? null;
+      }
     }
     if (timeoutWinner !== null) {
       isDraw = false;
       winTeam = timeoutWinner;
     } else {
-      // Classic BnB timeout with >= 2 surviving teams (or tied scores / solo AFK timeout) ends in a draw
+      // Classic BnB / Practice (mode=15) timeout with >= 2 surviving teams (or tied scores / solo AFK timeout) ends in a draw
       // without wiping actual `sl.alive` flags on survivors.
       isDraw = true;
       winTeam = 0xff;
@@ -1629,8 +2230,27 @@ export function checkAndSettleMatch(
     isDraw = aliveTeams.size === 0;
     winTeam = isDraw ? 0xff : ([...aliveTeams][0] ?? 0);
   }
-  // Anti-suicide/AFK-farm: a solo single-player room dying or timing out into a draw earns 0 EXP/Lucci.
-  const isSoloSuicide = activeSlots.length <= 1 && isDraw;
+  // Anti-farm guards:
+  // 1) Solo single-player room dying or timing out into a draw earns 0 EXP/Lucci/points.
+  // 2) Same-team / single-team PvP no-contest: match started with only 1 distinct team in a PvP mode
+  //    (not Co-op 14 / Practice 15 / AI 16) must NOT grant win EXP/Lucci/guild/couple points even if a teammate leaves mid-match!
+  // 3) Single-team co-op/practice/AI AFK timeout with zero progress (0 waves & 0 NPC/slot kills) earns 0 rewards.
+  const isPvpMode = room.gameMode !== 14 && room.gameMode !== 15 && room.gameMode !== 16;
+  const isSameTeamNoContest = isPvpMode && room.startDistinctTeams === 1;
+  if (isSameTeamNoContest) {
+    isDraw = true;
+    winTeam = 0xff;
+  }
+  const isAfkCoopTimeout =
+    isTimeout &&
+    isDraw &&
+    activeTeams.size <= 1 &&
+    (room.gameMode === 14
+      ? room.stageClearWave === 0 && room.stageClearNpcKills.size === 0
+      : (room.gameMode === 15 || room.gameMode === 16) &&
+        room.startDistinctTeams === 1 &&
+        activeSlots.every((s) => s.kills === 0));
+  const isSoloSuicide = (activeSlots.length <= 1 && isDraw) || isSameTeamNoContest || isAfkCoopTimeout;
 
   const entries: PlayerResultEntry[] = [];
   const settledCharIds: number[] = [];
@@ -1731,22 +2351,25 @@ export function checkAndSettleMatch(
         entries.push({ kind: 0 });
       }
     }
-    // Award couple points (and monotonic ring_level 1..6 auto-upgrade) once per married pair finishing on the same team.
+    // Award couple points (and monotonic ring_level 1..6 auto-upgrade) once per married pair finishing on the same team
+    // in a genuine contested match (skip same-team PvP no-contest / solo suicide farm!).
     const creditedCoupleIds = new Set<number>();
-    for (const [charId, info] of teamOutcomeByChar) {
-      const cp = world.db.getCouple(charId);
-      if (!cp || creditedCoupleIds.has(cp.id)) continue;
-      const partnerInfo = teamOutcomeByChar.get(cp.partner_id);
-      if (!partnerInfo || partnerInfo.teamId !== info.teamId) continue;
-      creditedCoupleIds.add(cp.id);
-      const stCouple = world.config.settlement;
-      const cpDelta =
-        info.outcome === "win"
-          ? stCouple.coupleWinPoints
-          : info.outcome === "draw"
-            ? stCouple.coupleDrawPoints
-            : stCouple.coupleLosePoints;
-      world.db.addCouplePoints(cp.id, cpDelta, stCouple.coupleRingThresholds);
+    if (!isSoloSuicide) {
+      for (const [charId, info] of teamOutcomeByChar) {
+        const cp = world.db.getCouple(charId);
+        if (!cp || creditedCoupleIds.has(cp.id)) continue;
+        const partnerInfo = teamOutcomeByChar.get(cp.partner_id);
+        if (!partnerInfo || partnerInfo.teamId !== info.teamId) continue;
+        creditedCoupleIds.add(cp.id);
+        const stCouple = world.config.settlement;
+        const cpDelta =
+          info.outcome === "win"
+            ? stCouple.coupleWinPoints
+            : info.outcome === "draw"
+              ? stCouple.coupleDrawPoints
+              : stCouple.coupleLosePoints;
+        world.db.addCouplePoints(cp.id, cpDelta, stCouple.coupleRingThresholds);
+      }
     }
   })();
   for (const charId of settledCharIds) {
@@ -1784,12 +2407,16 @@ export function checkAndSettleMatch(
   }
 
   // CStageClearComponent (gameMode === 14, sub_444DED L69034): aggregate human kill, NPC kill & wave clear score (u32).
+  // Sum human kills across all active slots (including slots 8..9 on 10-slot ladder channels).
   const stScore = world.config.settlement;
   const stageClearScore =
     !isDraw && room.gameMode === 14
       ? Math.min(
           0xffffffff,
-          entries.reduce((sum, e) => sum + (e.kind === 1 ? (e.kills ?? 0) * stScore.stageClearKillScore : 0), 0) +
+          activeSlots.reduce(
+            (sum, sl) => sum + (sl.state === "player" ? Math.max(0, sl.kills) * stScore.stageClearKillScore : 0),
+            0,
+          ) +
             room.stageClearNpcKills.size * stScore.stageClearNpcScore +
             room.stageClearWave * stScore.stageClearWaveScore,
         )
@@ -1864,6 +2491,10 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
   room.bombs.clear();
   room.syncObjects.clear();
   room.brokenBricks.clear();
+  room.brokenBrickCount = 0;
+  room.liveBoxMask = null;
+  room.liveBoxGridRef = null;
+  room.droppedItemCount = 0;
   room.captainTeamsAssigned = 0;
   room.captainKillerSlot = 0xffffffff;
   room.stageClearWave = 0;
@@ -1873,14 +2504,18 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
   room.rabbitSlotScores.clear();
   room.rabbitTeamScores.clear();
   room.timebombHolderSlot = -1;
+  room.startDistinctTeams = 0;
   room.allReadySinceMs = undefined;
   room.hostWarnedAtMs = undefined;
   for (const sl of room.slots) {
+    const occupied = sl.state === "player" || sl.state === "ai";
     sl.isCaptain = false;
     sl.kills = 0;
     sl.deaths = 0;
     sl.trapped = false;
-    sl.alive = sl.state === "player" || sl.state === "ai";
+    sl.lastKillerSlot = 0xff;
+      sl.freeRescuesLeft = occupied ? world.config.economy.freeRescuesPerRound : 0;
+    sl.alive = occupied;
     if (sl.state === "player") {
       sl.ready = false;
       sl.loaded = false;

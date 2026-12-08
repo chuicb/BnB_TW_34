@@ -31,6 +31,10 @@ import { join } from "node:path";
 import { createInflateRaw } from "node:zlib";
 import { decodeCp950 } from "../codec/cp950.ts";
 import { crc32 } from "./crc.ts";
+import { type DeepAssetAuditResult, runDeepAssetAudit } from "./packSubformats.ts";
+
+export * from "./packSubformats.ts";
+export * from "./spritePng.ts";
 
 /** Pack index decryption key for `Fx.idx` (CA.exe.c:489224). */
 export const PACK_KEY_FX = 0x719cab30;
@@ -213,6 +217,8 @@ export interface InspectClientAssetsOptions {
   verifyMaps?: boolean;
   /** Decrypt, CRC-32 verify, and parse binary headers for ALL `Map/*` entries in `Fx.idx`. */
   verifyAllMaps?: boolean;
+  /** Full single-pass deep validation of all maps, minimaps, Sprite v2 RLE atlases, Ogg headers, ObjectTable leaves, TileInfoList, ClientString, FxLang & PACK0001 archives. */
+  deep?: boolean;
   /** Optional shop item definitions whose `resourceName` keys are cross-checked against loaded `.idx` packs (advisory). */
   shopItems?: readonly ShopAssetCheckTarget[];
 }
@@ -242,6 +248,8 @@ export interface ClientAssetReport {
   shopCrossCheck: ShopAssetCrossCheck | null;
   mapBinaryChecks: MapBinaryCheckResult[];
   allMapsSummary: AllMapsAuditSummary | null;
+  /** Populated when `options.deep` is true. */
+  deepAudit?: DeepAssetAuditResult;
   warnings: string[];
   errors: string[];
 }
@@ -842,6 +850,7 @@ export async function readZipMemberSlice(
     const finishErr = (err: Error): void => {
       if (settled) return;
       settled = true;
+      src.unpipe(inf);
       src.destroy();
       inf.destroy();
       reject(err);
@@ -969,6 +978,7 @@ export async function readZipMemberSlices(
     const finishErr = (err: Error): void => {
       if (settled) return;
       settled = true;
+      src.unpipe(inf);
       src.destroy();
       inf.destroy();
       reject(err);
@@ -1240,6 +1250,28 @@ export async function inspectClientAssets(
   let mapCrossCheck: MapAssetCrossCheck | null = null;
   let shopCrossCheck: ShopAssetCrossCheck | null = null;
 
+  if (!assetsDir.trim()) {
+    errors.push("assetsDir is empty (pass an explicit path or set BNB_ASSETS_DIR)");
+    return {
+      assetsDir,
+      ok: false,
+      packs,
+      fxMapCount,
+      fxThemeCount,
+      bomberCount,
+      shipCount,
+      dropItemCount,
+      mapGroups,
+      objectTables,
+      mapCrossCheck,
+      shopCrossCheck,
+      mapBinaryChecks,
+      allMapsSummary,
+      warnings,
+      errors,
+    };
+  }
+
   for (const spec of packSpecs) {
     const idxPath = join(assetsDir, `${spec.pack}.idx`);
     const iddPath = join(assetsDir, `${spec.pack}.idd`);
@@ -1346,7 +1378,12 @@ export async function inspectClientAssets(
         if (rawPayloads !== null) {
         for (const entry of foundAttrs) {
           try {
-            const raw = rawPayloads[rawIdxByLower.get(entry.name.toLowerCase())!]!;
+            const rawIdx = rawIdxByLower.get(entry.name.toLowerCase());
+            const raw = rawIdx !== undefined ? rawPayloads[rawIdx] : undefined;
+            if (!raw) {
+              errors.push(`Fx/${entry.name}: missing prefetched payload slice`);
+              continue;
+            }
             const dec = decryptPackEntry(raw, entry.key);
             const crc = verifyPackEntryCrc(dec, entry);
             verifiedEntries.push({
@@ -1383,7 +1420,17 @@ export async function inspectClientAssets(
           const low = entry.name.toLowerCase();
           const cached = decodedMapCache.get(low);
           if (cached) return cached;
-          const raw = rawPayloads[rawIdxByLower.get(low)!]!;
+          const rawIdx = rawIdxByLower.get(low);
+          const raw = rawIdx !== undefined ? rawPayloads[rawIdx] : undefined;
+          if (!raw) {
+            const miss = {
+              crc: { ok: false, expected: entry.crc, actual: 0, skipped: false },
+              header: null,
+              error: "missing prefetched payload slice",
+            };
+            decodedMapCache.set(low, miss);
+            return miss;
+          }
           const dec = decryptPackEntry(raw, entry.key);
           const crc = verifyPackEntryCrc(dec, entry);
           let header: ParsedMapHeader | null = null;
@@ -1529,6 +1576,11 @@ export async function inspectClientAssets(
     }
   }
 
+  let deepAudit: DeepAssetAuditResult | undefined;
+  if (options.deep && Object.keys(loadedIndices).length > 0) {
+    deepAudit = await runDeepAssetAudit(assetsDir, loadedIndices, errors);
+  }
+
   return {
     assetsDir,
     ok: errors.length === 0,
@@ -1544,6 +1596,7 @@ export async function inspectClientAssets(
     shopCrossCheck,
     mapBinaryChecks,
     allMapsSummary,
+    ...(deepAudit ? { deepAudit } : {}),
     warnings,
     errors,
   };

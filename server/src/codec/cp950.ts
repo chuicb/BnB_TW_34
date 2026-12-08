@@ -34,3 +34,17 @@ export function truncateCp950(text: string, maxBytes: number): string {
   }
   return out;
 }
+
+/**
+ * Return `true` if `text` contains any Unicode code point that cannot be represented
+ * in Windows CP950 (Big5) without lossy replacement (`?` / `0x3F`). Literal `?` returns `false`.
+ */
+export function hasUnencodableCp950(text: string): boolean {
+  if (text.length === 0) return false;
+  for (const ch of text) {
+    if (ch === "?") continue;
+    const encoded = encodeCp950(ch);
+    if (encoded.length === 1 && encoded[0] === 0x3f) return true;
+  }
+  return false;
+}

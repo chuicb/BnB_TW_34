@@ -30,7 +30,8 @@ export function unixMsToOleDate(unixMs: number): number {
 
 export function oleDateToUnixMs(oleDate: number): number {
   if (!Number.isFinite(oleDate) || oleDate === 0) return 0;
-  return Math.round(oleDate * 86400000 - 2209161600000);
+  const ms = Math.round(oleDate * 86400000 - 2209161600000);
+  return Number.isFinite(ms) ? ms : 0;
 }
 
 /** Transform raw bytes matching sub_6F2900 (write) / sub_6F2AB0 (read) for Mode 1..3. */
@@ -234,11 +235,16 @@ export class PacketWriter {
 
   /** Write Win32 SYSTEMTIME (8 x u16 = 16 bytes; matches sub_720B20). */
   public systemTime(date: Date | null): this {
-    if (!date || Number.isNaN(date.getTime())) {
+    if (!date || !Number.isFinite(date.getTime())) {
       for (let i = 0; i < 8; i++) this.u16(0);
       return this;
     }
-    this.u16(date.getUTCFullYear());
+    const year = date.getUTCFullYear();
+    if (year < 0 || year > 9999) {
+      for (let i = 0; i < 8; i++) this.u16(0);
+      return this;
+    }
+    this.u16(year);
     this.u16(date.getUTCMonth() + 1);
     this.u16(date.getUTCDay());
     this.u16(date.getUTCDate());

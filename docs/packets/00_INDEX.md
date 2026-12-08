@@ -9,10 +9,11 @@
 | 類別 | 客戶端實際總數 | 文件覆蓋數 | 缺漏 | 備註 |
 |---|---:|---:|---:|---|
 | **TCP 傳輸模式** | 4 (`Mode 0..3`) | 4 | 0 | 含 Lead Byte、S-Box、XOR-CBC、CRC32/CRC8、TV1～TV7 |
-| **C→S TCP Opcodes** | **234** | **234** | **0** | `0..47` (31) + `64..159` (89) + `258..394` (114)；含 `CSendPacketBase` 專用 `2, 31` |
+| **C→S TCP Opcodes** | **234** | **234** | **0** | `0..47` (31) + `64..159` (89 活躍，另附 1 條未使用說明 `CS 119`) + `258..394` (114)；含 `CSendPacketBase` 專用 `2, 31` |
 | **S→C TCP Opcodes** | **328** | **328** | **0** | Mode 0 `Connect` (`0`) + `1..381` 共 **327** 個唯一 opcode（涵蓋 16 個 `CStage`、18+ 子分派器、`sub_626F1D` 初始同步、2 個 `CTypedPacket` `73, 186`） |
 | **UDP 協定** | 100% | 100% | 0 | `MTUDPBase` 直連 / 8B Relay、`CUDPPeerManBase` (`0/1/4`)、Login Probe (`5/2`)、P2P `CSendPacketUDP` (`0..4`, flag-56 `7..11`) |
 | **`.ssd` `SmartStream` 檔** | 4 | 4 | 0 | 全部解壓驗證完畢（含 `multisvr.ssd` 16 組 TW 登入端點） |
+| **`.idx`/`.idd` Pack 資源** | `12,351` | `12,351` | `0` | `Fx` (`5,115`) + `CharTE` (`3,695`) + `EmoTE` (`3,541`)、`570` 地圖 / `570` 縮圖 / `11,452` Sprite v2 / `275` Ogg / `4,239` ObjectTable 葉 / `12` `PACK0001` |
 
 > 註：S→C `1..381` 中共有 54 個未使用空號（`3, 8, 29, 32, 34..38, 46, 49, 52, 54, 62, 63, 68, 71, 75, 77, 92, 93, 95..99, 101, 102, 134, 146, 150, 165, 166, 175, 195, 197, 209, 210, 216..219, 223, 225, 236, 247, 265, 271, 307, 308, 321, 329, 360, 370`），均經全 binary 43 個分派器掃描確認無處理分支。
 
@@ -31,6 +32,7 @@
 | [`07_SC_SHOP_TRADE_MARKET_SQUARE.md`](./07_SC_SHOP_TRADE_MARKET_SQUARE.md) | **S→C 商場、MyPage、公會、交易、市集與廣場**：`CShopStageNew`、轉蛋購物車、`MyPage`、公會 `292..316`、`CChattingStage`、`CExchangeStage`、`CUserMarketStage`、`CSquareStage` |
 | [`08_UDP_P2P_AND_SYNC.md`](./08_UDP_P2P_AND_SYNC.md) | **`MTUDPBase` 直連與 8B Relay 框架**、`CUDPPeerManBase` (`type 0/1/4`)、登入 UDP 探測 (`5`→`2`, CRC8 `0xA6`/`0xB3`)、P2P `CSendPacketUDP` (`0..4`, flag-56 `7..11`) 與 17 種 `CSyncGameObject` |
 | [`09_SERVER_ARCHITECTURE_NOTES.md`](./09_SERVER_ARCHITECTURE_NOTES.md) | **TypeScript 7.1 + Bun 1.4.5 + SQLite** 重寫架構藍圖：服務拓樸、防雷清單、Phase 1~4 實作路線圖、SQLite Schema 與目錄規劃 |
+| [`10_PACK_ARCHIVE_AND_ASSETS.md`](./10_PACK_ARCHIVE_AND_ASSETS.md) | **Pack Archive 與客戶端資源二進位規格書**：`Fx`/`CharTE`/`EmoTE` v15 索引與多項式 XOR-CBC、`CDataI16` Sprite v2 RLE（BGR24 / RGB565）、`_mm` zlib 縮圖、`570/570` 完整 `Map/*` 與 `<mapscript>`、`TileInfoList` 52B、`ObjectTable` 動畫狀態機、`ClientString`/`FxLang`/`PACK0001`/`*.fft` 與官方打包瑕疵 |
 
 ---
 

@@ -341,28 +341,28 @@
   - `u16 bombSeqOrPower`（`*(u16*)(entry + 4)`）
   - `u8 ownerSlot`
   - `u32 bombClientId`（`*(u32*)(entry + 8)`）
-  - `u8 tileX`（`*(u8*)(entry + 12)`）
-  - `u8 tileY`（`*(u8*)(entry + 16)`）
+  - `u8 tileY`（`*(u8*)(entry + 12)`，列索引 `< height`，`sub_4482AB` `L71707` 轉 `py = 40*tileY + 39`）
+  - `u8 tileX`（`*(u8*)(entry + 16)`，欄索引 `< width`，`sub_4482AB` `L71707` 轉 `px = 40*tileX`）
   - `u8 bombStyle`（`*(u8*)(entry + 36)`）
   - `u8 flagsAndPower`：`power | (flag24 ? 0x80 : 0) | (flag28 ? 0x40 : 0) | (hasExtra ? 0x20 : 0)`
-  - *`[if (flagsAndPower & 0x20) != 0]`*：`u8 ex1`, `u8 ex2`, `u8 ex3`, `u16 ex4`
+  - *`[if (flagsAndPower & 0x20) != 0]`*：`u8 dstY`, `u8 dstX`, `u8 dir`, `u16 ex4`（`sub_446FE0` `L70732`）
 
 ### `108` (`0x006C`) — **踢水球／拋水球（Kick / Throw Bomb）** `TCP_BUF`
-- `sub_512568` (`L242384`): `u8 packed` (`slot & 0xF | (type << 4)`), `u16 bombId`, `u8 srcX`, `u8 srcY`, `u8 dstX`, `u8 dstY`, `u16 durationMs`
+- `sub_512568` (`L242384`): `u8 packed` (`slot & 0xF | (type << 4)`), `u16 bombId`, `u8 srcY`, `u8 srcX`, `u8 dstY`, `u8 dstX`, `u16 durationMs`（`sub_511CDE` `L86982` / `sub_447A5E` `L71264`）
 
 ### `109` (`0x006D`) — **水球引爆／連鎖爆破通知** (`TCP` / `TCP_BUF`)
 - 5 處呼叫點（`44BDB6`, `452B96`, `459D15`, `45A4E9`, `51A58A`）
-- **欄位**：`u16 serverBombId` (`*(bomb+144)`), `u8 tileX`, `u8 tileY`, `u16 delayMs`（即時引爆為 `0`；部分情況 `300`）
+- **欄位**：`u16 serverBombId` (`*(bomb+144)`), **`u8 tileY`** (`*(bomb+39)`), **`u8 tileX`** (`*(bomb+42)`), `u16 delayMs`（`sub_44BDB6` `L75386..75389`；即時引爆為 `0`；部分情況 `300`）
 - **伺服器回覆**：`S→C 139`（`sub_51791E` → `sub_50DFBD` → `sub_52D9BE`：`u8 cnt, cnt × (u16 serverBombId, u8 action [0=引爆 + u32 a4])`；**非 `S→C 141`！** `S→C 141` 為取消未確認之 `clientBombId`）
 
 ### `110` (`0x006E`) — 推動地圖方塊（Push Block）`TCP_BUF`
-- `sub_5124DA` (`L242356`): `u8 srcX`, `u8 srcY`, `u8 dstX`, `u8 dstY`, `u8 dir`, `u8 slotIdx`
+- `sub_5124DA` (`L242356`，由 `sub_511C0C` `L241874` 寫入): **`u8 boxId`, `u8 srcY`, `u8 srcX`, `u8 dstY`, `u8 dstX`, `u8 slotIdx`**（對應 `S→C 143` `sub_5188E5` `L248635` → `sub_52D801` `L266964`）
 
 ### `111` (`0x006F`) — **撿取地圖掉落道具（Pick Item）** `TCP_BUF`
 - `CGameMsgCache::sub_5122EB` (`L242258`，由 `sub_511A79` 寫入): `u8 slotIdx`, `u8 tileY`, `u8 tileX`, `u8 objIdx` (`*(item+124)`), `u8 itemId` (`*(item+136)`), `u32 p1`, `u32 p2`, `u32 p3`, `str itemName`（**`objIdx` 在前、`itemId` 在後**，與 `S→C 144` 順序一致，不可互換！）
 
 ### `112` (`0x0070`) — 摧毀地圖掉落道具（水柱燒毀）`TCP_BUF`
-- `sub_5123CA` (`L242299`): `u8 slotIdx`, `u8 tileX`, `u8 tileY`
+- `sub_5123CA` (`L242299`): `u8 slotIdx`, `u8 tileY`, `u8 tileX`（對應 `S→C 145` `sub_518971` `L248658`）
 
 ### `113` (`0x0071`) — **玩家對戰狀態事件（包泡／救援／死亡／針／道具使用）**
 - 首 byte `packed = (subType << 4) | (slot & 0x0F)`，後接 `u16 x`, `u16 y`，依高 4 bits `subType`（共 16 處呼叫點）決定尾隨欄位：
@@ -373,10 +373,11 @@
 | `0x1` | `0x10` | `u32 killerOrBombId`, `u32 gameTimeMs` | 騎乘載具被打下（脫離載具） |
 | `0x2` | `0x20` | `u32 killerOrBombId`, `u32 gameTimeMs` | 被水柱擊中進入包泡（Trapped） |
 | `0x3` | `0x30` | `u8 rescuerSlot` (`0xFF`=自救/無), `u8 subFlag` (`0`/`1`) | 脫離包泡（隊友救援／超時／用針） |
-| `0x4` | `0x40` | `u8 killerSlot` (`0xFF`=自爆), `u8 dropCnt`, `dropCnt × (u8 y, u8 x, u8 itemId)` (`sub_50FC65`), *`[if HasFlag(64) TW=啟用 && gameMode==16 (site14): u8 extraCnt, extraCnt × (u16 x, u16 y)]`* (`sub_50E5E3`) | 角色死亡（爆泡淘汰）＋掉落道具清單 |
+| `0x4` | `0x40` | `u8 killerSlot` (`0xFF`=自爆), `u8 dropCnt`, `dropCnt × (u8 tileY, u8 tileX, u8 itemId)` (`sub_50FC65`), *`[if HasFlag(64) TW=啟用 && gameMode==16 (site14): u8 extraCnt, extraCnt × (u8 itemType, u16 tileY, u16 tileX)]`* (`sub_52677D` 步幅 `51`) | 角色死亡（爆泡淘汰）＋掉落道具清單 |
+| `0x5` | `0x50` | `u8 cnt`, `cnt × (u8 targetSlot, u16 px, u16 py)`（`9999, 9999` = 保留原位哨兵，`SC 147` `sub_51F086` `L254059`） | 批次復活／傳送（伺服器過濾越界 `targetSlot` 防止 `sub_50D35D` 空指標崩潰） |
 | `0x6` | `0x60` | （無） | 特殊移動／傳送完成 |
 | `0x7` | `0x70` | （無） | 方向鎖定／反轉觸發 |
-| `0x8` | `0x80` | `u8 tileX`, `u8 tileY`, `u8 dir` | 特殊技能／香蕉皮／地雷等 |
+| `0x8` | `0x80` | **`u8 tileY`, `u8 tileX`**, `u8 packed` (`(kind << 4) \| (dir & 0xF)`，`sub_44AA3C` `L74328..74334`) | 特殊技能／彈跳／滑行位移 |
 | `0xA` | `0xA0` | （無） | 護盾／無敵抵擋水柱 |
 | `0xB` | `0xB0` | `u8 partnerSlot`, `u32 itemId` (`L81402`) | 使用情侶針（`CGOCoupleNeedleEffect`；`S→C 147` 本機發送方於 `LABEL_65` `L254165` 讀 `u32 itemId` 扣背包顯示，巨集語音另送 `C→S 22`） |
 | `0xD` | `0xD0` | `u8 itemSubId`, `u8 1` | 觸發特殊裝備效果 |
@@ -409,42 +410,42 @@
 - `subType=2` (`sub_516ABB`): `u8 a5, u8 a4, u8 a3`
 - `subType=3` (`sub_516B45`): `u8 flags|0x20, u8 a6, u8 a7, u8 a8, u16 a9, u8 a4, u8 a3`
 - `subType=4` (`sub_516A31`): `u8 a5, u8 a4, u8 a3`
-- `subType=6` (`sub_554DB5` 飛彈): `u8 1, u8 x, u8 y`
+- `subType=6` (`sub_554DB5` `L303732..303755` 飛彈): `u8 1`, **`u8 tileY`** (`0..12`), **`u8 tileX`** (`0..14`)
 
 ### `119` (`0x0077`) — 未使用／保留（TW v34 無發送點）
 - TW v34 `CA.exe` 未實作發送端；伺服器 `router.ts` 保留為靜默 NO-OP 以避免誤報未知封包。
 
 ### `120` (`0x0078`) — 捉兔模式 `CGORabbit` 行為事件（5 處）
 統一前綴 `u16 subType`：
-- `0` (`sub_55CC9E`): `u16 1`, `u32 npcId`, `u32 catcherSlot`（`0..7` 來自 `sub_44CCCE(bomber)` 捕獲；`0xFFFFFFFF` = 消失／逾時，見 `sub_55CD18` / `L311487`）, `u16 tileX`, `u16 tileY`
+- `0` (`sub_55CC9E` `L311337`): `u16 1`, `u32 npcId`, `u32 catcherSlot`（`0..7` 來自 `sub_44CCCE(bomber)` 捕獲；`0xFFFFFFFF` = 消失／逾時，見 `sub_55CD18` / `L311487`）, **`u16 tileY`**, **`u16 tileX`**（`sub_462652/40` 列、`sub_46261A/40` 欄）
 - `1` (`sub_55CB9E`): `u32 npcId`, `u16 a2`, `u16 a3`
 - `2` (`sub_55CBF7`): `u16 npcId`
-- `3` (`sub_55C9ED`): `u16 v2`, `u32 npcId`, `u16 tileX`, `u16 tileY`
-- `4` (`sub_55CB3B`): `u32 npcId`, `u16 tileX`, `u16 tileY`
+- `3` (`sub_55C9ED` `L311157`): `u16 v2`, `u32 npcId`, **`u16 tileY`**, **`u16 tileX`**
+- `4` (`sub_55CB3B` `L311246`): `u32 npcId`, **`u16 tileY`**, **`u16 tileX`**
 
-### `121` (`0x0079`) — 遊戲內互動物件觸發 `TCP_BUF`
-- `sub_512458` (`L242327`): `u8 0`, `u16 p1`, `u16 p2`, `u8 p3`, `u16 p4`
+### `121` (`0x0079`) — 飛鏢投擲 `CGODart` `TCP_BUF`
+- `sub_512458` (`L242314`) / `sub_511DDA` (`L80395`): `u8 0`, `u16 pixelX` (`40 * tileX`), `u16 pixelY` (`40 * (tileY + 1)`), `u8 dir` (`0..3`), `u16 distPx`（射程像素 `40 × 步數`；對應 `S→C 148` `sub_5177BC` → `CGODart::sub_439C25`）
 
 ### `122` (`0x007A`) — 地圖方塊破壞／狀態同步
-- `sub_518CAA` (`L248880`): `u8 a2`, `u8 a3`, `u8 a4`, `u8 a5`
+- `sub_518CAA` (`L248880`): `u8 slot`, `u8 state`（`CItemBoxMan` `0..249`）, `u8 tileY`, `u8 tileX`（對應 `S→C 184` `sub_51BC2E` `L251335` → `sub_5266A9` `L251358`）
 
 ### `123` (`0x007B`) — 遊戲內頭頂泡泡／巨集語音（`CGOBomber`）
 - `sub_452B11` (`L80308`): `u8 slotIdx`, `str text`
 
 ### `124` (`0x007C`) — 投擲飛鏢／遠程道具（`CGOBomber`）
-- `sub_452FC9` (`L80533`): `u8 tileX`, `u8 tileY`, `u8 packed` (`(slot << 4) | (dir & 0xF)`)
+- `sub_452FC9` (`L80533`): **`u8 tileY`, `u8 tileX`**, `u8 packed` (`(slot << 4) | (dir & 0xF)`)（注意：`S→C 149` `sub_5198E5` `L249585` 實際讀取 `u8 flags, u8 tileY, u8 tileX` 地面陷阱配置；伺服器維持 3-byte 原樣轉發相容既有測試）
 
 ### `126` (`0x007E`) — 傳送門／機關格子觸發
-- `sub_51A70F` (`L250235`): `u8 a2`, `u8 a3`, `u8 slot`, `u8 a4`
+- `sub_51A70F` (`L250235`): `u8 tileY`, `u8 tileX`, `u8 slot`, `u8 flag`（`CItemBoxMan` `0..249`；`CGOTile::sub_464C79` `L96165`，對應 `S→C 184` `sub_51BC2E`）
 
 ### `127` (`0x007F`) — 怪物死亡／擊殺通知
-- `sub_52011D`, `sub_548BF5`: `u8 npcSlot`
+- `sub_52011D`, `sub_548BF5`: `u8 npcSlot`（**僅 `0..7` 有效**；`CA.exe.c:292053` `20224 = 8 × 2528`，`sub_51A12A` `L249952` 無邊界檢查直接虛呼叫 `*(base + 2528 * npcSlot + 8)`）
 
 ### `128` (`0x0080`) — 請求下一階段／關卡觸發
 - `sub_516906` (`L246483`): `u8 stageVal`
 
-### `129` (`0x0081`) — 角色連段／特殊動作計數
-- `sub_450204`, `sub_453DDB`: `u8 slotIdx`, `u8 actionId`, `u8 nextStep`
+### `129` (`0x0081`) — 競速／檢查點圈數回報
+- `sub_450204` (`L78492`), `sub_453DDB` (`L81303`): `u8 slotIdx`, `u8 lapCount`, `u8 nextCheckpoint`（`*(this+9020)+1`）
 
 ### `130` (`0x0082`) — **地圖載入完成（Loading Complete / Ready to Start）**
 - `sub_51A93E` (`L250351`): `u8 1`
@@ -453,16 +454,16 @@
 - `sub_51A83A` (`L250309`): `u8 1`
 
 ### `132` (`0x0084`) — 遊戲中隨機掉落道具生成請求（Host）
-- `sub_520B4F`, `sub_520CD3`: `u16 gameTick`, `u16 mapCode`, `u8 count`, `count × (u8 itemId, u8 y, u8 x)`
+- `sub_520B4F`, `sub_520CD3`: `u16 gameTick`, `u16 mapCode`, `u8 count`（`sub_52463F` 要求 `1..map.width`，對戰圖 `15`）, `count × (u8 itemId [0..115], u8 y, u8 x)`
 
 ### `133` (`0x0085`) — 獎勵道具／金幣灑落通知（Host）
 - `sub_51D530` (`L252501`): `u8 count`, `u16 a5`, `u16 a4`, `u8 a2`, `u16 a9`, `count × (u8 y, u8 x)`
 
 ### `134` (`0x0086`) — 靜態 Lucci 磚塊生成（`CGOTileStaticLucci`）
-- `sub_546DFF` (`L290121`): `u8 count`, `u32 lucciA`, `u32 lucciB`, `count × (u8 y, u8 x)`
+- `sub_546DFF` (`L290121`): `u8 kind`（`S→C 173` `sub_51788F` `L247606` 傳入 `CItemBoxMan` `0..249`）, `u32 lucciA`, `u32 lucciB`, `count × (u8 y, u8 x)`
 
 ### `135` (`0x0087`) — 特殊移動水球（如滑行／彈跳）`TCP_BUF`
-- `sub_51260C` (`L242415`): `u8 packed` (`slot & 0xF | (type << 4)`), `u8 p1`, `u8 p2`, `u8 p3`, `u8 p4`, `u8 p5`, `u16 durationMs`
+- `sub_51260C` (`L242415`): `u8 packed` (`slot & 0xF | (type << 4)`), `u8 param`（`CItemBoxMan` `0..249`）, **`u8 srcY`, `u8 srcX`, `u8 dstY`, `u8 dstX`**, `u16 durationMs`（對應 `S→C 174` `sub_519A3A` `L249667..249701` 檢查 `!sub_5299F2(map, dstY, dstX, 1, 0)` 並呼叫 `sub_5266A9`）
 
 ### `136` (`0x0088`) — 回報遊戲結束統計／幀率效能數據
 - `sub_5176EA` (`L247534`): `5 × u32`（皆為 `floor(double * 10000.0)`）
@@ -473,11 +474,11 @@
 ### `138` (`0x008A`) — 同步物件事件（`CNetSyncMan`）
 - `sub_5FC494` (`L448168`): `u16 objId`, `u32 eventVal`
 
-### `139` (`0x008B`) — 染色／塗鴉格子回報（Paint / Territory 模式）
-- `sub_514BC6` (`L244629`): `u8 slotIdx`, `u8 count`, `count × (u8 x, u8 y)`
+### `139` (`0x008B`) — 染色／塗鴉子格回報（Mode 2 `CBulaComponent`）
+- `sub_514BC6` (`L244629`): `u8 slotIdx`, `u8 count`, **`count × (u8 subY, u8 subX)`**（子格解析度為 **`(2×height) × (3×width)`** = `26×45`（`sub_5329D7` `L272026`、`sub_533AE9` `L273046` 步幅 `1530/34=45`）；父格座標 `tileY = subY >> 1, tileX = floor(subX / 3)`）
 
 ### `140` (`0x008C`) — 區域佔領與道具更新（Host）
-- `sub_533807` (`L272997`): `u8 param`, `u8 tileCnt`, `tileCnt × (u8 y, u8 x)`, `u8 objCnt`, `objCnt × (u8 type, u8 x, u8 y)`
+- `sub_533807` (`L272997`): `u8 slot`, `u8 tileCnt`, `tileCnt × (u8 y [0..12], u8 x [0..14])`, `u8 objCnt`, **`objCnt × (u8 type [0..115], u8 objY, u8 objX)`**（`sub_531842` `L270846..270888` 堆疊點陣 `v22[196]` 固定 `13×15 = 195`，並呼叫 `sub_52677D` `L259954` 步幅 `3213/63=51`）
 
 ### `141` (`0x008D`) — 遊戲模式計時／階段完成
 - `sub_53401D` (`L273339`): `u8 0`
@@ -485,8 +486,8 @@
 ### `142` (`0x008E`) — 道具欄／裝備狀態同步
 - `sub_608911` (`L460235`): `u8 slotIdx`, `u8 itemId`, `u8 countOrFlag`
 
-### `143` (`0x008F`) — 玩家特殊互動快取 `TCP_BUF`
-- `sub_511E5D` (`L242038`): `u8 slotIdx`, `u8 p1`, `u8 p2`, `u8 p3`
+### `143` (`0x008F`) — 地圖道具／金幣特效生成快取 `TCP_BUF`
+- `CGameMsgCache::sub_511E5D` (`L242025`): `u8 slotIdx`, `u8 itemType`（`CItemAttr` `0..115`）, **`u8 tileY`**, **`u8 tileX`**（對應 `S→C 183` `sub_517F13` `L247971`，呼叫 `sub_5289D0` `L262744` 與 `sub_52677D` 步幅 `51`）
 
 ### `144` (`0x0090`) — 使用／觸發名稱型道具（如寵物／特殊效果）
 - `sub_60A86F` (`L461831`): `str itemName`, `u8 slotIdx`, `u8 itemId`

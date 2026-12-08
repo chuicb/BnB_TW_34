@@ -1,5 +1,5 @@
 {
-  "_comment": "Optional root keys omitted below: 'server' (29 non-secret runtime overrides), 'welcomeCoupon' ({code,itemId,quantity,days,maxUses}), 'channels' (array overriding default 4 channels), and 'extraMaps' (array merging onto DEFAULT_MAPS; checked against Fx.idx).",
+  "_comment": "Optional root keys omitted below: 'server' (33 non-secret runtime overrides, incl. strictMapTileValidation/strictStartValidation/allowBeanfunAutoLogin/maxLoginsPerIpWindow), 'welcomeCoupon' ({code,itemId,quantity,days,maxUses}), 'channels' (array overriding default 4 channels), and 'extraMaps' (array merging onto DEFAULT_MAPS; checked against Fx.idx; generate all 570 maps via `adminCli export-map-catalog`).",
   "motd": "歡迎來到爆爆王 TW v34 自訂伺服器！",
   "chargeUrl": "",
   "economy": {
@@ -37,7 +37,11 @@
     "maxGuildPosts": 200,
     "maxGuildRequestsPerGuild": 200,
     "maxGuildRequestsPerChar": 10,
-    "maxBasketItems": 64
+    "maxBasketItems": 64,
+    "squarePkMapId": 1,
+    "freeRescuesPerRound": 3,
+    "voteKickTtlMs": 30000,
+    "dbBusyTimeoutMs": 5000
   },
   "settlement": {
     "winExp": 120,
@@ -83,7 +87,13 @@
     "maxPasswordChangesPerWindow": 5,
     "maxUdpPacketsPerSec": 300,
     "writeWindowMs": 10000,
-    "maxWritesPerWindow": 60
+    "maxWritesPerWindow": 60,
+    "squareActionWindowMs": 10000,
+    "maxSquareActionsPerWindow": 400,
+    "roomActionWindowMs": 10000,
+    "maxRoomActionsPerWindow": 120,
+    "battleActionWindowMs": 10000,
+    "maxBattleActionsPerWindow": 600
   },
   "starterItems": [
     { "itemId": 1001, "quantity": 20 },

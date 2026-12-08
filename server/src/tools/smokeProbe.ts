@@ -49,6 +49,25 @@ function roundMs(start: number): number {
   return Math.round((nowMs() - start) * 10) / 10;
 }
 
+/**
+ * Normalize wildcard bind addresses (`0.0.0.0`, `::`, `[::]`) to a routable probe host.
+ * When `fallbackHost` is provided and non-wildcard (e.g. `--host 10.0.0.5` with `BNB_METRICS_HOST=0.0.0.0`),
+ * probes the target host instead of sending requests to `0.0.0.0` or `[::]`.
+ */
+export function resolveProbeHost(host: string, fallbackHost?: string): string {
+  const bare = stripIpv6Brackets(host.trim());
+  if (bare === "0.0.0.0" || bare === "::") {
+    if (fallbackHost !== undefined) {
+      const fb = stripIpv6Brackets(fallbackHost.trim());
+      if (fb.length > 0 && fb !== "0.0.0.0" && fb !== "::") {
+        return fb;
+      }
+    }
+    return bare === "::" ? "::1" : "127.0.0.1";
+  }
+  return bare;
+}
+
 async function probeLoginUdp(host: string, port: number, timeoutMs: number): Promise<SmokeCheckResult> {
   const start = nowMs();
   const name = `udp-probe:${port}`;
@@ -68,6 +87,7 @@ async function probeLoginUdp(host: string, port: number, timeoutMs: number): Pro
       resolve({ name, ok, ms: roundMs(start), detail });
     };
     const timer = setTimeout(() => done(false, `timed out after ${timeoutMs}ms`), timeoutMs);
+    timer.unref?.();
     sock.on("error", (err) => done(false, err.message));
     sock.on("message", (msg) => {
       const match =
@@ -116,11 +136,13 @@ async function probeTcpService(
     };
 
     const timer = setTimeout(() => done(false, `timed out after ${timeoutMs}ms`), timeoutMs);
+    timer.unref?.();
 
-    Bun.connect({
-      hostname: stripIpv6Brackets(host),
-      port,
-      socket: {
+    try {
+      Bun.connect({
+        hostname: stripIpv6Brackets(host),
+        port,
+        socket: {
         open(sock) {
           if (settled) {
             sock.end();
@@ -198,7 +220,10 @@ async function probeTcpService(
           if (!settled) done(false, "connection closed before handshake completed");
         },
       },
-    }).catch((err) => done(false, err instanceof Error ? err.message : String(err)));
+      }).catch((err) => done(false, err instanceof Error ? err.message : String(err)));
+    } catch (err) {
+      done(false, err instanceof Error ? err.message : String(err));
+    }
   });
 }
 
@@ -207,10 +232,12 @@ async function probeHttp(
   url: string,
   token: string | undefined,
   timeoutMs: number,
+  expectHealth = false,
 ): Promise<SmokeCheckResult> {
   const start = nowMs();
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
+  timer.unref?.();
   try {
     const headers: Record<string, string> = {};
     if (token) headers.authorization = `Bearer ${token}`;
@@ -218,6 +245,23 @@ async function probeHttp(
     const body = await res.text();
     if (!res.ok) {
       return { name: label, ok: false, ms: roundMs(start), detail: `HTTP ${res.status}` };
+    }
+    if (expectHealth) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(body);
+      } catch {
+        return { name: label, ok: false, ms: roundMs(start), detail: `HTTP ${res.status} (invalid /health JSON)` };
+      }
+      const obj = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+      if (!obj || obj.status !== "ok" || obj.protocolVersion !== PROTOCOL_VERSION) {
+        return {
+          name: label,
+          ok: false,
+          ms: roundMs(start),
+          detail: `HTTP ${res.status} (unexpected /health status=${String(obj?.status)} ver=${String(obj?.protocolVersion)})`,
+        };
+      }
     }
     return { name: label, ok: true, ms: roundMs(start), detail: `HTTP ${res.status} (${body.length}B)` };
   } catch (err) {
@@ -228,18 +272,35 @@ async function probeHttp(
 }
 
 export async function runSmokeProbe(opts: SmokeProbeOptions): Promise<SmokeProbeReport> {
+  const targetHost = resolveProbeHost(opts.host);
   const checks: SmokeCheckResult[] = [
-    await probeLoginUdp(opts.host, opts.loginUdpPort, opts.timeoutMs),
-    await probeTcpService("login", opts.host, opts.loginPort, true, true, opts.timeoutMs),
-    await probeTcpService("channel", opts.host, opts.channelPort, false, false, opts.timeoutMs),
-    await probeTcpService("shop", opts.host, opts.shopPort, false, false, opts.timeoutMs),
-    await probeTcpService("square", opts.host, opts.squarePort, false, false, opts.timeoutMs),
+    await probeLoginUdp(targetHost, opts.loginUdpPort, opts.timeoutMs),
+    await probeTcpService("login", targetHost, opts.loginPort, true, true, opts.timeoutMs),
+    await probeTcpService("channel", targetHost, opts.channelPort, false, false, opts.timeoutMs),
+    await probeTcpService("shop", targetHost, opts.shopPort, false, false, opts.timeoutMs),
+    await probeTcpService("square", targetHost, opts.squarePort, false, false, opts.timeoutMs),
   ];
 
   if (opts.metricsPort !== undefined && opts.metricsPort > 0) {
-    const mHost = formatUrlHost(opts.metricsHost || opts.host);
-    checks.push(await probeHttp(`http-health:${opts.metricsPort}`, `http://${mHost}:${opts.metricsPort}/health`, undefined, opts.timeoutMs));
-    checks.push(await probeHttp(`http-metrics:${opts.metricsPort}`, `http://${mHost}:${opts.metricsPort}/metrics`, opts.metricsToken, opts.timeoutMs));
+    const rawMetricsHost = opts.metricsHost && opts.metricsHost.trim().length > 0 ? opts.metricsHost : opts.host;
+    const mHost = formatUrlHost(resolveProbeHost(rawMetricsHost, opts.host));
+    checks.push(
+      await probeHttp(
+        `http-health:${opts.metricsPort}`,
+        `http://${mHost}:${opts.metricsPort}/health`,
+        undefined,
+        opts.timeoutMs,
+        true,
+      ),
+    );
+    checks.push(
+      await probeHttp(
+        `http-metrics:${opts.metricsPort}`,
+        `http://${mHost}:${opts.metricsPort}/metrics`,
+        opts.metricsToken,
+        opts.timeoutMs,
+      ),
+    );
   }
 
   return { ok: checks.every((c) => c.ok), checks };

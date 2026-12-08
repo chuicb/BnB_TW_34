@@ -37,16 +37,20 @@ services:
       BNB_SEED_WELCOME_COUPON: "${BNB_SEED_WELCOME_COUPON:-false}"
       BNB_ASSETS_DIR: "/assets"
       BNB_AUTO_REGISTER: "${BNB_AUTO_REGISTER:-false}"
+      BNB_ALLOW_BEANFUN_AUTO_LOGIN: "${BNB_ALLOW_BEANFUN_AUTO_LOGIN:-false}"
       BNB_OPEN_GM_COMMANDS: "${BNB_OPEN_GM_COMMANDS:-false}"
-      BNB_MIN_PASSWORD_LEN: "${BNB_MIN_PASSWORD_LEN:-6}"
+      BNB_MIN_PASSWORD_LEN: "${BNB_MIN_PASSWORD_LEN:-8}"
       BNB_ARGON2_MEMORY_KB: "${BNB_ARGON2_MEMORY_KB:-19456}"
       BNB_ARGON2_TIME_COST: "${BNB_ARGON2_TIME_COST:-2}"
+      BNB_MAX_LOGINS_PER_IP_WINDOW: "${BNB_MAX_LOGINS_PER_IP_WINDOW:-30}"
       BNB_ENABLE_CHAT_FILTER: "${BNB_ENABLE_CHAT_FILTER:-false}"
       BNB_STRICT_MAP_VALIDATION: "${BNB_STRICT_MAP_VALIDATION:-false}"
+      BNB_STRICT_MAP_TILE_VALIDATION: "${BNB_STRICT_MAP_TILE_VALIDATION:-false}"
+      BNB_STRICT_START_VALIDATION: "${BNB_STRICT_START_VALIDATION:-false}"
       BNB_MAX_CONNECTIONS: "${BNB_MAX_CONNECTIONS:-2048}"
       BNB_MAX_CONNECTIONS_PER_IP: "${BNB_MAX_CONNECTIONS_PER_IP:-64}"
-      BNB_IDLE_TIMEOUT_MS: "${BNB_IDLE_TIMEOUT_MS:-0}"
-      BNB_MAINTENANCE_INTERVAL_MS: "${BNB_MAINTENANCE_INTERVAL_MS:-0}"
+      BNB_IDLE_TIMEOUT_MS: "${BNB_IDLE_TIMEOUT_MS:-300000}"
+      BNB_MAINTENANCE_INTERVAL_MS: "${BNB_MAINTENANCE_INTERVAL_MS:-300000}"
       BNB_MATCH_LOAD_TIMEOUT_MS: "${BNB_MATCH_LOAD_TIMEOUT_MS:-30000}"
       BNB_MATCH_RETURN_PROBE_MS: "${BNB_MATCH_RETURN_PROBE_MS:-6000}"
       BNB_MATCH_FORCE_RETURN_MS: "${BNB_MATCH_FORCE_RETURN_MS:-15000}"
@@ -80,4 +84,11 @@ services:
       - ../filterstr.ssd:/assets/filterstr.ssd:ro
       - ../fxdynimginfo.ssd:/assets/fxdynimginfo.ssd:ro
       - ../Fx.idx:/assets/Fx.idx:ro
+      # Optional: mount Fx.idd.zip directly (native streaming reader; no disk extraction) or extracted Fx.idd, plus extra client packs for inspect-assets --deep / strictMapTileValidation:
+      # - ../Fx.idd.zip:/assets/Fx.idd.zip:ro
+      # - ../Fx.idd:/assets/Fx.idd:ro
+      # - ../CharTE.idx:/assets/CharTE.idx:ro
+      # - ../CharTE.idd:/assets/CharTE.idd:ro
+      # - ../EmoTE.idx:/assets/EmoTE.idx:ro
+      # - ../EmoTE.idd:/assets/EmoTE.idd:ro
       # To expose optional HTTP /health & /metrics, also set BNB_METRICS_HOST=0.0.0.0, BNB_METRICS_PORT=9100 and map `127.0.0.1:9100:9100/tcp`.

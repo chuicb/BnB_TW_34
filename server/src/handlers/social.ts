@@ -41,6 +41,7 @@
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import {
+  clampCoupleRingLevel,
   formatDateStr,
   fromClientGuildGrade,
   toClientGuildGrade,
@@ -82,6 +83,27 @@ function resolveSessionPlayerByNick(
   }
   const primary = session.primary;
   return primary ? { player: primary, playerIdx: 0 } : null;
+}
+
+/**
+ * Zero-DB cache lookup mirroring `resolveSessionPlayerByGuild` so guild write handlers
+ * (`C->S 338/339/352`) can enforce per-account burst limits BEFORE issuing SQLite reads.
+ */
+function findCachedSessionPlayerByGuild(
+  session: ClientSession,
+  guildId: number,
+  requireOfficer = false,
+): AuthenticatedPlayer | null {
+  if (guildId <= 0 || session.players.length === 0) return null;
+  let memberMatch: AuthenticatedPlayer | null = null;
+  for (const pl of session.players) {
+    if (pl.character.guild_id === guildId) {
+      if (!requireOfficer) return pl;
+      if (pl.character.guild_grade > 0 && pl.character.guild_grade <= 2) return pl;
+      if (!memberMatch) memberMatch = pl;
+    }
+  }
+  return memberMatch;
 }
 
 /**
@@ -217,7 +239,8 @@ export function handleListMemos(world: WorldState, session: ClientSession, r: Pa
   w.u8(memos.length);
   for (const m of memos) {
     const rawDate = Number.isFinite(m.created_at) ? new Date(m.created_at + TW_TZ_OFFSET_MS) : null;
-    const d = rawDate && Number.isFinite(rawDate.getTime()) ? rawDate : new Date(TW_TZ_OFFSET_MS);
+    const rawYear = rawDate && Number.isFinite(rawDate.getTime()) ? rawDate.getUTCFullYear() : -1;
+    const d = rawDate && rawYear >= 0 && rawYear <= 9999 ? rawDate : new Date(TW_TZ_OFFSET_MS);
     w.u32(m.id);
     w.str(m.from_name);
     w.str(m.body);
@@ -285,7 +308,7 @@ export function handleCoupleQuery(world: WorldState, session: ClientSession): vo
     const c = world.db.getCouple(p.character.id);
     if (c) {
       w.u8(1); // has couple
-      w.u8(c.ring_level);
+      w.u8(clampCoupleRingLevel(c.ring_level));
       w.str(c.partner_name);
     } else {
       w.u8(0);
@@ -325,7 +348,7 @@ function sendCoupleResult(
   w.str(partnerNick);
   w.str("");
   if (resultCode === 13) {
-    w.u8(Math.max(1, Math.min(6, Math.trunc(ringLevel ?? 1) || 1)));
+    w.u8(clampCoupleRingLevel(ringLevel));
   }
   session.send(w);
 }
@@ -507,10 +530,9 @@ export function handleCoupleReply(world: WorldState, session: ClientSession, r: 
           }
         }
       }
-      world.syncCharacterCache(prop.fromCharId);
-      if (coupleFee > 0) {
-        const proposerBal = world.db.getCharacterById(prop.fromCharId)?.lucci;
-        if (proposerBal !== undefined) pushShopLucci(world, prop.fromCharId, proposerBal);
+      const freshProposer = world.syncCharacterCache(prop.fromCharId);
+      if (coupleFee > 0 && freshProposer) {
+        pushShopLucci(world, prop.fromCharId, freshProposer.lucci);
       }
       sendCoupleResult(session, playerIdx, 13, proposerNick, prop.ringType);
       if (proposer && !proposer.closed) {
@@ -612,7 +634,7 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
   if (!resolved || r.remaining < 6) return;
   const p = resolved.player;
   if (!world.allowWriteBurst(p.account.id)) return;
-  const guildName = r.str().trim().slice(0, 24);
+  const guildName = r.str().trim();
   if (r.remaining < 4) return;
   const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
   if (r.remaining < 2) return;
@@ -622,7 +644,12 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
   const optMark = r.remaining >= 4 ? r.u32() : 0;
 
   const w = PacketWriter.withOpcode(296, 3);
-  if (guildName.length < 2 || /[\x00-\x1f\x7f]/.test(guildName) || world.containsFilteredWord(guildName)) {
+  if (
+    guildName.length < 2 ||
+    guildName.length > 24 ||
+    /[\x00-\x1f\x7f]/.test(guildName) ||
+    world.containsFilteredWord(guildName)
+  ) {
     w.u8(0);
     session.send(w);
     return;
@@ -652,10 +679,9 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
     session.send(w);
     return;
   }
-  world.syncCharacterCache(p.character.id);
-  if (guildFee > 0) {
-    const creatorBal = world.db.getCharacterById(p.character.id)?.lucci;
-    if (creatorBal !== undefined) pushShopLucci(world, p.character.id, creatorBal);
+  const freshCreator = world.syncCharacterCache(p.character.id);
+  if (guildFee > 0 && freshCreator) {
+    pushShopLucci(world, p.character.id, freshCreator.lucci);
   }
   clearPendingGuildInvitesForChar(world, p.character.id);
   // sub_5AEFAE: if (R_u8 != 0) { R_strNew(name); R_u32(guildId); MakeGuildSuccess }
@@ -689,7 +715,8 @@ export function handleGuildBasicInfo(
     return;
   }
   w.u8(1);
-  writeGuildStageInfo(w, g, myGrade, 1, world.config.guildTierThresholds);
+  const rank = world.db.getGuildRank(g.id);
+  writeGuildStageInfo(w, g, myGrade, rank, world.config.guildTierThresholds);
   session.send(w);
 }
 
@@ -795,10 +822,12 @@ export function handleGuildSearch(world: WorldState, session: ClientSession, r: 
   const first = r.str();
   const keyword = (r.remaining >= 2 ? r.str() : first).trim().slice(0, 64);
   const items = world.db.searchGuilds(keyword);
+  const ranks = world.db.getGuildRanks(items.map((g) => g.id));
   const w = PacketWriter.withOpcode(293, 3);
   w.u16(items.length);
   for (let i = 0; i < items.length; i++) {
-    writeGuildBrief(w, items[i]!, i + 1, world.config.guildTierThresholds);
+    const g = items[i]!;
+    writeGuildBrief(w, g, ranks.get(g.id) ?? i + 1, world.config.guildTierThresholds);
   }
   session.send(w);
 }
@@ -815,11 +844,16 @@ export function handleGuildMembers(
   const guildId = r.u32();
   const page = Math.min(r.u32(), 100_000);
   const pageSize = Math.min(20, Math.max(1, r.u32()));
+  const w = PacketWriter.withOpcode(replyOpcode, 3);
+  if (guildId <= 0) {
+    w.u16(0);
+    session.send(w);
+    return;
+  }
   const p = resolveSessionPlayerByGuild(world, session, guildId);
   if (!p) return;
-  const isMember = guildId > 0 && p.character.guild_id === guildId;
+  const isMember = p.character.guild_id === guildId;
   const members = isMember ? world.db.getGuildMembers(guildId, page, pageSize) : [];
-  const w = PacketWriter.withOpcode(replyOpcode, 3);
   w.u16(members.length);
   for (const m of members) {
     writeGuildMember(w, m, Boolean(world.findActiveGameplay(m.id)));
@@ -833,11 +867,16 @@ export function handleGuildSearchMembers(world: WorldState, session: ClientSessi
   if (!world.allowQueryBurst(session.primary.account.id)) return;
   const guildId = r.u32();
   const keyword = r.str().trim().slice(0, 64);
+  const w = PacketWriter.withOpcode(297, 3);
+  if (guildId <= 0) {
+    w.u16(0);
+    session.send(w);
+    return;
+  }
   const p = resolveSessionPlayerByGuild(world, session, guildId);
   if (!p) return;
-  const isMember = guildId > 0 && p.character.guild_id === guildId;
+  const isMember = p.character.guild_id === guildId;
   const members = isMember ? world.db.searchGuildMembers(guildId, keyword) : [];
-  const w = PacketWriter.withOpcode(297, 3);
   w.u16(members.length);
   for (const m of members) {
     writeGuildMember(w, m, Boolean(world.findActiveGameplay(m.id)));
@@ -851,11 +890,17 @@ export function handleGuildBoardList(world: WorldState, session: ClientSession, 
   if (!world.allowQueryBurst(session.primary.account.id)) return;
   const guildId = r.u32();
   const page = r.u16();
+  const w = PacketWriter.withOpcode(294, 3);
+  if (guildId <= 0) {
+    w.u32(0);
+    w.u16(0);
+    session.send(w);
+    return;
+  }
   const p = resolveSessionPlayerByGuild(world, session, guildId);
   if (!p) return;
-  const isMember = guildId > 0 && p.character.guild_id === guildId;
+  const isMember = p.character.guild_id === guildId;
   const { items, total } = isMember ? world.db.getGuildPosts(guildId, page, 10) : { items: [], total: 0 };
-  const w = PacketWriter.withOpcode(294, 3);
   w.u32(total);
   w.u16(items.length);
   for (const post of items) {
@@ -875,30 +920,121 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
   if (!session.primary || r.remaining < 5) return;
   const action = r.u8();
   const guildId = r.u32();
+  const sendReply = (ok: boolean): void => {
+    const w = PacketWriter.withOpcode(309, 3);
+    w.u8(action);
+    w.u8(ok ? 1 : 0); // sub_5BC7C1: ok != 0
+    session.send(w);
+  };
+  if (guildId <= 0 || action > 4) {
+    sendReply(false);
+    return;
+  }
+
+  // Parse & validate payload BEFORE touching SQLite or burst quotas so blank/truncated/unknown actions cost 0 DB reads.
+  let cleanBody = "";
+  let cleanTitle = "";
+  let postId = 0;
+  if (action === 0) {
+    if (r.remaining < 2) {
+      sendReply(false);
+      return;
+    }
+    cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 300));
+    if (cleanBody.length === 0) {
+      sendReply(false);
+      return;
+    }
+  } else if (action === 1 || action === 3) {
+    if (r.remaining < 4) {
+      sendReply(false);
+      return;
+    }
+    postId = r.u32();
+  } else if (action === 2) {
+    if (r.remaining < 4) {
+      sendReply(false);
+      return;
+    }
+    cleanTitle = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60));
+    if (r.remaining < 2) {
+      sendReply(false);
+      return;
+    }
+    cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 400));
+    if (cleanTitle.length === 0 && cleanBody.length === 0) {
+      sendReply(false);
+      return;
+    }
+  } else if (action === 4) {
+    if (r.remaining < 8) {
+      sendReply(false);
+      return;
+    }
+    postId = r.u32();
+    cleanTitle = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60));
+    if (r.remaining < 2) {
+      sendReply(false);
+      return;
+    }
+    cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 400));
+    if (cleanTitle.length === 0 && cleanBody.length === 0) {
+      sendReply(false);
+      return;
+    }
+  }
+
+  const isDelete = action === 1 || action === 3;
+  const requiresOfficer = action >= 2;
+  const cached = findCachedSessionPlayerByGuild(session, guildId, action >= 1);
+  const cachedEligible =
+    cached !== null &&
+    (!requiresOfficer || (cached.character.guild_grade > 0 && cached.character.guild_grade <= 2))
+      ? cached
+      : null;
+
+  let chargedAccId = -1;
+  if (cachedEligible) {
+    if (isDelete) {
+      if (!world.allowWriteBurst(cachedEligible.account.id)) return;
+    } else if (!world.allowMemoBurst(cachedEligible.account.id)) {
+      sendReply(false);
+      return;
+    }
+    chargedAccId = cachedEligible.account.id;
+  } else if (!world.allowQueryBurst(session.primary.account.id)) {
+    // Non-members / uncached external promotions cannot flood SQLite getCharacterById reads.
+    sendReply(false);
+    return;
+  }
+
   const p = resolveSessionPlayerByGuild(world, session, guildId, action >= 1);
   if (!p) return;
   const fresh = p.character;
   const isOfficer = fresh.guild_grade > 0 && fresh.guild_grade <= 2;
   let ok = false;
 
-  if (fresh.guild_id === guildId && guildId > 0) {
-    if (action === 0 && r.remaining >= 2) {
-      const cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 300));
-      if (cleanBody.length > 0 && world.allowMemoBurst(p.account.id)) {
-        ok =
-          world.db.addGuildPost(
-            guildId,
-            false,
-            fresh.nickname,
-            "",
-            cleanBody,
-            world.config.economy.maxGuildPosts,
-            fresh.id,
-          ) !== null;
+  if (fresh.guild_id === guildId && (!requiresOfficer || isOfficer)) {
+    if (chargedAccId !== p.account.id) {
+      if (isDelete) {
+        if (!world.allowWriteBurst(p.account.id)) return;
+      } else if (!world.allowMemoBurst(p.account.id)) {
+        sendReply(false);
+        return;
       }
-    } else if (action === 1 && r.remaining >= 4) {
-      if (!world.allowWriteBurst(p.account.id)) return;
-      const postId = r.u32();
+    }
+    if (action === 0) {
+      ok =
+        world.db.addGuildPost(
+          guildId,
+          false,
+          fresh.nickname,
+          "",
+          cleanBody,
+          world.config.economy.maxGuildPosts,
+          fresh.id,
+        ) !== null;
+    } else if (action === 1) {
       const post = world.db.getGuildPostById(guildId, postId);
       const isAuthorOnSession =
         post !== null &&
@@ -914,52 +1050,34 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
       if (post && post.is_notice === 0 && (isOfficer || isAuthorOnSession)) {
         ok = world.db.deleteGuildPost(guildId, postId);
       }
-    } else if (action === 2 && isOfficer && r.remaining >= 4) {
-      const title = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60));
-      if (r.remaining >= 2) {
-        const body = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 400));
-        if ((title.length > 0 || body.length > 0) && world.allowMemoBurst(p.account.id)) {
-          ok =
-            world.db.addGuildPost(
-              guildId,
-              true,
-              fresh.nickname,
-              title,
-              body,
-              world.config.economy.maxGuildPosts,
-              fresh.id,
-            ) !== null;
-        }
-      }
-    } else if (action === 3 && isOfficer && r.remaining >= 4) {
-      if (!world.allowWriteBurst(p.account.id)) return;
-      const postId = r.u32();
+    } else if (action === 2) {
+      ok =
+        world.db.addGuildPost(
+          guildId,
+          true,
+          fresh.nickname,
+          cleanTitle,
+          cleanBody,
+          world.config.economy.maxGuildPosts,
+          fresh.id,
+        ) !== null;
+    } else if (action === 3) {
       const post = world.db.getGuildPostById(guildId, postId);
       if (post && post.is_notice === 1) {
         ok = world.db.deleteGuildPost(guildId, postId);
       }
-    } else if (action === 4 && isOfficer && r.remaining >= 8) {
-      const postId = r.u32();
-      const title = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60));
-      if (r.remaining >= 2) {
-        const body = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 400));
-        if ((title.length > 0 || body.length > 0) && world.allowMemoBurst(p.account.id)) {
-          const post = world.db.getGuildPostById(guildId, postId);
-          if (post && post.is_notice === 1) {
-            ok =
-              post.title === title && post.body === body
-                ? true
-                : world.db.editGuildPost(guildId, postId, title, body);
-          }
-        }
+    } else if (action === 4) {
+      const post = world.db.getGuildPostById(guildId, postId);
+      if (post && post.is_notice === 1) {
+        ok =
+          post.title === cleanTitle && post.body === cleanBody
+            ? true
+            : world.db.editGuildPost(guildId, postId, cleanTitle, cleanBody);
       }
     }
   }
 
-  const w = PacketWriter.withOpcode(309, 3);
-  w.u8(action);
-  w.u8(ok ? 1 : 0); // sub_5BC7C1: ok != 0
-  session.send(w);
+  sendReply(ok);
 }
 
 /** C->S 339: Guild member management (approve/reject/grade/kick) -> S->C 300 (sub_5B1317, NOT 296!). */
@@ -967,9 +1085,20 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
   if (!session.primary || r.remaining < 5) return;
   const action = r.u8();
   const guildId = r.u32();
+  if (guildId <= 0) {
+    const deny = PacketWriter.withOpcode(300, 3);
+    deny.u8(0);
+    deny.u8(action);
+    deny.u8(0);
+    session.send(deny);
+    return;
+  }
+  const cached = findCachedSessionPlayerByGuild(session, guildId, true);
+  const rateLimitAccId = (cached ?? session.primary).account.id;
+  if (!world.allowWriteBurst(rateLimitAccId)) return;
   const p = resolveSessionPlayerByGuild(world, session, guildId, true);
   if (!p) return;
-  if (!world.allowWriteBurst(p.account.id)) return;
+  if (p.account.id !== rateLimitAccId && !world.allowWriteBurst(p.account.id)) return;
   const fresh = p.character;
   if (fresh.guild_id !== guildId || fresh.guild_grade <= 0 || fresh.guild_grade > 2) {
     const deny = PacketWriter.withOpcode(300, 3);
@@ -1248,42 +1377,50 @@ export function handleGuildRequestList(world: WorldState, session: ClientSession
 export function handleGuildUpdateSettings(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.primary || r.remaining < 4) return;
   const guildId = r.u32();
-  const p = resolveSessionPlayerByGuild(world, session, guildId, true);
-  if (!p) return;
-  const fresh = p.character;
-  if (guildId <= 0 || fresh.guild_id !== guildId || fresh.guild_grade <= 0 || fresh.guild_grade > 2) {
+  const sendFail = (): void => {
     const fail = PacketWriter.withOpcode(312, 3);
     fail.u8(0);
     session.send(fail);
-    return;
-  }
-  if (r.remaining < 9) {
-    const fail = PacketWriter.withOpcode(312, 3);
-    fail.u8(0);
-    session.send(fail);
+  };
+  if (guildId <= 0 || r.remaining < 9) {
+    sendFail();
     return;
   }
   const joinMode = Math.min(2, r.u8());
   const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
   if (r.remaining < 6) {
-    const fail = PacketWriter.withOpcode(312, 3);
-    fail.u8(0);
-    session.send(fail);
+    sendFail();
     return;
   }
   const minLevel = Math.min(999, r.u32());
   const notice = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
-  if (!world.allowMemoBurst(p.account.id)) {
-    const fail = PacketWriter.withOpcode(312, 3);
-    fail.u8(0);
-    session.send(fail);
+
+  const cached = findCachedSessionPlayerByGuild(session, guildId, true);
+  const cachedOfficer =
+    cached && cached.character.guild_grade > 0 && cached.character.guild_grade <= 2 ? cached : null;
+  if (cachedOfficer) {
+    if (!world.allowMemoBurst(cachedOfficer.account.id)) {
+      sendFail();
+      return;
+    }
+  } else if (!world.allowQueryBurst(session.primary.account.id)) {
+    sendFail();
+    return;
+  }
+  const p = resolveSessionPlayerByGuild(world, session, guildId, true);
+  if (!p) return;
+  const fresh = p.character;
+  if (fresh.guild_id !== guildId || fresh.guild_grade <= 0 || fresh.guild_grade > 2) {
+    sendFail();
+    return;
+  }
+  if ((!cachedOfficer || p.account.id !== cachedOfficer.account.id) && !world.allowMemoBurst(p.account.id)) {
+    sendFail();
     return;
   }
   const curGuild = world.db.getGuildById(guildId);
   if (!curGuild) {
-    const fail = PacketWriter.withOpcode(312, 3);
-    fail.u8(0);
-    session.send(fail);
+    sendFail();
     return;
   }
   if (
@@ -1377,12 +1514,17 @@ export function handleGuildPendingCount(world: WorldState, session: ClientSessio
   if (!session.primary || r.remaining < 4) return;
   if (!world.allowQueryBurst(session.primary.account.id)) return;
   const guildId = r.u32();
+  const w = PacketWriter.withOpcode(314, 3);
+  if (guildId <= 0) {
+    w.u32(0);
+    session.send(w);
+    return;
+  }
   const p = resolveSessionPlayerByGuild(world, session, guildId, true);
   if (!p) return;
   const fresh = p.character;
-  const isOfficer = guildId > 0 && fresh.guild_id === guildId && fresh.guild_grade > 0 && fresh.guild_grade <= 2;
+  const isOfficer = fresh.guild_id === guildId && fresh.guild_grade > 0 && fresh.guild_grade <= 2;
   const count = isOfficer ? world.db.countGuildRequests(guildId) : 0;
-  const w = PacketWriter.withOpcode(314, 3);
   w.u32(count);
   session.send(w);
 }
@@ -1406,7 +1548,8 @@ export function handleGuildInviteReply(world: WorldState, session: ClientSession
 
   const pending = session.pendingGuildInvite;
   session.pendingGuildInvite = null;
-  if (!pending || Date.now() - pending.issuedAt > world.config.rateLimits.guildInviteTtlMs) return;
+  const now = Date.now();
+  if (!pending || pending.issuedAt > now || now - pending.issuedAt > world.config.rateLimits.guildInviteTtlMs) return;
 
   const inviter = world.findActiveGameplay(pending.fromCharId);
   if (!inviter || inviter.closed) return;

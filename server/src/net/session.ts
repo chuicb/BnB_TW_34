@@ -58,16 +58,15 @@ export class ClientSession {
   public readonly remoteAddress: string;
   public closed = false;
   public lastActivityAt = Date.now();
-  public lastQmarkAt = 0;
-  public lastEmoteAt = 0;
   public lastMegaphoneAt = 0;
-  public lastCouponAt = 0;
   public lastReportAt = 0;
   public lastSquareRoomAt = 0;
   private pendingWrites: Uint8Array[] = [];
+  private pendingHead = 0;
   private pendingBytes = 0;
   private dispatchChain: Promise<void> | null = null;
   private dispatchDepth = 0;
+  private readonly onClose?: (session: ClientSession) => void;
 
   /** Authenticated 1P (and optional 2P) players bound to this connection. */
   public players: AuthenticatedPlayer[] = [];
@@ -99,6 +98,9 @@ export class ClientSession {
   /** Pending incoming Square PK challenges (keyed by challenger square slotIdx). */
   public pendingPkChallenges = new Set<number>();
 
+  /** Comma-joined unclaimed gift IDs last pushed on C->S 288 -> S->C 204 so a subsequent C->S 288 runs QMark instead of starving it. */
+  public lastDeliveredGiftSignature = "";
+
   /** Client stage tracker for server-side routing hints. */
   public stage:
     | "handshake"
@@ -126,12 +128,14 @@ export class ClientSession {
     service: ServiceKind,
     socket: Socket<SessionSocketData>,
     initialKey = 0,
+    onClose?: (session: ClientSession) => void,
   ) {
     this.id = nextSessionId++;
     this.service = service;
     this.socket = socket;
     this.codec = new ServerFrameCodec(initialKey);
     this.remoteAddress = socket.remoteAddress;
+    this.onClose = onClose;
   }
 
   public get primary(): AuthenticatedPlayer | undefined {
@@ -214,12 +218,11 @@ export class ClientSession {
   /** Flush queued partial-write chunks when Bun invokes the socket `drain` callback. */
   public flushPending(): void {
     if (this.closed) {
-      this.pendingWrites = [];
-      this.pendingBytes = 0;
+      this.clearTxQueue();
       return;
     }
-    while (this.pendingWrites.length > 0) {
-      const head = this.pendingWrites[0]!;
+    while (this.pendingHead < this.pendingWrites.length) {
+      const head = this.pendingWrites[this.pendingHead]!;
       let written = 0;
       try {
         written = this.socket.write(head);
@@ -231,20 +234,28 @@ export class ClientSession {
         this.close();
         return;
       }
-      if (written === 0) return;
+      if (written === 0) break;
       if (written < head.length) {
-        this.pendingWrites[0] = head.subarray(written);
+        this.pendingWrites[this.pendingHead] = head.subarray(written);
         this.pendingBytes -= written;
-        return;
+        break;
       }
-      this.pendingWrites.shift();
+      this.pendingHead++;
       this.pendingBytes -= head.length;
+    }
+    if (this.pendingHead >= this.pendingWrites.length) {
+      this.pendingWrites = [];
+      this.pendingHead = 0;
+      this.pendingBytes = 0;
+    } else if (this.pendingHead >= 64 && this.pendingHead * 2 >= this.pendingWrites.length) {
+      this.pendingWrites = this.pendingWrites.slice(this.pendingHead);
+      this.pendingHead = 0;
     }
   }
 
   private writeRaw(data: Uint8Array): void {
     if (this.closed || data.length === 0) return;
-    if (this.pendingWrites.length > 0) {
+    if (this.pendingHead < this.pendingWrites.length) {
       this.enqueueTx(data);
       return;
     }
@@ -274,6 +285,7 @@ export class ClientSession {
   /** Drop any buffered outbound chunks (called on close and disconnect cleanup). */
   public clearTxQueue(): void {
     this.pendingWrites = [];
+    this.pendingHead = 0;
     this.pendingBytes = 0;
   }
 
@@ -286,5 +298,6 @@ export class ClientSession {
     } catch {
       // ignore socket close races
     }
+    this.onClose?.(this);
   }
 }

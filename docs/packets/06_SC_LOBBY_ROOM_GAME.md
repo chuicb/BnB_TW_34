@@ -88,12 +88,12 @@
   u32                  titleStyle;
   CSlotAccessoryPacket accessory;     // sub_43801F
 }
-u32 mapSeedOrKey;
-u16 mapCode;
-str mapFileName;                      // 若無效則顯示 InvalidMapReturnToLobby
-u32 mapId;
+u32 randSeed;                         // sub_62A67A: 局內隨機亂數種子
+u16 fxMapIdx;                         // sub_52E70C(dword_9192A8, idx): Fx.idx Map/* 0-based 索引（越界會崩潰）
+str mapFileName;                      // _mbsnbcmp 比對 Map/<fileName> 名稱；無效則顯示 InvalidMapReturnToLobby
+u32 mapCatalogIdx;                    // sub_5094E2(dword_8D18A8, idx): S->C 206 地圖清單 0-based 索引
 u8  gameMode;                         // 0=一般, 12/14/15/16 等
-u8  hostSlot;
+u8  isAuthorityOrPcMap;               // sub_62A5CB (CA.exe.c:251998): 非 hostSlot（P2P 房主由 S->C 136 指定）
 u8  spawnCount;
 spawnCount × {
   u8  slotIdx;
@@ -120,35 +120,35 @@ u8  hasExtraModeData;
 | `137` | `0x0089` | **`sub_51EE2C` → `51DE10`** | `u32 randSeed, u32 roundId, u32 timeLimitSec, u32 suddenDeathSec, u8 isSuddenDeath`（秒數×1000）, **`u32 relayIpv4_host, u16 relayPort, u8 myPeerId`**, `10 × (u8 hasPeer, [if !=0: 3 × (u32 ip, u16 port)])`（**有人槽必須送 `1 + 18×0x00`**，送 `0` 會呼叫 `sub_62D253` 清除槽位並跳過 `sub_676434` Relay 註冊！） | **正式開局同步＋UDP P2P/Relay 端點下發**（詳見 `08` §2） |
 | `138` | `0x008A` | `sub_51686F` | `u8 val` | 開始倒數／波次狀態 |
 | `139` | `0x008B` | **`sub_51791E` → `50DFBD`** | `u8 cnt, cnt × (u16 serverBombId [*(bomb+144)], u8 action [0=引爆(52D9BE) + u32 a4(截斷 i16), 1=踢出落地停止並將 id 重設為 -1])` | **廣播水球引爆／踢球落地**（對應 `C→S 109`；**非 `141`！**） |
-| `140` | `0x008C` | **`sub_5186CA`** | `u16 mapSeq` *(須符當前)*, `u8 ownerSlot, u32 clientBombId [*(bomb+316)], u32 v15, u32 v16` *(傳入 `CBombOwner::vtable[+68]=00438AFE` 空函式 `ret 8`)*, `u8 tileX, u8 tileY, u8 style, u8 flags` *(bit `0x20` → `u8, u8, u8`)*, `u16 serverBombId [*(bomb+144), 1..0xFFFE], u16 w2, u8 extType` *(`1`或`2` → `u8`)* | **廣播放置水球確認**（對應 `C→S 107`；查無 `clientBombId` 時回報 `C→S 149`） |
+| `140` | `0x008C` | **`sub_5186CA`** | `u16 mapSeq` *(須符當前)*, `u8 ownerSlot, u32 clientBombId [*(bomb+316)], u32 v15, u32 v16` *(傳入 `CBombOwner::vtable[+68]=00438AFE` 空函式 `ret 8`)*, **`u8 tileY, u8 tileX`**, `u8 style, u8 flags` *(bit `0x20` → **`u8 dstY, u8 dstX, u8 dir`**)*, `u16 serverBombId [*(bomb+144), 1..0xFFFE], u16 w2, u8 extType` *(`1`或`2` → `u8`)* | **廣播放置水球確認**（對應 `C→S 107`；`sub_4482AB` `L71707` 轉像素 `(40*tileX, 40*tileY+39)`；查無 `clientBombId` 時回報 `C→S 149`） |
 | `141` | `0x008D` | `sub_518882` → `50D417` → `4394AA` | `u16 kind (<=1), u16 ownerSlot, u32 clientBombId [*(bomb+316)]` | **取消／移除未確認之本地水球**（`SetActive(0)`，**並非引爆！**） |
-| `142` | `0x008E` | `sub_519BF3` | `u8 packed, u16 bombId, u8 srcX, u8 srcY, u8 dstX, u8 dstY` | **廣播踢／拋水球**（對應 `C→S 108`） |
-| `143` | `0x008F` | `sub_5188E5` | `u8 srcX, u8 srcY, u8 dstX, u8 dstY, u8 dir, u8 slot` | 廣播推動方塊（對應 `C→S 110`） |
+| `142` | `0x008E` | `sub_519BF3` | `u8 packed, u16 bombId, u8 srcY, u8 srcX, u8 dstY, u8 dstX` | **廣播踢／拋水球**（對應 `C→S 108`） |
+| `143` | `0x008F` | `sub_5188E5` | **`u8 boxId, u8 srcY, u8 srcX, u8 dstY, u8 dstX, u8 slot`** | 廣播推動方塊（對應 `C→S 110` → `sub_52D801` `L266964`） |
 | `144` | `0x0090` | **`sub_519D37`** | `u8 slot, u8 tileY, u8 tileX, u8 objIdx, u8 itemId`, *`[if itemType ∈ {97,99}: u8 coinMult, u8 bonusFlag, u32 bonusVal]`*（與 `C→S 111` 順序相同，`objIdx` 在前） | **廣播撿取道具**（對應 `C→S 111`） |
-| `145` | `0x0091` | `sub_518971` | `u8 slot, u8 tileX, u8 tileY` | 廣播燒毀道具（對應 `C→S 112`） |
-| `147` | `0x0093` | **`sub_51F086`** | `u8 packed` (`(subType<<4)\|slot`), `u16 x, u16 y` ＋依 `subType`：<br>· `0`: `u8, u8, u8`（用道具）<br>· `1,2,6,7,9,10,12`: 無（下馬／包泡／無敵等）<br>· `3`: `u8 rescuer`（救援／自救）<br>· `4`: `u8 killer, u8 dropCnt, dropCnt×(u8 x, u8 y, u8 itemId)` + *`[if HasFlag(64) TW=啟 && mode==16: u8 n, n×(u8, u16, u16)]`*（**死亡＋掉寶**）<br>· `5`: `u8 n, n×(u8, u16, u16)`<br>· `8`: `u8 x, u8 y, u8 dir`<br>· `11`: `u8`<br>· `13`: `u8, u8`<br>· `14`: *`[if local: u8 hasUid, [if !=0: u32 uid]]`* | **廣播玩家對戰狀態事件**（對應 `C→S 113`） |
-| `148` | `0x0094` | `sub_5177BC` | `u8 type`（`0`=`u16, u16, u8, u16`） | 互動物件事件（對應 `C→S 121`） |
-| `149` | `0x0095` | `sub_5198E5` | `u8 tileX, u8 tileY, u8 packed` | 廣播投擲飛鏢（對應 `C→S 124`） |
+| `145` | `0x0091` | `sub_518971` | `u8 slot, u8 tileY, u8 tileX` | 廣播燒毀道具（對應 `C→S 112`） |
+| `147` | `0x0093` | **`sub_51F086`** | `u8 packed` (`(subType<<4)\|slot`), `u16 x, u16 y` ＋依 `subType`：<br>· `0`: `u8, u8, u8`（用道具）<br>· `1,2,6,7,9,10,12`: 無（下馬／包泡／無敵等）<br>· `3`: `u8 rescuer`（救援／自救）<br>· `4`: `u8 killer, u8 dropCnt, dropCnt×(u8 tileY, u8 tileX, u8 itemId)` + *`[if HasFlag(64) TW=啟 && mode==16: u8 n, n×(u8 itemType, u16 tileY, u16 tileX)]`*（**死亡＋掉寶**，`sub_5299F2` / `sub_52677D` 步幅 `51`）<br>· `5`: `u8 n, n×(u8 targetSlot, u16 px, u16 py)`（`9999,9999`=保留原位，`sub_50D35D` `L254059`）<br>· `8`: **`u8 tileY, u8 tileX, u8 packed`**（`(kind<<4)\|dir`，`sub_44AA3C` `L74328`）<br>· `11`: `u8`<br>· `13`: `u8, u8`<br>· `14`: *`[if local: u8 hasUid, [if !=0: u32 uid]]`* | **廣播玩家對戰狀態事件**（對應 `C→S 113`） |
+| `148` | `0x0094` | `sub_5177BC` | `u8 type`（`0`=`u16 pixelX, u16 pixelY, u8 dir, u16 distPx`） | 飛鏢投擲 `CGODart::sub_439C25`（對應 `C→S 121`） |
+| `149` | `0x0095` | `sub_5198E5` | `u8 flags, u8 tileY, u8 tileX`（`sub_465E26` 地面陷阱；註：伺服器目前對 `C→S 124` 維持 3-byte 原樣轉發以相容既有測試） | 廣播地面陷阱／飛鏢（`C→S 124` 轉發） |
 | `151` | `0x0097` | **`sub_523C29` (`+388`)** | `GameResultData`（詳見 `02` §10） | **單局結算（勝敗／EXP／Lucci）** |
 | `152` | `0x0098` | `sub_518A17` | `u16 compId, ...`（比對 `this+3798` 元件 `vt[+100]` (`sub_530830` 回傳 `*(this+2)`；`CTimebomb` 用 `sub_542A5B`) 後呼叫 `vt[+96]`：僅 `CRabbitCatchComponent` `0055E5D3` 讀 `u16`、`CStageClearComponent` `00548734` 讀 `u16, u8`；`CTimebombComponent` `00542630` 及另 9 個元件 `0053082D` 皆為 no-op） | 遊戲模式元件事件派發 |
-| `154` | `0x009A` | `sub_51EED5` | `u16 a, u16 b, u8 cnt, cnt × (u8 x, u16 y, ...)` | 批次生成／更新地圖方塊與 NPC |
+| `154` | `0x009A` | `sub_51EED5` | `u16 p1, u16 p2, u8 groupCnt, groupCnt × (u8 subCnt, u16 itemType, subCnt × (u16 objId, u8 tileX, u8 tileY))` | 批次生成過關道具（`L253860` `!sub_5299F2(map, tileY, tileX)`） |
 | `156` | `0x009C` | `sub_51F7AE` | `u8 roomOption (sub_62B5CA)`, *`[if ch∈{43..71,80,81}: 3 槽同 115 格式]`* | **結束結算，返回準備室 `CPrepareStage`** |
-| `157` | `0x009D` | `sub_517974` | `u8 slot, u8 actionId, u8 step` | 連段／特殊動作廣播（對應 `C→S 129`） |
+| `157` | `0x009D` | `sub_517974` | `u8 tileY, u8 tileX, u8 packed`（`(slotIdx<<4)\|(dir&0xF)`，`sub_527FA8` 邊界檢查） | 特殊磚塊觸發／角色轉向（伺服器對 `C→S 129` 保留 3 B 相容轉發） |
 | `159` | `0x009F` | `sub_51A021` | `u8 npcSlot, i8 ownerSlot`, *`[if ownerSlot < 0: u8, u8]`* | NPC／載具歸屬變更 |
-| `160` | `0x00A0` | `sub_51A12A` | `u8 npcSlot` | NPC／載具解除／死亡 |
+| `160` | `0x00A0` | `sub_51A12A` | `u8 npcSlot`（`0..7`，`8×2528=20224 B`） | NPC／載具解除／死亡（`>=8` 越界虛呼叫） |
 | `161` | `0x00A1` | `sub_5238EB` | `u8 slotIdx` | 角色變身幽靈（`RebirthToGhost`） |
 | `167` | `0x00A7` | `sub_51AB23` | `u8 cnt, cnt × (u8 x, u8 invY)` | 方塊狀態／染色批次更新 |
 | `168` | `0x00A8` | `sub_517E86` | `u8 a, u16 b, u16 c` | 遊戲內計數事件 |
 | `169` | `0x00A9` | `sub_520917` | `u8 mode, u32 roundId, u16 stageVal` ＋依 `mode`：`0`=無尾端、`1`=`8×u8`（`sub_51A93E`）、`2`=`u16, u8`（`sub_51A83A`） | 過關模式下一波次資訊 |
 | `170` | `0x00AA` | `sub_51AA63` | `u32 timeMs, u8 cnt, cnt × u8` | 階段計時／陣列同步 |
 | `171` | `0x00AB` | `sub_5209CD` | `u32 seed, u32 timeLimit, u32 tick, u8 flag` | 過關模式波次開始（對應 `C→S 131`） |
-| `172` | `0x00AC` | `sub_52463F` | `u16 mapSeq, u16 mapCode, u8 ownerSlot, u32 serverTickMs, u8 cnt, cnt × (u8 itemId, u8 itemObjId, u8 tileY, u8 tileX)` | **廣播隨機掉落道具生成**（對應 `C→S 132`） |
-| `173` | `0x00AD` | `sub_51788F` | `u8 brickId, u8 kind, u32 lucciA, u32 lucciB, u8 tileY, u8 tileX` | 獎勵／Lucci 磚塊掉落（對應 `C→S 134`） |
-| `174` | `0x00AE` | `sub_519A3A` | `u8 packed, u8 p1, u8 p2, u8 p3, u8 p4, u8 p5` | 廣播特殊滑行水球（對應 `C→S 135`） |
+| `172` | `0x00AC` | `sub_52463F` | `u16 mapSeq, u16 mapCode, u8 ownerSlot, u32 serverTickMs, u8 cnt [<=width], cnt × (u8 itemId [0..115], u8 itemObjId [1..249], u8 tileY, u8 tileX)` | **廣播隨機掉落道具生成**（對應 `C→S 132`） |
+| `173` | `0x00AD` | `sub_51788F` | `u8 brickId [1..115], u8 kind [0..249], u32 lucciA, u32 lucciB, u8 tileY, u8 tileX` | 獎勵／Lucci 磚塊掉落（`sub_52677D`，對應 `C→S 134`） |
+| `174` | `0x00AE` | `sub_519A3A` | `u8 packed, u8 param [0..249], u8 srcY, u8 srcX, u8 dstY, u8 dstX` | 廣播特殊滑行水球（`sub_5266A9`，對應 `C→S 135`） |
 | `176` | `0x00B0` | `sub_51ACB4` | `u32 a, u32 b, u8 f, u8 cnt, cnt × (u8, u8)` | 活動／任務進度同步 |
 | `177` | `0x00B1` | `sub_516BF6` | `u16 val` | 倒數／提示事件 |
-| `183` | `0x00B7` | `sub_517F13` | `u8 slot, u8 p1, u8 p2, u8 p3` | 玩家特殊互動廣播（對應 `C→S 143`） |
-| `184` | `0x00B8` | `sub_51BC2E` | `u8 a, u8 b, u8 c, u8 d` | 地圖格子／道具狀態更新 |
+| `183` | `0x00B7` | `sub_517F13` | `u8 slotIdx, u8 itemType [0..115], u8 tileY, u8 tileX` | 生成地圖道具／金幣袋特效（`sub_5289D0`＋`sub_52677D`，對應 `C→S 143`） |
+| `184` | `0x00B8` | `sub_51BC2E` | `u8 slot, u8 stateOrFlag [0..249], u8 tileY, u8 tileX` | 地圖格子／道具狀態更新（`sub_5266A9`，對應 `C→S 122`/`126`） |
 | `185` | `0x00B9` | `sub_5167AB` | *(empty)* | **伺服器主動**詢問單局結束確認（`CA.exe` 無條件回送 `C→S 146(u8 1)` — **絕不可**作為 `C→S 146` 的 ACK 回播！） |
 | `187` | `0x00BB` | `sub_51D9E4` | `u8 flag` | 遊戲旗標 |
 | `193` | `0x00C1` | `sub_51D45C` | *(empty)* | 網路不穩斷線（`BadNetwork`，退回大廳） |
@@ -174,7 +174,7 @@ u8  hasExtraModeData;
 | 元件 | 函式 | 額外專屬 Opcode | 欄位（opcode 後） |
 |---|---|---|---|
 | `CEvent2004Component` | `sub_537D61` | `133` | `str eventWinnerOrMsg` |
-| `CBulaComponent` | `sub_531A9F` | `181`（`5310DF`）<br>`182`（`531842`） | `181`: `u8 cnt, cnt × (u8 x, u8 y, u8 team)`（染色）<br>`182`: `u8 a, u8 cnt1, cnt1×(u8,u8), u8 mult, u8 cnt2, cnt2×(u8,u8,u8,u8)` |
+| `CBulaComponent` | `sub_531A9F` | `181`（`5310DF`）<br>`182`（`531842`） | `181`: `u8 cnt, cnt × (u8 subY, u8 subX, u8 slot)`（`26×45` 子格染色）<br>`182`: `u8 slot, u8 cnt1, cnt1×(u8 y [0..12], u8 x [0..14]), u8 mult, u8 cnt2, cnt2×(u8 objId [1..115], u8 type [0..115], u8 objY, u8 objX)`（堆疊 `v22[196]` = `13×15`） |
 | `CSurvivalComponent` | `sub_540F3C` | `155`（`540C4B`）<br>`162`（`54022E`） | `155`: `5 × u8`（擊殺／分數）<br>`162`: `u8 slot, u8 lives, u32 respawnTime` |
 | `CStageClearComponent` | `sub_5494BF` | `153`（`548D82`）<br>`163`（`549345`）<br>`164`（`549174`） | `153`: 關卡物品生成（並觸發 Host 回 `C→S 114`）<br>`163`: `u8 slot, u8 flag, u32 timer`（復活之光）<br>`164`: `u8 savior, u8 saved, u16 x, u16 y, u32 timer`（救活隊友） |
 | `CRabbitCatchComponent` | `sub_55E652` | `158` | `u16 slotIdx, u16 playerScore, u16 deltaFlag, u16 teamId, u16 teamScore`（`sub_55E415` 更新側欄槽位 `slotIdx` 捕獲數並以 `deltaFlag != 1` 選取浮字；`sub_55EE1B` 更新 `teamScore <= 99`） |

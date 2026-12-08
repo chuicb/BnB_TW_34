@@ -2,29 +2,81 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { deflateSync, inflateSync } from "node:zlib";
 import { decodeCp950, encodeCp950 } from "../src/codec/cp950.ts";
 import { oleDateToUnixMs, PacketReader, PacketWriter, unixMsToOleDate } from "../src/codec/packet.ts";
 import { decodeSsdFile, decodeSmartStream, encodeSmartStream, SmartStreamReader, SmartStreamWriter } from "../src/codec/smartStream.ts";
 import { buildConnectPayload, writeGameResultForMode } from "../src/codec/structs.ts";
 import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER } from "../src/config.ts";
+import { loadExternalConfigFile } from "../src/data/externalConfig.ts";
 import { adler32, crc8, crc32 } from "../src/crypto/crc.ts";
 import { ClientFrameCodec, ServerFrameCodec } from "../src/crypto/framing.ts";
 import {
+  adjustHlsBnb,
+  applyBnbHlsTintRgba,
+  BNB_ANIM_TICK_MS,
+  BNB_PLAYER_COLORS,
+  buildFullMapCatalogFromAssets,
+  buildMapDestructibleGrid,
+  validateBalancedXmlTags,
+  validateFontFftBounds,
+  validateJpegStructure,
+  validateOggPagesCrc,
+  composeAlignedFramesToSheet,
+  compositeTexturedMapToRgba,
+  hlsToRgbBnb,
+  resolveBnbPlayerColor,
+  rgbToHlsBnb,
+  computeIeeeCrc32,
   crossCheckMapsAgainstFxIndex,
   crossCheckShopItemsAgainstPacks,
+  decodeCreditText,
+  decodeSpriteV2AlignedFrames,
+  decodeSpriteV2Atlas,
+  decodeSpriteV2Frame,
+  decodeSpriteV2Sheet,
+  decompressMinimap,
   decryptPackEntry,
   decryptPackIndex,
+  encodeRgbaFramesToApng,
+  encodeRgbaToPng,
   encryptPackIndex,
   inspectClientAssets,
   PACK_KEY_FX,
   PACK_KEY_TE,
+  parseAllObjectTableLeaves,
   parseBomberAttr,
+  parseClientStringXml,
+  parseFontFftHeader,
+  parseFxLangIstf,
+  parseHexRgba,
   parseItemAttr,
+  parseLegacyFontFftBlocks,
+  parseMapBinary,
   parseMapGroup,
   parseMapHeader,
+  normalizeItemAttrKey,
+  renderMapAnimatedFromAssets,
+  renderMapTexturedFromAssets,
+  resolveObjectTableAnimation,
+  resolvePack0001ObjectTableAnimation,
   parseObjectTableIndex,
+  parseOggVorbisHeader,
+  parsePack0001,
   parsePackIndex,
+  readQualifiedPackAsset,
+  parseSpriteV2,
+  parseTileInfoList,
+  parseXmlInit,
   readAndVerifyPackEntry,
+  readPack0001Entry,
+  renderFftTextToRgba,
+  renderMapCollisionGridToRgba,
+  scaleRgbaNearest,
+  summarizeMapScript,
+  UNICODE_FFT_FILL_PLANE_OFFSET,
+  UNICODE_FFT_OUTLINE_PLANE_OFFSET,
+  validateSpriteV2AtlasRle,
   verifyPackEntryCrc,
 } from "../src/crypto/packArchive.ts";
 import { S_DEC, S_ENC, sboxDec, sboxEnc } from "../src/crypto/sbox.ts";
@@ -598,8 +650,8 @@ describe("Pack archive (.idx / .idd / .idd.zip) decoder (CA.exe sub_6FBE50 / sub
     expect(byEntry.get("Map/Ice01")!.spawnCount).toBe(4);
     expect(byEntry.get("Map/Mine01")!.spawnCount).toBe(6);
     expect(byEntry.get("Map/Patrit14")!.spawnCount).toBe(8);
-    // 4 advisory warnings where DEFAULT_MAPS maxPlayers=8 exceeds binary spawnCount (4 or 6)
-    expect(report.warnings.length).toBe(4);
+    // All 12 DEFAULT_MAPS maxPlayers match their binary Fx.idd.zip spawnCount -> 0 advisory warnings
+    expect(report.warnings.length).toBe(0);
   });
 
   test("crossCheckShopItemsAgainstPacks & S->C 151 u8/u16 saturation (Phase 38)", async () => {
@@ -710,5 +762,996 @@ describe("Pack archive (.idx / .idd / .idd.zip) decoder (CA.exe sub_6FBE50 / sub
     expect(r.u8()).toBe(2);
     r.u8(); r.u8(); r.u8();
     expect(r.u16()).toBe(0);
+  });
+
+  test("Sprite v2 BGR24/RGB565 RLE decoder, _mm zlib wrapper, PNG encoder & Ogg Vorbis header (Phase 146)", () => {
+    const buildSpriteV2 = (
+      width: number,
+      height: number,
+      rle: Uint8Array,
+      crop: [number, number, number, number] = [0, 0, width, height],
+    ): Uint8Array => {
+      const total = 16 + 8 + 48 + 4 + rle.length;
+      const buf = new Uint8Array(total);
+      const dv = new DataView(buf.buffer);
+      dv.setUint32(0, 1, true); // frameCount
+      dv.setUint32(4, 2, true); // version=2
+      dv.setUint32(8, 1, true); // atlasCount
+      dv.setUint32(12, 0x7c93d9da, true); // reserved
+      dv.setUint32(16, height, true); // height FIRST
+      dv.setUint32(20, width, true); // width SECOND
+      dv.setInt32(24 + 8, -1, true); // flag
+      dv.setInt32(24 + 12, 0, true); // atlasIndex
+      dv.setInt32(24 + 16, crop[0], true);
+      dv.setInt32(24 + 20, crop[1], true);
+      dv.setInt32(24 + 24, crop[2], true);
+      dv.setInt32(24 + 28, crop[3], true);
+      dv.setUint32(24 + 48, rle.length, true);
+      buf.set(rle, 24 + 52);
+      return buf;
+    };
+
+    // (1) 0xC0 BGR24-RLE (3x2): row0 = [skip 1, repeat 2 (B=10,G=20,R=30)], row1 = [literal 3]
+    const bgrRle = new Uint8Array([
+      0xc0,
+      0x81,
+      0x42, 10, 20, 30,
+      0x03, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+    ]);
+    const spBgrRaw = buildSpriteV2(3, 2, bgrRle, [1, 0, 3, 2]);
+    const spBgr = parseSpriteV2(spBgrRaw);
+    expect(spBgr.atlases[0]!.encoding).toBe("bgr24-rle");
+    expect(validateSpriteV2AtlasRle(spBgrRaw, spBgr.atlases[0]!)).toBe(true);
+    const atlasRgba = decodeSpriteV2Atlas(spBgrRaw, spBgr.atlases[0]!);
+    expect(Array.from(atlasRgba.subarray(0, 12))).toEqual([0, 0, 0, 0, 30, 20, 10, 255, 30, 20, 10, 255]);
+    expect(Array.from(atlasRgba.subarray(12, 24))).toEqual([3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255]);
+    const cropped = decodeSpriteV2Frame(spBgrRaw, spBgr, 0);
+    expect(cropped.width).toBe(2);
+    expect(cropped.height).toBe(2);
+    expect(Array.from(cropped.rgba.subarray(0, 8))).toEqual([30, 20, 10, 255, 30, 20, 10, 255]);
+    expect(Array.from(cropped.rgba.subarray(8, 16))).toEqual([6, 5, 4, 255, 9, 8, 7, 255]);
+
+    // (2) RGB565-RLE (2x1): pure red 0xF800 -> (255,0,0,255) & skip 1 transparent
+    const rgb565Rle = new Uint8Array([0x01, 0x00, 0xf8, 0x81]);
+    const sp565Raw = buildSpriteV2(2, 1, rgb565Rle);
+    const sp565 = parseSpriteV2(sp565Raw);
+    expect(sp565.atlases[0]!.encoding).toBe("rgb565-rle");
+    const rgba565 = decodeSpriteV2Atlas(sp565Raw, sp565.atlases[0]!);
+    expect(Array.from(rgba565)).toEqual([255, 0, 0, 255, 0, 0, 0, 0]);
+
+    // (3) _mm zlib minimap wrapper round-trip + zip-bomb rejection
+    const comp = deflateSync(spBgrRaw);
+    const mm = new Uint8Array(8 + comp.length);
+    const mdv = new DataView(mm.buffer);
+    mdv.setUint32(0, comp.length, true);
+    mdv.setUint32(4, spBgrRaw.length, true);
+    mm.set(comp, 8);
+    expect(decompressMinimap(mm)).toEqual(spBgrRaw);
+    expect(() => decompressMinimap(mm, 16)).toThrow(/exceeds limit/);
+
+    // (4) Pure-TS PNG encoder signature, IHDR/IDAT/IEND IEEE CRC-32 & pixel round-trip
+    expect(computeIeeeCrc32([new TextEncoder().encode("123456789")])).toBe(0xcbf43926);
+    const png = encodeRgbaToPng(cropped.width, cropped.height, cropped.rgba);
+    expect(Array.from(png.subarray(0, 8))).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const pdv = new DataView(png.buffer, png.byteOffset, png.byteLength);
+    let off = 8;
+    const chunks: { type: string; data: Uint8Array }[] = [];
+    while (off < png.length) {
+      const len = pdv.getUint32(off, false);
+      const typeBytes = png.subarray(off + 4, off + 8);
+      const data = png.subarray(off + 8, off + 8 + len);
+      const crc = pdv.getUint32(off + 8 + len, false);
+      expect(crc).toBe(computeIeeeCrc32([typeBytes, data]));
+      chunks.push({ type: new TextDecoder().decode(typeBytes), data });
+      off += 12 + len;
+    }
+    expect(chunks.map((c) => c.type)).toEqual(["IHDR", "IDAT", "IEND"]);
+    const rawScan = new Uint8Array(inflateSync(chunks[1]!.data));
+    expect(rawScan[0]).toBe(0);
+    expect(Array.from(rawScan.subarray(1, 9))).toEqual(Array.from(cropped.rgba.subarray(0, 8)));
+
+    // (5) Ogg Vorbis identification + comment header parser
+    const vendor = new TextEncoder().encode("Xiph.Org libVorbis I");
+    const p0 = new Uint8Array(28 + 30);
+    p0.set([0x4f, 0x67, 0x67, 0x53, 0], 0);
+    p0[26] = 1;
+    p0[27] = 30;
+    p0.set([0x01, 0x76, 0x6f, 0x72, 0x62, 0x69, 0x73], 28);
+    const o0 = new DataView(p0.buffer);
+    o0.setUint32(35, 0, true);
+    p0[39] = 2; // stereo
+    o0.setUint32(40, 44100, true);
+    o0.setInt32(48, 128000, true);
+    p0[56] = 0xb8; // 256 / 2048
+    p0[57] = 1; // framing
+    const p1BodyLen = 7 + 4 + vendor.length + 4;
+    const p1 = new Uint8Array(28 + p1BodyLen);
+    p1.set([0x4f, 0x67, 0x67, 0x53, 0], 0);
+    p1[26] = 1;
+    p1[27] = p1BodyLen;
+    p1.set([0x03, 0x76, 0x6f, 0x72, 0x62, 0x69, 0x73], 28);
+    new DataView(p1.buffer).setUint32(35, vendor.length, true);
+    p1.set(vendor, 39);
+    new DataView(p1.buffer).setUint32(39 + vendor.length, 3, true);
+    const ogg = new Uint8Array(p0.length + p1.length);
+    ogg.set(p0, 0);
+    ogg.set(p1, p0.length);
+    const parsedOgg = parseOggVorbisHeader(ogg);
+    expect(parsedOgg).not.toBeNull();
+    expect(parsedOgg!.channels).toBe(2);
+    expect(parsedOgg!.sampleRate).toBe(44100);
+    expect(parsedOgg!.bitrateNominal).toBe(128000);
+    expect(parsedOgg!.blocksize0).toBe(256);
+    expect(parsedOgg!.blocksize1).toBe(2048);
+    expect(parsedOgg!.vendor).toBe("Xiph.Org libVorbis I");
+    expect(parsedOgg!.commentCount).toBe(3);
+    expect(parseOggVorbisHeader(new Uint8Array(10))).toBeNull();
+  });
+
+  test("Pack sub-format parsers: TileInfoList, ObjectTable leaf, Map/* binary + grid, ClientString, XML/init, FxLang, PACK0001 & .fft (Phase 146)", () => {
+    const withU32Prefix = (payload: Uint8Array): Uint8Array => {
+      const out = new Uint8Array(4 + payload.length);
+      new DataView(out.buffer).setUint32(0, payload.length, true);
+      out.set(payload, 4);
+      return out;
+    };
+    const makeTileHex = (init: (dv: DataView, b: Uint8Array) => void): string => {
+      const b = new Uint8Array(52);
+      init(new DataView(b.buffer), b);
+      return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+    };
+    const tiXml = `<TileInfo>
+      <Tile Name="Tile/Ground" Data="${makeTileHex((dv, b) => { dv.setInt32(0, 0, true); dv.setInt32(4, 1, true); dv.setInt32(8, 1, true); b[40] = 1; dv.setInt16(42, 10001, true); })}" />
+      <Tile Name="Tile/House" Data="${makeTileHex((dv) => { dv.setInt32(0, 1, true); dv.setInt32(4, 2, true); dv.setInt32(8, 2, true); })}" />
+      <Tile Name="Tile/FixedBox" Data="${makeTileHex((dv) => { dv.setInt32(0, 2, true); dv.setInt32(8, 0, true); })}" />
+      <Tile Name="Tile/MoveBox" Data="${makeTileHex((dv) => { dv.setInt32(0, 2, true); dv.setInt32(8, 1, true); })}" />
+      <Tile Name="Tile/Bush" Data="${makeTileHex((dv) => { dv.setInt32(0, 3, true); dv.setInt32(24, 7, true); })}" />
+    </TileInfo>`;
+    const tiles = parseTileInfoList(withU32Prefix(new TextEncoder().encode(tiXml)));
+    expect(tiles.length).toBe(5);
+    expect(tiles[0]!.isLapTile).toBe(true);
+    expect(tiles[0]!.isSpecialGround).toBe(true);
+    expect(tiles[1]!.widthTiles).toBe(2);
+    expect(tiles[1]!.heightTiles).toBe(2);
+    expect(tiles[2]!.isDestructible).toBe(true);
+    expect(tiles[2]!.isMovable).toBe(false);
+    expect(tiles[3]!.isDestructible).toBe(true);
+    expect(tiles[3]!.isMovable).toBe(true);
+    expect(tiles[4]!.kind).toBe(3);
+    expect(tiles[4]!.subFlag).toBe(7);
+
+    // Synthetic ObjectTable with 1 dir + 1 leaf
+    const chunks: number[] = [];
+    const pushU32 = (v: number) => chunks.push(v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff);
+    const pushI32 = (v: number) => pushU32(v >>> 0);
+    const pushStr = (s: string) => {
+      const b = new TextEncoder().encode(s);
+      pushU32(b.length);
+      for (const x of b) chunks.push(x);
+    };
+    const leafOffset = 4 + (4 + 4 + 4) + (4 + 8 + 4); // dir "Tile" + leaf "Tile/Box"
+    pushU32(2);
+    pushStr("Tile"); pushI32(-1);
+    pushStr("Tile/Box"); pushI32(leafOffset);
+    pushU32(1); // 1 state
+    pushStr("Idle\0"); pushStr("Bomb/Bomb00\0");
+    pushU32(2); // 2 steps
+    pushU32(0); pushI32(100);
+    pushU32(1); pushI32(120);
+    const otBuf = new Uint8Array(chunks);
+    const otAll = parseAllObjectTableLeaves(otBuf);
+    expect(otAll.exactContiguous).toBe(true);
+    expect(otAll.leaves.length).toBe(1);
+    expect(otAll.totalStates).toBe(1);
+    expect(otAll.totalSteps).toBe(2);
+    expect(otAll.leaves[0]!.states[0]!.name).toBe("Idle");
+    expect(otAll.leaves[0]!.states[0]!.spritePath).toBe("Bomb/Bomb00");
+
+    // Synthetic 4x3 ver=1000 Map/* with House (2x2 at x=0,y=1 -> occupies (0,0),(1,0),(0,1),(1,1)), FixedBox (2,1), MoveBox (3,2), Bush (2,0), path, NPC & script
+    const mc: number[] = [];
+    const mU32 = (v: number) => mc.push(v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff);
+    const mI32 = (v: number) => mU32(v >>> 0);
+    const mStr = (s: string) => {
+      const b = new TextEncoder().encode(s);
+      mU32(b.length);
+      for (const x of b) mc.push(x);
+    };
+    const hdr = new Array<number>(19).fill(0);
+    hdr[0] = 1000; hdr[1] = 2; hdr[2] = 4; hdr[3] = 4; hdr[4] = 3; hdr[5] = 1; hdr[13] = 2;
+    for (const h of hdr) mU32(h);
+    mU32(3); mU32(0); // 1 spawn
+    mU32(0); // extraRects
+    // 4x3 grid (names: 0=Ground, 1=House, 2=FixedBox, 3=MoveBox, 4=Bush)
+    for (let y = 0; y < 3; y++) {
+      for (let x = 0; x < 4; x++) {
+        mI32(0);
+        const bi = x === 0 && y === 1 ? 1 : x === 2 && y === 1 ? 2 : x === 3 && y === 2 ? 3 : x === 2 && y === 0 ? 4 : -1;
+        mI32(bi);
+      }
+    }
+    mU32(1); mStr("Speed\0"); mU32(50); // drops
+    mU32(60); mU32(1); mStr("Needle\0"); mc.push(2, 1, 100); // dropRatePct=60 + 1 fixed item
+    mU32(1); mU32(2); mU32(0); mU32(0); mU32(3); mU32(2); // 1 patrol path (2 pts)
+    mU32(1); mStr("OuterSoul\0"); mc.push(1, 2); mU32(0); mU32(3); mU32(1); // 1 NPC
+    const scriptXml = "<mapscript><StageClearScript><trigger name='Default'><say text='hi'/></trigger></StageClearScript></mapscript>";
+    mStr(scriptXml);
+    const otNames = ["Tile/Ground", "Tile/House", "Tile/FixedBox", "Tile/MoveBox", "Tile/Bush"];
+    const parsedMap = parseMapBinary(new Uint8Array(mc), otNames);
+    expect(parsedMap.mode).toBe(2);
+    expect(parsedMap.dropRatePct).toBe(60);
+    expect(parsedMap.fixedItems).toEqual([{ name: "Needle", x: 2, y: 1, prob: 100 }]);
+    expect(parsedMap.paths[0]!.points.length).toBe(2);
+    expect(parsedMap.npcs[0]).toEqual({ name: "OuterSoul", x: 1, y: 2, param0: 0, param1: 3, pathIndex: 1 });
+    expect(summarizeMapScript(parsedMap.scriptText)).toEqual({
+      blockTypes: ["StageClearScript"],
+      triggerCount: 1,
+      actionCount: 1,
+    });
+    const tiMap = new Map(tiles.map((t) => [t.name.toLowerCase(), t]));
+    const grid = buildMapDestructibleGrid("Map/Test01", parsedMap, otNames, tiMap);
+    expect(grid.fileNameLower).toBe("test01");
+    expect(grid.fixedBoxCount).toBe(1);
+    expect(grid.movableBoxCount).toBe(1);
+    expect(grid.totalDestructible).toBe(2);
+    expect(grid.passableCount).toBe(1);
+    // 2x2 House at (0,1) expands upward to y=0..1, x=0..1
+    expect(grid.staticMask[0 * 4 + 0]).toBe(1);
+    expect(grid.staticMask[0 * 4 + 1]).toBe(1);
+    expect(grid.staticMask[1 * 4 + 0]).toBe(1);
+    expect(grid.staticMask[1 * 4 + 1]).toBe(1);
+    expect(grid.staticMask[0 * 4 + 2]).toBe(0);
+    expect(grid.destructibleMask[1 * 4 + 2]).toBe(1);
+    expect(grid.destructibleMask[2 * 4 + 3]).toBe(2);
+
+    // ClientString incl. empty & xml:space="preserve", XML/init, Credit CP949
+    const csXml = `<DocumentElement>
+      <Elem><LangID>1028</LangID><key>Hello</key><string>你好 &amp; Hi</string></Elem>
+      <Elem><LangID>1028</LangID><key>Above</key><string xml:space="preserve"> </string></Elem>
+      <Elem><LangID>1028</LangID><key>Empty</key><string/></Elem>
+    </DocumentElement>`;
+    const cs = parseClientStringXml(withU32Prefix(encodeCp950(csXml)));
+    expect(cs).toEqual([
+      { langId: 1028, key: "Hello", text: "你好 & Hi" },
+      { langId: 1028, key: "Above", text: " " },
+      { langId: 1028, key: "Empty", text: "" },
+    ]);
+    expect(
+      parseXmlInit(withU32Prefix(new TextEncoder().encode('<init><nation name="taiwan"/><info name="couple" attr0="1"/></init>'))),
+    ).toEqual({ nation: "taiwan", flags: { couple: "1" } });
+    expect(decodeCreditText(new TextEncoder().encode("#ChangeColor 16776960"))).toContain("#ChangeColor");
+
+    // Etc/FxLang ISTF v1 round-trip
+    const fl: number[] = [0x49, 0x53, 0x54, 0x46, 1, 0, 0, 0, 31, 0, 1, 0, 0x12, 0x04, 0, 0, 0x12, 0x04, 0x12, 0x04];
+    const fU16 = (v: number) => fl.push(v & 0xff, (v >>> 8) & 0xff);
+    const fAsc = (s: string) => { fU16(s.length); for (const c of s) fl.push(c.charCodeAt(0)); };
+    fAsc("General"); fU16(1); fAsc("Sub"); fU16(1); fAsc("K1");
+    fU16(0x0412); fU16(4); fl.push(0x41, 0x00, 0x42, 0x00); fU16(0);
+    const parsedFl = parseFxLangIstf(new Uint8Array(fl));
+    expect(parsedFl.totalKeys).toBe(1);
+    expect(parsedFl.groups[0]!.subgroups[0]!.entries[0]).toEqual({ key: "K1", strings: { 0x0412: "AB" } });
+
+    // PACK0001 nested archive round-trip
+    const innerIdd = new TextEncoder().encode("HELLO_INNER");
+    const innerName = new TextEncoder().encode("Foo/Bar");
+    const idxPlain = new Uint8Array(12 + 4 + innerName.length + 16);
+    const idv = new DataView(idxPlain.buffer);
+    idv.setUint32(0, 0, true); idv.setUint32(4, 15, true); idv.setUint32(8, 1, true);
+    idv.setUint32(12, innerName.length, true);
+    idxPlain.set(innerName, 16);
+    idv.setUint32(16 + innerName.length + 4, innerIdd.length, true);
+    const c1 = deflateSync(encryptPackIndex(idxPlain, PACK_KEY_TE));
+    const c2 = deflateSync(innerIdd);
+    const p01 = new Uint8Array(8 + 8 + c1.length + 8 + c2.length);
+    p01.set(new TextEncoder().encode("PACK0001"), 0);
+    const pdv = new DataView(p01.buffer);
+    pdv.setUint32(8, c1.length, true); pdv.setUint32(12, idxPlain.length, true);
+    p01.set(c1, 16);
+    pdv.setUint32(16 + c1.length, c2.length, true); pdv.setUint32(20 + c1.length, innerIdd.length, true);
+    p01.set(c2, 24 + c1.length);
+    const parsedP01 = parsePack0001(p01, PACK_KEY_TE);
+    expect(new TextDecoder().decode(readPack0001Entry(parsedP01, "foo/bar")!)).toBe("HELLO_INNER");
+
+    // Real CxUni.fft two-plane header check when present at repo root
+    const repoRoot = join(import.meta.dir, "..", "..");
+    const fftRaw = new Uint8Array(readFileSync(join(repoRoot, "CxUni.fft")));
+    const fftHdr = parseFontFftHeader(fftRaw);
+    expect(fftHdr).toEqual({
+      kind: "unicode-fft",
+      fileSize: 2_949_107,
+      glyphWidth: 12,
+      glyphHeight: 12,
+      ascent: 10,
+      descent: 2,
+      glyphRecordBytes: 45,
+      fillPlaneOffset: UNICODE_FFT_FILL_PLANE_OFFSET,
+      fillRecordBytes: 19,
+      outlinePlaneOffset: UNICODE_FFT_OUTLINE_PLANE_OFFSET,
+      outlineRecordBytes: 26,
+      glyphCount: 65_535,
+    });
+  });
+
+  test("Two-plane CxUni.fft text renderer, multi-frame Sprite v2 sheet composer & map collision grid PNG (Phase 147)", () => {
+    // (1) Real CxUni.fft rendering of Traditional Chinese + ASCII with 1px outline plane
+    const repoRoot = join(import.meta.dir, "..", "..");
+    const fftRaw = new Uint8Array(readFileSync(join(repoRoot, "CxUni.fft")));
+    const rendered = renderFftTextToRgba(fftRaw, "爆爆王 BnB", {
+      fg: [255, 255, 255, 255],
+      outline: [10, 20, 40, 255],
+      padding: 2,
+    });
+    expect(rendered.height).toBe(18); // 12 + 2*1 outline + 2*2 padding
+    expect(rendered.width).toBeGreaterThan(50);
+    let fgPixels = 0;
+    let outlinePixels = 0;
+    for (let p = 0; p < rendered.rgba.length; p += 4) {
+      if (rendered.rgba[p] === 255 && rendered.rgba[p + 3] === 255) fgPixels++;
+      else if (rendered.rgba[p] === 10 && rendered.rgba[p + 1] === 20 && rendered.rgba[p + 3] === 255) {
+        outlinePixels++;
+      }
+    }
+    expect(fgPixels).toBeGreaterThan(80);
+    expect(outlinePixels).toBeGreaterThan(80);
+    const fontPng = encodeRgbaToPng(rendered.width, rendered.height, rendered.rgba);
+    expect(Array.from(fontPng.subarray(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
+
+    // Outline disabled variant trims 2px height & emits zero outline pixels
+    const noOutline = renderFftTextToRgba(fftRaw, "A", { outline: null, padding: 0 });
+    expect(noOutline.width).toBe(6);
+    expect(noOutline.height).toBe(12);
+
+    // (2) Multi-frame Sprite v2 sheet composer (2 frames sharing 1 atlas: 2x1 red + 2x1 blue)
+    const rle = new Uint8Array([
+      0xc0,
+      0x42, 0, 0, 255, // row 0: red (B=0,G=0,R=255)
+      0x42, 255, 0, 0, // row 1: blue (B=255,G=0,R=0)
+    ]);
+    const sp = new Uint8Array(16 + 8 + 2 * 48 + 4 + rle.length);
+    const dv = new DataView(sp.buffer);
+    dv.setUint32(0, 2, true); // 2 frames
+    dv.setUint32(4, 2, true); // version 2
+    dv.setUint32(8, 1, true); // 1 atlas
+    dv.setUint32(16, 2, true); // height=2
+    dv.setUint32(20, 2, true); // width=2
+    // Frame 0: row 0 (0,0..2,1)
+    dv.setInt32(24 + 12, 0, true); dv.setInt32(24 + 24, 2, true); dv.setInt32(24 + 28, 1, true);
+    // Frame 1: row 1 (0,1..2,2)
+    dv.setInt32(24 + 48 + 12, 0, true); dv.setInt32(24 + 48 + 20, 1, true);
+    dv.setInt32(24 + 48 + 24, 2, true); dv.setInt32(24 + 48 + 28, 2, true);
+    dv.setUint32(24 + 96, rle.length, true);
+    sp.set(rle, 24 + 100);
+    const parsedSp = parseSpriteV2(sp);
+    const sheet = decodeSpriteV2Sheet(sp, parsedSp, { cols: 2, padding: 1 });
+    expect(sheet.cols).toBe(2);
+    expect(sheet.rows).toBe(1);
+    expect(sheet.width).toBe(5); // 2 + 1 pad + 2
+    expect(sheet.height).toBe(1);
+    expect(Array.from(sheet.rgba.subarray(0, 4))).toEqual([255, 0, 0, 255]); // frame 0 red
+    expect(Array.from(sheet.rgba.subarray(8, 12))).toEqual([0, 0, 0, 0]); // transparent pad
+    expect(Array.from(sheet.rgba.subarray(12, 16))).toEqual([0, 0, 255, 255]); // frame 1 blue
+    expect(() => decodeSpriteV2Sheet(sp, parsedSp, { cols: 0 })).toThrow(/Invalid sprite sheet --cols/);
+
+    // (3) Map collision grid PNG renderer
+    const synMap = {
+      header: {
+        version: 1000, teamCount: 2, perTeam: 1, maxTeamSlots: 2, width: 3, height: 2, spawnCount: 1,
+        effectiveMaxPlayers: 1, spawns: [{ x: 0, y: 0 }], extraTimerMs: 0, hurryUpMs: 0, suddenDeathMs: 0,
+        flags: [0, 0, 0, 0] as const, mapCrc0: 0, extraCount: 0,
+      },
+      mode: 0,
+      extraRects: [],
+      groundIdx: new Int32Array(6),
+      blockIdx: new Int32Array(6).fill(-1),
+      dropOverrides: [],
+      dropRatePct: 100,
+      fixedItems: [{ name: "Speed", x: 1, y: 0, prob: 100 }],
+      paths: [{ points: [{ x: 2, y: 1 }] }],
+      npcs: [{ name: "Soul", x: 0, y: 1, param0: 0, param1: 1, pathIndex: 0 }],
+      scriptByteLength: 0,
+      scriptRaw: new Uint8Array(0),
+      scriptText: "",
+      bytesConsumed: 0,
+    };
+    const synGrid = {
+      fileNameLower: "syn",
+      width: 3,
+      height: 2,
+      destructibleMask: new Uint8Array([0, 1, 2, 0, 0, 0]),
+      staticMask: new Uint8Array([0, 0, 0, 0, 1, 0]),
+      passableMask: new Uint8Array([0, 0, 0, 0, 0, 1]),
+      fixedBoxCount: 1,
+      movableBoxCount: 1,
+      totalDestructible: 2,
+      staticCount: 1,
+      passableCount: 1,
+    };
+    const img = renderMapCollisionGridToRgba(synMap, synGrid, 8);
+    expect(img.width).toBe(24);
+    expect(img.height).toBe(16);
+    expect(encodeRgbaToPng(img.width, img.height, img.rgba).length).toBeGreaterThan(60);
+    expect(() => renderMapCollisionGridToRgba(synMap, synGrid, 2)).toThrow(/cellSize/);
+  });
+
+  test("Legacy chunked CxDefault.fft 4-block decoder/renderer, all 4 CxUni*.fft fonts, parseHexRgba & scaleRgbaNearest (Phase 148)", () => {
+    const repoRoot = join(import.meta.dir, "..", "..");
+
+    // (1) All four official CxUni*.fft two-plane UCS-2 fonts parse cleanly
+    for (const f of ["CxUni.fft", "CxUniBold.fft", "CxUniGulim.fft", "CxUniGulimBold.fft"]) {
+      const h = parseFontFftHeader(new Uint8Array(readFileSync(join(repoRoot, f))));
+      expect(h.kind).toBe("unicode-fft");
+      expect(h.fileSize).toBe(2_949_107);
+      expect(h.glyphCount).toBe(65_535);
+      expect(h.fillPlaneOffset).toBe(32);
+      expect(h.outlinePlaneOffset).toBe(1_245_197);
+    }
+
+    // (2) Official CxDefault.fft exact 4-block structure (278,144 B, 11,652 LSB-first glyphs)
+    const defRaw = new Uint8Array(readFileSync(join(repoRoot, "CxDefault.fft")));
+    const blocks = parseLegacyFontFftBlocks(defRaw);
+    expect(blocks).toEqual([
+      { startCodePoint: 0x3130, endCodePoint: 0x318f, glyphHeight: 12, bytesPerRow: 2, glyphCount: 96, dataOffset: 8 },
+      { startCodePoint: 0x1100, endCodePoint: 0x11ff, glyphHeight: 12, bytesPerRow: 2, glyphCount: 256, dataOffset: 2320 },
+      { startCodePoint: 0x0000, endCodePoint: 0x007f, glyphHeight: 12, bytesPerRow: 1, glyphCount: 128, dataOffset: 8472 },
+      { startCodePoint: 0xac00, endCodePoint: 0xd7a3, glyphHeight: 12, bytesPerRow: 2, glyphCount: 11172, dataOffset: 10016 },
+    ]);
+    const defHdr = parseFontFftHeader(defRaw);
+    expect(defHdr.kind).toBe("legacy-fft");
+    expect(defHdr.fileSize).toBe(278_144);
+    expect(defHdr.glyphCount).toBe(11_652);
+    expect(defHdr.blocks?.length).toBe(4);
+
+    // Render Korean + ASCII + unmapped CJK fallback ('爆' -> U+3130 hollow box □) with synthesized outline
+    const kr = renderFftTextToRgba(defRaw, "BnB 크레이지 爆", {
+      fg: [255, 255, 255, 255],
+      outline: [5, 10, 20, 255],
+      padding: 2,
+    });
+    expect(kr.height).toBe(18);
+    expect(kr.width).toBe(3 * 6 + 6 + 4 * 12 + 6 + 12 + 2 + 4);
+    let fgPx = 0;
+    let outPx = 0;
+    for (let i = 0; i < kr.rgba.length; i += 4) {
+      if (kr.rgba[i] === 255 && kr.rgba[i + 3] === 255) fgPx++;
+      else if (kr.rgba[i] === 5 && kr.rgba[i + 1] === 10 && kr.rgba[i + 3] === 255) outPx++;
+    }
+    expect(fgPx).toBeGreaterThan(100);
+    expect(outPx).toBeGreaterThan(100);
+
+    // Without outline trims 2px height
+    const krPlain = renderFftTextToRgba(defRaw, "가A", { outline: null, padding: 0 });
+    expect(krPlain.width).toBe(18);
+    expect(krPlain.height).toBe(12);
+
+    // Malformed legacy .fft bounds rejection
+    const badRange = new Uint8Array(32);
+    new DataView(badRange.buffer).setUint16(0, 0x0050, true);
+    new DataView(badRange.buffer).setUint16(2, 0x0010, true);
+    new DataView(badRange.buffer).setUint32(4, 12, true);
+    expect(() => parseLegacyFontFftBlocks(badRange)).toThrow(/invalid range/);
+    const badEof = new Uint8Array(32);
+    new DataView(badEof.buffer).setUint16(0, 0x0000, true);
+    new DataView(badEof.buffer).setUint16(2, 0x007f, true);
+    new DataView(badEof.buffer).setUint32(4, 12, true);
+    expect(() => parseLegacyFontFftBlocks(badEof)).toThrow(/overflows EOF/);
+
+    // (3) parseHexRgba & scaleRgbaNearest
+    expect(parseHexRgba("#f80")).toEqual([255, 136, 0, 255]);
+    expect(parseHexRgba("1234")).toEqual([17, 34, 51, 68]);
+    expect(parseHexRgba("#122040")).toEqual([18, 32, 64, 255]);
+    expect(parseHexRgba("#12204080")).toEqual([18, 32, 64, 128]);
+    expect(() => parseHexRgba("#12")).toThrow(/Invalid hex color/);
+    expect(() => parseHexRgba("#ZZZZZZ")).toThrow(/Invalid hex color/);
+
+    const tiny = { width: 2, height: 1, rgba: new Uint8Array([10, 20, 30, 255, 40, 50, 60, 255]) };
+    const up = scaleRgbaNearest(tiny, 3);
+    expect(up.width).toBe(6);
+    expect(up.height).toBe(3);
+    expect(Array.from(up.rgba.subarray(0, 4))).toEqual([10, 20, 30, 255]);
+    expect(Array.from(up.rgba.subarray(12, 16))).toEqual([40, 50, 60, 255]);
+    expect(Array.from(up.rgba.subarray((2 * 6 + 5) * 4, (2 * 6 + 6) * 4))).toEqual([40, 50, 60, 255]);
+    expect(() => scaleRgbaNearest(tiny, 0)).toThrow(/Invalid --scale/);
+  });
+
+  test("2.5D textured map compositor & real TW v34 Map/Village10 + Map/Patrit14 sprite renders (Phase 149)", async () => {
+    const repoRoot = join(import.meta.dir, "..", "..");
+
+    // (1) Synthetic 2x2 map with tileSize=8 verifying overhang autoPad, painter's order, alpha blend & drawSpawns
+    const solid = (w: number, h: number, r: number, g: number, b: number, a = 255) => {
+      const buf = new Uint8Array(w * h * 4);
+      for (let i = 0; i < w * h; i++) {
+        buf[i * 4] = r;
+        buf[i * 4 + 1] = g;
+        buf[i * 4 + 2] = b;
+        buf[i * 4 + 3] = a;
+      }
+      return buf;
+    };
+    const synMap = {
+      header: {
+        width: 2,
+        height: 2,
+        unknown1: 0,
+        unknown2: 0,
+        unknown3: 0,
+        gameMode: 0,
+        spawnCount: 1,
+        spawns: [{ x: 1, y: 1 }],
+        tailLength: 0,
+        headerBytes: 0,
+      },
+      groundIdx: new Int32Array([0, 0, 0, 0]),
+      blockIdx: new Int32Array([1, -1, 2, -1]),
+      fixedItems: [],
+      randomDrops: [],
+      paths: [],
+      modeNpcs: [],
+      extraTailBytes: 0,
+      scriptXml: null,
+    } as unknown as Parameters<typeof compositeTexturedMapToRgba>[0];
+
+    const tiles = new Map([
+      [0, { width: 8, height: 8, hotX: 0, hotY: 7, rgba: solid(8, 8, 100, 180, 80, 255) }], // green ground
+      [1, { width: 8, height: 12, hotX: 0, hotY: 11, rgba: solid(8, 12, 200, 40, 40, 255) }], // red house overhanging 4px above row 0
+      [2, { width: 8, height: 12, hotX: 0, hotY: 11, rgba: solid(8, 12, 20, 80, 220, 128) }], // translucent blue tall block on row 1 overlapping row 0
+    ]);
+
+    const padded = compositeTexturedMapToRgba(synMap, tiles, { tileSize: 8, autoPad: true, drawSpawns: true });
+    expect(padded.width).toBe(16);
+    expect(padded.height).toBe(20); // 16 + padTop 4
+    expect(padded.padTop).toBe(4);
+    expect(padded.padLeft).toBe(0);
+    // Overhanging red roof at (0, 0)
+    expect(Array.from(padded.rgba.subarray(0, 4))).toEqual([200, 40, 40, 255]);
+    // Transparent sky right of roof at (10, 0)
+    expect(padded.rgba[10 * 4 + 3]).toBe(0);
+    // Row 1 overhanging translucent blue overlaps row 0 red bottom at (x=0, y=padTop+4=8) in painter's order
+    const ov = (8 * padded.width + 0) * 4;
+    expect(padded.rgba[ov + 2]!).toBeGreaterThan(padded.rgba[ov]!); // blue blended over red
+    expect(padded.rgba[ov + 3]).toBe(255);
+    // Spawn marker white/blue inside (1, 1) center (x=12, y=padTop+12=16)
+    const sp = (16 * padded.width + 12) * 4;
+    expect(Array.from(padded.rgba.subarray(sp, sp + 4))).toEqual([255, 255, 255, 255]);
+
+    const clipped = compositeTexturedMapToRgba(synMap, tiles, { tileSize: 8, autoPad: false });
+    expect(clipped.width).toBe(16);
+    expect(clipped.height).toBe(16);
+    expect(clipped.padTop).toBe(0);
+    expect(() => compositeTexturedMapToRgba(synMap, tiles, { tileSize: 4 })).toThrow(/tileSize/);
+
+    // (2) Real TW v34 Map/Village10 & Map/Patrit14 streamed directly from Fx.idd.zip (zero missing sprites)
+    const v10 = await renderMapTexturedFromAssets(repoRoot, "Map/Village10", { drawSpawns: true });
+    expect(v10.tileWidth).toBe(15);
+    expect(v10.tileHeight).toBe(13);
+    expect(v10.width).toBe(600);
+    expect(v10.height).toBe(537);
+    expect(v10.padTop).toBe(17);
+    expect(v10.spritesLoaded).toBe(13);
+    expect(v10.missingSprites).toEqual([]);
+    expect(encodeRgbaToPng(v10.width, v10.height, v10.rgba).length).toBeGreaterThan(20_000);
+
+    const p14 = await renderMapTexturedFromAssets(repoRoot, "Patrit14");
+    expect(p14.width).toBe(600);
+    expect(p14.height).toBe(525);
+    expect(p14.padTop).toBe(5);
+    expect(p14.spritesLoaded).toBe(10);
+    expect(p14.missingSprites).toEqual([]);
+
+    await expect(renderMapTexturedFromAssets(repoRoot, "NoSuchMap999")).rejects.toThrow(/Map entry not found/);
+  });
+
+  test("Pure-TS W3C APNG 1.0 encoder (encodeRgbaFramesToApng) & hotX/hotY aligned sprite frames (Phase 150)", async () => {
+    const repoRoot = join(import.meta.dir, "..", "..");
+    // Helper to walk PNG/APNG chunks and validate strict CRC-32 + sequence_number ordering
+    const parseChunks = (buf: Uint8Array): Array<{ type: string; data: Uint8Array }> => {
+      expect(Array.from(buf.subarray(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+      const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      const chunks: Array<{ type: string; data: Uint8Array }> = [];
+      let off = 8;
+      while (off < buf.length) {
+        const len = dv.getUint32(off, false);
+        const type = Buffer.from(buf.subarray(off + 4, off + 8)).toString("ascii");
+        const data = buf.subarray(off + 8, off + 8 + len);
+        const storedCrc = dv.getUint32(off + 8 + len, false);
+        const calcCrc = Bun.hash.crc32(buf.subarray(off + 4, off + 8 + len)) >>> 0;
+        expect(storedCrc).toBe(calcCrc);
+        chunks.push({ type, data });
+        off += 12 + len;
+      }
+      expect(off).toBe(buf.length);
+      return chunks;
+    };
+
+    // (1) Synthetic 3-frame translucent RGBA8888 animation
+    const f0 = new Uint8Array(4 * 2 * 4);
+    const f1 = new Uint8Array(4 * 2 * 4);
+    const f2 = new Uint8Array(4 * 2 * 4);
+    f0.set([255, 0, 0, 255], 0);
+    f1.set([0, 255, 0, 128], 4);
+    f2.set([0, 0, 255, 64], 8);
+    const synApng = encodeRgbaFramesToApng(
+      4,
+      2,
+      [
+        { rgba: f0, delayNum: 1, delayDen: 12 },
+        { rgba: f1 },
+        { rgba: f2, delayNum: 250, delayDen: 1000 },
+      ],
+      { delayMs: 80, loopCount: 3 },
+    );
+    const synChunks = parseChunks(synApng);
+    expect(synChunks.map((c) => c.type)).toEqual([
+      "IHDR",
+      "acTL",
+      "fcTL",
+      "IDAT",
+      "fcTL",
+      "fdAT",
+      "fcTL",
+      "fdAT",
+      "IEND",
+    ]);
+    const ihdrDv = new DataView(synChunks[0]!.data.buffer, synChunks[0]!.data.byteOffset, 13);
+    expect([ihdrDv.getUint32(0, false), ihdrDv.getUint32(4, false), synChunks[0]!.data[8], synChunks[0]!.data[9]]).toEqual([
+      4, 2, 8, 6,
+    ]);
+    const actlDv = new DataView(synChunks[1]!.data.buffer, synChunks[1]!.data.byteOffset, 8);
+    expect([actlDv.getUint32(0, false), actlDv.getUint32(4, false)]).toEqual([3, 3]);
+    // Check monotonic sequence_number 0,1,2,3,4 across fcTL/fdAT + delay fractions
+    const seqs = synChunks
+      .filter((c) => c.type === "fcTL" || c.type === "fdAT")
+      .map((c) => new DataView(c.data.buffer, c.data.byteOffset, c.data.byteLength).getUint32(0, false));
+    expect(seqs).toEqual([0, 1, 2, 3, 4]);
+    const fctl0 = new DataView(synChunks[2]!.data.buffer, synChunks[2]!.data.byteOffset, 26);
+    expect([fctl0.getUint16(20, false), fctl0.getUint16(22, false)]).toEqual([1, 12]);
+    const fctl1 = new DataView(synChunks[4]!.data.buffer, synChunks[4]!.data.byteOffset, 26);
+    expect([fctl1.getUint16(20, false), fctl1.getUint16(22, false)]).toEqual([80, 1000]);
+    const fctl2 = new DataView(synChunks[6]!.data.buffer, synChunks[6]!.data.byteOffset, 26);
+    expect([fctl2.getUint16(20, false), fctl2.getUint16(22, false)]).toEqual([250, 1000]);
+
+    // Validation guards
+    expect(() => encodeRgbaFramesToApng(0, 2, [{ rgba: f0 }])).toThrow(/dimensions/);
+    expect(() => encodeRgbaFramesToApng(4, 2, [])).toThrow(/at least 1 frame/);
+    expect(() => encodeRgbaFramesToApng(4, 2, [{ rgba: new Uint8Array(4) }])).toThrow(/mismatch/);
+    expect(() => encodeRgbaFramesToApng(4, 2, [{ rgba: f0 }], { delayMs: 0 })).toThrow(/delayMs/);
+
+    // (2) Real TW v34 multi-frame sprite Fx:Bomb/Bomb00 aligned by hotX/hotY -> valid APNG
+    const bombAsset = await readQualifiedPackAsset(repoRoot, "Fx", "Bomb/Bomb00");
+    const aligned = decodeSpriteV2AlignedFrames(bombAsset.data);
+    expect(aligned.frameCount).toBeGreaterThan(1);
+    expect(aligned.width).toBeGreaterThan(0);
+    expect(aligned.height).toBeGreaterThan(0);
+    expect(aligned.frames.length).toBe(aligned.frameCount);
+    expect(aligned.frames.some((fr) => fr.some((v, idx) => idx % 4 === 3 && v > 0))).toBe(true);
+    const bombApng = encodeRgbaFramesToApng(
+      aligned.width,
+      aligned.height,
+      aligned.frames.map((rgba) => ({ rgba })),
+      { delayMs: 100, loopCount: 0 },
+    );
+    const bombChunks = parseChunks(bombApng);
+    expect(bombChunks.filter((c) => c.type === "fcTL").length).toBe(aligned.frameCount);
+    expect(bombChunks.filter((c) => c.type === "fdAT").length).toBe(aligned.frameCount - 1);
+  });
+
+  test("ObjectTable 30ms state-machine animation resolver across Fx, CharTE & EmoTE (Phase 151)", async () => {
+    const repoRoot = join(import.meta.dir, "..", "..");
+    expect(BNB_ANIM_TICK_MS).toBe(30);
+
+    // (1) Fx:Bomb/Bomb defaults to "0 Default" (4 steps x 6 ticks = 180 ms/step, infinite loop)
+    const bombAnim = await resolveObjectTableAnimation(repoRoot, "Fx", "Bomb/Bomb");
+    expect(bombAnim.stateName).toBe("0 Default");
+    expect(bombAnim.spritePath).toBe("Bomb/Bomb00");
+    expect(bombAnim.defaultLoopCount).toBe(0);
+    expect(bombAnim.steps.map((s) => [s.frameIndex, s.delayTicks, s.delayMs])).toEqual([
+      [0, 6, 180],
+      [1, 6, 180],
+      [2, 6, 180],
+      [3, 6, 180],
+    ]);
+
+    // (2) Fx:Bomb/Bubble "00 Lock" carries delayTicks=-1 hold sentinel -> auto defaultLoopCount=1
+    const bubbleLock = await resolveObjectTableAnimation(repoRoot, "Fx", "Bomb/Bubble", {
+      state: "Lock",
+      holdMs: 750,
+    });
+    expect(bubbleLock.stateName).toBe("00 Lock");
+    expect(bubbleLock.defaultLoopCount).toBe(1);
+    expect(bubbleLock.steps[bubbleLock.steps.length - 1]!.isHoldSentinel).toBe(true);
+    expect(bubbleLock.steps[bubbleLock.steps.length - 1]!.delayMs).toBe(750);
+
+    // (3) Fx:Tile00_Box/BoxOrange "Broken" multi-step break sequence + sheet composer
+    const boxBroken = await resolveObjectTableAnimation(repoRoot, "Fx", "Tile00_Box/BoxOrange", {
+      state: "Broken",
+    });
+    expect(boxBroken.steps.length).toBeGreaterThanOrEqual(4);
+    const sheet = composeAlignedFramesToSheet(
+      boxBroken.width,
+      boxBroken.height,
+      boxBroken.steps.map((s) => s.rgba),
+      4,
+    );
+    expect(sheet.cols).toBe(4);
+    expect(sheet.width).toBe(boxBroken.width * 4);
+
+    // (4) CharTE & EmoTE live animations resolve cleanly via pack-default ObjectTable paths
+    const deco = await resolveObjectTableAnimation(repoRoot, "CharTE", "BombDeco/Bomb001");
+    expect(deco.spritePack).toBe("CharTE");
+    expect(deco.steps.length).toBe(4);
+    const fanfare = await resolveObjectTableAnimation(repoRoot, "EmoTE", "Fanfare/Fanfare001");
+    expect(fanfare.spritePack).toBe("EmoTE");
+    expect(fanfare.steps.length).toBe(21);
+
+    // (5) Helpful error messages on bad state / leaf / tickMs
+    await expect(
+      resolveObjectTableAnimation(repoRoot, "Fx", "Bomb/Bomb", { state: "NoSuchState" }),
+    ).rejects.toThrow(/available:.*0 Default/);
+    await expect(resolveObjectTableAnimation(repoRoot, "Fx", "No/SuchLeaf")).rejects.toThrow(/not found/);
+    await expect(
+      resolveObjectTableAnimation(repoRoot, "Fx", "Bomb/Bomb", { tickMs: 0 }),
+    ).rejects.toThrow(/Invalid tickMs/);
+  });
+
+  test("CA.exe 9-color dbl_8C6D20 HLS tint & LayerStatic+LayerAdjust dual-layer compositor (Phase 152)", async () => {
+    const repoRoot = join(import.meta.dir, "..", "..");
+    expect(BNB_PLAYER_COLORS.length).toBe(9);
+    expect(BNB_PLAYER_COLORS.map((c) => [c.hueDelta, c.lightDelta, c.satDelta])).toEqual([
+      [0, 0, 0],
+      [45, 5, 0],
+      [27, 5, 20],
+      [128, 0, -50],
+      [-178, 0, -30],
+      [-155, 0, 0],
+      [-77, 0, 0],
+      [-40, 0, 0],
+      [0, 5, -100],
+    ]);
+    expect(resolveBnbPlayerColor(undefined).name).toBe("red");
+    expect(resolveBnbPlayerColor(5).name).toBe("blue");
+    expect(resolveBnbPlayerColor("sky").index).toBe(4);
+    expect(resolveBnbPlayerColor("black").index).toBe(8);
+    expect(() => resolveBnbPlayerColor(9)).toThrow(/Invalid player color index/);
+    expect(() => resolveBnbPlayerColor("neon")).toThrow(/Invalid --color/);
+
+    // Pure Bazzi red (235, 1, 1) -> blue (-155, 0, 0) turns strongly blue; gray (0, 5, -100) turns neutral grey
+    const [h, l, s] = rgbToHlsBnb(235, 1, 1);
+    const [bh, bl, bs] = adjustHlsBnb(h, l, s, -155, 0, 0);
+    const [br, bg, bb] = hlsToRgbBnb(bh, bl, bs);
+    expect(bb).toBeGreaterThan(200);
+    expect(br).toBeLessThan(10);
+    expect(bg).toBeGreaterThan(80);
+    const sampleBuf = new Uint8Array([0, 0, 0, 0, 235, 1, 1, 200]);
+    const grayBuf = applyBnbHlsTintRgba(sampleBuf, 0, 5, -100);
+    expect(Array.from(grayBuf.subarray(0, 4))).toEqual([0, 0, 0, 0]);
+    expect(grayBuf[4]).toBe(grayBuf[5]);
+    expect(grayBuf[5]).toBe(grayBuf[6]);
+    expect(grayBuf[7]).toBe(200);
+
+    // Real dual-layer sprites across Fx, EmoTE & CharTE
+    const bazziRed = await resolveObjectTableAnimation(repoRoot, "Fx", "Character/C00_A", {
+      state: "23 Walk Down",
+      color: "red",
+    });
+    const bazziBlue = await resolveObjectTableAnimation(repoRoot, "Fx", "Character/C00_A", {
+      state: "23 Walk Down",
+      color: "blue",
+    });
+    expect(bazziRed.layerMode).toBe("layered");
+    expect(bazziBlue.layerMode).toBe("layered");
+    expect(bazziBlue.colorIndex).toBe(5);
+    expect(bazziRed.width).toBe(bazziBlue.width);
+    expect(bazziRed.height).toBe(bazziBlue.height);
+    // Count pixels unchanged (skin/eyes/gloves from LayerStatic) vs tinted (helmet/suit from LayerAdjust)
+    const r0 = bazziRed.steps[0]!.rgba;
+    const b0 = bazziBlue.steps[0]!.rgba;
+    let sameOpaque = 0;
+    let changedOpaque = 0;
+    for (let i = 0; i < r0.length; i += 4) {
+      if (r0[i + 3] === 0) continue;
+      if (r0[i] === b0[i] && r0[i + 1] === b0[i + 1] && r0[i + 2] === b0[i + 2]) sameOpaque++;
+      else changedOpaque++;
+    }
+    expect(sameOpaque).toBeGreaterThan(400);
+    expect(changedOpaque).toBeGreaterThan(800);
+
+    const emo = await resolveObjectTableAnimation(repoRoot, "EmoTE", "Character/C00_EmotionA000", {
+      color: "cyan",
+    });
+    expect(emo.layerMode).toBe("layered");
+    expect(emo.steps.length).toBe(6);
+
+    const avatar = await resolveObjectTableAnimation(repoRoot, "CharTE", "AvatarDeco/A02_10_0001", {
+      color: "pink",
+    });
+    expect(avatar.layerMode).toBe("layered");
+    expect(avatar.colorIndex).toBe(7);
+  });
+
+  test("Event-driven animated 2.5D map renderer & nested PACK0001 ObjectTable dual-layer resolver (Phase 153)", async () => {
+    const repoRoot = join(import.meta.dir, "..", "..");
+
+    // (1) Factory01 has 2 animated conveyor belts (ConvDD00 / ConvUU00: 4 steps x 1 tick = 4t cycle @ 30 ms)
+    const fac = await renderMapAnimatedFromAssets(repoRoot, "Map/Factory01");
+    expect(fac.tileWidth).toBe(15);
+    expect(fac.tileHeight).toBe(13);
+    expect(fac.animatedTileCount).toBe(2);
+    expect(fac.cycleTicks).toBe(4);
+    expect(fac.truncated).toBe(false);
+    expect(fac.frames.length).toBe(4);
+    expect(fac.frames.every((f) => f.delayTicks === 1 && f.delayMs === 30)).toBe(true);
+    // Conveyor pixels differ between frame 0 and frame 1
+    let diffPx = 0;
+    for (let i = 0; i < fac.frames[0]!.rgba.length; i += 4) {
+      if (
+        fac.frames[0]!.rgba[i] !== fac.frames[1]!.rgba[i] ||
+        fac.frames[0]!.rgba[i + 1] !== fac.frames[1]!.rgba[i + 1] ||
+        fac.frames[0]!.rgba[i + 2] !== fac.frames[1]!.rgba[i + 2]
+      ) {
+        diffPx++;
+      }
+    }
+    expect(diffPx).toBeGreaterThan(200);
+
+    // (2) Patrit14 exact 3-frame mast loop (10t each = 300 ms/frame), static Village10 emits 1 frame
+    const pat = await renderMapAnimatedFromAssets(repoRoot, "Map/Patrit14");
+    expect(pat.animatedTileCount).toBe(1);
+    expect(pat.cycleTicks).toBe(30);
+    expect(pat.frames.length).toBe(3);
+    expect(pat.frames.every((f) => f.delayMs === 300)).toBe(true);
+
+    const v10 = await renderMapAnimatedFromAssets(repoRoot, "Map/Village10");
+    expect(v10.animatedTileCount).toBe(0);
+    expect(v10.frames.length).toBe(1);
+
+    // (3) Xmas01 truncation check when maxFrames < cycle event count
+    const xmasCap = await renderMapAnimatedFromAssets(repoRoot, "Map/Xmas01", { maxFrames: 4 });
+    expect(xmasCap.frames.length).toBe(4);
+    expect(xmasCap.truncated).toBe(true);
+    await expect(renderMapAnimatedFromAssets(repoRoot, "Map/Factory01", { maxFrames: 0 })).rejects.toThrow(
+      /Invalid maxFrames/,
+    );
+
+    // (4) Nested PACK0001 ObjectTable dual-layer (A06_20_0005) & static-only (A06_30_0004) in CharTE:IDDX/*
+    const iddxDual = await resolvePack0001ObjectTableAnimation(
+      repoRoot,
+      "CharTE",
+      "IDDX/A06_20_0005",
+      "ObjectTable/A06_20_0005",
+      { state: "00", color: "purple" },
+    );
+    expect(iddxDual.layerMode).toBe("layered");
+    expect(iddxDual.colorIndex).toBe(6);
+    expect(iddxDual.colorName).toBe("purple");
+    expect(iddxDual.steps.length).toBe(1);
+    expect(iddxDual.width).toBeGreaterThan(0);
+
+    const iddxStatic = await resolvePack0001ObjectTableAnimation(
+      repoRoot,
+      "CharTE",
+      "IDDX/A06_30_0004",
+      "ObjectTable/A06_30_0004",
+      { state: "01" },
+    );
+    expect(iddxStatic.layerMode).toBe("static-only");
+    expect(iddxStatic.stateName).toBe("01");
+  });
+
+  test("CA.exe sub_6094C0 ItemAttr normalization & 2.5D static/animated fixedItems (--items) map overlays (Phase 154)", async () => {
+    const repoRoot = join(import.meta.dir, "..", "..");
+
+    // (1) Exact sub_6094C0 prefix strip semantics
+    expect(normalizeItemAttrKey("Item/ItemBomb")).toBe("bomb");
+    expect(normalizeItemAttrKey("Item/TreasureGold")).toBe("treasuregold");
+    expect(normalizeItemAttrKey("TreasureGold")).toBe("treasuregold");
+    expect(normalizeItemAttrKey("Item/ItemKart0")).toBe("kart0");
+    expect(normalizeItemAttrKey("Item/Kart0")).toBe("kart0");
+    expect(normalizeItemAttrKey("LucciBronze")).toBe("luccibronze");
+
+    // (2) Bonus01 has 129 open-floor animated treasure coin/pocket sprites (8 frames x 4 ticks = 32t cycle)
+    const bonusBase = await renderMapTexturedFromAssets(repoRoot, "Map/Bonus01");
+    expect(bonusBase.fixedItemsDrawn).toBe(0);
+    const bonusStatic = await renderMapTexturedFromAssets(repoRoot, "Map/Bonus01", { drawItems: true });
+    expect(bonusStatic.fixedItemsDrawn).toBe(129);
+    expect(bonusStatic.missingSprites).toEqual([]);
+
+    const bonusAnim = await renderMapAnimatedFromAssets(repoRoot, "Map/Bonus01", { drawItems: true, maxFrames: 8 });
+    expect(bonusAnim.fixedItemsDrawn).toBe(129);
+    expect(bonusAnim.animatedTileCount).toBe(5);
+    expect(bonusAnim.animatedItemCount).toBe(5);
+    expect(bonusAnim.cycleTicks).toBe(96);
+    expect(bonusAnim.truncated).toBe(true);
+    expect(bonusAnim.frames.length).toBe(8);
+    expect(bonusAnim.frames.every((f) => f.delayTicks >= 1 && f.delayMs === f.delayTicks * 30)).toBe(true);
+    let diffPx = 0;
+    for (let i = 0; i < bonusAnim.frames[0]!.rgba.length; i += 4) {
+      if (
+        bonusAnim.frames[0]!.rgba[i] !== bonusAnim.frames[2]!.rgba[i] ||
+        bonusAnim.frames[0]!.rgba[i + 1] !== bonusAnim.frames[2]!.rgba[i + 1] ||
+        bonusAnim.frames[0]!.rgba[i + 2] !== bonusAnim.frames[2]!.rgba[i + 2]
+      ) {
+        diffPx++;
+      }
+    }
+    expect(diffPx).toBeGreaterThan(2000);
+
+    // (3) Camp01 has 11 box-hidden X-ray fixed items (incl. 12-frame SuperMan, Niddle, Tank)
+    const campStatic = await renderMapTexturedFromAssets(repoRoot, "Map/Camp01", { drawItems: true });
+    expect(campStatic.fixedItemsDrawn).toBe(11);
+    expect(campStatic.missingSprites).toEqual([]);
+  });
+
+  test("Phase 155: JPEG/Ogg-CRC/XML/FFT deep validators, configurable APNG ticks & 570-map catalog export", async () => {
+    const repoRoot = join(import.meta.dir, "..", "..");
+
+    // (1) validateJpegStructure accepts valid minimal SOI+SOF0+SOS+EOI and rejects truncated/missing EOI
+    const goodJpg = new Uint8Array([
+      0xff, 0xd8,
+      0xff, 0xc0, 0x00, 0x04, 0x08, 0x00, // SOF0
+      0xff, 0xda, 0x00, 0x02,             // SOS
+      0x00, 0x11,                         // entropy byte
+      0xff, 0xd9,                         // EOI
+    ]);
+    expect(validateJpegStructure(goodJpg).ok).toBe(true);
+    expect(validateJpegStructure(goodJpg.subarray(0, goodJpg.length - 2)).ok).toBe(false);
+    expect(validateJpegStructure(new Uint8Array([0xff, 0xd8, 0xff, 0xd9])).ok).toBe(false);
+
+    // (2) validateOggPagesCrc rejects single-bit corruption on a real Ogg entry
+    const oggAsset = await readQualifiedPackAsset(repoRoot, "Fx", "MP3/Village");
+    const oggGood = validateOggPagesCrc(oggAsset.data);
+    expect(oggGood.ok).toBe(true);
+    expect(oggGood.pages).toBeGreaterThan(0);
+    expect(oggGood.failedPages).toBe(0);
+    const corrupted = new Uint8Array(oggAsset.data);
+    corrupted[corrupted.length - 1] = corrupted[corrupted.length - 1]! ^ 0x01;
+    const oggBad = validateOggPagesCrc(corrupted);
+    expect(oggBad.ok).toBe(false);
+    expect(oggBad.failedPages).toBe(1);
+
+    // (3) validateBalancedXmlTags
+    expect(validateBalancedXmlTags(`<?xml version="1.0"?><!-- c --><root><a x="1"/><b/></root>`).ok).toBe(true);
+    expect(validateBalancedXmlTags("<root><a></root>").ok).toBe(false);
+    expect(validateBalancedXmlTags("<root><a>").ok).toBe(false);
+    expect(validateBalancedXmlTags("not xml").ok).toBe(false);
+
+    // (4) validateFontFftBounds passes on real CxUni.fft & CxDefault.fft and rejects truncated copies
+    const uniBytes = new Uint8Array(readFileSync(join(repoRoot, "CxUni.fft")));
+    expect(validateFontFftBounds(uniBytes).kind).toBe("unicode-fft");
+    expect(() => validateFontFftBounds(uniBytes.subarray(0, uniBytes.length - 10))).toThrow();
+    const defBytes = new Uint8Array(readFileSync(join(repoRoot, "CxDefault.fft")));
+    expect(validateFontFftBounds(defBytes).kind).toBe("legacy-fft");
+    expect(() => validateFontFftBounds(defBytes.subarray(0, defBytes.length - 10))).toThrow();
+
+    // (5) Configurable itemAnimTicks & maxCycleTicks on renderMapAnimatedFromAssets
+    const customAnim = await renderMapAnimatedFromAssets(repoRoot, "Map/Bonus01", {
+      drawItems: true,
+      itemAnimTicks: 2,
+      maxCycleTicks: 48,
+      maxFrames: 4,
+    });
+    expect(customAnim.cycleTicks).toBe(48);
+    expect(customAnim.frames.length).toBe(4);
+    expect(customAnim.frames[0]!.delayTicks).toBe(2);
+
+    // (6) buildFullMapCatalogFromAssets produces all 570 maps (or 558 extraMaps) accepted cleanly by loadExternalConfig
+    const full = await buildFullMapCatalogFromAssets(repoRoot, {
+      defaultMaps: DEFAULT_MAPS.map((m) => ({ ...m, fxMapIdx: m.fxMapIdx ?? 0 })),
+    });
+    expect(full.totalFxMaps).toBe(570);
+    expect(full.exportedCount).toBe(570);
+    expect(full.defaultMatches).toBe(12);
+    expect(full.maps.find((m) => m.fileName === "Village10")?.fxMapIdx).toBe(538);
+    const extraOnly = await buildFullMapCatalogFromAssets(repoRoot, {
+      defaultMaps: DEFAULT_MAPS.map((m) => ({ ...m, fxMapIdx: m.fxMapIdx ?? 0 })),
+      excludeDefaults: true,
+    });
+    expect(extraOnly.exportedCount).toBe(558);
+    const tmpCfg = join(import.meta.dir, ".tmp_p155_maps.json");
+    const { writeFileSync, unlinkSync } = await import("node:fs");
+    writeFileSync(tmpCfg, JSON.stringify({ extraMaps: extraOnly.maps }), "utf8");
+    try {
+      const parsed = loadExternalConfigFile(tmpCfg, 7102, 7103);
+      expect(parsed.extraMaps?.length).toBe(558);
+    } finally {
+      unlinkSync(tmpCfg);
+    }
   });
 });

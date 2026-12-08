@@ -27,11 +27,15 @@ import { buildSlotAccessoryFromInventory, isExchangeChannel, writeSquarePlayer }
 import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { DominoState, SquarePlayerState, WorldState } from "../state/world.ts";
+import { TW_V34_ITEM_ATTR_COUNT } from "./game.ts";
 
 const SQUARE_BOMB_FUSE_MS = 2_500;
 const MAX_SQUARE_BOMBS = 256;
 const MAX_SQUARE_BOMBS_PER_PLAYER = 16;
 const MAX_DOMINO_CHAINS_PER_PLAYER = 8;
+/** TW v34 Secret Garden (`Fx.idx`) authoritative tile grid dimensions (`49×37`). */
+const MAX_SQUARE_TILE_X = 49;
+const MAX_SQUARE_TILE_Y = 37;
 export const DOMINO_IGNITED_TTL_MS = 10_000;
 
 /** Remove toppled (`state === 2`) domino chains whose wall-clock `ignitedAtMs` TTL has elapsed. */
@@ -51,14 +55,89 @@ export function pruneExpiredDominoes(world: WorldState, now = Date.now()): numbe
 }
 // Square room shortcut cooldown is read dynamically from `world.config.rateLimits.squareRoomCooldownMs`.
 
-/** Resolve the preferred real battle channel for a Square session (restoring pre-Square battle channel if valid). */
+/** Return live character levels for every player bound to `session` (1P / 2P) in a single DB pass. */
+function getLiveSessionLevels(world: WorldState, session: ClientSession): number[] {
+  return session.players.map((pl) => world.db.getCharacterById(pl.character.id)?.level ?? pl.character.level);
+}
+
+function levelsMeetChannel(
+  levels: readonly number[],
+  ch: WorldState["config"]["channels"][number],
+): boolean {
+  return levels.every((lv) => lv >= ch.minLevel && lv <= ch.maxLevel);
+}
+
+function isBattleChannel(ch: WorldState["config"]["channels"][number] | undefined): ch is WorldState["config"]["channels"][number] {
+  return ch !== undefined && !ch.isSquare && !isExchangeChannel(ch.channelType);
+}
+
+/** Whether `ch` can accommodate every distinct account across `participants` alongside other live channel users. */
+function hasBattleChannelCapacity(
+  world: WorldState,
+  ch: WorldState["config"]["channels"][number],
+  participants: readonly ClientSession[],
+): boolean {
+  const selfAccountIds = new Set<number>();
+  for (const s of participants) {
+    for (const pl of s.players) selfAccountIds.add(pl.account.id);
+  }
+  let otherUsers = 0;
+  for (const s of world.sessions) {
+    if (s.closed || s.service !== "channel" || !s.isAuthenticated || s.channelId !== ch.id) continue;
+    for (const sp of s.players) {
+      if (!selfAccountIds.has(sp.account.id)) otherUsers++;
+    }
+  }
+  return otherUsers + selfAccountIds.size <= ch.maxUsers;
+}
+
+/** Resolve the preferred level-eligible battle channel for a Square session (preferring channels with open capacity). */
 function resolveSquareTargetChannel(world: WorldState, session: ClientSession) {
+  const battleChannels = world.config.channels.filter((c) => isBattleChannel(c));
+  if (battleChannels.length === 0) return undefined;
+  const levels = getLiveSessionLevels(world, session);
   const p = session.primary;
   const tok = p ? world.authTokens.get(p.authKey) : undefined;
   const prev = tok?.previousChannelId ? world.getChannel(tok.previousChannelId) : undefined;
-  if (prev && !prev.isSquare && !isExchangeChannel(prev.channelType)) return prev;
-  // Never fall back to a Square or Exchange channel: both callers allocate `kind: "battle"` rooms.
-  return world.config.channels.find((c) => !c.isSquare && !isExchangeChannel(c.channelType));
+  const eligible = (ch: WorldState["config"]["channels"][number] | undefined): ch is WorldState["config"]["channels"][number] =>
+    isBattleChannel(ch) && levelsMeetChannel(levels, ch);
+  const withCap = (ch: WorldState["config"]["channels"][number] | undefined): ch is WorldState["config"]["channels"][number] =>
+    eligible(ch) && hasBattleChannelCapacity(world, ch, [session]);
+  // Never fall back to a Square, Exchange, or level-ineligible channel: callers allocate `kind: "battle"` rooms.
+  return (
+    (withCap(prev) ? prev : undefined) ??
+    battleChannels.find((c) => withCap(c)) ??
+    (eligible(prev) ? prev : undefined) ??
+    battleChannels.find((c) => eligible(c))
+  );
+}
+
+/**
+ * Resolve a battle channel whose `minLevel..maxLevel` bounds BOTH PK participants (1P & 2P) satisfy.
+ * Prefers channels with available `maxUsers` headroom (challenger's prior channel, responder's, then first open),
+ * falling back to level-eligible channels when every eligible battle channel is currently full.
+ */
+function resolveSquarePkChannel(world: WorldState, challenger: ClientSession, responder: ClientSession) {
+  const battleChannels = world.config.channels.filter((c) => isBattleChannel(c));
+  if (battleChannels.length === 0) return undefined;
+  const chLevels = getLiveSessionLevels(world, challenger);
+  const rsLevels = getLiveSessionLevels(world, responder);
+  const bothEligible = (ch: WorldState["config"]["channels"][number] | undefined): ch is WorldState["config"]["channels"][number] =>
+    isBattleChannel(ch) && levelsMeetChannel(chLevels, ch) && levelsMeetChannel(rsLevels, ch);
+  const priors: Array<WorldState["config"]["channels"][number] | undefined> = [challenger, responder].map((s) => {
+    const p = s.primary;
+    const tok = p ? world.authTokens.get(p.authKey) : undefined;
+    return tok?.previousChannelId ? world.getChannel(tok.previousChannelId) : undefined;
+  });
+  for (const prev of priors) {
+    if (bothEligible(prev) && hasBattleChannelCapacity(world, prev, [challenger, responder])) return prev;
+  }
+  const open = battleChannels.find((c) => bothEligible(c) && hasBattleChannelCapacity(world, c, [challenger, responder]));
+  if (open) return open;
+  for (const prev of priors) {
+    if (bothEligible(prev)) return prev;
+  }
+  return battleChannels.find((c) => bothEligible(c));
 }
 
 /** Restore players' authToken targetChannelId to a concrete battle channel before leaving Square. */
@@ -241,10 +320,21 @@ export function handleSquareMove(world: WorldState, session: ClientSession, r: P
   if (session.roomId !== null) return;
   const sp = world.squarePlayers.get(session.squareSlot);
   if (!sp || r.remaining < 8) return;
+  if (session.primary && !world.allowSquareAction(session.primary.account.id)) return;
   const raw8 = Uint8Array.from(r.raw(8));
   const dv = new DataView(raw8.buffer, raw8.byteOffset, 8);
   // Overwrite low u16 slot index with authoritative session.squareSlot to block movement spoofing.
   dv.setUint16(0, session.squareSlot & 0xffff, true);
+  // SC 332 (sub_5E9763, CA.exe.c:431261) decodes signed i16 pixel coords: x = v6 >> 16, y = (i16)v7.
+  const sqGrid = world.mapDestructibleGrids.get("square01");
+  if (sqGrid) {
+    const px = dv.getInt16(2, true);
+    const py = dv.getInt16(4, true);
+    if (px < 0 || py < 0 || px > sqGrid.width * 40 || py > sqGrid.height * 40) {
+      world.metrics.mapTileRejected++;
+      return;
+    }
+  }
   const w0 = dv.getUint32(0, true);
   const w1 = dv.getUint32(4, true);
   sp.x = (w0 >>> 16) & 0xffff;
@@ -258,12 +348,13 @@ export function handleSquareMove(world: WorldState, session: ClientSession, r: P
 }
 
 /**
- * C->S 369 (CSquareMsgCache::sub_5E8199): u16 slotIdx, u32 clientBombId, u8 tileX, u8 tileY, u8 bombStyle, u8 flagsAndPower
+ * C->S 369 (CSquareMsgCache::sub_5E8199): u16 slotIdx, u32 clientBombId, u8 tileY, u8 tileX, u8 bombStyle, u8 flagsAndPower
  * -> S->C 340 (sub_5E8DB5): u16 slot, u32 clientBombId, u32 serverBombId, u32 serverTickMs,
- *    u8 x, u8 y, u8 style, u8 flags, [if (flags & 0x20): u8 srcX, u8 srcY, u8 dir], u16 seq, u16 0, u8 extraKind(0).
+ *    u8 tileY, u8 tileX, u8 style, u8 flags, [if (flags & 0x20): u8 dstY, u8 dstX, u8 dir], u16 seq, u16 0, u8 extraKind(0).
  */
 export function handleSquareBomb(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (session.squareSlot < 0 || session.roomId !== null || r.remaining < 10) return;
+  if (session.primary && !world.allowSquareAction(session.primary.account.id)) return;
   if (world.squareBombTimers.size >= MAX_SQUARE_BOMBS) return;
   r.u16(); // client slotIdx (use authoritative session.squareSlot to block spoofing)
   const slotIdx = session.squareSlot;
@@ -272,14 +363,29 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
     if (owner === slotIdx && ++ownedBombs >= MAX_SQUARE_BOMBS_PER_PLAYER) return;
   }
   const clientBombId = r.u32();
-  const tileX = r.u8();
+  // CSquareMsgCache::sub_5E8199 (CA.exe.c:430148) -> sub_4482AB (L71707): wire order is (tileY, tileX)
   const tileY = r.u8();
+  const tileX = r.u8();
   const bombStyle = r.u8();
   const flagsAndPower = r.u8();
   const hasThrow = (flagsAndPower & 0x20) !== 0;
-  const srcX = hasThrow && r.remaining >= 1 ? r.u8() : tileX;
-  const srcY = hasThrow && r.remaining >= 1 ? r.u8() : tileY;
+  const dstY = hasThrow && r.remaining >= 1 ? r.u8() : tileY;
+  const dstX = hasThrow && r.remaining >= 1 ? r.u8() : tileX;
   const dir = hasThrow && r.remaining >= 1 ? r.u8() : 0;
+
+  // Opt-in authoritative Square01 (49x37) static collision check when strictMapTileValidation loaded it
+  const sqGrid = world.mapDestructibleGrids.get("square01");
+  if (sqGrid) {
+    if (
+      tileX >= sqGrid.width ||
+      tileY >= sqGrid.height ||
+      (hasThrow && (dstX >= sqGrid.width || dstY >= sqGrid.height)) ||
+      sqGrid.staticMask[tileY * sqGrid.width + tileX] !== 0
+    ) {
+      world.metrics.mapTileRejected++;
+      return;
+    }
+  }
 
   const serverBombId = (world.squareNextBombId++ >>> 0) || (world.squareNextBombId = 2, 1);
   const seqObjId = serverBombId & 0xffff;
@@ -290,13 +396,13 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
   w.u32(clientBombId);
   w.u32(serverBombId);
   w.u32(serverTickMs);
-  w.u8(tileX);
   w.u8(tileY);
+  w.u8(tileX);
   w.u8(bombStyle);
   w.u8(flagsAndPower);
   if (hasThrow) {
-    w.u8(srcX);
-    w.u8(srcY);
+    w.u8(dstY);
+    w.u8(dstX);
     w.u8(dir);
   }
   w.u16(seqObjId);
@@ -319,6 +425,7 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
 
     const nowMs = Date.now();
     const nowTick = nowMs >>> 0;
+    const ignitedChains: typeof world.squareDominoes extends Map<number, infer V> ? V[] : never = [];
     for (const chain of world.squareDominoes.values()) {
       if (chain.state === 2) continue;
       if (
@@ -328,7 +435,21 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
         chain.state = 2;
         chain.igniteTick = nowTick;
         chain.ignitedAtMs = nowMs;
+        ignitedChains.push(chain);
       }
+    }
+    // Broadcast S->C 348 (CDominoManager::sub_5F6317): u16 cnt, cnt*(u32 dominoId, u32 igniteTick, u16 winCnt, winCnt*u16 slot, u8 isComplete).
+    if (ignitedChains.length > 0) {
+      const ig = PacketWriter.withOpcode(348, 3);
+      ig.u16(Math.min(0xffff, ignitedChains.length));
+      for (const ch of ignitedChains.slice(0, 0xffff)) {
+        ig.u32(ch.id);
+        ig.u32(ch.igniteTick >>> 0);
+        ig.u16(1); // winner count = 1 (igniting player slot)
+        ig.u16(slotIdx & 0xffff);
+        ig.u8(ch.dirs.length >= 1 ? 1 : 0); // isEventComplete
+      }
+      broadcastSquare(world, ig);
     }
   }, SQUARE_BOMB_FUSE_MS);
   fuseTimer.unref?.();
@@ -342,22 +463,62 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
  */
 export function handleSquarePickItem(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (session.squareSlot < 0 || session.roomId !== null || r.remaining < 6) return;
+  if (session.primary && !world.allowSquareAction(session.primary.account.id)) return;
   r.u16(); // client slotIdx (use authoritative session.squareSlot)
   const slotIdx = session.squareSlot;
-  const tileX = r.u8();
+  // CA.exe.c:430191 / sub_511A79 L87289: wire order is (tileY, tileX)
   const tileY = r.u8();
+  const tileX = r.u8();
   const itemObjId = r.u8();
   const itemId = r.u8();
+  const sqGrid = world.mapDestructibleGrids.get("square01");
+  // SC 341 (sub_5E98A9, CA.exe.c:431328) indexes `244 * itemId + dword_8D1AC4 + 192` (CItemAttr 0..115).
+  if (sqGrid && (tileX >= sqGrid.width || tileY >= sqGrid.height || itemId >= TW_V34_ITEM_ATTR_COUNT)) {
+    world.metrics.mapTileRejected++;
+    return;
+  }
   const w = PacketWriter.withOpcode(341, 3);
   w.u16(slotIdx);
-  w.u8(tileX);
   w.u8(tileY);
+  w.u8(tileX);
   w.u8(itemObjId);
   w.u8(itemId);
   if (r.remaining >= 6) {
     w.u8(r.u8());
     w.u8(r.u8());
     w.u32(r.u32());
+  }
+  broadcastSquare(world, w);
+}
+
+export interface SquareItemDrop {
+  itemId: number;
+  itemObjId: number;
+  tileY: number;
+  tileX: number;
+}
+
+/**
+ * Broadcast `S->C 342` (`CSquareStage::sub_5F09D7`, CA.exe.c:436895..436950) ground item spawns in Square:
+ *   `u8 flag, u32 key, u8 cnt, cnt * (u8 itemId, u8 itemObjId, u8 tileY, u8 tileX)`.
+ */
+export function broadcastSquareItemDrops(
+  world: WorldState,
+  drops: readonly SquareItemDrop[],
+  flag = 0,
+  key = (world.squareNextItemSeq++ >>> 0) || (world.squareNextItemSeq = 2, 1),
+): void {
+  const capped = drops.slice(0, 255);
+  if (capped.length === 0) return;
+  const w = PacketWriter.withOpcode(342, 3);
+  w.u8(flag & 0xff);
+  w.u32(key >>> 0);
+  w.u8(capped.length);
+  for (const d of capped) {
+    w.u8(d.itemId & 0xff);
+    w.u8(d.itemObjId & 0xff);
+    w.u8(d.tileY & 0xff);
+    w.u8(d.tileX & 0xff);
   }
   broadcastSquare(world, w);
 }
@@ -396,6 +557,7 @@ export function handleSquareState(world: WorldState, session: ClientSession, r: 
   if (session.roomId !== null) return;
   const sp = world.squarePlayers.get(session.squareSlot);
   if (!sp || r.remaining < 3) return;
+  if (session.primary && !world.allowSquareAction(session.primary.account.id)) return;
   r.u16(); // client slotIdx (use authoritative session.squareSlot)
   const slotIdx = session.squareSlot;
   const state = r.u8();
@@ -436,9 +598,20 @@ function sendDominoError(session: ClientSession, opcode: 344 | 345, code: 1 | 3 
  */
 export function handleSquareTileInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (session.squareSlot < 0 || session.roomId !== null) return;
+  if (session.primary && !world.allowSquareAction(session.primary.account.id)) return;
   if (r.remaining >= 2) r.u16(); // slotIdx / objId
   const tileX = r.remaining >= 1 ? r.u8() : 0;
   const tileY = r.remaining >= 1 ? r.u8() : 0;
+  const sqGrid = world.mapDestructibleGrids.get("square01");
+  if (
+    tileX >= (sqGrid?.width ?? MAX_SQUARE_TILE_X) ||
+    tileY >= (sqGrid?.height ?? MAX_SQUARE_TILE_Y) ||
+    (sqGrid && sqGrid.staticMask[tileY * sqGrid.width + tileX] !== 0)
+  ) {
+    if (sqGrid) world.metrics.mapTileRejected++;
+    sendDominoError(session, 344, 1);
+    return;
+  }
   pruneExpiredDominoes(world);
   if (world.squareDominoes.size >= MAX_DOMINO_CHAINS) {
     sendDominoError(session, 344, 4);
@@ -499,46 +672,56 @@ export function handleSquareMiscSync(_world: WorldState, session: ClientSession,
  * C->S 376 (sub_5E632C, L428445): Square domino extend (`u16 slot, u32 dominoId, u8 tileX, u8 tileY`)
  * -> S->C 347 (sub_5E8B8B -> sub_5F637F: `u16 slot, u32 dominoId, u8 dir`).
  * When `dominoId` is a tracked chain, maps `(tileX - headX, tileY - headY)` via `dword_8C81BC` (0..3),
- * rejects reverse (`|dir - prev| == 2` per sub_5F59E6) / non-adjacent moves with S->C 345(1) (`DominoInvalid`),
- * ignited chains with S->C 345(3), and full chains with S->C 345(4).
- * Falls back to raw `tileX` byte when `dominoId` is not tracked (stateless probe compatibility).
+ * rejects untracked `dominoId`, reverse (`|dir - prev| == 2` per sub_5F59E6) / non-adjacent moves
+ * with S->C 345(1) (`DominoInvalid`), ignited chains with S->C 345(3), and full chains with S->C 345(4).
  */
 export function handleSquareExtraInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (session.squareSlot < 0 || session.roomId !== null) return;
+  if (session.primary && !world.allowSquareAction(session.primary.account.id)) return;
   if (r.remaining >= 2) r.u16(); // client slotIdx (use authoritative session.squareSlot)
   const slotIdx = session.squareSlot;
   const dominoId = r.remaining >= 4 ? r.u32() : 0;
   const tileX = r.remaining >= 1 ? r.u8() : 0;
   const tileY = r.remaining >= 1 ? r.u8() : 0;
+  const sqGrid = world.mapDestructibleGrids.get("square01");
+  if (
+    tileX >= (sqGrid?.width ?? MAX_SQUARE_TILE_X) ||
+    tileY >= (sqGrid?.height ?? MAX_SQUARE_TILE_Y) ||
+    (sqGrid && sqGrid.staticMask[tileY * sqGrid.width + tileX] !== 0)
+  ) {
+    if (sqGrid) world.metrics.mapTileRejected++;
+    sendDominoError(session, 345, 1);
+    return;
+  }
 
   pruneExpiredDominoes(world);
   const chain = world.squareDominoes.get(dominoId);
-  let outDir = tileX;
-  if (chain) {
-    if (chain.state === 2) {
-      sendDominoError(session, 345, 3);
-      return;
-    }
-    if (chain.dirs.length >= MAX_DOMINO_LINKS) {
-      sendDominoError(session, 345, 4);
-      return;
-    }
-    const dir = deltaToDominoDir(tileX - chain.headX, tileY - chain.headY);
-    if (dir < 0 || (chain.lastDir >= 0 && Math.abs(dir - chain.lastDir) === 2)) {
-      sendDominoError(session, 345, 1);
-      return;
-    }
-    chain.dirs.push(dir);
-    chain.lastDir = dir;
-    chain.headX = tileX;
-    chain.headY = tileY;
-    outDir = dir;
+  if (!chain) {
+    sendDominoError(session, 345, 1);
+    return;
   }
+  if (chain.state === 2) {
+    sendDominoError(session, 345, 3);
+    return;
+  }
+  if (chain.dirs.length >= MAX_DOMINO_LINKS) {
+    sendDominoError(session, 345, 4);
+    return;
+  }
+  const dir = deltaToDominoDir(tileX - chain.headX, tileY - chain.headY);
+  if (dir < 0 || (chain.lastDir >= 0 && Math.abs(dir - chain.lastDir) === 2)) {
+    sendDominoError(session, 345, 1);
+    return;
+  }
+  chain.dirs.push(dir);
+  chain.lastDir = dir;
+  chain.headX = tileX;
+  chain.headY = tileY;
 
   const w = PacketWriter.withOpcode(347, 3);
   w.u16(slotIdx);
   w.u32(dominoId);
-  w.u8(outDir & 0xff);
+  w.u8(dir & 0xff);
   broadcastSquare(world, w);
 }
 
@@ -579,6 +762,7 @@ export function handleSquareChallengeReply(world: WorldState, session: ClientSes
 
   if (!hadPending) {
     if (code === 0) {
+      if (session.primary && !world.allowSquareAction(session.primary.account.id)) return;
       const deny = PacketWriter.withOpcode(351, 3);
       deny.u16(mySlot);
       deny.u8(2); // 2 = PlayWithInvalidReqUser (no prior C->S 379 challenge)
@@ -591,9 +775,12 @@ export function handleSquareChallengeReply(world: WorldState, session: ClientSes
   const bothFreeForPk = session.roomId === null && targetAlive !== undefined && targetAlive.session.roomId === null;
   let pkRoom: ReturnType<WorldState["createRoom"]> = null;
   if (code === 0 && bothFreeForPk) {
-    const destCh =
-      resolveSquareTargetChannel(world, targetAlive.session) ?? resolveSquareTargetChannel(world, session);
+    const destCh = resolveSquarePkChannel(world, targetAlive.session, session);
     if (destCh) {
+      const pkMaxPlayers = Math.max(
+        session.players.length + targetAlive.session.players.length,
+        world.mapDefMap.get(1)?.maxPlayers ?? 8,
+      );
       pkRoom = world.createRoom({
         channelId: destCh.id,
         channelType: destCh.channelType,
@@ -602,7 +789,8 @@ export function handleSquareChallengeReply(world: WorldState, session: ClientSes
         password: "",
         gameMode: 0,
         roomOption: 0,
-        mapId: 1,
+        mapId: world.config.economy.squarePkMapId,
+        maxPlayers: pkMaxPlayers,
       });
     }
   }
@@ -643,9 +831,10 @@ export function handleSquareChallengeReply(world: WorldState, session: ClientSes
 /** C->S 390 / 391: Create/quick-join PK battle room directly from Square -> S->C 352. */
 export function handleSquareRoomShortcut(world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated || session.squareSlot < 0 || session.roomId !== null) return;
+  const p = session.primary;
+  if (p && !world.allowSquareAction(p.account.id)) return;
   const ch = resolveSquareTargetChannel(world, session);
   if (!ch) return;
-  const p = session.primary;
   const now = Date.now();
   const lastAt = Math.max(session.lastSquareRoomAt, p ? (world.lastSquareRoomByCharId.get(p.character.id) ?? 0) : 0);
   if (lastAt > 0 && now >= lastAt && now - lastAt < world.config.rateLimits.squareRoomCooldownMs) {
@@ -663,6 +852,7 @@ export function handleSquareRoomShortcut(world: WorldState, session: ClientSessi
       !world.isRoomReservedForOther(rm, session, now) &&
       rm.slots.filter((s) => s.slotIdx < rm.maxPlayers && s.state === "open").length >= session.players.length,
   );
+  const shortcutMaxPlayers = Math.max(session.players.length, world.mapDefMap.get(1)?.maxPlayers ?? 8);
   const rm =
     existing ??
     world.createRoom({
@@ -673,7 +863,8 @@ export function handleSquareRoomShortcut(world: WorldState, session: ClientSessi
       password: "",
       gameMode: 0,
       roomOption: 0,
-      mapId: 1,
+      mapId: world.config.economy.squarePkMapId,
+      maxPlayers: shortcutMaxPlayers,
     });
   if (!rm) return;
   const resKey = `${rm.roomId}:${rm.roomKey}`;

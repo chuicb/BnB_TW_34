@@ -31,7 +31,7 @@ export function stripIpv6Brackets(host: string): string {
 
 /** True when `host` resolves syntactically to a local loopback address (`127.0.0.1`, `::1`, or `localhost`). */
 export function isLoopbackHost(host: string): boolean {
-  const n = stripIpv6Brackets(normIp(host)).toLowerCase();
+  const n = normIp(stripIpv6Brackets(host)).toLowerCase();
   return n === "127.0.0.1" || n === "::1" || n === "localhost";
 }
 

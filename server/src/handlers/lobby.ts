@@ -15,7 +15,7 @@
  */
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
-import { isExchangeChannel, writeRoomListEntryBattle, writeUserSummary } from "../codec/structs.ts";
+import { clampFiniteUInt, isExchangeChannel, writeRoomListEntryBattle, writeUserSummary } from "../codec/structs.ts";
 import { ipv4ToHostU32 } from "../config.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
@@ -132,7 +132,7 @@ export function handleRoomDetail(world: WorldState, session: ClientSession, r: P
       w.u8(1); // occupied
       w.u8(sl.selectedChar);
       w.str(ch?.nickname ?? "");
-      w.u16(Math.min(0xffff, Math.max(0, Math.trunc(ch?.level ?? 1))));
+      w.u16(clampFiniteUInt(ch?.level ?? 1, 0xffff));
       w.u8(sl.teamId);
       w.u8(sl.ready ? 1 : 0);
     } else {
@@ -216,7 +216,7 @@ export function handleRoomInvite(world: WorldState, session: ClientSession, r: P
   const roomKey = r.u32();
   const targetName = r.str().trim();
   if (!targetName) return;
-  const roomKind = r.remaining >= 1 ? r.u8() : 0;
+  if (r.remaining >= 1) r.u8(); // client-supplied roomKind (ignored; derived from authoritative room.kind)
 
   // Caller must actually be a member of a waiting room they are inviting into.
   if (session.roomId !== roomId) return;
@@ -239,15 +239,17 @@ export function handleRoomInvite(world: WorldState, session: ClientSession, r: P
     if (first !== undefined) target.invitedRooms.delete(first);
   }
 
-  // S->C 24 (sub_4EA384): chType==128 (sub_621479) reads u8 isChatting before roomTitle and u8 roomKind after!
+  // S->C 24 (sub_4EA384): chType==128 (sub_621479) reads u8 isChatting before roomTitle and u8 roomKind after
+  // (sub_4EA384 forwards roomKind to sub_4C6177 -> C->S 71 status flag, so always derive it from room.kind).
   const w = PacketWriter.withOpcode(24, 3);
   w.u16(room.roomId);
   w.u32(room.roomKey);
   w.str(p.character.nickname);
   if (isExchangeChannel(room.channelType)) {
-    w.u8(room.kind === "chatting" ? 1 : roomKind);
+    const authKind = room.kind === "chatting" ? 1 : 0;
+    w.u8(authKind);
     w.str(room.title);
-    w.u8(roomKind);
+    w.u8(authKind);
   } else {
     w.str(room.title);
   }
@@ -357,6 +359,9 @@ export function handleRequestSquareRedirect(world: WorldState, session: ClientSe
       tok.targetChannelType = sqType;
     }
   }
+  // Transitioning from lobby into Square ends any pending shop/market return-to-room round trip.
+  session.prevRoomId = 0;
+  session.prevRoomKey = 0;
   const w = PacketWriter.withOpcode(373, 3);
   w.u8(1); // v3 == 1 ok
   w.u8(sqType); // sub_6214E5() ladder/square predicate matches 120 | 121
@@ -391,27 +396,55 @@ export function handleReturnFromSquare(world: WorldState, session: ClientSession
       }
     }
   } else {
+    let prevDef: ReturnType<WorldState["getChannel"]> = undefined;
     for (const pl of session.players) {
       const tok = world.authTokens.get(pl.authKey);
-      if (tok) {
-        const prevDef = tok.previousChannelId ? world.getChannel(tok.previousChannelId) : undefined;
-        const dest =
-          prevDef && !prevDef.isSquare
-            ? prevDef
-            : (world.config.channels.find((c) => !c.isSquare) ?? world.config.channels[0]);
-        if (dest) {
-          tok.targetChannelId = dest.id;
-          tok.targetChannelType = dest.channelType;
-          if (!restoredDest) restoredDest = dest;
+      if (tok?.previousChannelId) {
+        const cand = world.getChannel(tok.previousChannelId);
+        if (cand && !cand.isSquare) {
+          prevDef = cand;
+          break;
         }
       }
     }
-    if (!restoredDest) {
-      const curDef = world.getChannel(session.channelId);
-      restoredDest =
-        curDef && !curDef.isSquare
-          ? curDef
-          : (world.config.channels.find((c) => !c.isSquare) ?? world.config.channels[0]);
+    const liveLevels = session.players.map(
+      (pl) => world.db.getCharacterById(pl.character.id)?.level ?? pl.character.level,
+    );
+    const selfAccountIds = new Set(session.players.map((pl) => pl.account.id));
+    const fitsLevel = (ch: NonNullable<ReturnType<WorldState["getChannel"]>>): boolean =>
+      !ch.isSquare && liveLevels.every((lv) => lv >= ch.minLevel && lv <= ch.maxLevel);
+    const hasCapacity = (ch: NonNullable<ReturnType<WorldState["getChannel"]>>): boolean => {
+      let otherUsers = 0;
+      for (const s of world.sessions) {
+        if (s === session || s.closed || s.service !== "channel" || !s.isAuthenticated || s.channelId !== ch.id) {
+          continue;
+        }
+        for (const sp of s.players) {
+          if (!selfAccountIds.has(sp.account.id)) otherUsers++;
+        }
+      }
+      return otherUsers + session.players.length <= ch.maxUsers;
+    };
+    const nonSquare = world.config.channels.filter((c) => !c.isSquare);
+    const curDef = world.getChannel(session.channelId);
+    const dest =
+      (prevDef && fitsLevel(prevDef) && hasCapacity(prevDef) ? prevDef : undefined) ??
+      nonSquare.find((c) => fitsLevel(c) && hasCapacity(c)) ??
+      (prevDef && fitsLevel(prevDef) ? prevDef : undefined) ??
+      nonSquare.find((c) => fitsLevel(c)) ??
+      prevDef ??
+      (curDef && !curDef.isSquare ? curDef : undefined) ??
+      nonSquare[0] ??
+      world.config.channels[0];
+    if (dest) {
+      for (const pl of session.players) {
+        const tok = world.authTokens.get(pl.authKey);
+        if (tok) {
+          tok.targetChannelId = dest.id;
+          tok.targetChannelType = dest.channelType;
+        }
+      }
+      restoredDest = dest;
     }
   }
   if (restoredDest) {

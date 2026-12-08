@@ -87,6 +87,10 @@ const ALLOWED_SERVER_KEYS = new Set([
   "argon2TimeCost",
   "enableChatFilter",
   "strictMapValidation",
+  "strictMapTileValidation",
+  "strictStartValidation",
+  "allowBeanfunAutoLogin",
+  "maxLoginsPerIpWindow",
   "logFormat",
   "metricsPort",
   "metricsHost",
@@ -129,6 +133,10 @@ const ALLOWED_ECONOMY_KEYS = new Set([
   "maxGuildRequestsPerGuild",
   "maxGuildRequestsPerChar",
   "maxBasketItems",
+  "squarePkMapId",
+  "freeRescuesPerRound",
+  "voteKickTtlMs",
+  "dbBusyTimeoutMs",
 ]);
 
 const ALLOWED_SETTLEMENT_KEYS = new Set([
@@ -177,6 +185,12 @@ const ALLOWED_RATE_LIMIT_KEYS = new Set([
   "maxUdpPacketsPerSec",
   "writeWindowMs",
   "maxWritesPerWindow",
+  "squareActionWindowMs",
+  "maxSquareActionsPerWindow",
+  "roomActionWindowMs",
+  "maxRoomActionsPerWindow",
+  "battleActionWindowMs",
+  "maxBattleActionsPerWindow",
 ]);
 
 const ALLOWED_CHANNEL_KEYS = new Set([
@@ -220,6 +234,7 @@ const ALLOWED_MAP_DEF_KEYS = new Set([
   "modeFlags",
   "minPlayers",
   "maxPlayers",
+  "fxMapIdx",
 ]);
 
 const ALLOWED_PACKAGE_ENTRY_KEYS = new Set(["packageItemId", "childItemId", "repeatCount", "flags"]);
@@ -227,6 +242,7 @@ const ALLOWED_QUEST_DEF_KEYS = new Set([
   "questId",
   "rewardLucci",
   "rewardExp",
+  "prereqQuestId",
   "requireAdvance",
   "minStep",
   "minLevel",
@@ -272,6 +288,10 @@ export interface ServerRuntimeConfigOverrides {
   argon2TimeCost?: number;
   enableChatFilter?: boolean;
   strictMapValidation?: boolean;
+  strictMapTileValidation?: boolean;
+  strictStartValidation?: boolean;
+  allowBeanfunAutoLogin?: boolean;
+  maxLoginsPerIpWindow?: number;
   logFormat?: LogFormat;
   metricsPort?: number;
   metricsHost?: string;
@@ -369,6 +389,9 @@ function readStr(obj: Record<string, unknown>, key: string, maxLen: number, allo
   if (typeof v !== "string" || (!allowEmpty && v.trim().length === 0) || v.length > maxLen) {
     throw new Error(`${path}.${key} must be a string (len ${allowEmpty ? 0 : 1}..${maxLen})`);
   }
+  if (/[\x00-\x1f\x7f]/.test(v)) {
+    throw new Error(`${path}.${key} must not contain ASCII control characters`);
+  }
   return v;
 }
 
@@ -421,6 +444,10 @@ export const SERVER_KEY_TO_ENV: Readonly<Record<keyof ServerRuntimeConfigOverrid
   argon2TimeCost: ["BNB_ARGON2_TIME_COST"],
   enableChatFilter: ["BNB_ENABLE_CHAT_FILTER"],
   strictMapValidation: ["BNB_STRICT_MAP_VALIDATION"],
+  strictMapTileValidation: ["BNB_STRICT_MAP_TILE_VALIDATION"],
+  strictStartValidation: ["BNB_STRICT_START_VALIDATION"],
+  allowBeanfunAutoLogin: ["BNB_ALLOW_BEANFUN_AUTO_LOGIN"],
+  maxLoginsPerIpWindow: ["BNB_MAX_LOGINS_PER_IP_WINDOW"],
   logFormat: ["BNB_LOG_FORMAT"],
   metricsPort: ["BNB_METRICS_PORT"],
   metricsHost: ["BNB_METRICS_HOST"],
@@ -459,6 +486,10 @@ function parseServerRuntime(raw: unknown): ServerRuntimeConfigOverrides {
   const argon2TimeCost = readOptInt(raw, "argon2TimeCost", 1, 20, "server");
   const enableChatFilter = readOptBool(raw, "enableChatFilter", "server");
   const strictMapValidation = readOptBool(raw, "strictMapValidation", "server");
+  const strictMapTileValidation = readOptBool(raw, "strictMapTileValidation", "server");
+  const strictStartValidation = readOptBool(raw, "strictStartValidation", "server");
+  const allowBeanfunAutoLogin = readOptBool(raw, "allowBeanfunAutoLogin", "server");
+  const maxLoginsPerIpWindow = readOptInt(raw, "maxLoginsPerIpWindow", 0, 100_000, "server");
   const metricsPort = readOptInt(raw, "metricsPort", -1, 65535, "server");
   const metricsHost = readOptCleanStr(raw, "metricsHost", 255, "server");
   const verbose = readOptBool(raw, "verbose", "server");
@@ -493,6 +524,10 @@ function parseServerRuntime(raw: unknown): ServerRuntimeConfigOverrides {
   if (argon2TimeCost !== undefined) srv.argon2TimeCost = argon2TimeCost;
   if (enableChatFilter !== undefined) srv.enableChatFilter = enableChatFilter;
   if (strictMapValidation !== undefined) srv.strictMapValidation = strictMapValidation;
+  if (strictMapTileValidation !== undefined) srv.strictMapTileValidation = strictMapTileValidation;
+  if (strictStartValidation !== undefined) srv.strictStartValidation = strictStartValidation;
+  if (allowBeanfunAutoLogin !== undefined) srv.allowBeanfunAutoLogin = allowBeanfunAutoLogin;
+  if (maxLoginsPerIpWindow !== undefined) srv.maxLoginsPerIpWindow = maxLoginsPerIpWindow;
   if (metricsPort !== undefined) srv.metricsPort = metricsPort;
   if (metricsHost !== undefined) srv.metricsHost = metricsHost;
   if (verbose !== undefined) srv.verbose = verbose;
@@ -585,6 +620,9 @@ function parseMapDef(raw: unknown, idx: number): MapDef {
     modeFlags: readOptInt(raw, "modeFlags", 0, MAX_U32_VAL, p) ?? 1,
     minPlayers,
     maxPlayers,
+    ...(readOptInt(raw, "fxMapIdx", 0, 65535, p) !== undefined
+      ? { fxMapIdx: readOptInt(raw, "fxMapIdx", 0, 65535, p) }
+      : {}),
   };
 }
 
@@ -609,6 +647,7 @@ function parseQuestDef(raw: unknown, idx: number): QuestDef {
   if (raw.requireAdvance !== undefined && typeof raw.requireAdvance !== "boolean") {
     throw new Error(`${p}.requireAdvance must be boolean`);
   }
+  const prereqQuestId = readOptInt(raw, "prereqQuestId", 1, MAX_U32_VAL, p);
   const minStep = readOptInt(raw, "minStep", 0, MAX_U32_VAL, p);
   const minLevel = readOptInt(raw, "minLevel", 1, 999, p);
   const minMatches = readOptInt(raw, "minMatches", 0, MAX_U32_VAL, p);
@@ -618,6 +657,12 @@ function parseQuestDef(raw: unknown, idx: number): QuestDef {
     rewardLucci: readInt(raw, "rewardLucci", 0, MAX_U32_VAL, p),
     rewardExp: readOptInt(raw, "rewardExp", 0, MAX_U32_VAL, p) ?? 0,
   };
+  if (prereqQuestId !== undefined) {
+    if (prereqQuestId === def.questId) {
+      throw new Error(`${p}.prereqQuestId cannot reference itself (${def.questId})`);
+    }
+    def.prereqQuestId = prereqQuestId;
+  }
   if (raw.requireAdvance !== undefined) def.requireAdvance = raw.requireAdvance;
   if (minStep !== undefined) def.minStep = minStep;
   if (minLevel !== undefined) def.minLevel = minLevel;
@@ -705,8 +750,9 @@ export function parseExternalConfigJson(
     const ges = readOptInt(root.economy, "guildExpandStep", 1, 100, "economy");
     const gml = readOptInt(root.economy, "guildMaxMemberLimit", 1, 500, "economy");
     const effectiveInit = gil ?? 50;
-    if (gml !== undefined && gml < effectiveInit) {
-      throw new Error(`economy.guildMaxMemberLimit must be >= ${effectiveInit} (got ${gml})`);
+    const effectiveMax = gml ?? 100;
+    if (effectiveMax < effectiveInit) {
+      throw new Error(`economy.guildMaxMemberLimit must be >= ${effectiveInit} (got ${effectiveMax})`);
     }
     const mt = readOptInt(root.economy, "marketTaxBps", 0, 5000, "economy");
     const ge = readOptInt(root.economy, "giftExpireDays", 0, 3650, "economy");
@@ -735,6 +781,10 @@ export function parseExternalConfigJson(
     const mgrg = readOptInt(root.economy, "maxGuildRequestsPerGuild", 1, 10_000, "economy");
     const mgrc = readOptInt(root.economy, "maxGuildRequestsPerChar", 1, 500, "economy");
     const mbi = readOptInt(root.economy, "maxBasketItems", 1, 128, "economy");
+    const spm = readOptInt(root.economy, "squarePkMapId", 1, MAX_U32_VAL, "economy");
+    const frr = readOptInt(root.economy, "freeRescuesPerRound", 0, 255, "economy");
+    const vkt = readOptInt(root.economy, "voteKickTtlMs", 5_000, 300_000, "economy");
+    const dbt = readOptInt(root.economy, "dbBusyTimeoutMs", 100, 60_000, "economy");
     if (sl !== undefined) econ.starterLucci = sl;
     if (sc !== undefined) econ.starterCash = sc;
     if (mf !== undefined) econ.megaphoneFee = mf;
@@ -770,6 +820,10 @@ export function parseExternalConfigJson(
     if (mgrg !== undefined) econ.maxGuildRequestsPerGuild = mgrg;
     if (mgrc !== undefined) econ.maxGuildRequestsPerChar = mgrc;
     if (mbi !== undefined) econ.maxBasketItems = mbi;
+    if (spm !== undefined) econ.squarePkMapId = spm;
+    if (frr !== undefined) econ.freeRescuesPerRound = frr;
+    if (vkt !== undefined) econ.voteKickTtlMs = vkt;
+    if (dbt !== undefined) econ.dbBusyTimeoutMs = dbt;
     out.economy = econ;
   }
   if (root.settlement !== undefined) {
@@ -847,6 +901,12 @@ export function parseExternalConfigJson(
     const mup = readOptInt(root.rateLimits, "maxUdpPacketsPerSec", 0, 100_000, "rateLimits");
     const wwm = readOptInt(root.rateLimits, "writeWindowMs", 1_000, 3_600_000, "rateLimits");
     const mww = readOptInt(root.rateLimits, "maxWritesPerWindow", 0, 10_000, "rateLimits");
+    const saw = readOptInt(root.rateLimits, "squareActionWindowMs", 1_000, 3_600_000, "rateLimits");
+    const msa = readOptInt(root.rateLimits, "maxSquareActionsPerWindow", 0, 100_000, "rateLimits");
+    const raw = readOptInt(root.rateLimits, "roomActionWindowMs", 1_000, 3_600_000, "rateLimits");
+    const mra = readOptInt(root.rateLimits, "maxRoomActionsPerWindow", 0, 100_000, "rateLimits");
+    const baw = readOptInt(root.rateLimits, "battleActionWindowMs", 1_000, 3_600_000, "rateLimits");
+    const mba = readOptInt(root.rateLimits, "maxBattleActionsPerWindow", 0, 100_000, "rateLimits");
     if (lwm !== undefined) rl.loginWindowMs = lwm;
     if (mlf !== undefined) rl.maxLoginFailsPerIp = mlf;
     if (mrg !== undefined) rl.maxRegistersPerIp = mrg;
@@ -870,6 +930,12 @@ export function parseExternalConfigJson(
     if (mup !== undefined) rl.maxUdpPacketsPerSec = mup;
     if (wwm !== undefined) rl.writeWindowMs = wwm;
     if (mww !== undefined) rl.maxWritesPerWindow = mww;
+    if (saw !== undefined) rl.squareActionWindowMs = saw;
+    if (msa !== undefined) rl.maxSquareActionsPerWindow = msa;
+    if (raw !== undefined) rl.roomActionWindowMs = raw;
+    if (mra !== undefined) rl.maxRoomActionsPerWindow = mra;
+    if (baw !== undefined) rl.battleActionWindowMs = baw;
+    if (mba !== undefined) rl.maxBattleActionsPerWindow = mba;
     out.rateLimits = rl;
   }
   if (root.starterItems !== undefined) {

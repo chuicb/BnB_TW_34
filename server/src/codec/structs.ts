@@ -63,6 +63,19 @@ export function buildConnectPayload(opts: {
   return w.toBytes();
 }
 
+/** Clamp a potentially non-finite or fractional number to an unsigned integer in `0..max` (non-finite -> 0). */
+export function clampFiniteUInt(value: number | undefined, max: number): number {
+  if (value === undefined || !Number.isFinite(value)) return 0;
+  return Math.min(max, Math.max(0, Math.trunc(value)));
+}
+
+/** Clamp a persisted couple ring level to the valid CA.exe `1..6` texture range (non-finite/zero -> 1). */
+export function clampCoupleRingLevel(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return 1;
+  const n = Math.trunc(value);
+  return n < 1 ? 1 : n > 6 ? 6 : n;
+}
+
 /** UserSummary (sub_4C42FB / sub_4C4D20). */
 export function writeUserSummary(
   w: PacketWriter,
@@ -75,7 +88,7 @@ export function writeUserSummary(
   w.u8(ch.gender);
   w.u8(extra?.flag1 ?? 0);
   w.u32(ch.exp);
-  w.u16(Math.min(0xffff, Math.max(0, Math.trunc(ch.level))));
+  w.u16(clampFiniteUInt(ch.level, 0xffff));
   w.u32(ch.wins);
   w.u32(ch.losses);
   w.u32(ch.draws);
@@ -139,10 +152,11 @@ export function buildSlotAccessoryFromInventory(
   items: InventoryRow[],
   now = Date.now(),
 ): SlotAccessoryData {
+  const safeNow = Number.isFinite(now) ? now : Date.now();
   const equips: Array<{ itemId: number; paramA: number; paramB: number }> = [];
   for (const it of items) {
     if (!Number.isInteger(it.equip_slot) || it.equip_slot < 0 || it.equip_slot > 23) continue;
-    if (it.expire_ms > 0 && it.expire_ms <= now) continue;
+    if (Number.isFinite(it.expire_ms) && it.expire_ms > 0 && it.expire_ms <= safeNow) continue;
     equips.push({
       itemId: it.item_id,
       paramA: it.equip_slot,
@@ -230,22 +244,64 @@ export function writeSetPlayerOnPrepare(
  *   +176 u32 remainHours  (NOT DB uid! L149253 v/24 days v%24 hrs; L453238 & sub_61CC01 <=0 or >=240000 = permanent!)
  *   +188 u8  flags        (0=normal, 2=currently listed on UserMarket)
  */
-export function writeInventoryItem(w: PacketWriter, item: InventoryRow): void {
+export function writeInventoryItem(w: PacketWriter, item: InventoryRow, now = Date.now()): void {
+  const safeNow = Number.isFinite(now) ? now : Date.now();
+  const safeExp = Number.isFinite(item.expire_ms) && item.expire_ms > 0 ? item.expire_ms : 0;
   const wireSlot =
     Number.isInteger(item.equip_slot) && item.equip_slot >= 0 && item.equip_slot < 0xff
       ? item.equip_slot
       : 0xff;
+  // Never advertise an already-expired timed item as having 1 hour left: emit 0 when expire_ms <= now.
   const remainHours =
-    item.expire_ms > 0
-      ? Math.max(1, Math.min(0xffff_ffff, Math.ceil((item.expire_ms - Date.now()) / 3_600_000)))
+    safeExp > 0
+      ? safeExp <= safeNow
+        ? 0
+        : Math.max(1, Math.min(0xffff_ffff, Math.ceil((safeExp - safeNow) / 3_600_000)))
       : 0;
   w.u32(item.item_id);
   w.u8(wireSlot);
   w.u32(item.quantity);
   w.str(item.custom_text);
-  w.oleDate(item.expire_ms);
+  w.oleDate(safeExp);
   w.u32(remainHours);
   w.u8(item.flags);
+}
+
+/**
+ * Decode a 16-byte Windows `SYSTEMTIME` (8 little-endian `u16` fields matching `PacketWriter.systemTime()`)
+ * into UTC epoch milliseconds, or `null` when zeroed (permanent) or out of calendar range.
+ */
+export function parseWindowsSystemTime(parts: Uint16Array): number | null {
+  if (parts.length < 8) return null;
+  const year = parts[0]!;
+  const month = parts[1]!;
+  const day = parts[3]!;
+  const hour = parts[4]!;
+  const minute = parts[5]!;
+  const second = parts[6]!;
+  const ms = parts[7]!;
+  if (year === 0 && month === 0 && day === 0) return null;
+  if (
+    year < 1970 ||
+    year > 9999 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59 ||
+    ms > 999
+  ) {
+    return null;
+  }
+  const ts = Date.UTC(year, month - 1, day, hour, minute, second, ms);
+  if (!Number.isFinite(ts)) return null;
+  const dt = new Date(ts);
+  if (dt.getUTCFullYear() !== year || dt.getUTCMonth() !== month - 1 || dt.getUTCDate() !== day) {
+    return null;
+  }
+  return ts;
 }
 
 /** StockContainer (sub_5C91A7 + CStockInfo 0x0064E44D). */
@@ -365,33 +421,33 @@ export function writeGameResultForMode(
       w.u8(s.teamId ?? 0);
       w.bool(s.isWinner ?? false);
       w.u8(s.rank ?? i + 1);
-      w.u16(Math.min(0xffff, Math.max(0, Math.trunc(s.kills ?? 0))));
+      w.u16(clampFiniteUInt(s.kills, 0xffff));
     } else if (s.kind === 1) {
       w.u32(s.authKey ?? 0);
       w.u8(s.teamId ?? 0);
       w.bool(s.isWinner ?? false);
       w.u8(s.rank ?? i + 1);
-      w.u8(Math.min(0xff, Math.max(0, Math.trunc(s.kills ?? 0))));
+      w.u8(clampFiniteUInt(s.kills, 0xff));
       w.u32(s.totalExp ?? 0);
       w.bool(s.leveledUp ?? false);
       w.u32(s.totalLucci ?? 0);
-      w.u16(Math.min(999, Math.max(0, Math.trunc(s.gainedExp ?? 0))));
-      w.u16(Math.min(999, Math.max(0, Math.trunc(s.bonusExp ?? 0))));
-      w.u16(Math.min(0xffff, Math.max(0, Math.trunc(s.gainedLucci ?? 0))));
+      w.u16(clampFiniteUInt(s.gainedExp, 999));
+      w.u16(clampFiniteUInt(s.bonusExp, 999));
+      w.u16(clampFiniteUInt(s.gainedLucci, 0xffff));
       w.u8(s.bonusFlags ?? 0);
       // HasFlag(8) TW=True: u8 emblemFlag, followed by unconditional u16, u16, u32
       w.u8(0);
       w.u16(0);
       w.u16(0);
       w.u32(0);
-      // HasFlag(30) TW=True: u8 guildBonus
-      w.u8(s.guildBonus ?? 0);
+      // HasFlag(30) TW=True: u8 guildBonus (saturate at 255 instead of wrapping mod 256)
+      w.u8(clampFiniteUInt(s.guildBonus, 0xff));
       // HasFlag(58) TW=False: omitted
       if (effectiveMode === 10) {
-        w.u8(Math.min(0xff, Math.max(0, Math.trunc(s.survivalA ?? 0))));
-        w.u8(Math.min(0xff, Math.max(0, Math.trunc(s.survivalB ?? 0))));
+        w.u8(clampFiniteUInt(s.survivalA, 0xff));
+        w.u8(clampFiniteUInt(s.survivalB, 0xff));
       } else if (effectiveMode === 12) {
-        w.u8(Math.min(0xff, Math.max(0, Math.trunc(s.captainFlag ?? 0))));
+        w.u8(clampFiniteUInt(s.captainFlag, 0xff));
         w.u32((s.captainKillerSlot ?? 0xffffffff) >>> 0);
       }
     }
@@ -406,7 +462,7 @@ export function writeGameResultForMode(
   }
 
   if (effectiveMode === 14) {
-    w.u32(Math.min(0xffffffff, Math.max(0, Math.trunc(header.stageClearScore ?? 0))));
+    w.u32(clampFiniteUInt(header.stageClearScore, 0xffffffff));
   }
 }
 
@@ -491,7 +547,7 @@ export function writeUserInfoResult(
   w.u8(0);
   if (info.couple) {
     w.u32(1);
-    w.u32(info.couple.ring_level);
+    w.u32(clampCoupleRingLevel(info.couple.ring_level));
     w.u32(info.couple.points);
     w.u32(0);
     w.u32(0);
@@ -540,7 +596,7 @@ export function writeGuildBrief(
   w.str(g.name);
   w.str(g.master_name);
   w.u8(g.join_mode);
-  w.u16(Math.min(0xffff, Math.max(0, g.min_level)));
+  w.u16(clampFiniteUInt(g.min_level, 0xffff));
   w.u32(g.member_count);
   w.str(g.intro);
   w.u32(g.points);
@@ -602,10 +658,11 @@ export function computeGuildTier(
   points: number,
   thresholds: GuildTierThresholds = DEFAULT_GUILD_TIER_THRESHOLDS,
 ): number {
-  if (points >= thresholds[3]) return 5;
-  if (points >= thresholds[2]) return 4;
-  if (points >= thresholds[1]) return 3;
-  if (points >= thresholds[0]) return 2;
+  const safe = Number.isFinite(points) ? points : 0;
+  if (safe >= thresholds[3]) return 5;
+  if (safe >= thresholds[2]) return 4;
+  if (safe >= thresholds[1]) return 3;
+  if (safe >= thresholds[0]) return 2;
   return 1;
 }
 
@@ -671,7 +728,7 @@ export function writeGuildStageInfo(
   w.u8(g.join_mode);
   w.str(g.intro);
   w.u32(g.member_count);
-  w.u16(Math.min(0xffff, Math.max(0, g.min_level)));
+  w.u16(clampFiniteUInt(g.min_level, 0xffff));
   w.str(g.notice);
   w.u32(g.points);
   w.u8(0); // status/emblem flag (+4056)
@@ -702,7 +759,7 @@ export function writeGuildDetail(
   w.str(g.intro);
   w.u8(g.join_mode);
   w.u32(g.member_count);
-  w.u16(Math.min(0xffff, Math.max(0, g.min_level)));
+  w.u16(clampFiniteUInt(g.min_level, 0xffff));
   w.str(g.notice);
   w.u32(g.points);
   w.u16(computeGuildTier(g.points, tierThresholds));
@@ -735,14 +792,19 @@ export function writeGuildMember(w: PacketWriter, m: CharacterRow, online: boole
 }
 
 /** MarketItem (S->C 283/286). */
-export function writeMarketItem(w: PacketWriter, l: MarketListingRow): void {
-  const diffMs = l.expires_at - Date.now();
-  const remainHours = diffMs > 0 ? Math.max(1, Math.ceil(diffMs / 3600000)) : 0;
+export function writeMarketItem(w: PacketWriter, l: MarketListingRow, now = Date.now()): void {
+  const safeNow = Number.isFinite(now) ? now : Date.now();
+  const safeExpiresAt = Number.isFinite(l.expires_at) ? l.expires_at : 0;
+  const safeItemExp = Number.isFinite(l.item_expire_ms) && l.item_expire_ms > 0 ? l.item_expire_ms : 0;
+  const effectiveExp = safeItemExp > 0 ? Math.min(safeExpiresAt, safeItemExp) : safeExpiresAt;
+  const diffMs = effectiveExp - safeNow;
+  const remainHours =
+    Number.isFinite(diffMs) && diffMs > 0 ? Math.max(1, Math.min(0xffff, Math.ceil(diffMs / 3600000))) : 0;
   w.u32(l.id);
   w.u32(l.item_id);
   w.str(l.seller_name);
   w.u32(l.price);
-  w.u16(Math.min(0xffff, remainHours));
+  w.u16(remainHours);
 }
 
 /** SquarePlayer (sub_5F08A0 -> sub_5EF80B, S->C 328/330). */

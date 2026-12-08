@@ -18,6 +18,7 @@ import { GameDatabase } from "./db/database.ts";
 import { sendSystemNotice } from "./handlers/common.ts";
 import { broadcastRoomDelete, leaveCurrentRoom, sweepIdleRoomHosts } from "./handlers/room.ts";
 import { dispatchClientPacket } from "./handlers/router.ts";
+import { syncCharacterCustomTitle, syncOnlineCharacterInventory } from "./handlers/shop.ts";
 import { abortIncomingCoupleProposals } from "./handlers/social.ts";
 import { leaveSquare, pruneExpiredDominoes } from "./handlers/square.ts";
 import { ClientSession, type ServiceKind, type SessionSocketData } from "./net/session.ts";
@@ -56,10 +57,28 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     starterCash: config.economy.starterCash,
     expPerLevel: config.economy.expPerLevel,
     starterItems: config.starterItems,
+    busyTimeoutMs: config.economy.dbBusyTimeoutMs,
   });
   let world: WorldState;
   try {
     world = new WorldState(config, db);
+    if (config.strictMapTileValidation && config.assetsDir) {
+      try {
+        const count = await world.loadMapDestructibleGrids(config.assetsDir);
+        world.logger.info("Loaded authoritative map tile grids", {
+          count,
+          assetsDir: config.assetsDir,
+        });
+      } catch (err) {
+        world.logger.warn(
+          "Failed loading map tile grids (falling back to non-grid C->S 134 bounds)",
+          {
+            assetsDir: config.assetsDir,
+            error: err instanceof Error ? err.message : String(err),
+          },
+        );
+      }
+    }
   } catch (err) {
     try {
       db.close();
@@ -129,7 +148,14 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
           crypto.getRandomValues(rnd);
           const initKey = rnd[0]! & 0x0f;
           const newSessionKey = ((rnd[1]! & 0x7fffffff) || 1) >>> 0;
-          const session = new ClientSession(service, socket, initKey);
+          const session = new ClientSession(service, socket, initKey, (closedSession) => {
+            // Defer cleanup to a microtask so self-closing TX backpressure/write errors inside
+            // broadcast loops release world/room/square slots immediately without mutating active
+            // iteration sets; already-cleaned sessions short-circuit in world.removeSession().
+            queueMicrotask(() => {
+              if (!stopped) cleanupSession(world, closedSession);
+            });
+          });
           socket.data = { session };
           world.sessions.add(session);
           session.sendConnect(newSessionKey, service === "login" ? config.motd : "");
@@ -407,8 +433,20 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
       config.maintenanceIntervalMs > 0
         ? setInterval(() => {
             try {
-              const summary = db.runMaintenance(Date.now(), undefined, world.stackableItemIds);
+              const now = Date.now();
+              const { summary, reclaimedSellerIds, prunedInventoryCharIds } = db.runMaintenanceWithAffected(
+                now,
+                undefined,
+                world.stackableItemIds,
+              );
               world.metrics.maintenanceRuns++;
+              const syncCharIds = new Set<number>([...reclaimedSellerIds, ...prunedInventoryCharIds]);
+              for (const charId of prunedInventoryCharIds) {
+                syncCharacterCustomTitle(world, charId, now, { onlyIfNoMatchingTicket: true });
+              }
+              for (const charId of syncCharIds) {
+                syncOnlineCharacterInventory(world, charId);
+              }
               if (
                 summary.marketReclaimed > 0 ||
                 summary.expiredItemsPruned > 0 ||

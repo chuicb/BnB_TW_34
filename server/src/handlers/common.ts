@@ -8,8 +8,11 @@
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { writeUserInfoResult } from "../codec/structs.ts";
+import { expandPackageItems } from "../data/catalogs.ts";
+import { PERMANENT_BAN_SENTINEL_MS } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
-import type { WorldState } from "../state/world.ts";
+import { foldAsciiLower, type WorldState } from "../state/world.ts";
+import { sendFullInventory } from "./login.ts";
 
 // Cooldown windows are read dynamically from `world.config.rateLimits`.
 
@@ -211,10 +214,9 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
     sendSystemNotice(session, `廣播需要 ${megaFee} 魯幣`);
     return;
   }
-  world.syncCharacterCache(sender.character.id);
-  if (megaFee > 0) {
-    const freshBal = world.db.getCharacterById(sender.character.id)?.lucci;
-    if (freshBal !== undefined) pushShopLucci(world, sender.character.id, freshBal);
+  const freshSender = world.syncCharacterCache(sender.character.id);
+  if (megaFee > 0 && freshSender) {
+    pushShopLucci(world, sender.character.id, freshSender.lucci);
   }
   session.lastMegaphoneAt = now;
   world.setBoundedCharEntry(world.lastMegaphoneByCharId, sender.character.id, now);
@@ -313,19 +315,20 @@ export function handleFindPlayer(world: WorldState, session: ClientSession, r: P
       : undefined;
   // sub_4CDD43 L88-96: str name, u8 state (1=ch/room, 10=square, 11=shop), u32 chId, str chName, u16 roomId, str roomTitle, u8 extra
   const inActiveSquare = Boolean(sqSess && sqSess.squareSlot >= 0);
-  const channelDef = room
-    ? world.getChannel(room.channelId)
+  const reportRoom = inActiveSquare ? undefined : room;
+  const channelDef = reportRoom
+    ? world.getChannel(reportRoom.channelId)
     : inActiveSquare && sqSess
       ? world.getChannel(sqSess.channelId)
       : world.getChannel(onlineSess.channelId);
-  const state = inActiveSquare ? 10 : shSess ? 11 : 1;
+  const state = inActiveSquare ? 10 : reportRoom ? 1 : shSess ? 11 : 1;
   w.u8(1);
   w.str(ch.nickname);
   w.u8(state);
   w.u32(channelDef?.id ?? 0);
   w.str(channelDef?.name ?? "");
-  w.u16(room?.roomId ?? 0);
-  w.str(room?.title ?? "");
+  w.u16(reportRoom?.roomId ?? 0);
+  w.str(reportRoom?.title ?? "");
   w.u8(0);
   session.send(w);
 }
@@ -399,11 +402,18 @@ export function handleQuestAdvance(world: WorldState, session: ClientSession, r:
   const step = r.remaining >= 4 ? r.u32() : r.remaining >= 1 ? r.u8() : 1;
   const target = session.players[playerIdx] ?? p;
   const replyIdx = session.players[playerIdx] ? playerIdx : 0;
-  // Persist only server-whitelisted incomplete quest IDs to block unbounded SQLite `quests` writes.
-  if (world.questMap.has(questId) && world.allowQueryBurst(target.account.id)) {
-    const existing = world.db.getQuest(target.character.id, questId);
-    if ((!existing || existing.completed === 0) && world.allowMemoBurst(target.account.id)) {
-      world.db.advanceQuest(target.character.id, questId, step, false);
+  // Persist only server-whitelisted incomplete quest IDs whose prerequisite (if any) is completed,
+  // blocking both unbounded SQLite `quests` writes and pre-advancing locked chain quests.
+  const questDef = world.questMap.get(questId);
+  if (questDef && world.allowQueryBurst(target.account.id)) {
+    const prereqOk =
+      questDef.prereqQuestId === undefined ||
+      (world.db.getQuest(target.character.id, questDef.prereqQuestId)?.completed ?? 0) !== 0;
+    if (prereqOk) {
+      const existing = world.db.getQuest(target.character.id, questId);
+      if ((!existing || existing.completed === 0) && world.allowMemoBurst(target.account.id)) {
+        world.db.advanceQuest(target.character.id, questId, step, false);
+      }
     }
   }
 
@@ -430,11 +440,21 @@ export function handleQuestComplete(world: WorldState, session: ClientSession, r
 
   const questDef = world.questMap.get(questId);
   // Only reward server-whitelisted quests once per character when all configured prerequisites hold (atomic DB transaction).
-  if (questDef) {
+  let isCompletedRecord = false;
+  if (!questDef) {
+    if (!world.allowQueryBurst(target.account.id)) return;
+  } else {
     if (!world.allowWriteBurst(target.account.id)) return;
     const rewarded = world.db.db.transaction((): { lucci?: number; exp?: number; level?: number } | null => {
       const existing = world.db.getQuest(target.character.id, questId);
-      if (existing && existing.completed !== 0) return null;
+      if (existing && existing.completed !== 0) {
+        isCompletedRecord = true;
+        return null;
+      }
+      if (questDef.prereqQuestId !== undefined) {
+        const prereq = world.db.getQuest(target.character.id, questDef.prereqQuestId);
+        if (!prereq || prereq.completed === 0) return null;
+      }
       if (questDef.requireAdvance && !existing) return null;
       if (questDef.minStep !== undefined && (!existing || existing.step < questDef.minStep)) return null;
       if (
@@ -453,7 +473,9 @@ export function handleQuestComplete(world: WorldState, session: ClientSession, r
           return null;
         }
       }
-      world.db.advanceQuest(target.character.id, questId, 99, true);
+      const completionStep = Math.max(existing?.step ?? 0, questDef.minStep ?? 1);
+      world.db.advanceQuest(target.character.id, questId, completionStep, true);
+      isCompletedRecord = true;
       const out: { lucci?: number; exp?: number; level?: number } = {};
       if (questDef.rewardLucci > 0) {
         out.lucci = world.db.adjustLucci(target.character.id, questDef.rewardLucci);
@@ -482,11 +504,16 @@ export function handleQuestComplete(world: WorldState, session: ClientSession, r
   w.u8(replyIdx);
   w.u32(questId);
   w.u32(0); // sub_64AEF9: recordCnt = 0 (unconditional; each record is 0x24 = 36 bytes)
-  w.u8(1); // hasActive = 1 -> sub_64AC4E: u32 cnt, cnt * (u32 questId, u8 flag, 6 * u32)
-  w.u32(1);
-  w.u32(questId);
-  w.u8(0); // completed (inactive) — sub_64AC4E reads 6 * u32 in BOTH flag!=0 and flag==0 branches!
-  for (let i = 0; i < 6; i++) w.u32(0);
+  if (isCompletedRecord) {
+    w.u8(1); // hasActive = 1 -> sub_64AC4E: u32 cnt, cnt * (u32 questId, u8 flag, 6 * u32)
+    w.u32(1);
+    w.u32(questId);
+    w.u8(0); // completed (inactive) — sub_64AC4E reads 6 * u32 in BOTH flag!=0 and flag==0 branches!
+    for (let i = 0; i < 6; i++) w.u32(0);
+  } else {
+    // Unknown quest or unmet prerequisite: do NOT fabricate a completed record.
+    w.u8(0);
+  }
   session.send(w);
 }
 
@@ -540,7 +567,16 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
   const cmd = r.remaining >= 2 ? r.str().trim().toLowerCase() : "";
   const args = r.remaining >= 2 ? r.str().trim() : "";
 
-  const isPrivileged = cmd === "/lucci" || cmd === "/cash" || cmd === "/notice";
+  const isPrivileged =
+    cmd === "/lucci" ||
+    cmd === "/cash" ||
+    cmd === "/notice" ||
+    cmd === "/kick" ||
+    cmd === "/ban" ||
+    cmd === "/unban" ||
+    cmd === "/give" ||
+    cmd === "/who" ||
+    cmd === "/help";
   if (isPrivileged) {
     const freshAcc = world.db.getAccountById(p.account.id);
     if (freshAcc) p.account = freshAcc;
@@ -627,11 +663,258 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
         openGmMode: world.config.enableOpenGmCommands,
         remote: session.remoteAddress,
       });
+    } else {
+      sendSystemNotice(session, "用法：/notice <公告內容>");
     }
+  } else if (cmd === "/kick") {
+    const targetNick = args.split(/\s+/)[0]?.replace(/[\x00-\x1f\x7f]/g, "").trim() ?? "";
+    if (!targetNick) {
+      sendSystemNotice(session, "用法：/kick <角色暱稱>");
+      return;
+    }
+    const targetChar = world.db.getCharacterByNickname(targetNick);
+    if (!targetChar) {
+      sendSystemNotice(session, `找不到角色：${targetNick}`);
+      return;
+    }
+    const kicked = disconnectAccountSessions(world, targetChar.account_id, "您已被 GM 踢出伺服器");
+    world.logger.info("gm.kick", {
+      gmAccountId: p.account.id,
+      gmNickname: p.character.nickname,
+      targetAccountId: targetChar.account_id,
+      targetCharId: targetChar.id,
+      targetNickname: targetChar.nickname,
+      sessionsClosed: kicked,
+      openGmMode: world.config.enableOpenGmCommands,
+      remote: session.remoteAddress,
+    });
+    sendSystemNotice(session, `已踢出 ${targetChar.nickname}（中斷 ${kicked} 個連線）`);
+  } else if (cmd === "/ban") {
+    const parts = args.split(/\s+/).filter(Boolean);
+    const targetNick = parts[0]?.replace(/[\x00-\x1f\x7f]/g, "").trim() ?? "";
+    if (!targetNick) {
+      sendSystemNotice(session, "用法：/ban <角色暱稱> [小時數|perm] [原因]");
+      return;
+    }
+    const targetChar = world.db.getCharacterByNickname(targetNick);
+    if (!targetChar) {
+      sendSystemNotice(session, `找不到角色：${targetNick}`);
+      return;
+    }
+    if (targetChar.account_id === p.account.id) {
+      sendSystemNotice(session, "無法封鎖自己的帳號");
+      return;
+    }
+    const durToken = parts[1]?.toLowerCase() ?? "perm";
+    if (/^-\d+$/.test(durToken)) {
+      sendSystemNotice(session, "用法：/ban <角色暱稱> [小時數|perm] [原因]（小時數須為正整數或 perm）");
+      return;
+    }
+    let banUntil = PERMANENT_BAN_SENTINEL_MS;
+    let label = "永久";
+    let reasonStartIdx = 1;
+    if (durToken === "perm" || durToken === "permanent" || durToken === "0") {
+      reasonStartIdx = parts.length >= 2 ? 2 : 1;
+    } else if (/^\d+$/.test(durToken)) {
+      const hours = Math.min(24 * 365 * 10, Math.max(1, Number(durToken)));
+      banUntil = Date.now() + hours * 3_600_000;
+      label = `${hours} 小時`;
+      reasonStartIdx = 2;
+    }
+    const reason = parts.slice(reasonStartIdx).join(" ").replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120);
+    world.db.setAccountBan(targetChar.account_id, banUntil);
+    const kickMsg = reason ? `您的帳號已被 GM 封鎖（${label}）：${reason}` : `您的帳號已被 GM 封鎖（${label}）`;
+    const kicked = disconnectAccountSessions(world, targetChar.account_id, kickMsg);
+    world.logger.info("gm.ban", {
+      gmAccountId: p.account.id,
+      gmNickname: p.character.nickname,
+      targetAccountId: targetChar.account_id,
+      targetCharId: targetChar.id,
+      targetNickname: targetChar.nickname,
+      banUntil,
+      durationLabel: label,
+      reason,
+      sessionsClosed: kicked,
+      openGmMode: world.config.enableOpenGmCommands,
+      remote: session.remoteAddress,
+    });
+    sendSystemNotice(session, `已封鎖 ${targetChar.nickname}（${label}，中斷 ${kicked} 個連線）`);
+  } else if (cmd === "/unban") {
+    const targetKey = args.split(/\s+/)[0]?.replace(/[\x00-\x1f\x7f]/g, "").trim() ?? "";
+    if (!targetKey) {
+      sendSystemNotice(session, "用法：/unban <角色暱稱或帳號>");
+      return;
+    }
+    const byNick = world.db.getCharacterByNickname(targetKey);
+    const byAcc = byNick ? world.db.getAccountById(byNick.account_id) : world.db.findAccountByUsername(targetKey);
+    if (!byAcc) {
+      sendSystemNotice(session, `找不到角色或帳號：${targetKey}`);
+      return;
+    }
+    if (byAcc.ban_until === null) {
+      sendSystemNotice(session, `帳號 ${byAcc.username} 目前未被封鎖`);
+      return;
+    }
+    world.db.setAccountBan(byAcc.id, null);
+    world.syncAccountCache(byAcc.id);
+    world.logger.info("gm.unban", {
+      gmAccountId: p.account.id,
+      gmNickname: p.character.nickname,
+      targetAccountId: byAcc.id,
+      targetUsername: byAcc.username,
+      openGmMode: world.config.enableOpenGmCommands,
+      remote: session.remoteAddress,
+    });
+    sendSystemNotice(session, `已解除帳號 ${byAcc.username} 的封鎖`);
+  } else if (cmd === "/give") {
+    const parts = args.split(/\s+/).filter(Boolean);
+    const targetNick = parts[0]?.replace(/[\x00-\x1f\x7f]/g, "").trim() ?? "";
+    const itemIdRaw = parts[1] ?? "";
+    const qtyRaw = parts[2];
+    const daysRaw = parts[3];
+    if (!targetNick || !/^\d+$/.test(itemIdRaw) || parts.length > 4) {
+      sendSystemNotice(session, "用法：/give <角色暱稱> <道具ID> [數量] [天數]");
+      return;
+    }
+    if (qtyRaw !== undefined && (!/^\d+$/.test(qtyRaw) || Number(qtyRaw) < 1)) {
+      sendSystemNotice(session, "用法：/give <角色暱稱> <道具ID> [數量(正整數)] [天數(非負整數)]");
+      return;
+    }
+    if (daysRaw !== undefined && !/^\d+$/.test(daysRaw)) {
+      sendSystemNotice(session, "用法：/give <角色暱稱> <道具ID> [數量(正整數)] [天數(非負整數)]");
+      return;
+    }
+    const itemId = Number(itemIdRaw);
+    const def = world.shopItemMap.get(itemId);
+    if (!def) {
+      sendSystemNotice(session, `無效的道具 ID：${itemId}`);
+      return;
+    }
+    const targetChar = world.db.getCharacterByNickname(targetNick);
+    if (!targetChar) {
+      sendSystemNotice(session, `找不到角色：${targetNick}`);
+      return;
+    }
+    const qty = qtyRaw !== undefined ? Math.max(1, Math.min(9999, Number(qtyRaw))) : Math.max(1, def.quantity);
+    const days = daysRaw !== undefined ? Math.max(0, Math.min(3650, Number(daysRaw))) : Math.max(0, def.days);
+    const now = Date.now();
+    const expireMs = days > 0 ? now + days * 86_400_000 : 0;
+    let expandedPkg: ReturnType<typeof expandPackageItems> = null;
+    try {
+      expandedPkg = expandPackageItems(world.packageMap, world.shopItemMap, def.itemId);
+    } catch {
+      sendSystemNotice(session, `發放失敗：禮包 ${def.itemId} 定義無效`);
+      return;
+    }
+    const grants =
+      expandedPkg && expandedPkg.length > 0
+        ? expandedPkg.map((g) => ({
+            itemId: g.itemId,
+            quantity: Math.max(1, Math.min(9999, g.quantity * (qtyRaw !== undefined && /^\d+$/.test(qtyRaw) ? qty : 1))),
+            expireMs:
+              daysRaw !== undefined && /^\d+$/.test(daysRaw)
+                ? expireMs
+                : g.days > 0
+                  ? now + g.days * 86_400_000
+                  : 0,
+            customText: "",
+          }))
+        : [{ itemId: def.itemId, quantity: qty, expireMs, customText: "" }];
+    const expandedCount = expandedPkg?.length ?? 0;
+    const addedOk = world.db.db.transaction((): boolean => {
+      const needed = world.db.countNewInventorySlotsNeeded(targetChar.id, grants, world.stackableItemIds);
+      if (world.db.countInventoryItems(targetChar.id) + needed > world.config.economy.maxInventoryItems) {
+        return false;
+      }
+      for (const g of grants) {
+        world.db.addOrStackInventoryItem(
+          targetChar.id,
+          g.itemId,
+          g.quantity,
+          g.expireMs,
+          "",
+          0xff,
+          world.isConsumableStackable(g.itemId),
+        );
+      }
+      return true;
+    })();
+    if (!addedOk) {
+      sendSystemNotice(session, `發放失敗：${targetChar.nickname} 背包已滿`);
+      return;
+    }
+    let pushed = 0;
+    for (const s of world.sessions) {
+      if (s.isAuthenticated && s.players.some((pl) => pl.character.id === targetChar.id)) {
+        sendFullInventory(world, s);
+        pushed++;
+      }
+    }
+    world.logger.info("gm.give", {
+      gmAccountId: p.account.id,
+      gmNickname: p.character.nickname,
+      targetCharId: targetChar.id,
+      targetNickname: targetChar.nickname,
+      itemId: def.itemId,
+      itemName: def.name,
+      quantity: qty,
+      days,
+      expandedCount,
+      sessionsSynced: pushed,
+      openGmMode: world.config.enableOpenGmCommands,
+      remote: session.remoteAddress,
+    });
+    const pkgNote = expandedCount > 0 ? `（禮包展開 ${grants.length} 項）` : "";
+    sendSystemNotice(
+      session,
+      `已發放 ${def.name}(${def.itemId}) x${qty}${days > 0 ? ` (${days}天)` : " (永久)"}${pkgNote} 給 ${targetChar.nickname}`,
+    );
+  } else if (cmd === "/who") {
+    const snap = world.getMetricsSnapshot();
+    const rawFilter = args.replace(/[\x00-\x1f\x7f]/g, "").trim();
+    const filter = foldAsciiLower(rawFilter);
+    const names = new Set<string>();
+    for (const s of world.sessions) {
+      if (!s.isAuthenticated) continue;
+      for (const pl of s.players) {
+        if (!filter || foldAsciiLower(pl.character.nickname).includes(filter)) {
+          names.add(pl.character.nickname);
+        }
+      }
+    }
+    const sample = [...names].slice(0, 12).join(", ");
+    const suffix = names.size > 12 ? ` ... 等共 ${names.size} 人` : `（共 ${names.size} 人）`;
+    const filterTag = rawFilter ? ` 篩選="${rawFilter}"` : "";
+    sendSystemNotice(
+      session,
+      `[線上] 連線:${snap.sessions} 房間:${snap.rooms} 對戰:${snap.activeMatches} 廣場:${snap.squarePlayers}${filterTag} | ${sample}${suffix}`,
+    );
+  } else if (cmd === "/help") {
+    sendSystemNotice(
+      session,
+      "GM指令：/lucci <量> /cash <量> /notice <字> /kick <暱稱> /ban <暱稱> [時|perm] [因] /unban <名> /give <暱稱> <ID> [量] [天] /who",
+    );
   } else {
     const cleanCmd = cmd.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 64);
     sendSystemNotice(session, `指令已接收: ${cleanCmd}`);
   }
+}
+
+/** Revoke pending auth tokens and disconnect all live sessions belonging to `accountId`. */
+function disconnectAccountSessions(world: WorldState, accountId: number, noticeText?: string): number {
+  for (const [key, tok] of world.authTokens) {
+    if (tok.accountId === accountId) world.authTokens.delete(key);
+  }
+  let closed = 0;
+  for (const s of [...world.sessions]) {
+    if (!s.players.some((pl) => pl.account.id === accountId)) continue;
+    if (noticeText && world.isActiveGameplaySession(s)) {
+      sendSystemNotice(s, noticeText, 0);
+    }
+    s.close();
+    closed++;
+  }
+  return closed;
 }
 
 /**

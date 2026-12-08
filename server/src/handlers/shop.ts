@@ -34,7 +34,12 @@
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { TW_TZ_OFFSET_MS, writeSlotAppearanceCompact } from "../codec/structs.ts";
-import { encodeSingleShopItemStream, expandPackageItems, pickWeightedShopItem } from "../data/catalogs.ts";
+import {
+  encodeSingleShopItemStream,
+  expandPackageItems,
+  isValidEquipSlotForCategory,
+  pickWeightedShopItem,
+} from "../data/catalogs.ts";
 import {
   type GiftRow,
   type InventoryRow,
@@ -46,7 +51,100 @@ import {
 import type { AuthenticatedPlayer, ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { pushShopCash, pushShopLucci } from "./common.ts";
-import { sendFullInventory, sendFullMacros, sendItemCatalog, sendLobbySelfInfo } from "./login.ts";
+import {
+  sendFullInventory,
+  sendFullMacros,
+  sendItemCatalog,
+  sendLobbySelfInfo,
+  syncSiblingInventory,
+  syncSiblingMacros,
+} from "./login.ts";
+
+/** True when a catalog item is a custom user-title ticket (`category === 36` or `role === "title_ticket"`). */
+export function isTitleTicketDef(def: { category: number; role?: string } | undefined): boolean {
+  return def !== undefined && (def.category === 36 || def.role === "title_ticket");
+}
+
+/**
+ * Push live `S->C 196` full inventory snapshots to all online sessions containing `charId`
+ * (optionally excluding `excludeSession` when the caller already sent `S->C 196` to it).
+ */
+export function syncOnlineCharacterInventory(
+  world: WorldState,
+  charId: number,
+  excludeSession?: ClientSession,
+): void {
+  if (!Number.isInteger(charId) || charId <= 0) return;
+  for (const s of world.sessions) {
+    if (excludeSession && s === excludeSession) continue;
+    if (!s.isAuthenticated) continue;
+    if (s.players.some((pl) => pl.character.id === charId)) {
+      sendFullInventory(world, s);
+    }
+  }
+}
+
+/**
+ * Synchronize `characters.custom_title` and `characters.title_style` from the character's
+ * unexpired title-ticket inventory (`category === 36` or `role === "title_ticket"`).
+ *
+ * Precedence:
+ *   1. Equipped unexpired title ticket (`equip_slot < 0xFF`) with non-empty `custom_text`
+ *      (lowest `equip_slot`, then newest `uid`).
+ *   2. Explicit `opts.preferTitle` (used when buying `3001` with title text or editing an unequipped
+ *      title ticket while no other title ticket is equipped).
+ *   3. Otherwise cleared to `""` / `0` (e.g. on unequip, delete, resell, market listing, or expiry).
+ *
+ * Call ONLY when a title ticket is touched (or expired when `opts.onlyIfClearedByExpiry` checks
+ * whether the player still holds any title ticket matching their current title) so manually granted
+ * admin titles on characters without title tickets stay untouched during unrelated equipment changes.
+ */
+export function syncCharacterCustomTitle(
+  world: WorldState,
+  charId: number,
+  now = Date.now(),
+  opts?: { preferTitle?: string; preferStyle?: number; onlyIfNoMatchingTicket?: boolean },
+): boolean {
+  const ch = world.db.getCharacterById(charId);
+  if (!ch) return false;
+  const inv = world.db.getInventory(charId);
+  let bestEquipped: { row: InventoryRow; style: number } | null = null;
+  let hasMatchingUnexpired = false;
+  for (const row of inv) {
+    if (isInventoryExpired(row, now)) continue;
+    const def = world.shopItemMap.get(row.item_id);
+    if (!isTitleTicketDef(def)) continue;
+    const txt = row.custom_text.trim();
+    if (txt.length > 0 && txt === ch.custom_title.trim()) {
+      hasMatchingUnexpired = true;
+    }
+    if (isInventoryEquipped(row) && txt.length > 0) {
+      const style = Math.max(1, (def?.attr1 ?? 0) & 0xff);
+      if (
+        !bestEquipped ||
+        row.equip_slot < bestEquipped.row.equip_slot ||
+        (row.equip_slot === bestEquipped.row.equip_slot && row.uid > bestEquipped.row.uid)
+      ) {
+        bestEquipped = { row, style };
+      }
+    }
+  }
+  let nextTitle = "";
+  let nextStyle = 0;
+  if (bestEquipped) {
+    nextTitle = bestEquipped.row.custom_text.trim().slice(0, 32);
+    nextStyle = bestEquipped.style;
+  } else if (opts?.preferTitle && opts.preferTitle.trim().length > 0) {
+    nextTitle = opts.preferTitle.trim().slice(0, 32);
+    nextStyle = Math.max(1, (opts.preferStyle ?? 1) & 0xff);
+  } else if (opts?.onlyIfNoMatchingTicket) {
+    if (ch.custom_title.length === 0 || hasMatchingUnexpired) return false;
+  }
+  if (ch.custom_title === nextTitle && ch.title_style === nextStyle) return false;
+  world.db.updateCharacterProfile(charId, { customTitle: nextTitle, titleStyle: nextStyle });
+  world.syncCharacterCache(charId);
+  return true;
+}
 
 /** Push live S->C 199 / S->C 281 balance update to any open Shop socket when a transaction executes off-service. */
 function syncCrossServiceShopBalance(
@@ -180,7 +278,7 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
 
   let customTitle = "";
   let guildMark = 0;
-  if (def.category === 36 && r.remaining >= 2) {
+  if (isTitleTicketDef(def) && r.remaining >= 2) {
     customTitle = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32));
   } else if (def.category === 38 && r.remaining >= 4) {
     r.u32();
@@ -272,9 +370,6 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
       );
       replyExpireMs = created.expire_ms;
     }
-    if (def.category === 36 && customTitle) {
-      world.db.updateCharacterProfile(freshCh.id, { customTitle });
-    }
     if (def.category === 39 && freshCh.guild_id > 0 && freshCh.guild_grade === 1 && guildMark !== 0) {
       world.db.updateGuildMark(freshCh.guild_id, guildMark);
     }
@@ -284,6 +379,13 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
   if (purchaseErr !== 0) {
     sendBuyFail(session, purchaseErr); // 1=ErrorBuying, 5=insufficient balance
     return;
+  }
+
+  if (isTitleTicketDef(def) && customTitle.length > 0) {
+    syncCharacterCustomTitle(world, ch.id, now, {
+      preferTitle: customTitle,
+      preferStyle: Math.max(1, def.attr1 || 1),
+    });
   }
 
   world.syncAccountCache(acc.id);
@@ -297,6 +399,7 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
   session.send(w);
 
   sendFullInventory(world, session);
+  syncSiblingInventory(world, ch.id, session);
   handleQueryBalance(world, session);
   syncCrossServiceShopBalance(world, session, acc.id, ch.id, def.currency);
 }
@@ -343,9 +446,15 @@ export function handleDeleteItem(world: WorldState, session: ClientSession, r: P
     (!isInventoryEquipped(existing) || isInventoryExpired(existing, now)) &&
     world.db.deleteInventoryItem(owner.character.id, existing.uid)
   ) {
+    if (isTitleTicketDef(world.shopItemMap.get(existing.item_id))) {
+      syncCharacterCustomTitle(world, owner.character.id, now);
+    }
     w.u8(2); // 2 = delete OK (sub_595DA6 case 2 reads 2 x u32; first goes to sub_606E15)
     w.u32(existing.item_id); // sub_606E15 compares *(entry+0) === item_id!
     w.u32(existing.uid);
+    session.send(w);
+    syncSiblingInventory(world, owner.character.id, session);
+    return;
   } else {
     w.u8(0); // 0 = ErrorWhileDeletingItems
   }
@@ -354,12 +463,12 @@ export function handleDeleteItem(world: WorldState, session: ClientSession, r: P
 
 /** Claim one pending, unexpired gift into inventory (recursively expanding per-instance package DAGs). */
 function claimPendingGift(world: WorldState, charId: number, giftId: number): boolean {
-  const pending = world.db.getUnclaimedGifts(charId).find((g) => g.id === giftId);
-  if (!pending) return false;
-  const def = world.shopItemMap.get(pending.item_id);
+  const itemId = world.db.getUnclaimedGiftItemId(charId, giftId);
+  if (itemId === null) return false;
+  const def = world.shopItemMap.get(itemId);
   let bundleItems: ReturnType<typeof expandPackageItems>;
   try {
-    bundleItems = expandPackageItems(world.packageMap, world.shopItemMap, pending.item_id);
+    bundleItems = expandPackageItems(world.packageMap, world.shopItemMap, itemId);
   } catch {
     return false;
   }
@@ -387,7 +496,7 @@ export function handleShopItemCheck(world: WorldState, session: ClientSession, r
   const playerIdx = r.u8();
   const target = session.players[playerIdx];
   if (!target) return;
-  const count = Math.min(255, r.u16());
+  const count = Math.min(255, r.u16(), Math.floor(r.remaining / 8));
   if (count > 0 && !world.allowWriteBurst(target.account.id)) return;
   let claimedAny = false;
   for (let i = 0; i < count && r.remaining >= 8; i++) {
@@ -404,6 +513,7 @@ export function handleShopItemCheck(world: WorldState, session: ClientSession, r
   }
   if (claimedAny) {
     sendFullInventory(world, session);
+    syncSiblingInventory(world, target.character.id, session);
   }
 }
 
@@ -427,9 +537,18 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
   for (let i = 0; i < dirtyCnt && r.remaining >= 5; i++) {
     changes.push({ rawSlot: r.u8(), idOrItemId: r.u32() });
   }
+  let equipChanged = false;
+  let titleTicketTouched = false;
   if (changes.length > 0) {
     if (!world.allowWriteBurst(p.account.id)) return;
     const now = Date.now();
+    const prevInv = world.db.getInventory(p.character.id);
+    const titleSlotsBefore = new Set<number>();
+    for (const row of prevInv) {
+      if (isInventoryEquipped(row) && isTitleTicketDef(world.shopItemMap.get(row.item_id))) {
+        titleSlotsBefore.add(row.equip_slot);
+      }
+    }
     world.db.db.transaction(() => {
       for (const { rawSlot, idOrItemId } of changes) {
         const isUnequip = rawSlot === 0xff;
@@ -441,19 +560,34 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
                 world.db.resolveInventoryItem(p.character.id, idOrItemId, now)
               : world.db.resolveInventoryItem(p.character.id, idOrItemId, now)
             : null;
+        const itemIsTitle = item ? isTitleTicketDef(world.shopItemMap.get(item.item_id)) : false;
         if (isUnequip) {
           if (item && item.equip_slot !== 0xff) {
             world.db.updateInventoryEquip(p.character.id, item.uid, 0xff);
+            equipChanged = true;
+            if (itemIsTitle) titleTicketTouched = true;
           }
         } else {
           if (idOrItemId !== 0 && (!item || isInventoryExpired(item, now))) continue; // disallow equipping unowned or expired items (preserve existing slot)
-          world.db.clearInventoryEquipSlot(p.character.id, rawSlot, item?.uid ?? -1);
+          if (item) {
+            const def = world.shopItemMap.get(item.item_id);
+            if (def && !isValidEquipSlotForCategory(def.category, rawSlot)) continue; // block non-equippable packages/tickets/cards
+          }
+          if (world.db.clearInventoryEquipSlot(p.character.id, rawSlot, item?.uid ?? -1)) {
+            equipChanged = true;
+            if (titleSlotsBefore.has(rawSlot)) titleTicketTouched = true;
+          }
           if (item && item.equip_slot !== rawSlot) {
             world.db.updateInventoryEquip(p.character.id, item.uid, rawSlot);
+            equipChanged = true;
+            if (itemIsTitle) titleTicketTouched = true;
           }
         }
       }
     })();
+    if (titleTicketTouched) {
+      syncCharacterCustomTitle(world, p.character.id, now);
+    }
   }
   let isShopExit = false;
   if ((saveMode === 1 || saveMode === 3) && r.remaining >= 2) {
@@ -468,6 +602,9 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
   w.u8(saveMode);
   w.u8(replyIdx);
   session.send(w);
+  if (equipChanged) {
+    syncSiblingInventory(world, p.character.id, session);
+  }
 
   // Real CA.exe CShopStageNew::sub_584313 (L350723) expects S->C 100 (sub_584602, L350887):
   //   u16 targetStage: sub_4DAC0B (12=CPrepareStage, 16=CChattingStage, 17=CExchangeStage, 18=CPracticeStage)
@@ -493,9 +630,17 @@ function resolveShopExitStage(world: WorldState, session: ClientSession, p: Auth
   const targetChId = chSess.roomChannelId ?? chSess.channelId;
   if (targetRoomId !== null && targetRoomId > 0 && targetChId > 0) {
     const rm = world.getRoom(targetChId, targetRoomId);
-    const keyMatches =
-      chSess.roomId !== null || chSess.prevRoomKey === 0 || (rm !== undefined && rm.roomKey === chSess.prevRoomKey);
-    if (rm && !rm.isPlaying && keyMatches) {
+    const inRoom = chSess.roomId !== null && chSess.roomId === targetRoomId;
+    const isInvited = rm !== undefined && chSess.invitedRooms.has(`${rm.channelId}:${rm.roomId}:${rm.roomKey}`);
+    const canRejoin =
+      rm !== undefined &&
+      !rm.isPlaying &&
+      (inRoom ||
+        (chSess.prevRoomKey !== 0 &&
+          rm.roomKey === chSess.prevRoomKey &&
+          (isInvited || !world.isRoomReservedForOther(rm, chSess)) &&
+          world.countRoomPlayers(rm) + chSess.players.length <= rm.maxPlayers));
+    if (canRejoin) {
       if (rm.kind === "chatting") return 16; // CExchangeLobbyStrategy::sub_4F0B66 isChatting != 0
       if (rm.kind === "exchange") return 17; // CExchangeLobbyStrategy::sub_4F0B66 isChatting == 0
       if (rm.kind === "practice") return 18; // CNormalLobbyStrategy::sub_4F2C80 (S->C 90)
@@ -518,10 +663,14 @@ export function handleSetMacro(world: WorldState, session: ClientSession, r: Pac
   if (!world.allowWriteBurst(p.account.id)) return;
 
   const existing = world.db.getMacros(p.character.id)[macroSlot];
-  if (!existing || existing.item_id !== itemUid || existing.text !== text) {
+  const macroChanged = !existing || existing.item_id !== itemUid || existing.text !== text;
+  if (macroChanged) {
     world.db.setMacro(p.character.id, macroSlot, itemUid, text);
   }
   sendFullMacros(world, session);
+  if (macroChanged) {
+    syncSiblingMacros(world, p.character.id, session);
+  }
 }
 
 /** C->S 279 (L151457: u8 playerIdx, u8 count, count*(u32 itemId, str text)): Batch update text items -> S->C 196. */
@@ -537,6 +686,9 @@ export function handleBatchUpdateItemText(world: WorldState, session: ClientSess
     const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64));
     updates.push({ idOrItemId, text });
   }
+  let textChanged = false;
+  let editedTitle: { text: string; style: number } | null = null;
+  let titleTextCleared = false;
   if (updates.length > 0) {
     if (!world.allowWriteBurst(p.account.id)) return;
     const now = Date.now();
@@ -545,13 +697,34 @@ export function handleBatchUpdateItemText(world: WorldState, session: ClientSess
         const inv = world.db.resolveInventoryItem(p.character.id, u.idOrItemId, now);
         if (inv && !isInventoryExpired(inv, now) && inv.custom_text !== u.text) {
           world.db.updateInventoryText(p.character.id, inv.uid, u.text);
+          textChanged = true;
+          const def = world.shopItemMap.get(inv.item_id);
+          if (isTitleTicketDef(def)) {
+            if (u.text.length > 0) {
+              editedTitle = { text: u.text, style: Math.max(1, def?.attr1 || 1) };
+            } else {
+              titleTextCleared = true;
+            }
+          }
         }
       }
     })();
+    if (editedTitle !== null) {
+      const et = editedTitle as { text: string; style: number };
+      syncCharacterCustomTitle(world, p.character.id, now, {
+        preferTitle: et.text,
+        preferStyle: et.style,
+      });
+    } else if (titleTextCleared) {
+      syncCharacterCustomTitle(world, p.character.id, now);
+    }
   } else if (!world.allowQueryBurst(p.account.id)) {
     return;
   }
   sendFullInventory(world, session);
+  if (textChanged) {
+    syncSiblingInventory(world, p.character.id, session);
+  }
 }
 
 /** C->S 280 (sub_618615): Request fxstock.ini SmartStream -> S->C 65 (direct SmartStream). */
@@ -754,7 +927,6 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
     session.send(throttled);
     return;
   }
-  session.lastCouponAt = now;
   const code = r.str().trim().slice(0, 64);
   const targetName = r.remaining >= 2 ? r.str().trim().slice(0, 32) : "";
   const target = targetName ? world.db.getCharacterByNickname(targetName) : p.character;
@@ -813,19 +985,9 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
   }
   session.send(w);
 
-  // If redeemed to a different online character, refresh their live inventory without adding an unexpected S->C 196 to the caller.
-  if (target.id !== p.character.id) {
-    for (const s of world.sessions) {
-      if (
-        s !== session &&
-        (s.service === "channel" || s.service === "shop") &&
-        world.isActiveGameplaySession(s) &&
-        s.players.some((pl) => pl.character.id === target.id)
-      ) {
-        sendFullInventory(world, s);
-      }
-    }
-  }
+  // Refresh any other live channel/shop socket belonging to `target` (whether a gift recipient or the
+  // caller's own sibling socket) without adding an unexpected S->C 196 to the calling `session`.
+  syncSiblingInventory(world, target.id, session);
 }
 
 /**
@@ -903,6 +1065,7 @@ export function handleExtendItem(world: WorldState, session: ClientSession, r: P
   w.oleDate(newExp);
   session.send(w);
   sendFullInventory(world, session);
+  syncSiblingInventory(world, owner.character.id, session);
   if (owner.account.id !== p.account.id && renewCurrency === "cash") {
     const freshOwnerAcc = world.db.getAccountById(owner.account.id);
     if (freshOwnerAcc) {
@@ -979,6 +1142,9 @@ export function handleSellItem(world: WorldState, session: ClientSession, r: Pac
     session.send(w);
     return;
   }
+  if (isTitleTicketDef(def)) {
+    syncCharacterCustomTitle(world, owner.character.id, Date.now());
+  }
   world.syncCharacterCache(owner.character.id);
 
   // sub_59967C case 0: str nick, u32 itemId (sub_606E15 compares *(entry+0)), u32 uid (unused), u32 deltaPayout
@@ -988,6 +1154,7 @@ export function handleSellItem(world: WorldState, session: ClientSession, r: Pac
   w.u32(inv.uid);
   w.u32(payout);
   session.send(w);
+  syncSiblingInventory(world, owner.character.id, session);
   syncCrossServiceShopBalance(world, session, owner.account.id, owner.character.id, "lucci");
 }
 
@@ -1071,7 +1238,7 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
     world.shopItemMap.get(card.item_id)?.role !== "rename_card" ||
     isInventoryEquipped(card) ||
     isInventoryExpired(card, now) ||
-    !newName ||
+    newName.length < 2 ||
     newName.length > 24 ||
     /[\x00-\x1f\x7f]/.test(newName) ||
     world.containsFilteredWord(newName)
@@ -1106,6 +1273,9 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
   w.u8(playerIdx);
   w.str(target.character.nickname);
   session.send(w);
+  // sub_4DE4F2 updates the local nickname but does not remove the consumed Rename Card from client inventory.
+  sendFullInventory(world, session);
+  syncSiblingInventory(world, target.character.id, session);
 }
 
 /**
@@ -1124,10 +1294,19 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
     const buckets = localPlayers.map((pl) =>
       world.db.getUnclaimedGifts(pl.character.id, giftCheckNow).slice(0, MAX_UNCLAIMED_GIFTS_PER_CHAR),
     );
-    sendGiftBatch(world, session, buckets);
-    return;
+    const giftSig = buckets.map((b) => b.map((g) => g.id).join(",")).join("|");
+    // Deliver S->C 204 when new/unseen unclaimed gifts exist; if this exact gift snapshot was already pushed
+    // on this session, proceed to QMark roulette (S->C 214) so an ignored/unclaimed gift never permanently starves QMark!
+    if (giftSig !== session.lastDeliveredGiftSignature) {
+      session.lastDeliveredGiftSignature = giftSig;
+      sendGiftBatch(world, session, buckets);
+      return;
+    }
+  } else {
+    session.lastDeliveredGiftSignature = "";
   }
-  // Real CA.exe QMark roulette stop: return no-op early when disabled (do not consume daily quota or cooldown).
+  // Real CA.exe QMark roulette stop (`sub_58991E`: rewardKind 1 opens CGetSaleCouponNoticeDlg requiring coupon.ini,
+  // whereas rewardKind 2 credits Lucci safely across unmodified TW v34 clients). Return no-op early when disabled.
   const lucciReward = world.config.economy.qmarkLucciReward;
   if (lucciReward <= 0) {
     const empty = PacketWriter.withOpcode(214, 3);
@@ -1176,7 +1355,6 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
     return;
   }
   const claimed = claimRes;
-  session.lastQmarkAt = now;
   world.setBoundedCharEntry(world.lastQmarkByCharId, p.character.id, now);
   world.setBoundedCharEntry(world.dailyQmarkByCharId, p.character.id, { day: utcDay, count: claimed.count });
   p.character.lucci = claimed.lucci;
@@ -1204,6 +1382,7 @@ export function handleClaimGift(world: WorldState, session: ClientSession, r: Pa
   for (const pl of session.players) {
     if (claimPendingGift(world, pl.character.id, targetId)) {
       sendFullInventory(world, session);
+      syncSiblingInventory(world, pl.character.id, session);
       break;
     }
   }
@@ -1386,6 +1565,7 @@ export function handleGachaponSpin(world: WorldState, session: ClientSession, r:
   }
   session.send(w);
   sendFullInventory(world, session);
+  syncSiblingInventory(world, p.character.id, session);
   handleQueryBalance(world, session);
   if (usedCash) {
     syncCrossServiceShopBalance(world, session, p.account.id, p.character.id, "cash");
@@ -1434,8 +1614,10 @@ export function handleShopExtQuery(
     //             str rewardMsg, SmartStream single ShopItem [sub_610661->60C3AB->60C05D],
     //             u32 totalCnt, max(0, totalCnt-1)*(u32 otherItemId, u32 otherQty))
     const p = session.primary;
+    if (!p) return;
     const w = PacketWriter.withOpcode(257, 3);
-    if (!p || r.remaining < 17) {
+    if (r.remaining < 17) {
+      if (!world.allowWriteBurst(p.account.id)) return;
       w.u8(0); // ErrorBuying (1B exact — never sendEmpty(257) which underflows R_u8 at 0x646A0E!)
       session.send(w);
       return;
@@ -1446,12 +1628,12 @@ export function handleShopExtQuery(
     r.u32(); // groupId (*v16)
     r.u32(); // eggSlot (5 - v17)
     const target = session.players[playerIdx];
+    if (!world.allowWriteBurst(target ? target.account.id : p.account.id)) return;
     if (!target || world.shopItemMap.get(hammerItemId)?.role !== "egg_hammer") {
       w.u8(0);
       session.send(w);
       return;
     }
-    if (!world.allowWriteBurst(target.account.id)) return;
     const prize = pickWeightedShopItem(world.eggPool, world.shopItems, undefined, world.packageMap);
     const now = Date.now();
     const expireMs = prize.days > 0 ? now + prize.days * 86_400_000 : 0;
@@ -1502,6 +1684,7 @@ export function handleShopExtQuery(
     w.u32(1); // 0x646B24: totalCnt (dec eax at 0x646B29 -> 0 extra unpicked-egg pairs)
     session.send(w);
     sendFullInventory(world, session);
+    syncSiblingInventory(world, target.character.id, session);
   } else if (opcode === 316) {
     // CBasketDlg::sub_6451E1 (L516127, empty request sent on dialog open right before C->S 317)
     // -> S->C 259 (sub_64436D -> sub_644346 sets loaded flag this[52]=1): u32 cnt, cnt*(u32 itemId, u32 qty)
@@ -1554,6 +1737,8 @@ export function handleShopExtQuery(
     // payload: u8 playerIdx. Reply S->C 261 (u8 1, sub_577CA3 L340110).
     // Preserve non-shop stages ("prepare" / "game" / "square" / "chatting" / "exchange") so opening
     // MyPage inside a waiting room does not corrupt session.stage.
+    if (!session.isAuthenticated || !session.primary) return;
+    if (!world.allowQueryBurst(session.primary.account.id)) return;
     if (r.remaining >= 1) r.u8();
     if (session.stage === "shop") session.stage = "lobby";
     const w = PacketWriter.withOpcode(261, 3);
@@ -1663,6 +1848,7 @@ export function handleUseGuildMarkItem(world: WorldState, session: ClientSession
   w.u32(resolved.itemId);
   w.u8(resolved.playerIdx);
   session.send(w);
+  syncSiblingInventory(world, resolved.charId, session);
 }
 
 /**
@@ -1707,4 +1893,5 @@ export function handleUseGuildLimitItem(world: WorldState, session: ClientSessio
   w.u32(resolved.itemId);
   w.u8(resolved.playerIdx);
   session.send(w);
+  syncSiblingInventory(world, resolved.charId, session);
 }

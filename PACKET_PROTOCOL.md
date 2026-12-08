@@ -16,7 +16,7 @@
   - 雙靜態 S-Box：`0x008CE480`（4 KB）與 `0x008CF480`（4 KB），並附 **TV1～TV7 單元測試向量**。
 - **UDP 協定**（詳見 [`08_UDP_P2P_AND_SYNC.md`](./docs/packets/08_UDP_P2P_AND_SYNC.md)）：
   - `MTUDPBase` 幀格式：`[u8 frameLen (= N+1)][payload (N B)][u8 CRC8(0, frame[0..N])]`
-  - Relay 封裝：前綴 8 bytes `[u32 headerA][u32 headerB]` + `MTUDPBase` 幀
+  - Relay 封裝：外層 `MTUDPBase` 幀包覆 8 bytes 大端序路由標頭 `[u32_be srcAuthKey][u32_be dstAuthKey]` + `[innerPayload]`（`CUDPPeer::sub_675A06` / `sub_71E510`）；Relay 轉發給目標端時剝除 8B 路由標頭並重包 `MTUDPBase` 幀（`sub_675FE5`）
   - 登入 UDP 探測（`tcpPort + 1`）：收到 `03 00 05 a6` → 原址回覆 `03 00 02 b3`
 - **Opcode 100% 完整覆蓋**：
   - **C→S TCP**：**234** 個唯一 opcode（`0` 缺漏）
@@ -39,3 +39,4 @@
 | 07 | [`docs/packets/07_SC_SHOP_TRADE_MARKET_SQUARE.md`](./docs/packets/07_SC_SHOP_TRADE_MARKET_SQUARE.md) | S→C 商場、MyPage、公會、聊天室、交易室、市集與廣場 |
 | 08 | [`docs/packets/08_UDP_P2P_AND_SYNC.md`](./docs/packets/08_UDP_P2P_AND_SYNC.md) | UDP 幀、Relay、Peer 管理、登入探測與 P2P 同步物件 |
 | 09 | [`docs/packets/09_SERVER_ARCHITECTURE_NOTES.md`](./docs/packets/09_SERVER_ARCHITECTURE_NOTES.md) | **TypeScript 7.1 + Bun 1.4.5 + SQLite** 伺服器重寫架構與 Schema 藍圖 |
+| 10 | [`docs/packets/10_PACK_ARCHIVE_AND_ASSETS.md`](./docs/packets/10_PACK_ARCHIVE_AND_ASSETS.md) | Pack Archive（`.idx`/`.idd`/`.idd.zip`）、`Sprite v2`、`Map/*`、`ObjectTable` 與字型規格 |

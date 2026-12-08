@@ -69,9 +69,10 @@ export function loadClientSsdAssets(
   if (selfEndpoint) {
     out.multisvr = encodeMultisvrAsset(selfEndpoint.host, selfEndpoint.port);
   }
-  if (!dir) return out;
+  const trimmedDir = dir.trim();
+  if (!trimmedDir) return out;
   const loadOne = (fileName: string): ClientSsdAsset | undefined => {
-    const p = join(dir, fileName);
+    const p = join(trimmedDir, fileName);
     if (!existsSync(p)) return undefined;
     try {
       const dec = decodeSsdFile(new Uint8Array(readFileSync(p)));
@@ -98,6 +99,12 @@ export interface MapDef {
   modeFlags: number;
   minPlayers: number;
   maxPlayers: number;
+  /**
+   * 0-based index of `Map/<fileName>` inside TW v34 `Fx.idx` (`sub_52EEF7` enumeration order).
+   * Used in `S->C 115` (`sub_5015A8` `u16 fxMapIdx` -> `sub_52E70C(dword_9192A8, idx)` `52 * idx`).
+   * Automatically overridden at runtime when `Fx.idx` is present in `config.assetsDir`.
+   */
+  fxMapIdx?: number;
 }
 
 export type ShopItemRole =
@@ -149,10 +156,32 @@ export function itemCategoryToMarketTab(category: number): { mainCat: number; su
   }
 }
 
+/**
+ * Validate whether a shop item `category` may be equipped into `equipSlot` (`0..23`) via `C->S 277`.
+ * Blocks non-equippable service/package/ticket categories (package 11, gacha/hammer 20, rename 37,
+ * guild tickets 39) while allowing authentic TW v34 active/cosmetic categories:
+ * - Quick-bar active/consumable items (`1`, `15`): slots `0..23` (primary quick-bar `0..5`)
+ * - Cosmetics / accessories (`9` hat/deco, `10` water balloon, `13` flag, `17` ride/pet, `34` nametag, `36` title)
+ */
+export function isValidEquipSlotForCategory(category: number, equipSlot: number): boolean {
+  if (!Number.isInteger(equipSlot) || equipSlot < 0 || equipSlot > 23) return false;
+  switch (category) {
+    case 11: // Package bundle (opened via purchase/unpack, never equipped)
+    case 20: // Gacha ticket / egg hammer (consumed via C->S 310 / 315)
+    case 37: // Rename card (consumed via C->S 287)
+    case 39: // Guild mark / guild limit ticket (consumed via C->S 377 / 383)
+      return false;
+    default:
+      return true;
+  }
+}
+
 export interface QuestDef {
   questId: number;
   rewardLucci: number;
   rewardExp: number;
+  /** Optional: require another `questId` to already be completed before `C->S 44` grants reward. */
+  prereqQuestId?: number;
   /** Optional: require at least one prior `C->S 43` quest record before `C->S 44` grants reward. */
   requireAdvance?: boolean;
   /** Optional: minimum `quests.step` recorded via `C->S 43` before `C->S 44` grants reward. */
@@ -195,7 +224,8 @@ export const DEFAULT_MAPS: MapDef[] = [
     rgbColor: 0x3399ff,
     modeFlags: 0,
     minPlayers: 1,
-    maxPlayers: 8,
+    maxPlayers: 6, // Verified against Fx.idd.zip Map/Village10 binary spawnCount = 6
+    fxMapIdx: 538,
   },
   {
     id: 2,
@@ -209,6 +239,7 @@ export const DEFAULT_MAPS: MapDef[] = [
     modeFlags: 0,
     minPlayers: 1,
     maxPlayers: 8,
+    fxMapIdx: 480,
   },
   {
     id: 3,
@@ -222,6 +253,7 @@ export const DEFAULT_MAPS: MapDef[] = [
     modeFlags: 0,
     minPlayers: 1,
     maxPlayers: 8,
+    fxMapIdx: 467,
   },
   {
     id: 4,
@@ -235,6 +267,7 @@ export const DEFAULT_MAPS: MapDef[] = [
     modeFlags: 0,
     minPlayers: 1,
     maxPlayers: 8,
+    fxMapIdx: 145,
   },
   {
     id: 5,
@@ -248,6 +281,7 @@ export const DEFAULT_MAPS: MapDef[] = [
     modeFlags: 0,
     minPlayers: 1,
     maxPlayers: 8,
+    fxMapIdx: 111,
   },
   {
     id: 6,
@@ -260,7 +294,8 @@ export const DEFAULT_MAPS: MapDef[] = [
     rgbColor: 0x886644,
     modeFlags: 0,
     minPlayers: 1,
-    maxPlayers: 8,
+    maxPlayers: 6, // Verified against Fx.idd.zip Map/Mine01 binary spawnCount = 6
+    fxMapIdx: 233,
   },
   {
     id: 7,
@@ -273,7 +308,8 @@ export const DEFAULT_MAPS: MapDef[] = [
     rgbColor: 0x66ccff,
     modeFlags: 0,
     minPlayers: 1,
-    maxPlayers: 8,
+    maxPlayers: 4, // Verified against Fx.idd.zip Map/Ice01 binary spawnCount = 4
+    fxMapIdx: 190,
   },
   {
     id: 8,
@@ -287,6 +323,7 @@ export const DEFAULT_MAPS: MapDef[] = [
     modeFlags: 0,
     minPlayers: 1,
     maxPlayers: 8,
+    fxMapIdx: 420,
   },
   {
     id: 9,
@@ -299,7 +336,8 @@ export const DEFAULT_MAPS: MapDef[] = [
     rgbColor: 0xddaa55,
     modeFlags: 0,
     minPlayers: 1,
-    maxPlayers: 8,
+    maxPlayers: 4, // Verified against Fx.idd.zip Map/Desert01 binary spawnCount = 4
+    fxMapIdx: 77,
   },
   {
     id: 10,
@@ -313,6 +351,7 @@ export const DEFAULT_MAPS: MapDef[] = [
     modeFlags: 0,
     minPlayers: 1,
     maxPlayers: 8,
+    fxMapIdx: 31,
   },
   {
     id: 11,
@@ -326,6 +365,7 @@ export const DEFAULT_MAPS: MapDef[] = [
     modeFlags: 0,
     minPlayers: 1,
     maxPlayers: 8,
+    fxMapIdx: 49,
   },
   {
     id: 12,
@@ -339,6 +379,7 @@ export const DEFAULT_MAPS: MapDef[] = [
     modeFlags: 0,
     minPlayers: 1,
     maxPlayers: 8,
+    fxMapIdx: 71,
   },
 ];
 
@@ -386,7 +427,7 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 2001,
     category: 10,
     name: "經典水球",
-    resourceName: "Icon/Slot000",
+    resourceName: "Item/Bomb",
     attr2: 1,
     desc: "藍色經典造型水球",
     price: 2000,
@@ -400,7 +441,7 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 2002,
     category: 10,
     name: "黃金皇冠水球",
-    resourceName: "Icon/Slot000",
+    resourceName: "Item/RadioBombG",
     attr2: 1,
     desc: "閃耀金色光芒的限定水球",
     price: 120,
@@ -414,7 +455,7 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 3001,
     category: 36,
     name: "自訂稱號券",
-    resourceName: "Icon/Slot000",
+    resourceName: "Item/UserTitle",
     role: "title_ticket",
     desc: "可自訂專屬角色稱號",
     price: 100,
@@ -428,7 +469,7 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 3002,
     category: 39,
     name: "公會徽章編輯券",
-    resourceName: "Icon/Slot000",
+    resourceName: "Item/GuildMarkTicket",
     attr1: 0, // sub_60278F L454059: +56 == 0 -> sends C->S 377
     role: "guild_mark",
     desc: "變更所屬公會徽章樣式",
@@ -443,7 +484,7 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 3004,
     category: 39,
     name: "公會人數擴充券",
-    resourceName: "Icon/Slot000",
+    resourceName: "Item/GuildMemberTicket",
     attr1: 2, // sub_60278F L454064: +56 == 2 -> sends C->S 383
     role: "guild_limit",
     desc: "將公會成員人數上限擴充 10 人（最高 100 人）",
@@ -458,7 +499,7 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 4001,
     category: 20,
     name: "幸運轉蛋券",
-    resourceName: "Icon/Slot000",
+    resourceName: "Shop/S_IconCoupon",
     attr2: 0,
     role: "gacha_ticket",
     desc: "開啟可隨機獲得稀有道具",
@@ -473,7 +514,7 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 4002,
     category: 20,
     name: "驚喜蛋黃金槌",
-    resourceName: "Icon/Slot000",
+    resourceName: "Shop/S_DlgBasketEggAppearY",
     attr2: 1,
     role: "egg_hammer",
     desc: "用來敲開驚喜蛋獲得隨機獎勵",
@@ -489,7 +530,7 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 1004,
     category: 15,
     name: "超級香蕉 (10個)",
-    resourceName: "Icon/Slot000",
+    resourceName: "Item/Banana00",
     desc: "在地上放置香蕉皮使對手滑倒",
     price: 700,
     currency: "lucci",
@@ -502,7 +543,7 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 1005,
     category: 15,
     name: "定時彈簧 (10個)",
-    resourceName: "Icon/Slot000",
+    resourceName: "Item/Spring",
     desc: "踩到時可快速彈跳越過障礙物",
     price: 900,
     currency: "lucci",
@@ -515,7 +556,7 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 2003,
     category: 10, // Water balloon category matching 2001/2002 (was mistakenly 1)
     name: "愛心水球",
-    resourceName: "Icon/Slot000",
+    resourceName: "Item/HollowBomb",
     attr2: 1,
     desc: "粉紅愛心造型水球，散發浪漫水花",
     price: 2500,
@@ -542,7 +583,7 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 5002,
     category: 13,
     name: "繁榮村莊旗幟",
-    resourceName: "Icon/Slot000",
+    resourceName: "Item/ItemGoldFlag",
     desc: "插在角色背後的經典村莊裝飾旗",
     price: 1800,
     currency: "lucci",
@@ -555,7 +596,7 @@ export const DEFAULT_SHOP_ITEMS: ShopItemDef[] = [
     itemId: 6001,
     category: 17,
     name: "烏龜座騎 (30日)",
-    resourceName: "Icon/Slot000",
+    resourceName: "Item/Turtle0",
     desc: "可愛烏龜夥伴，提供額外防護",
     price: 180,
     currency: "cash",
@@ -783,11 +824,13 @@ export function mergeServerCatalogs(overrides: {
         `extraPackages: repeatCount for ${extra.packageItemId} -> ${extra.childItemId} must be an integer in 1..99`,
       );
     }
-    if (!overriddenPkgIds.has(extra.packageItemId)) {
-      packageMap.set(extra.packageItemId, []);
+    let bucket = overriddenPkgIds.has(extra.packageItemId) ? packageMap.get(extra.packageItemId) : undefined;
+    if (!bucket) {
+      bucket = [];
+      packageMap.set(extra.packageItemId, bucket);
       overriddenPkgIds.add(extra.packageItemId);
     }
-    packageMap.get(extra.packageItemId)!.push(extra);
+    bucket.push(extra);
   }
   // Reject indirect/multi-hop package cycles (e.g. A -> B -> A) so package graphs stay acyclic DAGs.
   const visitState = new Map<number, 1 | 2>();
@@ -820,6 +863,26 @@ export function mergeServerCatalogs(overrides: {
   const questMap = new Map<number, QuestDef>(DEFAULT_QUESTS.map((q) => [q.questId, q]));
   for (const extra of overrides.extraQuests ?? []) {
     questMap.set(extra.questId, extra);
+  }
+  // Validate quest prerequisite references & reject self-loops / multi-hop cycles loudly at load time.
+  for (const q of questMap.values()) {
+    if (q.prereqQuestId === undefined) continue;
+    if (!questMap.has(q.prereqQuestId)) {
+      throw new RangeError(
+        `extraQuests questId=${q.questId} references unknown prereqQuestId=${q.prereqQuestId}`,
+      );
+    }
+    const visited = new Set<number>([q.questId]);
+    let cur: number | undefined = q.prereqQuestId;
+    while (cur !== undefined) {
+      if (visited.has(cur)) {
+        throw new RangeError(
+          `extraQuests prerequisite cycle detected involving questId=${q.questId} -> ${cur}`,
+        );
+      }
+      visited.add(cur);
+      cur = questMap.get(cur)?.prereqQuestId;
+    }
   }
   const quests = [...questMap.values()];
 
@@ -968,7 +1031,7 @@ export function encodeItemCatalogStream(items: ShopItemDef[] = DEFAULT_SHOP_ITEM
     s.u32(it.attr1 ?? 0);
     // +68 (attr2): sub_60B9BE L463055 checks 1|4|6|7 for cat 10 (subTab 0..3) and L463012 checks 0..1 for cat 20 (subTab 1)
     s.u32(it.attr2 ?? (it.category === 10 ? 1 : 0));
-    s.u32(it.quantity); // +80: attr3
+    s.u32(Number.isFinite(it.quantity) ? Math.max(1, Math.min(0xffff_ffff, Math.trunc(it.quantity))) : 1); // +80: attr3
     s.str(it.name); // +92: display name printed as "[%s]" in SC 205/284/289/290 & Market UI!
     s.u16(0); // +116: minLevel (L478574 compares > playerLevel — do NOT write it.days!)
     s.u8(it.currency === "cash" ? 1 : 0); // +140: currency / >=10 sets +128 flag
@@ -998,14 +1061,16 @@ export function encodeEmptyListStream(): EncodedSmartStream {
  *   - +260 u8 : currencyTab (0 = Cash shelf[0], 1 = Lucci shelf[1]; sub_617DFD L474276 allocates size 2)
  */
 function writeShopItemFields(s: SmartStreamWriter, it: ShopItemDef, sortOrder: number): void {
-  const durationHours = it.days > 0 ? Math.min(0xffff, it.days * 24) : 0;
+  const durationHours =
+    Number.isFinite(it.days) && it.days > 0 ? Math.min(0xffff, Math.trunc(it.days * 24)) : 0;
+  const safeQty = Number.isFinite(it.quantity) ? Math.max(1, Math.min(0xffff_ffff, Math.trunc(it.quantity))) : 1;
   s.u32(it.itemId); // +8: shopItemId
   s.u8(it.category); // +20: category (validated by sub_60B8BE + sub_60B9BE)
   s.str(it.name); // +32: display name
   s.u16(0); // +80
   s.u16(0); // +92
   s.u32(it.itemId); // +104: base itemId (looked up in CUserItemMan dword_8D1930)
-  s.u32(Math.max(1, it.quantity)); // +116: stack count (L466003)
+  s.u32(safeQty); // +116: stack count (L466003)
   s.str(it.desc); // +128: description
   s.u32(it.price); // +152: sale price (Cash when +260==0, Lucci when +260==1)
   s.u32(it.price); // +164: original/list price (matches +152 -> normal color)
@@ -1046,7 +1111,7 @@ export function encodePackageMapStream(entries: ShopPackageEntry[] = DEFAULT_SHO
     const e = entries[i]!;
     s.u32(e.packageItemId); // PackageMap +4 (multimap key)
     s.u32(e.childItemId); // PackageMap +8 (sub_60E931 child shop item lookup)
-    s.u32(Math.max(1, e.repeatCount)); // PackageMap +12 (repeat loop count in sub_60FDFE)
+    s.u32(Number.isFinite(e.repeatCount) ? Math.max(1, Math.min(0xffff_ffff, Math.trunc(e.repeatCount))) : 1); // PackageMap +12 (repeat loop count in sub_60FDFE)
     s.u32(e.flags ?? 0); // PackageMap +16
   }
   return s.finish(true);
@@ -1071,7 +1136,7 @@ export function encodeShopStringTableStream(items: ShopItemDef[] = DEFAULT_SHOP_
 
 /**
  * Build single-ShopItem SmartStream matching CA.exe sub_60C05D (ShopItem::Deserialize),
- * consumed by S->C 255 (sub_58739C -> sub_610661 -> sub_60C3AB -> sub_60C05D) and S->C 258 (sub_646B0D).
+ * consumed by S->C 255 (sub_58739C -> sub_610661 -> sub_60C3AB -> sub_60C05D) and S->C 257 (sub_570AD8).
  * Exact 21 unconditional fields (50 fixed bytes + 2 strings, TW v34).
  */
 export function encodeSingleShopItemStream(it: ShopItemDef): EncodedSmartStream {
@@ -1104,7 +1169,6 @@ export function decodeFilterStrings(encoded: Uint8Array): string[] {
   }
 }
 
-/** Case-insensitive substring masking for chat/bubble text using decoded `filterstr.ssd` entries. */
 /**
  * Precompile `filterstr.ssd` patterns into a single case-insensitive alternation `RegExp`
  * (deduplicated & sorted longest-first so compound phrases mask before shorter substrings).

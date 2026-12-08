@@ -2,9 +2,17 @@
  * Shared in-memory runtime world state across Login, Channel/Game, Shop/Market, and Square services.
  */
 
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { EncodedSmartStream } from "../codec/smartStream.ts";
 import { isExchangeChannel, isTenSlotChannel, TW_TZ_OFFSET_MS } from "../codec/structs.ts";
 import type { ChannelDef, ServerConfig } from "../config.ts";
+import {
+  type MapDestructibleGrid,
+  loadMapDestructibleGridsFromAssets,
+  PACK_KEY_FX,
+  parsePackIndex,
+} from "../crypto/packArchive.ts";
 import {
   type ClientSsdBundle,
   type MapDef,
@@ -28,7 +36,7 @@ import {
   loadClientSsdAssets,
   mergeServerCatalogs,
 } from "../data/catalogs.ts";
-import type { GameDatabase } from "../db/database.ts";
+import type { CharacterRow, GameDatabase } from "../db/database.ts";
 import type { ClientSession, ExchangeOffer } from "../net/session.ts";
 import { type Logger, createLogger } from "../util/logger.ts";
 
@@ -68,6 +76,10 @@ export interface WorldMetrics {
   reportRateLimited: number;
   squareRoomRateLimited: number;
   writeRateLimited: number;
+  squareActionRateLimited: number;
+  roomActionRateLimited: number;
+  battleActionRateLimited: number;
+  mapTileRejected: number;
 }
 
 export interface AuthTokenEntry {
@@ -110,6 +122,32 @@ export interface RoomSlot {
   lives: number;
   /** Designated team captain for `gameMode === 12` (CCaptainComponent). */
   isCaptain: boolean;
+  /** Last slot (`0..7`) that eliminated this slot this round, or `0xff` if unknown/self. */
+  lastKillerSlot: number;
+  /** Remaining free `C->S 113 subType=14` rescue-coin uses granted for this round (default 3; blocks infinite free escape). */
+  freeRescuesLeft: number;
+  /** Optional prepare-room appearance/toggle flag updated by `C->S 98`. */
+  appearanceFlag: number;
+}
+
+export interface RoomVoteKickState {
+  targetAuthKey: number;
+  targetCharId: number;
+  targetNickname: string;
+  initiatorCharId: number;
+  startedAt: number;
+  yesVotes: Set<number>;
+  noVotes: Set<number>;
+}
+
+export interface ResolvedMapStartInfo {
+  mapDef: MapDef | undefined;
+  /** 0-based index into `world.maps` (matches `S->C 206` table read by `sub_5094E2`). */
+  catalogIdx: number;
+  /** 0-based index of `Map/<fileName>` inside `Fx.idx` (`sub_52EEF7` order, read by `sub_52E70C`). */
+  fxMapIdx: number;
+  /** Exact `Map/<fileName>` basename (without `Map/` prefix) validated by `_mbsnbcmp` in `sub_5015A8`. */
+  fileName: string;
 }
 
 export interface RoomBomb {
@@ -163,6 +201,16 @@ export interface GameRoom {
   matchSettled: boolean;
   /** Deduplicates broken destructible bricks ("x,y") per round so CS 134 cannot farm unlimited items. */
   brokenBricks: Set<number>;
+  /** Monotonic total count of bricks credited this round (stays bounded even after pushing a second movable box onto a cleared cell). */
+  brokenBrickCount: number;
+  /** Per-round mutable copy of `tileGrid.destructibleMask` (`0`=empty, `1`=fixed, `2`=movable) updated by `C->S 110` pushes & `C->S 134` breaks. */
+  liveBoxMask: Uint8Array | null;
+  /** Reference to the `MapDestructibleGrid` from which `liveBoxMask` was cloned (re-syncs cleanly if swapped). */
+  liveBoxGridRef: MapDestructibleGrid | null;
+  /** Number of distinct teams present among active player/AI slots when the round started (blocks 0ms same-team PvP win farm). */
+  startDistinctTeams: number;
+  /** Count of player-dropped ground items (`C->S 132`) this round (capped against entity-flood). */
+  droppedItemCount: number;
   /** Number of distinct teams assigned a captain at round start (`gameMode === 12`). */
   captainTeamsAssigned: number;
   /** Last enemy slot (`0..7`) that eliminated a designated captain this round, or `0xffffffff`. */
@@ -232,7 +280,7 @@ export interface DominoState {
 }
 
 /** Fold ASCII `A-Z` to `a-z` only, matching SQLite's built-in `COLLATE NOCASE` (preserving CP950 fullwidth `Ａ`/`ａ`). */
-function foldAsciiLower(s: string): string {
+export function foldAsciiLower(s: string): string {
   return s.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
 }
 
@@ -292,8 +340,28 @@ export class WorldState {
   public readonly passwordChangeAttemptsByAccount = new Map<number, number[]>();
   /** Per-account mutating SQLite write timestamps (sliding window against economy/market/guild write floods). */
   public readonly writeAttemptsByAccount = new Map<number, number[]>();
+  /** Per-account Square real-time action timestamps (`CS 369/370/372/374/375/376/380(invalid)/390/391/392`, sliding window against floods). */
+  public readonly squareActionAttemptsByAccount = new Map<number, number[]>();
+  /** Per-account waiting-room mutation timestamps (`CS 76(fail)/80/81(join)/83/85/86/87/88/89/90/92(busy)/96/100(cancel)`, sliding window against broadcast floods). */
+  public readonly roomActionAttemptsByAccount = new Map<number, number[]>();
+  /** Per-account real-time battle broadcast timestamps (`C->S 104..139` high-frequency relays, sliding window against room floods). */
+  public readonly battleActionAttemptsByAccount = new Map<number, number[]>();
   /** Per-IP failed login attempt timestamps (sliding window against password stuffing). */
   public readonly loginFailuresByIp = new Map<string, number[]>();
+  /** Per-IP total login (C->S 2/29/31) Argon2id verification timestamps when `maxLoginsPerIpWindow > 0`. */
+  public readonly loginAttemptsByIp = new Map<string, number[]>();
+  /** Active non-playing room vote-kicks keyed by `"chId:roomId:roomKey"` (kept off `GameRoom` object). */
+  public readonly roomVoteKicks = new Map<string, RoomVoteKickState>();
+  /** Map basename (lowercased) -> 0-based `Map/*` index inside `Fx.idx` (`sub_52EEF7` enumeration order). */
+  public readonly fxMapIndexByFile: ReadonlyMap<string, number>;
+  /**
+   * Optional authoritative per-map destructible/static tile collision grids loaded from `Fx.idd(.zip)`
+   * (`fileName.toLowerCase()` -> `MapDestructibleGrid`). When populated for a room's active map,
+   * `C->S 134` (`handleLucciBrick`) validates bounds, rejects permanent `kind=1` static tiles,
+   * enforces exact initial box masks on maps without movable boxes, and caps round brick rewards
+   * at `Math.min(maxBrickRewardsPerRound, grid.totalDestructible)`.
+   */
+  public readonly mapDestructibleGrids = new Map<string, MapDestructibleGrid>();
   /** Per-IP unauthenticated account registration timestamps (sliding window against account flood). */
   public readonly registerAttemptsByIp = new Map<string, number[]>();
   /** Per-IP account/nickname duplicate-check timestamps (C->S 3 / C->S 34 anti-enumeration). */
@@ -352,6 +420,10 @@ export class WorldState {
     reportRateLimited: 0,
     squareRoomRateLimited: 0,
     writeRateLimited: 0,
+    squareActionRateLimited: 0,
+    roomActionRateLimited: 0,
+    battleActionRateLimited: 0,
+    mapTileRejected: 0,
   };
   /** Square PK / shortcut room reservations: "roomId:roomKey" -> { channelId, allowedCharIds (empty = open) }. */
   public readonly squareReservedRooms = new Map<
@@ -396,6 +468,7 @@ export class WorldState {
       host: config.publicIp,
       port: config.loginPort,
     });
+    this.fxMapIndexByFile = loadFxMapIndexTable(config.assetsDir);
     this.chatFilterWords =
       config.enableChatFilter && this.ssdAssets.filterstr
         ? decodeFilterStrings(this.ssdAssets.filterstr.encoded)
@@ -408,6 +481,33 @@ export class WorldState {
 
   public getShopItemIdsByRole(role: ShopItemRole): number[] {
     return this.shopItems.filter((i) => i.role === role).map((i) => i.itemId);
+  }
+
+  /**
+   * Resolve exact `S->C 115` (`sub_5015A8`) map fields for `mapId`:
+   * - `catalogIdx`: 0-based index into `world.maps` (`S->C 206` cache read by `sub_5094E2`)
+   * - `fxMapIdx`: 0-based index of `Map/<fileName>` in `Fx.idx` (`sub_52EEF7` order -> `sub_52E70C`)
+   * - `fileName`: exact basename verified by `_mbsnbcmp`
+   */
+  public resolveMapStartInfo(mapId: number): ResolvedMapStartInfo {
+    let catalogIdx = this.maps.findIndex((m) => m.id === mapId);
+    if (catalogIdx < 0) catalogIdx = this.maps.findIndex((m) => m.code === mapId);
+    if (catalogIdx < 0) catalogIdx = 0;
+    const mapDef = this.maps[catalogIdx] ?? this.mapDefMap.get(mapId);
+    const fileName = mapDef?.fileName ?? "Village10";
+    const fromFx = this.fxMapIndexByFile.get(fileName.toLowerCase());
+    const fxMapIdx =
+      fromFx !== undefined
+        ? fromFx
+        : mapDef?.fxMapIdx !== undefined
+          ? mapDef.fxMapIdx
+          : catalogIdx;
+    return {
+      mapDef,
+      catalogIdx: Math.max(0, catalogIdx),
+      fxMapIdx: Math.max(0, fxMapIdx & 0xffff),
+      fileName,
+    };
   }
 
   /** Apply opt-in `filterstr.ssd` masking when `config.enableChatFilter` is enabled. */
@@ -463,6 +563,8 @@ export class WorldState {
   public formatPrometheusMetrics(now = Date.now()): string {
     const snap = this.getMetricsSnapshot(now);
     const lines = [
+      `# TYPE bnb_schema_version gauge`,
+      `bnb_schema_version ${this.db.getSchemaVersion()}`,
       `# TYPE bnb_uptime_seconds gauge`,
       `bnb_uptime_seconds ${snap.uptimeSec}`,
       `# TYPE bnb_sessions_active gauge`,
@@ -528,6 +630,16 @@ export class WorldState {
       `bnb_square_room_rate_limited_total ${snap.counters.squareRoomRateLimited}`,
       `# TYPE bnb_write_rate_limited_total counter`,
       `bnb_write_rate_limited_total ${snap.counters.writeRateLimited}`,
+      `# TYPE bnb_square_action_rate_limited_total counter`,
+      `bnb_square_action_rate_limited_total ${snap.counters.squareActionRateLimited}`,
+      `# TYPE bnb_room_action_rate_limited_total counter`,
+      `bnb_room_action_rate_limited_total ${snap.counters.roomActionRateLimited}`,
+      `# TYPE bnb_battle_action_rate_limited_total counter`,
+      `bnb_battle_action_rate_limited_total ${snap.counters.battleActionRateLimited}`,
+      `# TYPE bnb_map_tile_grids_loaded gauge`,
+      `bnb_map_tile_grids_loaded ${this.mapDestructibleGrids.size}`,
+      `# TYPE bnb_map_tile_rejected_total counter`,
+      `bnb_map_tile_rejected_total ${snap.counters.mapTileRejected}`,
     ];
     return `${lines.join("\n")}\n`;
   }
@@ -556,14 +668,15 @@ export class WorldState {
   }
 
   /** Refresh cached CharacterRow across all active sessions (channel/shop/square/login). */
-  public syncCharacterCache(charId: number): void {
+  public syncCharacterCache(charId: number): CharacterRow | null {
     const fresh = this.db.getCharacterById(charId);
-    if (!fresh) return;
+    if (!fresh) return null;
     for (const s of this.sessions) {
       for (const p of s.players) {
         if (p.character.id === charId) p.character = fresh;
       }
     }
+    return fresh;
   }
 
   /** Refresh cached AccountRow across all active sessions. */
@@ -653,6 +766,9 @@ export class WorldState {
       for (const prop of s.pendingProposals.values()) {
         if (prop.fromCharId === charId) prop.fromName = newNickname;
       }
+    }
+    for (const vk of this.roomVoteKicks.values()) {
+      if (vk.targetCharId === charId) vk.targetNickname = newNickname;
     }
   }
 
@@ -932,8 +1048,112 @@ export class WorldState {
     return ok;
   }
 
+  /** Gate per-account Square real-time actions (`CS 369/370/372/374/375/376/380(invalid)/390/391/392`; default from `rateLimits.maxSquareActionsPerWindow` / `squareActionWindowMs`). */
+  public allowSquareAction(
+    accountId: number,
+    now = Date.now(),
+    maxPerWindow = this.config.rateLimits.maxSquareActionsPerWindow,
+    windowMs = this.config.rateLimits.squareActionWindowMs,
+  ): boolean {
+    if (maxPerWindow <= 0) return true;
+    const ok = this.consumeSlidingWindow(
+      this.squareActionAttemptsByAccount,
+      accountId,
+      windowMs,
+      maxPerWindow,
+      now,
+    );
+    if (!ok) this.metrics.squareActionRateLimited++;
+    return ok;
+  }
+
+  /** Sliding-window guard on waiting-room mutations, practice-room creation & join/rejoin echoes (default from `rateLimits.maxRoomActionsPerWindow` / `roomActionWindowMs`). */
+  public allowRoomAction(
+    accountId: number,
+    now = Date.now(),
+    maxPerWindow = this.config.rateLimits.maxRoomActionsPerWindow,
+    windowMs = this.config.rateLimits.roomActionWindowMs,
+  ): boolean {
+    if (maxPerWindow <= 0) return true;
+    const ok = this.consumeSlidingWindow(
+      this.roomActionAttemptsByAccount,
+      accountId,
+      windowMs,
+      maxPerWindow,
+      now,
+    );
+    if (!ok) this.metrics.roomActionRateLimited++;
+    return ok;
+  }
+
+  /** Sliding-window guard on high-frequency real-time battle broadcast packets (default from `rateLimits.maxBattleActionsPerWindow` / `battleActionWindowMs`). */
+  public allowBattleAction(
+    accountId: number,
+    now = Date.now(),
+    maxPerWindow = this.config.rateLimits.maxBattleActionsPerWindow,
+    windowMs = this.config.rateLimits.battleActionWindowMs,
+  ): boolean {
+    if (maxPerWindow <= 0) return true;
+    const ok = this.consumeSlidingWindow(
+      this.battleActionAttemptsByAccount,
+      accountId,
+      windowMs,
+      maxPerWindow,
+      now,
+    );
+    if (!ok) this.metrics.battleActionRateLimited++;
+    return ok;
+  }
+
+  /** Optional per-IP gate on ALL `C->S 2/29/31` Argon2id login attempts when `maxLoginsPerIpWindow > 0`. */
+  public allowLoginAttemptForIp(ip: string, now = Date.now()): boolean {
+    const limit = this.config.maxLoginsPerIpWindow;
+    if (limit <= 0) return true;
+    const key = ip || "unknown";
+    const windowMs = this.config.rateLimits.loginWindowMs;
+    const cutoff = now - windowMs;
+    const raw = this.loginAttemptsByIp.get(key) ?? [];
+    const kept = raw.filter((t) => t > cutoff && t <= now);
+    if (kept.length >= limit) {
+      this.setBoundedIpWindow(this.loginAttemptsByIp, key, kept, windowMs, now);
+      this.metrics.authRateLimited++;
+      return false;
+    }
+    kept.push(now);
+    this.setBoundedIpWindow(this.loginAttemptsByIp, key, kept, windowMs, now);
+    return true;
+  }
+
   public pruneRateLimitTrackers(now = Date.now()): void {
     const rl = this.config.rateLimits;
+    const sqCutoff = now - rl.squareActionWindowMs;
+    for (const [k, ts] of this.squareActionAttemptsByAccount) {
+      const kept = ts.filter((t) => t > sqCutoff && t <= now);
+      if (kept.length === 0) this.squareActionAttemptsByAccount.delete(k);
+      else if (kept.length !== ts.length) this.squareActionAttemptsByAccount.set(k, kept);
+    }
+    const rmCutoff = now - rl.roomActionWindowMs;
+    for (const [k, ts] of this.roomActionAttemptsByAccount) {
+      const kept = ts.filter((t) => t > rmCutoff && t <= now);
+      if (kept.length === 0) this.roomActionAttemptsByAccount.delete(k);
+      else if (kept.length !== ts.length) this.roomActionAttemptsByAccount.set(k, kept);
+    }
+    const btCutoff = now - rl.battleActionWindowMs;
+    for (const [k, ts] of this.battleActionAttemptsByAccount) {
+      const kept = ts.filter((t) => t > btCutoff && t <= now);
+      if (kept.length === 0) this.battleActionAttemptsByAccount.delete(k);
+      else if (kept.length !== ts.length) this.battleActionAttemptsByAccount.set(k, kept);
+    }
+    const loginAttemptCutoff = now - rl.loginWindowMs;
+    for (const [k, ts] of this.loginAttemptsByIp) {
+      const kept = ts.filter((t) => t > loginAttemptCutoff && t <= now);
+      if (kept.length === 0) this.loginAttemptsByIp.delete(k);
+      else if (kept.length !== ts.length) this.loginAttemptsByIp.set(k, kept);
+    }
+    const voteKickTtl = this.config.economy.voteKickTtlMs;
+    for (const [k, vk] of this.roomVoteKicks) {
+      if (vk.startedAt > now || now - vk.startedAt > voteKickTtl) this.roomVoteKicks.delete(k);
+    }
     const qmarkCutoff = now - Math.max(60_000, rl.qmarkCooldownMs);
     for (const [k, ts] of this.lastQmarkByCharId) {
       if (ts < qmarkCutoff || ts > now) this.lastQmarkByCharId.delete(k);
@@ -1168,6 +1388,7 @@ export class WorldState {
     mapId: number;
     maxPlayers?: number;
   }): GameRoom | null {
+    if (!Number.isInteger(opts.channelId) || opts.channelId <= 0) return null;
     const rooms = this.getChannelRooms(opts.channelId);
     const maxRooms = Math.max(1, Math.min(255, this.config.economy.maxRoomsPerChannel));
     let roomId = -1;
@@ -1227,6 +1448,9 @@ export class WorldState {
         endAcked: false,
         lives: 1,
         isCaptain: false,
+        lastKillerSlot: 0xff,
+        freeRescuesLeft: this.config.economy.freeRescuesPerRound,
+        appearanceFlag: 0,
       });
     }
 
@@ -1245,7 +1469,7 @@ export class WorldState {
       gameMode: opts.gameMode,
       roomOption: opts.roomOption,
       mapId: safeMapId,
-      mapCode: safeMapId & 0xffff,
+      mapCode: (this.mapDefMap.get(safeMapId)?.code ?? safeMapId) & 0xffff,
       maxPlayers,
       hostSlot: 0,
       isPlaying: false,
@@ -1262,6 +1486,11 @@ export class WorldState {
       matchStarted: false,
       matchSettled: false,
       brokenBricks: new Set(),
+      brokenBrickCount: 0,
+      liveBoxMask: null,
+      liveBoxGridRef: null,
+      startDistinctTeams: 0,
+      droppedItemCount: 0,
       captainTeamsAssigned: 0,
       captainKillerSlot: 0xffffffff,
       stageClearWave: 0,
@@ -1314,6 +1543,7 @@ export class WorldState {
       this.squareReservedRooms.delete(key);
       return false;
     }
+    if (res.channelId !== room.channelId) return false;
     if (res.allowedCharIds.size === 0) return false;
     return !session.players.some((pl) => res.allowedCharIds.has(pl.character.id));
   }
@@ -1321,7 +1551,12 @@ export class WorldState {
   public deleteRoomIfEmpty(room: GameRoom): boolean {
     if (this.countRoomPlayers(room) > 0) return false;
     this.clearRoomTimers(room);
-    this.squareReservedRooms.delete(`${room.roomId}:${room.roomKey}`);
+    const resKey = `${room.roomId}:${room.roomKey}`;
+    const res = this.squareReservedRooms.get(resKey);
+    if (res && res.channelId === room.channelId) {
+      this.squareReservedRooms.delete(resKey);
+    }
+    this.roomVoteKicks.delete(`${room.channelId}:${room.roomId}:${room.roomKey}`);
     this.roomsByChannel.get(room.channelId)?.delete(room.roomId);
     return true;
   }
@@ -1367,4 +1602,50 @@ export class WorldState {
     }
     return -1;
   }
+
+  /**
+   * Populate `mapDestructibleGrids` for all configured server maps plus `Square01` (49x37 plaza)
+   * in a single read-only pass over `<assetsDir>/Fx.idd` (or `<assetsDir>/Fx.idd.zip`).
+   * Safe no-op if `Fx.idx`/`.idd` is absent.
+   */
+  public async loadMapDestructibleGrids(assetsDir = this.config.assetsDir): Promise<number> {
+    const names = this.maps.map((m) => m.fileName);
+    if (!names.some((n) => n.trim().toLowerCase() === "square01")) {
+      names.push("Square01");
+    }
+    const loaded = await loadMapDestructibleGridsFromAssets(assetsDir, names);
+    for (const [k, v] of loaded) {
+      this.mapDestructibleGrids.set(k, v);
+    }
+    return loaded.size;
+  }
+}
+
+/**
+ * Scan `<assetsDir>/Fx.idx` in exact `CA.exe` `sub_52EEF7` enumeration order (`Map/*` entries)
+ * and build a lowercased basename -> 0-based index table for `S->C 115` (`sub_5015A8` -> `sub_52E70C`).
+ * Returns an empty map when `Fx.idx` is absent or unreadable (callers fall back to `MapDef.fxMapIdx`).
+ */
+export function loadFxMapIndexTable(assetsDir: string): Map<string, number> {
+  const out = new Map<string, number>();
+  const trimmed = assetsDir.trim();
+  if (!trimmed) return out;
+  const idxPath = join(trimmed, "Fx.idx");
+  if (!existsSync(idxPath)) return out;
+  try {
+    const index = parsePackIndex(readFileSync(idxPath), PACK_KEY_FX);
+    let mapIdx = 0;
+    for (const e of index.entries) {
+      const normalized = e.name.replace(/\\/g, "/");
+      if (!normalized.toLowerCase().startsWith("map/")) continue;
+      const base = normalized.slice(4);
+      if (base.length > 0 && !out.has(base.toLowerCase())) {
+        out.set(base.toLowerCase(), mapIdx);
+      }
+      mapIdx++;
+    }
+  } catch {
+    // Non-fatal: headless/minimal deployments without client Fx.idx fall back to hardcoded MapDef.fxMapIdx.
+  }
+  return out;
 }

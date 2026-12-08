@@ -21,17 +21,60 @@
  *   reset-password <username> <newPassword>
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { decodeCp950 } from "../codec/cp950.ts";
 import { TW_TZ_OFFSET_MS } from "../codec/structs.ts";
 import { findShadowedServerConfigKeys, loadConfig } from "../config.ts";
 import {
+  type KnownPackName,
+  BNB_ANIM_TICK_MS,
+  buildMapDestructibleGrid,
+  composeAlignedFramesToSheet,
   crossCheckMapsAgainstFxIndex,
+  decodeCreditText,
+  decodeSpriteV2AlignedFrames,
+  decodeSpriteV2Frame,
+  decodeSpriteV2Sheet,
+  decompressMinimap,
+  decryptPackEntry,
+  encodeRgbaFramesToApng,
+  encodeRgbaToPng,
   inspectClientAssets,
+  listPackAssets,
+  buildFullMapCatalogFromAssets,
+  looksLikeSpriteV2,
   PACK_KEY_FX,
+  PACK_KEY_TE,
+  parseAllObjectTableLeaves,
+  parseBomberAttr,
+  parseClientStringXml,
+  parseFontFftHeader,
+  parseFxLangIstf,
+  parseHexRgba,
+  parseItemAttr,
+  parseMapBinary,
+  parseMapGroup,
+  parseObjectTableIndex,
+  parseOggVorbisHeader,
+  parsePack0001,
   parsePackIndex,
+  parseSpriteV2,
+  parseTileInfoList,
+  parseXmlInit,
+  readPackEntriesRaw,
+  readQualifiedPackAsset,
+  renderFftTextToRgba,
+  renderMapAnimatedFromAssets,
+  renderMapCollisionGridToRgba,
+  renderMapTexturedFromAssets,
+  resolveObjectTableAnimation,
+  resolveObjectTableLeafFromAssets,
+  resolvePack0001ObjectTableAnimation,
+  scaleRgbaNearest,
+  summarizeMapScript,
 } from "../crypto/packArchive.ts";
-import { buildStackableItemIds, mergeServerCatalogs } from "../data/catalogs.ts";
+import { buildStackableItemIds, DEFAULT_MAPS, mergeServerCatalogs } from "../data/catalogs.ts";
 import { GameDatabase, MAX_MEMOS_PER_CHAR, MAX_U32, PERMANENT_BAN_SENTINEL_MS } from "../db/database.ts";
 
 const MAX_BAN_HOURS = 876_000; // ~100 years (prevents Date overflow / Invalid time value)
@@ -51,6 +94,7 @@ Commands:
   divorce <nickname>                                 Dissolve a character's active couple relationship
   set-level <nickname> <level> [--exp N]             Set character level (and optional EXP)
   set-emblem <nickname> <a> <b> <c>                  Set character profile emblem IDs (each 0..65535)
+  set-title <nickname> <text> [--style N] | --clear  Set or clear custom character title (style 0..255)
   set-ring-level <nickname> <level>                  Update active couple ring level (1..6)
   create-coupon <code> <itemId> [--qty N] [--days D] [--max-uses N] [--expire-hours H]
                                                      Create or update a redeemable coupon code (expire-hours=0 never)
@@ -80,22 +124,108 @@ Commands:
   db-check                                           Run SQLite integrity_check & foreign_key_check
   backup <destPath>                                  Create atomic online snapshot via SQLite VACUUM INTO
   check-config [path]                                Validate external JSON config & merged catalogs (no DB writes)
-  inspect-assets [assetsDir] [--config path] [--json] [--maps] [--all-maps]
-                                                     Audit TW v34 .idx/.idd(.zip) packs, CRCs, ObjectTables & Map/* headers`;
+  inspect-assets [assetsDir] [--config path] [--json] [--maps] [--all-maps] [--deep]
+                                                     Audit TW v34 .idx/.idd(.zip) packs, CRCs, ObjectTables, Map/* & --deep sprites/audio
+  list-assets [pack|pack:IDDX/..|pack:ObjectTable/..] [--prefix p] [--assets-dir dir] [--encrypted] [--limit N] [--json]
+                                                     List/filter entries in Fx/CharTE/EmoTE (or inside PACK0001 / ObjectTable) without DB
+  export-asset <pack:path[!inner]> --out <dest> [--assets-dir dir] [--png [--frame N | --sheet [--cols N] | --cell-size N | --textured [--spawns] [--items]] [--state name] [--color 0..8|name] [--scale N] | --apng [--state name] [--color 0..8|name] [--spawns] [--items] [--max-frames N] [--item-anim-ticks N] [--max-cycle-ticks N] [--tick-ms N | --fps N | --delay-ms N] [--loop N] [--scale N] | --json]
+                                                     Export & decode one asset (raw/OGG/JPG, --png sprite/sheet/map-grid/2.5D map, --apng sprite/ObjectTable/animated 2.5D map, or --json) without DB
+  export-map-catalog --out <dest.json> [--assets-dir dir] [--exclude-defaults] [--wrap-config] [--start-id N] [--json]
+                                                     Export all 570 Fx:Map/* definitions (exact fxMapIdx & dims) as BNB_CONFIG_FILE extraMaps JSON without DB
+  render-font <font> <text> --out <dest.png> [--assets-dir dir] [--scale N] [--fg #hex] [--outline #hex|none] [--bg #hex] [--padding N]
+                                                     Render text to RGBA PNG using TW v34 CxUni*.fft or CxDefault.fft without DB`;
 
 interface ParsedArgs {
   positional: string[];
   flags: Map<string, string>;
 }
 
-const BOOLEAN_FLAGS = new Set(["help", "json", "maps", "all-maps", "confirm", "force"]);
-const VALUE_FLAGS = new Set(["config", "limit", "qty", "days", "exp", "max-uses", "expire-hours", "from", "hours"]);
+const BOOLEAN_FLAGS = new Set([
+  "help",
+  "json",
+  "maps",
+  "all-maps",
+  "deep",
+  "png",
+  "apng",
+  "sheet",
+  "textured",
+  "spawns",
+  "items",
+  "encrypted",
+  "confirm",
+  "force",
+  "clear",
+  "exclude-defaults",
+  "wrap-config",
+]);
+const VALUE_FLAGS = new Set([
+  "config",
+  "limit",
+  "qty",
+  "days",
+  "exp",
+  "max-uses",
+  "expire-hours",
+  "from",
+  "hours",
+  "style",
+  "out",
+  "assets-dir",
+  "frame",
+  "cols",
+  "cell-size",
+  "fps",
+  "delay-ms",
+  "tick-ms",
+  "max-frames",
+  "item-anim-ticks",
+  "max-cycle-ticks",
+  "start-id",
+  "state",
+  "color",
+  "loop",
+  "prefix",
+  "scale",
+  "fg",
+  "outline",
+  "bg",
+  "padding",
+]);
 const EMPTY_FLAG_SET: ReadonlySet<string> = new Set();
 const COMMAND_FLAGS: Record<string, ReadonlySet<string>> = {
-  "inspect-assets": new Set(["json", "config", "maps", "all-maps"]),
+  "inspect-assets": new Set(["json", "config", "maps", "all-maps", "deep"]),
+  "list-assets": new Set(["prefix", "assets-dir", "encrypted", "limit", "json"]),
+  "export-asset": new Set([
+    "out",
+    "assets-dir",
+    "png",
+    "apng",
+    "fps",
+    "delay-ms",
+    "tick-ms",
+    "max-frames",
+    "item-anim-ticks",
+    "max-cycle-ticks",
+    "state",
+    "color",
+    "loop",
+    "scale",
+    "frame",
+    "sheet",
+    "cols",
+    "cell-size",
+    "textured",
+    "spawns",
+    "items",
+    "json",
+  ]),
+  "export-map-catalog": new Set(["out", "assets-dir", "exclude-defaults", "wrap-config", "start-id", "json"]),
+  "render-font": new Set(["out", "assets-dir", "scale", "fg", "outline", "bg", "padding"]),
   "list-users": new Set(["limit"]),
   "give-item": new Set(["qty", "days"]),
   "set-level": new Set(["exp"]),
+  "set-title": new Set(["style", "clear"]),
   "create-coupon": new Set(["qty", "days", "max-uses", "expire-hours"]),
   "list-coupon-redemptions": new Set(["limit"]),
   "send-memo": new Set(["from", "force"]),
@@ -120,6 +250,7 @@ const COMMAND_MAX_POSITIONAL: Record<string, number> = {
   divorce: 2,
   "set-level": 3,
   "set-emblem": 5,
+  "set-title": 3,
   "set-ring-level": 3,
   "create-coupon": 3,
   "list-coupons": 1,
@@ -147,6 +278,10 @@ const COMMAND_MAX_POSITIONAL: Record<string, number> = {
   backup: 2,
   "check-config": 2,
   "inspect-assets": 2,
+  "list-assets": 2,
+  "export-asset": 2,
+  "export-map-catalog": 1,
+  "render-font": 3,
 };
 
 function parseFlags(argv: string[]): ParsedArgs {
@@ -190,7 +325,7 @@ function parseFlags(argv: string[]): ParsedArgs {
 }
 
 function assertCommandFlags(cmd: string, flags: Map<string, string>): void {
-  const allowed = COMMAND_FLAGS[cmd] ?? EMPTY_FLAG_SET;
+  const allowed = Object.hasOwn(COMMAND_FLAGS, cmd) ? COMMAND_FLAGS[cmd]! : EMPTY_FLAG_SET;
   for (const key of flags.keys()) {
     if (key !== "help" && !allowed.has(key)) {
       throw new Error(`Flag --${key} is not supported for command '${cmd}'`);
@@ -199,13 +334,17 @@ function assertCommandFlags(cmd: string, flags: Map<string, string>): void {
 }
 
 function assertCommandMaxPositional(cmd: string, positional: readonly string[]): void {
-  const max = COMMAND_MAX_POSITIONAL[cmd];
+  const max = Object.hasOwn(COMMAND_MAX_POSITIONAL, cmd) ? COMMAND_MAX_POSITIONAL[cmd] : undefined;
   if (max !== undefined && positional.length > max) {
     const extra = positional.slice(max).join(" ");
     throw new Error(
       `Too many arguments for '${cmd}' (unexpected: ${extra}; Usage: ${cmd} — run 'help' for exact flags/syntax)`,
     );
   }
+}
+
+function isKnownAdminCommand(cmd: string): boolean {
+  return cmd === "send-memo" || Object.hasOwn(COMMAND_MAX_POSITIONAL, cmd);
 }
 
 function formatIsoSafe(ms: number): string {
@@ -215,10 +354,14 @@ function formatIsoSafe(ms: number): string {
 }
 
 function requireInt(raw: string | undefined, label: string): number {
-  if (raw === undefined || raw.trim() === "") {
+  const trimmed = raw?.trim();
+  if (trimmed === undefined || trimmed === "") {
     throw new Error(`Missing required integer argument: ${label}`);
   }
-  const n = Number(raw);
+  if (!/^[+-]?\d+$/.test(trimmed)) {
+    throw new Error(`Invalid integer for ${label}: ${raw}`);
+  }
+  const n = Number(trimmed);
   if (!Number.isSafeInteger(n)) {
     throw new Error(`Invalid integer for ${label}: ${raw}`);
   }
@@ -241,7 +384,8 @@ export function runCheckConfig(configPath?: string): string {
     `publicIp      : ${cfg.publicIp}`,
     `logFormat     : ${cfg.logFormat}`,
     `metrics       : ${cfg.metricsPort >= 0 ? `${cfg.metricsHost}:${cfg.metricsPort} (${cfg.metricsToken ? "bearer-auth" : "unauthenticated"})` : "disabled"}`,
-    `guards        : chatFilter=${cfg.enableChatFilter ? "ON" : "OFF"} strictMap=${cfg.strictMapValidation ? "ON" : "OFF"} maintenance=${cfg.maintenanceIntervalMs > 0 ? `${cfg.maintenanceIntervalMs}ms` : "OFF"}`,
+    `guards        : chatFilter=${cfg.enableChatFilter ? "ON" : "OFF"} strictMap=${cfg.strictMapValidation ? "ON" : "OFF"} maintenance=${cfg.maintenanceIntervalMs > 0 ? `${cfg.maintenanceIntervalMs}ms` : "OFF"} strictTile=${cfg.strictMapTileValidation ? "ON" : "OFF"}`,
+    `auth          : autoRegister=${cfg.autoRegister ? "ON" : "OFF"} beanfun=${cfg.allowBeanfunAutoLogin ? "ON" : "OFF"} strictStart=${cfg.strictStartValidation ? "ON" : "OFF"} loginIpLimit=${cfg.maxLoginsPerIpWindow > 0 ? `${cfg.maxLoginsPerIpWindow}/${cfg.rateLimits.loginWindowMs}ms` : "OFF"}`,
     `chargeUrl     : ${cfg.chargeUrl || "(empty)"}`,
     `motd          : ${cfg.motd}`,
     `channels      : ${cfg.channels.length} (${cfg.channels.map((c) => `#${c.id}:${c.name}`).join(", ")})`,
@@ -250,9 +394,9 @@ export function runCheckConfig(configPath?: string): string {
     `packages      : ${merged.packageMap.size} bundles / ${merged.packages.length} entries (+${cfg.extraPackages.length} override/extra)`,
     `quests        : ${merged.quests.length} (+${cfg.extraQuests.length} override/extra)`,
     `starterItems  : ${cfg.starterItems.map((it) => `${it.itemId}x${it.quantity}`).join(", ") || "(none)"}`,
-    `economy       : starter=${cfg.economy.starterLucci}L/${cfg.economy.starterCash}C tax=${cfg.economy.marketTaxBps}bps listDays=${cfg.economy.marketListingDays}d giftExp=${cfg.economy.giftExpireDays}d exp=${cfg.economy.expRate}x lucci=${cfg.economy.lucciRate}x expLv=${cfg.economy.expPerLevel} round=${cfg.economy.matchTimeLimitSec}s gacha=${cfg.economy.gachaCashPrice}C qmark=${cfg.economy.qmarkLucciReward}L brick=${cfg.economy.lucciBrickReward}L uncatExt=${cfg.economy.uncatalogedExtendPrice}L/${cfg.economy.uncatalogedExtendDays}d uncatSell=${cfg.economy.uncatalogedSellLucci}L mktMax=${cfg.economy.maxActiveMarketListings} bskMax=${cfg.economy.maxBasketItems}`,
+    `economy       : starter=${cfg.economy.starterLucci}L/${cfg.economy.starterCash}C tax=${cfg.economy.marketTaxBps}bps listDays=${cfg.economy.marketListingDays}d giftExp=${cfg.economy.giftExpireDays}d exp=${cfg.economy.expRate}x lucci=${cfg.economy.lucciRate}x expLv=${cfg.economy.expPerLevel} round=${cfg.economy.matchTimeLimitSec}s gacha=${cfg.economy.gachaCashPrice}C qmark=${cfg.economy.qmarkLucciReward}L brick=${cfg.economy.lucciBrickReward}L uncatExt=${cfg.economy.uncatalogedExtendPrice}L/${cfg.economy.uncatalogedExtendDays}d uncatSell=${cfg.economy.uncatalogedSellLucci}L mktMax=${cfg.economy.maxActiveMarketListings} bskMax=${cfg.economy.maxBasketItems} pkMap=${cfg.economy.squarePkMapId} rescues=${cfg.economy.freeRescuesPerRound} vkTtl=${cfg.economy.voteKickTtlMs}ms busy=${cfg.economy.dbBusyTimeoutMs}ms`,
     `settlement    : exp=${cfg.settlement.winExp}/${cfg.settlement.drawExp}/${cfg.settlement.loseExp}+${cfg.settlement.killExp}/k lucci=${cfg.settlement.winLucci}/${cfg.settlement.drawLucci}/${cfg.settlement.loseLucci}+${cfg.settlement.killLucci}/k guildBonus=${cfg.settlement.guildMatchBonus} pts=${cfg.settlement.winPoints}/${cfg.settlement.drawPoints}/${cfg.settlement.losePoints} couple=${cfg.settlement.coupleWinPoints}/${cfg.settlement.coupleDrawPoints}/${cfg.settlement.coupleLosePoints} rings=[${cfg.settlement.coupleRingThresholds.join(",")}] stageClear=${cfg.settlement.stageClearKillScore}/${cfg.settlement.stageClearNpcScore}/${cfg.settlement.stageClearWaveScore}`,
-    `rateLimits    : loginWin=${cfg.rateLimits.loginWindowMs}ms(fail=${cfg.rateLimits.maxLoginFailsPerIp},reg=${cfg.rateLimits.maxRegistersPerIp},dup=${cfg.rateLimits.maxDupChecksPerIp}) qmark=${cfg.rateLimits.maxDailyQmarkClaims}/d(${cfg.rateLimits.qmarkCooldownMs}ms) coupon=${cfg.rateLimits.maxCouponsPerWindow}/${cfg.rateLimits.couponWindowMs}ms query=${cfg.rateLimits.maxQueriesPerWindow}/${cfg.rateLimits.queryWindowMs}ms pwd=${cfg.rateLimits.maxPasswordChangesPerWindow} udp=${cfg.rateLimits.maxUdpPacketsPerSec}/s write=${cfg.rateLimits.maxWritesPerWindow}/${cfg.rateLimits.writeWindowMs}ms`,
+    `rateLimits    : loginWin=${cfg.rateLimits.loginWindowMs}ms(fail=${cfg.rateLimits.maxLoginFailsPerIp},reg=${cfg.rateLimits.maxRegistersPerIp},dup=${cfg.rateLimits.maxDupChecksPerIp}) qmark=${cfg.rateLimits.maxDailyQmarkClaims}/d(${cfg.rateLimits.qmarkCooldownMs}ms) coupon=${cfg.rateLimits.maxCouponsPerWindow}/${cfg.rateLimits.couponWindowMs}ms query=${cfg.rateLimits.maxQueriesPerWindow}/${cfg.rateLimits.queryWindowMs}ms pwd=${cfg.rateLimits.maxPasswordChangesPerWindow} udp=${cfg.rateLimits.maxUdpPacketsPerSec}/s write=${cfg.rateLimits.maxWritesPerWindow}/${cfg.rateLimits.writeWindowMs}ms sq=${cfg.rateLimits.maxSquareActionsPerWindow}/${cfg.rateLimits.squareActionWindowMs}ms rm=${cfg.rateLimits.maxRoomActionsPerWindow}/${cfg.rateLimits.roomActionWindowMs}ms bt=${cfg.rateLimits.maxBattleActionsPerWindow}/${cfg.rateLimits.battleActionWindowMs}ms`,
     `guild         : expand=+${cfg.economy.guildExpandStep} max=${cfg.economy.guildMaxMemberLimit} tiers=[${cfg.guildTierThresholds.join(",")}] posts=${cfg.economy.maxGuildPosts} reqs=${cfg.economy.maxGuildRequestsPerGuild}/${cfg.economy.maxGuildRequestsPerChar}`,
     `prizePools    : gacha=${merged.gachaPool ? `${merged.gachaPool.entries.length} items (w=${merged.gachaPool.totalWeight})` : "default(cat<=10)"} egg=${merged.eggPool ? `${merged.eggPool.entries.length} items (w=${merged.eggPool.totalWeight})` : "default(cat<=10)"}`,
   ];
@@ -269,8 +413,8 @@ export function runCheckConfig(configPath?: string): string {
       );
     }
   }
-  const fxIdxPath = join(cfg.assetsDir, "Fx.idx");
-  if (existsSync(fxIdxPath)) {
+  const fxIdxPath = cfg.assetsDir ? join(cfg.assetsDir, "Fx.idx") : "";
+  if (fxIdxPath && existsSync(fxIdxPath)) {
     const fxIndex = parsePackIndex(new Uint8Array(readFileSync(fxIdxPath)), PACK_KEY_FX);
     const xcheck = crossCheckMapsAgainstFxIndex(merged.maps, fxIndex);
     if (xcheck.missingFiles.length === 0 && xcheck.missingThemes.length === 0) {
@@ -289,7 +433,13 @@ export function runCheckConfig(configPath?: string): string {
 /** Read-only audit of TW v34 client pack archives (.idx/.idd/.idd.zip), Attr/* CRCs & map cross-check. */
 export async function runInspectAssets(
   assetsDir?: string,
-  options: { json?: boolean; configPath?: string; verifyMaps?: boolean; verifyAllMaps?: boolean } = {},
+  options: {
+    json?: boolean;
+    configPath?: string;
+    verifyMaps?: boolean;
+    verifyAllMaps?: boolean;
+    deep?: boolean;
+  } = {},
 ): Promise<{ output: string; ok: boolean }> {
   const effectiveCfg = (options.configPath ?? process.env.BNB_CONFIG_FILE ?? "").trim();
   const cfg = loadConfig({
@@ -300,6 +450,7 @@ export async function runInspectAssets(
   const report = await inspectClientAssets(cfg.assetsDir, merged.maps, {
     verifyMaps: options.verifyMaps,
     verifyAllMaps: options.verifyAllMaps,
+    deep: options.deep,
     shopItems: merged.shopItems,
   });
 
@@ -376,6 +527,27 @@ export async function runInspectAssets(
       `  AllMaps   : ${a.crcOk}/${a.total} CRC OK (crcFail=${a.crcFailed}, parseFail=${a.parseFailed}, spawns=${a.minSpawns}..${a.maxSpawns}, dims=[${dims}])`,
     );
   }
+  if (report.deepAudit) {
+    const d = report.deepAudit;
+    const encs = Object.entries(d.spriteEncodings)
+      .map(([k, v]) => `${k}:${v}`)
+      .join(", ");
+    lines.push(
+      `  DeepCrc   : ${d.outerCrcOk} outer OK (encrypted=${d.outerEncryptedCrcOk}, fail=${d.outerCrcFailed})`,
+    );
+    lines.push(
+      `  DeepMaps  : ${d.mapsFullOk} full OK (fail=${d.mapsFullFailed}, drops=${d.mapTotalDrops}, fixed=${d.mapTotalFixedItems}, paths=${d.mapTotalPaths}, npcs=${d.mapTotalNpcs}, scripts=${d.mapScriptedCount} xmlOk=${d.mapScriptsOk} fail=${d.mapScriptsFailed}) | minimaps=${d.minimapsOk} OK (fail=${d.minimapsFailed})`,
+    );
+    lines.push(
+      `  DeepSprites: ${d.spritesOk} OK (fail=${d.spritesFailed}, frames=${d.spriteTotalFrames}, atlases=${d.spriteTotalAtlases}, enc=[${encs}]) | ogg=${d.oggOk} OK (pages=${d.oggPagesOk}, fail=${d.oggFailed}/${d.oggPagesFailed}) | jpeg=${d.jpegCount} (ok=${d.jpegOk}, fail=${d.jpegFailed})`,
+    );
+    lines.push(
+      `  DeepTables: objLeaves=${d.objectTableLeavesOk} OK (fail=${d.objectTableLeavesFailed}, states=${d.objectTableTotalStates}, live=${d.objectTableLiveStates}, layered=${d.objectTableLayeredStates}, steps=${d.objectTableTotalSteps}) | mapTiles=${d.mapTileLeavesOk} OK (fail=${d.mapTileLeavesFailed}) | bomberAttr=${d.bomberAttrCount ?? "-"} | mapGroup=${d.mapGroupCount ?? "-"} | itemAttr=${d.itemAttrSpritesOk}/${d.itemAttrCount ?? "-"} | fixedItems=${d.mapFixedItemsOk} OK (fail=${d.mapFixedItemsFailed}) | tileInfo=${d.tileInfoCount ?? "-"} | clientStrings=${d.clientStringCount ?? "-"} | fxLangKeys=${d.fxLangKeys ?? "-"} | textDocs=${d.textDocsOk} OK (fail=${d.textDocsFailed}) | init=${d.xmlInitNation ?? "-"} | pack0001=${d.pack0001Ok} OK (inner=${d.pack0001InnerFilesOk}: ${d.pack0001InnerSpritesOk}sp/${d.pack0001InnerObjectTablesOk}ot, live=${d.pack0001InnerLiveStates}, fail=${d.pack0001Failed + d.pack0001InnerFilesFailed}) | fonts=${d.fontsOk} OK (fail=${d.fontsFailed}) | ssd=${d.ssdOk} OK (fail=${d.ssdFailed})`,
+    );
+    lines.push(
+      `  DeepQuirks: thumbsDb=${d.thumbsDbEntries.length}, trailingSpaces=${d.trailingSpaceEntries.length}, collisions=${d.crossPackCollisions.length}, zeroByte=${d.zeroByteEntries.length}, unknownDrops=${d.mapDropOverridesUnknown.length}`,
+    );
+  }
   for (const warn of report.warnings) {
     lines.push(`  [WARN] ${warn}`);
   }
@@ -385,11 +557,795 @@ export async function runInspectAssets(
   return { output: lines.join("\n"), ok: report.ok };
 }
 
+function parsePackNameOrThrow(raw: string): KnownPackName {
+  const low = raw.trim().toLowerCase();
+  if (low === "fx") return "Fx";
+  if (low === "charte") return "CharTE";
+  if (low === "emote") return "EmoTE";
+  throw new Error(`Unknown pack ${JSON.stringify(raw)} (expected Fx, CharTE, or EmoTE)`);
+}
+
+function parseQualifiedAssetSpec(spec: string): { pack: KnownPackName; entryName: string } {
+  const colon = spec.indexOf(":");
+  if (colon <= 0 || colon === spec.length - 1) {
+    throw new Error(
+      `Invalid asset specifier ${JSON.stringify(spec)} (expected <Fx|CharTE|EmoTE>:<Entry/Path[!inner]>)`,
+    );
+  }
+  const pack = parsePackNameOrThrow(spec.slice(0, colon));
+  // Preserve trailing ASCII spaces (5 official TW v34 .idx entries literally end in ' ').
+  const entryName = spec.slice(colon + 1).replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!entryName.trim()) {
+    throw new Error("Asset entry path cannot be empty");
+  }
+  return { pack, entryName };
+}
+
+/**
+ * Offline read-only asset index browser: lists/filters entries across `Fx`, `CharTE`, `EmoTE`
+ * (or inner entries inside a nested `PACK0001` archive such as `CharTE:IDDX/A06_20_0005`).
+ */
+export async function runListAssets(
+  target?: string,
+  options: {
+    prefix?: string;
+    assetsDir?: string;
+    encryptedOnly?: boolean;
+    limit?: number;
+    json?: boolean;
+  } = {},
+): Promise<string> {
+  const limit = options.limit ?? 100;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 20_000) {
+    throw new Error(`Invalid --limit: ${options.limit} (expected 1..20000)`);
+  }
+  const cfg = loadConfig(options.assetsDir ? { assetsDir: options.assetsDir } : {});
+  const assetsDir = cfg.assetsDir;
+  let packs: KnownPackName[] | undefined;
+  let nestedPack0001: { pack: KnownPackName; outerEntry: string } | undefined;
+  if (target && target.trim()) {
+    const t = target.trim();
+    if (t.includes(":")) {
+      const { pack, entryName } = parseQualifiedAssetSpec(t);
+      nestedPack0001 = { pack, outerEntry: entryName.replace(/!+$/, "") };
+    } else {
+      packs = [parsePackNameOrThrow(t)];
+    }
+  }
+  const res = await listPackAssets(assetsDir, {
+    packs,
+    nestedPack0001,
+    prefix: options.prefix,
+    encryptedOnly: options.encryptedOnly,
+    limit,
+  });
+  if (options.json) {
+    return JSON.stringify(res, null, 2);
+  }
+  const header = `Assets matched: ${res.totalMatched} (showing ${res.entries.length}${res.truncated ? `, truncated to --limit ${limit}` : ""})`;
+  const rows = res.entries.map(
+    (e) =>
+      `  ${e.pack.padEnd(6)} ${String(e.size).padStart(9)} B  ${e.encrypted ? "ENC" : "RAW"}  ${e.crcHex}  ${e.name}`,
+  );
+  return [header, ...rows].join("\n");
+}
+
+/**
+ * Offline read-only asset exporter: extracts one entry from `Fx` / `CharTE` / `EmoTE`
+ * (including nested `PACK0001` inner assets via `outer!inner`, streaming directly from `.idd.zip`),
+ * decrypts & CRC-verifies it, and writes raw bytes, decoded PNG (`--png [--frame N | --sheet [--cols N]]`,
+ * plus color-coded collision grid PNG for `Fx:Map/*`), or structured JSON (`--json`).
+ */
+export async function runExportAsset(
+  spec: string | undefined,
+  options: {
+    outPath?: string;
+    assetsDir?: string;
+    png?: boolean;
+    apng?: boolean;
+    fps?: number;
+    delayMs?: number;
+    tickMs?: number;
+    maxFrames?: number;
+    itemAnimTicks?: number;
+    maxCycleTicks?: number;
+    state?: string;
+    color?: number | string;
+    loop?: number;
+    scale?: number;
+    sheet?: boolean;
+    cols?: number;
+    cellSize?: number;
+    textured?: boolean;
+    spawns?: boolean;
+    items?: boolean;
+    json?: boolean;
+    frame?: number;
+  },
+): Promise<string> {
+  if (!spec || !spec.trim()) {
+    throw new Error(
+      "Usage: export-asset <pack:path[!inner]> --out <dest> [--assets-dir dir] [--png [--frame N | --sheet [--cols N] | --cell-size N | --textured [--spawns] [--items]] [--state name] [--color 0..8|name] [--scale N] | --apng [--state name] [--color 0..8|name] [--spawns] [--items] [--max-frames N] [--tick-ms N | --fps N | --delay-ms N] [--loop N] [--scale N] | --json]",
+    );
+  }
+  const outPath = options.outPath?.trim();
+  if (!outPath) {
+    throw new Error("Missing required flag: --out <dest>");
+  }
+  const modeCount = (options.png ? 1 : 0) + (options.apng ? 1 : 0) + (options.json ? 1 : 0);
+  if (modeCount > 1) {
+    throw new Error("Flags --png, --apng, and --json are mutually exclusive");
+  }
+  if (options.fps !== undefined && !options.apng) {
+    throw new Error("Flag --fps requires --apng");
+  }
+  if (options.delayMs !== undefined && !options.apng) {
+    throw new Error("Flag --delay-ms requires --apng");
+  }
+  if (options.tickMs !== undefined && !options.apng) {
+    throw new Error("Flag --tick-ms requires --apng");
+  }
+  if (options.maxFrames !== undefined && !options.apng) {
+    throw new Error("Flag --max-frames requires --apng");
+  }
+  if (options.itemAnimTicks !== undefined && (!options.apng || !options.items)) {
+    throw new Error("Flag --item-anim-ticks requires --apng --items");
+  }
+  if (options.maxCycleTicks !== undefined && !options.apng) {
+    throw new Error("Flag --max-cycle-ticks requires --apng");
+  }
+  if (options.loop !== undefined && !options.apng) {
+    throw new Error("Flag --loop requires --apng");
+  }
+  const timingCount =
+    (options.fps !== undefined ? 1 : 0) +
+    (options.delayMs !== undefined ? 1 : 0) +
+    (options.tickMs !== undefined ? 1 : 0);
+  if (timingCount > 1) {
+    throw new Error("Flags --fps, --delay-ms, and --tick-ms are mutually exclusive");
+  }
+  if (options.state !== undefined && !options.png && !options.apng) {
+    throw new Error("Flag --state requires --png or --apng");
+  }
+  if (options.color !== undefined && !options.png && !options.apng) {
+    throw new Error("Flag --color requires --png or --apng");
+  }
+  if (options.scale !== undefined && !options.png && !options.apng) {
+    throw new Error("Flag --scale requires --png or --apng");
+  }
+  if (options.sheet && !options.png) {
+    throw new Error("Flag --sheet requires --png");
+  }
+  if (options.cols !== undefined && !options.sheet) {
+    throw new Error("Flag --cols requires --sheet");
+  }
+  if (options.textured && !options.png) {
+    throw new Error("Flag --textured requires --png");
+  }
+  if (options.spawns && !options.textured && !options.apng) {
+    throw new Error("Flag --spawns requires --textured or --apng");
+  }
+  if (options.items && !options.textured && !options.apng) {
+    throw new Error("Flag --items requires --textured or --apng");
+  }
+  if (options.textured && (options.sheet || options.frame !== undefined || options.cellSize !== undefined)) {
+    throw new Error("Flag --textured cannot be combined with --sheet, --frame, or --cell-size");
+  }
+  if (options.cellSize !== undefined && !options.png) {
+    throw new Error("Flag --cell-size requires --png");
+  }
+  if (options.cellSize !== undefined && (options.sheet || options.frame !== undefined || options.scale !== undefined)) {
+    throw new Error("Flag --cell-size cannot be combined with --sheet, --frame, or --scale");
+  }
+  if (options.sheet && options.frame !== undefined) {
+    throw new Error("Flags --sheet and --frame are mutually exclusive");
+  }
+  if (options.frame !== undefined && !options.png) {
+    throw new Error("Flag --frame requires --png");
+  }
+  const frameIndex = options.frame ?? 0;
+  if (!Number.isInteger(frameIndex) || frameIndex < 0) {
+    throw new Error(`Invalid --frame index: ${options.frame}`);
+  }
+  if (options.cols !== undefined && (!Number.isInteger(options.cols) || options.cols < 1 || options.cols > 256)) {
+    throw new Error(`Invalid --cols value: ${options.cols} (expected 1..256)`);
+  }
+  if (
+    options.cellSize !== undefined &&
+    (!Number.isInteger(options.cellSize) || options.cellSize < 4 || options.cellSize > 64)
+  ) {
+    throw new Error(`Invalid --cell-size value: ${options.cellSize} (expected 4..64)`);
+  }
+  const scale = options.scale ?? 1;
+  if (!Number.isInteger(scale) || scale < 1 || scale > 8) {
+    throw new Error(`Invalid --scale value: ${options.scale} (expected 1..8)`);
+  }
+  if (options.fps !== undefined && (!Number.isInteger(options.fps) || options.fps < 1 || options.fps > 120)) {
+    throw new Error(`Invalid --fps value: ${options.fps} (expected 1..120)`);
+  }
+  if (
+    options.delayMs !== undefined &&
+    (!Number.isInteger(options.delayMs) || options.delayMs < 1 || options.delayMs > 65535)
+  ) {
+    throw new Error(`Invalid --delay-ms value: ${options.delayMs} (expected 1..65535)`);
+  }
+  if (
+    options.tickMs !== undefined &&
+    (!Number.isInteger(options.tickMs) || options.tickMs < 1 || options.tickMs > 1000)
+  ) {
+    throw new Error(`Invalid --tick-ms value: ${options.tickMs} (expected 1..1000)`);
+  }
+  if (
+    options.maxFrames !== undefined &&
+    (!Number.isInteger(options.maxFrames) || options.maxFrames < 1 || options.maxFrames > 120)
+  ) {
+    throw new Error(`Invalid --max-frames value: ${options.maxFrames} (expected 1..120)`);
+  }
+  if (
+    options.itemAnimTicks !== undefined &&
+    (!Number.isInteger(options.itemAnimTicks) || options.itemAnimTicks < 1 || options.itemAnimTicks > 60)
+  ) {
+    throw new Error(`Invalid --item-anim-ticks value: ${options.itemAnimTicks} (expected 1..60)`);
+  }
+  if (
+    options.maxCycleTicks !== undefined &&
+    (!Number.isInteger(options.maxCycleTicks) || options.maxCycleTicks < 1 || options.maxCycleTicks > 65535)
+  ) {
+    throw new Error(`Invalid --max-cycle-ticks value: ${options.maxCycleTicks} (expected 1..65535)`);
+  }
+  const loopCount = options.loop ?? 0;
+  if (!Number.isInteger(loopCount) || loopCount < 0 || loopCount > 65535) {
+    throw new Error(`Invalid --loop value: ${options.loop} (expected 0..65535)`);
+  }
+
+  // Strip leading whitespace only so official entries with trailing spaces resolve cleanly.
+  const { pack, entryName } = parseQualifiedAssetSpec(spec.replace(/^\s+/, ""));
+  const cfg = loadConfig(options.assetsDir ? { assetsDir: options.assetsDir } : {});
+  const assetsDir = cfg.assetsDir;
+  if (!assetsDir.trim()) {
+    throw new Error("assetsDir is empty (pass --assets-dir <dir> or set BNB_ASSETS_DIR)");
+  }
+
+  // Virtual nested ObjectTable leaf export: `<pack>:ObjectTable/<name>!<leafName>`
+  const bangIdx = entryName.indexOf("!");
+  if (bangIdx > 0) {
+    const outerPart = entryName.slice(0, bangIdx).replace(/\\/g, "/").replace(/^\/+/, "");
+    const innerLeaf = entryName.slice(bangIdx + 1);
+    if (outerPart.toLowerCase().startsWith("objecttable/") || (innerLeaf.toLowerCase().startsWith("objecttable/") && (options.png || options.apng))) {
+      if (options.textured || options.cellSize !== undefined) {
+        throw new Error("Flags --cell-size and --textured are only valid for Fx:Map/* --png exports");
+      }
+      if (options.spawns || options.items || options.maxFrames !== undefined) {
+        throw new Error("Flags --spawns, --items, and --max-frames are only valid for Fx:Map/* exports");
+      }
+      const isNestedPackOt = !outerPart.toLowerCase().startsWith("objecttable/");
+      const parentDir = dirname(outPath);
+      if (parentDir && parentDir !== ".") mkdirSync(parentDir, { recursive: true });
+      if (options.json) {
+        const { objectTableEntry, leaf } = await resolveObjectTableLeafFromAssets(
+          assetsDir,
+          pack,
+          innerLeaf,
+          outerPart,
+        );
+        const jsonText = JSON.stringify(
+          { pack, objectTableEntry, tickMsDefault: BNB_ANIM_TICK_MS, leaf },
+          null,
+          2,
+        );
+        writeFileSync(outPath, jsonText, "utf8");
+        return `Exported ObjectTable Leaf JSON: ${pack}:${objectTableEntry}!${leaf.name} (${leaf.states.length} states) -> ${outPath} (${Buffer.byteLength(jsonText, "utf8")} bytes)`;
+      }
+      if (!options.apng && !options.png) {
+        throw new Error(
+          `ObjectTable leaf ${pack}:${outerPart}!${innerLeaf} requires --apng, --png, or --json`,
+        );
+      }
+      const anim = isNestedPackOt
+        ? await resolvePack0001ObjectTableAnimation(assetsDir, pack, outerPart, innerLeaf, {
+            state: options.state,
+            color: options.color,
+            tickMs: options.tickMs ?? BNB_ANIM_TICK_MS,
+          })
+        : await resolveObjectTableAnimation(assetsDir, pack, innerLeaf, {
+            objectTableEntry: outerPart,
+            state: options.state,
+            color: options.color,
+            tickMs: options.tickMs ?? BNB_ANIM_TICK_MS,
+          });
+      const colorTag =
+        anim.layerMode === "layered" || anim.layerMode === "adjust-only"
+          ? `, color=${anim.colorIndex}:${anim.colorName}`
+          : "";
+      const outW = anim.width * scale;
+      const outH = anim.height * scale;
+      if (options.apng) {
+        const effectiveLoop = options.loop ?? anim.defaultLoopCount;
+        const apngFrames = anim.steps.map((st) => ({
+          rgba:
+            scale > 1
+              ? scaleRgbaNearest({ width: anim.width, height: anim.height, rgba: st.rgba }, scale).rgba
+              : st.rgba,
+          delayNum: options.fps !== undefined ? 1 : (options.delayMs ?? st.delayMs),
+          delayDen: options.fps !== undefined ? options.fps : 1000,
+        }));
+        const apngBytes = encodeRgbaFramesToApng(outW, outH, apngFrames, {
+          delayMs: options.delayMs ?? BNB_ANIM_TICK_MS,
+          loopCount: effectiveLoop,
+        });
+        writeFileSync(outPath, apngBytes);
+        const timingLabel =
+          options.fps !== undefined
+            ? `${options.fps}fps`
+            : options.delayMs !== undefined
+              ? `${options.delayMs}ms/step`
+              : `${anim.tickMs}ms/tick`;
+        return `Exported ObjectTable APNG: ${pack}:${anim.objectTableEntry}!${anim.leafName} [${anim.stateName}] -> ${anim.spritePack}:${anim.spritePath} (${anim.steps.length} steps, ${outW}x${outH}px, anchor=${anim.anchorX * scale},${anim.anchorY * scale}${colorTag}, ${timingLabel}, loop=${effectiveLoop}) -> ${outPath} (${apngBytes.length} bytes)`;
+      }
+      if (options.sheet) {
+        const sheet = composeAlignedFramesToSheet(
+          anim.width,
+          anim.height,
+          anim.steps.map((s) => s.rgba),
+          options.cols,
+        );
+        const scaled =
+          scale > 1
+            ? scaleRgbaNearest({ width: sheet.width, height: sheet.height, rgba: sheet.rgba }, scale)
+            : sheet;
+        const pngBytes = encodeRgbaToPng(scaled.width, scaled.height, scaled.rgba);
+        writeFileSync(outPath, pngBytes);
+        return `Exported ObjectTable Sheet PNG: ${pack}:${anim.objectTableEntry}!${anim.leafName} [${anim.stateName}] (${anim.steps.length} steps in ${sheet.cols}x${sheet.rows} grid, ${scaled.width}x${scaled.height}px${colorTag}) -> ${outPath} (${pngBytes.length} bytes)`;
+      }
+      const step = anim.steps[frameIndex];
+      if (!step) {
+        throw new Error(
+          `Step index #${frameIndex} out of range for ${anim.leafName} [${anim.stateName}] (0..${anim.steps.length - 1})`,
+        );
+      }
+      const outImg =
+        scale > 1
+          ? scaleRgbaNearest({ width: anim.width, height: anim.height, rgba: step.rgba }, scale)
+          : { width: anim.width, height: anim.height, rgba: step.rgba };
+      const pngBytes = encodeRgbaToPng(outImg.width, outImg.height, outImg.rgba);
+      writeFileSync(outPath, pngBytes);
+      return `Exported ObjectTable Frame PNG: ${pack}:${anim.objectTableEntry}!${anim.leafName} [${anim.stateName}] step ${frameIndex}/${anim.steps.length} (frame=${step.frameIndex}, ${step.delayTicks}t, ${outImg.width}x${outImg.height}px${colorTag}) -> ${outPath} (${pngBytes.length} bytes)`;
+    }
+  }
+
+  const isFxMapSpec =
+    pack === "Fx" &&
+    entryName.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase().startsWith("map/") &&
+    !entryName.includes("!");
+  if (options.state !== undefined || options.color !== undefined) {
+    throw new Error("Flags --state, --color, and --tick-ms are only valid for <pack>:ObjectTable/...!<leaf> exports");
+  }
+  if (options.tickMs !== undefined && !isFxMapSpec) {
+    throw new Error("Flags --state, --color, and --tick-ms are only valid for <pack>:ObjectTable/...!<leaf> (or Fx:Map/* --apng) exports");
+  }
+  if (
+    (options.maxFrames !== undefined ||
+      options.maxCycleTicks !== undefined ||
+      options.itemAnimTicks !== undefined ||
+      ((options.spawns || options.items) && options.apng)) &&
+    !isFxMapSpec
+  ) {
+    throw new Error(
+      "Flags --spawns, --items, --max-frames, --item-anim-ticks, and --max-cycle-ticks are only valid for Fx:Map/* exports",
+    );
+  }
+
+  const asset = await readQualifiedPackAsset(assetsDir, pack, entryName);
+  if (!asset.crcOk) {
+    throw new Error(
+      `CRC-32 mismatch for ${pack}:${asset.entryName} (expected 0x${asset.expectedCrc.toString(16)}, got 0x${asset.actualCrc.toString(16)})`,
+    );
+  }
+
+  const parent = dirname(outPath);
+  if (parent && parent !== ".") {
+    mkdirSync(parent, { recursive: true });
+  }
+
+  const low = asset.entryName.toLowerCase();
+  if (options.png) {
+    // Render color-coded tile collision/spawn/path/NPC grid PNG (or full 2.5D --textured sprite render) for Fx:Map/*
+    if (pack === "Fx" && low.startsWith("map/") && !low.includes("!")) {
+      if (options.sheet || options.frame !== undefined) {
+        throw new Error("Flags --sheet and --frame are only valid for Sprite v2 assets, not Map/*");
+      }
+      if (options.textured) {
+        const tex = await renderMapTexturedFromAssets(assetsDir, asset.entryName, {
+          drawSpawns: options.spawns,
+          drawItems: options.items,
+        });
+        const outImg = scale > 1 ? scaleRgbaNearest({ width: tex.width, height: tex.height, rgba: tex.rgba }, scale) : tex;
+        const pngBytes = encodeRgbaToPng(outImg.width, outImg.height, outImg.rgba);
+        writeFileSync(outPath, pngBytes);
+        const itemLabel = options.items ? `, items=${tex.fixedItemsDrawn}` : "";
+        return `Exported Textured Map PNG: ${pack}:${asset.entryName} (${tex.tileWidth}x${tex.tileHeight} tiles -> ${outImg.width}x${outImg.height}px, pad=${tex.padTop}/${tex.padRight}/${tex.padBottom}/${tex.padLeft}, sprites=${tex.spritesLoaded}${itemLabel}, missing=${tex.missingSprites.length}) -> ${outPath} (${pngBytes.length} bytes)`;
+      }
+      const fxIdx = parsePackIndex(new Uint8Array(readFileSync(join(assetsDir, "Fx.idx"))), PACK_KEY_FX);
+      const otEntry = fxIdx.byLowerName.get("objecttable/objecttable");
+      const tiEntry = fxIdx.byLowerName.get("tileinfo/tileinfolist");
+      if (!otEntry || !tiEntry) {
+        throw new Error("Fx.idx missing ObjectTable/ObjectTable or TileInfo/TileInfoList needed to render map grid");
+      }
+      const [otRaw, tiRaw] = await readPackEntriesRaw(assetsDir, "Fx", [otEntry, tiEntry]);
+      if (!otRaw || !tiRaw) {
+        throw new Error("Failed to read ObjectTable/ObjectTable or TileInfo/TileInfoList from Fx pack");
+      }
+      const otNames = parseObjectTableIndex(decryptPackEntry(otRaw, otEntry.key)).entries.map((e) => e.name);
+      const tiList = parseTileInfoList(decryptPackEntry(tiRaw, tiEntry.key));
+      const tiMap = new Map(tiList.map((t) => [t.name.toLowerCase(), t]));
+      const parsedMap = parseMapBinary(asset.data, otNames);
+      const grid = buildMapDestructibleGrid(asset.entryName, parsedMap, otNames, tiMap);
+      const cellSize = options.cellSize ?? 16;
+      const rendered = renderMapCollisionGridToRgba(parsedMap, grid, cellSize);
+      const outImg =
+        scale > 1
+          ? scaleRgbaNearest({ width: rendered.width, height: rendered.height, rgba: rendered.rgba }, scale)
+          : rendered;
+      const pngBytes = encodeRgbaToPng(outImg.width, outImg.height, outImg.rgba);
+      writeFileSync(outPath, pngBytes);
+      const staticLabel =
+        grid.staticCellCount !== undefined && grid.staticCellCount !== grid.staticCount
+          ? `${grid.staticCount} (${grid.staticCellCount} cells)`
+          : String(grid.staticCount);
+      return `Exported Map Grid PNG: ${pack}:${asset.entryName} (${grid.width}x${grid.height} tiles -> ${outImg.width}x${outImg.height}px, fixed=${grid.fixedBoxCount}, movable=${grid.movableBoxCount}, static=${staticLabel}, bush=${grid.passableCount}) -> ${outPath} (${pngBytes.length} bytes)`;
+    }
+
+    if (options.cellSize !== undefined || options.textured) {
+      throw new Error("Flags --cell-size and --textured are only valid for Fx:Map/* --png exports");
+    }
+
+    const spriteRaw = asset.entryName.includes("_mm") ? decompressMinimap(asset.data) : asset.data;
+    const sprite = parseSpriteV2(spriteRaw);
+    if (options.sheet) {
+      const sheet = decodeSpriteV2Sheet(spriteRaw, sprite, { cols: options.cols });
+      const outImg =
+        scale > 1
+          ? scaleRgbaNearest({ width: sheet.width, height: sheet.height, rgba: sheet.rgba }, scale)
+          : sheet;
+      const pngBytes = encodeRgbaToPng(outImg.width, outImg.height, outImg.rgba);
+      writeFileSync(outPath, pngBytes);
+      return `Exported Sprite Sheet PNG: ${pack}:${asset.entryName} (${sheet.frameCount} frames in ${sheet.cols}x${sheet.rows} grid, cell=${sheet.cellWidth}x${sheet.cellHeight}, ${outImg.width}x${outImg.height}px) -> ${outPath} (${pngBytes.length} bytes)`;
+    }
+    const decoded = decodeSpriteV2Frame(spriteRaw, sprite, frameIndex);
+    if (decoded.width === 0 || decoded.height === 0) {
+      throw new Error(
+        `Frame #${frameIndex} of ${pack}:${asset.entryName} is empty (0x0); cannot encode PNG`,
+      );
+    }
+    const outImg =
+      scale > 1
+        ? scaleRgbaNearest({ width: decoded.width, height: decoded.height, rgba: decoded.rgba }, scale)
+        : decoded;
+    const pngBytes = encodeRgbaToPng(outImg.width, outImg.height, outImg.rgba);
+    writeFileSync(outPath, pngBytes);
+    const atlas = sprite.atlases[decoded.frame.atlasIndex]!;
+    return `Exported PNG: ${pack}:${asset.entryName} frame ${frameIndex}/${sprite.frameCount} (${outImg.width}x${outImg.height}, ${atlas.encoding}) -> ${outPath} (${pngBytes.length} bytes)`;
+  }
+
+  if (options.apng) {
+    if (pack === "Fx" && low.startsWith("map/") && !low.includes("!")) {
+      const animMap = await renderMapAnimatedFromAssets(assetsDir, asset.entryName, {
+        drawSpawns: options.spawns,
+        drawItems: options.items,
+        tickMs: options.tickMs ?? BNB_ANIM_TICK_MS,
+        maxFrames: options.maxFrames,
+        itemAnimTicks: options.itemAnimTicks,
+        maxCycleTicks: options.maxCycleTicks,
+      });
+      const outW = animMap.width * scale;
+      const outH = animMap.height * scale;
+      const apngFrames = animMap.frames.map((fr) => ({
+        rgba:
+          scale > 1
+            ? scaleRgbaNearest({ width: animMap.width, height: animMap.height, rgba: fr.rgba }, scale).rgba
+            : fr.rgba,
+        delayNum: options.fps !== undefined ? 1 : (options.delayMs ?? fr.delayMs),
+        delayDen: options.fps !== undefined ? options.fps : 1000,
+      }));
+      const apngBytes = encodeRgbaFramesToApng(outW, outH, apngFrames, {
+        delayMs: options.delayMs ?? BNB_ANIM_TICK_MS,
+        loopCount,
+      });
+      writeFileSync(outPath, apngBytes);
+      const timingLabel =
+        options.fps !== undefined
+          ? `${options.fps}fps`
+          : options.delayMs !== undefined
+            ? `${options.delayMs}ms/frame`
+            : `${animMap.tickMs}ms/tick`;
+      const itemLabel = options.items
+        ? `, items=${animMap.fixedItemsDrawn}(anim=${animMap.animatedItemCount})`
+        : "";
+      return `Exported Animated Map APNG: ${pack}:${asset.entryName} (${animMap.tileWidth}x${animMap.tileHeight} tiles -> ${outW}x${outH}px, ${animMap.frames.length} frames${animMap.truncated ? " [truncated]" : ""}, animatedTiles=${animMap.animatedTileCount}${itemLabel}, cycle=${animMap.cycleTicks}t, ${timingLabel}, loop=${loopCount}) -> ${outPath} (${apngBytes.length} bytes)`;
+    }
+    const spriteRaw = asset.entryName.includes("_mm") ? decompressMinimap(asset.data) : asset.data;
+    const sprite = parseSpriteV2(spriteRaw);
+    const aligned = decodeSpriteV2AlignedFrames(spriteRaw, sprite);
+    const delayMs = options.delayMs ?? (options.fps !== undefined ? Math.max(1, Math.round(1000 / options.fps)) : 100);
+    const outW = aligned.width * scale;
+    const outH = aligned.height * scale;
+    const apngFrames = aligned.frames.map((rgba) => ({
+      rgba: scale > 1 ? scaleRgbaNearest({ width: aligned.width, height: aligned.height, rgba }, scale).rgba : rgba,
+      delayNum: options.fps !== undefined ? 1 : delayMs,
+      delayDen: options.fps !== undefined ? options.fps : 1000,
+    }));
+    const apngBytes = encodeRgbaFramesToApng(outW, outH, apngFrames, {
+      delayMs,
+      loopCount,
+    });
+    writeFileSync(outPath, apngBytes);
+    const timingLabel = options.fps !== undefined ? `${options.fps}fps` : `${delayMs}ms/frame`;
+    return `Exported APNG: ${pack}:${asset.entryName} (${aligned.frameCount} frames, ${outW}x${outH}px, anchor=${aligned.anchorX * scale},${aligned.anchorY * scale}, ${timingLabel}, loop=${loopCount}) -> ${outPath} (${apngBytes.length} bytes)`;
+  }
+
+  if (options.json) {
+    let payload: unknown;
+    if (low.startsWith("map/")) {
+      let otNames: string[] | undefined;
+      try {
+        const ot = await readQualifiedPackAsset(assetsDir, "Fx", "ObjectTable/ObjectTable");
+        if (ot.crcOk) otNames = parseObjectTableIndex(ot.data).entries.map((e) => e.name);
+      } catch {
+        // Optional name resolution
+      }
+      const mb = parseMapBinary(asset.data, otNames);
+      payload = {
+        pack,
+        entryName: asset.entryName,
+        header: mb.header,
+        mode: mb.mode,
+        extraRects: mb.extraRects,
+        groundIdx: Array.from(mb.groundIdx),
+        blockIdx: Array.from(mb.blockIdx),
+        uniqueGroundNames: mb.uniqueGroundNames,
+        uniqueBlockNames: mb.uniqueBlockNames,
+        dropOverrides: mb.dropOverrides,
+        dropRatePct: mb.dropRatePct,
+        fixedItems: mb.fixedItems,
+        paths: mb.paths,
+        npcs: mb.npcs,
+        scriptByteLength: mb.scriptByteLength,
+        scriptSummary: summarizeMapScript(mb.scriptText),
+        scriptText: mb.scriptText,
+      };
+    } else if (low === "attr/bomberattr") {
+      payload = parseBomberAttr(asset.data);
+    } else if (low === "attr/itemattr") {
+      payload = parseItemAttr(asset.data);
+    } else if (low === "attr/mapgroup") {
+      payload = parseMapGroup(asset.data);
+    } else if (low.startsWith("objecttable/")) {
+      const index = parseObjectTableIndex(asset.data);
+      const all = parseAllObjectTableLeaves(asset.data, index);
+      payload = {
+        pack,
+        entryName: asset.entryName,
+        entryCount: index.entryCount,
+        directoryCount: index.directoryCount,
+        leafCount: index.leafCount,
+        totalStates: all.totalStates,
+        totalSteps: all.totalSteps,
+        exactContiguous: all.exactContiguous,
+        leaves: all.leaves,
+      };
+    } else if (low === "tileinfo/tileinfolist") {
+      payload = parseTileInfoList(asset.data);
+    } else if (low === "clientdata/clientstring") {
+      payload = parseClientStringXml(asset.data);
+    } else if (low === "xml/init") {
+      payload = parseXmlInit(asset.data);
+    } else if (low === "etc/fxlang") {
+      payload = parseFxLangIstf(asset.data);
+    } else if (low === "stagecredit/credit" || low === "help/help") {
+      payload = { pack, entryName: asset.entryName, encoding: "cp949", text: decodeCreditText(asset.data) };
+    } else if (low === "noticeimg/contract") {
+      payload = { pack, entryName: asset.entryName, encoding: "cp950", text: decodeCp950(asset.data) };
+    } else if (
+      asset.data.length >= 8 &&
+      asset.data[0] === 0x50 &&
+      asset.data[1] === 0x41 &&
+      asset.data[2] === 0x43 &&
+      asset.data[3] === 0x4b &&
+      asset.data[4] === 0x30 &&
+      asset.data[5] === 0x30 &&
+      asset.data[6] === 0x30 &&
+      asset.data[7] === 0x31
+    ) {
+      const inner = parsePack0001(asset.data, pack === "Fx" ? PACK_KEY_FX : PACK_KEY_TE);
+      payload = {
+        pack,
+        entryName: asset.entryName,
+        magic: inner.magic,
+        idxCompressedSize: inner.idxCompressedSize,
+        idxUncompressedSize: inner.idxUncompressedSize,
+        iddCompressedSize: inner.iddCompressedSize,
+        iddUncompressedSize: inner.iddUncompressedSize,
+        version: inner.index.version,
+        entries: inner.index.entries,
+      };
+    } else {
+      const ogg = parseOggVorbisHeader(asset.data);
+      if (ogg) {
+        payload = { pack, entryName: asset.entryName, format: "ogg-vorbis", size: asset.size, ...ogg };
+      } else {
+        const spriteRaw = asset.entryName.includes("_mm") ? decompressMinimap(asset.data) : asset.data;
+        if (looksLikeSpriteV2(spriteRaw)) {
+          payload = {
+            pack,
+            entryName: asset.entryName,
+            format: asset.entryName.includes("_mm") ? "minimap-zlib-sprite-v2" : "sprite-v2",
+            rawSize: asset.size,
+            uncompressedSize: spriteRaw.length,
+            ...parseSpriteV2(spriteRaw),
+          };
+        } else {
+          payload = {
+            pack,
+            entryName: asset.entryName,
+            format: "binary",
+            size: asset.size,
+            encrypted: asset.key !== 0,
+            crcOk: asset.crcOk,
+            magicHex: Array.from(asset.data.subarray(0, 16), (b) => b.toString(16).padStart(2, "0")).join(""),
+          };
+        }
+      }
+    }
+    const text = `${JSON.stringify(payload, null, 2)}\n`;
+    writeFileSync(outPath, text, "utf8");
+    return `Exported JSON: ${pack}:${asset.entryName} -> ${outPath} (${Buffer.byteLength(text, "utf8")} bytes)`;
+  }
+
+  writeFileSync(outPath, asset.data);
+  return `Exported raw: ${pack}:${asset.entryName} (${asset.key !== 0 ? "decrypted, " : ""}CRC OK) -> ${outPath} (${asset.data.length} bytes)`;
+}
+
+/**
+ * Offline read-only TW v34 bitmap font renderer: renders text to an RGBA8888 PNG using
+ * `CxUni*.fft` (two-plane 12x12 fill + 14x14 outline) or legacy chunked `CxDefault.fft`
+ * (4 Unicode range blocks: ASCII 6x12 + Hangul 12x12). Never opens SQLite.
+ */
+export function runRenderFont(
+  fontSpec: string | undefined,
+  text: string | undefined,
+  options: {
+    outPath?: string;
+    assetsDir?: string;
+    scale?: number;
+    fg?: string;
+    outline?: string;
+    bg?: string;
+    padding?: number;
+  },
+): string {
+  if (!fontSpec || !fontSpec.trim() || text === undefined) {
+    throw new Error(
+      "Usage: render-font <font> <text> --out <dest.png> [--assets-dir dir] [--scale N] [--fg #hex] [--outline #hex|none] [--bg #hex] [--padding N]",
+    );
+  }
+  if (text.length === 0 || text.length > 512) {
+    throw new Error(`Invalid text length: ${text.length} (expected 1..512 characters)`);
+  }
+  const outPath = options.outPath?.trim();
+  if (!outPath) {
+    throw new Error("Missing required flag: --out <dest.png>");
+  }
+  const scale = options.scale ?? 1;
+  if (!Number.isInteger(scale) || scale < 1 || scale > 16) {
+    throw new Error(`Invalid --scale value: ${options.scale} (expected integer 1..16)`);
+  }
+  const padding = options.padding ?? 4;
+  if (!Number.isInteger(padding) || padding < 0 || padding > 64) {
+    throw new Error(`Invalid --padding value: ${options.padding} (expected integer 0..64)`);
+  }
+  const fg = options.fg !== undefined ? parseHexRgba(options.fg) : ([255, 255, 255, 255] as const);
+  const outline =
+    options.outline === undefined
+      ? ([0, 0, 0, 255] as const)
+      : options.outline.trim().toLowerCase() === "none"
+        ? null
+        : parseHexRgba(options.outline);
+  const bg = options.bg !== undefined ? parseHexRgba(options.bg) : ([0, 0, 0, 0] as const);
+
+  const trimmedFont = fontSpec.trim();
+  const cfg = loadConfig(options.assetsDir ? { assetsDir: options.assetsDir } : {});
+  const candidates: string[] = [];
+  if (trimmedFont.includes("/") || trimmedFont.includes("\\")) {
+    candidates.push(trimmedFont);
+  } else {
+    const withExt = trimmedFont.toLowerCase().endsWith(".fft") ? trimmedFont : `${trimmedFont}.fft`;
+    if (cfg.assetsDir.trim()) {
+      candidates.push(join(cfg.assetsDir, withExt));
+    }
+    candidates.push(withExt);
+  }
+  const resolved = candidates.find((p) => existsSync(p));
+  if (!resolved) {
+    throw new Error(`Font file not found for ${JSON.stringify(fontSpec)} (tried: ${candidates.join(", ")})`);
+  }
+
+  const fftRaw = new Uint8Array(readFileSync(resolved));
+  const hdr = parseFontFftHeader(fftRaw);
+  const baseImg = renderFftTextToRgba(fftRaw, text, { fg, outline, bg, padding });
+  const scaled = scaleRgbaNearest(baseImg, scale);
+  const parent = dirname(outPath);
+  if (parent && parent !== ".") {
+    mkdirSync(parent, { recursive: true });
+  }
+  const pngBytes = encodeRgbaToPng(scaled.width, scaled.height, scaled.rgba);
+  writeFileSync(outPath, pngBytes);
+  return `Rendered Font PNG: ${resolved} (${hdr.kind}, ${hdr.glyphCount} glyphs, ${text.length} chars, ${baseImg.width}x${baseImg.height}px${scale > 1 ? ` @${scale}x -> ${scaled.width}x${scaled.height}px` : ""}) -> ${outPath} (${pngBytes.length} bytes)`;
+}
+
 export interface AdminCommandOptions {
   /** Optional permanent-consumable stacking set (built from `economy.stackConsumables` + merged shop catalog). */
   stackableItemIds?: ReadonlySet<number>;
   /** Optional recipient memo inbox cap (defaults to `MAX_MEMOS_PER_CHAR` = 100; CLI forwards `economy.maxMemosPerChar`). */
   maxMemosPerChar?: number;
+}
+
+/**
+ * Export verified `Fx:Map/*` definitions (up to all 570 maps in TW v34 `Fx.idx`) into a JSON file
+ * usable directly as `BNB_CONFIG_FILE` (`--wrap-config`) or as an `extraMaps` array without opening SQLite.
+ */
+export async function runExportMapCatalog(options: {
+  outPath?: string;
+  assetsDir?: string;
+  excludeDefaults?: boolean;
+  wrapConfig?: boolean;
+  startId?: number;
+  json?: boolean;
+}): Promise<string> {
+  const outPath = options.outPath?.trim();
+  if (!outPath) {
+    throw new Error(
+      "Usage: export-map-catalog --out <dest.json> [--assets-dir dir] [--exclude-defaults] [--wrap-config] [--start-id N] [--json]",
+    );
+  }
+  if (
+    options.startId !== undefined &&
+    (!Number.isInteger(options.startId) || options.startId < 1 || options.startId > 65000)
+  ) {
+    throw new Error(`Invalid --start-id value: ${options.startId} (expected 1..65000)`);
+  }
+  const cfg = loadConfig(options.assetsDir ? { assetsDir: options.assetsDir } : {});
+  const assetsDir = cfg.assetsDir;
+  if (!assetsDir.trim()) {
+    throw new Error("assetsDir is empty (pass --assets-dir <dir> or set BNB_ASSETS_DIR)");
+  }
+  const res = await buildFullMapCatalogFromAssets(assetsDir, {
+    defaultMaps: DEFAULT_MAPS.map((m) => ({
+      ...m,
+      fxMapIdx: m.fxMapIdx ?? 0,
+    })),
+    excludeDefaults: options.excludeDefaults,
+    startId: options.startId,
+  });
+  const payload = options.wrapConfig ? { extraMaps: res.maps } : res.maps;
+  const serialized = `${JSON.stringify(payload, null, 2)}\n`;
+  mkdirSync(dirname(outPath), { recursive: true });
+  writeFileSync(outPath, serialized, "utf8");
+  if (options.json) {
+    return JSON.stringify(
+      {
+        outPath,
+        totalFxMaps: res.totalFxMaps,
+        exportedCount: res.exportedCount,
+        defaultMatches: res.defaultMatches,
+        excludeDefaults: Boolean(options.excludeDefaults),
+        wrapConfig: Boolean(options.wrapConfig),
+        bytes: Buffer.byteLength(serialized, "utf8"),
+      },
+      null,
+      2,
+    );
+  }
+  return `Exported Map Catalog: ${res.exportedCount}/${res.totalFxMaps} maps (defaultMatches=${res.defaultMatches}, excludeDefaults=${Boolean(options.excludeDefaults)}, wrapConfig=${Boolean(options.wrapConfig)}) -> ${outPath} (${Buffer.byteLength(serialized, "utf8")} bytes)`;
 }
 
 export async function runAdminCommand(
@@ -419,11 +1375,83 @@ export async function runAdminCommand(
       configPath: flags.get("config"),
       verifyMaps: flags.has("maps"),
       verifyAllMaps: flags.has("all-maps"),
+      deep: flags.has("deep"),
     });
     if (!res.ok) {
       throw new Error(res.output);
     }
     return res.output;
+  }
+  if (cmd === "list-assets") {
+    const limitRaw = flags.get("limit");
+    return runListAssets(positional[1], {
+      prefix: flags.get("prefix"),
+      assetsDir: flags.get("assets-dir"),
+      encryptedOnly: flags.has("encrypted"),
+      limit: limitRaw !== undefined ? requireInt(limitRaw, "--limit") : undefined,
+      json: flags.has("json"),
+    });
+  }
+  if (cmd === "export-asset") {
+    const frameRaw = flags.get("frame");
+    const colsRaw = flags.get("cols");
+    const cellSizeRaw = flags.get("cell-size");
+    const fpsRaw = flags.get("fps");
+    const delayRaw = flags.get("delay-ms");
+    const tickRaw = flags.get("tick-ms");
+    const maxFramesRaw = flags.get("max-frames");
+    const itemAnimTicksRaw = flags.get("item-anim-ticks");
+    const maxCycleTicksRaw = flags.get("max-cycle-ticks");
+    const loopRaw = flags.get("loop");
+    const scaleRaw = flags.get("scale");
+    return runExportAsset(positional[1], {
+      outPath: flags.get("out"),
+      assetsDir: flags.get("assets-dir"),
+      png: flags.has("png"),
+      apng: flags.has("apng"),
+      fps: fpsRaw !== undefined ? requireInt(fpsRaw, "--fps") : undefined,
+      delayMs: delayRaw !== undefined ? requireInt(delayRaw, "--delay-ms") : undefined,
+      tickMs: tickRaw !== undefined ? requireInt(tickRaw, "--tick-ms") : undefined,
+      maxFrames: maxFramesRaw !== undefined ? requireInt(maxFramesRaw, "--max-frames") : undefined,
+      itemAnimTicks: itemAnimTicksRaw !== undefined ? requireInt(itemAnimTicksRaw, "--item-anim-ticks") : undefined,
+      maxCycleTicks: maxCycleTicksRaw !== undefined ? requireInt(maxCycleTicksRaw, "--max-cycle-ticks") : undefined,
+      state: flags.get("state"),
+      color: flags.get("color"),
+      loop: loopRaw !== undefined ? requireInt(loopRaw, "--loop") : undefined,
+      scale: scaleRaw !== undefined ? requireInt(scaleRaw, "--scale") : undefined,
+      sheet: flags.has("sheet"),
+      cols: colsRaw !== undefined ? requireInt(colsRaw, "--cols") : undefined,
+      cellSize: cellSizeRaw !== undefined ? requireInt(cellSizeRaw, "--cell-size") : undefined,
+      textured: flags.has("textured"),
+      spawns: flags.has("spawns"),
+      items: flags.has("items"),
+      json: flags.has("json"),
+      frame: frameRaw !== undefined ? requireInt(frameRaw, "--frame") : undefined,
+    });
+  }
+  if (cmd === "export-map-catalog") {
+    const startIdRaw = flags.get("start-id");
+    return runExportMapCatalog({
+      outPath: flags.get("out"),
+      assetsDir: flags.get("assets-dir"),
+      excludeDefaults: flags.has("exclude-defaults"),
+      wrapConfig: flags.has("wrap-config"),
+      startId: startIdRaw !== undefined ? requireInt(startIdRaw, "--start-id") : undefined,
+      json: flags.has("json"),
+    });
+  }
+  if (cmd === "render-font") {
+    const scaleRaw = flags.get("scale");
+    const padRaw = flags.get("padding");
+    return runRenderFont(positional[1], positional[2], {
+      outPath: flags.get("out"),
+      assetsDir: flags.get("assets-dir"),
+      scale: scaleRaw !== undefined ? requireInt(scaleRaw, "--scale") : undefined,
+      fg: flags.get("fg"),
+      outline: flags.get("outline"),
+      bg: flags.get("bg"),
+      padding: padRaw !== undefined ? requireInt(padRaw, "--padding") : undefined,
+    });
   }
 
   switch (cmd) {
@@ -431,6 +1459,7 @@ export async function runAdminCommand(
       const count = (table: string): number =>
         (db.db.query(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c;
       const lines = [
+        `schema_version  : ${db.getSchemaVersion()}`,
         `accounts        : ${count("accounts")}`,
         `characters      : ${count("characters")}`,
         `inventory       : ${count("inventory")}`,
@@ -495,8 +1524,9 @@ export async function runAdminCommand(
       const banned = acc.ban_until !== null && acc.ban_until > Date.now();
       const lines = [
         `Character : ${ch.nickname} (id=${ch.id}, account=${acc.username}#${acc.id})`,
-        `Status    : ${banned ? `BANNED until ${formatIsoSafe(acc.ban_until!)}` : "ACTIVE"} (flag=${ch.status_flag})`,
+        `Status    : ${banned ? `BANNED until ${formatIsoSafe(acc.ban_until!)}` : "ACTIVE"}${acc.is_gm === 1 ? " [GM]" : ""} (flag=${ch.status_flag})`,
         `Level/EXP : Lv.${ch.level} (EXP ${ch.exp})`,
+        `Title     : ${ch.custom_title ? `${ch.custom_title} (style=${ch.title_style})` : "none"}`,
         `Currency  : Lucci=${ch.lucci}, Cash=${acc.cash_balance}`,
         `Record    : ${ch.wins}W / ${ch.losses}L / ${ch.draws}D (kills=${ch.kills}, points=${ch.points})`,
         `Guild     : ${guild ? `${guild.name} (#${guild.id}, grade=${ch.guild_grade})` : "none"}`,
@@ -506,7 +1536,8 @@ export async function runAdminCommand(
       ];
       for (const it of inv.slice(0, 20)) {
         const exp = it.expire_ms > 0 ? formatIsoSafe(it.expire_ms).slice(0, 10) : "perm";
-        lines.push(`  - uid=${it.uid} itemId=${it.item_id} qty=${it.quantity} slot=${it.equip_slot} exp=${exp}`);
+        const txt = it.custom_text ? ` text=${JSON.stringify(it.custom_text)}` : "";
+        lines.push(`  - uid=${it.uid} itemId=${it.item_id} qty=${it.quantity} slot=${it.equip_slot} exp=${exp}${txt}`);
       }
       if (inv.length > 20) lines.push(`  ... (${inv.length - 20} more)`);
       return lines.join("\n");
@@ -563,7 +1594,9 @@ export async function runAdminCommand(
       const ch = db.getCharacterByNickname(nick);
       if (!ch) throw new Error(`Character not found: ${nick}`);
       const exp = flags.has("exp") ? Math.max(0, Math.min(MAX_U32, optionalInt(flags, "exp", ch.exp))) : ch.exp;
-      db.db.query("UPDATE characters SET level = ?, exp = ? WHERE id = ?").run(level, exp, ch.id);
+      if (ch.level !== level || ch.exp !== exp) {
+        db.db.query("UPDATE characters SET level = ?, exp = ? WHERE id = ?").run(level, exp, ch.id);
+      }
       return `Updated ${ch.nickname}: Lv.${ch.level} -> Lv.${level} (EXP=${exp})`;
     }
 
@@ -578,7 +1611,54 @@ export async function runAdminCommand(
       if (!row || !db.deleteInventoryItem(ch.id, uid)) {
         throw new Error(`Inventory item uid=${uid} not found for ${ch.nickname}`);
       }
-      return `Removed uid=${uid} (itemId=${row.item_id} qty=${row.quantity}) from ${ch.nickname}`;
+      let titleCleared = false;
+      const removedText = row.custom_text.trim();
+      if (removedText.length > 0 && ch.custom_title.trim() === removedText) {
+        const now = Date.now();
+        const stillHasMatch = db
+          .getInventory(ch.id)
+          .some((it) => (it.expire_ms === 0 || it.expire_ms > now) && it.custom_text.trim() === removedText);
+        if (!stillHasMatch) {
+          db.updateCharacterProfile(ch.id, { customTitle: "", titleStyle: 0 });
+          titleCleared = true;
+        }
+      }
+      return `Removed uid=${uid} (itemId=${row.item_id} qty=${row.quantity}) from ${ch.nickname}${titleCleared ? " (cleared matching custom_title)" : ""}`;
+    }
+
+    case "set-title": {
+      const nick = positional[1];
+      if (!nick) throw new Error("Usage: set-title <nickname> <text> [--style N] | set-title <nickname> --clear");
+      const ch = db.getCharacterByNickname(nick);
+      if (!ch) throw new Error(`Character not found: ${nick}`);
+      if (flags.has("clear")) {
+        if (positional.length > 2 || flags.has("style")) {
+          throw new Error("Usage: set-title <nickname> --clear (cannot combine with <text> or --style)");
+        }
+        db.updateCharacterProfile(ch.id, { customTitle: "", titleStyle: 0 });
+        return `Cleared custom title for ${ch.nickname}`;
+      }
+      const rawTitle = positional[2];
+      if (rawTitle === undefined || positional.length !== 3) {
+        throw new Error("Usage: set-title <nickname> <text> [--style N] | set-title <nickname> --clear");
+      }
+      if (/[\x00-\x1f\x7f]/.test(rawTitle)) {
+        throw new Error("Title must not contain ASCII control characters");
+      }
+      const cleanTitle = rawTitle.trim();
+      if (cleanTitle.length === 0 || cleanTitle.length > 32) {
+        throw new Error("Title length must be 1..32 characters (use --clear to remove)");
+      }
+      let style = Math.max(1, ch.title_style || 1);
+      if (flags.has("style")) {
+        const rawStyle = optionalInt(flags, "style", 1);
+        if (rawStyle < 0 || rawStyle > 255) {
+          throw new Error("--style must be an integer in 0..255");
+        }
+        style = rawStyle;
+      }
+      db.updateCharacterProfile(ch.id, { customTitle: cleanTitle, titleStyle: style });
+      return `Updated ${ch.nickname} title: "${cleanTitle}" (style=${style})`;
     }
 
     case "rename-char": {
@@ -709,7 +1789,7 @@ export async function runAdminCommand(
         ? Math.max(1, Math.min(MAX_BAN_HOURS, optionalInt(flags, "hours", 24)))
         : null;
       const until = hours !== null ? Date.now() + hours * 3_600_000 : PERMANENT_BAN_SENTINEL_MS;
-      db.db.query("UPDATE accounts SET ban_until = ? WHERE id = ?").run(until, acc.id);
+      db.setAccountBan(acc.id, until);
       return `Banned account ${acc.username} until ${formatIsoSafe(until)}`;
     }
 
@@ -718,7 +1798,9 @@ export async function runAdminCommand(
       if (!username) throw new Error("Usage: unban <username>");
       const acc = db.findAccountByUsername(username);
       if (!acc) throw new Error(`Account not found: ${username}`);
-      db.db.query("UPDATE accounts SET ban_until = NULL WHERE id = ?").run(acc.id);
+      if (acc.ban_until !== null) {
+        db.setAccountBan(acc.id, null);
+      }
       return `Unbanned account ${acc.username}`;
     }
 
@@ -959,7 +2041,7 @@ export async function runAdminCommand(
     }
 
     case "backup": {
-      const dest = positional[1];
+      const dest = positional[1]?.trim();
       if (!dest) throw new Error("Usage: backup <destPath>");
       const res = db.backupTo(dest);
       return `Backup written: ${res.path} (${res.sizeBytes} bytes)`;
@@ -997,46 +2079,152 @@ if (import.meta.main) {
     }
   }
 
-  // Run help & offline validation / asset inspection commands without creating or opening the SQLite database.
+  // Run help, syntax/command validation, and offline commands before creating or opening SQLite.
   const dashIdx = forwarded.indexOf("--");
   const flagScanSlice = dashIdx >= 0 ? forwarded.slice(0, dashIdx) : forwarded;
   if (forwarded.length === 0 || forwarded[0] === "help" || flagScanSlice.includes("--help")) {
     console.log(HELP_TEXT);
     process.exit(0);
   }
-  if (forwarded[0] === "check-config") {
+  let preParsed: ParsedArgs;
+  try {
+    preParsed = parseFlags(forwarded);
+    const preCmd = preParsed.positional[0];
+    if (!preCmd || preCmd === "help" || preParsed.flags.has("help")) {
+      console.log(HELP_TEXT);
+      process.exit(0);
+    }
+    assertCommandFlags(preCmd, preParsed.flags);
+    assertCommandMaxPositional(preCmd, preParsed.positional);
+    if (!isKnownAdminCommand(preCmd)) {
+      throw new Error(`Unknown command: ${preCmd}\n\n${HELP_TEXT}`);
+    }
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+  const preCmd = preParsed.positional[0]!;
+  if (preCmd === "check-config") {
     try {
-      const { positional, flags } = parseFlags(forwarded);
-      if (flags.has("help")) {
-        console.log(HELP_TEXT);
-      } else {
-        assertCommandFlags("check-config", flags);
-        assertCommandMaxPositional("check-config", positional);
-        console.log(runCheckConfig(positional[1]));
-      }
+      console.log(runCheckConfig(preParsed.positional[1]));
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
       process.exitCode = 1;
     }
     process.exit(process.exitCode ?? 0);
   }
-  if (forwarded[0] === "inspect-assets") {
+  if (preCmd === "inspect-assets") {
     try {
-      const { positional, flags } = parseFlags(forwarded);
-      if (flags.has("help")) {
-        console.log(HELP_TEXT);
-      } else {
-        assertCommandFlags("inspect-assets", flags);
-        assertCommandMaxPositional("inspect-assets", positional);
-        const res = await runInspectAssets(positional[1], {
-          json: flags.has("json"),
-          configPath: flags.get("config"),
-          verifyMaps: flags.has("maps"),
-          verifyAllMaps: flags.has("all-maps"),
-        });
-        console.log(res.output);
-        if (!res.ok) process.exitCode = 1;
-      }
+      const res = await runInspectAssets(preParsed.positional[1], {
+        json: preParsed.flags.has("json"),
+        configPath: preParsed.flags.get("config"),
+        verifyMaps: preParsed.flags.has("maps"),
+        verifyAllMaps: preParsed.flags.has("all-maps"),
+        deep: preParsed.flags.has("deep"),
+      });
+      console.log(res.output);
+      if (!res.ok) process.exitCode = 1;
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    }
+    process.exit(process.exitCode ?? 0);
+  }
+  if (preCmd === "list-assets") {
+    try {
+      const limitRaw = preParsed.flags.get("limit");
+      const out = await runListAssets(preParsed.positional[1], {
+        prefix: preParsed.flags.get("prefix"),
+        assetsDir: preParsed.flags.get("assets-dir"),
+        encryptedOnly: preParsed.flags.has("encrypted"),
+        limit: limitRaw !== undefined ? requireInt(limitRaw, "--limit") : undefined,
+        json: preParsed.flags.has("json"),
+      });
+      console.log(out);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    }
+    process.exit(process.exitCode ?? 0);
+  }
+  if (preCmd === "export-asset") {
+    try {
+      const frameRaw = preParsed.flags.get("frame");
+      const colsRaw = preParsed.flags.get("cols");
+      const cellSizeRaw = preParsed.flags.get("cell-size");
+      const fpsRaw = preParsed.flags.get("fps");
+      const delayRaw = preParsed.flags.get("delay-ms");
+      const tickRaw = preParsed.flags.get("tick-ms");
+      const maxFramesRaw = preParsed.flags.get("max-frames");
+      const itemAnimTicksRaw = preParsed.flags.get("item-anim-ticks");
+      const maxCycleTicksRaw = preParsed.flags.get("max-cycle-ticks");
+      const loopRaw = preParsed.flags.get("loop");
+      const scaleRaw = preParsed.flags.get("scale");
+      const out = await runExportAsset(preParsed.positional[1], {
+        outPath: preParsed.flags.get("out"),
+        assetsDir: preParsed.flags.get("assets-dir"),
+        png: preParsed.flags.has("png"),
+        apng: preParsed.flags.has("apng"),
+        fps: fpsRaw !== undefined ? requireInt(fpsRaw, "--fps") : undefined,
+        delayMs: delayRaw !== undefined ? requireInt(delayRaw, "--delay-ms") : undefined,
+        tickMs: tickRaw !== undefined ? requireInt(tickRaw, "--tick-ms") : undefined,
+        maxFrames: maxFramesRaw !== undefined ? requireInt(maxFramesRaw, "--max-frames") : undefined,
+        itemAnimTicks:
+          itemAnimTicksRaw !== undefined ? requireInt(itemAnimTicksRaw, "--item-anim-ticks") : undefined,
+        maxCycleTicks:
+          maxCycleTicksRaw !== undefined ? requireInt(maxCycleTicksRaw, "--max-cycle-ticks") : undefined,
+        state: preParsed.flags.get("state"),
+        color: preParsed.flags.get("color"),
+        loop: loopRaw !== undefined ? requireInt(loopRaw, "--loop") : undefined,
+        scale: scaleRaw !== undefined ? requireInt(scaleRaw, "--scale") : undefined,
+        sheet: preParsed.flags.has("sheet"),
+        cols: colsRaw !== undefined ? requireInt(colsRaw, "--cols") : undefined,
+        cellSize: cellSizeRaw !== undefined ? requireInt(cellSizeRaw, "--cell-size") : undefined,
+        textured: preParsed.flags.has("textured"),
+        spawns: preParsed.flags.has("spawns"),
+        items: preParsed.flags.has("items"),
+        json: preParsed.flags.has("json"),
+        frame: frameRaw !== undefined ? requireInt(frameRaw, "--frame") : undefined,
+      });
+      console.log(out);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    }
+    process.exit(process.exitCode ?? 0);
+  }
+  if (preCmd === "export-map-catalog") {
+    try {
+      const startIdRaw = preParsed.flags.get("start-id");
+      const out = await runExportMapCatalog({
+        outPath: preParsed.flags.get("out"),
+        assetsDir: preParsed.flags.get("assets-dir"),
+        excludeDefaults: preParsed.flags.has("exclude-defaults"),
+        wrapConfig: preParsed.flags.has("wrap-config"),
+        startId: startIdRaw !== undefined ? requireInt(startIdRaw, "--start-id") : undefined,
+        json: preParsed.flags.has("json"),
+      });
+      console.log(out);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    }
+    process.exit(process.exitCode ?? 0);
+  }
+  if (preCmd === "render-font") {
+    try {
+      const scaleRaw = preParsed.flags.get("scale");
+      const padRaw = preParsed.flags.get("padding");
+      const out = runRenderFont(preParsed.positional[1], preParsed.positional[2], {
+        outPath: preParsed.flags.get("out"),
+        assetsDir: preParsed.flags.get("assets-dir"),
+        scale: scaleRaw !== undefined ? requireInt(scaleRaw, "--scale") : undefined,
+        fg: preParsed.flags.get("fg"),
+        outline: preParsed.flags.get("outline"),
+        bg: preParsed.flags.get("bg"),
+        padding: padRaw !== undefined ? requireInt(padRaw, "--padding") : undefined,
+      });
+      console.log(out);
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
       process.exitCode = 1;
@@ -1045,16 +2233,26 @@ if (import.meta.main) {
   }
 
   // Preserve documented precedence: --db > BNB_DB_PATH > BNB_CONFIG_FILE server.dbPath > default "data/bnb_tw34.db".
-  const cfg = loadConfig(explicitDbPath !== undefined ? { dbPath: explicitDbPath } : {});
+  // Validate config & merged catalogs BEFORE creating or opening SQLite so invalid BNB_CONFIG_FILE
+  // never leaves behind an empty database file or an unclosed DB handle.
+  let cfg: ReturnType<typeof loadConfig>;
+  let mergedCatalog: ReturnType<typeof mergeServerCatalogs>;
+  try {
+    cfg = loadConfig(explicitDbPath !== undefined ? { dbPath: explicitDbPath } : {});
+    mergedCatalog = mergeServerCatalogs(cfg);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
   const dbPath = cfg.dbPath;
+  const stackableItemIds = buildStackableItemIds(mergedCatalog.shopItems, cfg.economy.stackConsumables);
   // Never auto-seed WELCOME2026 during offline admin commands (preserves explicit delete-coupon).
   const db = new GameDatabase(dbPath, {
     seedWelcomeCoupon: false,
     argon2MemoryKb: cfg.argon2MemoryKb,
     argon2TimeCost: cfg.argon2TimeCost,
+    busyTimeoutMs: cfg.economy.dbBusyTimeoutMs,
   });
-  const mergedCatalog = mergeServerCatalogs(cfg);
-  const stackableItemIds = buildStackableItemIds(mergedCatalog.shopItems, cfg.economy.stackConsumables);
   try {
     const output = await runAdminCommand(db, forwarded, {
       stackableItemIds,

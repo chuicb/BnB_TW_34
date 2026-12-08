@@ -62,7 +62,7 @@ export function createLogger(opts: { format: LogFormat; verbose: boolean }): Log
             .map(([k, v]) => {
               const formatted =
                 typeof v === "string"
-                  ? v.replace(/[\r\n]+/g, " ")
+                  ? v.replace(/[\x00-\x1f\x7f]+/g, " ")
                   : typeof v === "bigint"
                     ? v.toString()
                     : safeJsonStringify(v);
@@ -70,7 +70,7 @@ export function createLogger(opts: { format: LogFormat; verbose: boolean }): Log
             })
             .join(" ")
         : "";
-    const line = `[${level.toUpperCase()}] ${event.replace(/[\r\n]+/g, " ")}${suffix}`;
+    const line = `[${level.toUpperCase()}] ${event.replace(/[\x00-\x1f\x7f]+/g, " ")}${suffix}`;
     if (level === "error") console.error(line);
     else if (level === "warn") console.warn(line);
     else console.log(line);

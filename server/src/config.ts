@@ -206,6 +206,14 @@ export interface EconomyConfig {
   maxGuildRequestsPerChar: number;
   /** Max saved shopping/egg basket entries per character in `basket_items` (1..128; default 64). */
   maxBasketItems: number;
+  /** Default map ID used for Square PK (`C->S 380`) and Square room shortcut (`C->S 390/391`) (1..MAX_U32; default 1 = Village10). */
+  squarePkMapId: number;
+  /** Free `C->S 113 subType=14` rescue-coin uses granted per occupied slot each battle round (0..255; default 3). */
+  freeRescuesPerRound: number;
+  /** Waiting-room vote-kick (`C->S 92`) ballot TTL in ms (5_000..300_000; default 30_000). */
+  voteKickTtlMs: number;
+  /** SQLite `PRAGMA busy_timeout` lock wait in ms (100..60_000; default 5_000). */
+  dbBusyTimeoutMs: number;
 }
 
 export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
@@ -244,6 +252,10 @@ export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
   maxGuildRequestsPerGuild: 200,
   maxGuildRequestsPerChar: 10,
   maxBasketItems: 64,
+  squarePkMapId: 1,
+  freeRescuesPerRound: 3,
+  voteKickTtlMs: 30_000,
+  dbBusyTimeoutMs: 5_000,
 };
 
 export interface RateLimitConfig {
@@ -293,6 +305,18 @@ export interface RateLimitConfig {
   writeWindowMs: number;
   /** Max mutating SQLite write requests per account within `writeWindowMs` (0 = unlimited; 0..10_000; default 60). */
   maxWritesPerWindow: number;
+  /** Sliding window in ms for per-account Square real-time actions (1_000..3_600_000; default 10_000). */
+  squareActionWindowMs: number;
+  /** Max Square real-time actions per account within `squareActionWindowMs` (0 = unlimited; 0..100_000; default 400). */
+  maxSquareActionsPerWindow: number;
+  /** Sliding window in ms for per-account waiting-room mutations (1_000..3_600_000; default 10_000). */
+  roomActionWindowMs: number;
+  /** Max waiting-room actions per account within `roomActionWindowMs` (0 = unlimited; 0..100_000; default 120). */
+  maxRoomActionsPerWindow: number;
+  /** Sliding window in ms for per-account real-time battle broadcast packets (1_000..3_600_000; default 10_000). */
+  battleActionWindowMs: number;
+  /** Max real-time battle broadcast packets per account within `battleActionWindowMs` (0 = unlimited; 0..100_000; default 600). */
+  maxBattleActionsPerWindow: number;
 }
 
 export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
@@ -319,6 +343,12 @@ export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
   maxUdpPacketsPerSec: 300,
   writeWindowMs: 10_000,
   maxWritesPerWindow: 60,
+  squareActionWindowMs: 10_000,
+  maxSquareActionsPerWindow: 400,
+  roomActionWindowMs: 10_000,
+  maxRoomActionsPerWindow: 120,
+  battleActionWindowMs: 10_000,
+  maxBattleActionsPerWindow: 600,
 };
 
 export interface ServerConfig {
@@ -367,6 +397,18 @@ export interface ServerConfig {
   enableChatFilter: boolean;
   /** Reject unknown mapIds in C->S 75 create room & C->S 86 select map when not in merged map catalog (opt-in; default false). */
   strictMapValidation: boolean;
+  /**
+   * Load authoritative `Map/*` + `TileInfoList` destructible/static tile collision grids from
+   * `<assetsDir>/Fx.idd(.zip)` on server start and enforce them in `C->S 134` brick rewards
+   * (opt-in; default false; safe fallback when `Fx.idx`/`.idd` is absent).
+   */
+  strictMapTileValidation: boolean;
+  /** Enforce C->S 93 start prerequisites (all non-host ready, min players, >=2 teams in PvP) with S->C 114 error codes (opt-in; default false). */
+  strictStartValidation: boolean;
+  /** Allow dev-mode passwordless C->S 4 Beanfun auto-login/registration (`BNB_ALLOW_BEANFUN_AUTO_LOGIN`; default true for local dev, set false on public servers). */
+  allowBeanfunAutoLogin: boolean;
+  /** Optional per-IP cap on ALL C->S 2/31 login Argon2id attempts per `loginFailWindowMs` (`0` = disabled; guards valid-password hash CPU floods). */
+  maxLoginsPerIpWindow: number;
   /** Optional path to an external JSON config override file (`BNB_CONFIG_FILE`). */
   configFile: string;
   /** Structured logging format ("text" | "json"; `BNB_LOG_FORMAT`, default "text"). */
@@ -443,10 +485,14 @@ function parseBoolEnv(name: string, fallback: boolean): boolean {
   return fallback;
 }
 
+const STRICT_ENV_INT_RE = /^[+-]?\d+$/;
+const STRICT_ENV_FLOAT_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
 function parseIntEnv(name: string, fallback: number, min = 0, max = 0x7fffffff): number {
   const raw = process.env[name];
   if (raw === undefined || raw.trim() === "") return fallback;
-  const n = Number(raw);
+  const trimmed = raw.trim();
+  const n = STRICT_ENV_INT_RE.test(trimmed) ? Number(trimmed) : Number.NaN;
   if (!Number.isInteger(n) || n < min || n > max) {
     warnConfig(
       "config.invalid_env",
@@ -461,7 +507,8 @@ function parseIntEnv(name: string, fallback: number, min = 0, max = 0x7fffffff):
 function parseFloatEnv(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name];
   if (raw === undefined || raw.trim() === "") return fallback;
-  const n = Number(raw);
+  const trimmed = raw.trim();
+  const n = STRICT_ENV_FLOAT_RE.test(trimmed) ? Number(trimmed) : Number.NaN;
   if (!Number.isFinite(n) || n < min || n > max) {
     warnConfig(
       "config.invalid_env",
@@ -509,9 +556,20 @@ export type ServerConfigOverrides = Omit<Partial<ServerConfig>, "economy" | "set
   rateLimits?: Partial<RateLimitConfig>;
 };
 
+function clampOverrideInt(raw: number | undefined, fallback: number, min: number, max: number): number {
+  if (raw === undefined) return fallback;
+  return Number.isFinite(raw) ? Math.max(min, Math.min(max, Math.trunc(raw))) : fallback;
+}
+
 export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig {
-  const envChannelPort = overrides.channelPort ?? parseIntEnv("BNB_CHANNEL_PORT", -1, 0, 65535);
-  const envSquarePort = overrides.squarePort ?? parseIntEnv("BNB_SQUARE_PORT", -1, 0, 65535);
+  const envChannelPort =
+    overrides.channelPort !== undefined
+      ? clampOverrideInt(overrides.channelPort, 3840, 0, 65535)
+      : parseIntEnv("BNB_CHANNEL_PORT", -1, 0, 65535);
+  const envSquarePort =
+    overrides.squarePort !== undefined
+      ? clampOverrideInt(overrides.squarePort, 3842, 0, 65535)
+      : parseIntEnv("BNB_SQUARE_PORT", -1, 0, 65535);
 
   const configFile = (overrides.configFile ?? process.env.BNB_CONFIG_FILE ?? "").trim();
   const ext = configFile
@@ -524,11 +582,26 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     : undefined;
   const extSrv = ext?.server ?? {};
 
-  const loginPort = overrides.loginPort ?? parseIntEnv("BNB_LOGIN_PORT", extSrv.loginPort ?? 3838, 0, 65535);
+  const loginPort = clampOverrideInt(
+    overrides.loginPort,
+    parseIntEnv("BNB_LOGIN_PORT", extSrv.loginPort ?? 3838, 0, 65535),
+    0,
+    65535,
+  );
   const channelPort = envChannelPort >= 0 ? envChannelPort : (extSrv.channelPort ?? 3840);
-  const shopPort = overrides.shopPort ?? parseIntEnv("BNB_SHOP_PORT", extSrv.shopPort ?? 3841, 0, 65535);
+  const shopPort = clampOverrideInt(
+    overrides.shopPort,
+    parseIntEnv("BNB_SHOP_PORT", extSrv.shopPort ?? 3841, 0, 65535),
+    0,
+    65535,
+  );
   const squarePort = envSquarePort >= 0 ? envSquarePort : (extSrv.squarePort ?? 3842);
-  const udpRelayPort = overrides.udpRelayPort ?? parseIntEnv("BNB_UDP_RELAY_PORT", extSrv.udpRelayPort ?? 3850, 0, 65535);
+  const udpRelayPort = clampOverrideInt(
+    overrides.udpRelayPort,
+    parseIntEnv("BNB_UDP_RELAY_PORT", extSrv.udpRelayPort ?? 3850, 0, 65535),
+    0,
+    65535,
+  );
 
   const publicIp = (
     overrides.publicIp ??
@@ -784,6 +857,30 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       }
       return v;
     })(),
+    squarePkMapId: clampOverrideInt(
+      overrides.economy?.squarePkMapId,
+      extEcon.squarePkMapId ?? DEFAULT_ECONOMY_CONFIG.squarePkMapId,
+      1,
+      0xffff_ffff,
+    ),
+    freeRescuesPerRound: clampOverrideInt(
+      overrides.economy?.freeRescuesPerRound,
+      extEcon.freeRescuesPerRound ?? DEFAULT_ECONOMY_CONFIG.freeRescuesPerRound,
+      0,
+      255,
+    ),
+    voteKickTtlMs: clampOverrideInt(
+      overrides.economy?.voteKickTtlMs,
+      extEcon.voteKickTtlMs ?? DEFAULT_ECONOMY_CONFIG.voteKickTtlMs,
+      5_000,
+      300_000,
+    ),
+    dbBusyTimeoutMs: clampOverrideInt(
+      overrides.economy?.dbBusyTimeoutMs,
+      extEcon.dbBusyTimeoutMs ?? DEFAULT_ECONOMY_CONFIG.dbBusyTimeoutMs,
+      100,
+      60_000,
+    ),
     guildInitialMemberLimit: (() => {
       const v =
         overrides.economy?.guildInitialMemberLimit ??
@@ -821,45 +918,59 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
 
   const extSettle = ext?.settlement ?? {};
   const settlement: SettlementConfig = {
-    winExp: overrides.settlement?.winExp ?? extSettle.winExp ?? DEFAULT_SETTLEMENT_CONFIG.winExp,
-    drawExp: overrides.settlement?.drawExp ?? extSettle.drawExp ?? DEFAULT_SETTLEMENT_CONFIG.drawExp,
-    loseExp: overrides.settlement?.loseExp ?? extSettle.loseExp ?? DEFAULT_SETTLEMENT_CONFIG.loseExp,
-    killExp: overrides.settlement?.killExp ?? extSettle.killExp ?? DEFAULT_SETTLEMENT_CONFIG.killExp,
-    winLucci: overrides.settlement?.winLucci ?? extSettle.winLucci ?? DEFAULT_SETTLEMENT_CONFIG.winLucci,
-    drawLucci: overrides.settlement?.drawLucci ?? extSettle.drawLucci ?? DEFAULT_SETTLEMENT_CONFIG.drawLucci,
-    loseLucci: overrides.settlement?.loseLucci ?? extSettle.loseLucci ?? DEFAULT_SETTLEMENT_CONFIG.loseLucci,
-    killLucci: overrides.settlement?.killLucci ?? extSettle.killLucci ?? DEFAULT_SETTLEMENT_CONFIG.killLucci,
-    guildMatchBonus:
-      overrides.settlement?.guildMatchBonus ??
-      extSettle.guildMatchBonus ??
-      DEFAULT_SETTLEMENT_CONFIG.guildMatchBonus,
-    winPoints: overrides.settlement?.winPoints ?? extSettle.winPoints ?? DEFAULT_SETTLEMENT_CONFIG.winPoints,
-    drawPoints: overrides.settlement?.drawPoints ?? extSettle.drawPoints ?? DEFAULT_SETTLEMENT_CONFIG.drawPoints,
-    losePoints: overrides.settlement?.losePoints ?? extSettle.losePoints ?? DEFAULT_SETTLEMENT_CONFIG.losePoints,
-    coupleWinPoints:
-      overrides.settlement?.coupleWinPoints ??
-      extSettle.coupleWinPoints ??
-      DEFAULT_SETTLEMENT_CONFIG.coupleWinPoints,
-    coupleDrawPoints:
-      overrides.settlement?.coupleDrawPoints ??
-      extSettle.coupleDrawPoints ??
-      DEFAULT_SETTLEMENT_CONFIG.coupleDrawPoints,
-    coupleLosePoints:
-      overrides.settlement?.coupleLosePoints ??
-      extSettle.coupleLosePoints ??
-      DEFAULT_SETTLEMENT_CONFIG.coupleLosePoints,
-    stageClearKillScore:
-      overrides.settlement?.stageClearKillScore ??
-      extSettle.stageClearKillScore ??
-      DEFAULT_SETTLEMENT_CONFIG.stageClearKillScore,
-    stageClearNpcScore:
-      overrides.settlement?.stageClearNpcScore ??
-      extSettle.stageClearNpcScore ??
-      DEFAULT_SETTLEMENT_CONFIG.stageClearNpcScore,
-    stageClearWaveScore:
-      overrides.settlement?.stageClearWaveScore ??
-      extSettle.stageClearWaveScore ??
-      DEFAULT_SETTLEMENT_CONFIG.stageClearWaveScore,
+    winExp: clampOverrideInt(overrides.settlement?.winExp, extSettle.winExp ?? DEFAULT_SETTLEMENT_CONFIG.winExp, 0, 100_000),
+    drawExp: clampOverrideInt(overrides.settlement?.drawExp, extSettle.drawExp ?? DEFAULT_SETTLEMENT_CONFIG.drawExp, 0, 100_000),
+    loseExp: clampOverrideInt(overrides.settlement?.loseExp, extSettle.loseExp ?? DEFAULT_SETTLEMENT_CONFIG.loseExp, 0, 100_000),
+    killExp: clampOverrideInt(overrides.settlement?.killExp, extSettle.killExp ?? DEFAULT_SETTLEMENT_CONFIG.killExp, 0, 100_000),
+    winLucci: clampOverrideInt(overrides.settlement?.winLucci, extSettle.winLucci ?? DEFAULT_SETTLEMENT_CONFIG.winLucci, 0, 1_000_000),
+    drawLucci: clampOverrideInt(overrides.settlement?.drawLucci, extSettle.drawLucci ?? DEFAULT_SETTLEMENT_CONFIG.drawLucci, 0, 1_000_000),
+    loseLucci: clampOverrideInt(overrides.settlement?.loseLucci, extSettle.loseLucci ?? DEFAULT_SETTLEMENT_CONFIG.loseLucci, 0, 1_000_000),
+    killLucci: clampOverrideInt(overrides.settlement?.killLucci, extSettle.killLucci ?? DEFAULT_SETTLEMENT_CONFIG.killLucci, 0, 1_000_000),
+    guildMatchBonus: clampOverrideInt(
+      overrides.settlement?.guildMatchBonus,
+      extSettle.guildMatchBonus ?? DEFAULT_SETTLEMENT_CONFIG.guildMatchBonus,
+      0,
+      255,
+    ),
+    winPoints: clampOverrideInt(overrides.settlement?.winPoints, extSettle.winPoints ?? DEFAULT_SETTLEMENT_CONFIG.winPoints, 0, 10_000),
+    drawPoints: clampOverrideInt(overrides.settlement?.drawPoints, extSettle.drawPoints ?? DEFAULT_SETTLEMENT_CONFIG.drawPoints, 0, 10_000),
+    losePoints: clampOverrideInt(overrides.settlement?.losePoints, extSettle.losePoints ?? DEFAULT_SETTLEMENT_CONFIG.losePoints, 0, 10_000),
+    coupleWinPoints: clampOverrideInt(
+      overrides.settlement?.coupleWinPoints,
+      extSettle.coupleWinPoints ?? DEFAULT_SETTLEMENT_CONFIG.coupleWinPoints,
+      0,
+      10_000,
+    ),
+    coupleDrawPoints: clampOverrideInt(
+      overrides.settlement?.coupleDrawPoints,
+      extSettle.coupleDrawPoints ?? DEFAULT_SETTLEMENT_CONFIG.coupleDrawPoints,
+      0,
+      10_000,
+    ),
+    coupleLosePoints: clampOverrideInt(
+      overrides.settlement?.coupleLosePoints,
+      extSettle.coupleLosePoints ?? DEFAULT_SETTLEMENT_CONFIG.coupleLosePoints,
+      0,
+      10_000,
+    ),
+    stageClearKillScore: clampOverrideInt(
+      overrides.settlement?.stageClearKillScore,
+      extSettle.stageClearKillScore ?? DEFAULT_SETTLEMENT_CONFIG.stageClearKillScore,
+      0,
+      1_000_000,
+    ),
+    stageClearNpcScore: clampOverrideInt(
+      overrides.settlement?.stageClearNpcScore,
+      extSettle.stageClearNpcScore ?? DEFAULT_SETTLEMENT_CONFIG.stageClearNpcScore,
+      0,
+      1_000_000,
+    ),
+    stageClearWaveScore: clampOverrideInt(
+      overrides.settlement?.stageClearWaveScore,
+      extSettle.stageClearWaveScore ?? DEFAULT_SETTLEMENT_CONFIG.stageClearWaveScore,
+      0,
+      1_000_000,
+    ),
     coupleRingThresholds: validateCoupleRingThresholds(
       overrides.settlement?.coupleRingThresholds ??
         extSettle.coupleRingThresholds ??
@@ -870,45 +981,78 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
 
   const extRl = ext?.rateLimits ?? {};
   const rateLimits: RateLimitConfig = {
-    loginWindowMs: overrides.rateLimits?.loginWindowMs ?? extRl.loginWindowMs ?? DEFAULT_RATE_LIMIT_CONFIG.loginWindowMs,
-    maxLoginFailsPerIp:
-      overrides.rateLimits?.maxLoginFailsPerIp ??
-      extRl.maxLoginFailsPerIp ??
-      DEFAULT_RATE_LIMIT_CONFIG.maxLoginFailsPerIp,
-    maxRegistersPerIp:
-      overrides.rateLimits?.maxRegistersPerIp ??
-      extRl.maxRegistersPerIp ??
-      DEFAULT_RATE_LIMIT_CONFIG.maxRegistersPerIp,
-    maxDupChecksPerIp:
-      overrides.rateLimits?.maxDupChecksPerIp ??
-      extRl.maxDupChecksPerIp ??
-      DEFAULT_RATE_LIMIT_CONFIG.maxDupChecksPerIp,
-    megaphoneCooldownMs:
-      overrides.rateLimits?.megaphoneCooldownMs ??
-      extRl.megaphoneCooldownMs ??
-      DEFAULT_RATE_LIMIT_CONFIG.megaphoneCooldownMs,
-    reportCooldownMs:
-      overrides.rateLimits?.reportCooldownMs ??
-      extRl.reportCooldownMs ??
-      DEFAULT_RATE_LIMIT_CONFIG.reportCooldownMs,
-    maxDailyQmarkClaims:
-      overrides.rateLimits?.maxDailyQmarkClaims ??
-      extRl.maxDailyQmarkClaims ??
-      DEFAULT_RATE_LIMIT_CONFIG.maxDailyQmarkClaims,
-    qmarkCooldownMs:
-      overrides.rateLimits?.qmarkCooldownMs ?? extRl.qmarkCooldownMs ?? DEFAULT_RATE_LIMIT_CONFIG.qmarkCooldownMs,
-    couponWindowMs:
-      overrides.rateLimits?.couponWindowMs ?? extRl.couponWindowMs ?? DEFAULT_RATE_LIMIT_CONFIG.couponWindowMs,
-    maxCouponsPerWindow:
-      overrides.rateLimits?.maxCouponsPerWindow ??
-      extRl.maxCouponsPerWindow ??
-      DEFAULT_RATE_LIMIT_CONFIG.maxCouponsPerWindow,
-    guildInviteTtlMs:
-      overrides.rateLimits?.guildInviteTtlMs ?? extRl.guildInviteTtlMs ?? DEFAULT_RATE_LIMIT_CONFIG.guildInviteTtlMs,
-    squareRoomCooldownMs:
-      overrides.rateLimits?.squareRoomCooldownMs ??
-      extRl.squareRoomCooldownMs ??
-      DEFAULT_RATE_LIMIT_CONFIG.squareRoomCooldownMs,
+    loginWindowMs: clampOverrideInt(
+      overrides.rateLimits?.loginWindowMs,
+      extRl.loginWindowMs ?? DEFAULT_RATE_LIMIT_CONFIG.loginWindowMs,
+      1_000,
+      3_600_000,
+    ),
+    maxLoginFailsPerIp: clampOverrideInt(
+      overrides.rateLimits?.maxLoginFailsPerIp,
+      extRl.maxLoginFailsPerIp ?? DEFAULT_RATE_LIMIT_CONFIG.maxLoginFailsPerIp,
+      1,
+      10_000,
+    ),
+    maxRegistersPerIp: clampOverrideInt(
+      overrides.rateLimits?.maxRegistersPerIp,
+      extRl.maxRegistersPerIp ?? DEFAULT_RATE_LIMIT_CONFIG.maxRegistersPerIp,
+      1,
+      10_000,
+    ),
+    maxDupChecksPerIp: clampOverrideInt(
+      overrides.rateLimits?.maxDupChecksPerIp,
+      extRl.maxDupChecksPerIp ?? DEFAULT_RATE_LIMIT_CONFIG.maxDupChecksPerIp,
+      1,
+      10_000,
+    ),
+    megaphoneCooldownMs: clampOverrideInt(
+      overrides.rateLimits?.megaphoneCooldownMs,
+      extRl.megaphoneCooldownMs ?? DEFAULT_RATE_LIMIT_CONFIG.megaphoneCooldownMs,
+      0,
+      3_600_000,
+    ),
+    reportCooldownMs: clampOverrideInt(
+      overrides.rateLimits?.reportCooldownMs,
+      extRl.reportCooldownMs ?? DEFAULT_RATE_LIMIT_CONFIG.reportCooldownMs,
+      0,
+      3_600_000,
+    ),
+    maxDailyQmarkClaims: clampOverrideInt(
+      overrides.rateLimits?.maxDailyQmarkClaims,
+      extRl.maxDailyQmarkClaims ?? DEFAULT_RATE_LIMIT_CONFIG.maxDailyQmarkClaims,
+      1,
+      10_000,
+    ),
+    qmarkCooldownMs: clampOverrideInt(
+      overrides.rateLimits?.qmarkCooldownMs,
+      extRl.qmarkCooldownMs ?? DEFAULT_RATE_LIMIT_CONFIG.qmarkCooldownMs,
+      0,
+      3_600_000,
+    ),
+    couponWindowMs: clampOverrideInt(
+      overrides.rateLimits?.couponWindowMs,
+      extRl.couponWindowMs ?? DEFAULT_RATE_LIMIT_CONFIG.couponWindowMs,
+      1_000,
+      3_600_000,
+    ),
+    maxCouponsPerWindow: clampOverrideInt(
+      overrides.rateLimits?.maxCouponsPerWindow,
+      extRl.maxCouponsPerWindow ?? DEFAULT_RATE_LIMIT_CONFIG.maxCouponsPerWindow,
+      1,
+      1_000,
+    ),
+    guildInviteTtlMs: clampOverrideInt(
+      overrides.rateLimits?.guildInviteTtlMs,
+      extRl.guildInviteTtlMs ?? DEFAULT_RATE_LIMIT_CONFIG.guildInviteTtlMs,
+      5_000,
+      86_400_000,
+    ),
+    squareRoomCooldownMs: clampOverrideInt(
+      overrides.rateLimits?.squareRoomCooldownMs,
+      extRl.squareRoomCooldownMs ?? DEFAULT_RATE_LIMIT_CONFIG.squareRoomCooldownMs,
+      0,
+      3_600_000,
+    ),
     chatWindowMs: (() => {
       const raw = overrides.rateLimits?.chatWindowMs ?? extRl.chatWindowMs ?? DEFAULT_RATE_LIMIT_CONFIG.chatWindowMs;
       return Number.isFinite(raw) ? Math.max(1_000, Math.min(3_600_000, Math.trunc(raw))) : DEFAULT_RATE_LIMIT_CONFIG.chatWindowMs;
@@ -973,6 +1117,42 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
         ? Math.max(0, Math.min(10_000, Math.trunc(raw)))
         : DEFAULT_RATE_LIMIT_CONFIG.maxWritesPerWindow;
     })(),
+    squareActionWindowMs: clampOverrideInt(
+      overrides.rateLimits?.squareActionWindowMs,
+      extRl.squareActionWindowMs ?? DEFAULT_RATE_LIMIT_CONFIG.squareActionWindowMs,
+      1_000,
+      3_600_000,
+    ),
+    maxSquareActionsPerWindow: clampOverrideInt(
+      overrides.rateLimits?.maxSquareActionsPerWindow,
+      extRl.maxSquareActionsPerWindow ?? DEFAULT_RATE_LIMIT_CONFIG.maxSquareActionsPerWindow,
+      0,
+      100_000,
+    ),
+    roomActionWindowMs: clampOverrideInt(
+      overrides.rateLimits?.roomActionWindowMs,
+      extRl.roomActionWindowMs ?? DEFAULT_RATE_LIMIT_CONFIG.roomActionWindowMs,
+      1_000,
+      3_600_000,
+    ),
+    maxRoomActionsPerWindow: clampOverrideInt(
+      overrides.rateLimits?.maxRoomActionsPerWindow,
+      extRl.maxRoomActionsPerWindow ?? DEFAULT_RATE_LIMIT_CONFIG.maxRoomActionsPerWindow,
+      0,
+      100_000,
+    ),
+    battleActionWindowMs: clampOverrideInt(
+      overrides.rateLimits?.battleActionWindowMs,
+      extRl.battleActionWindowMs ?? DEFAULT_RATE_LIMIT_CONFIG.battleActionWindowMs,
+      1_000,
+      3_600_000,
+    ),
+    maxBattleActionsPerWindow: clampOverrideInt(
+      overrides.rateLimits?.maxBattleActionsPerWindow,
+      extRl.maxBattleActionsPerWindow ?? DEFAULT_RATE_LIMIT_CONFIG.maxBattleActionsPerWindow,
+      0,
+      100_000,
+    ),
   };
 
   const starterItems: StarterItemDef[] = (
@@ -995,14 +1175,17 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     bindHost: (overrides.bindHost ?? nonEmptyEnv("BNB_BIND_HOST") ?? extSrv.bindHost ?? "0.0.0.0").trim(),
     publicIp,
     loginPort,
-    loginUdpPort:
-      overrides.loginUdpPort ??
+    loginUdpPort: clampOverrideInt(
+      overrides.loginUdpPort,
       parseIntEnv(
         "BNB_LOGIN_UDP_PORT",
         extSrv.loginUdpPort ?? (loginPort === 0 || loginPort >= 65535 ? 0 : loginPort + 1),
         0,
         65535,
       ),
+      0,
+      65535,
+    ),
     channelPort,
     shopPort,
     squarePort,
@@ -1013,16 +1196,30 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     enableOpenGmCommands:
       overrides.enableOpenGmCommands ??
       parseBoolEnv("BNB_OPEN_GM_COMMANDS", extSrv.enableOpenGmCommands ?? false),
-    maxConnections:
-      overrides.maxConnections ?? parseIntEnv("BNB_MAX_CONNECTIONS", extSrv.maxConnections ?? 2048, 0, 65535),
-    maxConnectionsPerIp:
-      overrides.maxConnectionsPerIp ??
+    maxConnections: clampOverrideInt(
+      overrides.maxConnections,
+      parseIntEnv("BNB_MAX_CONNECTIONS", extSrv.maxConnections ?? 2048, 0, 65535),
+      0,
+      65535,
+    ),
+    maxConnectionsPerIp: clampOverrideInt(
+      overrides.maxConnectionsPerIp,
       parseIntEnv("BNB_MAX_CONNECTIONS_PER_IP", extSrv.maxConnectionsPerIp ?? 64, 0, 65535),
-    idleTimeoutMs:
-      overrides.idleTimeoutMs ?? parseIntEnv("BNB_IDLE_TIMEOUT_MS", extSrv.idleTimeoutMs ?? 0, 0, 86_400_000),
-    maintenanceIntervalMs:
-      overrides.maintenanceIntervalMs ??
+      0,
+      65535,
+    ),
+    idleTimeoutMs: clampOverrideInt(
+      overrides.idleTimeoutMs,
+      parseIntEnv("BNB_IDLE_TIMEOUT_MS", extSrv.idleTimeoutMs ?? 0, 0, 86_400_000),
+      0,
+      86_400_000,
+    ),
+    maintenanceIntervalMs: clampOverrideInt(
+      overrides.maintenanceIntervalMs,
       parseIntEnv("BNB_MAINTENANCE_INTERVAL_MS", extSrv.maintenanceIntervalMs ?? 0, 0, 86_400_000),
+      0,
+      86_400_000,
+    ),
     seedWelcomeCoupon:
       overrides.seedWelcomeCoupon ?? parseBoolEnv("BNB_SEED_WELCOME_COUPON", extSrv.seedWelcomeCoupon ?? true),
     welcomeCoupon: (() => {
@@ -1062,29 +1259,69 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
         ),
       };
     })(),
-    matchLoadTimeoutMs:
-      overrides.matchLoadTimeoutMs ??
+    matchLoadTimeoutMs: clampOverrideInt(
+      overrides.matchLoadTimeoutMs,
       parseIntEnv("BNB_MATCH_LOAD_TIMEOUT_MS", extSrv.matchLoadTimeoutMs ?? 30_000, 100, 300_000),
-    matchReturnProbeMs:
-      overrides.matchReturnProbeMs ??
+      100,
+      300_000,
+    ),
+    matchReturnProbeMs: clampOverrideInt(
+      overrides.matchReturnProbeMs,
       parseIntEnv("BNB_MATCH_RETURN_PROBE_MS", extSrv.matchReturnProbeMs ?? 6_000, 50, 60_000),
-    matchForceReturnMs:
-      overrides.matchForceReturnMs ??
+      50,
+      60_000,
+    ),
+    matchForceReturnMs: clampOverrideInt(
+      overrides.matchForceReturnMs,
       parseIntEnv("BNB_MATCH_FORCE_RETURN_MS", extSrv.matchForceReturnMs ?? 15_000, 100, 300_000),
-    minPasswordLength:
-      overrides.minPasswordLength ?? parseIntEnv("BNB_MIN_PASSWORD_LEN", extSrv.minPasswordLength ?? 1, 1, 128),
-    argon2MemoryKb:
-      overrides.argon2MemoryKb ??
+      100,
+      300_000,
+    ),
+    minPasswordLength: clampOverrideInt(
+      overrides.minPasswordLength,
+      parseIntEnv("BNB_MIN_PASSWORD_LEN", extSrv.minPasswordLength ?? 1, 1, 128),
+      1,
+      128,
+    ),
+    argon2MemoryKb: clampOverrideInt(
+      overrides.argon2MemoryKb,
       parseIntEnv("BNB_ARGON2_MEMORY_KB", extSrv.argon2MemoryKb ?? 4096, 4096, 1_048_576),
-    argon2TimeCost:
-      overrides.argon2TimeCost ?? parseIntEnv("BNB_ARGON2_TIME_COST", extSrv.argon2TimeCost ?? 1, 1, 20),
+      4096,
+      1_048_576,
+    ),
+    argon2TimeCost: clampOverrideInt(
+      overrides.argon2TimeCost,
+      parseIntEnv("BNB_ARGON2_TIME_COST", extSrv.argon2TimeCost ?? 1, 1, 20),
+      1,
+      20,
+    ),
     enableChatFilter:
       overrides.enableChatFilter ?? parseBoolEnv("BNB_ENABLE_CHAT_FILTER", extSrv.enableChatFilter ?? false),
     strictMapValidation:
       overrides.strictMapValidation ?? parseBoolEnv("BNB_STRICT_MAP_VALIDATION", extSrv.strictMapValidation ?? false),
+    strictMapTileValidation:
+      overrides.strictMapTileValidation ??
+      parseBoolEnv("BNB_STRICT_MAP_TILE_VALIDATION", extSrv.strictMapTileValidation ?? false),
+    strictStartValidation:
+      overrides.strictStartValidation ??
+      parseBoolEnv("BNB_STRICT_START_VALIDATION", extSrv.strictStartValidation ?? false),
+    allowBeanfunAutoLogin:
+      overrides.allowBeanfunAutoLogin ??
+      parseBoolEnv("BNB_ALLOW_BEANFUN_AUTO_LOGIN", extSrv.allowBeanfunAutoLogin ?? true),
+    maxLoginsPerIpWindow: clampOverrideInt(
+      overrides.maxLoginsPerIpWindow,
+      parseIntEnv("BNB_MAX_LOGINS_PER_IP_WINDOW", extSrv.maxLoginsPerIpWindow ?? 0, 0, 100_000),
+      0,
+      100_000,
+    ),
     configFile,
     logFormat,
-    metricsPort: overrides.metricsPort ?? parseIntEnv("BNB_METRICS_PORT", extSrv.metricsPort ?? -1, -1, 65535),
+    metricsPort: clampOverrideInt(
+      overrides.metricsPort,
+      parseIntEnv("BNB_METRICS_PORT", extSrv.metricsPort ?? -1, -1, 65535),
+      -1,
+      65535,
+    ),
     metricsHost: (overrides.metricsHost ?? nonEmptyEnv("BNB_METRICS_HOST") ?? extSrv.metricsHost ?? "127.0.0.1").trim(),
     metricsToken: (overrides.metricsToken ?? process.env.BNB_METRICS_TOKEN ?? "").trim(),
     economy,
@@ -1159,12 +1396,24 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
 export function collectInsecureConfigWarnings(config: ServerConfig): string[] {
   const warnings: string[] = [];
   if (config.enableOpenGmCommands) {
-    warnings.push("BNB_OPEN_GM_COMMANDS=true grants /lucci, /cash, /notice to every authenticated player");
+    warnings.push(
+      "BNB_OPEN_GM_COMMANDS=true grants /lucci, /cash, /notice, /kick, /ban, /unban, /give, /who, /help to every authenticated player",
+    );
+  }
+  if (config.metricsPort >= 0 && !isLoopbackHost(config.metricsHost) && !config.metricsToken) {
+    warnings.push(
+      `HTTP /metrics is bound to non-loopback ${config.metricsHost}:${config.metricsPort} without BNB_METRICS_TOKEN`,
+    );
   }
   const exposed = !isLoopbackHost(config.bindHost) || !isLoopbackHost(config.publicIp);
   if (exposed) {
     if (config.autoRegister) {
       warnings.push("BNB_AUTO_REGISTER=true allows automatic account creation on login (set false in production)");
+    }
+    if (config.allowBeanfunAutoLogin) {
+      warnings.push(
+        "BNB_ALLOW_BEANFUN_AUTO_LOGIN=true allows passwordless C->S 4 Beanfun auto-login/registration (set false in production)",
+      );
     }
     if (config.minPasswordLength < 6) {
       warnings.push(`BNB_MIN_PASSWORD_LEN=${config.minPasswordLength} allows weak passwords (recommend >= 6)`);

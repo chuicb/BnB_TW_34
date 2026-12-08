@@ -24,23 +24,25 @@
  */
 
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
-import { toClientGuildGrade, TW_TZ_OFFSET_MS, writeInventoryItem, writeUserSummary } from "../codec/structs.ts";
+import {
+  clampCoupleRingLevel,
+  clampFiniteUInt,
+  toClientGuildGrade,
+  TW_TZ_OFFSET_MS,
+  writeInventoryItem,
+  writeUserSummary,
+} from "../codec/structs.ts";
 import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER, ipv4ToHostU32 } from "../config.ts";
 import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import { type InventoryRow, isInventoryEquipped, isInventoryExpired, PERMANENT_BAN_THRESHOLD_MS } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
-import type { WorldState } from "../state/world.ts";
+import { foldAsciiLower, type WorldState } from "../state/world.ts";
 import { normIp } from "../util/net.ts";
 import { sendSystemNotice } from "./common.ts";
 import { sendRoomListPage } from "./lobby.ts";
 import { leaveCurrentRoom } from "./room.ts";
 import { abortIncomingCoupleProposals } from "./social.ts";
 import { leaveSquare, sendSquareBootstrap } from "./square.ts";
-
-/** Fold ASCII `A-Z` to `a-z` only, matching SQLite's built-in `COLLATE NOCASE` (preserving CP950 fullwidth `Ａ`/`ａ`). */
-function foldAsciiLower(s: string): string {
-  return s.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
-}
 
 /** Clear transient per-socket invite / return-to-room ACL state so re-auth or kicks never leak bypass tokens. */
 function clearSessionInviteAcl(s: ClientSession): void {
@@ -233,7 +235,7 @@ export async function handleLoginAuth(
 
   const now = Date.now();
   const clientIp = normIp(session.remoteAddress) || "unknown";
-  if (isLoginRateLimited(world, clientIp, now)) {
+  if (isLoginRateLimited(world, clientIp, now) || !world.allowLoginAttemptForIp(clientIp, now)) {
     sendLoginFail(session, 1);
     return;
   }
@@ -250,8 +252,8 @@ export async function handleLoginAuth(
     }
   }
 
-  // Reserve per-IP registration quota atomically ONLY for genuinely missing accounts eligible for auto-register,
-  // so existing users on the same NAT IP can still log in while preventing unbounded CS 2/31 account creation.
+  // Identify genuinely missing accounts eligible for auto-register; reserve per-IP registration quota
+  // ONLY AFTER existing slots pass Argon2id/ban verification so a failing 2P existing slot never burns IP quota.
   const pendingAutoRegs = new Set<string>();
   if (world.config.autoRegister) {
     for (const c of creds) {
@@ -265,8 +267,6 @@ export async function handleLoginAuth(
       }
     }
   }
-  const autoRegQuotaOk =
-    pendingAutoRegs.size === 0 || allowRegisterForIp(world, clientIp, Date.now(), pendingAutoRegs.size);
 
   type VerifiedEntry = {
     account: ClientSession["players"][number]["account"];
@@ -294,8 +294,13 @@ export async function handleLoginAuth(
     // Treat far-future bans (>= PERMANENT_BAN_THRESHOLD_MS) as permanent (0, 0); display month/day in TW time (UTC+8).
     if (until && Number.isFinite(until) && until - Date.now() < PERMANENT_BAN_THRESHOLD_MS) {
       const dt = new Date(until + TW_TZ_OFFSET_MS);
-      ban.u16(dt.getUTCMonth() + 1);
-      ban.u16(dt.getUTCDate());
+      if (Number.isFinite(dt.getTime())) {
+        ban.u16(dt.getUTCMonth() + 1);
+        ban.u16(dt.getUTCDate());
+      } else {
+        ban.u16(0);
+        ban.u16(0);
+      }
     } else {
       ban.u16(0);
       ban.u16(0);
@@ -309,7 +314,7 @@ export async function handleLoginAuth(
   const existingIndices: number[] = [];
   const autoRegIndices: number[] = [];
   for (let i = 0; i < creds.length; i++) {
-    if (autoRegQuotaOk && pendingAutoRegs.has(foldAsciiLower(creds[i]!.username))) {
+    if (pendingAutoRegs.has(foldAsciiLower(creds[i]!.username))) {
       autoRegIndices.push(i);
     } else {
       existingIndices.push(i);
@@ -330,6 +335,21 @@ export async function handleLoginAuth(
       return;
     }
     verifiedBySlot[idx] = { account: res.account, character: res.character };
+  }
+
+  // Reserve per-IP registration quota only once all existing 1P/2P slots have verified cleanly.
+  if (autoRegIndices.length > 0 && !allowRegisterForIp(world, clientIp, Date.now(), pendingAutoRegs.size)) {
+    const firstIdx = autoRegIndices[0]!;
+    const firstCred = creds[firstIdx]!;
+    const res = await world.db.verifyLogin(firstCred.username, firstCred.password, false);
+    if (!res.ok) {
+      emitAuthFailure(firstIdx, res);
+      return;
+    }
+    // Concurrent race: account was just created by another socket during the await above.
+    recordLoginFailure(world, clientIp, Date.now());
+    sendLoginFail(session, 1);
+    return;
   }
 
   // Reject ASCII case-insensitive duplicate new usernames in 2P before inserting either row into SQLite.
@@ -417,7 +437,7 @@ export async function handleLoginAuth(
     w.str(p.account.username); // f9: accountName (sub_6622D2, unconditional!)
     w.u32(0); // f10: vipHours (sub_676A78)
     w.u8(0); // f11: vipAllMapPass (sub_5CD8AE)
-    w.u16(Math.max(0, Math.min(0xffff, Math.trunc(ch.level)))); // f12: level (sub_676A5F)
+    w.u16(clampFiniteUInt(ch.level, 0xffff)); // f12: level (sub_676A5F)
     w.u8(0); // f13: flagA (sub_676A06)
     // HasFlag(30) TW=True: 2 x u16 (CA.exe.c L410988..410992 & L413495..413499)
     //   f14a -> sub_4DC7EC: guildState (0=none, 1=pending join request, 2=member)
@@ -505,7 +525,7 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
         if (validTw && r.remaining === 0) {
           const w = PacketWriter.withOpcode(6, 3);
           if (session.primary) {
-            if (mode === 2 && !session.players[1]) {
+            if ((mode === 2 && !session.players[1]) || n1.length < 2 || (mode === 2 && n2.length < 2)) {
               w.u8(1);
               session.send(w);
               return;
@@ -516,6 +536,13 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
               return;
             }
           } else {
+            // Beanfun TW nickname creation without password is a dev-mode stub: reject immediately when disabled
+            // before touching IP dup-check/register quotas or running DB uniqueness queries (no quota burn / timing leak).
+            if (!world.config.allowBeanfunAutoLogin) {
+              w.u8(1);
+              session.send(w);
+              return;
+            }
             const clientIp = normIp(session.remoteAddress) || "unknown";
             if (!allowDupCheckForIp(world, clientIp, Date.now())) {
               w.u8(1);
@@ -592,11 +619,19 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
               session.send(w);
               return;
             }
-            world.syncCharacterCache(primary.character.id);
-            world.updateAuthTokenNickname(primary.character.id, primary.character.nickname);
-            if (secondary) {
-              world.syncCharacterCache(secondary.character.id);
-              world.updateAuthTokenNickname(secondary.character.id, secondary.character.nickname);
+            const invTargets = new Set<ClientSession>();
+            const syncRenamed = (charId: number): void => {
+              const fresh = world.syncCharacterCache(charId);
+              if (fresh) world.updateAuthTokenNickname(charId, fresh.nickname);
+              for (const svc of ["channel", "shop"] as const) {
+                const live = world.findOnlineOnService(charId, svc);
+                if (live && !live.closed && world.isActiveGameplaySession(live)) invTargets.add(live);
+              }
+            };
+            syncRenamed(primary.character.id);
+            if (secondary) syncRenamed(secondary.character.id);
+            for (const targetSess of invTargets) {
+              sendFullInventory(world, targetSess);
             }
           } else {
             const clientIp = normIp(session.remoteAddress) || "unknown";
@@ -701,7 +736,7 @@ export async function handleSecondaryAuth(
   };
   const now = Date.now();
   const clientIp = normIp(session.remoteAddress) || "unknown";
-  if (isLoginRateLimited(world, clientIp, now)) {
+  if (isLoginRateLimited(world, clientIp, now) || !world.allowLoginAttemptForIp(clientIp, now)) {
     sendCode(3); // NCBlackByFail
     return;
   }
@@ -834,19 +869,27 @@ export async function handleChangePassword(
   }
   const formatOk =
     newPwd.length >= world.config.minPasswordLength && newPwd.length <= 128 && oldPwd.length <= 128;
-  if (formatOk && !world.allowPasswordChange(p.account.id, now)) {
+  if (!formatOk) {
+    if (!world.allowQueryBurst(p.account.id, now)) return;
     const w = PacketWriter.withOpcode(37, 3);
     w.u8(1);
     session.send(w);
     return;
   }
-  const ok = formatOk && (await world.db.verifyAccountPassword(p.account.id, oldPwd));
-  if (formatOk && !ok) {
+  if (!world.allowPasswordChange(p.account.id, now)) {
+    const w = PacketWriter.withOpcode(37, 3);
+    w.u8(1);
+    session.send(w);
+    return;
+  }
+  const ok = await world.db.verifyAccountPassword(p.account.id, oldPwd);
+  if (!ok) {
     recordLoginFailure(world, clientIp, Date.now());
   }
   if (session.closed) return;
   if (ok) {
     await world.db.updatePassword(p.account.id, newPwd);
+    world.syncAccountCache(p.account.id);
     // Always invalidate other authTokens once DB password changes, even if this socket disconnected mid-await.
     if (session.closed) {
       world.revokeAuthTokensForAccount(p.account.id);
@@ -1064,19 +1107,20 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
       return;
     }
     seenAccountIds.add(account.id);
-    // On channel sockets, if tok.targetChannelId still points to the Square sentinel (99 / isSquare),
-    // restore the player's last real channel so post-Square reconnects & PK joins land in a valid channel.
-    const tgtDef = world.getChannel(tok.targetChannelId);
-    if (session.service === "channel" && (!tgtDef || tgtDef.isSquare)) {
-      const prevDef = tok.previousChannelId ? world.getChannel(tok.previousChannelId) : undefined;
-      const fallback = prevDef && !prevDef.isSquare ? prevDef : defaultBattleCh;
-      targetChannelId = fallback?.id ?? 1;
-      targetChannelType = fallback?.channelType ?? 1;
-      tok.targetChannelId = targetChannelId;
-      tok.targetChannelType = targetChannelType;
-    } else {
-      targetChannelId = tok.targetChannelId;
-      targetChannelType = tok.targetChannelType;
+    // Derive target channel from the primary player (entries[0]) so a stale 2P token never overrides
+    // 1P's selection. On channel sockets, if 1P's targetChannelId still points to the Square sentinel
+    // (99 / isSquare), restore 1P's last real channel without mutating tokens prior to ACL validation.
+    if (authed.length === 0) {
+      const tgtDef = world.getChannel(tok.targetChannelId);
+      if (session.service === "channel" && (!tgtDef || tgtDef.isSquare)) {
+        const prevDef = tok.previousChannelId ? world.getChannel(tok.previousChannelId) : undefined;
+        const fallback = prevDef && !prevDef.isSquare ? prevDef : defaultBattleCh;
+        targetChannelId = fallback?.id ?? 1;
+        targetChannelType = fallback?.channelType ?? 1;
+      } else {
+        targetChannelId = tok.targetChannelId;
+        targetChannelType = tok.targetChannelType;
+      }
     }
     authed.push({ authKey: tok.authKey, account, character });
   }
@@ -1177,6 +1221,13 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
 
   session.channelId = targetChannelId;
   session.channelType = targetChannelType;
+  for (const pl of authed) {
+    const tok = world.authTokens.get(pl.authKey);
+    if (tok) {
+      tok.targetChannelId = targetChannelId;
+      tok.targetChannelType = targetChannelType;
+    }
+  }
   session.channelInitSynced = false;
   sendChannelBootstrap(world, session);
 }
@@ -1201,7 +1252,7 @@ export function sendChannelBootstrap(world: WorldState, session: ClientSession):
   for (const p of session.players) {
     const c = p.character;
     const couple = world.db.getCouple(c.id);
-    p19.u16(Math.min(0xffff, Math.max(0, Math.trunc(c.level)))); // f1: level (sub_676A5F)
+    p19.u16(clampFiniteUInt(c.level, 0xffff)); // f1: level (sub_676A5F)
     p19.u8(c.gender); // f2: (sub_676879)
     p19.u32(c.exp); // f3: (sub_676895)
     p19.u8(0); // f4: (sub_6768B1)
@@ -1215,7 +1266,7 @@ export function sendChannelBootstrap(world: WorldState, session: ClientSession):
     p19.u8(0); // f12: (sub_60D785)
     p19.u8(1); // f13: walletMult (sub_5848BD; 1 -> 3,000,000 Lucci cap)
     p19.str(c.nickname); // f14: (sub_676F6B)
-    p19.u8(couple ? couple.ring_level : 0); // f15: coupleRingLevel (+560, cf. sub_63FA88)
+    p19.u8(couple ? clampCoupleRingLevel(couple.ring_level) : 0); // f15: coupleRingLevel (+560, cf. sub_63FA88)
     p19.u8(couple ? 1 : 0); // f16: coupleState (+562, cf. sub_63FA88)
     p19.u32(c.guild_id); // f17: (sub_676BB6)
   }
@@ -1273,13 +1324,19 @@ export function sendItemCatalog(world: WorldState, session: ClientSession): void
   session.send(p64);
 }
 
-/** S->C 196 (sub_619550): u8 playerCnt, playerCnt * (u32 itemCnt, InventoryItem[]). */
+/**
+ * S->C 196 (sub_619550): u8 playerCnt, playerCnt * (u32 itemCnt, InventoryItem[]).
+ * Filters out already-expired timed items so they neither waste packet budget nor show ghost rows.
+ * Note: CA.exe S->C 191 (sub_6196DC) only updates existing UIDs via sub_604ECE and cannot insert new items,
+ * so multi-packet chunking cannot append overflow items; log a warning if an extreme inventory still truncates.
+ */
 export function sendFullInventory(world: WorldState, session: ClientSession): void {
+  const now = Date.now();
   const p196 = PacketWriter.withOpcode(196, 3);
   p196.u8(session.players.length);
   const perPlayerBudget = Math.floor((MAX_RX_PACKET_LEN - 256) / Math.max(1, session.players.length));
   for (const p of session.players) {
-    const all = world.db.getInventory(p.character.id);
+    const all = world.db.getInventory(p.character.id, { excludeExpired: true, now });
     // Guard against exceeding CA.exe MAX_RX_PACKET_LEN (131,070 B) on huge inventories.
     const fitted: typeof all = [];
     let used = 4;
@@ -1289,12 +1346,36 @@ export function sendFullInventory(world: WorldState, session: ClientSession): vo
       fitted.push(it);
       used += est;
     }
+    if (fitted.length < all.length) {
+      world.logger.warn("inventory.truncated", {
+        charId: p.character.id,
+        total: all.length,
+        sent: fitted.length,
+        perPlayerBudget,
+      });
+    }
     p196.u32(fitted.length);
     for (const it of fitted) {
-      writeInventoryItem(p196, it);
+      writeInventoryItem(p196, it, now);
     }
   }
   session.send(p196);
+}
+
+/** Push `S->C 196` full inventory refresh to any live sibling `channel`/`shop` session carrying `charId`. */
+export function syncSiblingInventory(
+  world: WorldState,
+  charId: number,
+  excludeSession?: ClientSession,
+): void {
+  const sent = new Set<ClientSession>();
+  for (const svc of ["channel", "shop"] as const) {
+    const live = world.findOnlineOnService(charId, svc);
+    if (live && live !== excludeSession && !live.closed && world.isActiveGameplaySession(live) && !sent.has(live)) {
+      sent.add(live);
+      sendFullInventory(world, live);
+    }
+  }
 }
 
 /** S->C 198 (sub_61B9DB): u8 playerCnt, playerCnt * 8 * (u32 itemId, str text). */
@@ -1310,6 +1391,22 @@ export function sendFullMacros(world: WorldState, session: ClientSession): void 
     }
   }
   session.send(p198);
+}
+
+/** Push `S->C 198` quick-voice macros refresh to any live sibling `channel`/`shop` session carrying `charId`. */
+export function syncSiblingMacros(
+  world: WorldState,
+  charId: number,
+  excludeSession?: ClientSession,
+): void {
+  const sent = new Set<ClientSession>();
+  for (const svc of ["channel", "shop"] as const) {
+    const live = world.findOnlineOnService(charId, svc);
+    if (live && live !== excludeSession && !live.closed && world.isActiveGameplaySession(live) && !sent.has(live)) {
+      sent.add(live);
+      sendFullMacros(world, live);
+    }
+  }
 }
 
 /** C->S 82: client requests initial lobby room list & self-info after S->C 78. */
@@ -1429,8 +1526,10 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
       return;
     }
     seenAccountIds.add(account.id);
-    targetChannelId = tok.targetChannelId;
-    targetChannelType = tok.targetChannelType;
+    if (authed.length === 0) {
+      targetChannelId = tok.targetChannelId;
+      targetChannelType = tok.targetChannelType;
+    }
     authed.push({ authKey: tok.authKey, account, character });
   }
   if (r.remaining >= 1) r.u8(); // subParam

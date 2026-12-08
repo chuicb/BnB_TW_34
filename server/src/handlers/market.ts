@@ -21,14 +21,34 @@ import { isInventoryEquipped, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { pushShopLucci } from "./common.ts";
-import { sendFullInventory } from "./login.ts";
+import { sendFullInventory, syncSiblingInventory } from "./login.ts";
+import { isTitleTicketDef, syncCharacterCustomTitle, syncOnlineCharacterInventory } from "./shop.ts";
+
+/**
+ * Reclaim expired UserMarket listings across ALL sellers and push live `S->C 196` inventory
+ * snapshots to every online seller whose expired listing was returned to inventory.
+ */
+function reclaimAndSyncExpiredMarket(
+  world: WorldState,
+  now = Date.now(),
+  excludeSession?: ClientSession,
+): number {
+  const { count, sellerIds } = world.db.reclaimExpiredMarketListingsDetailed(now, world.stackableItemIds);
+  if (sellerIds.length > 0) {
+    for (const sellerId of sellerIds) {
+      syncOnlineCharacterInventory(world, sellerId, excludeSession);
+    }
+  }
+  return count;
+}
 
 /** C->S 321 / 327: Enter market -> S->C 281 (myLucci) + S->C 282 (claimable) + S->C 291 (active listings). */
 export function handleMarketEnter(world: WorldState, session: ClientSession): void {
   const p = session.primary;
   if (!p) return;
   if (!world.allowQueryBurst(p.account.id)) return;
-  const reclaimed = world.db.reclaimExpiredMarketListings(Date.now(), world.stackableItemIds);
+  const now = Date.now();
+  const { count: reclaimed, sellerIds } = world.db.reclaimExpiredMarketListingsDetailed(now, world.stackableItemIds);
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
 
@@ -48,7 +68,15 @@ export function handleMarketEnter(world: WorldState, session: ClientSession): vo
   p291.u32(0);
   session.send(p291);
 
-  if (reclaimed > 0) sendFullInventory(world, session);
+  if (reclaimed > 0) {
+    const callerAffected = session.players.some((pl) => sellerIds.includes(pl.character.id));
+    if (callerAffected) {
+      sendFullInventory(world, session);
+    }
+    for (const sellerId of sellerIds) {
+      syncOnlineCharacterInventory(world, sellerId, callerAffected ? session : undefined);
+    }
+  }
 }
 
 /** C->S 328 (L421575: u8 mainCat, u8 subCat, u16 page, u8 sortType): Browse market -> S->C 283. */
@@ -60,12 +88,14 @@ export function handleMarketBrowse(world: WorldState, session: ClientSession, r:
   const subCat = r.u8();
   const page = r.u16();
   const sortType = r.remaining >= 1 ? r.u8() : 0;
+  const now = Date.now();
+  reclaimAndSyncExpiredMarket(world, now);
   const listings = world.db.browseMarket(mainCat, subCat, page, 20, sortType, world.stackableItemIds);
   const w = PacketWriter.withOpcode(283, 3);
   w.u8(mainCat);
   w.u8(subCat);
   w.u16(listings.length);
-  for (const l of listings) writeMarketItem(w, l);
+  for (const l of listings) writeMarketItem(w, l, now);
   session.send(w);
 }
 
@@ -84,6 +114,7 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
     return;
   }
   const now = Date.now();
+  reclaimAndSyncExpiredMarket(world, now);
   let owner = p;
   let inv =
     world.db.getUnequippedInventoryByItemId(p.character.id, idOrItemId, now) ??
@@ -125,20 +156,26 @@ export function handleMarketList(world: WorldState, session: ClientSession, r: P
     session.send(w);
     return;
   }
+  if (isTitleTicketDef(def)) {
+    syncCharacterCustomTitle(world, owner.character.id, now);
+  }
   w.u16(0);
   w.u32(created.item_id); // sub_5E08D6: passed to sub_604DAE(inv, v18) & sub_61C8CF(catalog, v18)
   session.send(w);
   sendFullInventory(world, session);
+  syncSiblingInventory(world, owner.character.id, session);
 }
 
 /** C->S 330 (sub_5DB948: u32 listingId): Cancel own listing -> S->C 285 (sub_5E0AFE: u16 res, u32 itemId). */
 export function handleMarketCancel(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.isAuthenticated || !session.primary || r.remaining < 4) return;
   if (!world.allowWriteBurst(session.primary.account.id)) return;
+  reclaimAndSyncExpiredMarket(world, Date.now());
   const listingOrItemId = r.u32();
   // Prefer exact primary-key listing.id across ALL local players (1P/2P) before falling back to item_id,
   // so 1P holding item_id === 2P's listing.id never cancels the wrong player's listing.
   let cancelled: { ok: boolean; itemId: number } = { ok: false, itemId: 0 };
+  let cancelledCharId = 0;
   for (const allowFallback of [false, true]) {
     for (const pl of session.players) {
       const attempt = world.db.cancelMarketListing(
@@ -149,6 +186,7 @@ export function handleMarketCancel(world: WorldState, session: ClientSession, r:
       );
       if (attempt.ok) {
         cancelled = attempt;
+        cancelledCharId = pl.character.id;
         break;
       }
     }
@@ -158,7 +196,10 @@ export function handleMarketCancel(world: WorldState, session: ClientSession, r:
   w.u16(cancelled.ok ? 0 : -21 & 0xffff); // sub_5DFE6D: -21 = UMErrInvalidSellingItem
   w.u32(cancelled.ok ? cancelled.itemId : 0); // sub_5E0AFE: passed to sub_604DAE & sub_61C8CF
   session.send(w);
-  if (cancelled.ok) sendFullInventory(world, session);
+  if (cancelled.ok) {
+    sendFullInventory(world, session);
+    if (cancelledCharId > 0) syncSiblingInventory(world, cancelledCharId, session);
+  }
 }
 
 /** C->S 331 (L420132: str keyword, u16 page, u8 sortType): Search market -> S->C 286. */
@@ -178,10 +219,12 @@ export function handleMarketSearch(world: WorldState, session: ClientSession, r:
           return world.shopItems.filter((it) => it.name.toLowerCase().includes(itemKeyword)).map((it) => it.itemId);
         })()
       : [];
+  const now = Date.now();
+  reclaimAndSyncExpiredMarket(world, now);
   const listings = world.db.searchMarket(rawKeyword, matchingItemIds, page, 20, sortType, world.stackableItemIds);
   const w = PacketWriter.withOpcode(286, 3);
   w.u16(listings.length);
-  for (const l of listings) writeMarketItem(w, l);
+  for (const l of listings) writeMarketItem(w, l, now);
   session.send(w);
 }
 
@@ -198,8 +241,7 @@ export function handleMarketClaim(world: WorldState, session: ClientSession, r: 
   if (!p) return;
   if (!world.allowWriteBurst(p.account.id)) return;
   const { claimed, remaining } = world.db.claimMarketProceeds(p.character.id, amountOrListingId);
-  world.syncCharacterCache(p.character.id);
-  const ch = world.db.getCharacterById(p.character.id) ?? p.character;
+  const ch = world.syncCharacterCache(p.character.id) ?? p.character;
   p.character = ch;
 
   const w = PacketWriter.withOpcode(287, 3);
@@ -237,6 +279,7 @@ export function handleMarketBuy(world: WorldState, session: ClientSession, r: Pa
   const p = session.primary;
   if (!p || r.remaining < 4) return;
   if (!world.allowWriteBurst(p.account.id)) return;
+  reclaimAndSyncExpiredMarket(world, Date.now());
   const listingId = r.u32();
   const res = world.db.buyMarketListing(
     p.character.id,
@@ -270,6 +313,7 @@ export function handleMarketBuy(world: WorldState, session: ClientSession, r: Pa
   p281.u32(res.buyerLucci);
   session.send(p281);
   sendFullInventory(world, session);
+  syncSiblingInventory(world, p.character.id, session);
   if (session.service !== "shop") {
     pushShopLucci(world, p.character.id, res.buyerLucci, session);
   }

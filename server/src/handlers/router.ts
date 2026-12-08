@@ -31,7 +31,7 @@ const LOGIN_ONLY_OPCODES = new Set([2, 3, 4, 31, 34, 35]);
 
 /** Square-stage opcodes strictly restricted to the Square TCP socket (port 3842). */
 const SQUARE_ONLY_OPCODES = new Set([
-  366, 367, 368, 369, 370, 371, 372, 373, 374, 375, 376, 379, 380, 381, 382, 390, 391, 392,
+  366, 367, 368, 369, 370, 371, 372, 373, 374, 375, 376, 379, 380, 382, 390, 391, 392,
 ]);
 
 function isOpcodeAllowedForService(service: ClientSession["service"], opcode: number): boolean {
@@ -110,12 +110,21 @@ export async function dispatchClientPacket(
     case 39:
     case 45:
     case 46:
+    case 264:
+    case 312:
     case 358:
     case 359:
     case 363:
+    case 365:
+    case 378:
     case 384:
+    case 385:
+    case 386:
+    case 387:
     case 394:
-      // Diagnostics, crash logs, HW spec, region/PC-bang acks, security/telemetry heartbeats
+      // Diagnostics, crash logs, HW spec, security/telemetry heartbeats & non-TW region/flag-gated opcodes:
+      //   264 (L212243 HasFlag(14) TW=off), 312 (L470060 IsNation(1) KR), 365 (L194823 HasFlag(25) TW=off),
+      //   378 (L434885 IsNation(1) KR), 385..387 (L410169/410215/411381 CLoginStageChina E-Card 2FA CN-only).
       return;
     case 9:
       login.handleRequestServerList(world, session, r);
