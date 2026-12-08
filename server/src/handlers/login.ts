@@ -38,7 +38,7 @@ import { type InventoryRow, isInventoryEquipped, isInventoryExpired, PERMANENT_B
 import type { ClientSession } from "../net/session.ts";
 import { foldAsciiLower, type WorldState } from "../state/world.ts";
 import { normIp } from "../util/net.ts";
-import { sendSystemNotice } from "./common.ts";
+import { sanitizeTwV34CharId, sendSystemNotice } from "./common.ts";
 import { sendRoomListPage } from "./lobby.ts";
 import { leaveCurrentRoom } from "./room.ts";
 import { abortIncomingCoupleProposals } from "./social.ts";
@@ -1261,7 +1261,7 @@ export function sendChannelBootstrap(world: WorldState, session: ClientSession):
     p19.u32(0); // f7: vipHours (sub_676A78)
     p19.u8(0); // f8: vipAllMapPass (sub_5CD8AE)
     p19.u32(0); // f9: permissionId (sub_676AC0 — bit 10 controls S->C 80 megaphone!)
-    p19.u8(c.char_id); // f10: selectedCharId (sub_676B16; 12=random)
+    p19.u8(sanitizeTwV34CharId(c.char_id, true, 0)); // f10: selectedCharId (sub_676B16; 0..10, 20..24, 12=random)
     p19.u16(0); // f11: (sub_60D76B)
     p19.u8(0); // f12: (sub_60D785)
     p19.u8(1); // f13: walletMult (sub_5848BD; 1 -> 3,000,000 Lucci cap)

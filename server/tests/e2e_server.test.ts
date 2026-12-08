@@ -42611,4 +42611,184 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("173) Phase 157: CBomberAttr (0..10, 20..24; 12=random) & CPrepareStage SC 117 8-slot safety across CS 73/75/88/89/95, Square & SC 19", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "bnb-p157-"));
+    const srv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        channelPort: 0,
+        squarePort: 0,
+        dbPath: join(tmpDir, "p157.db"),
+        strictMapTileValidation: false,
+      }),
+    );
+    const clients: TestClient[] = [];
+    const pingSync = async (c: TestClient, seq: number) => {
+      c.send(PacketWriter.withOpcode(13, 2).u32(seq));
+      await c.waitOpcode(18);
+    };
+    try {
+      const u1 = await loginAndEnterChannel(srv, "p157u1", "pass1234", 1);
+      const u2 = await loginAndEnterChannel(srv, "p157u2", "pass1234", 1);
+      clients.push(u1.chClient, u2.chClient);
+      const ch1 = srv.db.getCharacterByNickname("p157u1")!;
+
+      // (1) CS 73 handleSyncSelectedChar accepts 0..10, 20..24, 12 (random), high-bit masked 0xc5->5,
+      //     and ignores unloaded (11, 13..19, 25..31) & OOB (32..63) indices without overwriting SQLite.
+      u1.chClient.send(PacketWriter.withOpcode(73, 2).u8(1).u8(0xc5)); // 0xc5 & 0x3f = 5 (C06)
+      await pingSync(u1.chClient, 15701);
+      expect(srv.db.getCharacterById(ch1.id)!.char_id).toBe(5);
+      for (const bad of [11, 13, 19, 25, 31, 32, 45, 63, 0xff]) {
+        u1.chClient.send(PacketWriter.withOpcode(73, 2).u8(1).u8(bad));
+      }
+      await pingSync(u1.chClient, 15702);
+      expect(srv.db.getCharacterById(ch1.id)!.char_id).toBe(5);
+      u1.chClient.send(PacketWriter.withOpcode(73, 2).u8(1).u8(24)); // N05 (loaded tier 3)
+      await pingSync(u1.chClient, 15703);
+      expect(srv.db.getCharacterById(ch1.id)!.char_id).toBe(24);
+      u1.chClient.send(PacketWriter.withOpcode(73, 2).u8(1).u8(12)); // random sentinel
+      await pingSync(u1.chClient, 15704);
+      expect(srv.db.getCharacterById(ch1.id)!.char_id).toBe(12);
+
+      // (2) CS 75 placeSessionIntoRoom sanitizes invalid wire charId (35 -> falls back to saved 12)
+      u1.chClient.send(PacketWriter.withOpcode(75, 2).str("P157Room").str("").u8(0).u8(1).u8(35).u32(1));
+      const r82 = (await u1.chClient.waitOpcode(82)).reader;
+      expect(r82.u8()).toBe(0);
+      const rid = r82.u16();
+      const rkey = r82.u32();
+      const room = srv.world.getRoom(1, rid)!;
+      expect(room.slots[0]!.selectedChar).toBe(12);
+
+      // u2 joins with unloaded wire charId=15 -> falls back to u2 saved char_id (0)
+      u2.chClient.send(PacketWriter.withOpcode(76, 2).u16(rid).u32(rkey).u8(0).u8(1).u8(15));
+      await u2.chClient.waitOpcode(83);
+      expect(room.slots[1]!.selectedChar).toBe(0);
+
+      // (3) CS 88 -> SC 108 rejects unloaded (11, 13, 19, 25, 31) & OOB (32, 63, 255); accepts 20, 12, 10
+      for (const bad of [11, 13, 19, 25, 31, 32, 63, 255]) {
+        u1.chClient.send(PacketWriter.withOpcode(88, 2).u8(0).u8(bad));
+      }
+      u1.chClient.send(PacketWriter.withOpcode(88, 2).u8(0).u8(20)); // N01
+      const sc108a = (await u2.chClient.waitOpcode(108)).reader;
+      expect([sc108a.u8(), sc108a.u8(), sc108a.u8()]).toEqual([0, 20, 0]);
+      expect(room.slots[0]!.selectedChar).toBe(20);
+      expect(srv.db.getCharacterById(ch1.id)!.char_id).toBe(20);
+
+      u1.chClient.send(PacketWriter.withOpcode(88, 2).u8(0).u8(12)); // random sentinel allowed in prepare
+      const sc108b = (await u2.chClient.waitOpcode(108)).reader;
+      expect([sc108b.u8(), sc108b.u8(), sc108b.u8()]).toEqual([0, 12, 0]);
+      expect(room.slots[0]!.selectedChar).toBe(12);
+
+      // (4) CS 89 -> SC 106 preserves raw aiDifficulty while clamping selectedChar to loaded CBomberAttr (0..10, 20..24)
+      u1.chClient.send(PacketWriter.withOpcode(89, 2).u8(0).u8(2).u8(45).u8(0x01)); // 45 OOB >= 32
+      await u1.chClient.waitOpcode(106);
+      expect(room.slots[2]!.state).toBe("ai");
+      expect(room.slots[2]!.selectedChar).toBe(0);
+      expect(room.slots[2]!.aiDifficulty).toBe(45);
+
+      u1.chClient.send(PacketWriter.withOpcode(89, 2).u8(0).u8(2).u8(22).u8(0x01)); // 22 = N03 (loaded)
+      await u1.chClient.waitOpcode(106);
+      expect(room.slots[2]!.selectedChar).toBe(22);
+
+      // (5) CS 95 -> SC 117 blocks unloaded (11, 12=random, 15, 25, 31) & OOB (32, 197=0xc5, 255) category
+      //     (unmasked! sub_4F9BD3 -> sub_64D1F3 reads 412*u8 + dword_8D181C + 348 as %s)
+      for (const badCat of [11, 12, 15, 19, 25, 31, 32, 63, 0xc5, 255]) {
+        u1.chClient.send(PacketWriter.withOpcode(95, 2).u8(0).u8(badCat).u8(3).u16(0));
+      }
+      u1.chClient.send(PacketWriter.withOpcode(95, 2).u8(0).u8(24).u8(7).u16(42)); // 24 = N05 (valid)
+      const sc117a = (await u2.chClient.waitOpcode(117)).reader;
+      expect([sc117a.u8(), sc117a.u8(), sc117a.u8(), sc117a.u8(), sc117a.u16(), sc117a.u8()]).toEqual([
+        0, 24, 0, 7, 42, 0,
+      ]);
+      await u1.chClient.waitOpcode(117); // drain u1's own echo of step (5) before step (6)
+
+      // (6) CS 95 -> SC 117 slotIdx >= 8 guard in CPrepareStage (battle/practice CSafeInt[8] at +37912; slot 9 smashes +38024 vftable)
+      //     vs CChattingStage (12-element CSafeInt[12] at +37844, CA.exe.c:191336 -> slot 8 allowed!)
+      const u2Sess = room.slots[1]!.session!;
+      const origSlot1 = { ...room.slots[1]! };
+      room.maxPlayers = 10;
+      room.slots[9] = { ...origSlot1, slotIdx: 9 };
+      room.slots[8] = { ...origSlot1, slotIdx: 8 };
+      room.slots[1]!.state = "open";
+      room.slots[1]!.session = null;
+      u2.chClient.send(PacketWriter.withOpcode(95, 2).u8(8).u8(1).u8(2).u16(0)); // battle slot 8 -> rejected
+      u2.chClient.send(PacketWriter.withOpcode(95, 2).u8(9).u8(1).u8(2).u16(0)); // battle slot 9 -> rejected
+      const gotBattleExt117 = await u1.chClient.waitOpcode(117, 45).then(() => true, () => false);
+      expect(gotBattleExt117).toBe(false);
+
+      // In chatting room (CChattingStage 12 slots), slot 8 with valid category IS allowed, while category 32 is still blocked
+      const prevKind = room.kind;
+      room.kind = "chatting";
+      room.maxPlayers = 12;
+      u2.chClient.send(PacketWriter.withOpcode(95, 2).u8(8).u8(32).u8(4).u16(0)); // OOB category -> rejected
+      u2.chClient.send(PacketWriter.withOpcode(95, 2).u8(8).u8(3).u8(4).u16(9)); // valid slot 8 + C03
+      const sc117Chat = (await u1.chClient.waitOpcode(117)).reader;
+      expect([sc117Chat.u8(), sc117Chat.u8(), sc117Chat.u8(), sc117Chat.u8(), sc117Chat.u16(), sc117Chat.u8()]).toEqual([
+        8, 3, 0, 4, 9, 0,
+      ]);
+      // Restore slot layout cleanly
+      room.kind = prevKind;
+      room.maxPlayers = 8;
+      room.slots[1] = { ...origSlot1, slotIdx: 1, session: u2Sess };
+      room.slots[8]!.state = "closed";
+      room.slots[8]!.session = null;
+      room.slots[9]!.state = "closed";
+      room.slots[9]!.session = null;
+
+      // Leave room before entering Square & reconnecting
+      u1.chClient.send(PacketWriter.withOpcode(78, 2));
+      await pingSync(u1.chClient, 15705);
+
+      // (7) Square bootstrap resolves random sentinel (12) and legacy DB OOB char_id (255) to 0 (C00)
+      //     because CSquareStage (CA.exe.c:432526, 437515) & SC 333 index CBomberAttr without sub_64CA3D
+      expect(srv.db.getCharacterById(ch1.id)!.char_id).toBe(12);
+      u1.chClient.send(PacketWriter.withOpcode(388, 2));
+      await u1.chClient.waitOpcode(373);
+      const sqRand = await TestClient.open(srv.ports.squareTcp);
+      clients.push(sqRand);
+      sqRand.send(PacketWriter.withOpcode(6, 2).u8(1).str("p157u1").u32(u1.authKey));
+      await sqRand.waitOpcode(327);
+      const spRand = Array.from(srv.world.squarePlayers.values()).find((sp) => sp.charId === ch1.id)!;
+      expect(spRand.selectedChar).toBe(0);
+      sqRand.close();
+      await Bun.sleep(20);
+
+      // (8) S->C 19 preserves valid random sentinel (12), and sanitizes legacy DB char_id=255 -> 0
+      const u1Keep12 = await TestClient.open(srv.ports.channelTcp);
+      clients.push(u1Keep12);
+      u1Keep12.send(PacketWriter.withOpcode(6, 2).u8(1).str("p157u1").u32(u1.authKey));
+      const p19a = (await u1Keep12.waitOpcode(19)).reader;
+      expect(p19a.u8()).toBe(1);
+      p19a.u16(); p19a.u8(); p19a.u32(); p19a.u8(); p19a.u8(); p19a.u32(); p19a.u32(); p19a.u8(); p19a.u32();
+      expect(p19a.u8()).toBe(12); // random sentinel preserved on S->C 19
+
+      srv.db.updateCharacterCharId(ch1.id, 255);
+      expect(srv.db.getCharacterById(ch1.id)!.char_id).toBe(255);
+      const u1Re = await TestClient.open(srv.ports.channelTcp);
+      clients.push(u1Re);
+      u1Re.send(PacketWriter.withOpcode(6, 2).u8(1).str("p157u1").u32(u1.authKey));
+      const p19 = (await u1Re.waitOpcode(19)).reader;
+      expect(p19.u8()).toBe(1); // player count
+      p19.u16(); p19.u8(); p19.u32(); p19.u8(); p19.u8(); p19.u32(); p19.u32(); p19.u8(); p19.u32();
+      expect(p19.u8()).toBe(0); // f10 selectedCharId sanitized from 255 -> 0!
+
+      u1Re.send(PacketWriter.withOpcode(388, 2));
+      await u1Re.waitOpcode(373);
+      const sqOob = await TestClient.open(srv.ports.squareTcp);
+      clients.push(sqOob);
+      sqOob.send(PacketWriter.withOpcode(6, 2).u8(1).str("p157u1").u32(u1.authKey));
+      await sqOob.waitOpcode(327);
+      const spOob = Array.from(srv.world.squarePlayers.values()).find((sp) => sp.charId === ch1.id)!;
+      expect(spOob.selectedChar).toBe(0);
+    } finally {
+      for (const c of clients) {
+        try { c.close(); } catch { /* ignore */ }
+      }
+      srv.stop();
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

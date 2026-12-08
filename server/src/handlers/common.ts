@@ -372,12 +372,49 @@ export function handleUpdateStatusFlag(world: WorldState, session: ClientSession
   world.syncCharacterCache(p.character.id);
 }
 
-/** C->S 73: Sync selected character ID(s) (capped at 2 local players). */
+/** Fixed element count in `CA.exe` `CBomberAttr` (`dword_8D181C`, stride 412 B; `CA.exe.c:522522, 522557, 522646`). */
+export const TW_V34_BOMBER_ATTR_COUNT = 32;
+
+/** Random character selection sentinel in TW v34 (`sub_676B16`, `CA.exe.c:560532`). */
+export const TW_V34_RANDOM_CHAR_ID = 12;
+
+/**
+ * True when `charId` maps to one of the 16 populated official TW v34 `Fx:Attr/BomberAttr` slots
+ * (`sub_64CDAC`, `CA.exe.c:522725..522778`): `0..10` (`Character/C00..C10`, tiers 0..2) and
+ * `20..24` (`Character/N01..N05`, tier 3).
+ *
+ * `CBomberAttr` constructor (`CA.exe.c:522633`) and loader (`L522713`) do NOT zero-initialize the
+ * `char[64]` path buffers (`+92/+156/+220/+284/+348`) of unloaded entries (`11..19`, `25..31`), and
+ * indices `>= 32` read past the 32-element array (`+13,276`..`+105,408` B).
+ */
+export function isLoadedTwV34BomberCharId(charId: number): boolean {
+  return Number.isInteger(charId) && ((charId >= 0 && charId <= 10) || (charId >= 20 && charId <= 24));
+}
+
+/** True when `charId` is either a loaded TW v34 `CBomberAttr` entry (`0..10`, `20..24`) or the random sentinel `12`. */
+export function isValidTwV34SelectedCharId(charId: number): boolean {
+  return isLoadedTwV34BomberCharId(charId) || charId === TW_V34_RANDOM_CHAR_ID;
+}
+
+/**
+ * Sanitize a wire or persisted character ID (`& 0x3f` bitfield in `makeSlotState3`):
+ * keeps populated `0..10` / `20..24` (and `12` when `allowRandom`), falling back to `fallback` (default `0`, `C00`)
+ * for unloaded (`11, 13..19, 25..31`) or OOB (`32..63`) values while preserving high-bit masking (e.g. `0xc5 -> 5`).
+ */
+export function sanitizeTwV34CharId(raw: number, allowRandom = true, fallback = 0): number {
+  const masked = (Number.isFinite(raw) ? Math.trunc(raw) : fallback) & 0x3f;
+  if (isLoadedTwV34BomberCharId(masked)) return masked;
+  if (allowRandom && masked === TW_V34_RANDOM_CHAR_ID) return masked;
+  return fallback;
+}
+
+/** C->S 73: Sync selected character ID(s) (capped at 2 local players; rejects unloaded/OOB CBomberAttr indices). */
 export function handleSyncSelectedChar(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 1) return;
   const count = Math.min(2, r.u8(), r.remaining);
   for (let i = 0; i < count; i++) {
     const cid = r.u8() & 0x3f;
+    if (!isValidTwV34SelectedCharId(cid)) continue;
     const p = session.players[i];
     if (p && p.character.char_id !== cid) {
       if (!world.allowWriteBurst(p.account.id)) continue;

@@ -45,7 +45,7 @@
 | `105` (`'i'`) | `0x0069` | `vtable[+392]` (`L225942` / `4F749F` / `L189985`) | `u8 slotIdx, raw(3) slotState3`（`b0`: bit0=`isClosed`, bit1=`isHost`, bit2=`0x04` READY），依場景續讀：<br>· **Normal** (`L225942`): `u8 colorIdx`<br>· **Practice** (`4F749F`): `u8 isAi, [if isAi: u16 aiLevel]`<br>· **Exchange/Chatting** (`L189985`): 無 | **準備狀態／房主權限 `SlotState3` 同步**（對應 `C→S 85`；清除 `*(this+2555)==4` 並更新 `PRE_Bt_Start`！） |
 | `106` | `0x006A` | `sub_505D3A` (AIBattle) / `507F7E` (Tutorial) | `u16 targetSlot, u8 enabled (0=移除/1=新增更新), u16 hostSlot, u16 aiLevel`（清除 `*(this+3724)==1`） | **AI 對戰／教學模式槽位設定**（對應 `C→S 89`；**非 `110`！**） |
 | `107` | `0x006B` | `sub_4FBE7D` | `u8 packed` (`(slot<<4)\|team`), `u8 colorId`, `u8 swapPacked` (`0xFF`=無交換) | **切換隊伍廣播**（對應 `C→S 87`） |
-| `108` (`'l'`) | `0x006C` | `4FA757` / `4F73BC` | `u8 slotIdx, u8 charId, u8 reserved` | **切換角色廣播**（對應 `C→S 88`） |
+| `108` (`'l'`) | `0x006C` | `4FA757` / `4F73BC` | `u8 slotIdx, u8 charId, u8 reserved` | **切換角色廣播**（對應 `C→S 88`；`charId` 限 `{0..10, 12, 20..24}`） |
 | `109` (`'m'`) | `0x006D` | `sub_4F9108` / `4F76FB` (`+396`) | `u8 packed` (`(slot<<4)\|closedBit`)（**僅改 bit0 `isClosed` 並清除 `*(this+2555)==2`！** `Practice` `4F76FB` 於 `closedBit==0` 開啟 AI 槽時續讀 `u16 aiLevel`） | **房主開關／鎖定槽位廣播**（對應 `C→S 90`；**非 `C→S 85`！**） |
 | `110` (`'n'`) | `0x006E` | `sub_4F7693` (`Practice`) | `u8 slot, u16 newLevel`（清除 `*(this+2555)==8` 鎖定） | **練習模式 NPC 等級變更**（對應 `C→S 96`） |
 | `111` | `0x006F` | `sub_4FA2E6` | `u16 mapCode, u32 mapId` | **地圖選擇廣播**（對應 `C→S 86`） |
@@ -54,7 +54,7 @@
 | `114` | `0x0072` | `sub_50151A` | `u8 errCode` (`0..21`) | 開始遊戲失敗原因 |
 | `115` | `0x0073` | **`sub_5015A8`** | **進入對戰切場封包！**（見下詳解） | **開始遊戲（切換至 `CGameStage` 13）** |
 | `116` | `0x0074` | `sub_4FCE8B` | `str message` | 房間系統訊息 |
-| `117` | `0x0075` | `sub_4F9BD3` | `u8 slot, u8 cat, u8 actionId, u8 flag, u16 itemId, u8 sub` | 準備室表情動作廣播（對應 `C→S 95`） |
+| `117` | `0x0075` | `sub_4F9BD3` / `4D39F9` / `5C3072` | `u8 slot, u8 cat, u8 flag, u8 actionId, u16 itemId`（`4F9BD3` 續讀 `u8 opt`，`4D39F9`/`5C3072` 讀 6 B） | 準備室／聊天室／交易室表情動作廣播（對應 `C→S 95`；`cat` 限 `{0..10, 20..24}`、`CPrepareStage` `slot < 8`） |
 | `118` | `0x0076` | `sub_502D04` | `u8 type`：`0`=`u16 sec`(未開局警告), `1`=`u16 sec`(單數警告), `2..4`=無(強制踢出) | 房主掛機／單數人數警告 |
 | `119` | `0x0077` | `sub_4FD63F` | `u8 reason`（房主離開房間卡失效／擂台淘汰） | 強制解散離開房間 |
 | `120` | `0x0078` | `sub_4FD893` | *(empty)* | 天梯配對開始（`"正在搜尋對手中"`） |

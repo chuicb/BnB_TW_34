@@ -52,7 +52,7 @@ import {
 import { type InventoryRow, isInventoryEquipped, isInventoryExpired, MAX_U32 } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import { foldAsciiLower, type GameRoom, type RoomSlot, SQUARE_RESERVATION_TTL_MS, type WorldState } from "../state/world.ts";
-import { pushShopLucci } from "./common.ts";
+import { isLoadedTwV34BomberCharId, isValidTwV34SelectedCharId, pushShopLucci, sanitizeTwV34CharId } from "./common.ts";
 import { checkAndSettleMatch, maybeEmitMatchStart, maybeFinishMatchReturn } from "./game.ts";
 import { sendRoomListPage } from "./lobby.ts";
 import { syncSiblingInventory } from "./login.ts";
@@ -689,7 +689,8 @@ function placeSessionIntoRoom(
     const player = session.players[pIdx]!;
     const slot = room.slots.find((s) => s.slotIdx < room.maxPlayers && s.state === "open");
     if (!slot) break;
-    const chosenChar = (charIds[pIdx] ?? player.character.char_id) & 0x3f;
+    const savedChar = sanitizeTwV34CharId(player.character.char_id, true, 0);
+    const chosenChar = sanitizeTwV34CharId(charIds[pIdx] ?? savedChar, true, savedChar);
     slot.state = "player";
     slot.session = session;
     slot.playerIdx = pIdx;
@@ -1248,6 +1249,9 @@ export function handleChangeCharacter(world: WorldState, session: ClientSession,
   if (!room || room.isPlaying) return;
   const playerIdx = r.u8();
   const charId = r.u8() & 0x3f;
+  // Reject unloaded (11, 13..19, 25..31) & OOB (32..63) CBomberAttr indices so peers never read
+  // uninitialized/OOB `412 * charId + dword_8D181C` strings (e.g. CA.exe.c:69278, 432526, 437515).
+  if (!isValidTwV34SelectedCharId(charId)) return;
 
   const slot = room.slots.find((s) => s.session === session && s.playerIdx === playerIdx);
   if (!slot) return;
@@ -1306,7 +1310,8 @@ export function handleSetAiSlot(world: WorldState, session: ClientSession, r: Pa
     sl.kills = 0;
     sl.deaths = 0;
     sl.trapped = false;
-    sl.selectedChar = levelOrAction & 0x3f;
+    // Keep raw levelOrAction for aiDifficulty while clamping selectedChar to a loaded CBomberAttr slot (0..10, 20..24).
+    sl.selectedChar = sanitizeTwV34CharId(levelOrAction, false, 0);
     sl.teamId = teamOrPrev & 0x07;
     sl.aiDifficulty = Math.max(1, ((teamOrPrev >> 4) & 0x0f) || levelOrAction || 1);
     sl.ready = true;
@@ -1553,10 +1558,18 @@ export function handleRoomEmoticon(world: WorldState, session: ClientSession, r:
   const slotIdx = r.u8();
   const sl = room.slots[slotIdx];
   if (!sl || sl.session !== session) return;
-  if (!world.allowChatBurst(session.primary.account.id)) return;
+  // CPrepareStage::sub_4F9BD3 (CA.exe.c:220300) writes `this + 3 * slotIdx + 9478` (`this + 37912`, CSafeInt[8],
+  // CA.exe.c:228385/228530); slots 8..9 in 10-slot channels overflow (slot 9 overwrites CGameObject vftable at +38024).
+  // CChattingStage (`this + 37844`, L191336) allocates 12 entries (`0..11`); CExchangeStage (`+23056`, L404231) allocates 8 (maxPlayers=2).
+  if ((room.kind === "battle" || room.kind === "practice") && slotIdx >= 8) return;
   const category = r.u8();
   const actionId = r.u8();
   const itemId = r.remaining >= 2 ? r.u16() : 0;
+  // All three room S->C 117 receivers (sub_4F9BD3 L220285, sub_4D39F9 L188024, sub_5C3072 L400222) pass `category`
+  // unchecked to sub_458F7C -> sub_64D1F3 (CA.exe.c:522896): `sprintf("%s%c%03d", dword_8D181C + 412*category + 348)`.
+  // Reject unloaded (11..19, 25..31; incl. random 12) & OOB (32..255, up to +105,408 B) indices.
+  if (!isLoadedTwV34BomberCharId(category)) return;
+  if (!world.allowChatBurst(session.primary.account.id)) return;
 
   // sub_4F9BD3: u8 slot, u8 cat, u8 flag, u8 actionId, u16 itemId, u8 opt
   const w = PacketWriter.withOpcode(117, 3);

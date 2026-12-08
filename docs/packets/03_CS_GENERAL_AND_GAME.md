@@ -213,6 +213,7 @@
 
 ### `73` (`0x0049`) — 同步目前選擇角色 ID
 - `sub_4DBD68`, `sub_59601C`: `u8 playerCount`, `playerCount × (u8 charId)`
+- **TW v34 `CBomberAttr` 邊界**（`CA.exe.c:522522, 522557, 522725..522778`）：`dword_8D181C` 固定 32 格（`0..31`，stride `412` B），僅 16 格由 `Fx:Attr/BomberAttr` 初始化（`0..10` `C00..C10`、`20..24` `N01..N05`），`12` 為隨機哨兵（`sub_676B16` `L560532`）。伺服器對 `charId & 0x3f` 僅接受 `{0..10, 12, 20..24}`，未初始化（`11, 13..19, 25..31`）與越界（`32..63`）值會被略過不寫入 DB。
 
 ### `74` (`0x004A`) — 更新角色裝備／選項小欄位
 - `sub_67698A` (`L560413`): `u8 playerIdx`, `u8 value`
@@ -267,11 +268,13 @@
 
 ### `88` (`0x0058`) — 在準備室切換角色 `TCP_200ms`
 - `sub_4DA048`, `sub_4F7327`, `sub_4F9697`: `u8 playerIdx`, `u8 charId`
+- **伺服器驗證**：`charId & 0x3f` 須為 TW v34 有效角色 `{0..10, 12, 20..24}`（封鎖未初始化/越界 `412 * charId + dword_8D181C` 讀取，例如 `CA.exe.c:69278, 432526, 437515`）。
 
 ### `89` (`0x0059`) — 設定 AI / 電腦玩家槽位（難度／角色／隊伍）
 - `sub_505BD7`, `sub_506254`, `sub_507D72` (`TCP_200ms`), `sub_50803B` (`TCP`):
   - `u8 hostSlot`, `u8 targetSlot`, `u8 charOrAction`, `u8 teamOrDifficulty`
   - **伺服器回覆**：`S→C 106`（`CPrepareStrategyAIBattle::sub_505D3A`: `u16 targetSlot, u8 enabled, u16 hostSlot, u16 aiLevel`；**非 `S→C 110`！**）
+  - **伺服器驗證**：`targetSlot <= 7`；新增時 `aiDifficulty` 保留原始 `charOrAction`，`selectedChar` 正規化為已載入之 `CBomberAttr` 索引 `{0..10, 20..24}`（否則回退 `0`）。
 
 ### `90` (`0x005A`) — 房主變更槽位狀態（開／關／鎖定）`TCP_200ms`
 - `sub_4DA0C5`, `sub_4F975D`: `u8 packed`（高 4 bits = `slotIdx`, 低 4 bits = `closedBit`，`1`=鎖定關閉、`0`=開啟）
@@ -300,6 +303,7 @@
 
 ### `95` (`0x005F`) — 播放表情動作（Emoticon / Motion）
 - 6 處呼叫點：`u8 slotIdx`, `u8 category`, `u8 actionId`, `u16 itemId`
+- **TW v34 安全邊界**：`category` 直接作為 `CBomberAttr` 索引傳入 `sub_64D1F3`（`CA.exe.c:522896`，`sprintf("%s%c%03d", dword_8D181C + 412 * category + 348)`），伺服器常駐僅允許已載入之 16 個索引 `{0..10, 20..24}`（封鎖 `11..19`（含隨機 `12`）與 `25..31` 未初始化堆指標及 `32..255` 最高 `+105,408` B 越界讀取）；對戰／練習準備室（`CPrepareStage::sub_4F9BD3` `L220300`）另常駐攔截 `slotIdx >= 8`（`this + 37912` 為固定 8 格 `CSafeInt[8]` `L228385/228530`，10 人房 `slotIdx = 9` 會覆寫 `+38024` `CGameObject` 虛表；`CChattingStage` `L191336` 配置 12 格 `0..11`、`CExchangeStage` `L404231` 配置 8 格且上限 2 人）。
 
 ### `96` (`0x0060`) — 練習模式調整 NPC 等級 `TCP_200ms`
 - `sub_4F7858` (`L218213`): `u8 slotIdx`, `u8 direction` (`0`=降, 非0=升；範圍 1..31)

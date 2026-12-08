@@ -27,6 +27,7 @@ import { buildSlotAccessoryFromInventory, isExchangeChannel, writeSquarePlayer }
 import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { DominoState, SquarePlayerState, WorldState } from "../state/world.ts";
+import { sanitizeTwV34CharId } from "./common.ts";
 import { TW_V34_ITEM_ATTR_COUNT } from "./game.ts";
 
 const SQUARE_BOMB_FUSE_MS = 2_500;
@@ -172,7 +173,9 @@ export function sendSquareBootstrap(world: WorldState, session: ClientSession): 
     session,
     authKey: p.authKey,
     charId: p.character.id,
-    selectedChar: p.character.char_id,
+    // CSquareStage (CA.exe.c:432526, 437515) & SC 333 (sub_5E9803 -> sub_64D1F3) read `412 * charId + dword_8D181C`
+    // without sub_64CA3D; resolve random sentinel (12) or legacy invalid DB char_id to a loaded entry (0 = C00).
+    selectedChar: sanitizeTwV34CharId(p.character.char_id, false, 0),
     teamOrColor: slotIdx % 8,
     x: 320,
     y: 240,
