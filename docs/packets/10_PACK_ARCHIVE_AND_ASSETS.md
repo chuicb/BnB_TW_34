@@ -1,5 +1,7 @@
 # 10 — Pack Archive 與客戶端資源二進位格式規格書
 
+> **Phase 169 更正：** 以下歷史稽核紀錄若將 CS 122 接到 SC 184、CS 124 接到 SC 149，或將 CS 129 視為 SC 157 packed-slot，均已被新證據推翻。現況及尚未完成的權威競速／地面驗證，請以 `../SERVER_AUDIT.md` 第 21 項及封包文件為準。
+
 本文件完整記錄 Crazy Arcade / 爆爆王 **TW v34** 客戶端三組封裝資源檔（`Fx`、`CharTE`、`EmoTE`）、巢狀 `PACK0001`（`CharTE/IDDX/*`）、自研 `CDataI16` v2 Sprite RLE 影像、zlib 縮圖（`Etc/*_mm`）、完整 `Map/*` 二進位關卡與 `<mapscript>`、`TileInfoList` 52-byte 磚塊屬性、`Attr/*` 數值表、`ObjectTable/*` 動畫狀態機、本地化字串表、Ogg Vorbis 音訊、`*.ssd` 與 `Cx*.fft` 點陣字型之精確位元組規格。
 
 所有結構均由 **`CA.exe`** / **`CA.exe.c`** 反編譯碼逐行確認，並透過 `server/src/crypto/{packArchive,packSubformats,spritePng}.ts` 對全部 **`12,351`** 個真實檔案（`259,322,466 B` / `247.31 MiB`）執行單趟全量驗證，**0 錯誤、100% 精確解析至 EOF**。

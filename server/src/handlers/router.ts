@@ -347,13 +347,13 @@ export async function dispatchClientPacket(
       game.handleInteractiveTile(world, session, r); // -> S->C 148 (1 or 8 B)
       return;
     case 122:
-      game.handleBlockDamage(world, session, r); // -> S->C 184 (4 B)
+      game.handleGroundEffect(world, session, r); // -> S->C 149 (3 B)
       return;
     case 123:
       game.handleGameBubble(world, session, r);
       return;
     case 124:
-      game.handleThrowDart(world, session, r);
+      game.handleTileKick(world, session, r);
       return;
     case 126:
       game.handlePortalTrigger(world, session, r); // -> S->C 184 (4 B)
@@ -365,7 +365,7 @@ export async function dispatchClientPacket(
       game.handleNextStageRequest(world, session, r); // -> S->C 169 (7 or 15 B)
       return;
     case 129:
-      game.handleComboAction(world, session, r); // -> S->C 157 (3 B)
+      game.handleRaceCheckpoint(world, session, r); // no fabricated tile-action echo
       return;
     case 130:
       game.handleMapLoaded(world, session);

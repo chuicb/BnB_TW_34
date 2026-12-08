@@ -437,14 +437,14 @@
 
 - **安全界限**（Phase 168）：無 collision assets 時也必須拒絕 `dir >3`，因 `CGODart::sub_43E6FF` 直接以 `2*dir` 索引方向表；合法 0..3 不受影響。
 
-### `122` (`0x007A`) — 地圖方塊破壞／狀態同步
-- `sub_518CAA` (`L248880`): `u8 slot`, `u8 state`（`CItemBoxMan` `0..249`）, `u8 tileY`, `u8 tileX`（對應 `S→C 184` `sub_51BC2E` `L251335` → `sub_5266A9` `L251358`）
+### `122` (`0x007A`) — 地面效果
+- `CGOBomber::sub_453209` → CGOGameBomber vtable `+420` (`sub_45A142`) → `sub_518CAA`: `u8 actor`, `u8 flags`, `u8 tileY`, `u8 tileX`；對應 `S→C 149` 的後三個欄位。伺服器要求 actor 可控制且存活、kind 1..4、bit 0x30 為零，允許 0x40/0x80。
 
 ### `123` (`0x007B`) — 遊戲內頭頂泡泡／巨集語音（`CGOBomber`）
 - `sub_452B11` (`L80308`): `u8 slotIdx`, `str text`
 
-### `124` (`0x007C`) — 投擲飛鏢／遠程道具（`CGOBomber`）
-- `sub_452FC9` (`L80533`): **`u8 tileY`, `u8 tileX`**, `u8 packed` (`(slot << 4) | (dir & 0xF)`)（注意：`S→C 149` `sub_5198E5` `L249585` 實際讀取 `u8 flags, u8 tileY, u8 tileX` 地面陷阱配置；伺服器維持 3-byte 原樣轉發相容既有測試）
+### `124` (`0x007C`) — 踢除／觸發場景格物件
+- `sub_452FC9`: `u8 tileY`, `u8 tileX`, `u8 packed` (`actor << 4 | dir`)；對應 `S→C 157` `sub_517974`。伺服器要求 actor 可控制且存活、dir 0..3 與格子邊界有效。
 
 ### `126` (`0x007E`) — 傳送門／機關格子觸發
 - `sub_51A70F` (`L250235`): `u8 tileY`, `u8 tileX`, `u8 slot`, `u8 flag`（`CItemBoxMan` `0..249`；`CGOTile::sub_464C79` `L96165`，對應 `S→C 184` `sub_51BC2E`）
@@ -456,7 +456,7 @@
 - `sub_516906` (`L246483`): `u8 stageVal`
 
 ### `129` (`0x0081`) — 競速／檢查點圈數回報
-- `sub_450204` (`L78492`), `sub_453DDB` (`L81303`): `u8 slotIdx`, `u8 lapCount`, `u8 nextCheckpoint`（`*(this+9020)+1`）
+- `sub_450204` (`L78492`), `sub_453DDB` (`L81303`): `u8 slotIdx`, `u8 lapCount`, `u8 nextCheckpoint`（`*(this+9020)+1`）；尚無可信下行映射或權威競速邏輯，伺服器不轉送、不採計。
 
 ### `130` (`0x0082`) — **地圖載入完成（Loading Complete / Ready to Start）**
 - `sub_51A93E` (`L250351`): `u8 1`

@@ -132,12 +132,12 @@ u8  hasExtraModeData;                 // != 0 時呼叫 sub_650C37(dword_9192AC,
 | `145` | `0x0091` | `sub_518971` | `u8 slot, u8 tileY, u8 tileX` | 廣播燒毀道具（對應 `C→S 112`） |
 | `147` | `0x0093` | **`sub_51F086`** | `u8 packed` (`(subType<<4)\|slot`), `u16 x, u16 y` ＋依 `subType`：<br>· `0`: `u8, u8, u8`（用道具）<br>· `1,2,6,7,9,10,12`: 無（下馬／包泡／無敵等）<br>· `3`: `u8 rescuer`（救援／自救）<br>· `4`: `u8 killer, u8 dropCnt, dropCnt×(u8 tileY, u8 tileX, u8 itemId)` + *`[if HasFlag(64) TW=啟 && mode==16: u8 n, n×(u8 itemType, u16 tileY, u16 tileX)]`*（**死亡＋掉寶**，`sub_5299F2` / `sub_52677D` 步幅 `51`）<br>· `5`: `u8 n, n×(u8 targetSlot, u16 px, u16 py)`（`9999,9999`=保留原位，`sub_50D35D` `L254059`）<br>· `8`: **`u8 tileY, u8 tileX, u8 packed`**（`(kind<<4)\|dir`，`sub_44AA3C` `L74328`）<br>· `11`: `u8 partnerSlot` + *`[if local: u32 itemId]`*（情侶針，`L254132 → LABEL_65`）<br>· `13`: `u8, u8`<br>· `14`: *`[if local: u8 hasUid, [if !=0: u32 uid]]`* | **廣播玩家對戰狀態事件**（對應 `C→S 113`） |
 | `148` | `0x0094` | `sub_5177BC` | `u8 type`（`0`=`u16 pixelX, u16 pixelY, u8 dir, u16 distPx`） | 飛鏢投擲 `CGODart::sub_439C25`（對應 `C→S 121`）；dir 必須為 0..3，即使未載入碰撞 grid（`sub_43E6FF` 無檢查方向表索引） |
-| `149` | `0x0095` | `sub_5198E5` | `u8 flags, u8 tileY, u8 tileX`（`sub_465E26` 地面陷阱；已知未完成：`C→S 124` 發送 `(tileY,tileX,packed)`，伺服器仍原樣轉發，與本接收欄位語意不一致；既有 echo 測試不是效果正確性的證明，見 `../SERVER_AUDIT.md` 第 21 項） | 廣播地面陷阱／飛鏢（`C→S 124` 轉發） |
+| `149` | `0x0095` | `sub_5198E5` | `u8 flags, u8 tileY, u8 tileX` | 地面效果（C→S 122；種類 1..4，bit 6/7 修飾） |
 | `151` | `0x0097` | **`sub_523C29` (`+388`)** | `GameResultData`（詳見 `02` §10） | **單局結算（勝敗／EXP／Lucci）** |
 | `152` | `0x0098` | `sub_518A17` | `u16 compId, ...`（比對 `this+3798` 元件 `vt[+100]` (`sub_530830` 回傳 `*(this+2)`；`CTimebomb` 用 `sub_542A5B`) 後呼叫 `vt[+96]`：僅 `CRabbitCatchComponent` `0055E5D3` 讀 `u16`、`CStageClearComponent` `00548734` 讀 `u16, u8`；`CTimebombComponent` `00542630` 及另 9 個元件 `0053082D` 皆為 no-op） | 遊戲模式元件事件派發 |
 | `154` | `0x009A` | `sub_51EED5` | `u16 p1, u16 p2, u8 groupCnt, groupCnt × (u8 subCnt, u16 itemType, subCnt × (u16 objId, u8 tileX, u8 tileY))` | 批次生成過關道具（`L253860` `!sub_5299F2(map, tileY, tileX)`） |
 | `156` | `0x009C` | `sub_51F7AE` | `u8 roomOption (sub_62B5CA)`, *`[if ch∈{43..71,80,81}: 3 槽同 115 格式]`* | **結束結算，返回準備室 `CPrepareStage`** |
-| `157` | `0x009D` | `sub_517974` | `u8 tileY, u8 tileX, u8 packed`（`(slotIdx<<4)\|(dir&0xF)`，`sub_527FA8` 邊界檢查；`sub_50D35D(packed>>4)` 無空指標檢查，伺服器亦驗證 `slot < 8` 且 `packed>>4` 為 `< 8` 之有效佔用格） | 特殊磚塊觸發／角色轉向（伺服器對 `C→S 129` 保留 3 B 相容轉發） |
+| `157` | `0x009D` | `sub_517974` | `u8 tileY, u8 tileX, u8 packed`（`actor << 4 + dir`） | 場景格物件踢除與角色動作（C→S 124；actor 存活且可控制，dir 0..3） |
 | `159` | `0x009F` | `sub_51A021` | `u8 npcSlot, i8 ownerSlot`, *`[if ownerSlot < 0: u8, u8]`* | NPC／載具歸屬變更 |
 | `160` | `0x00A0` | `sub_51A12A` | `u8 npcSlot`（`0..7`，`8×2528=20224 B`） | NPC／載具解除／死亡（`>=8` 越界虛呼叫） |
 | `161` | `0x00A1` | `sub_5238EB` | `u8 slotIdx` | 角色變身幽靈（`RebirthToGhost`） |
@@ -152,7 +152,7 @@ u8  hasExtraModeData;                 // != 0 時呼叫 sub_650C37(dword_9192AC,
 | `176` | `0x00B0` | `sub_51ACB4` | `u32 a, u32 b, u8 f, u8 cnt, cnt × (u8 itemType, u8 repeatCnt)` | 活動／獎勵道具權重表同步（`sub_51ACB4` 展開至堆疊 `_DWORD Src[100]`，含 `while (v8 != 100)` 邊界保護） |
 | `177` | `0x00B1` | `sub_516BF6` | `u16 val` | 倒數／提示事件 |
 | `183` | `0x00B7` | `sub_517F13` | `u8 slotIdx (<8), u8 itemType [0..115], u8 tileY, u8 tileX` | 生成地圖道具／金幣袋特效（`sub_5289D0`＋`sub_52677D`，對應 `C→S 143`） |
-| `184` | `0x00B8` | `sub_51BC2E` | `u8 slot (<8), u8 stateOrFlag [0..249], u8 tileY, u8 tileX` | 地圖格子／道具狀態更新（`sub_5266A9`，`L251360` 無條件解參考 `sub_50D35D(slot)`，拒 `slot >= 8`，對應 `C→S 122`/`126`） |
+| `184` | `0x00B8` | `sub_51BC2E` | `u8 slot (<8), u8 stateOrFlag [0..249], u8 tileY, u8 tileX` | 地圖格子／道具狀態更新（`sub_5266A9`，`L251360` 無條件解參考 `sub_50D35D(slot)`，拒 `slot >= 8`，對應 `C→S 126`） |
 | `185` | `0x00B9` | `sub_5167AB` | *(empty)* | **伺服器主動**詢問單局結束確認（`CA.exe` 無條件回送 `C→S 146(u8 1)` — **絕不可**作為 `C→S 146` 的 ACK 回播！） |
 | `187` | `0x00BB` | `sub_51D9E4` | `u8 flag` | 遊戲旗標 |
 | `193` | `0x00C1` | `sub_51D45C` | *(empty)* | 網路不穩斷線（`BadNetwork`，退回大廳） |

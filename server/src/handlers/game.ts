@@ -1,7 +1,7 @@
 /**
  * Phase 3: Active battle (CGameStage) packet handlers & authoritative round settlement.
  *
- * Every S->C opcode & field verified directly against CA.exe.c (TW v34):
+ * Client-side wire layouts cross-checked against CA.exe.c (TW v34); server mappings may remain incomplete:
  *   C->S 130  Loading complete -> S->C 137 (sub_51DE10: seconds + host-order UDP relay IP + 10 peer slots!)
  *   C->S 107  Place bomb       -> S->C 140 (sub_5186CA)
  *   C->S 108  Kick/throw bomb  -> S->C 142 (sub_519BF3)
@@ -12,7 +12,9 @@
  *   C->S 113  Player event     -> S->C 147 (sub_51F086: trap/rescue/death/item + win check -> S->C 151!)
  *   C->S 114..122, 126..129, 131, 133..135 -> StageClear / Monster / Boss / Interactive tile / Slide bomb
  *   C->S 123  Speech bubble    -> S->C  25
- *   C->S 124  Throw dart       -> S->C 149 (sub_5198E5)
+ *   C->S 122  Ground effect    -> S->C 149 (sub_5198E5)
+ *   C->S 124  Tile kick        -> S->C 157 (sub_517974)
+ *   C->S 129  Race checkpoint -> no verified downstream mapping
  *   C->S 132  Host drop items  -> S->C 172 (sub_52463F)
  *   C->S 138  CNetSyncMan evt  -> S->C 180 (sub_5FD97C -> sub_5FCBA1 destroy CSyncGameObject)
  *   C->S 139..144              -> Paint / Bula / Slot item sync / Special interact
@@ -1013,25 +1015,26 @@ export function handleGameBubble(world: WorldState, session: ClientSession, r: P
   broadcastRoom(world, room, w);
 }
 
-/** C->S 124: Throw dart / projectile -> S->C 149 (sub_5198E5). */
 /**
- * C->S 124 (sub_452FC9 L80533): Throw dart / remote tool: `(u8 tileY, u8 tileX, u8 packed)`.
- * Note: passthrough bytes preserved on S->C 149 (sub_5198E5 L249585 ground-trap format documented in 06_SC_LOBBY_ROOM_GAME.md).
+ * C->S 124 (sub_452FC9): kick/reset a passable bush or movable tile.
+ * S->C 157 (sub_517974) consumes the same (tileY, tileX, actor<<4|dir)
+ * and calls sub_465198/sub_4655FE on that tile. This is NOT SC 149 ground effects.
  */
-export function handleThrowDart(world: WorldState, session: ClientSession, r: PacketReader): void {
+export function handleTileKick(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 3) return;
   if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
-  if (!isRoomHost(room, session) && !hasAliveSessionSlot(room, session)) return;
   const tileY = r.u8();
   const tileX = r.u8();
   const packed = r.u8();
-  const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
-  if (liveGrid && (tileX >= liveGrid.width || tileY >= liveGrid.height)) {
+  // sub_517974 unconditionally dereferences the bomber after resolving the tile.
+  if ((packed & 0x0f) > 3 || !canActAsLiveBomber(room, session, packed >> 4)) return;
+  const grid = getRoomLiveTileGrid(world, room)?.grid;
+  if (tileX >= (grid?.width ?? TW_V34_BATTLE_MAP_WIDTH) || tileY >= (grid?.height ?? TW_V34_BATTLE_MAP_HEIGHT)) {
     world.metrics.mapTileRejected++;
     return;
   }
-  const w = PacketWriter.withOpcode(149, 3);
+  const w = PacketWriter.withOpcode(157, 3);
   w.u8(tileY);
   w.u8(tileX);
   w.u8(packed);
@@ -1047,6 +1050,7 @@ const MAX_DROPPED_ITEMS_PER_ROUND = 256;
 const MAX_DROPPED_ITEMS_PER_PACKET = 32;
 /** Stock TW v34 battle-map width; used for wire limits even without collision grids. */
 const TW_V34_BATTLE_MAP_WIDTH = 15;
+const TW_V34_BATTLE_MAP_HEIGHT = 13;
 
 export function handleDropItems(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
@@ -1548,35 +1552,32 @@ export function handleInteractiveTile(world: WorldState, session: ClientSession,
 }
 
 /**
- * C->S 122 (sub_518CAA): Block damage / tile state: `u8 slot, u8 state, u8 tileY, u8 tileX`
- * -> S->C 184 (sub_51BC2E L251335: `u8 slot, u8 state, u8 tileY, u8 tileX`, 4 B exact).
+ * C->S 122 (CGOGameBomber vtable+420 -> sub_45A142 -> sub_518CAA):
+ * u8 actor, u8 flags, u8 tileY, u8 tileX -> S->C 149(flags, tileY, tileX).
+ * sub_453209/sub_465E26 define kinds 1..4 with optional 0x40/0x80 bits.
+ * SC 184 is the unrelated CS 126 item/tile trigger, not this ground effect.
  */
-export function handleBlockDamage(world: WorldState, session: ClientSession, r: PacketReader): void {
+export function handleGroundEffect(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 4) return;
   if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
-  const slot = r.u8();
-  // sub_51BC2E (CA.exe.c:251344..251360) unconditionally dereferences sub_50D35D(slot) at (*v5 + 308); reject slots >= 8 on 10-slot channels.
-  if (slot >= TW_V34_BATTLE_BOMBER_SLOTS) return;
-  const sl = room.slots[slot];
-  if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
-  const isHost = isRoomHost(room, session);
-  if (!isHost && (!canControlSlot(room, session, slot) || !sl.alive)) return;
-  const state = r.u8();
+  const actor = r.u8();
+  if (!canActAsLiveBomber(room, session, actor)) return;
+  const flags = r.u8();
   const tileY = r.u8();
   const tileX = r.u8();
-  const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
-  // sub_51BC2E (CA.exe.c:251358) passes state as CItemBoxMan box index a6 to sub_5266A9 -> unguarded sub_608B39 (0..249).
+  const kind = flags & 0x0f;
+  const grid = getRoomLiveTileGrid(world, room)?.grid;
   if (
-    state >= TW_V34_ITEM_BOX_COUNT ||
-    (liveGrid && (tileX >= liveGrid.width || tileY >= liveGrid.height))
+    (flags & 0x30) !== 0 || kind < 1 || kind > 4 ||
+    tileX >= (grid?.width ?? TW_V34_BATTLE_MAP_WIDTH) ||
+    tileY >= (grid?.height ?? TW_V34_BATTLE_MAP_HEIGHT)
   ) {
     world.metrics.mapTileRejected++;
     return;
   }
-  const w = PacketWriter.withOpcode(184, 3);
-  w.u8(slot);
-  w.u8(state);
+  const w = PacketWriter.withOpcode(149, 3);
+  w.u8(flags);
   w.u8(tileY);
   w.u8(tileX);
   broadcastRoom(world, room, w);
@@ -1670,32 +1671,18 @@ export function handleNextStageRequest(world: WorldState, session: ClientSession
 }
 
 /**
- * C->S 129 (sub_450204 L78492 / sub_453DDB L81303): Race/lap checkpoint step:
- *   `u8 slotIdx, u8 lapCount, u8 nextCheckpoint`
- * -> S->C 157 (3 B passthrough retained for compatibility; note CA.exe sub_517974 L247637 reads
- *    `u8 tileY, u8 tileX, u8 packed[(slotIdx<<4)|(dir&0xF)]` and calls `sub_527FA8` bounds check).
+ * C->S 129 (sub_450204/sub_453DDB): u8 actor, u8 lap, u8 nextCheckpoint.
+ * No world-action echo: SC 157 is a tile kick with an entirely different layout.
+ * Authoritative checkpoint validation/race ranking is not yet implemented; do not
+ * award progress or manufacture movement/ground effects from client counters.
  */
-export function handleComboAction(world: WorldState, session: ClientSession, r: PacketReader): void {
+export function handleRaceCheckpoint(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 3) return;
   if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
-  const slot = r.u8();
-  if (slot >= TW_V34_BATTLE_BOMBER_SLOTS) return;
-  const sl = room.slots[slot];
-  if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
-  const isHost = isRoomHost(room, session);
-  if (!isHost && (!canControlSlot(room, session, slot) || !sl.alive)) return;
-  const b1 = r.u8();
-  const b2 = r.u8();
-  // sub_517974 (S->C 157, CA.exe.c:247672) dereferences sub_50D35D(b2 >> 4) without a NULL check.
-  const packedSlot = b2 >> 4;
-  const packedSl = packedSlot < TW_V34_BATTLE_BOMBER_SLOTS ? room.slots[packedSlot] : undefined;
-  if (!packedSl || (packedSl.state !== "player" && packedSl.state !== "ai")) return;
-  const w = PacketWriter.withOpcode(157, 3);
-  w.u8(slot);
-  w.u8(b1);
-  w.u8(b2);
-  broadcastRoom(world, room, w);
+  if (!canActAsLiveBomber(room, session, r.u8())) return;
+  r.u8(); // unverified client lap
+  r.u8(); // unverified client nextCheckpoint
 }
 
 /**

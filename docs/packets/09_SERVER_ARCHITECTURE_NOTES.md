@@ -1,5 +1,7 @@
 # 09 — 伺服器重寫架構筆記（TypeScript 7.1 + Bun 1.4.5 + SQLite）
 
+> **Phase 169 更正：** 以下歷史稽核紀錄若將 CS 122 接到 SC 184、CS 124 接到 SC 149，或將 CS 129 視為 SC 157 packed-slot，均已被新證據推翻。現況及尚未完成的權威競速／地面驗證，請以 `../SERVER_AUDIT.md` 第 21 項及封包文件為準。
+
 本文件原為 **TypeScript 7.1 + Bun 1.4.5 + `bun:sqlite`** 重寫 `BnB TW v34` 伺服器的實作藍圖與防雷手冊。
 
 > **實作狀態同步（Phase 154）**：`server/` 已完整實作並通過 `tsc --noEmit` 與全套自動化測試；實際檔案與 Schema 以程式碼為準：

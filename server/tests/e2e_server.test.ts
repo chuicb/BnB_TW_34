@@ -966,14 +966,14 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p186.reader.u32()).toBe(1);
     expect(p186.reader.remaining).toBe(0);
 
-    // Dart throw (C->S 124 -> S->C 149!) & CNetSyncMan (C->S 138 -> S->C 180!)
+    // Tile kick (C->S 124 -> S->C 157) & CNetSyncMan (C->S 138 -> S->C 180!)
     const dart = PacketWriter.withOpcode(124, 2);
     dart.u8(3);
     dart.u8(4);
-    dart.u8(0x10);
+    dart.u8(0x00);
     p1.chClient.send(dart);
-    const p149 = await p2.chClient.waitOpcode(149);
-    expect(p149.reader.u8()).toBe(3);
+    const p157kick = await p2.chClient.waitOpcode(157);
+    expect([p157kick.reader.u8(), p157kick.reader.u8(), p157kick.reader.u8()]).toEqual([3, 4, 0x00]);
 
     const ns = PacketWriter.withOpcode(138, 2);
     ns.u16(42);
@@ -2144,13 +2144,13 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(p148.reader.u16()).toBe(4);
     expect(p148.reader.remaining).toBe(0);
 
-    // 6) C->S 122 (block damage) -> S->C 184 (sub_51BC2E: 4*u8)
+    // 6) C->S 122 ground effect -> S->C 149
     const sc122 = PacketWriter.withOpcode(122, 2);
     sc122.u8(0); sc122.u8(1); sc122.u8(5); sc122.u8(6);
     h.chClient.send(sc122);
-    const p184a = await m.chClient.waitOpcode(184);
-    expect([p184a.reader.u8(), p184a.reader.u8(), p184a.reader.u8(), p184a.reader.u8()]).toEqual([0, 1, 5, 6]);
-    expect(p184a.reader.remaining).toBe(0);
+    const ground149 = await m.chClient.waitOpcode(149);
+    expect([ground149.reader.u8(), ground149.reader.u8(), ground149.reader.u8()]).toEqual([1, 5, 6]);
+    expect(ground149.reader.remaining).toBe(0);
 
     // 7) C->S 126 (portal trigger: x, y, slot, flag) -> S->C 184 (slot, flag, x, y)
     const sc126 = PacketWriter.withOpcode(126, 2);
@@ -2179,13 +2179,11 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     for (let i = 0; i < 8; i++) expect(p169.reader.u8()).toBe(0);
     expect(p169.reader.remaining).toBe(0);
 
-    // 10) C->S 129 (combo action) -> S->C 157 (sub_517974: 3*u8)
+    // 10) C->S 129 race checkpoint (no unverified relay)
     const sc129 = PacketWriter.withOpcode(129, 2);
     sc129.u8(0); sc129.u8(4); sc129.u8(2);
     h.chClient.send(sc129);
-    const p157 = await m.chClient.waitOpcode(157);
-    expect([p157.reader.u8(), p157.reader.u8(), p157.reader.u8()]).toEqual([0, 4, 2]);
-    expect(p157.reader.remaining).toBe(0);
+    // Race checkpoint reports have no verified downstream mapping.
 
     // 11) C->S 131 (StageClear wave start) -> S->C 171 (sub_5209CD L255089..255114: 3*u32 + single u8 = 13 B)
     const sc131 = PacketWriter.withOpcode(131, 2);
@@ -14988,10 +14986,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         ok129.u8(7);
         ok129.u8(3);
         cliG.send(ok129);
-        const r157 = (await cliH.waitOpcode(157)).reader;
-        expect(r157.u8()).toBe(1);
-        expect(r157.u8()).toBe(7);
-        expect(r157.u8()).toBe(3);
+        // No SC 157 is generated for a race checkpoint report.
 
         const ok154 = PacketWriter.withOpcode(154, 2);
         ok154.u16(1);
@@ -21428,9 +21423,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         watcher.chClient.send(wKick);
         await host.chClient.waitOpcode(142, 1000);
         const wDart = PacketWriter.withOpcode(124, 2);
-        wDart.u8(2); wDart.u8(2); wDart.u8(0x12);
+        wDart.u8(2); wDart.u8(2); wDart.u8(0x22);
         watcher.chClient.send(wDart);
-        await host.chClient.waitOpcode(149, 1000);
+        await host.chClient.waitOpcode(157, 1000);
         const wPaint = PacketWriter.withOpcode(139, 2);
         wPaint.u8(2); wPaint.u8(1); wPaint.u8(4); wPaint.u8(5);
         watcher.chClient.send(wPaint);
@@ -21691,9 +21686,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         await pingSync(g1.chClient, 5);
         expect(await h.chClient.nextPacket(30).then((p) => p.opcode, () => null)).toBeNull();
 
-        // Alive g2 (slot 2) sends the exact same 10 packets -> all 10 succeed!
+        // Alive g2 (slot 2) sends the same packets; nine verified relays succeed.
         sendBattleBatch(g2.chClient, 2);
-        for (const expectedOp of [152, 148, 184, 184, 157, 174, 180, 183, 186, 279]) {
+        for (const expectedOp of [152, 148, 149, 184, 174, 180, 183, 186, 279]) {
           await h.chClient.waitOpcode(expectedOp, 1000);
         }
         expect(rm.stageClearNpcKills.has(903)).toBe(false); // g2 is non-host
@@ -40840,11 +40835,11 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       sc145.u8();
       expect([sc145.u8(), sc145.u8()]).toEqual([emptyY, emptyX]);
 
-      // (3d) CS 122 BlockDamage (y, x), CS 126 PortalTrigger (y, x), CS 155 ScriptBomb (x, y) OOB rejected
+      // (3d) CS 122 ground effect (y, x), CS 126 PortalTrigger (y, x), CS 155 ScriptBomb (x, y) OOB rejected
       u1.chClient.send(PacketWriter.withOpcode(122, 3).u8(0).u8(1).u8(0).u8(15));
-      u1.chClient.send(PacketWriter.withOpcode(122, 3).u8(0).u8(5).u8(emptyY).u8(emptyX));
-      const sc184a = (await u1.chClient.waitOpcode(184)).reader;
-      expect([sc184a.u8(), sc184a.u8(), sc184a.u8(), sc184a.u8()]).toEqual([0, 5, emptyY, emptyX]);
+      u1.chClient.send(PacketWriter.withOpcode(122, 3).u8(0).u8(4).u8(emptyY).u8(emptyX));
+      const sc184a = (await u1.chClient.waitOpcode(149)).reader;
+      expect([sc184a.u8(), sc184a.u8(), sc184a.u8()]).toEqual([4, emptyY, emptyX]);
 
       u1.chClient.send(PacketWriter.withOpcode(126, 3).u8(13).u8(0).u8(0).u8(2));
       u1.chClient.send(PacketWriter.withOpcode(126, 3).u8(emptyY).u8(emptyX).u8(0).u8(6));
@@ -41357,8 +41352,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
 
       u1.chClient.send(PacketWriter.withOpcode(122, 3).u8(0).u8(1).u8(edgeX).u8(edgeY)); // +1
       u1.chClient.send(PacketWriter.withOpcode(122, 3).u8(0).u8(2).u8(edgeY).u8(edgeX));
-      const sc184a = (await u1.chClient.waitOpcode(184)).reader;
-      expect([sc184a.u8(), sc184a.u8(), sc184a.u8(), sc184a.u8()]).toEqual([0, 2, edgeY, edgeX]);
+      const sc184a = (await u1.chClient.waitOpcode(149)).reader;
+      expect([sc184a.u8(), sc184a.u8(), sc184a.u8()]).toEqual([2, edgeY, edgeX]);
 
       u1.chClient.send(PacketWriter.withOpcode(126, 3).u8(edgeX).u8(edgeY).u8(0).u8(3)); // +1
       u1.chClient.send(PacketWriter.withOpcode(126, 3).u8(edgeY).u8(edgeX).u8(0).u8(4));
@@ -41368,8 +41363,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       // (2c) Newly validated CS 124 (tileY, tileX, packed) & CS 135 (packed, param, srcY, srcX, dstY, dstX)
       u1.chClient.send(PacketWriter.withOpcode(124, 3).u8(edgeX).u8(edgeY).u8(0x01)); // OOB y>=13 (+1)
       u1.chClient.send(PacketWriter.withOpcode(124, 3).u8(edgeY).u8(edgeX).u8(0x02));
-      const sc149 = (await u1.chClient.waitOpcode(149)).reader;
-      expect([sc149.u8(), sc149.u8(), sc149.u8()]).toEqual([edgeY, edgeX, 0x02]);
+      const sc157 = (await u1.chClient.waitOpcode(157)).reader;
+      expect([sc157.u8(), sc157.u8(), sc157.u8()]).toEqual([edgeY, edgeX, 0x02]);
 
       u1.chClient.send(PacketWriter.withOpcode(135, 3).u8(0).u8(1).u8(edgeY).u8(edgeX).u8(staticY).u8(staticX)); // static dst (+1)
       u1.chClient.send(PacketWriter.withOpcode(135, 3).u8(0).u8(2).u8(edgeX).u8(edgeY).u8(edgeY).u8(edgeX)); // OOB srcY (+1)
@@ -42048,9 +42043,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       const emptySlot = 4; // in-bounds (< room.slots.length) but state === "open" (sub_50D35D returns NULL!)
       u1.chClient.send(PacketWriter.withOpcode(112, 3).u8(emptySlot).u8(1).u8(1)); // SC 145
       u1.chClient.send(PacketWriter.withOpcode(113, 3).u8(0x50).u16(40).u16(40).u8(1).u8(emptySlot).u16(40).u16(40)); // SC 147:5
-      u1.chClient.send(PacketWriter.withOpcode(122, 3).u8(emptySlot).u8(1).u8(1).u8(1)); // SC 184
+      u1.chClient.send(PacketWriter.withOpcode(122, 3).u8(emptySlot).u8(1).u8(1).u8(1)); // SC 149
       u1.chClient.send(PacketWriter.withOpcode(126, 3).u8(1).u8(1).u8(emptySlot).u8(1)); // SC 184
-      u1.chClient.send(PacketWriter.withOpcode(129, 3).u8(emptySlot).u8(1).u8(2)); // SC 157
+      u1.chClient.send(PacketWriter.withOpcode(129, 3).u8(emptySlot).u8(1).u8(2)); // no fabricated relay
       u1.chClient.send(PacketWriter.withOpcode(143, 3).u8(emptySlot).u8(1).u8(1).u8(1)); // SC 183
       u1.chClient.send(PacketWriter.withOpcode(159, 3).u8(emptySlot).u16(1).u16(2)); // SC 279
 
@@ -42542,11 +42537,11 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         expect(r172cap.u8()).toBe(vGrid.width); // 15, NOT 20!
         expect(rm.droppedItemCount).toBe(vGrid.width);
 
-        // (B3) CS 122 state >= 250 rejected (+1), 249 accepted (sub_51BC2E -> sub_5266A9 -> sub_608B39)
+        // (B3) CS 122 invalid flags rejected (+1), 0x84 accepted
         u1.chClient.send(PacketWriter.withOpcode(122, 3).u8(0).u8(250).u8(openY).u8(openX));
-        u1.chClient.send(PacketWriter.withOpcode(122, 3).u8(0).u8(249).u8(openY).u8(openX));
-        const s184a = (await u2.chClient.waitOpcode(184)).reader;
-        expect([s184a.u8(), s184a.u8(), s184a.u8(), s184a.u8()]).toEqual([0, 249, openY, openX]);
+        u1.chClient.send(PacketWriter.withOpcode(122, 3).u8(0).u8(0x84).u8(openY).u8(openX));
+        const s184a = (await u2.chClient.waitOpcode(149)).reader;
+        expect([s184a.u8(), s184a.u8(), s184a.u8()]).toEqual([0x84, openY, openX]);
 
         // (B4) CS 126 flag >= 250 rejected (+1), 249 accepted (sub_51BC2E -> sub_5266A9 -> sub_608B39)
         u1.chClient.send(PacketWriter.withOpcode(126, 3).u8(openY).u8(openX).u8(0).u8(250));
@@ -43338,11 +43333,11 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       const s174 = (await u2.chClient.waitOpcode(174)).reader;
       expect([s174.u8(), s174.u8()]).toEqual([0, 249]);
 
-      // 3d) CS 122: state=250 rejected (+1), 249 relayed
+      // 3d) CS 122: invalid flags=250 rejected (+1), 0x84 relayed
       u1.chClient.send(PacketWriter.withOpcode(122, 2).u8(0).u8(250).u8(2).u8(3));
-      u1.chClient.send(PacketWriter.withOpcode(122, 2).u8(0).u8(249).u8(2).u8(3));
-      const s184a = (await u2.chClient.waitOpcode(184)).reader;
-      expect([s184a.u8(), s184a.u8()]).toEqual([0, 249]);
+      u1.chClient.send(PacketWriter.withOpcode(122, 2).u8(0).u8(0x84).u8(2).u8(3));
+      const s184a = (await u2.chClient.waitOpcode(149)).reader;
+      expect([s184a.u8(), s184a.u8(), s184a.u8()]).toEqual([0x84, 2, 3]);
 
       // 3e) CS 126: flag=250 rejected (+1), 249 relayed
       u1.chClient.send(PacketWriter.withOpcode(126, 2).u8(2).u8(3).u8(0).u8(250));
@@ -43482,7 +43477,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     }
   });
 
-  test("176) Phase 160: Square seqObjId 1..0xFFFE wrap, squarePkMapId maxPlayers, TW v34 coin (37..47/50..54) default (1,0,0) tail on SC 144/341, 10-slot CGameStage slot<8 & CS 129 packedSlot guards, SC 221 char_id sanitization", async () => {
+  test("176) Phase 160: Square seqObjId 1..0xFFFE wrap, squarePkMapId maxPlayers, TW v34 coin (37..47/50..54) default (1,0,0) tail on SC 144/341, 10-slot CGameStage slot<8 & CS 129 race-report non-relay, SC 221 char_id sanitization", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "bnb-p160-"));
     const clients: TestClient[] = [];
     const srv = await startBnbServer(
@@ -43623,7 +43618,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv.world.roomsByChannel.get(1)?.delete(scRoom.roomId);
       srv.world.squareReservedRooms.delete(`${scRoom.roomId}:${scRoom.roomKey}`);
 
-      // (5) Battle C->S 111 coin default (1,0,0) tail + 10-slot channel CGameStage slot<8 & CS 129 packedSlot guards
+      // (5) Battle C->S 111 coin default (1,0,0) tail + 10-slot channel CGameStage slot<8 & CS 129 race-report non-relay
       const u1 = await loginAndEnterChannel(srv, "p160_b1", "pass1234", 3); // ch 3 = chType 43 (10-slot ladder)
       const u2 = await loginAndEnterChannel(srv, "p160_b2", "pass1234", 3);
       const u3 = await loginAndEnterChannel(srv, "p160_b3", "pass1234", 3);
@@ -43700,7 +43695,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect([s144Norm.u8(), s144Norm.u8(), s144Norm.u8(), s144Norm.u8(), s144Norm.u8()]).toEqual([0, 2, 6, 14, 49]);
       expect(s144Norm.remaining).toBe(0);
 
-      // Slot 8 actions (and bad CS 129 packedSlot = b2 >> 4 pointing at empty slot 5 or OOB slots 8/15) must ALL be dropped!
+      // Slot 8 actions must be dropped; CS 129 reports never produce tile kicks.
       u3.chClient.send(PacketWriter.withOpcode(111, 2).u8(8).u8(1).u8(1).u8(99).u8(1));
       u3.chClient.send(PacketWriter.withOpcode(122, 2).u8(8).u8(99).u8(1).u8(1));
       u1.chClient.send(PacketWriter.withOpcode(122, 2).u8(8).u8(98).u8(1).u8(1)); // even host rejected for slot 8
@@ -43709,9 +43704,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       u3.chClient.send(PacketWriter.withOpcode(140, 2).u8(8).u8(1).u8(1).u8(1).u8(0));
       u3.chClient.send(PacketWriter.withOpcode(143, 2).u8(8).u8(99).u8(1).u8(1));
       u3.chClient.send(PacketWriter.withOpcode(129, 2).u8(8).u8(1).u8(0));
-      u1.chClient.send(PacketWriter.withOpcode(129, 2).u8(0).u8(1).u8(0x50)); // packedSlot=5 empty
-      u1.chClient.send(PacketWriter.withOpcode(129, 2).u8(0).u8(1).u8(0x80)); // packedSlot=8 OOB
-      u1.chClient.send(PacketWriter.withOpcode(129, 2).u8(0).u8(1).u8(0xf0)); // packedSlot=15 OOB
+      u1.chClient.send(PacketWriter.withOpcode(129, 2).u8(0).u8(1).u8(0x50)); // checkpoint 0x50
+      u1.chClient.send(PacketWriter.withOpcode(129, 2).u8(0).u8(1).u8(0x80)); // checkpoint 0x80
+      u1.chClient.send(PacketWriter.withOpcode(129, 2).u8(0).u8(1).u8(0xf0)); // checkpoint 0xf0
       // Sync barrier on u3 so all slot-8 packets execute before sentinel slot-0 packets
       u3.chClient.send(PacketWriter.withOpcode(13, 2));
       await u3.chClient.waitOpcode(18);
@@ -43721,9 +43716,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       const ok144 = (await u2.chClient.waitOpcode(144)).reader;
       expect([ok144.u8(), ok144.u8(), ok144.u8(), ok144.u8(), ok144.u8()]).toEqual([0, 3, 4, 21, 2]);
 
-      u1.chClient.send(PacketWriter.withOpcode(122, 2).u8(0).u8(22).u8(3).u8(4));
-      const ok184a = (await u2.chClient.waitOpcode(184)).reader;
-      expect([ok184a.u8(), ok184a.u8(), ok184a.u8(), ok184a.u8()]).toEqual([0, 22, 3, 4]);
+      u1.chClient.send(PacketWriter.withOpcode(122, 2).u8(0).u8(2).u8(3).u8(4));
+      const ok184a = (await u2.chClient.waitOpcode(149)).reader;
+      expect([ok184a.u8(), ok184a.u8(), ok184a.u8()]).toEqual([2, 3, 4]);
 
       u1.chClient.send(PacketWriter.withOpcode(126, 2).u8(3).u8(5).u8(0).u8(23));
       const ok184b = (await u2.chClient.waitOpcode(184)).reader;
@@ -43741,9 +43736,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       const ok183 = (await u2.chClient.waitOpcode(183)).reader;
       expect([ok183.u8(), ok183.u8(), ok183.u8(), ok183.u8()]).toEqual([0, 24, 3, 6]);
 
-      u1.chClient.send(PacketWriter.withOpcode(129, 2).u8(0).u8(7).u8(0x12)); // packedSlot=1 (u2 occupied)
-      const ok157 = (await u2.chClient.waitOpcode(157)).reader;
-      expect([ok157.u8(), ok157.u8(), ok157.u8()]).toEqual([0, 7, 0x12]);
+      u1.chClient.send(PacketWriter.withOpcode(129, 2).u8(0).u8(7).u8(0x12)); // checkpoint 0x12
+      // Race counters must not produce tile-kick SC 157.
 
       // CS 156 -> SC 272: sub_56299E dereferences sub_50D35D(slot) even after its
       // 10-slot CMapPublicValue occupancy check. CS 159 -> SC 279 must likewise reject
@@ -44701,8 +44695,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(local.world.squareBombTimers.size).toBe(1);
     } finally { for (const c of clients) c.close(); local.stop(); }
   });
-  for (const [number, scenario] of [[192, "dart"], [193, "slide"]] as const) {
-    test(`${number}) Phase 168: ${scenario} wire validation without optional collision assets`, async () => {
+  for (const [number, scenario] of [[192, "dart"], [193, "slide"], [194, "tile"]] as const) {
+    test(`${number}) Phase ${number === 194 ? 169 : 168}: ${scenario} wire validation without optional collision assets`, async () => {
       const local = await startBnbServer(loadConfig({ bindHost: "127.0.0.1", publicIp: "127.0.0.1",
         loginPort: 0, loginUdpPort: 0, channelPort: 0, shopPort: 0, squarePort: 0,
         udpRelayPort: 0, metricsPort: -1, dbPath: ":memory:", assetsDir: "", autoRegister: true,
@@ -44739,7 +44733,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
             expect(r.remaining).toBe(0);
           }
           expect(local.world.metrics.mapTileRejected).toBe(rejectedBefore + 252);
-        } else {
+        } else if (scenario === "slide") {
           const slide = (packed: number) => PacketWriter.withOpcode(135, 2)
             .u8(packed).u8(249).u8(2).u8(3).u8(4).u8(5).u16(500);
           guest.chClient.send(slide(0)); // guest impersonates host
@@ -44763,6 +44757,44 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
           for (const actor of [2, 3]) {
             host.chClient.send(slide(actor));
             expect((await guest.chClient.waitOpcode(174)).reader.u8()).toBe(actor);
+          }
+        } else {
+          // sub_453209 -> CGOGameBomber vtable+420 -> sub_45A142 ->
+          // sub_518CAA sends CS 122(slot, groundFlags, y, x), not a box ID.
+          const ground = (slot: number, flags: number) => PacketWriter.withOpcode(122, 2)
+            .u8(slot).u8(flags).u8(3).u8(4);
+          host.chClient.send(ground(1, 1)); // host cannot trigger a guest's local consumable effect
+          guest.chClient.send(ground(0, 1)); // guest cannot impersonate host
+          await ping(host.chClient); await ping(guest.chClient);
+          for (let flags = 0; flags < 256; flags++) {
+            if ((flags & 0x30) !== 0 || (flags & 15) < 1 || (flags & 15) > 4) host.chClient.send(ground(0, flags));
+          }
+          await ping(host.chClient);
+          for (const modifiers of [0, 0x40, 0x80, 0xc0]) {
+            for (let kind = 1; kind <= 4; kind++) {
+              host.chClient.send(ground(0, modifiers | kind));
+              const r = (await guest.chClient.waitOpcode(149)).reader;
+              expect([r.u8(), r.u8(), r.u8()]).toEqual([modifiers | kind, 3, 4]);
+              expect(r.remaining).toBe(0);
+            }
+          }
+          // CS 124 is the tile/bush kick accepted by sub_517974 (SC 157).
+          const tileKick = (packed: number) => PacketWriter.withOpcode(124, 2).u8(5).u8(6).u8(packed);
+          guest.chClient.send(tileKick(0x00)); host.chClient.send(tileKick(0x10)); // cross-human spoof
+          host.chClient.send(tileKick(0x80)); host.chClient.send(tileKick(0x04)); // OOB bomber / direction
+          await ping(host.chClient); await ping(guest.chClient);
+          guest.chClient.send(tileKick(0x12));
+          const kicked = (await guest.chClient.waitOpcode(157)).reader;
+          expect([kicked.u8(), kicked.u8(), kicked.u8()]).toEqual([5, 6, 0x12]);
+          expect(kicked.remaining).toBe(0);
+          // Race checkpoint counters are NOT map coordinates/acting direction.
+          // Never turn this client report into SC 157 world manipulation.
+          host.chClient.send(PacketWriter.withOpcode(129, 2).u8(0).u8(7).u8(0x10));
+          host.chClient.send(PacketWriter.withOpcode(121, 2).u8(1)); // harmless ordered sentinel
+          while (true) {
+            const packet = await guest.chClient.nextPacket();
+            if (packet.opcode === 148) break;
+            expect([149, 157]).not.toContain(packet.opcode);
           }
         }
       } finally { for (const c of clients) c.close(); local.stop(); }
