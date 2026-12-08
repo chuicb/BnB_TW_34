@@ -28,12 +28,14 @@ import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { DominoState, SquarePlayerState, WorldState } from "../state/world.ts";
 import { sanitizeTwV34CharId } from "./common.ts";
-import { TW_V34_ITEM_ATTR_COUNT } from "./game.ts";
+import { TW_V34_ITEM_ATTR_COUNT, TW_V34_ITEM_BOX_COUNT } from "./game.ts";
 
 const SQUARE_BOMB_FUSE_MS = 2_500;
 const MAX_SQUARE_BOMBS = 256;
 const MAX_SQUARE_BOMBS_PER_PLAYER = 16;
 const MAX_DOMINO_CHAINS_PER_PLAYER = 8;
+/** Default `square01` binary width (`sub_527F92(map) = 49`); `CSquareStage::sub_5F09D7` discards packets with `cnt > width`. */
+const DEFAULT_SQUARE_MAX_DROPS_PER_PACKET = 49;
 /** TW v34 Secret Garden (`Fx.idx`) authoritative tile grid dimensions (`49×37`). */
 const MAX_SQUARE_TILE_X = 49;
 const MAX_SQUARE_TILE_Y = 37;
@@ -505,6 +507,9 @@ export interface SquareItemDrop {
 /**
  * Broadcast `S->C 342` (`CSquareStage::sub_5F09D7`, CA.exe.c:436895..436950) ground item spawns in Square:
  *   `u8 flag, u32 key, u8 cnt, cnt * (u8 itemId, u8 itemObjId, u8 tileY, u8 tileX)`.
+ * Enforces `CA.exe` fixed bounds: `itemId < 116` (`CItemAttr`), `itemObjId < 250` (`sub_60B0CE` L462287 lacks
+ * the `<= 0xF9` check), optional `square01` tile bounds when loaded, and `cnt <= sub_527F92(map)` (`49` on
+ * `square01`; larger counts cause `sub_5F09D7` to silently drop the entire packet).
  */
 export function broadcastSquareItemDrops(
   world: WorldState,
@@ -512,17 +517,42 @@ export function broadcastSquareItemDrops(
   flag = 0,
   key = (world.squareNextItemSeq++ >>> 0) || (world.squareNextItemSeq = 2, 1),
 ): void {
-  const capped = drops.slice(0, 255);
-  if (capped.length === 0) return;
+  const sqGrid = world.mapDestructibleGrids.get("square01");
+  const maxBatch = sqGrid ? Math.min(255, sqGrid.width) : DEFAULT_SQUARE_MAX_DROPS_PER_PACKET;
+  const valid: SquareItemDrop[] = [];
+  for (const d of drops) {
+    if (valid.length >= maxBatch) break;
+    if (
+      !Number.isInteger(d.itemId) ||
+      d.itemId < 0 ||
+      d.itemId >= TW_V34_ITEM_ATTR_COUNT ||
+      !Number.isInteger(d.itemObjId) ||
+      d.itemObjId < 0 ||
+      d.itemObjId >= TW_V34_ITEM_BOX_COUNT ||
+      !Number.isInteger(d.tileY) ||
+      d.tileY < 0 ||
+      d.tileY > 0xff ||
+      !Number.isInteger(d.tileX) ||
+      d.tileX < 0 ||
+      d.tileX > 0xff
+    ) {
+      continue;
+    }
+    if (sqGrid && (d.tileX >= sqGrid.width || d.tileY >= sqGrid.height)) {
+      continue;
+    }
+    valid.push(d);
+  }
+  if (valid.length === 0) return;
   const w = PacketWriter.withOpcode(342, 3);
   w.u8(flag & 0xff);
   w.u32(key >>> 0);
-  w.u8(capped.length);
-  for (const d of capped) {
-    w.u8(d.itemId & 0xff);
-    w.u8(d.itemObjId & 0xff);
-    w.u8(d.tileY & 0xff);
-    w.u8(d.tileX & 0xff);
+  w.u8(valid.length);
+  for (const d of valid) {
+    w.u8(d.itemId);
+    w.u8(d.itemObjId);
+    w.u8(d.tileY);
+    w.u8(d.tileX);
   }
   broadcastSquare(world, w);
 }

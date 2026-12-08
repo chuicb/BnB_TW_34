@@ -380,7 +380,7 @@ export function abortIncomingCoupleProposals(world: WorldState, session: ClientS
 export function handleCouplePropose(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 5) return;
   const playerIdx = r.u8();
-  const targetName = r.str().trim();
+  const targetName = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64);
   if (r.remaining < 2) return;
   const message = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120));
   const rawRing = r.remaining >= 1 ? r.u8() : 1;

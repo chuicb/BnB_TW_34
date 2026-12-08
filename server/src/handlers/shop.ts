@@ -766,7 +766,7 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
   if (!p || r.remaining < 8) return;
   if (!world.allowWriteBurst(p.account.id)) return;
   const shopItemId = r.u32();
-  const targetName = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim();
+  const targetName = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64);
   if (r.remaining < 2) return;
   const giftMsg = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120));
 

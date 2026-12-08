@@ -1878,23 +1878,45 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
       }
     }
   }
-  // Byte-exact CA.exe.c:226177..226232 (sub_5015A8) tail layout:
-  //   u32 randSeed       -> sub_62A67A (deterministic match PRNG seed)
-  //   u16 fxMapIdx       -> sub_52E70C(dword_9192A8, idx) (0-based Map/* index inside Fx.idx; prevents OOB read!)
-  //   str mapFileName    -> _mbsnbcmp against Map/<fileName> basename
-  //   u32 mapCatalogIdx  -> sub_5094E2(dword_8D18A8, idx) (0-based index into S->C 206; prevents InvalidMapReturnToLobby!)
-  //   u8  gameMode       -> sub_62A785
-  //   u8  isAuthority    -> sub_62A5CB (isAuthorityOrPcMap)
-  //   u8  spawnCount     -> 0 (use map binary spawns)
-  //   u8  hasExtraMode   -> 0
+  // Byte-exact CA.exe.c:226177..226274 (sub_5015A8) tail layout:
+  //   u32 randSeed          -> sub_62A67A (deterministic match PRNG seed)
+  //   u16 fxMapIdx          -> sub_52E70C(dword_9192A8, idx) (0-based Map/* index inside Fx.idx; prevents OOB read!)
+  //   str mapFileName       -> _mbsnbcmp against Map/<fileName> basename
+  //   u32 mapCatalogIdx     -> sub_5094E2(dword_8D18A8, idx) (0-based index into S->C 206; prevents InvalidMapReturnToLobby!)
+  //   u8  gameMode          -> sub_62A785
+  //   u8  isAuthority       -> sub_62A5CB (isAuthorityOrPcMap)
+  //   u8  activeSlotCount   -> sub_62B770 (MUST include every active human/AI slot 0..7 and omit empty slots!
+  //                            CPrepareStage::sub_4F951C [L219863] & CPrepareStagePractice::sub_4F794B [L218235]
+  //                            abort back to lobby whenever a human slot stays at default resolvedCharId=-1.)
+  //   activeSlotCount * 9 B:
+  //     u8  slotIdx         (0..7)
+  //     i8  spawnPointIdx   -> sub_62B697 (+104; wrapped modulo map binary spawn count to avoid sub_527383 OOB read)
+  //     i8  resolvedCharId  -> sub_62B637 (+80; Random 12 resolved to concrete loaded 0..10 C00..C10)
+  //     i8  resolvedTeamId  -> sub_62B657 (+92; clamped 0..7 for stack bool[8] at CA.exe.c:272426)
+  //     u8  reserved        (0)
+  //     i32 userState       (-1 / 0xFFFFFFFF skips sub_4C4086(sub_62A5F6(slot), v25), avoiding NULL deref on AI slots)
+  //   u8  hasExtraMode      -> 0
   const startInfo = world.resolveMapStartInfo(room.mapId);
+  const activeSlots = room.slots.filter(
+    (sl) => sl.slotIdx < 8 && (sl.state === "player" || sl.state === "ai"),
+  );
+  const spawnPoolSize = Math.max(1, Math.min(8, startInfo.mapDef?.maxPlayers ?? 8));
   w.u32(room.randSeed);
   w.u16(startInfo.fxMapIdx);
   w.str(startInfo.fileName);
   w.u32(startInfo.catalogIdx);
   w.u8(room.gameMode);
   w.u8(0);
-  w.u8(0); // spawn override count = 0
+  w.u8(activeSlots.length);
+  for (let activeIdx = 0; activeIdx < activeSlots.length; activeIdx++) {
+    const sl = activeSlots[activeIdx]!;
+    w.u8(sl.slotIdx);
+    w.u8(activeIdx % spawnPoolSize);
+    w.u8(resolveMatchSlotCharId(sl.selectedChar, room.randSeed, sl.slotIdx));
+    w.u8(sl.teamId & 0x07);
+    w.u8(0);
+    w.u32(0xffffffff);
+  }
   w.u8(0); // hasExtraModeData = 0
 
   for (const s of world.getRoomSessions(room)) {
@@ -1902,6 +1924,18 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
     s.send(w);
   }
   broadcastRoomUpdate(world, room);
+}
+
+/**
+ * Resolve a slot's lobby `selectedChar` to a concrete, loaded TW v34 `CBomberAttr` index
+ * (`0..10` `C00..C10` or `20..24`) for `S->C 115` (`sub_5015A8` -> `sub_62B637` -> `CBombOwner::sub_4550B3`).
+ * Random (`12`) or any unloaded index is deterministically resolved to `0..10` (`C00..C10`) using
+ * `randSeed` and `slotIdx` so every client receives a populated bomber entry (never uninitialized memory).
+ */
+export function resolveMatchSlotCharId(selectedChar: number, randSeed: number, slotIdx: number): number {
+  const masked = (Number.isFinite(selectedChar) ? Math.trunc(selectedChar) : 0) & 0x3f;
+  if (isLoadedTwV34BomberCharId(masked)) return masked;
+  return (((randSeed >>> 0) ^ Math.imul((slotIdx & 0x07) + 1, 0x9e3779b1)) >>> 0) % 11;
 }
 
 /** C->S 151: Re-sync room prepare state. */

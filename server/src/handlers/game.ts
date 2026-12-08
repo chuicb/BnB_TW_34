@@ -44,7 +44,7 @@ import { broadcastRoomUpdate, syncBattleRoomMaxPlayers } from "./room.ts";
 export const TW_V34_ITEM_ATTR_COUNT = 116;
 
 /** Active dropped-item object slot count in `CA.exe` `CItemBoxMan::sub_60879C` (`CA.exe.c:460116`: `a2 <= 0xF9`, i.e. `0..249`). */
-const TW_V34_ITEM_BOX_COUNT = 250;
+export const TW_V34_ITEM_BOX_COUNT = 250;
 
 /** Exact NPC / mount slot count in `CA.exe` `CGameStage` (`CA.exe.c:292053`: `20224 / 2528 = 8`, right before `CPlayMap*` at `+20260`). */
 const TW_V34_NPC_MOUNT_SLOTS = 8;
@@ -465,9 +465,10 @@ export function handlePickItem(world: WorldState, session: ClientSession, r: Pac
   const objIdx = r.u8();
   const itemId = r.u8();
   const liveTile = getRoomLiveTileGrid(world, room);
+  // CItemAttr[116] is a fixed TW v34 binary array; guard itemId unconditionally even when strictMapTileValidation is OFF.
   if (
-    liveTile &&
-    (tileX >= liveTile.grid.width || tileY >= liveTile.grid.height || itemId >= TW_V34_ITEM_ATTR_COUNT)
+    itemId >= TW_V34_ITEM_ATTR_COUNT ||
+    (liveTile && (tileX >= liveTile.grid.width || tileY >= liveTile.grid.height))
   ) {
     world.metrics.mapTileRejected++;
     return;
@@ -726,11 +727,11 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
         const dx = r.u8();
         const itemBoxIdx = r.u8(); // CItemBoxMan slot (sub_5266A9 -> sub_60879C L460116: 0..249)
         if (
-          liveGrid &&
-          (dx >= liveGrid.width ||
-            dy >= liveGrid.height ||
-            itemBoxIdx >= TW_V34_ITEM_BOX_COUNT ||
-            liveGrid.staticMask[dy * liveGrid.width + dx] !== 0)
+          itemBoxIdx >= TW_V34_ITEM_BOX_COUNT ||
+          (liveGrid &&
+            (dx >= liveGrid.width ||
+              dy >= liveGrid.height ||
+              liveGrid.staticMask[dy * liveGrid.width + dx] !== 0))
         ) {
           world.metrics.mapTileRejected++;
           continue;
@@ -752,7 +753,10 @@ export function handlePlayerBattleEvent(world: WorldState, session: ClientSessio
           const itemBoxIdx = r.u8();
           const ay = r.u16();
           const ax = r.u16();
-          if (liveGrid && (ax >= liveGrid.width || ay >= liveGrid.height || itemBoxIdx >= TW_V34_ITEM_BOX_COUNT)) {
+          if (
+            itemBoxIdx >= TW_V34_ITEM_BOX_COUNT ||
+            (liveGrid && (ax >= liveGrid.width || ay >= liveGrid.height))
+          ) {
             world.metrics.mapTileRejected++;
             continue;
           }
@@ -1014,16 +1018,15 @@ export function handleDropItems(world: WorldState, session: ClientSession, r: Pa
     const itemId = r.u8();
     const tileY = r.u8();
     const tileX = r.u8();
-    if (liveGrid) {
-      if (
-        itemId >= TW_V34_ITEM_ATTR_COUNT ||
-        tileX >= liveGrid.width ||
-        tileY >= liveGrid.height ||
-        liveGrid.staticMask[tileY * liveGrid.width + tileX] !== 0
-      ) {
-        world.metrics.mapTileRejected++;
-        continue;
-      }
+    if (
+      itemId >= TW_V34_ITEM_ATTR_COUNT ||
+      (liveGrid &&
+        (tileX >= liveGrid.width ||
+          tileY >= liveGrid.height ||
+          liveGrid.staticMask[tileY * liveGrid.width + tileX] !== 0))
+    ) {
+      world.metrics.mapTileRejected++;
+      continue;
     }
     if (validItems.length < batchLimit) {
       validItems.push({ itemId, tileY, tileX });
@@ -1070,13 +1073,13 @@ export function handleSlideBomb(world: WorldState, session: ClientSession, r: Pa
   const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
   // sub_519A3A (CA.exe.c:249701) passes param as CItemBoxMan box index a6 to sub_5266A9 -> unguarded sub_608B39 (0..249).
   if (
-    liveGrid &&
-    (param >= TW_V34_ITEM_BOX_COUNT ||
-      srcX >= liveGrid.width ||
-      srcY >= liveGrid.height ||
-      dstX >= liveGrid.width ||
-      dstY >= liveGrid.height ||
-      liveGrid.staticMask[dstY * liveGrid.width + dstX] !== 0)
+    param >= TW_V34_ITEM_BOX_COUNT ||
+    (liveGrid &&
+      (srcX >= liveGrid.width ||
+        srcY >= liveGrid.height ||
+        dstX >= liveGrid.width ||
+        dstY >= liveGrid.height ||
+        liveGrid.staticMask[dstY * liveGrid.width + dstX] !== 0))
   ) {
     world.metrics.mapTileRejected++;
     return;
@@ -1507,7 +1510,10 @@ export function handleBlockDamage(world: WorldState, session: ClientSession, r: 
   const tileX = r.u8();
   const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
   // sub_51BC2E (CA.exe.c:251358) passes state as CItemBoxMan box index a6 to sub_5266A9 -> unguarded sub_608B39 (0..249).
-  if (liveGrid && (state >= TW_V34_ITEM_BOX_COUNT || tileX >= liveGrid.width || tileY >= liveGrid.height)) {
+  if (
+    state >= TW_V34_ITEM_BOX_COUNT ||
+    (liveGrid && (tileX >= liveGrid.width || tileY >= liveGrid.height))
+  ) {
     world.metrics.mapTileRejected++;
     return;
   }
@@ -1537,7 +1543,11 @@ export function handlePortalTrigger(world: WorldState, session: ClientSession, r
   const isHost = isRoomHost(room, session);
   if (!isHost && (!canControlSlot(room, session, slot) || !sl.alive)) return;
   const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
-  if (liveGrid && (flag >= TW_V34_ITEM_BOX_COUNT || tileX >= liveGrid.width || tileY >= liveGrid.height)) {
+  // sub_51BC2E (CA.exe.c:251358) passes flag as CItemBoxMan box index a6 to sub_5266A9 -> unguarded sub_608B39 (0..249).
+  if (
+    flag >= TW_V34_ITEM_BOX_COUNT ||
+    (liveGrid && (tileX >= liveGrid.width || tileY >= liveGrid.height))
+  ) {
     world.metrics.mapTileRejected++;
     return;
   }
@@ -1821,7 +1831,10 @@ export function handleTerritoryCapture(world: WorldState, session: ClientSession
     const oy = r.u8();
     const ox = r.u8();
     // sub_531842 (CA.exe.c:270886) forwards byte1 (type) as sub_52677D a6 (CItemBoxMan 0..249) and type is an item attr (< 116).
-    if (liveGrid && (type >= TW_V34_ITEM_ATTR_COUNT || ox >= liveGrid.width || oy >= liveGrid.height)) {
+    if (
+      type >= TW_V34_ITEM_ATTR_COUNT ||
+      (liveGrid && (ox >= liveGrid.width || oy >= liveGrid.height))
+    ) {
       world.metrics.mapTileRejected++;
       continue;
     }
@@ -1884,7 +1897,10 @@ export function handlePlayerSpecialInteract(world: WorldState, session: ClientSe
   const tileX = r.u8();
   const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
   // sub_517F13 -> sub_5289D0 (CA.exe.c:262744) & sub_44CF3E copy CItemAttr[itemType] (`244 * itemType + dword_8D1AC4 + 20`).
-  if (liveGrid && (itemType >= TW_V34_ITEM_ATTR_COUNT || tileX >= liveGrid.width || tileY >= liveGrid.height)) {
+  if (
+    itemType >= TW_V34_ITEM_ATTR_COUNT ||
+    (liveGrid && (tileX >= liveGrid.width || tileY >= liveGrid.height))
+  ) {
     world.metrics.mapTileRejected++;
     return;
   }
@@ -2039,7 +2055,7 @@ export function handlePickLucciBrick(world: WorldState, session: ClientSession, 
   const tileGrid = liveTile?.grid;
   const liveBoxMask = liveTile?.liveBoxMask;
   // sub_51788F (CA.exe.c:247606) forwards kind as CItemBoxMan box index a6 to sub_52677D -> unguarded sub_608B39 (0..249).
-  if (tileGrid && kind >= TW_V34_ITEM_BOX_COUNT) {
+  if (kind >= TW_V34_ITEM_BOX_COUNT) {
     world.metrics.mapTileRejected++;
     return;
   }

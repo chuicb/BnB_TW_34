@@ -69,7 +69,7 @@
 | `274` | `0x0112` | `sub_5074C2` (AIBattle) | `str userName, u8 a, u8 monsterId` | 解鎖隱藏怪物通知（`OpenHiddenMonster`） |
 | `280` | `0x0118` | `sub_4F8A00` | `u8 val` | 準備室市集狀態 |
 | `365..367` | `0x16D..0x16F` | `4F99C4/A6/D6` | *(empty)* | 狀態機切換 |
-| `368` | `0x0170` | `sub_501DF4` | *`[HasFlag(56) TW=停用]`* 結構同 `115`（中途加入用） | 觀戰／中途加入對戰 |
+| `368` | `0x0170` | `sub_501DF4` | *`[HasFlag(56) TW=停用]`* 結構近 `115`（中途加入用；每筆 active slot 為 **7 B**：`u8 slotIdx, i8 resolvedCharId, i8 resolvedTeamId, i32 userState`，不含 `spawnPointIdx` 與 `reserved`） | 觀戰／中途加入對戰 |
 
 ### S→C `115` (`0x0073`) `StartGame` 完整結構（`sub_5015A8`）
 ```text
@@ -94,16 +94,17 @@ str mapFileName;                      // _mbsnbcmp 比對 Map/<fileName> 名稱�
 u32 mapCatalogIdx;                    // sub_5094E2(dword_8D18A8, idx): S->C 206 地圖清單 0-based 索引
 u8  gameMode;                         // 0=一般, 12/14/15/16 等
 u8  isAuthorityOrPcMap;               // sub_62A5CB (CA.exe.c:251998): 非 hostSlot（P2P 房主由 S->C 136 指定）
-u8  spawnCount;
-spawnCount × {
-  u8  slotIdx;
-  u8  spawnX;                         // 出生格 X
-  u8  spawnY;                         // 出生格 Y
-  u8  teamId;
-  u8  charId;
-  u32 extraFlags;
+u8  activeSlotCount;                  // sub_62B770: 必須列出所有作用中真人／AI 槽（0..7），空／關閉槽不得送出（保留 -1）；
+                                      // 否則 CPrepareStage::sub_4F951C / CPrepareStagePractice::sub_4F794B 驗不過會直接踢回大廳！
+activeSlotCount × {                   // 每筆固定 9 B（CA.exe.c:226242..226256）
+  u8  slotIdx;                        // 槽位索引 (0..7)
+  i8  spawnPointIdx;                  // sub_62B697 (+104): 地圖二進位出生點索引（須取模地圖 spawnCount，避免 sub_527383 越界）
+  i8  resolvedCharId;                 // sub_62B637 (+80): 局內實際角色 ID（Random 12 須解析為已載入之 0..10 C00..C10，不可留 12）
+  i8  resolvedTeamId;                 // sub_62B657 (+92): 局內隊伍 ID（0..7，對應 CA.exe.c:272426 stack bool[8]）
+  u8  reserved;                       // 保留位元組（固定 0，sub_7228C0 讀取後忽略）
+  i32 userState;                      // >= 0 呼叫 sub_4C4086(sub_62A5F6(slot), v25)；固定送 -1 (0xFFFFFFFF) 跳過（避免 AI 槽 NULL 解參考）
 }
-u8  hasExtraModeData;
+u8  hasExtraModeData;                 // != 0 時呼叫 sub_650C37(dword_9192AC, a2)
 ```
 客戶端載入完地圖後送出 **`C→S 130` (`u8 1`)**，等待伺服器送出 **`S→C 137`** 正式開戰！
 

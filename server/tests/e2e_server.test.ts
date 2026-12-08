@@ -68,7 +68,7 @@ import { sendSystemNotice } from "../src/handlers/common.ts";
 import { maybeFinishMatchReturn } from "../src/handlers/game.ts";
 import { sendRoomListPage } from "../src/handlers/lobby.ts";
 import { sendChannelUserCounts } from "../src/handlers/login.ts";
-import { broadcastRoomDelete } from "../src/handlers/room.ts";
+import { broadcastRoomDelete, resolveMatchSlotCharId } from "../src/handlers/room.ts";
 import {
   DEFAULT_MAPS,
   DEFAULT_SHOP_ITEMS,
@@ -34192,15 +34192,19 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       const p115 = await u1.chClient.waitOpcode(115);
       await u2.chClient.waitOpcode(115);
       const r115 = p115.reader;
-      // Channel 1 is standard 8-slot or 10-slot: parse tail strictly against room.randSeed & Patrit14
-      const expectedTail = new PacketWriter(3, 64);
+      // Channel 1 is standard 8-slot or 10-slot: parse tail strictly against room.randSeed, Patrit14 & 2 active slots
+      const expectedTail = new PacketWriter(3, 96);
       expectedTail.u32(room.randSeed);
       expectedTail.u16(480); // Fx.idx Map/Patrit14
       expectedTail.str("Patrit14");
       expectedTail.u32(1); // 0-based S->C 206 index
       expectedTail.u8(0); // gameMode
       expectedTail.u8(0); // isAuthorityOrPcMap
-      expectedTail.u8(0); // spawnCount
+      expectedTail.u8(2); // activeSlotCount (u1 slot 0 + u2 slot 1; empty slots omitted so sub_4F951C keeps -1)
+      // slot 0 (u1, team 0, spawn 0, char 0, reserved 0, userState -1)
+      expectedTail.u8(0).u8(0).u8(resolveMatchSlotCharId(room.slots[0]!.selectedChar, room.randSeed, 0)).u8(0).u8(0).u32(0xffffffff);
+      // slot 1 (u2, team 1, spawn 1, char 0, reserved 0, userState -1)
+      expectedTail.u8(1).u8(1).u8(resolveMatchSlotCharId(room.slots[1]!.selectedChar, room.randSeed, 1)).u8(1).u8(0).u32(0xffffffff);
       expectedTail.u8(0); // hasExtraModeData
       const raw115 = p115.raw;
       const tailBytes = expectedTail.toBytes();
@@ -43165,6 +43169,302 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv.stop();
       srvZeroRescue.stop();
       srvRl.stop();
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("175) Phase 159: S->C 115 active-slot table (sub_5015A8 / Random 12 / AI / small-map spawn wrap), S->C 342 batch & bounds (sub_5F09D7), always-on CItemAttr/CItemBoxMan battle guards & targetName echo cap", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "bnb-p159-"));
+    const clients: TestClient[] = [];
+    const repoRoot = join(import.meta.dir, "..", "..");
+    const pingSync = async (cli: TestClient) => {
+      cli.send(PacketWriter.withOpcode(13, 2).u32(0x159));
+      await cli.waitOpcode(18);
+    };
+
+    // Default non-strict server (strictMapTileValidation=false, no assets loaded) to prove all fixed CA.exe guards are ALWAYS ON
+    const srv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        dbPath: join(tmpDir, "p159-nonstrict.db"),
+        assetsDir: repoRoot,
+        strictMapTileValidation: false,
+        autoRegister: true,
+      }),
+    );
+    // Strict server (square01 49x37 loaded) to verify S->C 342 tile bounds filtering
+    const strictSrv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        dbPath: join(tmpDir, "p159-strict.db"),
+        assetsDir: repoRoot,
+        strictMapTileValidation: true,
+        autoRegister: true,
+      }),
+    );
+
+    try {
+      // (1) Unit check resolveMatchSlotCharId: keeps loaded 0..10 & 20..24; deterministically maps Random 12 & unloaded to 0..10
+      for (const id of [0, 5, 10, 20, 24]) {
+        expect(resolveMatchSlotCharId(id, 0x12345678, 0)).toBe(id);
+      }
+      for (const bad of [11, 12, 13, 19, 25, 31, 63, NaN]) {
+        const resolved = resolveMatchSlotCharId(bad, 0xdeadbeef, 3);
+        expect(resolved).toBeGreaterThanOrEqual(0);
+        expect(resolved).toBeLessThanOrEqual(10);
+        expect(resolveMatchSlotCharId(bad, 0xdeadbeef, 3)).toBe(resolved);
+      }
+
+      // (2) S->C 115 active-slot table with Random(12), special char(22), AI slots, omitted empty/closed slots & Ice01 (maxPlayers=4) spawn wrap
+      const u1 = await loginAndEnterChannel(srv, "p159_u1", "pass1234", 1);
+      const u2 = await loginAndEnterChannel(srv, "p159_u2", "pass1234", 1);
+      clients.push(u1.chClient, u2.chClient);
+
+      // Select Ice01 (id=7, maxPlayers=4 -> spawnPoolSize=4) in create room
+      const iceDef = srv.world.mapDefMap.get(7)!;
+      expect(iceDef.fileName).toBe("Ice01");
+      expect(iceDef.maxPlayers).toBe(4);
+
+      u1.chClient.send(PacketWriter.withOpcode(75, 2).str("P159S115").str("").u8(0).u8(1).u8(0).u32(7));
+      const r82 = (await u1.chClient.waitOpcode(82)).reader;
+      expect(r82.u8()).toBe(0);
+      const rid = r82.u16();
+      const rkey = r82.u32();
+
+      u2.chClient.send(PacketWriter.withOpcode(76, 2).u16(rid).u32(rkey).str("").u8(1).u8(0));
+      expect((await u2.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+      await u1.chClient.waitOpcode(103);
+
+      const rm = srv.world.getRoom(1, rid)!;
+      // Set u1 (slot 0) to Random (12), u2 (slot 1) to loaded special char 22 & team 1
+      u1.chClient.send(PacketWriter.withOpcode(88, 2).u8(0).u8(12));
+      await u1.chClient.waitOpcode(108);
+      u2.chClient.send(PacketWriter.withOpcode(88, 2).u8(0).u8(22));
+      await u1.chClient.waitOpcode(108);
+      u2.chClient.send(PacketWriter.withOpcode(87, 2).u8(1));
+      await u1.chClient.waitOpcode(107);
+      // Mark slot 2 closed (must be omitted!), slots 3, 4, 5 AI (slot 5 is 5th active -> spawnPointIdx wraps 4 % 4 = 0!)
+      rm.slots[2]!.state = "closed";
+      rm.slots[3]!.state = "ai";
+      rm.slots[3]!.selectedChar = 12; // Random AI -> resolved to 0..10
+      rm.slots[3]!.teamId = 2;
+      rm.slots[4]!.state = "ai";
+      rm.slots[4]!.selectedChar = 4;
+      rm.slots[4]!.teamId = 3;
+      rm.slots[5]!.state = "ai";
+      rm.slots[5]!.selectedChar = 7;
+      rm.slots[5]!.teamId = 0x15; // High bit must be clamped via & 0x07 -> 5!
+      rm.slots[6]!.state = "open"; // omitted
+      rm.slots[7]!.state = "open"; // omitted
+
+      u1.chClient.send(PacketWriter.withOpcode(93, 2).u32(7));
+      const p115 = await u1.chClient.waitOpcode(115);
+      await u2.chClient.waitOpcode(115);
+
+      const iceStart = srv.world.resolveMapStartInfo(7);
+      const expectedIceTail = new PacketWriter(3, 128);
+      expectedIceTail.u32(rm.randSeed);
+      expectedIceTail.u16(iceStart.fxMapIdx);
+      expectedIceTail.str(iceStart.fileName);
+      expectedIceTail.u32(iceStart.catalogIdx);
+      expectedIceTail.u8(rm.gameMode);
+      expectedIceTail.u8(0); // isAuthorityOrPcMap
+      expectedIceTail.u8(5); // active slots: 0, 1, 3, 4, 5 (2/6/7 omitted!)
+      const u1Char = resolveMatchSlotCharId(12, rm.randSeed, 0);
+      const ai3Char = resolveMatchSlotCharId(12, rm.randSeed, 3);
+      expect(u1Char).toBeGreaterThanOrEqual(0);
+      expect(u1Char).toBeLessThanOrEqual(10);
+      expect(ai3Char).toBeGreaterThanOrEqual(0);
+      expect(ai3Char).toBeLessThanOrEqual(10);
+      // 9 bytes each: (slotIdx, spawnPointIdx % 4, resolvedCharId, teamId & 7, reserved=0, userState=-1)
+      expectedIceTail.u8(0).u8(0).u8(u1Char).u8(0).u8(0).u32(0xffffffff);
+      expectedIceTail.u8(1).u8(1).u8(22).u8(1).u8(0).u32(0xffffffff);
+      expectedIceTail.u8(3).u8(2).u8(ai3Char).u8(2).u8(0).u32(0xffffffff);
+      expectedIceTail.u8(4).u8(3).u8(4).u8(3).u8(0).u32(0xffffffff);
+      expectedIceTail.u8(5).u8(0).u8(7).u8(5).u8(0).u32(0xffffffff); // spawn wraps 4 % 4 = 0; team 0x15 & 7 = 5
+      expectedIceTail.u8(0); // hasExtraModeData
+      const expectedBytes = expectedIceTail.toBytes();
+      expect(Array.from(p115.raw.slice(p115.raw.length - expectedBytes.length))).toEqual(Array.from(expectedBytes));
+
+      // (3) All 10 always-on CItemAttr (< 116) & CItemBoxMan (< 250) guards with strictMapTileValidation=false!
+      expect(srv.world.mapDestructibleGrids.size).toBe(0);
+      const rej0 = srv.world.metrics.mapTileRejected;
+
+      // 3a) CS 111: itemId=116 rejected (+1), 115 relayed
+      u1.chClient.send(PacketWriter.withOpcode(111, 2).u8(0).u8(1).u8(2).u8(3).u8(116));
+      u1.chClient.send(PacketWriter.withOpcode(111, 2).u8(0).u8(1).u8(2).u8(3).u8(115));
+      const s144 = (await u2.chClient.waitOpcode(144)).reader;
+      expect([s144.u8(), s144.u8(), s144.u8(), s144.u8(), s144.u8()]).toEqual([0, 1, 2, 3, 115]);
+
+      // 3b) CS 132: itemId=116 filtered (+1), 115 kept
+      u1.chClient.send(PacketWriter.withOpcode(132, 2).u16(1).u16(1).u8(2).u8(116).u8(1).u8(1).u8(115).u8(2).u8(3));
+      const s172 = (await u2.chClient.waitOpcode(172)).reader;
+      s172.u16(); s172.u16(); s172.u8(); s172.u32();
+      expect(s172.u8()).toBe(1);
+      expect(s172.u8()).toBe(115);
+
+      // 3c) CS 135: param=250 rejected (+1), 249 relayed
+      u1.chClient.send(PacketWriter.withOpcode(135, 2).u8(0).u8(250).u8(1).u8(2).u8(3).u8(4));
+      u1.chClient.send(PacketWriter.withOpcode(135, 2).u8(0).u8(249).u8(1).u8(2).u8(3).u8(4));
+      const s174 = (await u2.chClient.waitOpcode(174)).reader;
+      expect([s174.u8(), s174.u8()]).toEqual([0, 249]);
+
+      // 3d) CS 122: state=250 rejected (+1), 249 relayed
+      u1.chClient.send(PacketWriter.withOpcode(122, 2).u8(0).u8(250).u8(2).u8(3));
+      u1.chClient.send(PacketWriter.withOpcode(122, 2).u8(0).u8(249).u8(2).u8(3));
+      const s184a = (await u2.chClient.waitOpcode(184)).reader;
+      expect([s184a.u8(), s184a.u8()]).toEqual([0, 249]);
+
+      // 3e) CS 126: flag=250 rejected (+1), 249 relayed
+      u1.chClient.send(PacketWriter.withOpcode(126, 2).u8(2).u8(3).u8(0).u8(250));
+      u1.chClient.send(PacketWriter.withOpcode(126, 2).u8(2).u8(3).u8(0).u8(249));
+      const s184b = (await u2.chClient.waitOpcode(184)).reader;
+      expect([s184b.u8(), s184b.u8()]).toEqual([0, 249]);
+
+      // 3f) CS 140: obj type=116 filtered (+1), 115 kept
+      u1.chClient.send(PacketWriter.withOpcode(140, 2).u8(0).u8(0).u8(2).u8(116).u8(1).u8(2).u8(115).u8(3).u8(4));
+      const s182 = (await u2.chClient.waitOpcode(182)).reader;
+      s182.u8(); s182.u8(); s182.u8();
+      expect(s182.u8()).toBe(1);
+      s182.u8(); // objId
+      expect([s182.u8(), s182.u8(), s182.u8()]).toEqual([115, 3, 4]);
+
+      // 3g) CS 143: itemType=116 rejected (+1), 115 relayed
+      u1.chClient.send(PacketWriter.withOpcode(143, 2).u8(0).u8(116).u8(2).u8(3));
+      u1.chClient.send(PacketWriter.withOpcode(143, 2).u8(0).u8(115).u8(2).u8(3));
+      const s183 = (await u2.chClient.waitOpcode(183)).reader;
+      expect([s183.u8(), s183.u8()]).toEqual([0, 115]);
+
+      // 3h) CS 134: kind=250 rejected (+1) without crediting Lucci; 249 relayed & credited
+      const u1Row0 = srv.db.getCharacterByNickname("p159_u1")!;
+      u1.chClient.send(PacketWriter.withOpcode(134, 2).u8(250).u32(10).u32(0).u8(1).u8(2));
+      await pingSync(u1.chClient);
+      expect(srv.db.getCharacterById(u1Row0.id)!.lucci).toBe(u1Row0.lucci);
+      u1.chClient.send(PacketWriter.withOpcode(134, 2).u8(249).u32(10).u32(0).u8(1).u8(2));
+      const s173 = (await u2.chClient.waitOpcode(173)).reader;
+      s173.u8(); // brickId
+      expect(s173.u8()).toBe(249);
+      expect(srv.db.getCharacterById(u1Row0.id)!.lucci).toBe(u1Row0.lucci + srv.world.config.economy.lucciBrickReward);
+
+      // 3i) CS 113 subType=4 (death drops + Mode 16 extra drops): itemBoxIdx=250 filtered (+2), 249 kept
+      rm.slots[3]!.alive = true;
+      rm.slots[3]!.trapped = true;
+      const ev4 = PacketWriter.withOpcode(113, 2);
+      ev4.u8((4 << 4) | 3); // subType=4 (death), victim slot 3 (AI)
+      ev4.u16(100).u16(100).u8(0); // x, y, killerSlot=0
+      ev4.u8(2); // 2 standard drops: (250 dropped, 249 kept)
+      ev4.u8(1).u8(2).u8(250);
+      ev4.u8(3).u8(4).u8(249);
+      ev4.u8(2); // 2 Mode 16 extra drops: (250 dropped, 249 kept)
+      ev4.u8(250).u16(1).u16(2);
+      ev4.u8(249).u16(5).u16(6);
+      u1.chClient.send(ev4);
+      const s147 = (await u2.chClient.waitOpcode(147)).reader;
+      expect(s147.u8()).toBe((4 << 4) | 3);
+      s147.u16(); s147.u16(); s147.u8(); // x, y, killerSlot
+      expect(s147.u8()).toBe(1);
+      expect([s147.u8(), s147.u8(), s147.u8()]).toEqual([3, 4, 249]);
+      expect(s147.u8()).toBe(1);
+      expect([s147.u8(), s147.u16(), s147.u16()]).toEqual([249, 5, 6]);
+
+      // Exact counter delta across all 10 non-strict rejections
+      expect(srv.world.metrics.mapTileRejected - rej0).toBe(10);
+
+      // (4) S->C 342 broadcastSquareItemDrops bounds & 49-item batch cap (both non-strict and strict square01 49x37)
+      const sqAuth = await loginAndEnterChannel(srv, "p159_sq1", "pass1234", 1);
+      clients.push(sqAuth.chClient);
+      sqAuth.chClient.send(PacketWriter.withOpcode(388, 2));
+      await sqAuth.chClient.waitOpcode(373);
+      const sqCli = await TestClient.open(srv.ports.squareTcp);
+      clients.push(sqCli);
+      sqCli.send(PacketWriter.withOpcode(6, 2).u8(1).str("p159_sq1").u32(sqAuth.authKey));
+      await sqCli.waitOpcode(327);
+
+      // All-invalid drops produce NO S->C 342 packet
+      broadcastSquareItemDrops(srv.world, [
+        { itemId: 116, itemObjId: 1, tileY: 1, tileX: 1 },
+        { itemId: 1, itemObjId: 250, tileY: 1, tileX: 1 },
+        { itemId: -1, itemObjId: 1, tileY: 1, tileX: 1 },
+        { itemId: 1.5, itemObjId: 1, tileY: 1, tileX: 1 },
+      ], 0, 9001);
+      let gotInvalid342 = false;
+      try {
+        await sqCli.waitOpcode(342, 40);
+        gotInvalid342 = true;
+      } catch {
+        // expected: all-invalid drops produce no S->C 342 broadcast
+      }
+      expect(gotInvalid342).toBe(false);
+
+      // 60 valid drops capped at 49 (DEFAULT_SQUARE_MAX_DROPS_PER_PACKET = square01.width)
+      const manyDrops = Array.from({ length: 60 }, (_, i) => ({
+        itemId: i % 116,
+        itemObjId: (i % 249) + 1,
+        tileY: 5,
+        tileX: i % 49,
+      }));
+      broadcastSquareItemDrops(srv.world, manyDrops, 2, 9002);
+      const s342a = (await sqCli.waitOpcode(342)).reader;
+      expect(s342a.u8()).toBe(2);
+      expect(s342a.u32()).toBe(9002);
+      expect(s342a.u8()).toBe(49);
+      expect(s342a.remaining).toBe(49 * 4);
+
+      // Strict square01 (49x37) additionally rejects tileX >= 49 and tileY >= 37
+      const sqStrictAuth = await loginAndEnterChannel(strictSrv, "p159_sq2", "pass1234", 1);
+      clients.push(sqStrictAuth.chClient);
+      sqStrictAuth.chClient.send(PacketWriter.withOpcode(388, 2));
+      await sqStrictAuth.chClient.waitOpcode(373);
+      const sqStrictCli = await TestClient.open(strictSrv.ports.squareTcp);
+      clients.push(sqStrictCli);
+      sqStrictCli.send(PacketWriter.withOpcode(6, 2).u8(1).str("p159_sq2").u32(sqStrictAuth.authKey));
+      await sqStrictCli.waitOpcode(327);
+      broadcastSquareItemDrops(strictSrv.world, [
+        { itemId: 5, itemObjId: 1, tileY: 37, tileX: 0 }, // OOB Y
+        { itemId: 5, itemObjId: 2, tileY: 0, tileX: 49 }, // OOB X
+        { itemId: 115, itemObjId: 249, tileY: 36, tileX: 48 }, // max valid boundary
+      ], 1, 9003);
+      const s342b = (await sqStrictCli.waitOpcode(342)).reader;
+      expect(s342b.u8()).toBe(1);
+      expect(s342b.u32()).toBe(9003);
+      expect(s342b.u8()).toBe(1);
+      expect([s342b.u8(), s342b.u8(), s342b.u8(), s342b.u8()]).toEqual([115, 249, 36, 48]);
+
+      // (5) CS 283 (SC 238) & CS 307 (SC 253) sanitize control chars & cap echoed targetName to 64 chars
+      const longRaw = `\x01\x07${"Z".repeat(90)}\x1f`;
+      sqAuth.chClient.send(PacketWriter.withOpcode(283, 2).u32(1001).str(longRaw).str("hi"));
+      const s238 = (await sqAuth.chClient.waitOpcode(238)).reader;
+      expect(s238.str()).toBe("Z".repeat(64));
+      s238.u32(); s238.raw(8);
+      expect(s238.u8()).toBe(3); // NotRegisteredUser
+
+      sqAuth.chClient.send(PacketWriter.withOpcode(307, 2).u8(0).str(longRaw).str("marry me"));
+      const s253 = (await sqAuth.chClient.waitOpcode(253)).reader;
+      expect(s253.u8()).toBe(0);
+      s253.u8(); // error code
+      expect(s253.str()).toBe("Z".repeat(64));
+    } finally {
+      for (const c of clients) {
+        try { c.close(); } catch { /* ignore */ }
+      }
+      srv.stop();
+      strictSrv.stop();
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });

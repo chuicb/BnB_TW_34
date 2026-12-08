@@ -144,8 +144,8 @@
 | `338` | `0x0152` | `sub_5EDDCB` | `u16 slot, u32 guildId, str guildName` | 廣場角色公會刷新 |
 | `339` | `0x0153` | `sub_5E8705` | `u16 cnt, cnt × (u16 objId, u8 flag, [if flag==0: u32 bombId])` | 廣場水球引爆同步 |
 | `340` | `0x0154` | `sub_5E8DB5` | 同 S→C `140`（但開頭為 `u16 slot`，無 `u16 mapSeq`） | **廣場放置水球**（對應 `C→S 369`） |
-| `341` | `0x0155` | `sub_5E98A9` | `u16 slot, u8 x, u8 y, u8 flag, u8 itemId, [if type∈{97,99}: u8,u8,u32]` | **廣場撿取道具**（對應 `C→S 370`） |
-| `342` | `0x0156` | `sub_5F09D7` | `u8 flag, u32 key, u8 cnt, cnt × (u8 x, u8 y, u8 itemId, u8 sub)` | 廣場掉落道具生成 |
+| `341` | `0x0155` | `sub_5E98A9` | `u16 slot, u8 tileY, u8 tileX, u8 itemObjId, u8 itemId (<116), [if type∈{97,99}: u8,u8,u32]` | **廣場撿取道具**（對應 `C→S 370`；`itemId` 無條件限 `< 116` 防 `CItemAttr` 越界） |
+| `342` | `0x0156` | `sub_5F09D7` | `u8 flag, u32 key, u8 cnt (1..width, square01=49), cnt × (u8 itemId <116, u8 itemObjId <250, u8 tileY, u8 tileX)` | 廣場掉落道具生成（`cnt > sub_527F92(map)` 整包丟棄；`sub_60B0CE` 未檢 `itemObjId <= 249`） |
 | `343` | `0x0157` | `sub_5E9DC0` → `sub_5F5A20` | `u16 cnt, cnt × (u32 id, u8 startX, u8 startY, u16 linkCnt, linkCnt×u8 dir, u8 state, [if state==2: u32 igniteTick])` | **骨牌（Domino）完整快照**（設 `*(CDominoManager+2)=1` 清除 `DominoNotInit`；`dir` 見 `347`） |
 | `344, 345` | `0x158,0x159` | `5EB304` / `5EB4DE` | `u8 errCode`（`0`=ok, `1`=`DominoInvalid`, `3`=`DominoAlreadyIgnite`, `4`=`DominoFull`） | 骨牌起點（`344`）／延伸（`345`）錯誤 |
 | `346` | `0x015A` | `sub_5E87C8` → `sub_5F6947` | `u32 dominoId, u8 startX, u8 startY` | **廣場新增骨牌起點**（對應 **`C→S 375`** `sub_5EBB42`） |
