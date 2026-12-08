@@ -471,7 +471,7 @@
 - `sub_51D530` (`L252501`): `u8 count`, `u16 a5`, `u16 a4`, `u8 a2`, `u16 a9`, `count × (u8 y, u8 x)`
 
 ### `134` (`0x0086`) — 靜態 Lucci 磚塊生成（`CGOTileStaticLucci`）
-- `sub_546DFF` (`L290121`): `u8 kind`（`S→C 173` `sub_51788F` `L247606` 傳入 `CItemBoxMan` `0..249`）, `u32 lucciA`, `u32 lucciB`, `count × (u8 y, u8 x)`
+- `sub_546DFF` (`L290121`): `u8 kind`（`S→C 173` `sub_51788F` `L247606` 傳入 `CItemBoxMan` `0..249`）, `u32 lucciA`, `u32 lucciB`, `count × (u8 y, u8 x)`；固定 header 為 9 bytes，尾段必須是完整座標對；零個座標不觸發生成或獎勵。
 
 ### `135` (`0x0087`) — 特殊移動水球（如滑行／彈跳）`TCP_BUF`
 - `sub_51260C` (`L242415`): `u8 packed` (`slot & 0xF | (type << 4)`), `u8 param`（`CItemBoxMan` `0..249`）, **`u8 srcY`, `u8 srcX`, `u8 dstY`, `u8 dstX`**, `u16 durationMs`（對應 `S→C 174` `sub_519A3A` `L249667..249701` 檢查 `!sub_5299F2(map, dstY, dstX, 1, 0)` 並呼叫 `sub_5266A9`）
@@ -488,10 +488,10 @@
 - `sub_5FC494` (`L448168`): `u16 objId`, `u32 eventVal`
 
 ### `139` (`0x008B`) — 染色／塗鴉子格回報（Mode 2 `CBulaComponent`）
-- `sub_514BC6` (`L244629`): `u8 slotIdx`, `u8 count`, **`count × (u8 subY, u8 subX)`**（子格解析度為 **`(2×height) × (3×width)`** = `26×45`（`sub_5329D7` `L272026`、`sub_533AE9` `L273046` 步幅 `1530/34=45`）；父格座標 `tileY = subY >> 1, tileX = floor(subX / 3)`）；無 grid 時使用原版 `26×45` 邊界，計分仍為父格佔有近似而非完整原版規則。
+- `sub_514BC6` (`L244629`): `u8 slotIdx`, `u8 count`, **`count × (u8 subY, u8 subX)`**（子格解析度為 **`(2×height) × (3×width)`** = `26×45`（`sub_5329D7` `L272026`、`sub_533AE9` `L273046` 步幅 `1530/34=45`）；父格座標 `tileY = subY >> 1, tileX = floor(subX / 3)`）；無 grid 時使用原版 `26×45` 邊界，計分仍為父格佔有近似而非完整原版規則；宣告的 count 必須完整。
 
 ### `140` (`0x008C`) — 區域佔領與道具更新（Host）
-- `sub_533807` (`L272997`): `u8 slot`, `u8 tileCnt`, `tileCnt × (u8 y [0..12], u8 x [0..14])`, `u8 objCnt`, **`objCnt × (u8 type [0..115], u8 objY, u8 objX)`**（`sub_531842` `L270846..270888` 堆疊點陣 `v22[196]` 固定 `13×15 = 195`，並呼叫 `sub_52677D` `L259954` 步幅 `3213/63=51`）
+- `sub_533807` (`L272997`): `u8 slot`, `u8 tileCnt`, `tileCnt × (u8 y [0..12], u8 x [0..14])`, `u8 objCnt`, **`objCnt × (u8 type [0..115], u8 objY, u8 objX)`**（`sub_531842` `L270846..270888` 堆疊點陣 `v22[196]` 固定 `13×15 = 195`，並呼叫 `sub_52677D` `L259954` 步幅 `3213/63=51`）；必須完整提供宣告的兩段與 objCnt，最多處理 32 個物件。
 
 ### `141` (`0x008D`) — 遊戲模式計時／階段完成
 - `sub_53401D` (`L273339`): `u8 0`

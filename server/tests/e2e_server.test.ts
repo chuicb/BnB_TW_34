@@ -5669,7 +5669,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
 
     const chC0 = srv.db.getCharacterByNickname("p23u3")!;
     const brk = PacketWriter.withOpcode(134, 2);
-    brk.u8(0); brk.u8(3); brk.u8(4); brk.u8(1);
+    brk.u8(0); brk.u32(10); brk.u32(0); brk.u8(3); brk.u8(4);
     uC.chClient.send(brk);
     uC.chClient.send(brk); // duplicate same tile (3,4)
     await Bun.sleep(30);
@@ -44695,8 +44695,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(local.world.squareBombTimers.size).toBe(1);
     } finally { for (const c of clients) c.close(); local.stop(); }
   });
-  for (const [number, scenario] of [[192, "dart"], [193, "slide"], [194, "tile"], [195, "paint"]] as const) {
-    test(`${number}) Phase ${number === 195 ? 170 : number === 194 ? 169 : 168}: ${scenario} wire validation without optional collision assets`, async () => {
+  for (const [number, scenario] of [[192, "dart"], [193, "slide"], [194, "tile"], [195, "paint"], [196, "brick"], [197, "capture"]] as const) {
+    test(`${number}) Phase ${number >= 196 ? 171 : number === 195 ? 170 : number === 194 ? 169 : 168}: ${scenario} wire validation without optional collision assets`, async () => {
       const local = await startBnbServer(loadConfig({ bindHost: "127.0.0.1", publicIp: "127.0.0.1",
         loginPort: 0, loginUdpPort: 0, channelPort: 0, shopPort: 0, squarePort: 0,
         udpRelayPort: 0, metricsPort: -1, dbPath: ":memory:", assetsDir: "", autoRegister: true,
@@ -44796,7 +44796,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
             if (packet.opcode === 148) break;
             expect([149, 157]).not.toContain(packet.opcode);
           }
-        } else {
+        } else if (scenario === "paint") {
           // 139 is subY/subX, while 140 reports parent tileY/tileX.
           room.gameMode = 2;
           room.bulaTiles.clear();
@@ -44823,6 +44823,55 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
             expect(packet.opcode).not.toBe(181);
           }
           expect(room.bulaTiles.size).toBe(1);
+        } else if (scenario === "brick") {
+          // sub_546DFF always writes kind + two u32s; coordinates are complete pairs.
+          const character = local.db.getCharacterByNickname(host.nickname)!;
+          const lucciBefore = character.lucci;
+          const nextId = room.nextBombId;
+          for (let n = 0; n < 9; n++) host.chClient.send(PacketWriter.withOpcode(134, 2).raw(new Uint8Array(n)));
+          host.chClient.send(PacketWriter.withOpcode(134, 2).u8(1).u32(10).u32(20)); // no pairs: no reward
+          host.chClient.send(PacketWriter.withOpcode(134, 2).u8(1).u32(10).u32(20).u8(5));
+          host.chClient.send(PacketWriter.withOpcode(134, 2).u8(1).u32(10).u32(20).u8(5).u8(6).u8(7));
+          host.chClient.send(PacketWriter.withOpcode(121, 2).u8(1));
+          while (true) {
+            const packet = await guest.chClient.nextPacket();
+            if (packet.opcode === 148) break;
+            expect(packet.opcode).not.toBe(173);
+          }
+          expect(local.db.getCharacterById(character.id)!.lucci).toBe(lucciBefore);
+          expect(room.brokenBricks.size).toBe(0);
+          expect(room.nextBombId).toBe(nextId);
+          host.chClient.send(PacketWriter.withOpcode(134, 2).u8(1).u32(10).u32(20).u8(5).u8(6));
+          const brick = (await guest.chClient.waitOpcode(173)).reader;
+          brick.u8();
+          expect([brick.u8(), brick.u32(), brick.u32(), brick.u8(), brick.u8()]).toEqual([1, 10, 20, 5, 6]);
+          expect(brick.remaining).toBe(0);
+          expect(local.db.getCharacterById(character.id)!.lucci).toBe(lucciBefore + 10);
+          expect(room.brokenBricks.size).toBe(1);
+        } else {
+          room.gameMode = 2;
+          room.bulaTiles.clear();
+          const nextId = room.nextBombId;
+          // Counts must not be silently clipped into partial paint/capture results.
+          host.chClient.send(PacketWriter.withOpcode(139, 2).u8(0).u8(2).u8(2).u8(3));
+          host.chClient.send(PacketWriter.withOpcode(140, 2).u8(0).u8(2).u8(3).u8(4)); // partial tiles
+          host.chClient.send(PacketWriter.withOpcode(140, 2).u8(0).u8(1).u8(3).u8(4)); // missing object count
+          host.chClient.send(PacketWriter.withOpcode(140, 2).u8(0).u8(1).u8(4).u8(5).u8(1).u8(2).u8(5)); // partial object
+          host.chClient.send(PacketWriter.withOpcode(121, 2).u8(1));
+          while (true) {
+            const packet = await guest.chClient.nextPacket();
+            if (packet.opcode === 148) break;
+            expect([181, 182]).not.toContain(packet.opcode);
+          }
+          expect(room.bulaTiles.size).toBe(0);
+          expect(room.nextBombId).toBe(nextId);
+          host.chClient.send(PacketWriter.withOpcode(140, 2).u8(0).u8(1).u8(3).u8(4).u8(1).u8(2).u8(5).u8(6));
+          const capture = (await guest.chClient.waitOpcode(182)).reader;
+          expect([capture.u8(), capture.u8(), capture.u8(), capture.u8(), capture.u8(), capture.u8()]).toEqual([0, 1, 3, 4, 1, 1]);
+          capture.u8();
+          expect([capture.u8(), capture.u8(), capture.u8()]).toEqual([2, 5, 6]);
+          expect(capture.remaining).toBe(0);
+          expect(room.bulaTiles.get((3 << 8) | 4)).toBe(0);
         }
       } finally { for (const c of clients) c.close(); local.stop(); }
     });

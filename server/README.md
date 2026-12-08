@@ -234,3 +234,5 @@ Before launching the original TW v34 `CA.exe` against this server on Windows (ke
 
 
 Phase 170 applies the same Bula sub-tile-to-parent conversion with or without map assets, using stock `26×45` sub-tile bounds when no grid is available. This fixes inconsistent relay and scoring coordinates, **not** the full original Bula capture/weighted scoring rules; timeout settlement remains an approximation (audit item 23). Custom maps without assets use the stock conservative fallback.
+
+Phase 171 rejects incomplete `C→S 134` fixed headers and odd coordinate tails without inventing a brick or reward. It also validates declared paint/capture counts and the complete `C→S 140` object section before changing Bula state or emitting packets. This does not implement authoritative brick provenance or full Bula scoring.

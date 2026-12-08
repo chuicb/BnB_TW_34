@@ -1805,7 +1805,8 @@ export function handlePaintTiles(world: WorldState, session: ClientSession, r: P
   if (slotIdx >= TW_V34_BATTLE_BOMBER_SLOTS) return;
   if (!canControlSlot(room, session, slotIdx) && !isRoomHost(room, session)) return;
   if (!room.slots[slotIdx]?.alive) return;
-  const cnt = Math.min(r.u8(), Math.floor(r.remaining / 2));
+  const cnt = r.u8();
+  if (r.remaining < cnt * 2) return;
   const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
   const accepted: Array<[number, number]> = [];
   for (let i = 0; i < cnt; i++) {
@@ -1853,11 +1854,15 @@ export function handleTerritoryCapture(world: WorldState, session: ClientSession
   if (!canControlSlot(room, session, slot) && !isRoomHost(room, session)) return;
   if (!room.slots[slot]?.alive) return;
   const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
-  const tileCnt = Math.min(r.u8(), Math.floor(r.remaining / 2));
+  const tileCnt = r.u8();
+  if (r.remaining < tileCnt * 2 + 1) return;
+  const rawTiles: Array<[number, number]> = [];
+  for (let i = 0; i < tileCnt; i++) rawTiles.push([r.u8(), r.u8()]);
+  const rawObjCnt = r.u8();
+  if (r.remaining < rawObjCnt * 3) return;
+  const objCnt = Math.min(rawObjCnt, 32);
   const tiles: Array<[number, number]> = [];
-  for (let i = 0; i < tileCnt; i++) {
-    const ty = r.u8();
-    const tx = r.u8();
+  for (const [ty, tx] of rawTiles) {
     // Always enforce 13x15 cap to prevent stack overflow in CA.exe sub_531842 v22[196] (v22[15 * ty + tx] = 1).
     if (liveGrid) {
       if (
@@ -1876,7 +1881,6 @@ export function handleTerritoryCapture(world: WorldState, session: ClientSession
     recordBulaTile(room, slot, tx, ty, liveGrid);
     tiles.push([ty, tx]);
   }
-  const objCnt = r.remaining >= 1 ? Math.min(r.u8(), 32, Math.floor(r.remaining / 3)) : 0;
   const objs: Array<[number, number, number]> = [];
   for (let i = 0; i < objCnt; i++) {
     const type = r.u8();
@@ -2081,7 +2085,7 @@ export function handleAiBattleSpecialItem(world: WorldState, session: ClientSess
  */
 export function handlePickLucciBrick(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
-  if (!room || room.matchSettled || r.remaining < 3) return;
+  if (!room || room.matchSettled || r.remaining < 9) return;
   // Dead non-host spectators cannot trigger brick rewards or spam S->C 173 broadcasts.
   const isHost = isRoomHost(room, session);
   const aliveSlot = room.slots.find((sl) => sl.state === "player" && sl.session === session && sl.alive);
@@ -2089,24 +2093,18 @@ export function handlePickLucciBrick(world: WorldState, session: ClientSession, 
   if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
 
   const kind = r.u8();
-  const lucciA = r.remaining >= 4 ? r.u32() : 0;
-  const lucciB = r.remaining >= 4 ? r.u32() : 0;
-  // Parse all (tileY, tileX) pairs emitted by CGOTileStaticLucci::sub_546DFF (capped at 32 per packet).
+  const lucciA = r.u32();
+  const lucciB = r.u32();
+  // The original sender writes a complete fixed header and zero or more complete
+  // coordinate pairs. Never synthesize a tile or process a partial batch.
+  if ((r.remaining & 1) !== 0) return;
   const pairs: Array<{ tileY: number; tileX: number }> = [];
-  let sawPair = false;
   while (r.remaining >= 2 && pairs.length < 32) {
-    sawPair = true;
     const tileY = r.u8();
     const tileX = r.u8();
     if (tileX < 32 && tileY < 32) pairs.push({ tileY, tileX });
   }
-  if (sawPair && pairs.length === 0) return;
-  if (!sawPair) {
-    const tileY = r.remaining >= 1 ? r.u8() : 0;
-    const tileX = 0;
-    if (tileY >= 32) return;
-    pairs.push({ tileY, tileX });
-  }
+  if (pairs.length === 0) return;
 
   const maxBrickRewards = world.config.economy.maxBrickRewardsPerRound;
   const liveTile = getRoomLiveTileGrid(world, room);
