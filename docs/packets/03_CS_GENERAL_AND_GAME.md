@@ -357,6 +357,8 @@
 ### `108` (`0x006C`) — **踢水球／拋水球（Kick / Throw Bomb）** `TCP_BUF`
 - `sub_512568` (`L242384`): `u8 packed` (`slot & 0xF | (type << 4)`), `u16 bombId`, `u8 srcY`, `u8 srcX`, `u8 dstY`, `u8 dstX`, `u16 durationMs`（`sub_511CDE` `L86982` / `sub_447A5E` `L71264`）
 
+- **伺服器驗證**（Phase 167）：packed 低四位 actor 必須為 `0..7` 的存活、已佔用且受發起 session 控制的玩家／AI；房主僅能代控 AI，不能冒充其他真人。高四位 motionKind 限 `0..7`（`0..3` 踢球方向，`4..7` 拋球方向）。允許以自己角色踢其他玩家的球，不將水球 owner 當成 actor。
+
 ### `109` (`0x006D`) — **水球引爆／連鎖爆破通知** (`TCP` / `TCP_BUF`)
 - 5 處呼叫點（`44BDB6`, `452B96`, `459D15`, `45A4E9`, `51A58A`）
 - **欄位**：`u16 serverBombId` (`*(bomb+144)`), **`u8 tileY`** (`*(bomb+39)`), **`u8 tileX`** (`*(bomb+42)`), `u16 delayMs`（`sub_44BDB6` `L75386..75389`；即時引爆為 `0`；部分情況 `300`）

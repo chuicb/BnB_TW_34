@@ -384,9 +384,13 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
   const bombStyle = r.u8();
   const flagsAndPower = r.u8();
   const hasThrow = (flagsAndPower & 0x20) !== 0;
-  const dstY = hasThrow && r.remaining >= 1 ? r.u8() : tileY;
-  const dstX = hasThrow && r.remaining >= 1 ? r.u8() : tileX;
-  const dir = hasThrow && r.remaining >= 1 ? r.u8() : 0;
+  // The stock sub_5E8199 sender has no throw tail. Retain the existing
+  // extension only when all three bytes required by S->C 340 are present;
+  // never invent destination coordinates for a truncated flagged packet.
+  if (hasThrow && r.remaining < 3) return;
+  const dstY = hasThrow ? r.u8() : tileY;
+  const dstX = hasThrow ? r.u8() : tileX;
+  const dir = hasThrow ? r.u8() : 0;
 
   // Opt-in authoritative Square01 (49x37) static collision check when strictMapTileValidation loaded it
   const sqGrid = world.mapDestructibleGrids.get("square01");

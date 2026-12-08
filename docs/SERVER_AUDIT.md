@@ -1,10 +1,10 @@
-# TW v34 伺服器缺口與硬編碼盤點（Phase 166）
+# TW v34 伺服器缺口與硬編碼盤點（Phase 166–167）
 
 ## 範圍與結論
 
 本輪對照 `server/src`（37 個 TypeScript 檔）、`handlers/router.ts`、兩份 C→S 協定文件、`CA.exe.c` 的相關讀寫函式，以及既有自動測試。這是目前**已辨識的問題／風險清單**，不是對整個反編譯客戶端的形式驗證，也不表示列外沒有缺陷。
 
-以「可獨立追蹤的審查項目」分組，本表共 **15 項：3 項本輪已修、6 項未完成／整合限制、3 類刻意保留的常數、3 項部署／信任邊界**。分組數不是所有 bug 或所有數字字面值的總數。未完成項不應被計入已實作功能。
+以「可獨立追蹤的審查項目」分組，本表共 **18 項：6 項已修（Phase 166、167 各 3 項）、6 項未完成／整合限制、3 類刻意保留的常數、3 項部署／信任邊界**。分組數不是所有 bug 或所有數字字面值的總數。未完成項不應被計入已實作功能。
 
 交叉檢查：從 `03_CS_GENERAL_AND_GAME.md` 的標題及 `04_CS_EXTENDED.md` 的表格抽取，共有 **235 個不同 C→S opcode**，與 router 的 **235 個數字 case** 相符，無文件有而 router 沒有的編號。然而部分 case 刻意忽略，部分只回覆相容資料；**有 case 不等於完整實作**。235 包含未使用的 C→S 119 說明；扣除該項後為文件索引所列的 234 個活躍 opcode（一般／核心 120 + 擴充 114）。不要把含保留條目的靜態計數誤認為額外已完成的功能。
 
@@ -27,8 +27,17 @@
 | 13 | 信任邊界：仍有風險 | 戰鬥採 client／host 事件回報，`game.ts` 有 `isRoomHost`／`canControlSlot`／存活與節流驗證，但不等於完整伺服器權威物理、AI 或反作弊。合法 host 自報的移動、命中與模式進度仍需額外權威模擬才能全面證實。不可宣稱已防住所有作弊。 |
 | 14 | 部署：必須設定 | 嚴格地圖目錄／tile／start 驗證預設關閉；未提供可用 assets 時不能獲得完整地圖權威檢查。autoRegister、Beanfun、GM、metrics、publicIp 與防火牆依部署設定。Docker 的生產安全預設不代表本機開發設定同樣安全；啟動前執行 check-config。 |
 | 15 | 維運：待目標環境驗證 | SQLite 單機持久化、計時器／線上狀態為單程序設計；自動測試與 bounded trackers 不代表跨節點部署、災難復原、真實惡意流量／長時負載已驗證。需另做備份還原演練、容量測試及監控告警，不能靠提高 maxConnections 代替。 |
+| 16 | 缺陷：Phase 167 已修 | `game.ts handleKickBomb` 曾只驗證發起端有存活槽或是房主，未驗證 packed 低四位的 acting bomber，導致活人可冒充他人移動水球。對照 `sub_512568` 發送 `(motionKind<<4)\|actorSlot`、`sub_519BF3` 以低四位查 bomber，現在要求 actor 為存活且受發起端控制的玩家／AI、slot <8，motionKind 限 0..7。房主不能冒充其他真人；仍能控制 AI，2P 控制分支保留。水球本身可屬於別人，不能錯把 bomb owner 當 actor。#176 增測修前冒充會把 x=3 改成 6，修後不變，合法踢／拋仍逐欄廣播。 |
+| 17 | 缺陷：Phase 167 已修 | `square.ts handleSquareBomb` 對 `0x20` 旗標但尾段不足 3 bytes 曾補上來源座標／方向並配置 ID、建立 timer。現在先拒絕 0..2-byte 尾段；#191 修前建立 3 個 timers，修後 0，ID／owner map 均不變。`sub_5E8199` 原版 sender 不含此尾段；保留完整的既有 throw extension，因 `sub_5E8DB5` 接收端可讀此格式，不將 extension 宣稱為原版發送行為。 |
+| 18 | 缺陷：Phase 167 已修 | `game.ts handleDropItems` 僅在載入 collision grid 時限制批量為 map width，無 assets 時可送 20..32 件，違反 `sub_52463F` 的 `cnt <= sub_527F92(map)`，客戶端會整包不處理但伺服器已扣 droppedItemCount。現在無 grid 也依全部 569 張原版 battle map 的 15 欄寬限制；有 grid 仍用其 width。沿用原有裁切策略，超出單包上限的項目不配置 itemObjId、不扣本局配額；未自動追加其他掉落。#176 增測無 grid 下 20 件輸入只送 15 件並精確扣 15。 |
 
-## 本輪驗證方式
+## Phase 167 驗證
+
+- 三項皆先重現測試失敗再修復；#176 擴充冒充／空槽／slot 8／非法 motionKind／死亡 actor、合法 guest 踢別人的水球、合成 2P／host AI 控制分支及無 grid 批量掉寶；#191 驗證 Square 尾段與完整 extension。
+- **211 pass / 0 fail / 47,447 expect()**（Bun 1.4.5、3 個測試檔）；typecheck、check-config（Fx assets **12/12**）、diff check 通過。
+- 2P／AI 控制分支測試中部分槽位是合成狀態，不是原版 Windows 客戶端或額外實際玩家的驗收。其餘外部整合與信任邊界未因本輪修復而消失。
+
+## Phase 166 驗證方式
 
 - 三項缺陷皆先新增回歸並實際觀察修前失敗，再修改對應邏輯。
 - 使用專案要求的 Bun **1.4.5** 執行 typecheck、完整 tests、`admin -- check-config config.example.json`。

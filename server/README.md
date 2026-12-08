@@ -197,7 +197,7 @@ Inventory row cap and per-account social/chat burst limits can be tuned via `BNB
 
 ## Known integration boundaries (latest cross-check)
 
-See [the Phase 166 audit inventory](../docs/SERVER_AUDIT.md) for 15 tracked review groups, evidence, fixed defects, protocol constants and remaining integration/trust boundaries. Opcode dispatch coverage does not imply full feature implementation.
+See [the Phase 166–167 audit inventory](../docs/SERVER_AUDIT.md) for 18 tracked review groups, evidence, fixed defects, protocol constants and remaining integration/trust boundaries. Opcode dispatch coverage does not imply full feature implementation.
 
 Phase 166 fixes Crash Dump uploads (`C→S 8`) incorrectly revoking handoff tokens, rejects truncated flagged battle throws (`C→S 107`) before creating objects, and rate-limits gift COUNT/list queries even with QMark enabled (`C→S 288`) without blocking QMark's independent reward quotas.
 
@@ -206,6 +206,8 @@ The latest ID-lifecycle audit also keeps live battle bomb `serverBombId`s unique
 - `C→S 281 → S→C 202` is a **zero-status billing probe**, not an integrated cash-payment processor. `BNB_CHARGE_URL` only advertises a URL to the client; it does not process payments or grant Cash. Integrating a payment gateway requires provider credentials, a verified callback contract and a reconciliation policy; do not interpret a successful network reply as a successful charge.
 - `C→S 159 → S→C 279` relays the AI-battle special-item notification for a valid instantiated bomber but currently supplies zero item ID/quantity/duration and an empty name. This is **not an awarded inventory item**. A real reward requires a defined prize source plus an atomic inventory transaction; client-supplied reward fields must not be trusted. Slots `8..9` on ten-slot channels are rejected for both this relay and `C→S 156 → S→C 272`, because `CGameStage` has only eight instantiated bomber pointers (`sub_50D35D`).
 - The test suite exercises a byte-accurate **simulated client**, not the original Windows binary. An end-to-end live `CA.exe` launch still depends on the proprietary client resources and startup checks listed below and has not been verified here. The existing disabled/non-TW diagnostic opcodes intentionally remain silent; a simulated packet test cannot establish support for disabled client features.
+
+Phase 167 additionally validates the acting bomber and motion kind on `C→S 108` kick/throw (including 2P and host-controlled AI), rejects partial Square throw tails (`C→S 369`) before allocating IDs/timers, and enforces the stock 15-column battle item-drop batch limit (`S→C 172`) even without optional collision grids. Latest regression: **211 pass / 0 fail / 47,447 assertions** on Bun 1.4.5; this is not original Windows-client validation.
 
 ## Real Windows `CA.exe` Launch Prerequisites
 

@@ -313,6 +313,18 @@ export function handleKickBomb(world: WorldState, session: ClientSession, r: Pac
   if (!isRoomHost(room, session) && !hasAliveSessionSlot(room, session)) return;
 
   const packed = r.u8();
+  // sub_512568 packs (motionKind << 4) | actingBomber. sub_519BF3
+  // resolves the low nibble as a bomber and motion kinds 0..3 / 4..7
+  // as kick / throw directions. A host may drive AI, not other humans.
+  const actorSlot = packed & 0x0f;
+  if (actorSlot >= TW_V34_BATTLE_BOMBER_SLOTS || (packed >> 4) > 7) return;
+  const actor = room.slots[actorSlot];
+  if (
+    !actor ||
+    (actor.state !== "player" && actor.state !== "ai") ||
+    !actor.alive ||
+    !canControlSlot(room, session, actorSlot)
+  ) return;
   const bombId = r.u16();
   const srcY = r.u8();
   const srcX = r.u8();
@@ -1033,6 +1045,8 @@ export function handleThrowDart(world: WorldState, session: ClientSession, r: Pa
  */
 const MAX_DROPPED_ITEMS_PER_ROUND = 256;
 const MAX_DROPPED_ITEMS_PER_PACKET = 32;
+/** Stock TW v34 battle-map width; used for wire limits even without collision grids. */
+const TW_V34_BATTLE_MAP_WIDTH = 15;
 
 export function handleDropItems(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
@@ -1044,8 +1058,10 @@ export function handleDropItems(world: WorldState, session: ClientSession, r: Pa
   const rawCnt = Math.min(r.u8(), Math.floor(r.remaining / 3), MAX_DROPPED_ITEMS_PER_PACKET);
   if (rawCnt <= 0 || remainingQuota <= 0) return;
   const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
-  // CA.exe sub_52463F drops the entire S->C 172 packet if cnt > sub_527F92(map) (map.width = 15).
-  const batchLimit = liveGrid ? Math.min(remainingQuota, liveGrid.width) : remainingQuota;
+  // CA.exe sub_52463F drops the entire S->C 172 packet if cnt > sub_527F92(map).
+  // All 569 stock TW v34 battle maps are 15 columns. Missing optional collision
+  // assets must not turn off this wire limit (Square uses a separate handler).
+  const batchLimit = Math.min(remainingQuota, liveGrid?.width ?? TW_V34_BATTLE_MAP_WIDTH);
   const validItems: Array<{ itemId: number; tileY: number; tileX: number }> = [];
   for (let i = 0; i < rawCnt; i++) {
     const itemId = r.u8();

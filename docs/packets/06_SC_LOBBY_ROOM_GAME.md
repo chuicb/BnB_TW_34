@@ -146,7 +146,7 @@ u8  hasExtraModeData;                 // != 0 時呼叫 sub_650C37(dword_9192AC,
 | `169` | `0x00A9` | `sub_520917` | `u8 mode, u32 roundId, u16 stageVal` ＋依 `mode`：`0`=無尾端、`1`=`8×u8`（`sub_51A93E`）、`2`=`u16, u8`（`sub_51A83A`） | 過關模式下一波次資訊 |
 | `170` | `0x00AA` | `sub_51AA63` | `u32 timeMs, u8 cnt, cnt × u8` | 階段計時／陣列同步 |
 | `171` | `0x00AB` | `sub_5209CD` | `u32 seed, u32 timeLimit, u32 tick, u8 flag` | 過關模式波次開始（對應 `C→S 131`） |
-| `172` | `0x00AC` | `sub_52463F` | `u16 mapSeq, u16 mapCode, u8 ownerSlot, u32 serverTickMs, u8 cnt [<=width], cnt × (u8 itemId [0..115], u8 itemObjId [1..249], u8 tileY, u8 tileX)` | **廣播隨機掉落道具生成**（對應 `C→S 132`） |
+| `172` | `0x00AC` | `sub_52463F` | `u16 mapSeq, u16 mapCode, u8 ownerSlot, u32 serverTickMs, u8 cnt [<=width], cnt × (u8 itemId [0..115], u8 itemObjId [1..249], u8 tileY, u8 tileX)` | **廣播隨機掉落道具生成**（對應 `C→S 132`）；未載入碰撞 grid 時仍依原版 battle map 的 15 欄限制 `cnt`，裁切項目不扣配額／不配置 ID |
 | `173` | `0x00AD` | `sub_51788F` | `u8 brickId [1..115], u8 kind [0..249], u32 lucciA, u32 lucciB, u8 tileY, u8 tileX` | 獎勵／Lucci 磚塊掉落（`sub_52677D`，對應 `C→S 134`） |
 | `174` | `0x00AE` | `sub_519A3A` | `u8 packed, u8 param [0..249], u8 srcY, u8 srcX, u8 dstY, u8 dstX` | 廣播特殊滑行水球（`sub_5266A9`，對應 `C→S 135`） |
 | `176` | `0x00B0` | `sub_51ACB4` | `u32 a, u32 b, u8 f, u8 cnt, cnt × (u8 itemType, u8 repeatCnt)` | 活動／獎勵道具權重表同步（`sub_51ACB4` 展開至堆疊 `_DWORD Src[100]`，含 `while (v8 != 100)` 邊界保護） |

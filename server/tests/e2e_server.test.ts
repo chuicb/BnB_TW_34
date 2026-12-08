@@ -43810,6 +43810,75 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(rm.bombs.get(1)?.ownerSlot).toBe(1);
       expect(rm.bombs.size).toBe(2);
 
+      // Phase 167: the low nibble names the acting bomber, not the bomb owner.
+      // An alive guest must not kick as the host, nor a host as another human.
+      const kick = (packed: number, x = 6) => PacketWriter.withOpcode(108, 2)
+        .u8(packed).u16(0xfffe).u8(2).u8(3).u8(2).u8(x).u16(300);
+      u2.chClient.send(kick(0x10)); // guest impersonates host slot 0
+      u2.chClient.send(PacketWriter.withOpcode(13, 2));
+      await u2.chClient.waitOpcode(18);
+      expect(rm.bombs.get(0xfffe)?.x).toBe(3);
+      u1.chClient.send(kick(0x11)); // host cannot impersonate guest slot 1
+      u1.chClient.send(kick(0x18)); // no instantiated bomber in occupied slot 8
+      u1.chClient.send(kick(0x15)); // empty slot 5
+      u1.chClient.send(kick(0x80)); // invalid direction/motion kind 8
+      u1.chClient.send(PacketWriter.withOpcode(13, 2));
+      await u1.chClient.waitOpcode(18);
+      expect(rm.bombs.get(0xfffe)?.x).toBe(3);
+      // Guests can kick another player's bomb as themselves; ownership of the
+      // bomb is NOT permission to forge the actor (nor a requirement to kick it).
+      u2.chClient.send(kick(0x11));
+      const kicked = (await u2.chClient.waitOpcode(142)).reader;
+      expect([kicked.u8(), kicked.u16(), kicked.u8(), kicked.u8(), kicked.u8(), kicked.u8()])
+        .toEqual([0x11, 0xfffe, 2, 3, 2, 6]);
+      expect(kicked.remaining).toBe(0);
+      expect(rm.bombs.get(0xfffe)?.x).toBe(6);
+      rm.slots[1]!.alive = false;
+      u2.chClient.send(kick(0x11, 7)); // controlled but dead actor
+      u2.chClient.send(PacketWriter.withOpcode(13, 2)); await u2.chClient.waitOpcode(18);
+      expect(rm.bombs.get(0xfffe)?.x).toBe(6);
+      rm.slots[1]!.alive = true;
+      // Simulate a controlled 2P slot and host-driven AI to exercise both valid
+      // authorization branches without claiming a third real connected player.
+      const savedSlot2 = { ...rm.slots[2]! };
+      const savedSlot3 = { ...rm.slots[3]! };
+      Object.assign(rm.slots[2]!, { state: "player", session: rm.slots[0]!.session, alive: true });
+      Object.assign(rm.slots[3]!, { state: "ai", session: null, alive: true });
+      for (const [actor, x] of [[2, 7], [3, 8]] as const) {
+        u1.chClient.send(kick(0x40 | actor, x)); // throw direction 0
+        const ok = (await u2.chClient.waitOpcode(142)).reader;
+        expect(ok.u8()).toBe(0x40 | actor);
+        expect(ok.u16()).toBe(0xfffe);
+        expect(rm.bombs.get(0xfffe)?.x).toBe(x);
+      }
+      rm.slots[2]!.alive = false; // a live primary cannot act as its dead 2P
+      u1.chClient.send(kick(0x12, 9));
+      u2.chClient.send(kick(0x13, 9)); // guest cannot drive host AI
+      u1.chClient.send(PacketWriter.withOpcode(13, 2)); await u1.chClient.waitOpcode(18);
+      u2.chClient.send(PacketWriter.withOpcode(13, 2)); await u2.chClient.waitOpcode(18);
+      expect(rm.bombs.get(0xfffe)?.x).toBe(8);
+      Object.assign(rm.slots[2]!, savedSlot2);
+      Object.assign(rm.slots[3]!, savedSlot3);
+
+      // Phase 167: no loaded collision grid must not disable the stock client's
+      // S->C 172 count <= map.width guard (all TW battle maps are 15 columns).
+      expect(srv.world.mapDestructibleGrids.size).toBe(0);
+      const droppedBefore = rm.droppedItemCount;
+      const manyDrops = PacketWriter.withOpcode(132, 2).u16(rm.mapSeq).u16(rm.mapCode).u8(20);
+      for (let i = 0; i < 20; i++) manyDrops.u8(1).u8(2).u8(i % 15);
+      u1.chClient.send(manyDrops);
+      const dropBatch = (await u2.chClient.waitOpcode(172)).reader;
+      expect(dropBatch.u16()).toBe(rm.mapSeq); expect(dropBatch.u16()).toBe(rm.mapCode);
+      expect(dropBatch.u8()).toBe(rm.hostSlot); dropBatch.u32();
+      expect(dropBatch.u8()).toBe(15);
+      for (let i = 0; i < 15; i++) {
+        expect(dropBatch.u8()).toBe(1);
+        expect(dropBatch.u8()).toBeGreaterThan(0);
+        expect([dropBatch.u8(), dropBatch.u8()]).toEqual([2, i]);
+      }
+      expect(dropBatch.remaining).toBe(0);
+      expect(rm.droppedItemCount).toBe(droppedBefore + 15);
+
       // (6) S->C 221 (C->S 293 handleQueryTargetWardrobe) sanitizes unloaded & Random DB char_id
       const u1Char = srv.db.getCharacterByNickname(u1.nickname)!;
       const queryWardCharId = async (dbCharId: number): Promise<number> => {
@@ -44600,5 +44669,35 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(queries).toBe(1);
       expect(local.db.getCharacterByNickname(user.nickname)!.lucci).toBe(before + 1500);
     } finally { local.db.countUnclaimedGifts = original; cli?.close(); local.stop(); }
+  });
+  test("191) Phase 167: Square throw tails reject truncation before allocating timers or IDs", async () => {
+    const local = await startBnbServer(loadConfig({ bindHost: "127.0.0.1", publicIp: "127.0.0.1",
+      loginPort: 0, loginUdpPort: 0, channelPort: 0, shopPort: 0, squarePort: 0,
+      udpRelayPort: 0, metricsPort: -1, dbPath: ":memory:", assetsDir: "", autoRegister: true }));
+    const clients: TestClient[] = [];
+    try {
+      const user = await loginAndEnterChannel(local, "p167_sq", "pass1234"); clients.push(user.chClient);
+      user.chClient.send(PacketWriter.withOpcode(388, 2)); await user.chClient.waitOpcode(373);
+      const sq = await TestClient.open(local.ports.squareTcp); clients.push(sq);
+      sq.send(PacketWriter.withOpcode(6, 2).u8(1).str(user.nickname).u32(user.authKey)); await sq.waitOpcode(327);
+      const slot = local.world.findOnlineOnService(local.db.getCharacterByNickname(user.nickname)!.id, "square")!.squareSlot;
+      const bomb = (id: number) => PacketWriter.withOpcode(369, 2).u16(slot).u32(id).u8(3).u8(4).u8(0).u8(0x21);
+      const next = local.world.squareNextBombId;
+      for (let n = 0; n < 3; n++) sq.send(bomb(100 + n).raw(new Uint8Array(n)));
+      sq.send(PacketWriter.withOpcode(13, 2)); await sq.waitOpcode(18);
+      expect(local.world.squareBombTimers.size).toBe(0);
+      expect(local.world.squareBombOwnerById.size).toBe(0);
+      expect(local.world.squareNextBombId).toBe(next);
+      // Keep support for the existing complete throw extension. The stock
+      // sub_5E8199 sender only emits the ten-byte base layout without this tail.
+      sq.send(bomb(200).u8(5).u8(6).u8(2));
+      const r = (await sq.waitOpcode(340)).reader;
+      expect(r.u16()).toBe(slot); expect(r.u32()).toBe(200);
+      r.u32(); r.u32();
+      expect([r.u8(), r.u8(), r.u8(), r.u8()]).toEqual([3, 4, 0, 0x21]);
+      expect([r.u8(), r.u8(), r.u8()]).toEqual([5, 6, 2]);
+      r.u16(); expect(r.u16()).toBe(0); expect(r.u8()).toBe(0); expect(r.remaining).toBe(0);
+      expect(local.world.squareBombTimers.size).toBe(1);
+    } finally { for (const c of clients) c.close(); local.stop(); }
   });
 });
