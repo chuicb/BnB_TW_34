@@ -2230,8 +2230,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect([p182.reader.u8(), p182.reader.u8()]).toEqual([2, 3]);
     expect(p182.reader.u8()).toBe(1); // scorePerTile
     expect(p182.reader.u8()).toBe(1); // objCnt
-    expect(p182.reader.u8()).toBeGreaterThanOrEqual(1); // objId
-    expect([p182.reader.u8(), p182.reader.u8(), p182.reader.u8()]).toEqual([11, 4, 5]);
+    expect(p182.reader.u8()).toBe(11); // item type
+    expect(p182.reader.u8()).toBeGreaterThanOrEqual(1); // box ID
+    expect([p182.reader.u8(), p182.reader.u8()]).toEqual([4, 5]);
     expect(p182.reader.remaining).toBe(0);
 
     // 15) C->S 143 (special interact) -> S->C 183 (sub_517F13: 4*u8)
@@ -2347,8 +2348,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     lb.u8(4); // tileX
     h.chClient.send(lb);
     const p173 = await m.chClient.waitOpcode(173);
-    expect(p173.reader.u8()).toBeGreaterThanOrEqual(1); // brickId
-    expect(p173.reader.u8()).toBe(2); // kind
+    expect(p173.reader.u8()).toBe(2); // item type
+    expect(p173.reader.u8()).toBeGreaterThanOrEqual(1); // box ID
     expect(p173.reader.u32()).toBe(100);
     expect(p173.reader.u32()).toBe(200);
     expect(p173.reader.u8()).toBe(3); // tileY
@@ -37291,7 +37292,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
 
       const p140 = PacketWriter.withOpcode(140, 2).u8(0).u8(1).u8(2).u8(3).u8(50);
       for (let i = 0; i < 50; i++) {
-        p140.u8(1).u8(i % 15).u8(i % 13);
+        p140.u8(1).u8(i % 13).u8(i % 15);
       }
       capU.chClient.send(p140);
       const r182 = (await capU.chClient.waitOpcode(182)).reader;
@@ -37304,12 +37305,12 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(outObjCnt).toBe(32); // capped from 50 -> 32!
       const seenIds = new Set<number>();
       for (let i = 0; i < outObjCnt; i++) {
+        expect(r182.u8()).toBe(1); // item type
         const oid = r182.u8();
         expect(oid).toBeGreaterThanOrEqual(1);
         seenIds.add(oid);
-        r182.u8(); // type
-        r182.u8(); // ox
         r182.u8(); // oy
+        r182.u8(); // ox
       }
       expect(seenIds.size).toBe(32);
     } finally {
@@ -40883,8 +40884,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect([sc182.u8(), sc182.u8()]).toEqual([emptyY, emptyX]);
       expect(sc182.u8()).toBe(1); // scorePerTile
       expect(sc182.u8()).toBe(1); // objCnt
-      sc182.u8(); // objId
-      expect([sc182.u8(), sc182.u8(), sc182.u8()]).toEqual([4, emptyY, emptyX]);
+      expect(sc182.u8()).toBe(4); // item type
+      expect(sc182.u8()).toBeGreaterThanOrEqual(1); // box ID
+      expect([sc182.u8(), sc182.u8()]).toEqual([emptyY, emptyX]);
       expect(rm.bulaTiles.size).toBe(1);
 
       // (3f) Always-on CS 112 battle flood rate-limit closes the previously unthrottled broadcast gap
@@ -42356,7 +42358,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     }
   });
 
-  test("172) Phase 156: CS 127 always-on 8-slot NPC guard, CS 140 non-strict 13x15 v22 stack-overflow guard, allocItemBoxObjId (1..249) / allocItemAttrObjId (1..115) wrap, CS 132 width cap (15), & CItemBoxMan/CItemAttr bounds on CS 122/126/134/135/140/143", async () => {
+  test("172) Phase 156: CS 127 always-on 8-slot NPC guard, CS 140 non-strict 13x15 v22 stack-overflow guard, allocItemBoxObjId (1..249) wrap, CS 132 width cap (15), & CItemBoxMan/CItemAttr bounds on CS 122/126/134/135/140/143", async () => {
     const repoRoot = join(import.meta.dir, "..", "..");
     if (!existsSync(join(repoRoot, "Fx.idx"))) return;
 
@@ -42420,7 +42422,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         expect(ns182.u8()).toBe(1); // scorePerTile
         expect(ns182.u8()).toBe(0); // objCnt
 
-        // (A3) allocItemBoxObjId (1..249) & allocItemAttrObjId (1..115) across boundary & 0xFFFE wrap
+        // (A3) allocItemBoxObjId (1..249) across boundary & 0xFFFE wrap
         const nsRm = nonStrictSrv.world.getRoom(1, nsRid)!;
         for (const [seed, expectedBox, expectedNext] of [
           [249, 249, 250],
@@ -42442,18 +42444,19 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
           expect(nsRm.nextBombId).toBe(expectedNext);
         }
 
-        for (const [seed, expectedAttr, expectedNext] of [
+        for (const [seed, expectedBox, expectedNext] of [
           [115, 115, 116],
-          [116, 1, 117],
-          [0xfffe, ((0xfffe - 1) % 115) + 1, 1],
+          [116, 116, 117],
+          [0xfffe, ((0xfffe - 1) % 249) + 1, 1],
         ] as const) {
           nsRm.nextBombId = seed;
           ns1.chClient.send(PacketWriter.withOpcode(134, 2).u8(1).u32(10).u32(0).u8(3).u8(4));
           const r173 = (await ns2.chClient.waitOpcode(173)).reader;
+          expect(r173.u8()).toBe(1);
           const brickId = r173.u8();
-          expect(brickId).toBe(expectedAttr);
+          expect(brickId).toBe(expectedBox);
           expect(brickId).toBeGreaterThanOrEqual(1);
-          expect(brickId).toBeLessThan(116);
+          expect(brickId).toBeLessThan(250);
           expect(nsRm.nextBombId).toBe(expectedNext);
 
           nsRm.nextBombId = seed;
@@ -42461,11 +42464,12 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
           const r182 = (await ns2.chClient.waitOpcode(182)).reader;
           r182.u8(); r182.u8(); r182.u8(); // slot, tileCnt=0, scorePerTile
           expect(r182.u8()).toBe(1);
+          expect(r182.u8()).toBe(5);
           const capObjId = r182.u8();
-          expect(capObjId).toBe(expectedAttr);
+          expect(capObjId).toBe(expectedBox);
           expect(capObjId).toBeGreaterThanOrEqual(1);
-          expect(capObjId).toBeLessThan(116);
-          expect([r182.u8(), r182.u8(), r182.u8()]).toEqual([5, 6, 7]);
+          expect(capObjId).toBeLessThan(250);
+          expect([r182.u8(), r182.u8()]).toEqual([6, 7]);
           expect(nsRm.nextBombId).toBe(expectedNext);
         }
       } finally {
@@ -42557,23 +42561,23 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
           0, 249, openY, openX, openY, openX,
         ]);
 
-        // (B6) CS 134 kind >= 250 rejected (+1) without crediting Lucci or clearing liveBoxMask; kind=249 accepted
+        // (B6) CS 134 item type >= 116 rejected (+1); type=115 accepted
         const ch1 = strictSrv.db.getCharacterByNickname("p156st1")!;
         const lucciBefore = ch1.lucci;
         const boxValBefore = rm.liveBoxMask![boxY * vGrid.width + boxX]!;
-        u1.chClient.send(PacketWriter.withOpcode(134, 3).u8(250).u32(10).u32(0).u8(boxY).u8(boxX));
-        u1.chClient.send(PacketWriter.withOpcode(134, 3).u8(249).u32(10).u32(0).u8(boxY).u8(boxX));
+        u1.chClient.send(PacketWriter.withOpcode(134, 3).u8(116).u32(10).u32(0).u8(boxY).u8(boxX));
+        u1.chClient.send(PacketWriter.withOpcode(134, 3).u8(115).u32(10).u32(0).u8(boxY).u8(boxX));
         const s173 = (await u2.chClient.waitOpcode(173)).reader;
+        expect(s173.u8()).toBe(115);
         const emittedBrickId = s173.u8();
         expect(emittedBrickId).toBeGreaterThanOrEqual(1);
-        expect(emittedBrickId).toBeLessThan(116);
-        expect(s173.u8()).toBe(249);
+        expect(emittedBrickId).toBeLessThan(250);
         expect(boxValBefore).toBeGreaterThan(0);
         expect(strictSrv.db.getCharacterById(ch1.id)!.lucci).toBe(
           lucciBefore + strictSrv.world.config.economy.lucciBrickReward,
         );
 
-        // (B7) CS 140 obj type >= 116 rejected (+1), 115 accepted (preserving [objId, type, oy, ox] wire order)
+        // (B7) CS 140 obj type >= 116 rejected (+1), 115 accepted (preserving [type, boxId, oy, ox] wire order)
         u1.chClient.send(
           PacketWriter.withOpcode(140, 3)
             .u8(0).u8(0)
@@ -42584,10 +42588,11 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         const s182 = (await u2.chClient.waitOpcode(182)).reader;
         s182.u8(); s182.u8(); s182.u8();
         expect(s182.u8()).toBe(1);
+        expect(s182.u8()).toBe(115);
         const s182ObjId = s182.u8();
         expect(s182ObjId).toBeGreaterThanOrEqual(1);
-        expect(s182ObjId).toBeLessThan(116);
-        expect([s182.u8(), s182.u8(), s182.u8()]).toEqual([115, openY, openX]);
+        expect(s182ObjId).toBeLessThan(250);
+        expect([s182.u8(), s182.u8()]).toEqual([openY, openX]);
 
         // (B8) CS 143 itemType >= 116 rejected (+1), 115 accepted (sub_517F13 -> sub_5289D0 L262744)
         u1.chClient.send(PacketWriter.withOpcode(143, 3).u8(0).u8(116).u8(openY).u8(openX));
@@ -43350,8 +43355,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       const s182 = (await u2.chClient.waitOpcode(182)).reader;
       s182.u8(); s182.u8(); s182.u8();
       expect(s182.u8()).toBe(1);
-      s182.u8(); // objId
-      expect([s182.u8(), s182.u8(), s182.u8()]).toEqual([115, 3, 4]);
+      expect(s182.u8()).toBe(115); // item type
+      expect(s182.u8()).toBeGreaterThanOrEqual(1); // box ID
+      expect([s182.u8(), s182.u8()]).toEqual([3, 4]);
 
       // 3g) CS 143: itemType=116 rejected (+1), 115 relayed
       u1.chClient.send(PacketWriter.withOpcode(143, 2).u8(0).u8(116).u8(2).u8(3));
@@ -43359,15 +43365,15 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       const s183 = (await u2.chClient.waitOpcode(183)).reader;
       expect([s183.u8(), s183.u8()]).toEqual([0, 115]);
 
-      // 3h) CS 134: kind=250 rejected (+1) without crediting Lucci; 249 relayed & credited
+      // 3h) CS 134: type=116 rejected (+1) without crediting Lucci; 115 relayed & credited
       const u1Row0 = srv.db.getCharacterByNickname("p159_u1")!;
-      u1.chClient.send(PacketWriter.withOpcode(134, 2).u8(250).u32(10).u32(0).u8(1).u8(2));
+      u1.chClient.send(PacketWriter.withOpcode(134, 2).u8(116).u32(10).u32(0).u8(1).u8(2));
       await pingSync(u1.chClient);
       expect(srv.db.getCharacterById(u1Row0.id)!.lucci).toBe(u1Row0.lucci);
-      u1.chClient.send(PacketWriter.withOpcode(134, 2).u8(249).u32(10).u32(0).u8(1).u8(2));
+      u1.chClient.send(PacketWriter.withOpcode(134, 2).u8(115).u32(10).u32(0).u8(1).u8(2));
       const s173 = (await u2.chClient.waitOpcode(173)).reader;
-      s173.u8(); // brickId
-      expect(s173.u8()).toBe(249);
+      expect(s173.u8()).toBe(115); // item type
+      expect(s173.u8()).toBeGreaterThanOrEqual(1); // box ID
       expect(srv.db.getCharacterById(u1Row0.id)!.lucci).toBe(u1Row0.lucci + srv.world.config.economy.lucciBrickReward);
 
       // 3i) CS 113 subType=4 (death drops + Mode 16 extra drops): itemBoxIdx=250 filtered (+2), 249 kept
@@ -44695,8 +44701,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(local.world.squareBombTimers.size).toBe(1);
     } finally { for (const c of clients) c.close(); local.stop(); }
   });
-  for (const [number, scenario] of [[192, "dart"], [193, "slide"], [194, "tile"], [195, "paint"], [196, "brick"], [197, "capture"]] as const) {
-    test(`${number}) Phase ${number >= 196 ? 171 : number === 195 ? 170 : number === 194 ? 169 : 168}: ${scenario} wire validation without optional collision assets`, async () => {
+  for (const [number, scenario] of [[192, "dart"], [193, "slide"], [194, "tile"], [195, "paint"], [196, "brick"], [197, "capture"], [198, "capture-objects"], [199, "brick-bounds"], [200, "item-order"]] as const) {
+    test(`${number}) Phase ${number === 200 ? 173 : number >= 198 ? 172 : number >= 196 ? 171 : number === 195 ? 170 : number === 194 ? 169 : 168}: ${scenario} wire validation without optional collision assets`, async () => {
       const local = await startBnbServer(loadConfig({ bindHost: "127.0.0.1", publicIp: "127.0.0.1",
         loginPort: 0, loginUdpPort: 0, channelPort: 0, shopPort: 0, squarePort: 0,
         udpRelayPort: 0, metricsPort: -1, dbPath: ":memory:", assetsDir: "", autoRegister: true,
@@ -44848,7 +44854,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
           expect(brick.remaining).toBe(0);
           expect(local.db.getCharacterById(character.id)!.lucci).toBe(lucciBefore + 10);
           expect(room.brokenBricks.size).toBe(1);
-        } else {
+        } else if (scenario === "capture") {
           room.gameMode = 2;
           room.bulaTiles.clear();
           const nextId = room.nextBombId;
@@ -44868,10 +44874,90 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
           host.chClient.send(PacketWriter.withOpcode(140, 2).u8(0).u8(1).u8(3).u8(4).u8(1).u8(2).u8(5).u8(6));
           const capture = (await guest.chClient.waitOpcode(182)).reader;
           expect([capture.u8(), capture.u8(), capture.u8(), capture.u8(), capture.u8(), capture.u8()]).toEqual([0, 1, 3, 4, 1, 1]);
-          capture.u8();
-          expect([capture.u8(), capture.u8(), capture.u8()]).toEqual([2, 5, 6]);
+          expect(capture.u8()).toBe(2);
+          expect(capture.u8()).toBeGreaterThanOrEqual(1);
+          expect([capture.u8(), capture.u8()]).toEqual([5, 6]);
           expect(capture.remaining).toBe(0);
           expect(room.bulaTiles.get((3 << 8) | 4)).toBe(0);
+        } else if (scenario === "capture-objects") {
+          // SC 182's object path writes directly into the CPlayMap tile array.
+          // No map assets: the stock battle map limit is 13 rows by 15 columns.
+          const nextId = room.nextBombId;
+          host.chClient.send(PacketWriter.withOpcode(140, 2).u8(0).u8(0).u8(4)
+            .u8(1).u8(13).u8(0).u8(1).u8(0).u8(15)
+            .u8(1).u8(255).u8(255).u8(1).u8(12).u8(14));
+          const r = (await guest.chClient.waitOpcode(182)).reader;
+          expect([r.u8(), r.u8(), r.u8(), r.u8()]).toEqual([0, 0, 1, 1]);
+          expect(r.u8()).toBe(1);
+          expect(r.u8()).toBeGreaterThanOrEqual(1);
+          expect([r.u8(), r.u8()]).toEqual([12, 14]);
+          expect(r.remaining).toBe(0);
+          expect(room.nextBombId).toBe(nextId + 1);
+
+          // Oversized custom assets do not enlarge CPlayMap's fixed 51x51 item array.
+          const mapDef = local.world.mapDefMap.get(room.mapId)!;
+          const mapKey = mapDef.fileName.toLowerCase();
+          local.world.mapDestructibleGrids.set(mapKey, {
+            fileNameLower: mapKey, width: 60, height: 60,
+            destructibleMask: new Uint8Array(3600), staticMask: new Uint8Array(3600),
+            fixedBoxCount: 0, movableBoxCount: 0, totalDestructible: 0, staticCount: 0, passableCount: 3600,
+          });
+          host.chClient.send(PacketWriter.withOpcode(140, 2).u8(0).u8(0).u8(3)
+            .u8(1).u8(51).u8(0).u8(1).u8(0).u8(51).u8(1).u8(50).u8(50));
+          const custom = (await guest.chClient.waitOpcode(182)).reader;
+          expect([custom.u8(), custom.u8(), custom.u8(), custom.u8()]).toEqual([0, 0, 1, 1]);
+          expect(custom.u8()).toBe(1);
+          expect(custom.u8()).toBeGreaterThanOrEqual(1);
+          expect([custom.u8(), custom.u8()]).toEqual([50, 50]);
+          expect(custom.remaining).toBe(0);
+          expect(room.nextBombId).toBe(nextId + 2);
+        } else if (scenario === "brick-bounds") {
+          const character = local.db.getCharacterByNickname(host.nickname)!;
+          const nextId = room.nextBombId;
+          host.chClient.send(PacketWriter.withOpcode(134, 2).u8(1).u32(10).u32(0)
+            .u8(13).u8(0).u8(0).u8(15).u8(31).u8(31).u8(12).u8(14));
+          const brick = (await guest.chClient.waitOpcode(173)).reader;
+          brick.u8(); brick.u8(); brick.u32(); brick.u32();
+          expect([brick.u8(), brick.u8()]).toEqual([12, 14]);
+          expect(brick.remaining).toBe(0);
+          expect(room.nextBombId).toBe(nextId + 1);
+          expect(room.brokenBricks.size).toBe(1);
+          expect(local.db.getCharacterById(character.id)!.lucci).toBe(character.lucci + 10);
+          const mapKey = local.world.mapDefMap.get(room.mapId)!.fileName.toLowerCase();
+          const mask = new Uint8Array(3600); mask[50 * 60 + 50] = 1; mask[51 * 60] = 1;
+          local.world.mapDestructibleGrids.set(mapKey, {
+            fileNameLower: mapKey, width: 60, height: 60, destructibleMask: mask,
+            staticMask: new Uint8Array(3600), fixedBoxCount: 2, movableBoxCount: 0,
+            totalDestructible: 2, staticCount: 0, passableCount: 3598,
+          });
+          host.chClient.send(PacketWriter.withOpcode(134, 2).u8(1).u32(10).u32(0)
+            .u8(51).u8(0).u8(50).u8(50));
+          const custom = (await guest.chClient.waitOpcode(173)).reader;
+          custom.u8(); custom.u8(); custom.u32(); custom.u32();
+          expect([custom.u8(), custom.u8()]).toEqual([50, 50]);
+          expect(custom.remaining).toBe(0);
+          expect(room.nextBombId).toBe(nextId + 2);
+        } else {
+          // sub_52677D takes (boxId, itemType), but its packet consumers read itemType first.
+          room.nextBombId = 200;
+          host.chClient.send(PacketWriter.withOpcode(134, 2).u8(37).u32(10).u32(20).u8(3).u8(4));
+          const brick = (await guest.chClient.waitOpcode(173)).reader;
+          expect([brick.u8(), brick.u8(), brick.u32(), brick.u32(), brick.u8(), brick.u8()]).toEqual([37, 200, 10, 20, 3, 4]);
+          expect(brick.remaining).toBe(0);
+          host.chClient.send(PacketWriter.withOpcode(140, 2).u8(0).u8(0).u8(1).u8(44).u8(5).u8(6));
+          const capture = (await guest.chClient.waitOpcode(182)).reader;
+          expect([capture.u8(), capture.u8(), capture.u8(), capture.u8(), capture.u8(), capture.u8(), capture.u8(), capture.u8()])
+            .toEqual([0, 0, 1, 1, 44, 201, 5, 6]);
+          expect(capture.remaining).toBe(0);
+          const id = room.nextBombId;
+          host.chClient.send(PacketWriter.withOpcode(134, 2).u8(116).u32(10).u32(0).u8(3).u8(5));
+          host.chClient.send(PacketWriter.withOpcode(121, 2).u8(1));
+          while (true) {
+            const packet = await guest.chClient.nextPacket();
+            if (packet.opcode === 148) break;
+            expect(packet.opcode).not.toBe(173);
+          }
+          expect(room.nextBombId).toBe(id);
         }
       } finally { for (const c of clients) c.close(); local.stop(); }
     });

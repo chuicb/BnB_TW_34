@@ -163,15 +163,6 @@ function allocItemBoxObjId(room: GameRoom): number {
   return ((allocRoomObjId(room) - 1) % (TW_V34_ITEM_BOX_COUNT - 1)) + 1;
 }
 
-/**
- * Allocate next room byte ID strictly in `1..115` (`< TW_V34_ITEM_ATTR_COUNT` and `< TW_V34_ITEM_BOX_COUNT`),
- * advancing `room.nextBombId` (`1..0xFFFE`). Safe for both `sub_44CF3E` (`CItemAttr[0..115]`) and `sub_608B39` (`0..249`)
- * in `sub_52677D` (`S->C 173` `sub_51788F` / `S->C 182` `sub_531842`).
- */
-function allocItemAttrObjId(room: GameRoom): number {
-  return ((allocRoomObjId(room) - 1) % (TW_V34_ITEM_ATTR_COUNT - 1)) + 1;
-}
-
 /** Clamped non-negative elapsed match time in ms (protects u32 wire ticks from backward NTP clock skew & >49.7d wrap). */
 function elapsedMatchMs(room: GameRoom): number {
   const diff = Date.now() - room.matchStartedAt;
@@ -1051,6 +1042,8 @@ const MAX_DROPPED_ITEMS_PER_PACKET = 32;
 /** Stock TW v34 battle-map width; used for wire limits even without collision grids. */
 const TW_V34_BATTLE_MAP_WIDTH = 15;
 const TW_V34_BATTLE_MAP_HEIGHT = 13;
+/** CPlayMap allocates 51×51 CGOItem cells (sub_52677D / constructor). */
+const TW_V34_ITEM_GRID_DIMENSION = 51;
 
 export function handleDropItems(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
@@ -1842,7 +1835,7 @@ export function handlePaintTiles(world: WorldState, session: ClientSession, r: P
  * C->S 140 (sub_533807): Territory capture & item spawn:
  *   `u8 slot, u8 tileCnt, tileCnt*(u8 y, u8 x), u8 objCnt, objCnt*(u8 type, u8 objY, u8 objX)`
  * -> S->C 182 (CBulaComponent::sub_531842 L270888 -> sub_52677D L259954 stride 51):
- *   `u8 slot, u8 tileCnt, tileCnt*(u8 y, u8 x), u8 scorePerTile(1), u8 objCnt, objCnt*(u8 objId, u8 type, u8 objY, u8 objX)`.
+ *   `u8 slot, u8 tileCnt, tileCnt*(u8 y, u8 x), u8 scorePerTile(1), u8 objCnt, objCnt*(u8 itemType, u8 boxId, u8 objY, u8 objX)`.
  */
 export function handleTerritoryCapture(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);
@@ -1886,10 +1879,12 @@ export function handleTerritoryCapture(world: WorldState, session: ClientSession
     const type = r.u8();
     const oy = r.u8();
     const ox = r.u8();
-    // sub_531842 (CA.exe.c:270886) forwards byte1 (type) as sub_52677D a6 (CItemBoxMan 0..249) and type is an item attr (< 116).
+    // Sender sub_533732 selects the item type with sub_608738; the client
+    // consumes it as the first object byte and uses the second as box ID.
     if (
       type >= TW_V34_ITEM_ATTR_COUNT ||
-      (liveGrid && (ox >= liveGrid.width || oy >= liveGrid.height))
+      ox >= Math.min(liveGrid?.width ?? TW_V34_BATTLE_MAP_WIDTH, TW_V34_ITEM_GRID_DIMENSION) ||
+      oy >= Math.min(liveGrid?.height ?? TW_V34_BATTLE_MAP_HEIGHT, TW_V34_ITEM_GRID_DIMENSION)
     ) {
       world.metrics.mapTileRejected++;
       continue;
@@ -1907,9 +1902,9 @@ export function handleTerritoryCapture(world: WorldState, session: ClientSession
   w.u8(1); // scorePerTile (sub_531842 L36: v6 = tileCnt * R_u8)
   w.u8(objs.length);
   for (const [type, oy, ox] of objs) {
-    const objId = allocItemAttrObjId(room);
-    w.u8(objId);
+    const objId = allocItemBoxObjId(room);
     w.u8(type);
+    w.u8(objId);
     w.u8(oy);
     w.u8(ox);
   }
@@ -2080,7 +2075,7 @@ export function handleAiBattleSpecialItem(world: WorldState, session: ClientSess
 
 /**
  * C->S 134 (CGOTileStaticLucci::sub_546DFF): u8 kind, u32 lucciA, u32 lucciB, cnt*(u8 tileY, u8 tileX)
- * -> S->C 173 (sub_51788F): u8 brickId, u8 kind, u32 lucciA, u32 lucciB, u8 tileY, u8 tileX (12 B fixed)
+ * -> S->C 173 (sub_51788F): u8 itemType, u8 boxId, u32 lucciA, u32 lucciB, u8 tileY, u8 tileX (12 B fixed)
  *    + persist +10 Lucci reward.
  */
 export function handlePickLucciBrick(world: WorldState, session: ClientSession, r: PacketReader): void {
@@ -2098,20 +2093,26 @@ export function handlePickLucciBrick(world: WorldState, session: ClientSession, 
   // The original sender writes a complete fixed header and zero or more complete
   // coordinate pairs. Never synthesize a tile or process a partial batch.
   if ((r.remaining & 1) !== 0) return;
+  const liveTile = getRoomLiveTileGrid(world, room);
+  const tileGrid = liveTile?.grid;
+  const liveBoxMask = liveTile?.liveBoxMask;
+  const width = Math.min(tileGrid?.width ?? TW_V34_BATTLE_MAP_WIDTH, TW_V34_ITEM_GRID_DIMENSION);
+  const height = Math.min(tileGrid?.height ?? TW_V34_BATTLE_MAP_HEIGHT, TW_V34_ITEM_GRID_DIMENSION);
   const pairs: Array<{ tileY: number; tileX: number }> = [];
   while (r.remaining >= 2 && pairs.length < 32) {
     const tileY = r.u8();
     const tileX = r.u8();
-    if (tileX < 32 && tileY < 32) pairs.push({ tileY, tileX });
+    if (tileX >= width || tileY >= height) {
+      world.metrics.mapTileRejected++;
+      continue;
+    }
+    pairs.push({ tileY, tileX });
   }
   if (pairs.length === 0) return;
 
   const maxBrickRewards = world.config.economy.maxBrickRewardsPerRound;
-  const liveTile = getRoomLiveTileGrid(world, room);
-  const tileGrid = liveTile?.grid;
-  const liveBoxMask = liveTile?.liveBoxMask;
-  // sub_51788F (CA.exe.c:247606) forwards kind as CItemBoxMan box index a6 to sub_52677D -> unguarded sub_608B39 (0..249).
-  if (kind >= TW_V34_ITEM_BOX_COUNT) {
+  // sub_546C4F chooses an ItemAttr; sub_51788F passes it as sub_52677D a7.
+  if (kind >= TW_V34_ITEM_ATTR_COUNT) {
     world.metrics.mapTileRejected++;
     return;
   }
@@ -2158,10 +2159,10 @@ export function handlePickLucciBrick(world: WorldState, session: ClientSession, 
       if (cell >= 0) pendingCells.push(cell);
       totalCredited = Math.min(0xffffffff, totalCredited + brickReward);
     }
-    const brickId = allocItemAttrObjId(room);
+    const brickId = allocItemBoxObjId(room);
     const w = PacketWriter.withOpcode(173, 3);
-    w.u8(brickId);
     w.u8(kind);
+    w.u8(brickId);
     w.u32(lucciA);
     w.u32(lucciB);
     w.u8(tileY);

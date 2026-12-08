@@ -147,7 +147,7 @@ u8  hasExtraModeData;                 // != 0 時呼叫 sub_650C37(dword_9192AC,
 | `170` | `0x00AA` | `sub_51AA63` | `u32 timeMs, u8 cnt, cnt × u8` | 階段計時／陣列同步 |
 | `171` | `0x00AB` | `sub_5209CD` | `u32 seed, u32 timeLimit, u32 tick, u8 flag` | 過關模式波次開始（對應 `C→S 131`） |
 | `172` | `0x00AC` | `sub_52463F` | `u16 mapSeq, u16 mapCode, u8 ownerSlot, u32 serverTickMs, u8 cnt [<=width], cnt × (u8 itemId [0..115], u8 itemObjId [1..249], u8 tileY, u8 tileX)` | **廣播隨機掉落道具生成**（對應 `C→S 132`）；未載入碰撞 grid 時仍依原版 battle map 的 15 欄限制 `cnt`，裁切項目不扣配額／不配置 ID |
-| `173` | `0x00AD` | `sub_51788F` | `u8 brickId [1..115], u8 kind [0..249], u32 lucciA, u32 lucciB, u8 tileY, u8 tileX` | 獎勵／Lucci 磚塊掉落（`sub_52677D`，對應 `C→S 134`） |
+| `173` | `0x00AD` | `sub_51788F` | `u8 itemType [0..115], u8 boxId [1..249], u32 lucciA, u32 lucciB, u8 tileY, u8 tileX` | 獎勵／Lucci 磚塊掉落（`sub_52677D`，對應 `C→S 134`） |
 | `174` | `0x00AE` | `sub_519A3A` | `u8 packed, u8 param [0..249], u8 srcY, u8 srcX, u8 dstY, u8 dstX` | 廣播特殊滑行水球（`sub_5266A9`，對應 `C→S 135`） |
 | `176` | `0x00B0` | `sub_51ACB4` | `u32 a, u32 b, u8 f, u8 cnt, cnt × (u8 itemType, u8 repeatCnt)` | 活動／獎勵道具權重表同步（`sub_51ACB4` 展開至堆疊 `_DWORD Src[100]`，含 `while (v8 != 100)` 邊界保護） |
 | `177` | `0x00B1` | `sub_516BF6` | `u16 val` | 倒數／提示事件 |
@@ -178,7 +178,7 @@ u8  hasExtraModeData;                 // != 0 時呼叫 sub_650C37(dword_9192AC,
 | 元件 | 函式 | 額外專屬 Opcode | 欄位（opcode 後） |
 |---|---|---|---|
 | `CEvent2004Component` | `sub_537D61` | `133` | `str eventWinnerOrMsg` |
-| `CBulaComponent` | `sub_531A9F` | `181`（`5310DF`）<br>`182`（`531842`） | `181`: `u8 cnt, cnt × (u8 subY, u8 subX, u8 slot)`（`26×45` 子格染色）<br>`182`: `u8 slot, u8 cnt1, cnt1×(u8 y [0..12], u8 x [0..14]), u8 mult, u8 cnt2, cnt2×(u8 objId [1..115], u8 type [0..115], u8 objY, u8 objX)`（堆疊 `v22[196]` = `13×15`） |
+| `CBulaComponent` | `sub_531A9F` | `181`（`5310DF`）<br>`182`（`531842`） | `181`: `u8 cnt, cnt × (u8 subY, u8 subX, u8 slot)`（`26×45` 子格染色）<br>`182`: `u8 slot, u8 cnt1, cnt1×(u8 y [0..12], u8 x [0..14]), u8 mult, u8 cnt2, cnt2×(u8 itemType [0..115], u8 boxId [1..249], u8 objY, u8 objX)`（堆疊 `v22[196]` = `13×15`） |
 | `CSurvivalComponent` | `sub_540F3C` | `155`（`540C4B`）<br>`162`（`54022E`） | `155`: `5 × u8`（擊殺／分數）<br>`162`: `u8 slot, u8 lives, u32 respawnTime` |
 | `CStageClearComponent` | `sub_5494BF` | `153`（`548D82`）<br>`163`（`549345`）<br>`164`（`549174`） | `153`: 關卡物品生成（並觸發 Host 回 `C→S 114`）<br>`163`: `u8 slot, u8 flag, u32 timer`（復活之光）<br>`164`: `u8 savior, u8 saved, u16 x, u16 y, u32 timer`（救活隊友） |
 | `CRabbitCatchComponent` | `sub_55E652` | `158` | `u16 slotIdx, u16 playerScore, u16 deltaFlag, u16 teamId, u16 teamScore`（`sub_55E415` 更新側欄槽位 `slotIdx` 捕獲數並以 `deltaFlag != 1` 選取浮字；`sub_55EE1B` 更新 `teamScore <= 99`） |
