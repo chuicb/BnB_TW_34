@@ -488,9 +488,12 @@ export function handlePickItem(world: WorldState, session: ClientSession, r: Pac
   const objIdx = r.u8();
   const itemId = r.u8();
   const liveTile = getRoomLiveTileGrid(world, room);
-  // CItemAttr[116] is a fixed TW v34 binary array; guard itemId unconditionally even when strictMapTileValidation is OFF.
+  // CItemAttr[116] and CItemBoxMan[250] are fixed TW v34 arrays. Guard both IDs
+  // even with strict tile validation OFF: sub_50E274 may reach unchecked sub_60B0CE
+  // when a client-side map object matches the relayed objIdx.
   if (
     itemId >= TW_V34_ITEM_ATTR_COUNT ||
+    objIdx >= TW_V34_ITEM_BOX_COUNT ||
     (liveTile && (tileX >= liveTile.grid.width || tileY >= liveTile.grid.height))
   ) {
     world.metrics.mapTileRejected++;

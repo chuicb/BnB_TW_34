@@ -964,28 +964,30 @@ export function handleSelectChannel(world: WorldState, session: ClientSession, r
     sendDeny();
     return;
   }
-  const selfAccountIds = new Set(session.players.map((p) => p.account.id));
-  let otherUsers = 0;
-  const targetService = ch.isSquare ? "square" : "channel";
-  for (const s of world.sessions) {
-    if (s === session || s.closed || s.service !== targetService || !s.isAuthenticated) {
-      continue;
+  let capacityOk: boolean;
+  if (ch.isSquare) {
+    // The plaza is shared, independent of channelId, and may need to reclaim a duplicate 2P socket.
+    capacityOk = world.canEnterSquare(session, session.players);
+  } else {
+    const selfAccountIds = new Set(session.players.map((p) => p.account.id));
+    let otherUsers = 0;
+    for (const s of world.sessions) {
+      if (s === session || s.closed || s.service !== "channel" || !s.isAuthenticated || s.channelId !== ch.id) continue;
+      for (const sp of s.players) {
+        if (!selfAccountIds.has(sp.account.id)) otherUsers++;
+      }
     }
-    // Square is a single shared plaza TCP service whose direct C->S 6 sessions may retain their
-    // origin channelId; match handleSessionAuth (CS 6), CS 388 & countSquarePlayers by checking
-    // `squareSlot < 0` so detached Square sockets after CS 368 / CS 389 / CS 12 do not block entry.
-    if (ch.isSquare ? s.squareSlot < 0 : s.channelId !== ch.id) {
-      continue;
-    }
-    for (const sp of s.players) {
-      if (!selfAccountIds.has(sp.account.id)) otherUsers++;
-    }
+    capacityOk = otherUsers + session.players.length <= ch.maxUsers;
   }
+  // CS 6 bootstraps against the first configured Square channel, even if another
+  // Square entry was selected; do not approve a handoff that it would reject on level.
+  const squareAuthDef = ch.isSquare ? world.config.channels.find((c) => c.isSquare) : undefined;
   const levelOk = session.players.every((p) => {
     const level = world.db.getCharacterById(p.character.id)?.level ?? p.character.level;
-    return level >= ch.minLevel && level <= ch.maxLevel;
+    return level >= ch.minLevel && level <= ch.maxLevel &&
+      (!squareAuthDef || (level >= squareAuthDef.minLevel && level <= squareAuthDef.maxLevel));
   });
-  if (otherUsers + session.players.length > ch.maxUsers || !levelOk) {
+  if (!capacityOk || !levelOk) {
     sendDeny();
     return;
   }
@@ -1153,25 +1155,17 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
       return;
     }
   } else if (session.service === "square") {
-    // Re-validate Square channel capacity & level bounds on direct Square TCP auth (prevents bypassing C->S 5).
+    // Validate before removing an existing slot or evicting duplicate sessions. This
+    // also applies to the direct Square fallback when no channel is configured.
     const sqDef = world.config.channels.find((c) => c.isSquare);
-    if (sqDef) {
-      const levelOk = authed.every(
-        (pl) => pl.character.level >= sqDef.minLevel && pl.character.level <= sqDef.maxLevel,
-      );
-      let otherUsers = 0;
-      for (const s of world.sessions) {
-        if (s === session || s.closed || s.service !== "square" || !s.isAuthenticated || s.squareSlot < 0) continue;
-        for (const sp of s.players) {
-          if (!seenAccountIds.has(sp.account.id)) otherUsers++;
-        }
-      }
-      if (!levelOk || otherUsers + authed.length > sqDef.maxUsers) {
-        const deny = PacketWriter.withOpcode(14, 3);
-        deny.u8(2);
-        session.send(deny);
-        return;
-      }
+    const levelOk = !sqDef || authed.every(
+      (pl) => pl.character.level >= sqDef.minLevel && pl.character.level <= sqDef.maxLevel,
+    );
+    if (!levelOk || !world.canEnterSquare(session, authed)) {
+      const deny = PacketWriter.withOpcode(14, 3);
+      deny.u8(2);
+      session.send(deny);
+      return;
     }
   }
 
@@ -1200,6 +1194,20 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
     }
   }
 
+  // No async work occurs between capacity preflight, duplicate cleanup and allocation.
+  // Allocate before binding authenticated players so an unexpected exhausted map
+  // cannot leave a newly authenticated Square socket without a usable slot.
+  let squareSlot = -1;
+  if (session.service === "square") {
+    squareSlot = world.allocateSquareSlot();
+    if (squareSlot < 0) {
+      const deny = PacketWriter.withOpcode(14, 3);
+      deny.u8(2);
+      session.send(deny);
+      return;
+    }
+  }
+
   world.setSessionPlayers(session, authed);
   if (prevCharIds.length > 0) {
     const newCharIds = new Set(authed.map((pl) => pl.character.id));
@@ -1215,7 +1223,7 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
     const sq = world.config.channels.find((c) => c.isSquare);
     session.channelId = sq?.id ?? 99;
     session.channelType = sq?.channelType ?? 120;
-    sendSquareBootstrap(world, session);
+    sendSquareBootstrap(world, session, squareSlot);
     return;
   }
 

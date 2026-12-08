@@ -132,7 +132,7 @@
 |---|---|---|---|---|
 | `12, 20, 82, 83, 208, 261, 374` | — | 專屬覆寫 | `82`: 廣場 PK 開房回覆；`83`: PK 加入回覆（`0`=`u8, u16, u8, u8`）；其餘同共通／大廳 | 廣場共用封包 |
 | `327` | `0x0147` | `sub_5EACED` | `str mapName, str themeName, u32 serverTickMs` | **廣場地圖資訊**（`Map/<mapName>` 如 `Square01`、`Theme/<themeName>` 如 `Square`，對應 `C→S 366`） |
-| `328` | `0x0148` | `sub_5F08BF` → `5F08A0` | `u16 playerCnt, playerCnt × SquarePlayer` | **廣場初始全體玩家清單**（見下） |
+| `328` | `0x0148` | `sub_5F08BF` → `5F08A0` | `u16 playerCnt, playerCnt × SquarePlayer` | **廣場初始全體玩家清單**（見下；本服精確計算序列化長度，僅送一包含自己的 328，溢出由後續 330 補齊） |
 | `330` | `0x014A` | `sub_5F0878` | `SquarePlayer` | **新玩家進入廣場** |
 | `331` | `0x014B` | `sub_5EAE0D` | `u16 slotIdx` | **玩家離開廣場** |
 | `332` | `0x014C` | `sub_5E9763` | `u16 cnt, cnt × raw(8)`（2×`u32_LE`: `slot\|(x<<16)`, `y\|(dir<<16)`） | **批次移動同步**（對應 `C→S 372`） |
@@ -144,13 +144,13 @@
 | `338` | `0x0152` | `sub_5EDDCB` | `u16 slot, u32 guildId, str guildName` | 廣場角色公會刷新 |
 | `339` | `0x0153` | `sub_5E8705` | `u16 cnt, cnt × (u16 objId [1..0xFFFE], u8 flag, [if flag==0: u32 bombId])` | 廣場水球引爆同步（`objId` 嚴格迴繞於 `1..0xFFFE`，避開 `sub_50DFBD` `-1`/`0xFFFF` 哨兵與 `0`） |
 | `340` | `0x0154` | `sub_5E8DB5` | 同 S→C `140`（但開頭為 `u16 slot`，無 `u16 mapSeq`；`seqObjId` 嚴格 `1..0xFFFE` 且不與同時在場的廣場水球重複） | **廣場放置水球**（對應 `C→S 369`；`S→C 339` 引爆前保留 ID，碰到 u16／u32 迴繞時跳過仍被佔用的 ID） |
-| `341` | `0x0155` | `sub_5E98A9` | `u16 slot, u8 tileY, u8 tileX, u8 itemObjId, u8 itemId (<116), [if type∈{97,99}: u8 coinMult, u8 bonusFlag, u32 bonusVal]` | **廣場撿取道具**（對應 `C→S 370`；`itemId` 無條件限 `< 116`；官方金幣／寶物 `37..47`、`50..54` 未附尾端 6 B 時補預設 `(1, 0, 0)` 防下溢） |
+| `341` | `0x0155` | `sub_5E98A9` | `u16 slot, u8 tileY, u8 tileX, u8 itemObjId, u8 itemId (<116), [if type∈{97,99}: u8 coinMult, u8 bonusFlag, u32 bonusVal]` | **廣場撿取道具**（對應 `C→S 370`；`itemObjId` 無條件限 `< 250`、`itemId` 限 `< 116`；官方金幣／寶物 `37..47`、`50..54` 未附尾端 6 B 時補預設 `(1, 0, 0)` 防下溢） |
 | `342` | `0x0156` | `sub_5F09D7` | `u8 flag, u32 key, u8 cnt (1..width, square01=49), cnt × (u8 itemId <116, u8 itemObjId <250, u8 tileY, u8 tileX)` | 廣場掉落道具生成（`cnt > sub_527F92(map)` 整包丟棄；`sub_60B0CE` 未檢 `itemObjId <= 249`） |
 | `343` | `0x0157` | `sub_5E9DC0` → `sub_5F5A20` | `u16 cnt, cnt × (u32 id, u8 startX, u8 startY, u16 linkCnt, linkCnt×u8 dir, u8 state, [if state==2: u32 igniteTick])` | **骨牌（Domino）完整快照**（設 `*(CDominoManager+2)=1` 清除 `DominoNotInit`；`dir` 見 `347`） |
 | `344, 345` | `0x158,0x159` | `5EB304` / `5EB4DE` | `u8 errCode`（`0`=ok, `1`=`DominoInvalid`, `3`=`DominoAlreadyIgnite`, `4`=`DominoFull`） | 骨牌起點（`344`）／延伸（`345`）錯誤 |
 | `346` | `0x015A` | `sub_5E87C8` → `sub_5F6947` | `u32 dominoId, u8 startX, u8 startY` | **廣場新增骨牌起點**（對應 **`C→S 375`** `sub_5EBB42`） |
 | `347` | `0x015B` | `sub_5E8B8B` → `sub_5F637F` | `u16 slot, u32 dominoId, u8 dir`（`dword_8C81BC`: `0=(-1,0)` 左, `1=(0,-1)` 上, `2=(+1,0)` 右, `3=(0,+1)` 下；禁止 `\|dir-prev\|==2`） | **廣場延伸骨牌**（對應 **`C→S 376`** `sub_5E632C`） |
-| `348` | `0x015C` | `sub_5EF600` → `5F6317` | `u16 chainCnt, chainCnt × (u32 dominoId, u32 igniteTick, u16 winCnt, winCnt×u16 slot, u8 isEventComplete)` | 骨牌點燃連鎖（`state=2`, `tick=igniteTick`）／任務完成通知 |
+| `348` | `0x015C` | `sub_5EF600` → `5F6317` | `u16 chainCnt, chainCnt × (u32 dominoId, u32 igniteTick, u16 winCnt, winCnt×u16 slot, u8 isEventComplete)` | 骨牌點燃連鎖（`state=2`, `tick=igniteTick`）／任務完成通知；水球原主已離開時 `winCnt=0`，不將重用槽位者當成得分者 |
 | `349` | `0x015D` | `sub_5EDE68` | *`[IsNation(1) KR 專用]`* `u16 slot, str text` | KR 廣場訊息 |
 | `350` | `0x015E` | `sub_5EF20B` | `u16 challengerSlot` | 收到 PK 對戰申請（`PlayWithYou`） |
 | `351` | `0x015F` | `sub_5EEA6F` | `u16 targetSlot, u8 code` (`0`=同意, `1`=找不到對象, `2`=申請者無效, `3`=拒絕, `4`=設定拒收, `5`=對戰中, `6`=其他場景, `7`=已邀他人, `8`=等待回應) | PK 對戰申請結果 |
@@ -162,6 +162,8 @@
 | `378` | `0x017A` | `sub_5E8855` | `u8 val` | 廣場副狀態更新 |
 | `379` | `0x017B` | `sub_5E8D56` | `u8 a, u8 b` | 廣場互動狀態 |
 | `380` | `0x017C` | `sub_5E88AB` | `u16 cnt, cnt × (u16 slot, u16 state)` | 廣場角色狀態批次同步 |
+
+> 本服將玩家可見槽位保守限制為 `1..209`（客戶端配置 220 項、地圖 NPC 從 210 起）；同一 Square 連線的 1P/2P 共用一個槽位但按兩帳號計容量。多個 `isSquare` 頻道共享廣場，採其最小容量（最多 209）；未配置時後備仍受 209 限制。這是靜態分析所得的伺服器限制，尚未以原版 Windows 客戶端驗證。`328` 不可分成多包，因客戶端每包均初始化並發 `C→S 367`；超長舊資料藉 `330` 補齊，但極端資料量對慢連線仍受 4 MiB 傳送佇列上限保護，可能斷線。CP950 字串超過 `0x7fff` bytes 時序列化為空字串。
 
 ### `SquarePlayer` 結構（`sub_5F08A0` → `sub_5EF80B`）
 ```text

@@ -4,6 +4,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { effectiveSquareCapacity, MAX_SQUARE_PLAYER_SLOTS } from "../codec/clientLimits.ts";
 import type { EncodedSmartStream } from "../codec/smartStream.ts";
 import { isExchangeChannel, isTenSlotChannel, TW_TZ_OFFSET_MS } from "../codec/structs.ts";
 import type { ChannelDef, ServerConfig } from "../config.ts";
@@ -541,7 +542,7 @@ export class WorldState {
       id: ch.id,
       name: ch.name,
       users: ch.isSquare ? activeSquarePlayers : this.countChannelUsers(ch.id),
-      maxUsers: ch.maxUsers,
+      maxUsers: ch.isSquare ? this.getSquareCapacity() : ch.maxUsers,
       isSquare: Boolean(ch.isSquare),
     }));
     return {
@@ -1311,12 +1312,44 @@ export class WorldState {
     return ciMatch;
   }
 
+  /** Count authenticated accounts on the Square floor; a 2P connection uses one visible slot but two accounts. */
   public countSquarePlayers(): number {
     let count = 0;
     for (const sp of this.squarePlayers.values()) {
-      if (!sp.session.closed) count++;
+      if (!sp.session.closed) count += sp.session.players.length;
     }
     return count;
+  }
+
+  /** All configured Square channels share one plaza and therefore one effective capacity. */
+  public getSquareCapacity(): number {
+    return effectiveSquareCapacity(this.config.channels);
+  }
+
+  /**
+   * Check account headroom AND a physical player slot before any CS 6 re-auth cleanup.
+   * A same-service duplicate will be evicted as a whole connection, including its 2P
+   * partner, so its existing Square slot and accounts are reclaimable. Closed or
+   * inconsistent map entries are not assumed reclaimable until cleanup removes them.
+   */
+  public canEnterSquare(session: ClientSession, players: ReadonlyArray<ClientSession["players"][number]>): boolean {
+    if (players.length === 0) return false;
+    const accountIds = new Set(players.map((p) => p.account.id));
+    const authKeys = new Set(players.map((p) => p.authKey));
+    let usersAfterHandoff = players.length;
+    let occupiedSlotsAfterHandoff = 0;
+    for (const [slot, sp] of this.squarePlayers) {
+      const occupant = sp.session;
+      const ownsSlot = occupant.squareSlot === slot;
+      const selfWillLeave = occupant === session && session.service === "square" && ownsSlot;
+      const duplicateWillLeave =
+        occupant !== session && occupant.service === "square" && !occupant.closed && this.sessions.has(occupant) && ownsSlot &&
+        occupant.players.some((p) => accountIds.has(p.account.id) || authKeys.has(p.authKey));
+      if (selfWillLeave || duplicateWillLeave) continue;
+      if (slot >= 1 && slot <= MAX_SQUARE_PLAYER_SLOTS) occupiedSlotsAfterHandoff++;
+      if (!occupant.closed) usersAfterHandoff += occupant.players.length;
+    }
+    return usersAfterHandoff <= this.getSquareCapacity() && occupiedSlotsAfterHandoff < MAX_SQUARE_PLAYER_SLOTS;
   }
 
   public countChannelUsers(channelId: number): number {
@@ -1595,9 +1628,10 @@ export class WorldState {
   }
 
   public allocateSquareSlot(): number {
-    for (let attempt = 0; attempt < 4096; attempt++) {
-      const slot = this.nextSquareSlot;
-      this.nextSquareSlot = this.nextSquareSlot >= 4000 ? 1 : this.nextSquareSlot + 1;
+    for (let attempt = 0; attempt < MAX_SQUARE_PLAYER_SLOTS; attempt++) {
+      const slot = Number.isInteger(this.nextSquareSlot) && this.nextSquareSlot >= 1 && this.nextSquareSlot <= MAX_SQUARE_PLAYER_SLOTS
+        ? this.nextSquareSlot : 1;
+      this.nextSquareSlot = slot === MAX_SQUARE_PLAYER_SLOTS ? 1 : slot + 1;
       if (!this.squarePlayers.has(slot)) return slot;
     }
     return -1;

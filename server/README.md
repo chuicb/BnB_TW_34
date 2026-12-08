@@ -37,9 +37,15 @@ Clean-room server implementation matching the `CA.exe` (爆爆王 / Crazy Arcade
 cd server
 bun install
 bun run typecheck   # TypeScript 7.1 strict check
-bun test            # Full unit + end-to-end simulated-client suite (195 passing tests as of the latest audit)
+bun test            # Full unit + end-to-end simulated-client suite (202 passing tests as of the latest audit)
 bun run start       # Launch all 6 services
 ```
+
+### Square safety and known interoperability caveat
+
+Square uses client-safe visible slots `1..209`; a 2P session occupies one slot but counts two accounts. All configured `isSquare` channels share the strictest configured capacity, capped at 209; direct fallback also has that ceiling. One initial `S→C 328` includes the requester and serialized overflow is sent as `330` entries. Legacy CP950 fields over 32767 bytes serialize as empty. Very large snapshots to slow peers can exceed the 4 MiB queued-TX safety cap and disconnect; the max-size snapshot tests use synthetic entries, not 209 simultaneous client sockets. A departing bomb owner is never replaced by a new occupant as domino winner.
+
+**Unresolved original-client compatibility:** static review of `CA.exe.c` `sub_4C1124`, `sub_65D0AB`, `sub_6611CB` and `sub_65D050` indicates the channel-selection wire pair uses a client channel-group value and its zero-based ordinal, whereas this server currently treats the second field as configured `ChannelDef.id` and emits that ID in redirects. The default no-Square fallback also does not advertise a matching Square entry in the channel list. Simulated tests do not settle the mapping; channel selection and Square redirection require further protocol correction and Windows client verification before production compatibility can be claimed.
 
 ## Generating a Local `multisvr.ssd`
 

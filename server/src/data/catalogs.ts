@@ -8,6 +8,7 @@
 import { randomInt } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { effectiveSquareCapacity } from "../codec/clientLimits.ts";
 import {
   type EncodedSmartStream,
   SmartStreamReader,
@@ -969,6 +970,7 @@ export function expandPackageItems(
 export function encodeChannelListStream(channels: ChannelDef[]): EncodedSmartStream {
   const s = new SmartStreamWriter(512);
   const count = Math.min(0xffff, channels.length);
+  const squareCapacity = effectiveSquareCapacity(channels);
   s.u16(count);
   for (let i = 0; i < count; i++) {
     const ch = channels[i]!;
@@ -976,7 +978,7 @@ export function encodeChannelListStream(channels: ChannelDef[]): EncodedSmartStr
     s.u16(ch.id);
     s.u8(ch.serverGroup);
     s.u8(ch.channelType);
-    s.u16(ch.maxUsers);
+    s.u16(ch.isSquare ? squareCapacity : ch.maxUsers);
     s.u8(0); // subTypeA
     s.u8(i % 5); // subIdx (avoid /5==1 && chType==10 remap)
     s.u8(0); // flag1

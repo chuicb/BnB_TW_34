@@ -43810,4 +43810,538 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("177) Phase 163: Square slot churn stays in the client-safe player range", async () => {
+    const srv163 = await startBnbServer(loadConfig({
+      bindHost: "127.0.0.1", publicIp: "127.0.0.1", loginPort: 0, loginUdpPort: 0,
+      channelPort: 0, shopPort: 0, squarePort: 0, udpRelayPort: 0, metricsPort: -1,
+      dbPath: ":memory:", assetsDir: "", autoRegister: true,
+      rateLimits: { maxQueriesPerWindow: 0 },
+    }));
+    let sq: TestClient | undefined;
+    let login: Awaited<ReturnType<typeof loginAndEnterChannel>> | undefined;
+    try {
+      login = await loginAndEnterChannel(srv163, "p163_churn", "pass1234");
+      sq = await TestClient.open(srv163.ports.squareTcp);
+      const auth = () => PacketWriter.withOpcode(6, 2).u8(1).str(login!.nickname).u32(login!.authKey);
+      const seen = new Set<number>();
+      for (let i = 0; i < 430; i++) {
+        sq.send(auth());
+        await sq.waitOpcode(327);
+        const sess = srv163.world.findOnlineOnService(srv163.db.getCharacterByNickname(login.nickname)!.id, "square")!;
+        expect(sess.squareSlot).toBeGreaterThanOrEqual(1);
+        expect(sess.squareSlot).toBeLessThanOrEqual(209); // 210..219 reserved for map NPCs
+        expect(srv163.world.squarePlayers.size).toBe(1);
+        seen.add(sess.squareSlot);
+      }
+      expect(seen.size).toBe(209);
+      expect(seen.has(209)).toBe(true);
+    } finally {
+      sq?.close();
+      login?.chClient.close();
+      srv163.stop();
+    }
+  });
+
+  test("178) Phase 163: Square capacity, full reauth, 2P counts, fallback and published max", async () => {
+    const cfg = loadConfig({
+      bindHost: "127.0.0.1", publicIp: "127.0.0.1", loginPort: 0, loginUdpPort: 0,
+      channelPort: 0, shopPort: 0, squarePort: 0, udpRelayPort: 0, metricsPort: -1,
+      dbPath: ":memory:", assetsDir: "", autoRegister: true, maxConnectionsPerIp: 0,
+      rateLimits: { maxQueriesPerWindow: 0 },
+    });
+    // Programmatic overrides can bypass JSON validation; published and enforced capacity must still agree.
+    cfg.channels[3] = { id: 99, name: "P163 Square", serverGroup: 0, channelType: 120,
+      maxUsers: 1000, minLevel: 0, maxLevel: 999, port: 0, isSquare: true };
+    const srv163 = await startBnbServer(cfg);
+    const clients: TestClient[] = [];
+    const fakes: ClientSession[] = [];
+    try {
+      const stream = new SmartStreamReader(decodeSmartStream(srv163.world.channelListStream.encoded).raw);
+      expect(stream.u16()).toBe(4);
+      const maxUsers: number[] = [];
+      for (let i = 0; i < 4; i++) {
+        stream.str(); stream.u16(); stream.u8(); stream.u8();
+        maxUsers.push(stream.u16());
+        stream.u8(); stream.u8(); stream.u8(); stream.u8();
+        stream.u16(); stream.u16(); stream.u8(); stream.u8();
+      }
+      expect(maxUsers[3]).toBe(209);
+      expect(srv163.world.getMetricsSnapshot().channels[3]!.maxUsers).toBe(209);
+      // Multiple configured Square channels are one plaza, constrained by the smallest cap.
+      cfg.channels.push({ ...cfg.channels[3]!, id: 100, maxUsers: 17 });
+      expect(srv163.world.getSquareCapacity()).toBe(17);
+      expect(srv163.world.getMetricsSnapshot().channels[3]!.maxUsers).toBe(17);
+      expect(srv163.world.getMetricsSnapshot().channels[4]!.maxUsers).toBe(17);
+      cfg.channels.pop();
+
+      const a = await loginAndEnterChannel(srv163, "p163_ca", "pass1234");
+      const b = await loginAndEnterChannel(srv163, "p163_cb", "pass1234");
+      const c = await loginAndEnterChannel(srv163, "p163_cc", "pass1234");
+      const d = await loginAndEnterChannel(srv163, "p163_cd", "pass1234");
+      clients.push(a.chClient, b.chClient, c.chClient, d.chClient);
+      const squareAuth = (...users: Array<{ nickname: string; authKey: number }>) => {
+        const w = PacketWriter.withOpcode(6, 2).u8(users.length);
+        for (const u of users) w.str(u.nickname).u32(u.authKey);
+        return w;
+      };
+      const sqAB = await TestClient.open(srv163.ports.squareTcp);
+      clients.push(sqAB);
+      sqAB.send(squareAuth(a, b));
+      await sqAB.waitOpcode(327);
+      const charA = srv163.db.getCharacterByNickname(a.nickname)!;
+      const sessAB = srv163.world.findOnlineOnService(charA.id, "square")!;
+      expect(sessAB.players.length).toBe(2);
+      expect(srv163.world.squarePlayers.size).toBe(1); // one visible primary per Square connection
+      expect(srv163.world.countSquarePlayers()).toBe(2); // capacity counts BOTH accounts
+      const chanA = srv163.world.findOnlineOnService(charA.id, "channel")!;
+      sendChannelUserCounts(srv163.world, chanA);
+      const count12 = (await a.chClient.waitOpcode(12)).reader;
+      expect(count12.u16()).toBe(4);
+      count12.u16(); count12.u16(); count12.u16();
+      expect(count12.u16()).toBe(2);
+      expect(count12.remaining).toBe(0);
+
+      // Populate 207 synthetic, distinct, live Square sessions; no 209-socket stress-test is claimed here.
+      const template = srv163.world.squarePlayers.get(sessAB.squareSlot)!;
+      for (let slot = 2; slot <= 208; slot++) {
+        const sock = { remoteAddress: "127.0.0.1", write: (bytes: Uint8Array) => bytes.length, end: () => {} } as unknown as Socket<SessionSocketData>;
+        const s = new ClientSession("square", sock);
+        s.squareSlot = slot; s.channelId = 99; s.channelType = 120; s.stage = "square";
+        const primary = sessAB.players[0]!;
+        const pl = { ...primary, authKey: 50_000 + slot,
+          account: { ...primary.account, id: 50_000 + slot },
+          character: { ...primary.character, id: 50_000 + slot } };
+        srv163.world.sessions.add(s);
+        srv163.world.setSessionPlayers(s, [pl]);
+        srv163.world.squarePlayers.set(slot, { ...template, slotIdx: slot, session: s, charId: pl.character.id, authKey: pl.authKey });
+        fakes.push(s);
+      }
+      expect(srv163.world.countSquarePlayers()).toBe(209);
+      expect(srv163.world.squarePlayers.size).toBe(208); // one physical slot free, but account capacity is full
+      const cToken = srv163.world.authTokens.get(c.authKey)!;
+      const targetBefore = [cToken.targetChannelId, cToken.targetChannelType];
+      c.chClient.send(PacketWriter.withOpcode(5, 2).u8(120).u32(99));
+      expect((await c.chClient.waitOpcode(7)).reader.u8()).toBe(0);
+      c.chClient.send(PacketWriter.withOpcode(388, 2));
+      expect((await c.chClient.waitOpcode(373)).reader.u8()).toBe(0);
+      expect([cToken.targetChannelId, cToken.targetChannelType]).toEqual(targetBefore);
+      const beforeDeny = new Set(srv163.world.sessions);
+      const sqDeny = await TestClient.open(srv163.ports.squareTcp);
+      clients.push(sqDeny);
+      const denySess = [...srv163.world.sessions].find((s) => s.service === "square" && !beforeDeny.has(s))!;
+      sqDeny.send(squareAuth(c));
+      expect((await sqDeny.waitOpcode(14)).reader.u8()).toBe(2);
+      expect(denySess.isAuthenticated).toBe(false);
+      expect(denySess.squareSlot).toBe(-1);
+      expect(denySess.stage).toBe("handshake");
+      expect(sessAB.closed).toBe(false);
+
+      // A 1P reconnect evicts the old A+B Square connection, releasing its slot AND both accounts.
+      const sqA = await TestClient.open(srv163.ports.squareTcp);
+      clients.push(sqA);
+      sqA.send(squareAuth(a));
+      await sqA.waitOpcode(327);
+      expect(sessAB.closed).toBe(true);
+      const sessA = srv163.world.findOnlineOnService(charA.id, "square")!;
+      expect(sessA.players.length).toBe(1);
+      expect(srv163.world.countSquarePlayers()).toBe(208);
+
+      // A 2P handoff cannot use the single remaining account of headroom (even though one slot is free).
+      const chCD = await TestClient.open(srv163.ports.channelTcp);
+      clients.push(chCD);
+      chCD.send(squareAuth(c, d));
+      await chCD.waitOpcode(78);
+      chCD.send(PacketWriter.withOpcode(5, 2).u8(120).u32(99));
+      expect((await chCD.waitOpcode(7)).reader.u8()).toBe(0);
+      chCD.send(PacketWriter.withOpcode(388, 2));
+      expect((await chCD.waitOpcode(373)).reader.u8()).toBe(0);
+      const sq2Deny = await TestClient.open(srv163.ports.squareTcp);
+      clients.push(sq2Deny);
+      sq2Deny.send(squareAuth(c, d));
+      expect((await sq2Deny.waitOpcode(14)).reader.u8()).toBe(2);
+      expect(srv163.world.countSquarePlayers()).toBe(208);
+
+      const sqC = await TestClient.open(srv163.ports.squareTcp);
+      clients.push(sqC);
+      sqC.send(squareAuth(c));
+      await sqC.waitOpcode(327);
+      await sqA.waitOpcode(330);
+      const sessC = srv163.world.findOnlineOnService(srv163.db.getCharacterByNickname(c.nickname)!.id, "square")!;
+      const cSlot = sessC.squareSlot;
+      expect(srv163.world.countSquarePlayers()).toBe(209);
+      expect(srv163.world.squarePlayers.size).toBe(209);
+      expect(srv163.world.allocateSquareSlot()).toBe(-1);
+
+      // Re-auth that would grow 1P to 2P while full is denied before clearing the existing slot/session.
+      const aSlot = sessA.squareSlot;
+      sqA.send(squareAuth(a, b));
+      expect((await sqA.waitOpcode(14)).reader.u8()).toBe(2);
+      expect(sessA.closed).toBe(false);
+      expect(sessA.squareSlot).toBe(aSlot);
+      expect(sessA.players.length).toBe(1);
+      expect(srv163.world.squarePlayers.get(aSlot)?.session).toBe(sessA);
+
+      // With no configured Square channel, the CS 388 and direct CS 6 fallback still enforce the hard cap.
+      cfg.channels[3]!.isSquare = false;
+      chCD.send(PacketWriter.withOpcode(388, 2));
+      expect((await chCD.waitOpcode(373)).reader.u8()).toBe(0);
+      const sqFallbackDeny = await TestClient.open(srv163.ports.squareTcp);
+      clients.push(sqFallbackDeny);
+      sqFallbackDeny.send(squareAuth(d));
+      expect((await sqFallbackDeny.waitOpcode(14)).reader.u8()).toBe(2);
+      cfg.channels[3]!.isSquare = true;
+
+      // Releasing the only free physical slot makes exactly that slot reusable.
+      sqC.send(PacketWriter.withOpcode(368, 2));
+      expect((await sqA.waitOpcode(331)).reader.u16()).toBe(cSlot);
+      const sqD = await TestClient.open(srv163.ports.squareTcp);
+      clients.push(sqD);
+      sqD.send(squareAuth(d));
+      await sqD.waitOpcode(327);
+      const sessD = srv163.world.findOnlineOnService(srv163.db.getCharacterByNickname(d.nickname)!.id, "square")!;
+      expect(sessD.squareSlot).toBe(cSlot);
+      expect(srv163.world.countSquarePlayers()).toBe(209);
+    } finally {
+      for (const s of fakes) {
+        srv163.world.squarePlayers.delete(s.squareSlot);
+        srv163.world.removeSession(s);
+        s.close();
+      }
+      for (const c of clients) c.close();
+      srv163.stop();
+    }
+  });
+
+  test("179) Phase 163: external Square channel configuration rejects unsafe maxUsers", () => {
+    const channel = { id: 99, name: "Square", serverGroup: 0, channelType: 120,
+      maxUsers: 209, minLevel: 0, maxLevel: 999, isSquare: true };
+    expect(parseExternalConfigJson(JSON.stringify({ channels: [channel] }), 3840, 3842).channels![0]!.maxUsers).toBe(209);
+    expect(() => parseExternalConfigJson(JSON.stringify({ channels: [{ ...channel, maxUsers: 210 }] }), 3840, 3842))
+      .toThrow(/channels\[0\]\.maxUsers/);
+    expect(parseExternalConfigJson(JSON.stringify({ channels: [{ ...channel, isSquare: false, maxUsers: 500 }] }), 3840, 3842)
+      .channels![0]!.maxUsers).toBe(500);
+  });
+
+  test("180) Phase 163: Square player snapshots include every safe slot, including overflow and self", async () => {
+    const srv163 = await startBnbServer(loadConfig({
+      bindHost: "127.0.0.1", publicIp: "127.0.0.1", loginPort: 0, loginUdpPort: 0,
+      channelPort: 0, shopPort: 0, squarePort: 0, udpRelayPort: 0, metricsPort: -1,
+      dbPath: ":memory:", assetsDir: "", autoRegister: true, rateLimits: { maxQueriesPerWindow: 0 },
+    }));
+    let sq: TestClient | undefined;
+    let login: Awaited<ReturnType<typeof loginAndEnterChannel>> | undefined;
+    let self: (typeof srv163.world.squarePlayers extends Map<number, infer S> ? S : never) | undefined;
+    try {
+      login = await loginAndEnterChannel(srv163, "p163_snapshot", "pass1234");
+      sq = await TestClient.open(srv163.ports.squareTcp);
+      sq.send(PacketWriter.withOpcode(6, 2).u8(1).str(login.nickname).u32(login.authKey));
+      await sq.waitOpcode(327);
+      const ch = srv163.db.getCharacterByNickname(login.nickname)!;
+      const sess = srv163.world.findOnlineOnService(ch.id, "square")!;
+      self = srv163.world.squarePlayers.get(sess.squareSlot)!;
+      const guild = srv163.db.createGuild(ch.id, "國".repeat(24), "intro", "notice", "P163")!;
+      sess.primary!.character.nickname = "名".repeat(24);
+      sess.primary!.character.guild_id = guild.id;
+      sess.primary!.character.custom_title = "稱".repeat(32);
+      for (let i = 0; i < 24; i++) srv163.db.addInventoryItem(ch.id, 1001, 1, 0, "", i);
+      expect(srv163.db.getEquippedInventory(ch.id).length).toBe(24);
+      // Synthetic entries exercise the maximum client-safe snapshot size; put self last to detect omission.
+      srv163.world.squarePlayers.clear();
+      for (let slot = 2; slot <= 209; slot++) {
+        srv163.world.squarePlayers.set(slot, { ...self, slotIdx: slot, authKey: 100_000 + slot });
+      }
+      srv163.world.squarePlayers.set(self.slotIdx, self);
+
+      const readPlayer = (r: PacketReader): { slot: number; title: string } => {
+        const slot = r.u16(); r.u32(); r.str(); r.u8(); r.u8(); r.u32(); r.u16();
+        r.u32(); r.u32(); r.u32(); r.u32(); r.u8(); r.u32(); r.str();
+        r.u16(); r.u16(); r.u16(); r.u16(); // emblems + ladder extra (channelType 120)
+        const title = r.str(); r.u32(); r.u8(); r.u8(); r.u16(); r.u16(); r.u8();
+        if (r.u16() !== 0) r.u32();
+        r.u16();
+        const shorts = r.u8();
+        for (let i = 0; i < shorts; i++) { r.u8(); r.u16(); }
+        const equips = r.u8();
+        expect(equips).toBe(24);
+        for (let i = 0; i < equips; i++) { r.u32(); r.u32(); r.u32(); }
+        r.u8(); r.u8(); r.u32();
+        const accessories = r.u8();
+        for (let i = 0; i < accessories; i++) { r.u32(); r.u32(); r.u32(); }
+        return { slot, title };
+      };
+
+      sq.send(PacketWriter.withOpcode(366, 2));
+      const normal = await sq.waitOpcode(328);
+      expect(normal.raw.length).toBeLessThanOrEqual(MAX_RX_PACKET_LEN);
+      const n = normal.reader.u16();
+      expect(n).toBe(209); // prior rough estimate discarded the last entries despite actual bytes fitting
+      const slots = new Set<number>();
+      for (let i = 0; i < n; i++) {
+        const p = readPlayer(normal.reader);
+        slots.add(p.slot);
+        expect(p.title).toBe("稱".repeat(32));
+      }
+      expect(normal.reader.remaining).toBe(0);
+      expect(slots.size).toBe(209);
+      expect(slots.has(self.slotIdx)).toBe(true);
+      await sq.waitOpcode(343);
+
+      // A long legacy DB title makes one 328 too large. The initial 328 must include self;
+      // each omitted player then arrives as the existing one-player SC 330 without exceeding framing cap.
+      sess.primary!.character.custom_title = "L".repeat(2000);
+      sq.send(PacketWriter.withOpcode(366, 2));
+      const big = await sq.waitOpcode(328);
+      expect(big.raw.length).toBeLessThanOrEqual(MAX_RX_PACKET_LEN);
+      const bigCount = big.reader.u16();
+      expect(bigCount).toBeGreaterThan(0);
+      expect(bigCount).toBeLessThan(209);
+      const all = new Set<number>();
+      for (let i = 0; i < bigCount; i++) all.add(readPlayer(big.reader).slot);
+      expect(big.reader.remaining).toBe(0);
+      expect(all.has(self.slotIdx)).toBe(true);
+      for (let i = bigCount; i < 209; i++) {
+        const join = await sq.waitOpcode(330);
+        expect(join.raw.length).toBeLessThanOrEqual(MAX_RX_PACKET_LEN);
+        all.add(readPlayer(join.reader).slot);
+        expect(join.reader.remaining).toBe(0);
+      }
+      expect(all.size).toBe(209);
+      for (let slot = 1; slot <= 209; slot++) expect(all.has(slot)).toBe(true);
+      await sq.waitOpcode(343);
+
+      // The packet string writer represents CP950 strings over 0x7fff bytes as empty,
+      // and measurement must use exactly the same rule as the emitted snapshot.
+      sess.primary!.character.custom_title = "稱".repeat(16384);
+      sq.send(PacketWriter.withOpcode(366, 2));
+      const tooLong = (await sq.waitOpcode(328)).reader;
+      expect(tooLong.u16()).toBe(209);
+      for (let i = 0; i < 209; i++) expect(readPlayer(tooLong).title).toBe("");
+      expect(tooLong.remaining).toBe(0);
+      await sq.waitOpcode(343);
+    } finally {
+      srv163.world.squarePlayers.clear();
+      if (self) srv163.world.squarePlayers.set(self.slotIdx, self);
+      sq?.close();
+      login?.chClient.close();
+      srv163.stop();
+    }
+  });
+
+  test("181) Phase 163: Square domino collision-safe wrap, reuse, and truncated packet guards", async () => {
+    const srv163 = await startBnbServer(loadConfig({
+      bindHost: "127.0.0.1", publicIp: "127.0.0.1", loginPort: 0, loginUdpPort: 0,
+      channelPort: 0, shopPort: 0, squarePort: 0, udpRelayPort: 0, metricsPort: -1,
+      dbPath: ":memory:", assetsDir: "", autoRegister: true,
+      rateLimits: { maxQueriesPerWindow: 0, maxSquareActionsPerWindow: 0 },
+    }));
+    const clients: TestClient[] = [];
+    try {
+      const a = await loginAndEnterChannel(srv163, "p163_da", "pass1234");
+      const b = await loginAndEnterChannel(srv163, "p163_db", "pass1234");
+      clients.push(a.chClient, b.chClient);
+      const sqA = await TestClient.open(srv163.ports.squareTcp);
+      const sqB = await TestClient.open(srv163.ports.squareTcp);
+      clients.push(sqA, sqB);
+      sqA.send(PacketWriter.withOpcode(6, 2).u8(1).str(a.nickname).u32(a.authKey));
+      await sqA.waitOpcode(327);
+      sqB.send(PacketWriter.withOpcode(6, 2).u8(1).str(b.nickname).u32(b.authKey));
+      await sqB.waitOpcode(327);
+      await sqA.waitOpcode(330);
+      const slot = srv163.world.findOnlineOnService(srv163.db.getCharacterByNickname(a.nickname)!.id, "square")!.squareSlot;
+      const place = async (x: number, y: number) => {
+        sqA.send(PacketWriter.withOpcode(375, 2).u16(slot).u8(x).u8(y));
+        const ra = (await sqA.waitOpcode(346)).reader;
+        const rb = (await sqB.waitOpcode(346)).reader;
+        const id = ra.u32();
+        expect([ra.u8(), ra.u8(), ra.remaining]).toEqual([x, y, 0]);
+        expect([rb.u32(), rb.u8(), rb.u8(), rb.remaining]).toEqual([id, x, y, 0]);
+        return id;
+      };
+      srv163.world.squareNextDominoId = 1;
+      expect(await place(1, 0)).toBe(1);
+      const oldChain = srv163.world.squareDominoes.get(1)!;
+      srv163.world.squareNextDominoId = 0xffffffff;
+      expect(await place(2, 0)).toBe(0xffffffff);
+      expect(await place(3, 0)).toBe(2); // wrapped 1 is live, so it cannot be overwritten
+      expect(srv163.world.squareDominoes.get(1)).toBe(oldChain);
+      expect([oldChain.startX, oldChain.startY]).toEqual([1, 0]);
+      expect(srv163.world.squareDominoes.size).toBe(3);
+
+      // All incomplete prefixes of CS 375 must be dropped, not defaulted to (0, 0).
+      for (let len = 0; len < 4; len++) {
+        const w = PacketWriter.withOpcode(375, 2);
+        if (len === 1) w.u8(0);
+        if (len >= 2) w.u16(slot);
+        if (len >= 3) w.u8(0);
+        sqA.send(w);
+      }
+      expect(await place(4, 0)).toBe(3); // first new broadcast is the complete request
+      expect(srv163.world.squareDominoes.size).toBe(4);
+
+      // Truncated CS 376 carrying id=1 but no y would otherwise extend (1, 0)->(0, 0).
+      for (let len = 0; len < 8; len++) {
+        const w = PacketWriter.withOpcode(376, 2);
+        if (len === 1) w.u8(0);
+        if (len >= 2) w.u16(slot);
+        if (len >= 3 && len < 6) for (let i = 2; i < len; i++) w.u8(0);
+        if (len >= 6) w.u32(1);
+        if (len === 7) w.u8(0);
+        sqA.send(w);
+      }
+      sqA.send(PacketWriter.withOpcode(13, 2));
+      await sqA.waitOpcode(18);
+      expect(oldChain.dirs).toEqual([]);
+      sqA.send(PacketWriter.withOpcode(376, 2).u16(slot).u32(1).u8(0).u8(0));
+      const ext = (await sqB.waitOpcode(347)).reader;
+      expect([ext.u16(), ext.u32(), ext.u8(), ext.remaining]).toEqual([slot, 1, 0, 0]);
+      expect(oldChain.dirs).toEqual([0]);
+
+      oldChain.state = 2;
+      oldChain.ignitedAtMs = Date.now() - DOMINO_IGNITED_TTL_MS - 1;
+      expect(pruneExpiredDominoes(srv163.world)).toBe(1);
+      srv163.world.squareNextDominoId = 1;
+      expect(await place(4, 1)).toBe(1); // only freed IDs can be reused
+
+      // Worst-case contiguous occupied candidates: search all 63, allocate 64, then report full.
+      srv163.world.squareDominoes.clear();
+      for (let id = 1; id <= 63; id++) {
+        const x = (id - 1) % 49, y = Math.floor((id - 1) / 49);
+        srv163.world.squareDominoes.set(id, { id, startX: x, startY: y, headX: x, headY: y,
+          lastDir: -2, dirs: [], state: 0, igniteTick: 0, ownerCharId: 90_000 + id });
+      }
+      srv163.world.squareNextDominoId = 1;
+      expect(await place(40, 10)).toBe(64);
+      sqA.send(PacketWriter.withOpcode(375, 2).u16(slot).u8(41).u8(10));
+      expect((await sqA.waitOpcode(344)).reader.u8()).toBe(4);
+      expect(srv163.world.squareDominoes.size).toBe(64);
+    } finally {
+      for (const c of clients) c.close();
+      srv163.stop();
+    }
+  });
+
+  test("182) Phase 163: Square and battle pickup relays reject out-of-range item object IDs", async () => {
+    const srv163 = await startBnbServer(loadConfig({
+      bindHost: "127.0.0.1", publicIp: "127.0.0.1", loginPort: 0, loginUdpPort: 0,
+      channelPort: 0, shopPort: 0, squarePort: 0, udpRelayPort: 0, metricsPort: -1,
+      dbPath: ":memory:", assetsDir: "", autoRegister: true,
+      rateLimits: { maxQueriesPerWindow: 0, maxSquareActionsPerWindow: 0, maxBattleActionsPerWindow: 0 },
+    }));
+    const clients: TestClient[] = [];
+    try {
+      const a = await loginAndEnterChannel(srv163, "p163_ia", "pass1234");
+      const b = await loginAndEnterChannel(srv163, "p163_ib", "pass1234");
+      clients.push(a.chClient, b.chClient);
+      const sqA = await TestClient.open(srv163.ports.squareTcp);
+      const sqB = await TestClient.open(srv163.ports.squareTcp);
+      clients.push(sqA, sqB);
+      sqA.send(PacketWriter.withOpcode(6, 2).u8(1).str(a.nickname).u32(a.authKey));
+      await sqA.waitOpcode(327);
+      sqB.send(PacketWriter.withOpcode(6, 2).u8(1).str(b.nickname).u32(b.authKey));
+      await sqB.waitOpcode(327);
+      const slot = srv163.world.findOnlineOnService(srv163.db.getCharacterByNickname(a.nickname)!.id, "square")!.squareSlot;
+      const sendSq = (obj: number) => sqA.send(PacketWriter.withOpcode(370, 2).u16(slot).u8(2).u8(3).u8(obj).u8(5));
+      const readSq = async (obj: number) => {
+        const r = (await sqB.waitOpcode(341)).reader;
+        expect([r.u16(), r.u8(), r.u8(), r.u8(), r.u8(), r.remaining]).toEqual([slot, 2, 3, obj, 5, 0]);
+      };
+      sendSq(249); await readSq(249);
+      for (let obj = 250; obj <= 255; obj++) sendSq(obj);
+      sendSq(0); await readSq(0);
+
+      a.chClient.send(PacketWriter.withOpcode(75, 2).str("P163Pick").str("").u8(0).u8(1).u8(0).u32(1));
+      const room = (await a.chClient.waitOpcode(82)).reader;
+      expect(room.u8()).toBe(0);
+      const rid = room.u16(), key = room.u32();
+      b.chClient.send(PacketWriter.withOpcode(76, 2).u16(rid).u32(key).str("").u8(1).u8(0));
+      expect((await b.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+      await a.chClient.waitOpcode(103);
+      b.chClient.send(PacketWriter.withOpcode(87, 2).u8(1));
+      await a.chClient.waitOpcode(107);
+      b.chClient.send(PacketWriter.withOpcode(85, 2).u8(1));
+      await a.chClient.waitOpcode(105);
+      a.chClient.send(PacketWriter.withOpcode(93, 2));
+      await a.chClient.waitOpcode(115); await b.chClient.waitOpcode(115);
+      a.chClient.send(PacketWriter.withOpcode(130, 2)); b.chClient.send(PacketWriter.withOpcode(130, 2));
+      await a.chClient.waitOpcode(137); await b.chClient.waitOpcode(137);
+      const sendBattle = (obj: number) => a.chClient.send(PacketWriter.withOpcode(111, 2).u8(0).u8(2).u8(3).u8(obj).u8(5));
+      const readBattle = async (obj: number) => {
+        const r = (await b.chClient.waitOpcode(144)).reader;
+        expect([r.u8(), r.u8(), r.u8(), r.u8(), r.u8(), r.remaining]).toEqual([0, 2, 3, obj, 5, 0]);
+      };
+      sendBattle(249); await readBattle(249);
+      for (let obj = 250; obj <= 255; obj++) sendBattle(obj);
+      sendBattle(0); await readBattle(0);
+      expect(srv163.world.metrics.mapTileRejected).toBe(12);
+    } finally {
+      for (const c of clients) c.close();
+      srv163.stop();
+    }
+  });
+  test("183) Phase 163: recycled Square slots cannot inherit a departed bomb owner's domino credit", async () => {
+    const srv163 = await startBnbServer(loadConfig({
+      bindHost: "127.0.0.1", publicIp: "127.0.0.1", loginPort: 0, loginUdpPort: 0,
+      channelPort: 0, shopPort: 0, squarePort: 0, udpRelayPort: 0, metricsPort: -1,
+      dbPath: ":memory:", assetsDir: "", autoRegister: true,
+      rateLimits: { maxQueriesPerWindow: 0, maxSquareActionsPerWindow: 0 },
+    }));
+    const clients: TestClient[] = [];
+    try {
+      const a = await loginAndEnterChannel(srv163, "p163_oa", "pass1234");
+      const b = await loginAndEnterChannel(srv163, "p163_ob", "pass1234");
+      const c = await loginAndEnterChannel(srv163, "p163_oc", "pass1234");
+      clients.push(a.chClient, b.chClient, c.chClient);
+      const connectSquare = async (pl: typeof a) => {
+        const sq = await TestClient.open(srv163.ports.squareTcp);
+        clients.push(sq);
+        sq.send(PacketWriter.withOpcode(6, 2).u8(1).str(pl.nickname).u32(pl.authKey));
+        await sq.waitOpcode(327);
+        return sq;
+      };
+      const sqA = await connectSquare(a);
+      const sqB = await connectSquare(b);
+      await sqA.waitOpcode(330);
+      for (const sq of [sqA, sqB]) {
+        sq.send(PacketWriter.withOpcode(366, 2));
+        await sq.waitOpcode(328);
+        await sq.waitOpcode(343);
+      }
+      const aSession = srv163.world.findOnlineOnService(srv163.db.getCharacterByNickname(a.nickname)!.id, "square")!;
+      const bSession = srv163.world.findOnlineOnService(srv163.db.getCharacterByNickname(b.nickname)!.id, "square")!;
+      const slotA = aSession.squareSlot;
+      sqB.send(PacketWriter.withOpcode(375, 2).u16(bSession.squareSlot).u8(5).u8(4));
+      const chainId = (await sqB.waitOpcode(346)).reader.u32();
+      sqA.send(PacketWriter.withOpcode(369, 2).u16(slotA).u32(1).u8(4).u8(5).u8(0).u8(1));
+      await sqB.waitOpcode(340);
+
+      sqA.send(PacketWriter.withOpcode(368, 2));
+      expect((await sqB.waitOpcode(331)).reader.u16()).toBe(slotA);
+      expect(srv163.world.squareBombTimers.size).toBe(1);
+      expect(srv163.world.squareBombOwnerById.size).toBe(0);
+      // Force the allocator's wrap so C occupies A's released physical slot while A's bomb is live.
+      (srv163.world as unknown as { nextSquareSlot: number }).nextSquareSlot = slotA;
+      const sqC = await connectSquare(c);
+      await sqB.waitOpcode(330);
+      const cSession = srv163.world.findOnlineOnService(srv163.db.getCharacterByNickname(c.nickname)!.id, "square")!;
+      expect(cSession.squareSlot).toBe(slotA);
+      sqC.send(PacketWriter.withOpcode(366, 2));
+      await sqC.waitOpcode(328);
+      await sqC.waitOpcode(343);
+
+      for (const sq of [sqB, sqC]) {
+        const r = (await sq.waitOpcode(348, 5000)).reader;
+        expect(r.u16()).toBe(1);
+        expect(r.u32()).toBe(chainId);
+        r.u32(); // igniteTick
+        expect(r.u16()).toBe(0); // A departed; C must NOT appear as the winner.
+        expect(r.u8()).toBe(0);
+        expect(r.remaining).toBe(0);
+      }
+      expect(srv163.world.squareDominoes.get(chainId)!.state).toBe(2);
+    } finally {
+      for (const c of clients) c.close();
+      srv163.stop();
+    }
+  });
 });

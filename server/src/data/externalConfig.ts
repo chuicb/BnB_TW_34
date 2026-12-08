@@ -5,6 +5,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { MAX_SQUARE_PLAYER_SLOTS } from "../codec/clientLimits.ts";
 import { validateCoupleRingThresholds, validateGuildTierThresholds } from "../codec/structs.ts";
 import type {
   ChannelDef,
@@ -555,7 +556,7 @@ function parseChannel(raw: unknown, idx: number, defaultChannelPort: number, def
     name: readStr(raw, "name", 64, false, p),
     serverGroup: readOptInt(raw, "serverGroup", 0, 255, p) ?? 0,
     channelType: readInt(raw, "channelType", 0, 255, p),
-    maxUsers: readInt(raw, "maxUsers", 1, 65535, p),
+    maxUsers: readInt(raw, "maxUsers", 1, isSquare ? MAX_SQUARE_PLAYER_SLOTS : 65535, p),
     minLevel,
     maxLevel,
     port,

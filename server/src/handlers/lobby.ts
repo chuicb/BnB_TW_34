@@ -322,26 +322,17 @@ export function handleRequestSquareRedirect(world: WorldState, session: ClientSe
   if (!session.isAuthenticated || !session.primary || session.roomId !== null || session.channelId <= 0) return;
   if (!world.allowQueryBurst(session.primary.account.id)) return;
   const sq = world.config.channels.find((c) => c.isSquare);
-  if (sq) {
-    const selfAccountIds = new Set(session.players.map((pl) => pl.account.id));
-    const levelOk = session.players.every((pl) => {
-      const level = world.db.getCharacterById(pl.character.id)?.level ?? pl.character.level;
-      return level >= sq.minLevel && level <= sq.maxLevel;
-    });
-    let otherUsers = 0;
-    for (const s of world.sessions) {
-      if (s === session || s.closed || s.service !== "square" || !s.isAuthenticated || s.squareSlot < 0) continue;
-      for (const sp of s.players) {
-        if (!selfAccountIds.has(sp.account.id)) otherUsers++;
-      }
-    }
-    if (!levelOk || otherUsers + session.players.length > sq.maxUsers) {
-      // sub_4E789C: u8 0 -> SquareErrCannotConnect without mutating authTokens or kicking from lobby.
-      const deny = PacketWriter.withOpcode(373, 3);
-      deny.u8(0);
-      session.send(deny);
-      return;
-    }
+  const levelOk = !sq || session.players.every((pl) => {
+    const level = world.db.getCharacterById(pl.character.id)?.level ?? pl.character.level;
+    return level >= sq.minLevel && level <= sq.maxLevel;
+  });
+  // Even the no-config fallback is the same bounded, shared Square service.
+  if (!levelOk || !world.canEnterSquare(session, session.players)) {
+    // sub_4E789C: u8 0 -> SquareErrCannotConnect without mutating authTokens or kicking from lobby.
+    const deny = PacketWriter.withOpcode(373, 3);
+    deny.u8(0);
+    session.send(deny);
+    return;
   }
   const sqId = sq?.id ?? 99;
   const sqType = sq?.channelType ?? 120;

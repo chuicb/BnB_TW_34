@@ -154,21 +154,10 @@ function setTokensTargetChannel(world: WorldState, session: ClientSession, chann
   }
 }
 
-/** Enter Square after C->S 6 session auth on port 3842. */
-export function sendSquareBootstrap(world: WorldState, session: ClientSession): void {
+/** Enter Square after C->S 6 has checked capacity, cleaned up prior sessions and allocated a slot. */
+export function sendSquareBootstrap(world: WorldState, session: ClientSession, slotIdx: number): void {
   const p = session.primary;
   if (!p) return;
-
-  // Guard against double C->S 6 leaking a ghost slot in world.squarePlayers.
-  if (session.squareSlot >= 0) {
-    leaveSquare(world, session);
-  }
-
-  const slotIdx = world.allocateSquareSlot();
-  if (slotIdx < 0) {
-    session.close();
-    return;
-  }
 
   const sp: SquarePlayerState = {
     slotIdx,
@@ -210,50 +199,68 @@ export function handleSquareSyncRequest(world: WorldState, session: ClientSessio
   if (!world.allowQueryBurst(session.primary.account.id)) return;
   const now = Date.now();
   const getGuildNameCached = world.db.createGuildNameLookup();
-  const entries: Array<{
-    sp: SquarePlayerState;
-    ch: NonNullable<ReturnType<WorldState["db"]["getCharacterById"]>>;
-    guildName: string;
-    accessory: ReturnType<typeof buildSlotAccessoryFromInventory>;
-  }> = [];
-  let estBytes = 16;
+  const entries: Array<{ sp: SquarePlayerState; data: Parameters<typeof writeSquarePlayer>[1]; bytes: number }> = [];
+  let totalBytes = 4; // opcode + player count
   for (const sp of world.squarePlayers.values()) {
     if (sp.session.closed) continue;
     const ch =
       sp.session.players.find((pl) => pl.character.id === sp.charId)?.character ??
       world.db.getCharacterById(sp.charId);
     if (!ch) continue;
-    const guildName = getGuildNameCached(ch.guild_id);
-    const inv = world.db.getEquippedInventory(sp.charId, now);
-    const accessory = buildSlotAccessoryFromInventory(inv, now);
-    // Conservative upper bound: fixed fields (~92 B) + 2 B/UTF-16 char CP950 worst-case + 12 B per equipped item.
-    const est =
-      180 +
-      (ch.nickname.length + guildName.length + ch.custom_title.length) * 2 +
-      (accessory.equips?.length ?? 0) * 12;
-    if (estBytes + est > MAX_RX_PACKET_LEN - 512) break;
-    entries.push({ sp, ch, guildName, accessory });
-    estBytes += est;
-  }
-  const w = PacketWriter.withOpcode(328, 3);
-  w.u16(entries.length);
-  for (const { sp, ch, guildName, accessory } of entries) {
-    writeSquarePlayer(w, {
+    const data: Parameters<typeof writeSquarePlayer>[1] = {
       slotIdx: sp.slotIdx,
       authKey: sp.authKey,
       character: ch,
-      guildName,
+      guildName: getGuildNameCached(ch.guild_id),
       channelType: session.channelType,
       charId: sp.selectedChar,
       teamOrColor: sp.teamOrColor,
       x: sp.x,
       y: sp.y,
       dir: sp.dir,
-      accessory,
-    });
+      accessory: buildSlotAccessoryFromInventory(world.db.getEquippedInventory(sp.charId, now), now),
+    };
+    const measured = new PacketWriter(3);
+    writeSquarePlayer(measured, data);
+    // A single entry should fit even with three maximum-length packet strings; fail
+    // closed if a future serializer violates that rather than silently omitting it.
+    if (measured.length + 4 > MAX_RX_PACKET_LEN) {
+      session.close();
+      return;
+    }
+    entries.push({ sp, data, bytes: measured.length });
+    totalBytes += measured.length;
   }
+
+  if (totalBytes > MAX_RX_PACKET_LEN) {
+    // sub_5F08BF initializes the local bomber immediately after SC 328, so the
+    // requester's own entry must be in that packet, not an SC 330 sent afterwards.
+    const selfIndex = entries.findIndex(({ sp }) => sp.session === session && sp.slotIdx === session.squareSlot);
+    if (selfIndex > 0) entries.unshift(entries.splice(selfIndex, 1)[0]!);
+  }
+  const included: typeof entries = [];
+  const overflow: typeof entries = [];
+  let usedBytes = 4;
+  for (const entry of entries) {
+    if (usedBytes + entry.bytes <= MAX_RX_PACKET_LEN) {
+      included.push(entry);
+      usedBytes += entry.bytes;
+    } else {
+      overflow.push(entry);
+    }
+  }
+  const w = PacketWriter.withOpcode(328, 3);
+  w.u16(included.length);
+  for (const { data } of included) writeSquarePlayer(w, data);
   session.send(w);
-  // Immediately initialize CDominoManager (`*(this+2) = 1` via sub_5F5A20) so clients never hit DominoNotInit
+  // SC 330 uses the same SquarePlayer serializer and is handled after SC 328
+  // initialized the stage. This preserves all overflow players for legacy long strings.
+  for (const { data } of overflow) {
+    const join = PacketWriter.withOpcode(330, 3);
+    writeSquarePlayer(join, data);
+    session.send(join);
+  }
+  // Immediately initialize CDominoManager (`*(this+2) = 1` via sub_5F5A20) so clients never hit DominoNotInit.
   sendSquareDominoSnapshot(world, session);
 }
 
@@ -437,6 +444,10 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
   // and ignite any domino chain whose endpoint shares the bomb tile.
   const fuseTimer = setTimeout(() => {
     world.squareBombTimers.delete(serverBombId);
+    // leaveSquare() detaches ownership while preserving the live fuse. The slot may
+    // already belong to someone else by now; never attribute this bomb to its new owner.
+    const hasLiveOwner = world.squareBombOwnerById.get(serverBombId) === slotIdx &&
+      !session.closed && session.squareSlot === slotIdx && world.squarePlayers.get(slotIdx)?.session === session;
     world.squareBombOwnerById.delete(serverBombId);
     if (world.squarePlayers.size === 0) return;
     const pop = PacketWriter.withOpcode(339, 3);
@@ -468,8 +479,8 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
       for (const ch of ignitedChains.slice(0, 0xffff)) {
         ig.u32(ch.id);
         ig.u32(ch.igniteTick >>> 0);
-        ig.u16(1); // winner count = 1 (igniting player slot)
-        ig.u16(slotIdx & 0xffff);
+        ig.u16(hasLiveOwner ? 1 : 0);
+        if (hasLiveOwner) ig.u16(slotIdx);
         ig.u8(ch.dirs.length >= 1 ? 1 : 0); // isEventComplete
       }
       broadcastSquare(world, ig);
@@ -497,7 +508,10 @@ export function handleSquarePickItem(world: WorldState, session: ClientSession, 
   const sqGrid = world.mapDestructibleGrids.get("square01");
   // SC 341 (sub_5E98A9, CA.exe.c:431328) unconditionally indexes `244 * itemId + dword_8D1AC4 + 192`
   // (CItemAttr 0..115), so validate `itemId` even when `square01` map grid assets are not loaded.
-  if (itemId >= TW_V34_ITEM_ATTR_COUNT || (sqGrid && (tileX >= sqGrid.width || tileY >= sqGrid.height))) {
+  // sub_50E274 can reach unchecked CItemBoxMan indexing in sub_60B0CE when a
+  // matching client-side object exists; never relay the out-of-range 250..255 IDs.
+  if (itemId >= TW_V34_ITEM_ATTR_COUNT || itemObjId >= TW_V34_ITEM_BOX_COUNT ||
+      (sqGrid && (tileX >= sqGrid.width || tileY >= sqGrid.height))) {
     world.metrics.mapTileRejected++;
     return;
   }
@@ -657,11 +671,11 @@ function sendDominoError(session: ClientSession, opcode: 344 | 345, code: 1 | 3 
  * or S->C 344(4) (`DominoFull`) when the board reaches MAX_DOMINO_CHAINS.
  */
 export function handleSquareTileInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.squareSlot < 0 || session.roomId !== null) return;
+  if (session.squareSlot < 0 || session.roomId !== null || r.remaining < 4) return;
   if (session.primary && !world.allowSquareAction(session.primary.account.id)) return;
-  if (r.remaining >= 2) r.u16(); // slotIdx / objId
-  const tileX = r.remaining >= 1 ? r.u8() : 0;
-  const tileY = r.remaining >= 1 ? r.u8() : 0;
+  r.u16(); // client slotIdx (use authoritative session.squareSlot)
+  const tileX = r.u8();
+  const tileY = r.u8();
   const sqGrid = world.mapDestructibleGrids.get("square01");
   if (
     tileX >= (sqGrid?.width ?? MAX_SQUARE_TILE_X) ||
@@ -694,7 +708,20 @@ export function handleSquareTileInteract(world: WorldState, session: ClientSessi
       return;
     }
   }
-  const dominoId = (world.squareNextDominoId++ >>> 0) || (world.squareNextDominoId = 2, 1);
+  // A wrapped counter must not overwrite a live chain: clients ignore duplicate
+  // SC 346 IDs. At most 63 IDs are occupied here, so the search is bounded.
+  let dominoId = 0;
+  for (let i = 0; i <= MAX_DOMINO_CHAINS; i++) {
+    const candidate = (world.squareNextDominoId++ >>> 0) || (world.squareNextDominoId = 2, 1);
+    if (!world.squareDominoes.has(candidate)) {
+      dominoId = candidate;
+      break;
+    }
+  }
+  if (dominoId === 0) {
+    sendDominoError(session, 344, 4);
+    return;
+  }
   world.squareDominoes.set(dominoId, {
     id: dominoId,
     startX: tileX,
@@ -736,13 +763,13 @@ export function handleSquareMiscSync(_world: WorldState, session: ClientSession,
  * with S->C 345(1) (`DominoInvalid`), ignited chains with S->C 345(3), and full chains with S->C 345(4).
  */
 export function handleSquareExtraInteract(world: WorldState, session: ClientSession, r: PacketReader): void {
-  if (session.squareSlot < 0 || session.roomId !== null) return;
+  if (session.squareSlot < 0 || session.roomId !== null || r.remaining < 8) return;
   if (session.primary && !world.allowSquareAction(session.primary.account.id)) return;
-  if (r.remaining >= 2) r.u16(); // client slotIdx (use authoritative session.squareSlot)
+  r.u16(); // client slotIdx (use authoritative session.squareSlot)
   const slotIdx = session.squareSlot;
-  const dominoId = r.remaining >= 4 ? r.u32() : 0;
-  const tileX = r.remaining >= 1 ? r.u8() : 0;
-  const tileY = r.remaining >= 1 ? r.u8() : 0;
+  const dominoId = r.u32();
+  const tileX = r.u8();
+  const tileY = r.u8();
   const sqGrid = world.mapDestructibleGrids.get("square01");
   if (
     tileX >= (sqGrid?.width ?? MAX_SQUARE_TILE_X) ||
