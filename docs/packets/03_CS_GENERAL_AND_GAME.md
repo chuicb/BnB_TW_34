@@ -435,6 +435,8 @@
 ### `121` (`0x0079`) — 飛鏢投擲 `CGODart` `TCP_BUF`
 - `sub_512458` (`L242314`) / `sub_511DDA` (`L80395`): `u8 0`, `u16 pixelX` (`40 * tileX`), `u16 pixelY` (`40 * (tileY + 1)`), `u8 dir` (`0..3`), `u16 distPx`（射程像素 `40 × 步數`；對應 `S→C 148` `sub_5177BC` → `CGODart::sub_439C25`）
 
+- **安全界限**（Phase 168）：無 collision assets 時也必須拒絕 `dir >3`，因 `CGODart::sub_43E6FF` 直接以 `2*dir` 索引方向表；合法 0..3 不受影響。
+
 ### `122` (`0x007A`) — 地圖方塊破壞／狀態同步
 - `sub_518CAA` (`L248880`): `u8 slot`, `u8 state`（`CItemBoxMan` `0..249`）, `u8 tileY`, `u8 tileX`（對應 `S→C 184` `sub_51BC2E` `L251335` → `sub_5266A9` `L251358`）
 
@@ -473,6 +475,8 @@
 
 ### `135` (`0x0087`) — 特殊移動水球（如滑行／彈跳）`TCP_BUF`
 - `sub_51260C` (`L242415`): `u8 packed` (`slot & 0xF | (type << 4)`), `u8 param`（`CItemBoxMan` `0..249`）, **`u8 srcY`, `u8 srcX`, `u8 dstY`, `u8 dstX`**, `u16 durationMs`（對應 `S→C 174` `sub_519A3A` `L249667..249701` 檢查 `!sub_5299F2(map, dstY, dstX, 1, 0)` 並呼叫 `sub_5266A9`）
+
+- **安全界限**（Phase 168）：packed 低四位 actor 必須是發起 session 控制的存活、已佔用 `<8` 玩家／host AI，高四位方向限 0..3。`sub_45ED7C` 直接索引方向表，此限制不依賴可選 collision grid。
 
 ### `136` (`0x0088`) — 回報遊戲結束統計／幀率效能數據
 - `sub_5176EA` (`L247534`): `5 × u32`（皆為 `floor(double * 10000.0)`）

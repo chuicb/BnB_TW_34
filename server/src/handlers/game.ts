@@ -316,15 +316,7 @@ export function handleKickBomb(world: WorldState, session: ClientSession, r: Pac
   // sub_512568 packs (motionKind << 4) | actingBomber. sub_519BF3
   // resolves the low nibble as a bomber and motion kinds 0..3 / 4..7
   // as kick / throw directions. A host may drive AI, not other humans.
-  const actorSlot = packed & 0x0f;
-  if (actorSlot >= TW_V34_BATTLE_BOMBER_SLOTS || (packed >> 4) > 7) return;
-  const actor = room.slots[actorSlot];
-  if (
-    !actor ||
-    (actor.state !== "player" && actor.state !== "ai") ||
-    !actor.alive ||
-    !canControlSlot(room, session, actorSlot)
-  ) return;
+  if ((packed >> 4) > 7 || !canActAsLiveBomber(room, session, packed & 0x0f)) return;
   const bombId = r.u16();
   const srcY = r.u8();
   const srcX = r.u8();
@@ -419,6 +411,14 @@ function canControlSlot(room: GameRoom, session: ClientSession, slotIdx: number)
   const sl = room.slots[slotIdx];
   if (!sl) return false;
   return sl.session === session || (sl.state === "ai" && isRoomHost(room, session));
+}
+
+/** Local actor identity for kick/slide sends; hosts may drive AI, never another human. */
+function canActAsLiveBomber(room: GameRoom, session: ClientSession, slotIdx: number): boolean {
+  if (slotIdx < 0 || slotIdx >= TW_V34_BATTLE_BOMBER_SLOTS) return false;
+  const actor = room.slots[slotIdx];
+  return !!actor && (actor.state === "player" || actor.state === "ai") && actor.alive &&
+    canControlSlot(room, session, slotIdx);
 }
 
 /** Returns true when `session` owns at least one currently alive player slot in `room`. */
@@ -1114,6 +1114,10 @@ export function handleSlideBomb(world: WorldState, session: ClientSession, r: Pa
   if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   if (!isRoomHost(room, session) && !hasAliveSessionSlot(room, session)) return;
   const packed = r.u8();
+  // sub_51260C packs the local actor in the low nibble and direction in
+  // the high nibble. sub_519A3A -> sub_45ECE2 stores that direction for
+  // sub_45ED7C's unchecked dword_8C81BC/C0 vector lookup.
+  if ((packed >> 4) > 3 || !canActAsLiveBomber(room, session, packed & 0x0f)) return;
   const param = r.u8();
   const srcY = r.u8();
   const srcX = r.u8();
@@ -1523,12 +1527,14 @@ export function handleInteractiveTile(world: WorldState, session: ClientSession,
     const dir = r.u8();
     const distPx = r.u16();
     const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
+    // sub_5177BC -> sub_439C25 -> CGODart::sub_43E6FF indexes a
+    // four-direction vector table. This bound is not optional map collision.
     if (
-      liveGrid &&
-      (pixelX > liveGrid.width * 40 ||
-        pixelY > liveGrid.height * 40 ||
-        dir > 3 ||
-        distPx > (Math.max(liveGrid.width, liveGrid.height) + 1) * 40)
+      dir > 3 ||
+      (liveGrid &&
+        (pixelX > liveGrid.width * 40 ||
+          pixelY > liveGrid.height * 40 ||
+          distPx > (Math.max(liveGrid.width, liveGrid.height) + 1) * 40))
     ) {
       world.metrics.mapTileRejected++;
       return;

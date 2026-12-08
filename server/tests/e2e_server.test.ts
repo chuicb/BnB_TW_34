@@ -20624,9 +20624,10 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
 
         // Pre-settlement: CS 135 (SC 174), CS 138 (SC 180 + npc kill), CS 159 (SC 279) succeed
         const s135 = PacketWriter.withOpcode(135, 2);
-        for (let i = 1; i <= 6; i++) s135.u8(i);
+        s135.u8(0); // actual sending host slot, not guest slot 1
+        for (let i = 2; i <= 6; i++) s135.u8(i);
         h.chClient.send(s135);
-        expect((await g.chClient.waitOpcode(174)).reader.u8()).toBe(1);
+        expect((await g.chClient.waitOpcode(174)).reader.u8()).toBe(0);
 
         const s138 = PacketWriter.withOpcode(138, 2);
         s138.u16(42); s138.u32(1);
@@ -21680,7 +21681,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
           const p122 = PacketWriter.withOpcode(122, 2); p122.u8(slot); p122.u8(1); p122.u8(2); p122.u8(3); c.send(p122);
           const p126 = PacketWriter.withOpcode(126, 2); p126.u8(4); p126.u8(5); p126.u8(slot); p126.u8(1); c.send(p126);
           const p129 = PacketWriter.withOpcode(129, 2); p129.u8(slot); p129.u8(2); p129.u8(3); c.send(p129);
-          const p135 = PacketWriter.withOpcode(135, 2); for (let i = 0; i < 6; i++) p135.u8(i + 1); c.send(p135);
+          const p135 = PacketWriter.withOpcode(135, 2); p135.u8(slot); for (let i = 2; i <= 6; i++) p135.u8(i); c.send(p135);
           const p138 = PacketWriter.withOpcode(138, 2); p138.u16(903); p138.u32(7); c.send(p138);
           const p143 = PacketWriter.withOpcode(143, 2); p143.u8(slot); p143.u8(1); p143.u8(2); p143.u8(3); c.send(p143);
           const p147 = PacketWriter.withOpcode(147, 2); p147.u8(4); c.send(p147);
@@ -44700,4 +44701,71 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(local.world.squareBombTimers.size).toBe(1);
     } finally { for (const c of clients) c.close(); local.stop(); }
   });
+  for (const [number, scenario] of [[192, "dart"], [193, "slide"]] as const) {
+    test(`${number}) Phase 168: ${scenario} wire validation without optional collision assets`, async () => {
+      const local = await startBnbServer(loadConfig({ bindHost: "127.0.0.1", publicIp: "127.0.0.1",
+        loginPort: 0, loginUdpPort: 0, channelPort: 0, shopPort: 0, squarePort: 0,
+        udpRelayPort: 0, metricsPort: -1, dbPath: ":memory:", assetsDir: "", autoRegister: true,
+        rateLimits: { maxBattleActionsPerWindow: 0 } }));
+      const clients: TestClient[] = [];
+      try {
+        const host = await loginAndEnterChannel(local, `p168_${scenario}_h`, "pass1234"); clients.push(host.chClient);
+        const guest = await loginAndEnterChannel(local, `p168_${scenario}_g`, "pass1234"); clients.push(guest.chClient);
+        host.chClient.send(PacketWriter.withOpcode(75, 2).str("P168").str("").u8(0).u8(1).u8(0).u32(1));
+        const created = (await host.chClient.waitOpcode(82)).reader;
+        expect(created.u8()).toBe(0); const roomId = created.u16(); const key = created.u32();
+        guest.chClient.send(PacketWriter.withOpcode(76, 2).u16(roomId).u32(key).str("").u8(1).u8(0));
+        expect((await guest.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+        guest.chClient.send(PacketWriter.withOpcode(87, 2).u8(1)); await host.chClient.waitOpcode(107);
+        guest.chClient.send(PacketWriter.withOpcode(85, 2).u8(1)); await host.chClient.waitOpcode(105);
+        host.chClient.send(PacketWriter.withOpcode(93, 2));
+        await host.chClient.waitOpcode(115); await guest.chClient.waitOpcode(115);
+        host.chClient.send(PacketWriter.withOpcode(130, 2)); guest.chClient.send(PacketWriter.withOpcode(130, 2));
+        await host.chClient.waitOpcode(137); await guest.chClient.waitOpcode(137);
+        const room = local.world.getRoom(1, roomId)!;
+        expect(local.world.mapDestructibleGrids.size).toBe(0);
+        const ping = async (cli: TestClient) => { cli.send(PacketWriter.withOpcode(13, 2)); await cli.waitOpcode(18); };
+        const rejectedBefore = local.world.metrics.mapTileRejected;
+        if (scenario === "dart") {
+          const dart = (dir: number) => PacketWriter.withOpcode(121, 2)
+            .u8(0).u16(120).u16(160).u8(dir).u16(80);
+          for (let dir = 4; dir <= 255; dir++) host.chClient.send(dart(dir));
+          await ping(host.chClient);
+          // Invalid directions must not leak to sub_43E6FF's unchecked vector index.
+          for (let dir = 0; dir < 4; dir++) {
+            host.chClient.send(dart(dir));
+            const r = (await guest.chClient.waitOpcode(148)).reader;
+            expect([r.u8(), r.u16(), r.u16(), r.u8(), r.u16()]).toEqual([0, 120, 160, dir, 80]);
+            expect(r.remaining).toBe(0);
+          }
+          expect(local.world.metrics.mapTileRejected).toBe(rejectedBefore + 252);
+        } else {
+          const slide = (packed: number) => PacketWriter.withOpcode(135, 2)
+            .u8(packed).u8(249).u8(2).u8(3).u8(4).u8(5).u16(500);
+          guest.chClient.send(slide(0)); // guest impersonates host
+          await ping(guest.chClient);
+          host.chClient.send(slide(1)); // host impersonates guest
+          host.chClient.send(slide(8)); host.chClient.send(slide(5)); // invalid/empty actor
+          for (let dir = 4; dir < 16; dir++) host.chClient.send(slide(dir << 4));
+          await ping(host.chClient);
+          // A live primary must not let this session act as a dead secondary.
+          Object.assign(room.slots[2]!, { state: "player", session: room.slots[0]!.session, alive: false });
+          host.chClient.send(slide(2)); await ping(host.chClient);
+          for (let dir = 0; dir < 4; dir++) {
+            guest.chClient.send(slide((dir << 4) | 1));
+            const r = (await guest.chClient.waitOpcode(174)).reader;
+            expect([r.u8(), r.u8(), r.u8(), r.u8(), r.u8(), r.u8()])
+              .toEqual([(dir << 4) | 1, 249, 2, 3, 4, 5]);
+            expect(r.remaining).toBe(0); // incoming duration is intentionally not echoed
+          }
+          Object.assign(room.slots[2]!, { alive: true });
+          Object.assign(room.slots[3]!, { state: "ai", session: null, alive: true });
+          for (const actor of [2, 3]) {
+            host.chClient.send(slide(actor));
+            expect((await guest.chClient.waitOpcode(174)).reader.u8()).toBe(actor);
+          }
+        }
+      } finally { for (const c of clients) c.close(); local.stop(); }
+    });
+  }
 });
