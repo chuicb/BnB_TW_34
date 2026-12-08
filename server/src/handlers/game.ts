@@ -2014,6 +2014,9 @@ export function handleAiBattleVoice(world: WorldState, session: ClientSession, r
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || !session.primary || r.remaining < 6) return;
   const slotIdx = r.u16();
+  // sub_56299E checks CMapPublicValue's 10-slot table, then unconditionally dereferences
+  // sub_50D35D(slotIdx) (only 8 instantiated CGameStage bombers on 10-slot channels).
+  if (slotIdx >= TW_V34_BATTLE_BOMBER_SLOTS) return;
   if (!canControlSlot(room, session, slotIdx) && !isRoomHost(room, session)) return;
   const sl = room.slots[slotIdx];
   if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
@@ -2033,6 +2036,8 @@ export function handleAiBattleSpecialItem(world: WorldState, session: ClientSess
   const room = getPlayingRoom(world, session);
   if (!room || room.matchSettled || r.remaining < 5) return;
   const slotIdx = r.u8();
+  // sub_562191 calls sub_50D35D(slotIdx): a 10-slot channel still has only 8 battle bombers.
+  if (slotIdx >= TW_V34_BATTLE_BOMBER_SLOTS) return;
   const sl = room.slots[slotIdx];
   if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
   const isHost = isRoomHost(room, session);

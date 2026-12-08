@@ -43725,6 +43725,27 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       const ok157 = (await u2.chClient.waitOpcode(157)).reader;
       expect([ok157.u8(), ok157.u8(), ok157.u8()]).toEqual([0, 7, 0x12]);
 
+      // CS 156 -> SC 272: sub_56299E dereferences sub_50D35D(slot) even after its
+      // 10-slot CMapPublicValue occupancy check. CS 159 -> SC 279 must likewise reject
+      // the overflow slot before acknowledging a non-existent bomber's AI item.
+      u3.chClient.send(PacketWriter.withOpcode(156, 2).u16(8).u16(3).u16(42));
+      u3.chClient.send(PacketWriter.withOpcode(159, 2).u8(8).u16(1).u16(2));
+      u3.chClient.send(PacketWriter.withOpcode(13, 2));
+      await u3.chClient.waitOpcode(18);
+      u1.chClient.send(PacketWriter.withOpcode(156, 2).u16(8).u16(3).u16(42)); // host cannot bypass cap
+      u1.chClient.send(PacketWriter.withOpcode(159, 2).u8(8).u16(1).u16(2));
+      u1.chClient.send(PacketWriter.withOpcode(13, 2));
+      await u1.chClient.waitOpcode(18);
+      u1.chClient.send(PacketWriter.withOpcode(156, 2).u16(0).u16(3).u16(42));
+      const ok272 = (await u2.chClient.waitOpcode(272)).reader;
+      expect([ok272.u16(), ok272.u16(), ok272.u16()]).toEqual([0, 3, 42]);
+      expect(ok272.remaining).toBe(0);
+      u1.chClient.send(PacketWriter.withOpcode(159, 2).u8(0).u16(1).u16(2));
+      const ok279 = (await u2.chClient.waitOpcode(279)).reader;
+      expect([ok279.u8(), ok279.u8(), ok279.u16(), ok279.u16()]).toEqual([0, 1, 1, 2]);
+      expect([ok279.u32(), ok279.u32(), ok279.u32(), ok279.str()]).toEqual([0, 0, 0, ""]);
+      expect(ok279.remaining).toBe(0);
+
       // (6) S->C 221 (C->S 293 handleQueryTargetWardrobe) sanitizes unloaded & Random DB char_id
       const u1Char = srv.db.getCharacterByNickname(u1.nickname)!;
       const queryWardCharId = async (dbCharId: number): Promise<number> => {

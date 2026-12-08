@@ -64,9 +64,10 @@
 | `187` | `0x00BB` | `sub_4FE475` | `u8 val` | 準備室模式旗標 |
 | `231` | `0x00E7` | `sub_4FBA15` | `u8 ok`（`1`=已變更密碼；else=失敗） | 變更密碼回覆 |
 | `261` | `0x0105` | `sub_4F898F` → `577CA3` | `u8 err` | 進入商場回覆 |
-| `272` | `0x0110` | `sub_506B91` (AIBattle) | `u16 a, u16 b, u16 c` | AI 對戰對手選擇更新 |
+| `272` | `0x0110` | `sub_506B91` / `sub_56299E` (AIBattle) | `u16 slotIdx, u16 eventType, u16 msgId` | AI 對戰語音／表情；`sub_56299E` 先檢查 10 格座位佔用，後直接解參照 `sub_50D35D(slotIdx)`，因此伺服器僅轉發實例化的對戰水球人 `slotIdx < 8` |
 | `273` | `0x0111` | `sub_505C72` (AIBattle) | `u8 a, u8 b` | AI 對戰狀態更新 |
 | `274` | `0x0112` | `sub_5074C2` (AIBattle) | `str userName, u8 a, u8 monsterId` | 解鎖隱藏怪物通知（`OpenHiddenMonster`） |
+| `279` | `0x0117` | `sub_562191` (AIBattle) | `u8 slotIdx, u8 ok, u16 paramA, u16 paramB, u32 itemId, u32 qty, u32 days, str itemName` | AI 對戰特殊道具通知；僅轉發實例化的水球人 `slotIdx < 8`；未整合官方獎勵來源時尾段皆為零值，非實際發放獎勵 |
 | `280` | `0x0118` | `sub_4F8A00` | `u8 val` | 準備室市集狀態 |
 | `365..367` | `0x16D..0x16F` | `4F99C4/A6/D6` | *(empty)* | 狀態機切換 |
 | `368` | `0x0170` | `sub_501DF4` | *`[HasFlag(56) TW=停用]`* 結構近 `115`（中途加入用；每筆 active slot 為 **7 B**：`u8 slotIdx, i8 resolvedCharId, i8 resolvedTeamId, i32 userState`，不含 `spawnPointIdx` 與 `reserved`） | 觀戰／中途加入對戰 |
