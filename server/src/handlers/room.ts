@@ -254,6 +254,7 @@ export function broadcastRoomListDeltaOrFull(world: WorldState, session: ClientS
 /** C->S 75: Create room -> S->C 82 (u8 0 + room info, or u8 errCode). */
 export function handleCreateRoom(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.isAuthenticated) return;
+  if (session.primary && !world.allowRoomAction(session.primary.account.id)) return;
 
   let title = "";
   let password = "";
@@ -706,6 +707,8 @@ function placeSessionIntoRoom(
     slot.loaded = false;
     slot.endAcked = false;
     slot.isCaptain = false;
+    slot.lastKillerSlot = 0xff;
+    slot.freeRescuesLeft = world.config.economy.freeRescuesPerRound;
     slot.exchangeOffer = undefined;
     assigned.push(slot);
   }
@@ -917,7 +920,7 @@ export function leaveCurrentRoom(world: WorldState, session: ClientSession, reas
       sl.endAcked = false;
       sl.isCaptain = false;
       sl.lastKillerSlot = 0xff;
-      sl.freeRescuesLeft = 3;
+      sl.freeRescuesLeft = world.config.economy.freeRescuesPerRound;
       sl.appearanceFlag = 0;
       sl.exchangeOffer = undefined;
     } else if (room.kind === "exchange" && sl.exchangeOffer) {
@@ -1413,6 +1416,7 @@ function evictRoomSlot(world: WorldState, room: GameRoom, targetSlot: RoomSlot):
 export function handleKickPlayer(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getHostRoom(world, session);
   if (!room || room.isPlaying || r.remaining < 4) return;
+  if (session.primary && !world.allowRoomAction(session.primary.account.id)) return;
   const targetAuthKey = r.u32();
   if (r.remaining >= 1) r.u8(); // optional reason
 
@@ -1632,10 +1636,20 @@ export function handleRoomOptionToggle(world: WorldState, session: ClientSession
 }
 
 /**
- * C->S 99 (sub_4D4213): CChattingStage display items: u8 slotIdx, u16 cnt, cnt*(u32 a, u32 b, u32 c)
+ * C->S 99 (sub_4D4213): CChattingStage display items: u8 slotIdx, u16 cnt, cnt*(u32 category, u32 subSlot, u32 itemId)
  * -> S->C 123 (sub_4D533A + sub_4D52DC): same layout (NOTE: slotIdx is already the first byte!).
+ *
+ * When `itemId === 0` (unequip/clear), CA.exe `sub_4D533A` (`CA.exe.c:189440..189458`) indexes fixed arrays
+ * with unchecked `u32 subSlot`:
+ *   - `category === 10`: `sub_4B9561` -> `CGOSlotDecorator[9]` (`0..8`, stride `0x90`, `L164370/164650`)
+ *   - `category === 12`: `sub_4B9583` -> `CGOCharDecoratorSet[9]` (`0..8`, stride `0xB8`, `L84128/84245`; OOB invokes `(*v5 + 144)(v5)` vtable call!)
+ *   - `category === 19`: `sub_61D938 -> sub_445B6E -> sub_44587A` -> `CGOAvatar[12]` (`0..11`, `L69557..69596`)
+ * Filter OOB unequip triples before broadcasting so malicious peers cannot crash/corrupt clients in chatting rooms.
  */
 const MAX_CHATTING_DISPLAY_ITEMS = 64;
+const MAX_CHATTING_SLOT_DECO_SUBSLOT = 8; // CGOSlotDecorator[9] (0..8)
+const MAX_CHATTING_CHAR_DECO_SUBSLOT = 8; // CGOCharDecoratorSet[9] (0..8; index 8 is special ptr +417*4)
+const MAX_CHATTING_AVATAR_DECO_SUBSLOT = 11; // CGOAvatar[12] (0..11)
 
 export function handleChattingRoomDisplay(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 3 || !session.primary) return;
@@ -1645,14 +1659,30 @@ export function handleChattingRoomDisplay(world: WorldState, session: ClientSess
   const sl = room.slots[slotIdx];
   if (!sl || sl.session !== session) return;
   if (!world.allowChatBurst(session.primary.account.id)) return;
-  const cnt = Math.min(MAX_CHATTING_DISPLAY_ITEMS, r.u16(), Math.floor(r.remaining / 12));
+  const rawCnt = Math.min(MAX_CHATTING_DISPLAY_ITEMS, r.u16(), Math.floor(r.remaining / 12));
+  const accepted: Array<[number, number, number]> = [];
+  for (let i = 0; i < rawCnt; i++) {
+    const category = r.u32();
+    const subSlot = r.u32();
+    const itemId = r.u32();
+    if (
+      itemId === 0 &&
+      ((category === 10 && subSlot > MAX_CHATTING_SLOT_DECO_SUBSLOT) ||
+        (category === 12 && subSlot > MAX_CHATTING_CHAR_DECO_SUBSLOT) ||
+        (category === 19 && subSlot > MAX_CHATTING_AVATAR_DECO_SUBSLOT))
+    ) {
+      continue;
+    }
+    accepted.push([category, subSlot, itemId]);
+  }
+  if (rawCnt > 0 && accepted.length === 0) return;
   const w = PacketWriter.withOpcode(123, 3);
   w.u8(slotIdx);
-  w.u16(cnt);
-  for (let i = 0; i < cnt; i++) {
-    w.u32(r.u32());
-    w.u32(r.u32());
-    w.u32(r.u32());
+  w.u16(accepted.length);
+  for (const [category, subSlot, itemId] of accepted) {
+    w.u32(category);
+    w.u32(subSlot);
+    w.u32(itemId);
   }
   for (const s of world.getRoomSessions(room)) s.send(w);
 }
@@ -1699,6 +1729,7 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
   const room = getHostRoom(world, session);
   if (!room || room.isPlaying) return;
   if (room.kind === "chatting" || room.kind === "exchange") return;
+  if (session.primary && !world.allowRoomAction(session.primary.account.id)) return;
 
   const resolvedMapId = r.remaining >= 4 ? r.u32() : room.mapId;
   if (r.remaining >= 4) r.u32(); // mapFlags
@@ -1791,7 +1822,7 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
     sl.lives = occupied ? (isRespawnMode ? 99 : 1) : 0;
     sl.isCaptain = false;
     sl.lastKillerSlot = 0xff;
-    sl.freeRescuesLeft = occupied ? 3 : 0;
+    sl.freeRescuesLeft = occupied ? world.config.economy.freeRescuesPerRound : 0;
     if (occupied) startTeams.add(sl.teamId);
     if (room.gameMode === 12 && occupied && !assignedCaptainTeams.has(sl.teamId)) {
       sl.isCaptain = true;

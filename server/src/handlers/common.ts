@@ -631,7 +631,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
     }
   }
 
-  if (cmd === "/lucci" && args) {
+  if (cmd === "/lucci") {
     const raw = args.trim();
     const maxGrant = world.config.economy.gmMaxGrantAmount;
     const amt = /^\d+$/.test(raw) ? Math.min(maxGrant, Number(raw)) : 0;
@@ -653,7 +653,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
     } else {
       sendSystemNotice(session, "用法：/lucci <正整數>");
     }
-  } else if (cmd === "/cash" && args) {
+  } else if (cmd === "/cash") {
     const raw = args.trim();
     const maxGrant = world.config.economy.gmMaxGrantAmount;
     const amt = /^\d+$/.test(raw) ? Math.min(maxGrant, Number(raw)) : 0;
@@ -679,7 +679,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
     } else {
       sendSystemNotice(session, "用法：/cash <正整數>");
     }
-  } else if (cmd === "/notice" && args) {
+  } else if (cmd === "/notice") {
     const cleanNotice = args.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 240);
     if (cleanNotice) {
       let recipients = 0;

@@ -1286,11 +1286,21 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
 export function handleListGifts(world: WorldState, session: ClientSession): void {
   const p = session.primary;
   if (!p) return;
+  const lucciReward = world.config.economy.qmarkLucciReward;
+  // When QMark is disabled (qmarkLucciReward <= 0), throttle BEFORE hitting SQLite so CS 288 cannot run
+  // unthrottled COUNT(*) queries or emit unbounded S->C 214(0) replies. When QMark is enabled, defer
+  // allowQueryBurst to the gift-delivery branch so QMark roulette uses qmarkCooldownMs + allowWriteBurst
+  // independently of queryRateLimited.
+  let queryQuotaConsumed = false;
+  if (lucciReward <= 0) {
+    if (!world.allowQueryBurst(p.account.id)) return;
+    queryQuotaConsumed = true;
+  }
   const localPlayers = session.players.slice(0, 2);
   const giftCheckNow = Date.now();
   const hasGifts = localPlayers.some((pl) => world.db.countUnclaimedGifts(pl.character.id, giftCheckNow) > 0);
   if (hasGifts) {
-    if (!world.allowQueryBurst(p.account.id)) return;
+    if (!queryQuotaConsumed && !world.allowQueryBurst(p.account.id)) return;
     const buckets = localPlayers.map((pl) =>
       world.db.getUnclaimedGifts(pl.character.id, giftCheckNow).slice(0, MAX_UNCLAIMED_GIFTS_PER_CHAR),
     );
@@ -1307,7 +1317,6 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
   }
   // Real CA.exe QMark roulette stop (`sub_58991E`: rewardKind 1 opens CGetSaleCouponNoticeDlg requiring coupon.ini,
   // whereas rewardKind 2 credits Lucci safely across unmodified TW v34 clients). Return no-op early when disabled.
-  const lucciReward = world.config.economy.qmarkLucciReward;
   if (lucciReward <= 0) {
     const empty = PacketWriter.withOpcode(214, 3);
     empty.u32(0); // rewardKind 0 = disabled / no reward

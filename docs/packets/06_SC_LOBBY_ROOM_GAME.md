@@ -145,7 +145,7 @@ u8  hasExtraModeData;
 | `172` | `0x00AC` | `sub_52463F` | `u16 mapSeq, u16 mapCode, u8 ownerSlot, u32 serverTickMs, u8 cnt [<=width], cnt × (u8 itemId [0..115], u8 itemObjId [1..249], u8 tileY, u8 tileX)` | **廣播隨機掉落道具生成**（對應 `C→S 132`） |
 | `173` | `0x00AD` | `sub_51788F` | `u8 brickId [1..115], u8 kind [0..249], u32 lucciA, u32 lucciB, u8 tileY, u8 tileX` | 獎勵／Lucci 磚塊掉落（`sub_52677D`，對應 `C→S 134`） |
 | `174` | `0x00AE` | `sub_519A3A` | `u8 packed, u8 param [0..249], u8 srcY, u8 srcX, u8 dstY, u8 dstX` | 廣播特殊滑行水球（`sub_5266A9`，對應 `C→S 135`） |
-| `176` | `0x00B0` | `sub_51ACB4` | `u32 a, u32 b, u8 f, u8 cnt, cnt × (u8, u8)` | 活動／任務進度同步 |
+| `176` | `0x00B0` | `sub_51ACB4` | `u32 a, u32 b, u8 f, u8 cnt, cnt × (u8 itemType, u8 repeatCnt)` | 活動／獎勵道具權重表同步（`sub_51ACB4` 展開至堆疊 `_DWORD Src[100]`，含 `while (v8 != 100)` 邊界保護） |
 | `177` | `0x00B1` | `sub_516BF6` | `u16 val` | 倒數／提示事件 |
 | `183` | `0x00B7` | `sub_517F13` | `u8 slotIdx, u8 itemType [0..115], u8 tileY, u8 tileX` | 生成地圖道具／金幣袋特效（`sub_5289D0`＋`sub_52677D`，對應 `C→S 143`） |
 | `184` | `0x00B8` | `sub_51BC2E` | `u8 slot, u8 stateOrFlag [0..249], u8 tileY, u8 tileX` | 地圖格子／道具狀態更新（`sub_5266A9`，對應 `C→S 122`/`126`） |

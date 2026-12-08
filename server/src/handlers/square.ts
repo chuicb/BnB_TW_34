@@ -461,7 +461,7 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
 }
 
 /**
- * C->S 370 (CSquareMsgCache::sub_5E825D): u16 slotIdx, u8 tileX, u8 tileY, u8 itemObjId, u8 itemId
+ * C->S 370 (CSquareMsgCache::sub_5E825D): u16 slotIdx, u8 tileY, u8 tileX, u8 itemObjId, u8 itemId
  * -> S->C 341 (sub_5E98A9): same 6 bytes (+ optional u8, u8, u32 if item type is 97 or 99).
  */
 export function handleSquarePickItem(world: WorldState, session: ClientSession, r: PacketReader): void {
@@ -475,8 +475,9 @@ export function handleSquarePickItem(world: WorldState, session: ClientSession, 
   const itemObjId = r.u8();
   const itemId = r.u8();
   const sqGrid = world.mapDestructibleGrids.get("square01");
-  // SC 341 (sub_5E98A9, CA.exe.c:431328) indexes `244 * itemId + dword_8D1AC4 + 192` (CItemAttr 0..115).
-  if (sqGrid && (tileX >= sqGrid.width || tileY >= sqGrid.height || itemId >= TW_V34_ITEM_ATTR_COUNT)) {
+  // SC 341 (sub_5E98A9, CA.exe.c:431328) unconditionally indexes `244 * itemId + dword_8D1AC4 + 192`
+  // (CItemAttr 0..115), so validate `itemId` even when `square01` map grid assets are not loaded.
+  if (itemId >= TW_V34_ITEM_ATTR_COUNT || (sqGrid && (tileX >= sqGrid.width || tileY >= sqGrid.height))) {
     world.metrics.mapTileRejected++;
     return;
   }

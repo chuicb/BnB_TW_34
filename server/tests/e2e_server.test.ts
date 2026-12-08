@@ -42791,4 +42791,381 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("174) Phase 158: C->S 99/S->C 123 triple OOB unequip guard, freeRescuesPerRound wiring, CS 75/91/93 allowRoomAction, S->C 256 char_id sanitization & GM empty-arg usage hints", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "bnb-p158-"));
+    const clients: TestClient[] = [];
+    const pingSync = async (cli: TestClient) => {
+      cli.send(PacketWriter.withOpcode(13, 2).u32(0));
+      await cli.waitOpcode(18);
+    };
+    const srv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        dbPath: join(tmpDir, "p158.db"),
+        autoRegister: true,
+        economy: { freeRescuesPerRound: 5 },
+      }),
+    );
+    const srvZeroRescue = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        dbPath: join(tmpDir, "p158-zero.db"),
+        autoRegister: true,
+        economy: { freeRescuesPerRound: 0 },
+      }),
+    );
+    const srvRl = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        dbPath: join(tmpDir, "p158-rl.db"),
+        autoRegister: true,
+        strictStartValidation: true,
+        rateLimits: {
+          roomActionWindowMs: 10_000,
+          maxRoomActionsPerWindow: 2,
+        },
+      }),
+    );
+    try {
+      // (1) C->S 99 -> S->C 123 (CChattingStage::sub_4D533A) itemId===0 OOB unequip guards
+      const cA = await loginAndEnterChannel(srv, "p158ca", "pass1234", 4);
+      const cB = await loginAndEnterChannel(srv, "p158cb", "pass1234", 4);
+      clients.push(cA.chClient, cB.chClient);
+      const mkChat = PacketWriter.withOpcode(75, 2).u8(1).str("P158Chat").str("").u8(1).u8(0);
+      cA.chClient.send(mkChat);
+      const cr82 = (await cA.chClient.waitOpcode(82)).reader;
+      expect(cr82.u8()).toBe(0);
+      expect(cr82.u8()).toBe(1);
+      const cRid = cr82.u16();
+      const cRkey = cr82.u32();
+      cB.chClient.send(PacketWriter.withOpcode(76, 2).u16(cRid).u32(cRkey).u8(0).u8(1).u8(0));
+      expect((await cB.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+      await pingSync(cA.chClient);
+      await pingSync(cB.chClient);
+
+      // Pure OOB unequip triples -> dropped completely (no S->C 123 emitted)
+      const oobTriples: Array<[number, number, number]> = [
+        [10, 9, 0],           // CGOSlotDecorator[9] OOB
+        [10, 0xffffffff, 0],
+        [12, 9, 0],           // CGOCharDecoratorSet[9] OOB vtable call (*v5 + 144)
+        [12, 0x12345678, 0],
+        [19, 12, 0],          // CGOAvatar[12] OOB triple write
+        [19, 0xffffffff, 0],
+      ];
+      for (const [cat, sub, iid] of oobTriples) {
+        cA.chClient.send(PacketWriter.withOpcode(99, 2).u8(0).u16(1).u32(cat).u32(sub).u32(iid));
+      }
+      await pingSync(cA.chClient);
+      let gotOob123 = false;
+      try {
+        await cB.chClient.waitOpcode(123, 40);
+        gotOob123 = true;
+      } catch {
+        gotOob123 = false;
+      }
+      expect(gotOob123).toBe(false);
+
+      // Mixed packet -> strips ONLY OOB itemId===0 triples, preserves valid edges & itemId!==0
+      const mixed = PacketWriter.withOpcode(99, 2).u8(0).u16(9);
+      mixed.u32(10).u32(0).u32(0);   // keep (min cat=10)
+      mixed.u32(10).u32(9).u32(0);   // drop
+      mixed.u32(10).u32(8).u32(0);   // keep (max cat=10)
+      mixed.u32(12).u32(8).u32(0);   // keep (special ptr slot 8)
+      mixed.u32(12).u32(9).u32(0);   // drop (vtable call)
+      mixed.u32(19).u32(11).u32(0);  // keep (max cat=19)
+      mixed.u32(19).u32(12).u32(0);  // drop
+      mixed.u32(4).u32(999).u32(0);  // keep (cat=4 ignores subSlot)
+      mixed.u32(12).u32(99).u32(1001); // keep (non-zero itemId uses catalog lookup sub_61C8CF)
+      cA.chClient.send(mixed);
+      await cA.chClient.waitOpcode(123);
+      const r123 = (await cB.chClient.waitOpcode(123)).reader;
+      expect(r123.u8()).toBe(0);
+      expect(r123.u16()).toBe(6);
+      const kept: Array<[number, number, number]> = [];
+      for (let i = 0; i < 6; i++) kept.push([r123.u32(), r123.u32(), r123.u32()]);
+      expect(r123.remaining).toBe(0);
+      expect(kept).toEqual([
+        [10, 0, 0],
+        [10, 8, 0],
+        [12, 8, 0],
+        [19, 11, 0],
+        [4, 999, 0],
+        [12, 99, 1001],
+      ]);
+
+      // Empty cnt=0 update still echoes S->C 123(slotIdx, 0)
+      cA.chClient.send(PacketWriter.withOpcode(99, 2).u8(0).u16(0));
+      await cA.chClient.waitOpcode(123);
+      const empty123 = (await cB.chClient.waitOpcode(123)).reader;
+      expect(empty123.u8()).toBe(0);
+      expect(empty123.u16()).toBe(0);
+      expect(empty123.remaining).toBe(0);
+
+      // (2) economy.freeRescuesPerRound = 5 honored across create, handleStartGame, live rescues & leaveCurrentRoom
+      const b1 = await loginAndEnterChannel(srv, "p158b1", "pass1234", 1);
+      const b2 = await loginAndEnterChannel(srv, "p158b2", "pass1234", 1);
+      clients.push(b1.chClient, b2.chClient);
+      b1.chClient.send(PacketWriter.withOpcode(75, 2).str("P158Rescue").str("").u8(0).u8(1).u8(0).u32(1));
+      const b82 = (await b1.chClient.waitOpcode(82)).reader;
+      expect(b82.u8()).toBe(0);
+      const bRid = b82.u16();
+      const bRkey = b82.u32();
+      b2.chClient.send(PacketWriter.withOpcode(76, 2).u16(bRid).u32(bRkey).u8(0).u8(1).u8(0));
+      expect((await b2.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+      const bRoom = srv.world.getRoom(1, bRid)!;
+      expect(bRoom.slots[0]!.freeRescuesLeft).toBe(5);
+      expect(bRoom.slots[1]!.freeRescuesLeft).toBe(5);
+
+      b1.chClient.send(PacketWriter.withOpcode(93, 2).u32(1).u32(0).u8(0).u32(1));
+      await b1.chClient.waitOpcode(115);
+      await b2.chClient.waitOpcode(115);
+      expect(bRoom.slots[0]!.freeRescuesLeft).toBe(5);
+      expect(bRoom.slots[1]!.freeRescuesLeft).toBe(5);
+      expect(bRoom.slots[2]!.freeRescuesLeft).toBe(0);
+
+      b1.chClient.send(PacketWriter.withOpcode(130, 2));
+      b2.chClient.send(PacketWriter.withOpcode(130, 2));
+      await b1.chClient.waitOpcode(137);
+      await b2.chClient.waitOpcode(137);
+
+      // All 5 configured free rescues succeed, 6th rejected
+      for (let i = 0; i < 5; i++) {
+        bRoom.slots[1]!.trapped = true;
+        b2.chClient.send(PacketWriter.withOpcode(113, 2).u8(0xe1).u16(10 + i).u16(10).u8(1).u8(0).u8(1).u32(0));
+        await b2.chClient.waitOpcode(147);
+        await b1.chClient.waitOpcode(147);
+        expect(bRoom.slots[1]!.freeRescuesLeft).toBe(4 - i);
+      }
+      bRoom.slots[1]!.trapped = true;
+      b2.chClient.send(PacketWriter.withOpcode(113, 2).u8(0xe1).u16(20).u16(10).u8(1).u8(0).u8(1).u32(0));
+      await pingSync(b2.chClient);
+      let got6thRescue = false;
+      try {
+        await b2.chClient.waitOpcode(147, 35);
+        got6thRescue = true;
+      } catch {
+        got6thRescue = false;
+      }
+      expect(got6thRescue).toBe(false);
+      expect(bRoom.slots[1]!.trapped).toBe(true);
+
+      // Leaving room resets vacated slot freeRescuesLeft to configured 5 (not hardcoded 3)
+      b2.chClient.send(PacketWriter.withOpcode(78, 2));
+      await pingSync(b2.chClient);
+      expect(bRoom.slots[1]!.freeRescuesLeft).toBe(5);
+
+      // economy.freeRescuesPerRound = 0 blocks even the 1st free rescue after handleStartGame
+      const z1 = await loginAndEnterChannel(srvZeroRescue, "p158z1", "pass1234", 1);
+      const z2 = await loginAndEnterChannel(srvZeroRescue, "p158z2", "pass1234", 1);
+      clients.push(z1.chClient, z2.chClient);
+      z1.chClient.send(PacketWriter.withOpcode(75, 2).str("P158Zero").str("").u8(0).u8(1).u8(0).u32(1));
+      const z82 = (await z1.chClient.waitOpcode(82)).reader;
+      z82.u8();
+      const zRid = z82.u16();
+      const zRkey = z82.u32();
+      z2.chClient.send(PacketWriter.withOpcode(76, 2).u16(zRid).u32(zRkey).u8(0).u8(1).u8(0));
+      expect((await z2.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+      const zRoom = srvZeroRescue.world.getRoom(1, zRid)!;
+      z1.chClient.send(PacketWriter.withOpcode(93, 2).u32(1).u32(0).u8(0).u32(1));
+      await z1.chClient.waitOpcode(115);
+      await z2.chClient.waitOpcode(115);
+      expect(zRoom.slots[0]!.freeRescuesLeft).toBe(0);
+      expect(zRoom.slots[1]!.freeRescuesLeft).toBe(0);
+      z1.chClient.send(PacketWriter.withOpcode(130, 2));
+      z2.chClient.send(PacketWriter.withOpcode(130, 2));
+      await z1.chClient.waitOpcode(137);
+      await z2.chClient.waitOpcode(137);
+      zRoom.slots[1]!.trapped = true;
+      z2.chClient.send(PacketWriter.withOpcode(113, 2).u8(0xe1).u16(10).u16(10).u8(1).u8(0).u8(1).u32(0));
+      await pingSync(z2.chClient);
+      let gotZeroRescue = false;
+      try {
+        await z2.chClient.waitOpcode(147, 35);
+        gotZeroRescue = true;
+      } catch {
+        gotZeroRescue = false;
+      }
+      expect(gotZeroRescue).toBe(false);
+
+      // (3) S->C 256 (sendLobbySelfInfo via C->S 314) sanitizes char_id like S->C 19
+      const b2Char = srv.db.getCharacterByNickname(b2.nickname)!;
+      const readLastCharId256 = async (): Promise<number> => {
+        b2.chClient.send(PacketWriter.withOpcode(314, 2));
+        const r = (await b2.chClient.waitOpcode(256)).reader;
+        r.offset += r.remaining - 1;
+        return r.u8();
+      };
+      for (const [rawId, expectedId] of [
+        [12, 12],
+        [24, 24],
+        [11, 0],
+        [19, 0],
+        [25, 0],
+        [255, 0],
+      ] as const) {
+        srv.db.updateCharacterCharId(b2Char.id, rawId);
+        expect(await readLastCharId256()).toBe(expectedId);
+      }
+
+      // (4) allowRoomAction rate-limit coverage on C->S 75, C->S 91 & C->S 93 (maxRoomActionsPerWindow = 2)
+      const rlCreate = await loginAndEnterChannel(srvRl, "p158rlc", "pass1234", 1);
+      clients.push(rlCreate.chClient);
+      const rl0 = srvRl.world.metrics.roomActionRateLimited;
+      rlCreate.chClient.send(PacketWriter.withOpcode(75, 2).str("R1").str("").u8(0).u8(1).u8(0).u32(1));
+      await rlCreate.chClient.waitOpcode(82);
+      rlCreate.chClient.send(PacketWriter.withOpcode(75, 2).str("R2").str("").u8(0).u8(1).u8(0).u32(1));
+      await rlCreate.chClient.waitOpcode(82);
+      rlCreate.chClient.send(PacketWriter.withOpcode(75, 2).str("R3").str("").u8(0).u8(1).u8(0).u32(1));
+      await pingSync(rlCreate.chClient);
+      expect(srvRl.world.metrics.roomActionRateLimited).toBe(rl0 + 1);
+      let got3rd82 = false;
+      try {
+        await rlCreate.chClient.waitOpcode(82, 30);
+        got3rd82 = true;
+      } catch {
+        got3rd82 = false;
+      }
+      expect(got3rd82).toBe(false);
+
+      // CS 93 rate-limited after 1x CS 75 + 1x failing CS 93 (strictStartValidation -> SC 114(3))
+      const rlStart = await loginAndEnterChannel(srvRl, "p158rls", "pass1234", 1);
+      clients.push(rlStart.chClient);
+      const rl1 = srvRl.world.metrics.roomActionRateLimited;
+      rlStart.chClient.send(PacketWriter.withOpcode(75, 2).str("RS").str("").u8(0).u8(1).u8(0).u32(1));
+      await rlStart.chClient.waitOpcode(82);
+      rlStart.chClient.send(PacketWriter.withOpcode(93, 2).u32(1).u32(0).u8(0).u32(1));
+      expect((await rlStart.chClient.waitOpcode(114)).reader.u8()).toBe(3); // SmallPlayerNo
+      rlStart.chClient.send(PacketWriter.withOpcode(93, 2).u32(1).u32(0).u8(0).u32(1));
+      await pingSync(rlStart.chClient);
+      expect(srvRl.world.metrics.roomActionRateLimited).toBe(rl1 + 1);
+      let got2nd114 = false;
+      try {
+        await rlStart.chClient.waitOpcode(114, 30);
+        got2nd114 = true;
+      } catch {
+        got2nd114 = false;
+      }
+      expect(got2nd114).toBe(false);
+
+      // CS 91 kick rate-limited after 1x CS 75 + 1x CS 91
+      const rlHost = await loginAndEnterChannel(srvRl, "p158rlh", "pass1234", 1);
+      const rlG1 = await loginAndEnterChannel(srvRl, "p158rlg1", "pass1234", 1);
+      const rlG2 = await loginAndEnterChannel(srvRl, "p158rlg2", "pass1234", 1);
+      clients.push(rlHost.chClient, rlG1.chClient, rlG2.chClient);
+      const rl2 = srvRl.world.metrics.roomActionRateLimited;
+      rlHost.chClient.send(PacketWriter.withOpcode(75, 2).str("RK").str("").u8(0).u8(1).u8(0).u32(1));
+      const rk82 = (await rlHost.chClient.waitOpcode(82)).reader;
+      rk82.u8();
+      const rkId = rk82.u16();
+      const rkKey = rk82.u32();
+      rlG1.chClient.send(PacketWriter.withOpcode(76, 2).u16(rkId).u32(rkKey).u8(0).u8(1).u8(0));
+      await rlG1.chClient.waitOpcode(83);
+      rlG2.chClient.send(PacketWriter.withOpcode(76, 2).u16(rkId).u32(rkKey).u8(0).u8(1).u8(0));
+      await rlG2.chClient.waitOpcode(83);
+      rlHost.chClient.send(PacketWriter.withOpcode(91, 2).u32(rlG1.authKey));
+      await rlG1.chClient.waitOpcode(112);
+      rlHost.chClient.send(PacketWriter.withOpcode(91, 2).u32(rlG2.authKey));
+      await pingSync(rlHost.chClient);
+      expect(srvRl.world.metrics.roomActionRateLimited).toBe(rl2 + 1);
+      const rkRoom = srvRl.world.getRoom(1, rkId)!;
+      expect(rkRoom.slots.some((sl) => sl.state === "player" && sl.authKey === rlG2.authKey)).toBe(true);
+
+      // (5) GM slash commands /lucci, /cash, /notice return usage hint on empty args
+      srv.db.setAccountGm(b2Char.account_id, true);
+      for (const [cmd, expectedHint] of [
+        ["/lucci", "用法：/lucci"],
+        ["/cash", "用法：/cash"],
+        ["/notice", "用法：/notice"],
+      ] as const) {
+        b2.chClient.send(PacketWriter.withOpcode(364, 3).str(cmd).str(""));
+        const p21 = (await b2.chClient.waitOpcode(21)).reader;
+        expect(p21.u8()).toBe(0);
+        expect(p21.str()).toContain(expectedHint);
+      }
+
+      // (6) C->S 370 -> S->C 341 enforces itemId < 116 unconditionally even when square01 grid is NOT loaded
+      expect(srv.world.mapDestructibleGrids.has("square01")).toBe(false);
+      b2.chClient.send(PacketWriter.withOpcode(388, 2));
+      await b2.chClient.waitOpcode(373);
+      const sqCli = await TestClient.open(srv.ports.squareTcp);
+      clients.push(sqCli);
+      sqCli.send(PacketWriter.withOpcode(6, 2).u8(1).str(b2.nickname).u32(b2.authKey));
+      await sqCli.waitOpcode(327);
+      const rejBefore = srv.world.metrics.mapTileRejected;
+      sqCli.send(PacketWriter.withOpcode(370, 3).u16(0).u8(1).u8(1).u8(1).u8(116)); // OOB -> rejected even w/o sqGrid
+      sqCli.send(PacketWriter.withOpcode(370, 3).u16(0).u8(1).u8(1).u8(2).u8(255)); // OOB -> rejected
+      sqCli.send(PacketWriter.withOpcode(370, 3).u16(0).u8(1).u8(1).u8(3).u8(115)); // valid last ItemAttr slot
+      const p341 = (await sqCli.waitOpcode(341)).reader;
+      p341.u16(); p341.u8(); p341.u8();
+      expect(p341.u8()).toBe(3);
+      expect(p341.u8()).toBe(115);
+      expect(srv.world.metrics.mapTileRejected).toBe(rejBefore + 2);
+
+      // (7) C->S 288 when qmarkLucciReward === 0 enforces allowQueryBurst before SQLite / S->C 214(0)
+      const qm0Srv = await startBnbServer(
+        loadConfig({
+          bindHost: "127.0.0.1",
+          publicIp: "127.0.0.1",
+          loginPort: 0,
+          loginUdpPort: 0,
+          channelPort: 0,
+          shopPort: 0,
+          squarePort: 0,
+          udpRelayPort: 0,
+          metricsPort: -1,
+          dbPath: join(tmpDir, "p158-qm0.db"),
+          autoRegister: true,
+          economy: { qmarkLucciReward: 0 },
+          rateLimits: { queryWindowMs: 10_000, maxQueriesPerWindow: 2 },
+        }),
+      );
+      try {
+        const qU = await loginAndEnterChannel(qm0Srv, "p158qm0", "pass1234", 1);
+        clients.push(qU.chClient);
+        const qBefore = qm0Srv.world.metrics.queryRateLimited;
+        qU.chClient.send(PacketWriter.withOpcode(288, 2));
+        expect((await qU.chClient.waitOpcode(214)).reader.u32()).toBe(0);
+        qU.chClient.send(PacketWriter.withOpcode(288, 2));
+        expect((await qU.chClient.waitOpcode(214)).reader.u32()).toBe(0);
+        qU.chClient.send(PacketWriter.withOpcode(288, 2));
+        await pingSync(qU.chClient);
+        expect(qm0Srv.world.metrics.queryRateLimited).toBe(qBefore + 1);
+      } finally {
+        qm0Srv.stop();
+      }
+    } finally {
+      for (const c of clients) {
+        try { c.close(); } catch { /* ignore */ }
+      }
+      srv.stop();
+      srvZeroRescue.stop();
+      srvRl.stop();
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

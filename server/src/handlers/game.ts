@@ -1646,8 +1646,11 @@ export function handleStageClearWaveStart(world: WorldState, session: ClientSess
 }
 
 /**
- * C->S 133 (sub_51D530): Host bonus reward scatter: u8 cnt, u16 a5, u16 a4, u8 a2, u16 a9, cnt*(u8 y, u8 x)
- * -> S->C 176 (sub_51ACB4: u32 a, u32 b, u8 f, u8 cnt, cnt*(u8 y, u8 x)).
+ * C->S 133 (sub_51D530): Host bonus reward scatter: u8 cnt, u16 a5, u16 a4, u8 a2, u16 a9, cnt*(u8 a, u8 b)
+ * -> S->C 176 (sub_51ACB4, CA.exe.c:250478..250535: u32 a, u32 b, u8 f, u8 cnt, cnt*(u8 itemType, u8 weight)).
+ * Note: `sub_51ACB4` expands each `(v9, v10)` pair into stack buffer `_DWORD Src[100]` (`400` B) with explicit
+ * `while (v8 != 100)` termination before copying to `this + 64212` (`sub_518EC9`), so counts > 100 do not overflow;
+ * optional `strictMapTileValidation` bounds check on each pair is retained for compatibility.
  */
 export function handleBonusRewardDrop(world: WorldState, session: ClientSession, r: PacketReader): void {
   const room = getPlayingRoom(world, session);

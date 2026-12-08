@@ -315,7 +315,8 @@
 - `sub_4DAB2E` (`L193982`): `u8 value`
 
 ### `99` (`0x0063`) — 聊天室更新展示道具／裝飾
-- `sub_4D4213` (`L188504`): `u8 slotIdx`, `u16 count`, `count × (u32 a, u32 b, u32 c)`
+- `sub_4D4213` (`L188504`): `u8 slotIdx`, `u16 count`, `count × (u32 category, u32 subSlot, u32 itemId)`
+- 安全邊界（對應 `CChattingStage::sub_4D533A` `L189394..189458`）：`itemId === 0`（卸除槽位）時，`CA.exe` 以未檢查之 `u32 subSlot` 直接索引固定陣列——`category === 10`（`sub_4B9561` `CGOSlotDecorator[9]`，`0..8`）、`category === 12`（`sub_4B9583` `CGOCharDecoratorSet[9]`，`0..8`；越界觸發 `(*v5+144)(v5)` 任意虛表呼叫）、`category === 19`（`sub_61D938 → sub_44587A` `CGOAvatar[12]`，`0..11`）。伺服器常駐濾除越界卸除三元組（單包上限 `64`；若 `count > 0` 且全數濾除則略過 `S→C 123` 廣播）。
 
 ### `100` (`0x0064`) — 交易室操作（`CExchangeStage`）
 - `sub_5C37AD` (`L400601`): `u8 action`

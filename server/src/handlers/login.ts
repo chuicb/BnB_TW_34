@@ -1433,7 +1433,7 @@ export function sendLobbySelfInfo(world: WorldState, session: ClientSession): vo
     w.u8(1); // present
     writeUserSummary(w, fresh, getGuildNameCached(fresh.guild_id), session.channelType);
     w.u32(fresh.lucci);
-    w.u8(fresh.char_id);
+    w.u8(sanitizeTwV34CharId(fresh.char_id, true, 0));
   }
   session.send(w);
 }

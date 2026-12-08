@@ -86,7 +86,7 @@
 - `109` (`4D3975`): `u8 charPacked`
 - `111` (`4D37C3`): `u16 bgOrMap`
 - `117` (`4D39F9`): `u8 slot, u8 cat, u8 act, u8 f, u16 itemId`
-- `123` (`4D533A`): `u8 slot, u16 cnt, cnt × (u32 itemId, u32 a, u32 b)`（展示道具更新，對應 `C→S 99`）
+- `123` (`4D533A`): `u8 slot, u16 cnt, cnt × (u32 category, u32 subSlot, u32 itemId)`（展示道具更新，對應 `C→S 99`；`*(v4-1)=category, *v4=subSlot, v4[1]=itemId`；`itemId===0` 卸除時 `cat 10/12` 僅允許 `subSlot 0..8`、`cat 19` 僅允許 `0..11`）
 - `187` (`4D4679`): `u8 flag`
 
 ### 4.2 `CExchangeStage`（共用 `7, 20, 33, 103, 104, 116, 118`）
