@@ -23,6 +23,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { buildClientChannels } from "../codec/channelIdentity.ts";
 import { decodeCp950 } from "../codec/cp950.ts";
 import { TW_TZ_OFFSET_MS } from "../codec/structs.ts";
 import { findShadowedServerConfigKeys, loadConfig } from "../config.ts";
@@ -379,6 +380,8 @@ export function runCheckConfig(configPath?: string): string {
   const effectivePath = (configPath ?? process.env.BNB_CONFIG_FILE ?? "").trim();
   const cfg = loadConfig(effectivePath ? { configFile: effectivePath } : {});
   const merged = mergeServerCatalogs(cfg);
+  const advertised = buildClientChannels(cfg.channels, cfg.squarePort);
+  const squareEntry = advertised.find((ch) => ch.isSquare);
   const lines = [
     `Config OK${effectivePath ? ` (${effectivePath})` : " (built-in defaults + env)"}`,
     `publicIp      : ${cfg.publicIp}`,
@@ -389,6 +392,7 @@ export function runCheckConfig(configPath?: string): string {
     `chargeUrl     : ${cfg.chargeUrl || "(empty)"}`,
     `motd          : ${cfg.motd}`,
     `channels      : ${cfg.channels.length} (${cfg.channels.map((c) => `#${c.id}:${c.name}`).join(", ")})`,
+    `squareEntry   : ${squareEntry ? `#${squareEntry.id} ${advertised === cfg.channels ? "configured" : "implicit"}; advertised=${advertised.length}` : "unavailable (channel table full)"}`,
     `shopItems     : ${merged.shopItems.length} (+${cfg.extraShopItems.length} override/extra)`,
     `maps          : ${merged.maps.length} (+${cfg.extraMaps.length} override/extra)`,
     `packages      : ${merged.packageMap.size} bundles / ${merged.packages.length} entries (+${cfg.extraPackages.length} override/extra)`,

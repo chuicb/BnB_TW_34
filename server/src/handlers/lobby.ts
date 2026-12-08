@@ -322,21 +322,22 @@ export function handleRequestMarketRedirect(world: WorldState, session: ClientSe
 export function handleRequestSquareRedirect(world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated || !session.primary || session.roomId !== null || session.channelId <= 0) return;
   if (!world.allowQueryBurst(session.primary.account.id)) return;
-  const sq = world.config.channels.find((c) => c.isSquare);
-  const levelOk = !sq || session.players.every((pl) => {
+  const sq = world.getSquareChannel();
+  const wire = sq && channelWireIdentity(world.clientChannels, sq.id);
+  const levelOk = !!sq && session.players.every((pl) => {
     const level = world.db.getCharacterById(pl.character.id)?.level ?? pl.character.level;
     return level >= sq.minLevel && level <= sq.maxLevel;
   });
-  // Even the no-config fallback is the same bounded, shared Square service.
-  if (!levelOk || !world.canEnterSquare(session, session.players)) {
+  // Without a resolvable advertised entry, fail closed before mutating any tokens.
+  if (!sq || !wire || !levelOk || !world.canEnterSquare(session, session.players)) {
     // sub_4E789C: u8 0 -> SquareErrCannotConnect without mutating authTokens or kicking from lobby.
     const deny = PacketWriter.withOpcode(373, 3);
     deny.u8(0);
     session.send(deny);
     return;
   }
-  const sqId = sq?.id ?? 99;
-  const sqType = sq?.channelType ?? 120;
+  const sqId = sq.id;
+  const sqType = sq.channelType;
   const curCh = world.getChannel(session.channelId);
   // Sync auth token target so subsequent C->S 6 on Square socket carries channelType=120 (sub_4C42FB extra u16),
   // while preserving the player's real channel for returning to lobby or accepting Square PK / room shortcuts.
@@ -356,11 +357,8 @@ export function handleRequestSquareRedirect(world: WorldState, session: ClientSe
   session.prevRoomKey = 0;
   const w = PacketWriter.withOpcode(373, 3);
   w.u8(1); // v3 == 1 ok
-  const wire = channelWireIdentity(world.config.channels, sqId);
-  // A configured entry must resolve through sub_65D050; the legacy no-entry
-  // fallback remains best-effort until a Square entry is present in the client list.
-  w.u8(wire?.group ?? sqType);
-  w.u32(wire?.ordinal ?? sqId);
+  w.u8(wire.group);
+  w.u32(wire.ordinal);
   w.u32(ipv4ToHostU32(world.config.publicIp)); // host-order IPv4 (client calls htonl!)
   w.u16(world.config.squarePort);
   session.send(w);

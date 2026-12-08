@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Socket } from "bun";
-import { channelWireIdentity } from "../src/codec/channelIdentity.ts";
+import { buildClientChannels, channelWireIdentity } from "../src/codec/channelIdentity.ts";
 import { encodeCp950, hasUnencodableCp950, truncateCp950 } from "../src/codec/cp950.ts";
 import { oleDateToUnixMs, PacketReader, PacketWriter, unixMsToOleDate } from "../src/codec/packet.ts";
 import { decodeSmartStream, SmartStreamReader, SmartStreamWriter } from "../src/codec/smartStream.ts";
@@ -401,13 +401,13 @@ async function loginAndEnterChannel(
   const chStream = decodeSmartStream(p10.reader.smartStream());
   expect(p10.reader.remaining).toBe(0);
   const sr = new SmartStreamReader(chStream.raw);
-  expect(sr.u16()).toBe(srv.config.channels.length);
+  expect(sr.u16()).toBe(srv.world.clientChannels.length);
   expect(sr.str()).toBe("自由頻道 1");
 
   // S->C 12 (sub_65D0EF): u16 chCnt + chCnt * u16 userCount
   const p12 = await lc.waitOpcode(12);
   const chCnt = p12.reader.u16();
-  expect(chCnt).toBe(4);
+  expect(chCnt).toBe(srv.world.clientChannels.length);
   for (let i = 0; i < chCnt; i++) p12.reader.u16();
   expect(p12.reader.remaining).toBe(0);
 
@@ -37911,8 +37911,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(r74.u8()).toBe(10); // Square
       const reportedChId = r74.u32();
       const reportedChName = r74.str();
-      expect(reportedChId).toBe(0); // must NOT leak channel 1 battle room
-      expect(reportedChName).toBe("");
+      expect(reportedChId).toBe(srv137.world.getSquareChannel()!.id); // not the battle room's channel
+      expect(reportedChName).toBe(srv137.world.getSquareChannel()!.name);
       expect(r74.u16()).toBe(0); // roomId cleared for Square state
       expect(r74.str()).toBe(""); // roomTitle cleared for Square state
 
@@ -44391,6 +44391,14 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     const cfg = loadConfig({ dbPath: ":memory:", assetsDir: "", metricsPort: -1 });
     const channels = Array.from({ length: 1025 }, (_, i) => ({ ...cfg.channels[0]!, id: i + 1 }));
     expect(() => encodeChannelListStream(channels.slice(0, 1024))).not.toThrow();
+    const almostFull = channels.slice(0, 1023);
+    const withImplicit = buildClientChannels(almostFull, 3842);
+    expect(withImplicit.length).toBe(1024);
+    expect(withImplicit[1023]!.id).not.toBe(99); // 99 already exists
+    expect(withImplicit[1023]!.isSquare).toBe(true);
+    const fullWithSquare = channels.slice(0, 1024);
+    fullWithSquare[1023] = { ...fullWithSquare[1023]!, isSquare: true, maxUsers: 100 };
+    expect(buildClientChannels(fullWithSquare, 3842)).toBe(fullWithSquare);
     expect(() => encodeChannelListStream(channels)).toThrow(/1024/);
     expect(() => parseExternalConfigJson(JSON.stringify({ channels }), 3840, 3842)).toThrow(/1024/);
     expect(parseExternalConfigJson(JSON.stringify({ channels: channels.slice(0, 1024) }), 3840, 3842).channels!.length).toBe(1024);
@@ -44444,5 +44452,78 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(new Set([readPlayer(snapshot, true), readPlayer(snapshot, true)])).toEqual(new Set([a.nickname, b.nickname]));
       expect(snapshot.remaining).toBe(0);
     } finally { for (const c of clients) c.close(); srv164.stop(); }
+  });
+  test("187) Phase 165: unconfigured Square has an advertised, collision-free redirect", async () => {
+    const cfg = loadConfig({ bindHost: "127.0.0.1", publicIp: "127.0.0.1", loginPort: 0,
+      loginUdpPort: 0, channelPort: 0, shopPort: 0, squarePort: 0, udpRelayPort: 0,
+      metricsPort: -1, dbPath: ":memory:", assetsDir: "", autoRegister: true,
+      rateLimits: { maxQueriesPerWindow: 0 } });
+    cfg.channels[3] = { ...cfg.channels[3]!, id: 99 }; // legacy sentinel collides with a real battle channel
+    const srv165 = await startBnbServer(cfg);
+    const clients: TestClient[] = [];
+    try {
+      const stream = new SmartStreamReader(decodeSmartStream(srv165.world.channelListStream.encoded).raw);
+      expect(stream.u16()).toBe(5);
+      const rows: Array<{ id: number; type: number; group: number }> = [];
+      for (let i = 0; i < 5; i++) {
+        stream.str(); const id = stream.u16(); const type = stream.u8(); const group = stream.u8();
+        stream.u16(); for (let j = 0; j < 4; j++) stream.u8();
+        stream.u16(); stream.u16(); stream.u8(); stream.u8(); rows.push({ id, type, group });
+      }
+      const virtual = rows[4]!;
+      expect(virtual.id).not.toBe(99);
+      expect(virtual.type).toBe(120);
+      const pl = await loginAndEnterChannel(srv165, "p165_default", "pass1234");
+      clients.push(pl.chClient);
+      pl.chClient.send(PacketWriter.withOpcode(388, 2));
+      const r = (await pl.chClient.waitOpcode(373)).reader;
+      expect(r.u8()).toBe(1);
+      const group = r.u8(); const ordinal = r.u32();
+      const sameGroup = rows.filter((row) => (row.group === 18 ? 10 : row.group) === group);
+      expect(sameGroup[ordinal]).toEqual(virtual); // emulate client sub_65D050
+      expect(r.u32()).toBe(0x7f000001);
+      expect(r.u16()).toBe(srv165.ports.squareTcp);
+      expect(srv165.world.authTokens.get(pl.authKey)!.targetChannelId).toBe(virtual.id);
+      const sq = await TestClient.open(srv165.ports.squareTcp);
+      clients.push(sq);
+      sq.send(PacketWriter.withOpcode(6, 2).u8(1).str(pl.nickname).u32(pl.authKey));
+      await sq.waitOpcode(327);
+      const session = srv165.world.findOnlineOnService(srv165.db.getCharacterByNickname(pl.nickname)!.id, "square")!;
+      expect([session.channelId, session.channelType]).toEqual([virtual.id, 120]);
+      const chSession = srv165.world.findOnlineOnService(srv165.db.getCharacterByNickname(pl.nickname)!.id, "channel")!;
+      sendChannelUserCounts(srv165.world, chSession);
+      const counts = (await pl.chClient.waitOpcode(12)).reader;
+      expect(counts.u16()).toBe(5);
+      for (let i = 0; i < 4; i++) counts.u16();
+      expect(counts.u16()).toBe(1);
+      sq.send(PacketWriter.withOpcode(389, 2));
+      await sq.waitOpcode(13);
+      expect(srv165.world.authTokens.get(pl.authKey)!.targetChannelId).toBe(1);
+    } finally { for (const c of clients) c.close(); srv165.stop(); }
+  });
+  test("188) Phase 165: a full 1024-entry channel table fails closed without a Square redirect", async () => {
+    const cfg = loadConfig({ bindHost: "127.0.0.1", publicIp: "127.0.0.1", loginPort: 0,
+      loginUdpPort: 0, channelPort: 0, shopPort: 0, squarePort: 0, udpRelayPort: 0,
+      metricsPort: -1, dbPath: ":memory:", assetsDir: "", autoRegister: true,
+      rateLimits: { maxQueriesPerWindow: 0 } });
+    cfg.channels = Array.from({ length: 1024 }, (_, i) => ({ ...cfg.channels[0]!, id: i + 1 }));
+    const srv165 = await startBnbServer(cfg);
+    const clients: TestClient[] = [];
+    try {
+      expect(srv165.world.clientChannels.length).toBe(1024);
+      expect(srv165.world.getSquareChannel()).toBeUndefined();
+      const pl = await loginAndEnterChannel(srv165, "p165_full", "pass1234");
+      clients.push(pl.chClient);
+      const tok = srv165.world.authTokens.get(pl.authKey)!;
+      const original = [tok.targetChannelId, tok.targetChannelType];
+      pl.chClient.send(PacketWriter.withOpcode(388, 2));
+      expect((await pl.chClient.waitOpcode(373)).reader.u8()).toBe(0);
+      expect([tok.targetChannelId, tok.targetChannelType]).toEqual(original);
+      const sq = await TestClient.open(srv165.ports.squareTcp);
+      clients.push(sq);
+      sq.send(PacketWriter.withOpcode(6, 2).u8(1).str(pl.nickname).u32(pl.authKey));
+      expect((await sq.waitOpcode(14)).reader.u8()).toBe(2);
+      expect(srv165.world.squarePlayers.size).toBe(0);
+    } finally { for (const c of clients) c.close(); srv165.stop(); }
   });
 });

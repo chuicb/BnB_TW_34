@@ -924,10 +924,10 @@ export function sendServerList(world: WorldState, session: ClientSession, forceU
 /** S->C 12 (sub_65D0EF: u16 chCnt, chCnt * u16 userCount). */
 export function sendChannelUserCounts(world: WorldState, session: ClientSession): void {
   const p12 = PacketWriter.withOpcode(12, 3);
-  const count = Math.min(0xffff, world.config.channels.length);
+  const count = world.clientChannels.length;
   p12.u16(count);
   for (let i = 0; i < count; i++) {
-    const ch = world.config.channels[i]!;
+    const ch = world.clientChannels[i]!;
     const users = ch.isSquare ? world.countSquarePlayers() : world.countChannelUsers(ch.id);
     p12.u16(Math.max(0, Math.min(0xffff, users)));
   }
@@ -947,7 +947,7 @@ export function handleSelectChannel(world: WorldState, session: ClientSession, r
   if (r.remaining < 5) return;
   const chType = r.u8(); // selection group, not gameplay channelType
   const chId = r.u32(); // zero-based ordinal among channels in that group
-  const ch = findChannelByWireIdentity(world.config.channels, chType, chId);
+  const ch = findChannelByWireIdentity(world.clientChannels, chType, chId);
   const inPlayingMatch =
     session.roomId !== null &&
     Boolean(world.getRoom(session.roomChannelId ?? session.channelId, session.roomId)?.isPlaying);
@@ -1155,8 +1155,8 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
     // Validate before removing an existing slot or evicting duplicate sessions. This
     // also applies to the direct Square fallback when no channel is configured.
     const selected = world.getChannel(targetChannelId);
-    const sqDef = selected?.isSquare ? selected : world.config.channels.find((c) => c.isSquare);
-    const levelOk = !sqDef || authed.every(
+    const sqDef = selected?.isSquare ? selected : world.getSquareChannel();
+    const levelOk = !!sqDef && authed.every(
       (pl) => pl.character.level >= sqDef.minLevel && pl.character.level <= sqDef.maxLevel,
     );
     if (!levelOk || !world.canEnterSquare(session, authed)) {
@@ -1219,9 +1219,11 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
   }
   if (session.service === "square") {
     const selected = world.getChannel(targetChannelId);
-    const sq = selected?.isSquare ? selected : world.config.channels.find((c) => c.isSquare);
-    session.channelId = sq?.id ?? 99;
-    session.channelType = sq?.channelType ?? 120;
+    const sq = selected?.isSquare ? selected : world.getSquareChannel();
+    // The same entry was checked above, before any session cleanup.
+    if (!sq) return;
+    session.channelId = sq.id;
+    session.channelType = sq.channelType;
     sendSquareBootstrap(world, session, squareSlot);
     return;
   }

@@ -1,7 +1,23 @@
 import type { ChannelDef } from "../config.ts";
+import { MAX_SQUARE_PLAYER_SLOTS } from "./clientLimits.ts";
 
 /** sub_65D3FB allocates exactly 1024 channel entries on the client. */
 export const MAX_CLIENT_CHANNELS = 1024;
+
+/** Advertise the existing Square fallback so the client's sub_65D050 can resolve it. */
+export function buildClientChannels(channels: ChannelDef[], squarePort: number): ChannelDef[] {
+  if (channels.some((ch) => ch.isSquare) || channels.length >= MAX_CLIENT_CHANNELS) return channels;
+  const ids = new Set(channels.map((ch) => ch.id));
+  let id = 99;
+  if (ids.has(id)) {
+    id = 65535;
+    while (ids.has(id)) id--;
+  }
+  return [...channels, {
+    id, name: "祕密花園", serverGroup: 120, channelType: 120,
+    maxUsers: MAX_SQUARE_PLAYER_SLOTS, minLevel: 0, maxLevel: 999, port: squarePort, isSquare: true,
+  }];
+}
 
 /** CA.exe sub_65D027 maps selection group 18 to 10. */
 export function channelWireGroup(channel: ChannelDef): number {

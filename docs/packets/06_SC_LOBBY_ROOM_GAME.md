@@ -31,9 +31,9 @@
 | `289` | `0x0121` | `sub_4EA99E` | `str userName, u32 cnt, cnt × u32 itemId` | 市集拍賣道具到期通知 |
 | `290` | `0x0122` | `sub_4EAC8B` | `str userName, u32 cnt, cnt × (u32 itemId, u32 earnedLucci)` | 市集拍賣道具售出通知 |
 | `366` | `0x016E` | `sub_4E3305` | *(empty)* | 狀態重設（`+1516 = 1`） |
-| `373` | `0x0175` | `sub_4E789C` | `u8 code`：`1`=`u8 selectionGroup, u32 groupOrdinal, u32 ipv4, u16 port`（建立廣場連線；有配置 Square 頻道時按頻道表映射）；其餘顯示 `SquareErr*` | **進入廣場伺服器位址回覆**（對應 `C→S 388`） |
+| `373` | `0x0175` | `sub_4E789C` | `u8 code`：`1`=`u8 selectionGroup, u32 groupOrdinal, u32 ipv4, u16 port`（建立廣場連線；按已公布的 Square 頻道表項映射）；其餘顯示 `SquareErr*` | **進入廣場伺服器位址回覆**（對應 `C→S 388`） |
 
-> 本服廣場轉移前以共用 Square 最小容量與帳號數預檢；容量不足回 `373 code=0`，且不變更 token。最終 `C→S 6` 仍重新檢查，避免轉移期間容量變動。未配置 Square 時舊的後備轉址沒有對應的客戶端頻道表項，其原版客戶端可用性尚未證實。
+> 本服廣場轉移前以共用 Square 最小容量與帳號數預檢；容量不足回 `373 code=0`，且不變更 token。最終 `C→S 6` 仍重新檢查，避免轉移期間容量變動。未配置 Square 且頻道表少於 1024 項時，啟動時增補可解析的隱含廣場項目；表已滿則拒絕轉址與直接廣場認證。原版 Windows 客戶端實測仍待完成。
 
 > `CLobbyStage` 在呼叫 `CChatStage` 後亦針對 `64`（刷新人物外觀）、`196`（刷新水球預覽）、`208`（顯示公會申請拒絕等狀態）、`299`（公會解散刷新）做額外 UI 更新。
 

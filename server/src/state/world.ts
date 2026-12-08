@@ -4,6 +4,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { buildClientChannels } from "../codec/channelIdentity.ts";
 import { effectiveSquareCapacity, MAX_SQUARE_PLAYER_SLOTS } from "../codec/clientLimits.ts";
 import type { EncodedSmartStream } from "../codec/smartStream.ts";
 import { isExchangeChannel, isTenSlotChannel, TW_TZ_OFFSET_MS } from "../codec/structs.ts";
@@ -288,6 +289,9 @@ export function foldAsciiLower(s: string): string {
 export class WorldState {
   public readonly config: ServerConfig;
   public readonly db: GameDatabase;
+  /** Advertised entries, including the implicit Square fallback when there is room. */
+  public readonly clientChannels: ChannelDef[];
+  private readonly implicitSquare: ChannelDef | undefined;
 
   /** Pre-built cached SmartStreams ready to send on wire. */
   public readonly channelListStream: EncodedSmartStream;
@@ -443,6 +447,8 @@ export class WorldState {
   constructor(config: ServerConfig, db: GameDatabase) {
     this.config = config;
     this.db = db;
+    this.clientChannels = buildClientChannels(config.channels, config.squarePort);
+    this.implicitSquare = this.clientChannels === config.channels ? undefined : this.clientChannels.at(-1);
     this.logger = createLogger({ format: config.logFormat, verbose: config.verbose });
 
     const merged = mergeServerCatalogs(config);
@@ -458,7 +464,7 @@ export class WorldState {
     this.eggPool = merged.eggPool;
     this.stackableItemIds = buildStackableItemIds(this.shopItems, config.economy.stackConsumables);
 
-    this.channelListStream = encodeChannelListStream(config.channels);
+    this.channelListStream = encodeChannelListStream(this.clientChannels);
     this.mapListStream = encodeMapListStream([...this.maps]);
     this.itemCatalogStream = encodeItemCatalogStream([...this.shopItems]);
     this.shopStockStream = encodeShopStockStream([...this.shopItems]);
@@ -538,7 +544,7 @@ export class WorldState {
       }
     }
     const activeSquarePlayers = this.countSquarePlayers();
-    const channels = this.config.channels.map((ch) => ({
+    const channels = this.clientChannels.map((ch) => ({
       id: ch.id,
       name: ch.name,
       users: ch.isSquare ? activeSquarePlayers : this.countChannelUsers(ch.id),
@@ -646,7 +652,12 @@ export class WorldState {
   }
 
   public getChannel(channelId: number): ChannelDef | undefined {
-    return this.config.channels.find((c) => c.id === channelId);
+    return this.config.channels.find((c) => c.id === channelId) ??
+      (this.implicitSquare?.id === channelId ? this.implicitSquare : undefined);
+  }
+
+  public getSquareChannel(): ChannelDef | undefined {
+    return this.config.channels.find((c) => c.isSquare) ?? this.implicitSquare;
   }
 
   public allocateAuthKey(): number {
