@@ -199,6 +199,7 @@ export function handlePlaceBomb(world: WorldState, session: ClientSession, r: Pa
 
   const mapSeq = r.u16();
   const ownerSlot = r.u8();
+  if (ownerSlot >= TW_V34_BATTLE_BOMBER_SLOTS) { world.metrics.mapTileRejected++; return; }
   if (!canControlSlot(room, session, ownerSlot)) return;
   const owner = room.slots[ownerSlot];
   if (!owner || !owner.alive) return;

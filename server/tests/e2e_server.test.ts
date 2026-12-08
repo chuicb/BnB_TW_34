@@ -43370,6 +43370,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       u1.chClient.send(PacketWriter.withOpcode(134, 2).u8(116).u32(10).u32(0).u8(1).u8(2));
       await pingSync(u1.chClient);
       expect(srv.db.getCharacterById(u1Row0.id)!.lucci).toBe(u1Row0.lucci);
+      
+      // Impersonate owner slot 8 on C->S 107
+      u1.chClient.send(PacketWriter.withOpcode(107, 3).u16(55).u8(8).u32(1).u8(3).u8(3).u8(1).u8(0));
       u1.chClient.send(PacketWriter.withOpcode(134, 2).u8(115).u32(10).u32(0).u8(1).u8(2));
       const s173 = (await u2.chClient.waitOpcode(173)).reader;
       expect(s173.u8()).toBe(115); // item type
@@ -43397,8 +43400,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(s147.u8()).toBe(1);
       expect([s147.u8(), s147.u16(), s147.u16()]).toEqual([249, 5, 6]);
 
-      // Exact counter delta across all 10 non-strict rejections
-      expect(srv.world.metrics.mapTileRejected - rej0).toBe(10);
+      // Exact counter delta across all 11 non-strict rejections (including CS 107 slot >= 8)
+      expect(srv.world.metrics.mapTileRejected - rej0).toBe(11);
 
       // (4) S->C 342 broadcastSquareItemDrops bounds & 49-item batch cap (both non-strict and strict square01 49x37)
       const sqAuth = await loginAndEnterChannel(srv, "p159_sq1", "pass1234", 1);
@@ -44737,6 +44740,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         expect(local.world.mapDestructibleGrids.size).toBe(0);
         const ping = async (cli: TestClient) => { cli.send(PacketWriter.withOpcode(13, 2)); await cli.waitOpcode(18); };
         const rejectedBefore = local.world.metrics.mapTileRejected;
+
         if (scenario === "dart") {
           const dart = (dir: number) => PacketWriter.withOpcode(121, 2)
             .u8(0).u16(120).u16(160).u8(dir).u16(80);

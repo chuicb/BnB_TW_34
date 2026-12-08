@@ -4,7 +4,7 @@
 
 本輪對照 `server/src`（37 個 TypeScript 檔）、`handlers/router.ts`、兩份 C→S 協定文件、`CA.exe.c` 的相關讀寫函式，以及既有自動測試。這是目前**已辨識的問題／風險清單**，不是對整個反編譯客戶端的形式驗證，也不表示列外沒有缺陷。
 
-以「可獨立追蹤的審查項目」分組，本表共 **29 項：15 項已修（Phase 166、167 各 3 項，168、171 各 2 項，169、170、172、173、174 各 1 項）、8 項未完成／整合限制、3 類刻意保留的常數、3 項部署／信任邊界**。分組數不是所有 bug 或所有數字字面值的總數。未完成項不應被計入已實作功能。
+以「可獨立追蹤的審查項目」分組，本表共 **29 項：15 項已修（Phase 166、167 各 3 項，168、171 各 2 項，169、170、172、173、174/175 各 1 項）、8 項未完成／整合限制、3 類刻意保留的常數、3 項部署／信任邊界**。分組數不是所有 bug 或所有數字字面值的總數。未完成項不應被計入已實作功能。
 
 交叉檢查：從 `03_CS_GENERAL_AND_GAME.md` 的標題及 `04_CS_EXTENDED.md` 的表格抽取，共有 **235 個不同 C→S opcode**，與 router 的 **235 個數字 case** 相符，無文件有而 router 沒有的編號。然而部分 case 刻意忽略，部分只回覆相容資料；**有 case 不等於完整實作**。235 包含未使用的 C→S 119 說明；扣除該項後為文件索引所列的 234 個活躍 opcode（一般／核心 120 + 擴充 114）。不要把含保留條目的靜態計數誤認為額外已完成的功能。
 
@@ -44,9 +44,10 @@
 | 27 | 缺陷：Phase 173 已修 | `sub_546C4F` / `sub_608738` 分別產生 ItemAttr 類型，SC 173 `sub_51788F` 與 SC 182 `sub_531842` 將第一個 byte 作 item type、第二個作 box ID，經 `sub_52677D` → `sub_608780`、`sub_45F7B9` 分別索引 CItemBoxMan／ItemAttr。舊程式卻送出 `(分配的 ItemAttr ID, incoming type)`，造成道具類型錯誤並允許 SC 173 非法 item type。現送 `(incoming type <116, 分配 box ID 1..249)`；#200 在 ID=200、type=37/44 下驗證欄位與 116 拒絕。舊「134 kind <250／173、182 ID <116」敘述已被推翻。 |
 | 28 | 功能／信任邊界：未完成 | 掉落 box ID 由 shared `nextBombId` 模 249 分配，尚未維護全場活躍道具的完整佔用表；迴繞可能重用尚在場的 ID。CS 134 Lucci 入帳及地圖掉落也仍依 client/host 回報與重建設定，未證明符合原版拾取時機與完整防重放規則。完成前需追蹤生成、拾取、銷毀與離場生命週期並重建權威來源，不能宣稱完全權威或無重複衝突。 |
 
-| 29 | 缺陷：Phase 174 已修 | Battle CS 107 與 Square CS 369 extension 的完整拋球尾段原本未驗證方向。SC 140 `sub_5186CA`／SC 340 `sub_5E8DB5` 均經 `sub_50E0DF → sub_446FE0` 保存方向，`sub_447392` 後續直接用其索引方向表；非法方向可能造成客戶端越界。現在兩處均在配置 ID、建立水球／timer 之前拒絕 4..255，無需 collision assets。#201 及擴充 #191 分別驗證 252 個非法值與 0..3 合法值；修前分別建立 64 個 battle bombs、16 個 Square timers。Square stock sender 不含此 extension，測試不宣稱原版 sender 會傳送它。 |
+| 29 | 缺陷：Phase 174 / 175 已修 | Battle CS 107 與 Square CS 369 extension 的完整拋球尾段原本未驗證方向。SC 140 `sub_5186CA`／SC 340 `sub_5E8DB5` 均經 `sub_50E0DF → sub_446FE0` 保存方向，`sub_447392` 後續直接用其索引方向表；非法方向可能造成客戶端越界。現在兩處均在配置 ID、建立水球／timer 之前拒絕 4..255，無需 collision assets。#201 及擴充 #191 分別驗證 252 個非法值與 0..3 合法值；修前分別建立 64 個 battle bombs、16 個 Square timers。Square stock sender 不含此 extension，測試不宣稱原版 sender 會傳送它。另外 CS 107 原先在 `handlePlaceBomb` 未強制限制 ownerSlot < 8（`sub_50D35D L254059` 在 `slot >= 8` 時回傳 `0`，`sub_5186CA` 讀取 `0`，產生無效水球）。現一併補齊，並於 #176 增加 `slot >= 8` 拒絕測試。 |
 
-## Phase 174 驗證
+
+## Phase 174 / 175 驗證
 
 - 完整回歸：**221 pass / 0 fail / 48,758 expect()**（Bun 1.4.5、3 個測試檔）；typecheck、check-config（Fx 地圖／theme **12/12**）、`git diff --check` 通過。
 - #201 與 #191 同時覆蓋無 assets／完整合法尾段及拒絕時狀態不變；測試為合成 client，非 Windows 實測。
