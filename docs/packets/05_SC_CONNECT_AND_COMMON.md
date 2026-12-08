@@ -102,6 +102,7 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 
 | Opcode | Hex | Stage | 處理函式 | 欄位（opcode 後） | 說明 |
 |---|---|---|---|---|---|
+| `4` | `0x0004` | Login | `sub_5D5042` | `u8 code` (0=成功), `[20-field TW player info]` | **登入驗證結果**（對應 `C→S 2` / `31`） |
 | `5` | `0x0005` | Login | `sub_5D2FD8` | `u8 status`（`0`=可用 `ErrIdOk`, `1`=已存在 `ErrAlreadyId`, 其他=`ErrInCheckingId`；JP `status==0` 多 `u8`） | 檢查帳號重複結果 |
 | `6` | `0x0006` | Login | `sub_5D4D12` | `u8 status`（`0`=成功, `1`=已存在, 其他=`ErrInRegisteringId`） | 註冊／建角結果 |
 | `7` | `0x0007` | SelectServer / Lobby / Session / Credit | `5D7652`, `4E75E8`, `4D9281`, `4D4B07`, `4D861A` | `u8 code`：<br>**SelectServer**：`1`（或非下列錯誤碼）接 `u8 selectionGroup, u32 groupOrdinal, u32 ipv4, u16 port`；`0`=ErrCannotConnect, `2`=PremiumRecommend, `4`=ErrVersionMisMatch, `5`=ErrServerNotActive, `11`=ErrCheckingServer, `12`=AdultOnlyCh, `13`=NexClubRegNotice, `14`=`str customMsg`, `15`=TournamentAlreadyStarted, `16`=2PCannotEnterTournament, `17`=TournamentChannelChecking<br>**Lobby/Session**：`u8 ok`（`!=0` 接 `u8 selectionGroup, u32 groupOrdinal, u32 ipv4, u16 port`） | **頻道／伺服器轉移位址回覆**（收到後連向新 IP:Port 並送 `C→S 6`） |
@@ -111,11 +112,18 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | `12` | `0x000C` | CStage / Login / SelectServer / Square | `65D0EF`, `5D24FD`, `5D7499`, `5E9BA6` | `u16 channelCount`, `channelCount × u16 userCount` | **各頻道即時在線人數更新** |
 | `13` | `0x000D` | CStage (`+192`) | `4DB6BE` / `4E31A0` | `u8 flag17` *(TW=啟)*, `u8 flag23` *(TW=啟)*, `u8 chFlagA`, `u8 chFlagB` | 頻道功能開關（轉蛋／市集／狀態） |
 | `14` | `0x000E` | CStage (`+200`) | `4DAAC6` | *(tiny no-op)* | 保留 |
+| `26` | `0x001A` | Lobby | `sub_4D9578` | `u16 mapSeq, u16 mapCode, u8 count, count×(u8 subY, u8 subX, u8 colorIdx, u8 slot)` | 廣播大廳預覽畫布繪圖（對應 `C→S 35`） |
+| `27` | `0x001B` | Lobby | `sub_4D976A` | `u8 slot, u16 mapSeq, u16 mapCode` | 大廳畫布清空（對應 `C→S 36`） |
+| `28` | `0x001C` | Lobby | `sub_4D9842` | `u16 mapSeq, u16 mapCode, u8 width, u8 height, width×height×u8 pixels` | 畫布完整狀態還原（對應 `C→S 37`） |
 | `15` | `0x000F` | SelectServer / Lobby | `5D81AD`, `4E7D9E` | *(empty)* | 提示 `"GuildUserOnly"` 並退回 |
 | `39..45` | `0x27..0x2D` | LoginChina | `5CF04C, 5CCEAC, 5CE66D/8B9/C84` | CN 專用二級安全碼／註冊流程（TW 不進入 `CLoginStageChina`） | — |
 | `57` | `0x0039` | Login | `sub_5D2565` | `u8 code`, `str msg` | 登入訊息通知 |
 | `59` | `0x003B` | Login | `sub_5D59B3` | *`[HasFlag(11) TW=停用]`* `u8 code` (`0`=`str, str`) | 密碼變更回覆 |
 | `60` | `0x003C` | LoginChina | `sub_4AFEBF` | `u8 ok` | CN 驗證對話框結果 |
+| `64` | `0x0040` | Shop | `sub_61D6AF` | `SmartStream` (無 `u32` 版本前綴) | 道具屬性清單更新（`CItemAttr`） |
+| `65` | `0x0041` | Shop | `sub_6182B2` | `SmartStream` | 商場上架商品清單（`fxstock.ini`，對應 `C→S 280`） |
+| `66` | `0x0042` | Shop | `sub_61852D` | `SmartStream` | 禮包內容映射表（`packagemap.ini`，對應 `C→S 258`） |
+| `73` | `0x0049` | CStage | `sub_4374A5` | `CTypedPacket` (`PUserInfoResult`) | 玩家詳細資料查詢回覆（對應 `C→S 66`） |
 | `357..359` | `0x165..0x167` | LoginChina | `5CF2CD, 5CF44A, 5D0728` | `357`: `u8 idx, 3×u8 coord`；`358`: `2×(u8 has, [u8, 3×u8])`；`359`: E-Key 挑戰 | CN 密保卡／E-Key 驗證請求 |
 
 > 頻道 SmartStream 每項 `name, u16 id` 後的兩個 `u8` 依 `sub_65D2A1 → sub_65D144` 分別是 **遊戲 channelType**（`sub_62132B`）及 **selectionGroup**（`sub_65D027`，`18` 映為 `10`）。`C→S 5`／`S→C 7` 使用 group 與同組零起始序號，由 `sub_65D050` 反查；非內部 id。`CChannelInfo::sub_65D3FB` 配置 1024 項，本服拒絕超過上限的設定。
@@ -131,6 +139,9 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | `19` | `0x0013` | `CStage::sub_4DC534` (`+220`) → `676FA7` | `u8 cnt`, `cnt × (u16 level, u8(676879), u32(676895), u8(6768B1), u8(60F067), u32 lucci, u32 vipHours, u8 vipPass, u32 permId, u8 charId[12=rand], u16(60D76B), u8(60D785), u8 walletMult[1→3M上限], str(676F6B), u8 coupleRingLv[+560], u8 coupleState[+562], u32(676BB6))`, `u32(676BD0)` *(`HasFlag(46)` TW=啟，迴圈外僅 1 個)* | **登入角色數值總表（`CUserInfoMan`）** |
 | `21` | `0x0015` | `CStage::sub_4E01B6` (`+212`) | `u8 type`：`0`=`str notice`；`1`=`u32 mins`（天梯頻道關閉倒數）；`2`=`u32 mins`（擂台賽即將開始） | 系統全頻公告／倒數提示 |
 | `31` | `0x001F` | `4DD50A` / `4E7C49` (`+224`) | `u8 code`；`0`=`str msg`（Lobby 額外處理 `code==3` 接 `u16`） | 伺服器彈窗／強制登出訊息 |
+| `35` | `0x0023` | Login | `sub_5D2411` | `u8 code` | Beanfun OTP 登入結果（對應 `C→S 4`） |
+| `36` | `0x0024` | Login | `sub_5D4E3A` | `u8 code` | 密碼二次確認要求 |
+| `37` | `0x0025` | Login | `sub_5D68B3` | `u8 status` | Auth 票證續期結果 |
 | `33` | `0x0021` | `sub_4779BB` / `5C441C` | `u8 errCode` (`0`=成功, `1`=NotExist, `2`=PWNotMatch, `3`=BlackByFail 10分, `4`=Warning, `5`=ParentAuthen, `6`=StolenSSN, `7`=Failed, `8`=Admin) | 二次帳密驗證結果（對應 `C→S 29`） |
 | `48` | `0x0030` | `sub_4BF108` (`'0'`) | `while (pos < len) { ... }`（可送**空封包**，迴圈讀至封包尾） | 權限管理員（`CPermissionMan`）旗標 |
 | `50` | `0x0032` | `sub_4DBDE4` (SelectServer) | `u32 a, u32 b` | 伺服器時間／狀態更新 |
@@ -164,7 +175,15 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | `235` | `0x00EB` | `sub_4DBDE4` | `u32 a, u32 b` | 時間／活動參數同步 |
 | `237` | `0x00ED` | `sub_4DC567` | `u16 cnt, cnt × (u16, u16, u16, u16)` | 活動／排行數值表 |
 | `240` | `0x00F0` | `sub_4C5168` (`L175570`) | `u8 cnt`（**上限 3**，寫入 `CUserMap+8388` 固定 3 格）, `cnt × UserSummary` | 大廳前 3 名排行／頒獎台（對應 `C→S 299`） |
-| `242..245` | `0xF2..0xF5` | `sub_49CFD2` | `242`: `49C1ED` (`u8 code`: `10`=成功, `11`=無此ID, `12`=不可寄給自己, `13`=長度錯誤, `14`=信箱已滿, `17`=Lucci不足)<br>`243`: `49CDCF` (`u8 code==15, u8 cnt, cnt×(u32 id, str from, str msg, 4×u16 time, u8 isRead)`)<br>`244`: `497DFC` (`u8 ok`, 刪單筆，無尾隨 `u32`)<br>`245`: `497E13` (`u8 ok`, 刪全部) | **紙條系統回覆（Memo）**（對應 `C→S 300..303`） |
+| `242` | `0x00F2` | `sub_49C1ED` | `u8 code`: `10`=成功, `11`=無此ID, `12`=不可寄給自己, `13`=長度錯誤, `14`=信箱已滿, `17`=Lucci不足 | **寄送紙條結果**（對應 `C→S 300`） |
+| `243` | `0x00F3` | `sub_49CDCF` | `u8 code==15, u8 cnt, cnt×(u32 id, str from, str msg, 4×u16 time, u8 isRead)` | **信箱紙條列表**（對應 `C→S 301`） |
+| `244` | `0x00F4` | `sub_497DFC` | `u8 ok` | **單筆刪除結果**（對應 `C→S 302`） |
+| `245` | `0x00F5` | `sub_497E13` | `u8 ok` | **清空紙條結果**（對應 `C→S 303`）<br>`243`: `49CDCF` (`u8 code==15, u8 cnt, cnt×(u32 id, str from, str msg, 4×u16 time, u8 isRead)`)<br>`244`: `497DFC` (`u8 ok`, 刪單筆，無尾隨 `u32`)<br>`245`: `497E13` (`u8 ok`, 刪全部) | **紙條系統回覆（Memo）**（對應 `C→S 300..303`） |
+| `250` | `0x00FA` | `sub_63FA88` | `u8 cnt, cnt × (u8 has, [if has: u8 charId, str name], u16 annivDays)` | 情侶名單／狀態（對應 `C→S 306`） |
+| `251` | `0x00FB` | `sub_63DD3F` | `u8 targetIdx, str fromName, str msg, u8 ringType` | 收到情侶邀請對話框 |
+| `252` | `0x00FC` | `sub_63FD1D` | `u8 result, u8 playerIdx, str nameA, str nameB, u8 flag` | 情侶邀請最終結果／解除通知 |
+| `253` | `0x00FD` | `sub_63FC3C` | `u8 playerIdx, u8 code, str targetName` | 情侶邀請發送進度／錯誤回覆 |
+| `254` | `0x00FE` | `sub_63FCE9` | `u8 playerIdx` | 請求解除情侶回覆（無結果碼） |
 | `246` | `0x00F6` | `sub_66C92C` | `u8 unreadCount` | 新紙條未讀通知 |
 | `248` | `0x00F8` | `sub_4DBE62` / `5A45D7` | `u8 playerIdx, u32 questId`, *(若 `CStage` 須 `playerIdx < localCnt`)* `u32 recCnt, recCnt × raw(36)`（`sub_64AEF9`，`HasFlag(34)` TW=False）, `u8 hasActive`, `[if !=0: sub_64AC4E: u32 cnt, cnt × (u32 questId, u8 flag, 6 × u32 progress)]`（**`flag==0` 與 `flag!=0` 兩分支皆讀 `6 × u32`！**） | 任務進度同步 |
 | `250..254` | `0xFA..0xFE` | `63FA88, 63DD3F, 63FD1D, 63FC3C, 63FCE9` | `250`: 情侶總表 `u8 cnt, cnt×(u8 has, [u8 lv, str partner], u16 annivDays, [if !=0: str])`<br>`251`: 收到求婚 `u8 targetPlayerIdx, str fromName, str msg, u8 ringType`<br>`252`: 求婚結果 `u8 playerIdx, u8 resultCode, str partnerNick, str partnerAltId[, if code==13: u8 ringLevel(1..6)]`（**`playerIdx` 在前、`resultCode` 在後！** `13`=成功 `CoupleSuccess`、才讀尾端 `u8 ringLevel`；`15`=拒絕 `ProposeRejected`、`partnerAltId` 於 TW `HasFlag(1)` 供 `sub_63DE06` 查詢好友帳號，傳 `""` 會回退以 `partnerNick` 查詢；非 `13` 走 `sub_63ECE0` 且**無**尾端 `u8`）<br>`253`: 求婚送出回執／錯誤 `u8 playerIdx, u8 code, str targetName`（`2`=已送出待回覆並設 `this[pIdx+2]=1`；其餘進 `sub_63ECE0`：`1`=SystemChecking、`3`=CanNotPropose、`4`=InvalidID、`5`=CanNotProposeSelf、`6/8`=NotSameChennel、`7`=AlreadyCouple、`9`=CoupleRingNeeded、`10`=CanNotCoupleCouple、`11`=CanNotProposeCouple、`12`=CannotProposeToSquareUser、`14`=SystemError、`15`=ProposeRejected、`16`=SystemError2、`17`=ChangeCoupleGrade）<br>`254`: 分手通知 `u8 playerIdx`（**是本地玩家索引，非狀態碼！** 失敗／無情侶時勿送 `1`，以免誤清 2P 情侶） | **情侶系統（Couple）**（對應 `C→S 306..309`） |
