@@ -143,7 +143,7 @@
 | `337` | `0x0151` | `sub_5EDDA1` | `u16 slot, u8 flag` | 廣場角色旗標刷新 |
 | `338` | `0x0152` | `sub_5EDDCB` | `u16 slot, u32 guildId, str guildName` | 廣場角色公會刷新 |
 | `339` | `0x0153` | `sub_5E8705` | `u16 cnt, cnt × (u16 objId [1..0xFFFE], u8 flag, [if flag==0: u32 bombId])` | 廣場水球引爆同步（`objId` 嚴格迴繞於 `1..0xFFFE`，避開 `sub_50DFBD` `-1`/`0xFFFF` 哨兵與 `0`） |
-| `340` | `0x0154` | `sub_5E8DB5` | 同 S→C `140`（但開頭為 `u16 slot`，無 `u16 mapSeq`；`seqObjId` 嚴格 `1..0xFFFE`） | **廣場放置水球**（對應 `C→S 369`） |
+| `340` | `0x0154` | `sub_5E8DB5` | 同 S→C `140`（但開頭為 `u16 slot`，無 `u16 mapSeq`；`seqObjId` 嚴格 `1..0xFFFE` 且不與同時在場的廣場水球重複） | **廣場放置水球**（對應 `C→S 369`；`S→C 339` 引爆前保留 ID，碰到 u16／u32 迴繞時跳過仍被佔用的 ID） |
 | `341` | `0x0155` | `sub_5E98A9` | `u16 slot, u8 tileY, u8 tileX, u8 itemObjId, u8 itemId (<116), [if type∈{97,99}: u8 coinMult, u8 bonusFlag, u32 bonusVal]` | **廣場撿取道具**（對應 `C→S 370`；`itemId` 無條件限 `< 116`；官方金幣／寶物 `37..47`、`50..54` 未附尾端 6 B 時補預設 `(1, 0, 0)` 防下溢） |
 | `342` | `0x0156` | `sub_5F09D7` | `u8 flag, u32 key, u8 cnt (1..width, square01=49), cnt × (u8 itemId <116, u8 itemObjId <250, u8 tileY, u8 tileX)` | 廣場掉落道具生成（`cnt > sub_527F92(map)` 整包丟棄；`sub_60B0CE` 未檢 `itemObjId <= 249`） |
 | `343` | `0x0157` | `sub_5E9DC0` → `sub_5F5A20` | `u16 cnt, cnt × (u32 id, u8 startX, u8 startY, u16 linkCnt, linkCnt×u8 dir, u8 state, [if state==2: u32 igniteTick])` | **骨牌（Domino）完整快照**（設 `*(CDominoManager+2)=1` 清除 `DominoNotInit`；`dir` 見 `347`） |

@@ -392,10 +392,26 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
     }
   }
 
-  const serverBombId = (world.squareNextBombId++ >>> 0) || (world.squareNextBombId = 2, 1);
-  // Keep 16-bit sequence object ID strictly in 1..0xFFFE so S->C 340 / S->C 339 never emit
-  // 0xFFFF (-1 unassigned sentinel in CA.exe sub_50DFBD / sub_50D813) or 0 on wraparound.
-  const seqObjId = ((serverBombId - 1) % 0xfffe) + 1;
+  // Keep 16-bit sequence object IDs within 1..0xFFFE *and distinct among live bombs*.
+  // A u32 wrap or the 0xFFFE modulo can otherwise give two ticking bombs the same client
+  // object ID; the later S->C 339 would detonate the wrong object. The <=256 active timers
+  // bound both the set construction and the number of candidates needed to find a free ID.
+  const activeSeqs = new Set<number>();
+  for (const id of world.squareBombTimers.keys()) {
+    activeSeqs.add(((id - 1) % 0xfffe) + 1);
+  }
+  let serverBombId = 0;
+  let seqObjId = 0;
+  for (let i = 0; i <= MAX_SQUARE_BOMBS; i++) {
+    const candidate = (world.squareNextBombId++ >>> 0) || (world.squareNextBombId = 2, 1);
+    const seq = ((candidate - 1) % 0xfffe) + 1;
+    if (!world.squareBombTimers.has(candidate) && !activeSeqs.has(seq)) {
+      serverBombId = candidate;
+      seqObjId = seq;
+      break;
+    }
+  }
+  if (serverBombId === 0) return;
   const serverTickMs = Date.now() >>> 0;
 
   const w = PacketWriter.withOpcode(340, 3);

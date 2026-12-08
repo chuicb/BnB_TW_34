@@ -43549,7 +43549,19 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       srv.world.squareNextBombId = 0xffffffff;
       // 0xFFFFFFFE % 0xFFFE === 2 (since 0x10000 ≡ 2 mod 0xFFFE => 2^32 ≡ 4 => 2^32-2 ≡ 2), +1 === 3
       expect(await placeAndReadSeq(9004)).toEqual({ serverBombId: 0xffffffff, seqObjId: 3 });
-      expect(await placeAndReadSeq(9005)).toEqual({ serverBombId: 1, seqObjId: 1 });
+      // Candidate u32 ID 1 aliases the still-live ID 0xFFFF's seq=1 (likewise 2/3);
+      // skip them to keep all clients' live object IDs unique without replacing any timer.
+      expect(await placeAndReadSeq(9005)).toEqual({ serverBombId: 4, seqObjId: 4 });
+      expect(srv.world.squareBombTimers.size).toBe(5);
+      expect(srv.world.squareBombTimers.has(0xffff)).toBe(true);
+      srv.world.squareNextBombId = 0xffff; // an existing full u32 ID, followed by occupied seqs 2/3/4
+      expect(await placeAndReadSeq(9006)).toEqual({ serverBombId: 0x10003, seqObjId: 5 });
+      expect(srv.world.squareBombTimers.size).toBe(6);
+      expect(new Set([...srv.world.squareBombTimers.keys()].map((id) => ((id - 1) % 0xfffe) + 1)).size).toBe(6);
+      srv.world.clearSquareBombTimers();
+      expect(srv.world.squareBombTimers.size).toBe(0);
+      srv.world.squareNextBombId = 0xffff;
+      expect(await placeAndReadSeq(9007)).toEqual({ serverBombId: 0xffff, seqObjId: 1 }); // freed seq reusable
 
       // (3) Square C->S 370 (6 B authentic payload) -> S->C 341 appends default (1, 0, 0) for TW v34 coins 37..47 & 50..54
       const expectSqCoin = async (itemId: number, objId: number) => {
@@ -43745,6 +43757,29 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect([ok279.u8(), ok279.u8(), ok279.u16(), ok279.u16()]).toEqual([0, 1, 1, 2]);
       expect([ok279.u32(), ok279.u32(), ok279.u32(), ok279.str()]).toEqual([0, 0, 0, ""]);
       expect(ok279.remaining).toBe(0);
+
+      // A wrapped / reset 16-bit allocator must not overwrite a still-ticking bomb owned
+      // by a different player. CS 107 -> SC 140 carries the authoritative serverBombId.
+      const placeBattleBomb = async (client: TestClient, ownerSlot: number, clientId: number, x: number) => {
+        client.send(PacketWriter.withOpcode(107, 2).u16(rm.mapSeq).u8(ownerSlot).u32(clientId).u8(2).u8(x).u8(0).u8(1));
+        const r140 = (await u2.chClient.waitOpcode(140)).reader;
+        r140.u16();
+        expect(r140.u8()).toBe(ownerSlot);
+        expect(r140.u32()).toBe(clientId);
+        const id = r140.u32();
+        expect(id).toBeGreaterThan(0);
+        expect(id).toBeLessThan(0xffff);
+        return id;
+      };
+      rm.nextBombId = 0xfffe;
+      expect(await placeBattleBomb(u1.chClient, 0, 3001, 3)).toBe(0xfffe);
+      expect(rm.bombs.get(0xfffe)?.x).toBe(3);
+      rm.nextBombId = 0xfffe; // simulate wrap/replay while the first bomb remains live
+      expect(await placeBattleBomb(u2.chClient, 1, 3002, 4)).toBe(1);
+      expect(rm.bombs.get(0xfffe)?.ownerSlot).toBe(0);
+      expect(rm.bombs.get(0xfffe)?.x).toBe(3);
+      expect(rm.bombs.get(1)?.ownerSlot).toBe(1);
+      expect(rm.bombs.size).toBe(2);
 
       // (6) S->C 221 (C->S 293 handleQueryTargetWardrobe) sanitizes unloaded & Random DB char_id
       const u1Char = srv.db.getCharacterByNickname(u1.nickname)!;

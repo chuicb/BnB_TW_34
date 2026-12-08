@@ -241,7 +241,14 @@ export function handlePlaceBomb(world: WorldState, session: ClientSession, r: Pa
   }
 
   // Wrap within 1..0xFFFE: sub_50DFBD uses -1 (0xFFFF) as "unassigned serverBombId".
-  const serverBombId = allocRoomObjId(room);
+  // A long-running round can still have active bombs at the wrapped ID. Never overwrite their
+  // tracking entry: the server would then accept an explosion for the wrong owner's bomb.
+  // room.bombs is capped at 512, so at most 513 candidates are needed to find a free ID.
+  let serverBombId = allocRoomObjId(room);
+  for (let i = 0; room.bombs.has(serverBombId) && i <= MAX_ACTIVE_ROOM_BOMBS; i++) {
+    serverBombId = allocRoomObjId(room);
+  }
+  if (room.bombs.has(serverBombId)) return;
   // Enforce per-slot bomb quota first so one spamming slot cannot evict other players' active bombs.
   let slotBombCount = 0;
   let oldestSlotBombId: number | undefined;
