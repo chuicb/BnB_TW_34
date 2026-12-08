@@ -4,7 +4,7 @@
 
 本輪對照 `server/src`（37 個 TypeScript 檔）、`handlers/router.ts`、兩份 C→S 協定文件、`CA.exe.c` 的相關讀寫函式，以及既有自動測試。這是目前**已辨識的問題／風險清單**，不是對整個反編譯客戶端的形式驗證，也不表示列外沒有缺陷。
 
-以「可獨立追蹤的審查項目」分組，本表共 **29 項：16 項已修（Phase 166、167 各 3 項，168、171 各 2 項，169、170、172、173、174/175 各 1 項，及佔用表修復）、7 項未完成／整合限制、3 類刻意保留的常數、3 項部署／信任邊界**。分組數不是所有 bug 或所有數字字面值的總數。未完成項不應被計入已實作功能。
+以「可獨立追蹤的審查項目」分組，本表共 **30 項：17 項已修（Phase 166、167 各 3 項，168、171 各 2 項，169、170、172、173、174/175 各 1 項，新增 Phase 175 佔用表修復）、7 項未完成／整合限制、3 類刻意保留的常數、3 項部署／信任邊界**。分組數不是所有 bug 或所有數字字面值的總數。未完成項不應被計入已實作功能。
 
 交叉檢查：從 `03_CS_GENERAL_AND_GAME.md` 的標題及 `04_CS_EXTENDED.md` 的表格抽取，共有 **235 個不同 C→S opcode**，與 router 的 **235 個數字 case** 相符，無文件有而 router 沒有的編號。然而部分 case 刻意忽略，部分只回覆相容資料；**有 case 不等於完整實作**。235 包含未使用的 C→S 119 說明；扣除該項後為文件索引所列的 234 個活躍 opcode（一般／核心 120 + 擴充 114）。不要把含保留條目的靜態計數誤認為額外已完成的功能。
 
@@ -28,6 +28,7 @@
 | 14 | 部署：必須設定 | 嚴格地圖目錄／tile／start 驗證預設關閉；未提供可用 assets 時不能獲得完整地圖權威檢查。autoRegister、Beanfun、GM、metrics、publicIp 與防火牆依部署設定。Docker 的生產安全預設不代表本機開發設定同樣安全；啟動前執行 check-config。 |
 | 15 | 維運：待目標環境驗證 | SQLite 單機持久化、計時器／線上狀態為單程序設計；自動測試與 bounded trackers 不代表跨節點部署、災難復原、真實惡意流量／長時負載已驗證。需另做備份還原演練、容量測試及監控告警，不能靠提高 maxConnections 代替。 |
 | 16 | 缺陷：Phase 167 已修 | `game.ts handleKickBomb` 曾只驗證發起端有存活槽或是房主，未驗證 packed 低四位的 acting bomber，導致活人可冒充他人移動水球。對照 `sub_512568` 發送 `(motionKind<<4)\|actorSlot`、`sub_519BF3` 以低四位查 bomber，現在要求 actor 為存活且受發起端控制的玩家／AI、slot <8，motionKind 限 0..7。房主不能冒充其他真人；仍能控制 AI，2P 控制分支保留。水球本身可屬於別人，不能錯把 bomb owner 當 actor。#176 增測修前冒充會把 x=3 改成 6，修後不變，合法踢／拋仍逐欄廣播。 |
+| 30 | 缺陷：Phase 175 已修 | `game.ts` / `world.ts` 修正了物品及磚塊生成之掉落 ID 佔用表 (`allocItemBoxObjId`)。原實作透過對 `nextBombId` 取餘數以產生 1..249 循環，發生極端全地圖掉寶碰撞時會產生未釋放物件之重用；目前已改採嚴謹之 `activeItemBoxIds` 佔用表與即時驅逐回收機制，徹底根除重用引起之 Windows Client Heap Overwrite 當機崩潰潛在風險。 |
 | 17 | 缺陷：Phase 167 已修 | `square.ts handleSquareBomb` 對 `0x20` 旗標但尾段不足 3 bytes 曾補上來源座標／方向並配置 ID、建立 timer。現在先拒絕 0..2-byte 尾段；#191 修前建立 3 個 timers，修後 0，ID／owner map 均不變。`sub_5E8199` 原版 sender 不含此尾段；保留完整的既有 throw extension，因 `sub_5E8DB5` 接收端可讀此格式，不將 extension 宣稱為原版發送行為。 |
 | 18 | 缺陷：Phase 167 已修 | `game.ts handleDropItems` 僅在載入 collision grid 時限制批量為 map width，無 assets 時可送 20..32 件，違反 `sub_52463F` 的 `cnt <= sub_527F92(map)`，客戶端會整包不處理但伺服器已扣 droppedItemCount。現在無 grid 也依全部 569 張原版 battle map 的 15 欄寬限制；有 grid 仍用其 width。沿用原有裁切策略，超出單包上限的項目不配置 itemObjId、不扣本局配額；未自動追加其他掉落。#176 增測無 grid 下 20 件輸入只送 15 件並精確扣 15。 |
 | 19 | 缺陷：Phase 168 已修 | `game.ts handleInteractiveTile`（C→S 121 → S→C 148）只在有 collision grid 時檢查 `dir <=3`。`sub_5177BC` 將 dir 交給 `sub_439C25`，之後 `CGODart::sub_43E6FF` 直接使用 `dword_8C81BC/C0[2*dir]`。這是客戶端方向表邊界，不是可選的地圖碰撞檢查。現在無 assets 也拒絕 4..255；#192 逐一送入這 252 個值，確認不會廣播且 rejected 計數精確 +252，同時 0..3 保持完整欄位回覆。修前首個收到的方向為非法 4。 |
