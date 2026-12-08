@@ -96,12 +96,8 @@ export async function dispatchClientPacket(
       login.handleSessionAuth(world, session, r);
       return;
     case 8:
-      // Client explicit disconnect / logout: revoke tokens owned by this session on login socket.
-      if (session.service === "login") {
-        for (const pl of session.players) {
-          world.revokeAuthTokensForAccount(pl.account.id);
-        }
-      }
+      // Crash dump upload (sub_65941E/sub_65879D), not logout. Deliberately
+      // discard the untrusted diagnostic bytes; never revoke session tokens.
       return;
     case 7:
     case 11:

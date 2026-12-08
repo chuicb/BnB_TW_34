@@ -78,6 +78,7 @@
 ### `8` (`0x0008`) — 上傳客戶端檔案分塊（Crash Dump / 截圖）
 - **子類型 `0`**（`sub_65941E` `L534346`，開始）：`u8 0`, `u32 totalSize`
 - **子類型 `1`**（`sub_65879D` `L533767`，資料塊）：`u8 1`, `u32 chunkLen`, `raw(chunkLen)`
+- **伺服器策略**：此為診斷上傳，不是 logout。忽略內容、不落盤、不撤銷登入／轉服 Token（Phase 166 回歸 #189）。
 
 ### `9` (`0x0009`) — 請求伺服器／頻道清單（登入成功後）
 - **呼叫點**：`sub_4DB48D` (`L194810`), `sub_5CFA34` (`L411044`), `sub_5D346B` (`L413563`)
@@ -351,6 +352,7 @@
   - `u8 bombStyle`（`*(u8*)(entry + 36)`）
   - `u8 flagsAndPower`：`power | (flag24 ? 0x80 : 0) | (flag28 ? 0x40 : 0) | (hasExtra ? 0x20 : 0)`
   - *`[if (flagsAndPower & 0x20) != 0]`*：`u8 dstY`, `u8 dstX`, `u8 dir`, `u16 ex4`（`sub_446FE0` `L70732`）
+- **格式檢查**：若設 `0x20` 但尾段不足 5 bytes，整包拒絕；不補零、不配置物件 ID、不廣播水球。
 
 ### `108` (`0x006C`) — **踢水球／拋水球（Kick / Throw Bomb）** `TCP_BUF`
 - `sub_512568` (`L242384`): `u8 packed` (`slot & 0xF | (type << 4)`), `u16 bombId`, `u8 srcY`, `u8 srcX`, `u8 dstY`, `u8 dstX`, `u16 durationMs`（`sub_511CDE` `L86982` / `sub_447A5E` `L71264`）

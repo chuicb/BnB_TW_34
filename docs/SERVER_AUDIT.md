@@ -1,0 +1,45 @@
+# TW v34 伺服器缺口與硬編碼盤點（Phase 166）
+
+## 範圍與結論
+
+本輪對照 `server/src`（37 個 TypeScript 檔）、`handlers/router.ts`、兩份 C→S 協定文件、`CA.exe.c` 的相關讀寫函式，以及既有自動測試。這是目前**已辨識的問題／風險清單**，不是對整個反編譯客戶端的形式驗證，也不表示列外沒有缺陷。
+
+以「可獨立追蹤的審查項目」分組，本表共 **15 項：3 項本輪已修、6 項未完成／整合限制、3 類刻意保留的常數、3 項部署／信任邊界**。分組數不是所有 bug 或所有數字字面值的總數。未完成項不應被計入已實作功能。
+
+交叉檢查：從 `03_CS_GENERAL_AND_GAME.md` 的標題及 `04_CS_EXTENDED.md` 的表格抽取，共有 **235 個不同 C→S opcode**，與 router 的 **235 個數字 case** 相符，無文件有而 router 沒有的編號。然而部分 case 刻意忽略，部分只回覆相容資料；**有 case 不等於完整實作**。235 包含未使用的 C→S 119 說明；扣除該項後為文件索引所列的 234 個活躍 opcode（一般／核心 120 + 擴充 114）。不要把含保留條目的靜態計數誤認為額外已完成的功能。
+
+## 逐項追蹤
+
+| # | 分類／狀態 | 證據、影響與處理 |
+|---|---|---|
+| 1 | 缺陷：已修 | `router.ts` 曾把 C→S 8 當成登出，撤銷登入 Token；`CA.exe.c sub_65941E` 明確送出 `u8 0,u32 totalSize`，`sub_65879D` 送出 `u8 1,u32 chunkLen,raw`，用途是 Crash Dump 上傳。現在丟棄診斷內容，不撤銷 Token、不寫入敏感 dump。新增 E2E #189，修前 Token 遺失、修後轉服驗證成功。 |
+| 2 | 缺陷：已修 | `game.ts handlePlaceBomb` 對 `0x20` 拋球旗標但不足 5 bytes 的尾段，曾補零並建立／廣播水球。`sub_5121C7` 會完整寫入目的地、方向、u16 參數。現在拒絕所有 0..4-byte 尾段；於 #176 增測拒絕時不配置 ID／不建立水球，以及完整拋球封包仍逐欄傳遞。修前 5 個非法封包建立 5 顆水球，修後為 0。 |
+| 3 | 缺陷：已修 | `shop.ts handleListGifts` 啟用 QMark 時，在 query 節流前先查 gift COUNT；即使獎勵被 cooldown／daily cap 擋住仍能反覆查 DB。現在所有 gift COUNT/list 先經 query 配額，配額用盡只略過 gift polling，不阻塞獨立的 QMark write／daily 配額，也不清除未查詢的 gift signature。新增 #190，三次獎勵都正常，但只允許一次 gift COUNT（修前為三次）。 |
+| 4 | 外部整合：未完成 | `shop.ts handleRequestChargeUrl`，C→S 281 → S→C 202 僅回零值 billing probe。`BNB_CHARGE_URL` 只提供網址，沒有付款、驗簽 callback、對帳、退款或原子入帳。需供應商契約與測試環境，不能虛構成功付款。 |
+| 5 | 外部整合：未完成 | `login.ts handleRegister` 的無密碼 Beanfun nickname creation 是開發捷徑，不是 Beanfun SSO 驗票。生產環境應維持 `BNB_ALLOW_BEANFUN_AUTO_LOGIN=false`；沒有第三方驗票規格前不能稱為官方登入整合。 |
+| 6 | 功能：部分實作 | `game.ts handleAiBattleSpecialItem`，C→S 159 → S→C 279 僅對合法 bomber 廣播通知；itemId／quantity／days=0、name 為空，沒有背包獎勵。實作真獎勵前需定義伺服器權威的得獎條件、獎池與重播防護，再原子更新背包；不可相信 client 自報的獎勵。 |
+| 7 | 功能：範圍刻意受限 | router 的 telemetry／FPS／NAT／sync 及非 TW／停用旗標 case 保持靜默，例如 7、8、11、136/137、148..150、157、158、264、312、365、378、385..387。這不是完整的 Crash 收集服務、反作弊驗證或跨區功能。保存 dump 涉及隱私與容量政策；恢復其他區域功能前必須先核對對應 client flag。 |
+| 8 | 資料：非原版完整營運內容 | `data/catalogs.ts` 內建地圖、商品、任務、售價、獎池與經濟為重建／示範配置；能對應資源不等於還原官方歷史營運資料。`extraMaps`、`extraShopItems`、packages、quests、gachaPool、eggPool 與 economy／settlement 可由外部 JSON 調整，不能任意把所有 Fx 檔案轉成可販售道具。 |
+| 9 | 驗證：未完成 | 未在原版 Windows `CA.exe` 完成端到端啟動、登入、2P、戰鬥、商城、廣場與長時間負載實測。缺少的啟動／安全元件及測試步驟見 `server/README.md`。模擬 TCP client 與資源解碼不能取代此驗證。 |
+| 10 | 常數：必須保留 | `config.ts` 的 protocol 34、TW nation、encStr keys，`codec/structs.ts` TW feature flags、封包寬度／sentinel／CP950 上限，屬協定契約。隨意外部化或改值會破壞位元組相容性，不是待移除硬編碼。 |
+| 11 | 常數：必須保留 | `clientLimits.ts` Square 1..209 玩家槽（NPC 從 210 起）、`channelIdentity.ts` 1024 頻道上限、`game.ts` 8 個 bomber、ItemAttr <116／itemObjId <250 等源自客戶端記憶體邊界。即使配置允許較大數字也不能突破；209 選擇仍待原版客戶端壓力測試。 |
+| 12 | 常數：有證據或可配置回退 | Mode 2 territory bitmap 對應 `sub_531842`；地圖 `fxMapIdx` 可由 `Fx.idx` 覆蓋；無配置 Square 的內部 ID 99 有碰撞避讓且須能列入客戶端頻道表；經濟／獎勵／冷卻值走 config。保留來源明確的相容性預設，而非為去掉數字改壞線上行為。 |
+| 13 | 信任邊界：仍有風險 | 戰鬥採 client／host 事件回報，`game.ts` 有 `isRoomHost`／`canControlSlot`／存活與節流驗證，但不等於完整伺服器權威物理、AI 或反作弊。合法 host 自報的移動、命中與模式進度仍需額外權威模擬才能全面證實。不可宣稱已防住所有作弊。 |
+| 14 | 部署：必須設定 | 嚴格地圖目錄／tile／start 驗證預設關閉；未提供可用 assets 時不能獲得完整地圖權威檢查。autoRegister、Beanfun、GM、metrics、publicIp 與防火牆依部署設定。Docker 的生產安全預設不代表本機開發設定同樣安全；啟動前執行 check-config。 |
+| 15 | 維運：待目標環境驗證 | SQLite 單機持久化、計時器／線上狀態為單程序設計；自動測試與 bounded trackers 不代表跨節點部署、災難復原、真實惡意流量／長時負載已驗證。需另做備份還原演練、容量測試及監控告警，不能靠提高 maxConnections 代替。 |
+
+## 本輪驗證方式
+
+- 三項缺陷皆先新增回歸並實際觀察修前失敗，再修改對應邏輯。
+- 使用專案要求的 Bun **1.4.5** 執行 typecheck、完整 tests、`admin -- check-config config.example.json`。
+- 保持 `CA.exe.c`、`Fx.*` 與其他原始客戶端資源不變。
+- 最終完整回歸：**210 pass / 0 fail / 47,316 expect()**（3 個測試檔，Bun 1.4.5）；typecheck、`git diff --check` 通過；check-config 的 Fx 地圖／theme 檢查 **12/12** 通過。
+- 額外新增 `protocol_inventory.test.ts`，持續驗證文件與 router 編號集合一致及無重複 case。舊 #114／#117 已調整為新 gift-query 配額語意，仍分別驗證 profile limiter 與 QMark 獨立獎勵／冷卻。
+- 不可把測試數量解讀成原版客戶端功能完成率。
+
+## 後續完成條件
+
+1. Windows 實測應紀錄原版執行檔／資源版本、配置與封包 trace，依 README checklist 逐項驗收。
+2. 真付款／SSO 需先取得服務契約與 sandbox；缺少這些不能安全完成外部整合。
+3. AI 特殊獎勵與原版目錄需先確定可信內容／得獎規則；不以任意發幣或假商品填補空缺。
+4. 若要求公開多人營運等級反作弊與可用性，另行設計權威戰鬥、負載／復原測試，不把事件轉送層誤標為完整模擬器。

@@ -215,12 +215,14 @@ export function handlePlaceBomb(world: WorldState, session: ClientSession, r: Pa
   const bombStyle = r.u8();
   const flagsAndPower = r.u8();
   const hasExtra = (flagsAndPower & 0x20) !== 0;
+  // sub_5121C7 always writes the complete five-byte throw tail when this
+  // flag is set. Reject truncated frames instead of inventing a destination.
+  if (hasExtra && r.remaining < 5) return;
   let ex1 = 0; // dstY when thrown
   let ex2 = 0; // dstX when thrown
   let ex3 = 0; // dir
   let ex4 = 0;
-  const hasParsedExtra = hasExtra && r.remaining >= 5;
-  if (hasParsedExtra) {
+  if (hasExtra) {
     ex1 = r.u8();
     ex2 = r.u8();
     ex3 = r.u8();
@@ -233,7 +235,7 @@ export function handlePlaceBomb(world: WorldState, session: ClientSession, r: Pa
       tileX >= grid.width ||
       tileY >= grid.height ||
       grid.staticMask[tileY * grid.width + tileX] !== 0 ||
-      (hasParsedExtra && (ex2 >= grid.width || ex1 >= grid.height))
+      (hasExtra && (ex2 >= grid.width || ex1 >= grid.height))
     ) {
       world.metrics.mapTileRejected++;
       return;

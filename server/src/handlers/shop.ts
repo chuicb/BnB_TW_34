@@ -1287,20 +1287,15 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
   const p = session.primary;
   if (!p) return;
   const lucciReward = world.config.economy.qmarkLucciReward;
-  // When QMark is disabled (qmarkLucciReward <= 0), throttle BEFORE hitting SQLite so CS 288 cannot run
-  // unthrottled COUNT(*) queries or emit unbounded S->C 214(0) replies. When QMark is enabled, defer
-  // allowQueryBurst to the gift-delivery branch so QMark roulette uses qmarkCooldownMs + allowWriteBurst
-  // independently of queryRateLimited.
-  let queryQuotaConsumed = false;
-  if (lucciReward <= 0) {
-    if (!world.allowQueryBurst(p.account.id)) return;
-    queryQuotaConsumed = true;
-  }
+  // Rate-limit gift COUNT/list queries regardless of whether QMark is enabled.
+  // Exhausted query quota skips gift polling, not independently limited QMark
+  // rewards (which still enforce cooldown, write quota and persisted daily cap).
+  const canQueryGifts = world.allowQueryBurst(p.account.id);
+  if (!canQueryGifts && lucciReward <= 0) return;
   const localPlayers = session.players.slice(0, 2);
   const giftCheckNow = Date.now();
-  const hasGifts = localPlayers.some((pl) => world.db.countUnclaimedGifts(pl.character.id, giftCheckNow) > 0);
+  const hasGifts = canQueryGifts && localPlayers.some((pl) => world.db.countUnclaimedGifts(pl.character.id, giftCheckNow) > 0);
   if (hasGifts) {
-    if (!queryQuotaConsumed && !world.allowQueryBurst(p.account.id)) return;
     const buckets = localPlayers.map((pl) =>
       world.db.getUnclaimedGifts(pl.character.id, giftCheckNow).slice(0, MAX_UNCLAIMED_GIFTS_PER_CHAR),
     );
@@ -1312,7 +1307,7 @@ export function handleListGifts(world: WorldState, session: ClientSession): void
       sendGiftBatch(world, session, buckets);
       return;
     }
-  } else {
+  } else if (canQueryGifts) {
     session.lastDeliveredGiftSignature = "";
   }
   // Real CA.exe QMark roulette stop (`sub_58991E`: rewardKind 1 opens CGetSaleCouponNoticeDlg requiring coupon.ini,

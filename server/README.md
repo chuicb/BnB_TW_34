@@ -197,6 +197,10 @@ Inventory row cap and per-account social/chat burst limits can be tuned via `BNB
 
 ## Known integration boundaries (latest cross-check)
 
+See [the Phase 166 audit inventory](../docs/SERVER_AUDIT.md) for 15 tracked review groups, evidence, fixed defects, protocol constants and remaining integration/trust boundaries. Opcode dispatch coverage does not imply full feature implementation.
+
+Phase 166 fixes Crash Dump uploads (`C→S 8`) incorrectly revoking handoff tokens, rejects truncated flagged battle throws (`C→S 107`) before creating objects, and rate-limits gift COUNT/list queries even with QMark enabled (`C→S 288`) without blocking QMark's independent reward quotas.
+
 The latest ID-lifecycle audit also keeps live battle bomb `serverBombId`s unique across the `1..0xFFFE` wrap (`C→S 107 → S→C 140`), and skips Square `u32` bomb IDs whose derived `u16 seqObjId` is still live (`C→S 369 → S→C 340/339`). Square's maximum 256 concurrent bombs bounds this collision scan; expired bombs release their IDs for reuse.
 
 - `C→S 281 → S→C 202` is a **zero-status billing probe**, not an integrated cash-payment processor. `BNB_CHARGE_URL` only advertises a URL to the client; it does not process payments or grant Cash. Integrating a payment gateway requires provider credentials, a verified callback contract and a reconciliation policy; do not interpret a successful network reply as a successful charge.

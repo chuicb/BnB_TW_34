@@ -27362,6 +27362,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect((await u1.chClient.waitOpcode(214)).reader.u32()).toBe(0);
       expect(srv98.world.metrics.qmarkRateLimited).toBe(2);
 
+      // QMark gift polling now also consumes query quota; start a fresh window
+      // for the independent profile-query limiter assertions below.
+      srv98.world.queryAttemptsByAccount.clear();
       // 5) CS 66 / 68 / 292 / 293 share allowQueryBurst (maxQueriesPerWindow=4): first 4 succeed, next 4 dropped!
       const qBefore = srv98.world.metrics.queryRateLimited;
       const send66 = () => {
@@ -27882,23 +27885,26 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       await uA.chClient.waitOpcode(204);
       expect(srv101.world.metrics.queryRateLimited).toBe(q0);
 
-      // Quota (4/4) exhausted -> all 4 dropped (+4 queryRateLimited)
+      // Quota (4/4) exhausted -> three queries dropped and gift polling skipped.
+      // QMark itself keeps its independent reward quota, even with a pending gift.
       send281();
       send282();
       send326();
       send288();
-      await new Promise((r) => setTimeout(r, 40));
+      expect((await uA.chClient.waitOpcode(214)).reader.u32()).toBe(2);
       expect(srv101.world.metrics.queryRateLimited).toBe(q0 + 4);
 
-      // Removing unclaimed gift -> CS 288 enters QMark roulette branch without hitting queryRateLimited
+      // Removing a gift does not exempt the next polling attempts from query quota.
+      // Reset only QMark cooldown to test its independent reward/cooldown sequence.
       srv101.db.db.query("DELETE FROM gifts WHERE id = ?").run(gift.id);
+      srv101.world.lastQmarkByCharId.delete(chA.id);
       const qm0 = srv101.world.metrics.qmarkRateLimited;
       send288();
       await uA.chClient.waitOpcode(214);
       send288();
       expect((await uA.chClient.waitOpcode(214)).reader.u32()).toBe(0);
       expect(srv101.world.metrics.qmarkRateLimited).toBe(qm0 + 1);
-      expect(srv101.world.metrics.queryRateLimited).toBe(q0 + 4);
+      expect(srv101.world.metrics.queryRateLimited).toBe(q0 + 6);
 
       // 4) UDP relay per-authKey PPS cap (maxUdpPacketsPerSec=3)
       const mk = PacketWriter.withOpcode(75, 2);
@@ -43772,6 +43778,28 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         expect(id).toBeLessThan(0xffff);
         return id;
       };
+      // A flagged throw requires all five extra bytes; no partial packet may create
+      // a synthetic destination, allocate an object ID, or broadcast a bomb.
+      const nextBefore = rm.nextBombId;
+      for (let n = 0; n < 5; n++) {
+        u1.chClient.send(PacketWriter.withOpcode(107, 2).u16(rm.mapSeq).u8(0).u32(3100 + n)
+          .u8(2).u8(3).u8(0).u8(0x21).raw(new Uint8Array(n)));
+      }
+      u1.chClient.send(PacketWriter.withOpcode(13, 2));
+      await u1.chClient.waitOpcode(18);
+      expect(rm.bombs.size).toBe(0);
+      expect(rm.nextBombId).toBe(nextBefore);
+      // Complete thrown bomb must still propagate the actual destination and duration.
+      u1.chClient.send(PacketWriter.withOpcode(107, 2).u16(rm.mapSeq).u8(0).u32(3199)
+        .u8(2).u8(3).u8(0).u8(0x21).u8(5).u8(6).u8(2).u16(123));
+      const thrown = (await u2.chClient.waitOpcode(140)).reader;
+      thrown.u16(); expect(thrown.u8()).toBe(0); expect(thrown.u32()).toBe(3199);
+      thrown.u32(); thrown.u32();
+      expect([thrown.u8(), thrown.u8(), thrown.u8(), thrown.u8()]).toEqual([2, 3, 0, 0x21]);
+      expect([thrown.u8(), thrown.u8(), thrown.u8()]).toEqual([5, 6, 2]);
+      thrown.u16(); expect(thrown.u16()).toBe(123); expect(thrown.u8()).toBe(0);
+      expect(thrown.remaining).toBe(0);
+      rm.bombs.clear();
       rm.nextBombId = 0xfffe;
       expect(await placeBattleBomb(u1.chClient, 0, 3001, 3)).toBe(0xfffe);
       expect(rm.bombs.get(0xfffe)?.x).toBe(3);
@@ -44525,5 +44553,52 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect((await sq.waitOpcode(14)).reader.u8()).toBe(2);
       expect(srv165.world.squarePlayers.size).toBe(0);
     } finally { for (const c of clients) c.close(); srv165.stop(); }
+  });
+  test("189) Phase 166: crash-dump telemetry never revokes login handoff tokens", async () => {
+    const local = await startBnbServer(loadConfig({ bindHost: "127.0.0.1", publicIp: "127.0.0.1",
+      loginPort: 0, loginUdpPort: 0, channelPort: 0, shopPort: 0, squarePort: 0,
+      udpRelayPort: 0, metricsPort: -1, dbPath: ":memory:", assetsDir: "", autoRegister: true }));
+    const clients: TestClient[] = [];
+    try {
+      const login = await TestClient.open(local.ports.loginTcp); clients.push(login);
+      login.send(PacketWriter.withOpcode(2, 2).u8(1).encStr("p166_dump", ENC_STR_KEY_USER)
+        .encStr("pass1234", ENC_STR_KEY_PASS).raw(new Uint8Array(16)).u32(0).u32(0));
+      const player = parseSc4LoginOk((await login.waitOpcode(4)).reader)[0]!;
+      await login.waitOpcode(12);
+      const tok = local.world.authTokens.get(player.authKey)!;
+      expect(tok).toBeDefined();
+      login.send(PacketWriter.withOpcode(8, 2).u8(0).u32(3));
+      login.send(PacketWriter.withOpcode(8, 2).u8(1).u32(3).raw(new Uint8Array([1, 2, 3])));
+      login.send(PacketWriter.withOpcode(5, 2).u8(0).u32(0));
+      expect((await login.waitOpcode(7)).reader.u8()).toBe(1);
+      expect(local.world.authTokens.get(player.authKey)).toBe(tok);
+      const channel = await TestClient.open(local.ports.channelTcp); clients.push(channel);
+      channel.send(PacketWriter.withOpcode(6, 2).u8(1).str(player.nickname).u32(player.authKey));
+      await channel.waitOpcode(78);
+    } finally { for (const c of clients) c.close(); local.stop(); }
+  });
+  test("190) Phase 166: enabled QMark cannot bypass gift-query quota", async () => {
+    const local = await startBnbServer(loadConfig({ bindHost: "127.0.0.1", publicIp: "127.0.0.1",
+      loginPort: 0, loginUdpPort: 0, channelPort: 0, shopPort: 0, squarePort: 0,
+      udpRelayPort: 0, metricsPort: -1, dbPath: ":memory:", assetsDir: "", autoRegister: true,
+      economy: { qmarkLucciReward: 500 },
+      rateLimits: { maxQueriesPerWindow: 1, queryWindowMs: 60000, qmarkCooldownMs: 0 } }));
+    let cli: TestClient | undefined;
+    const original = local.db.countUnclaimedGifts.bind(local.db);
+    try {
+      const user = await loginAndEnterChannel(local, "p166_qmark", "pass1234"); cli = user.chClient;
+      local.world.queryAttemptsByAccount.clear();
+      let queries = 0;
+      local.db.countUnclaimedGifts = (...args: Parameters<typeof original>) => { queries++; return original(...args); };
+      const before = local.db.getCharacterByNickname(user.nickname)!.lucci;
+      // Gift lookups are query-limited, but QMark retains its independent write/daily quota.
+      for (let i = 0; i < 3; i++) {
+        cli.send(PacketWriter.withOpcode(288, 2));
+        const reward = (await cli.waitOpcode(214)).reader;
+        expect([reward.u32(), reward.u32(), reward.u32()]).toEqual([2, 500, 0]);
+      }
+      expect(queries).toBe(1);
+      expect(local.db.getCharacterByNickname(user.nickname)!.lucci).toBe(before + 1500);
+    } finally { local.db.countUnclaimedGifts = original; cli?.close(); local.stop(); }
   });
 });
