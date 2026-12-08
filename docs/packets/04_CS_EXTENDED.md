@@ -129,7 +129,7 @@
 | `366` | `0x016E` | `TCP` | `CSquareStage::sub_5EE8B4` | *(empty)* | 進入廣場完成／請求初始同步 |
 | `367` | `0x016F` | `TCP` | `sub_5F08BF` | *(empty)* | 廣場地圖載入完成（伺服器回送冪等 **`S→C 343`** 骨牌快照以清除 `DominoNotInit`） |
 | `368` | `0x0170` | `TCP` | `5E9BA6` (4 sites), `62F4B5` | *(empty)* | 離開廣場 |
-| `369` | `0x0171` | `TCP_BUF` | `CSquareMsgCache::sub_5E8199` | `u16 slotIdx`, `u32 bombClientId`, `u8 tileY`, `u8 tileX`, `u8 bombStyle`, `u8 flagsAndPower` (`power \| 0x80? \| 0x40?`) | **廣場放置水球**；stock sender 不送拋球尾段。伺服器保留既有 `0x20` extension，但必須完整帶 `u8 dstY,dstX,dir`，否則整包拒絕，不建立 timer／ID（Phase 167） |
+| `369` | `0x0171` | `TCP_BUF` | `CSquareMsgCache::sub_5E8199` | `u16 slotIdx`, `u32 bombClientId`, `u8 tileY`, `u8 tileX`, `u8 bombStyle`, `u8 flagsAndPower` (`power \| 0x80? \| 0x40?`) | **廣場放置水球**；stock sender 不送拋球尾段。伺服器保留既有 `0x20` extension，但必須完整帶 `u8 dstY,dstX,dir` 且 `dir` 為 `0..3`，否則整包拒絕，不建立 timer／ID（Phase 167、174） |
 | `370` | `0x0172` | `TCP_BUF` | `CSquareMsgCache::sub_5E825D` | `u16 slotIdx`, `u8 tileY`, `u8 tileX`, `u8 itemObjId`, `u8 itemId` | **廣場撿取道具**（伺服器常駐限制 `itemObjId < 250`、`itemId < 116`） |
 | `371` | `0x0173` | `TCP` | `CGOSquareBomber::sub_5E6595` | `u8 slotIdx`, `str text` | 廣場角色頭頂泡泡語句 |
 | `372` | `0x0174` | `TCP` | `CSquareMsgCache::sub_5E80FB` | `raw(8)`（2×`u32_LE`：`slot \| (x<<16)`, `y \| (dir<<16)`） | **廣場角色移動同步** |

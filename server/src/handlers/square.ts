@@ -391,6 +391,12 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
   const dstY = hasThrow ? r.u8() : tileY;
   const dstX = hasThrow ? r.u8() : tileX;
   const dir = hasThrow ? r.u8() : 0;
+  // SC 340 follows the same sub_50E0DF -> sub_446FE0 path as battle,
+  // whose bomb tick uses dir as an unchecked four-direction vector index.
+  if (hasThrow && dir > 3) {
+    world.metrics.mapTileRejected++;
+    return;
+  }
 
   // Opt-in authoritative Square01 (49x37) static collision check when strictMapTileValidation loaded it
   const sqGrid = world.mapDestructibleGrids.get("square01");

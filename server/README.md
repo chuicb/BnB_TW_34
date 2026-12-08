@@ -238,3 +238,5 @@ Phase 170 applies the same Bula sub-tile-to-parent conversion with or without ma
 Phase 171 rejects incomplete `C→S 134` fixed headers and odd coordinate tails without inventing a brick or reward. It also validates declared paint/capture counts and the complete `C→S 140` object section before changing Bula state or emitting packets. This does not implement authoritative brick provenance or full Bula scoring.
 
 Phases 172–173 bound capture-item and brick coordinates even without collision assets and correct `S→C 173/182` item-type/box-ID order. Box IDs wrap within `1..249` but do not yet have complete live-item collision tracking; oversized custom maps and full authoritative drop/credit rules remain unverified (audit items 26–28).
+
+Phase 174 validates throw direction `0..3` on battle `C→S 107` and the optional Square `C→S 369` extension before any bomb ID or timer allocation; both paths feed the client’s unchecked bomb direction table. The stock Square sender does not emit the extension.

@@ -44684,11 +44684,15 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       const slot = local.world.findOnlineOnService(local.db.getCharacterByNickname(user.nickname)!.id, "square")!.squareSlot;
       const bomb = (id: number) => PacketWriter.withOpcode(369, 2).u16(slot).u32(id).u8(3).u8(4).u8(0).u8(0x21);
       const next = local.world.squareNextBombId;
+      const rejectedBefore = local.world.metrics.mapTileRejected;
       for (let n = 0; n < 3; n++) sq.send(bomb(100 + n).raw(new Uint8Array(n)));
+      // SC 340 -> sub_50E0DF -> sub_446FE0 stores dir for unchecked vector indexing.
+      for (let dir = 4; dir < 256; dir++) sq.send(bomb(1000 + dir).u8(5).u8(6).u8(dir));
       sq.send(PacketWriter.withOpcode(13, 2)); await sq.waitOpcode(18);
       expect(local.world.squareBombTimers.size).toBe(0);
       expect(local.world.squareBombOwnerById.size).toBe(0);
       expect(local.world.squareNextBombId).toBe(next);
+      expect(local.world.metrics.mapTileRejected).toBe(rejectedBefore + 252);
       // Keep support for the existing complete throw extension. The stock
       // sub_5E8199 sender only emits the ten-byte base layout without this tail.
       sq.send(bomb(200).u8(5).u8(6).u8(2));
@@ -44698,11 +44702,18 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect([r.u8(), r.u8(), r.u8(), r.u8()]).toEqual([3, 4, 0, 0x21]);
       expect([r.u8(), r.u8(), r.u8()]).toEqual([5, 6, 2]);
       r.u16(); expect(r.u16()).toBe(0); expect(r.u8()).toBe(0); expect(r.remaining).toBe(0);
-      expect(local.world.squareBombTimers.size).toBe(1);
+      for (const dir of [0, 1, 3]) {
+        sq.send(bomb(201 + dir).u8(5).u8(6).u8(dir));
+        const valid = (await sq.waitOpcode(340)).reader;
+        valid.u16(); valid.u32(); valid.u32(); valid.u32();
+        valid.u8(); valid.u8(); valid.u8(); valid.u8();
+        expect([valid.u8(), valid.u8(), valid.u8()]).toEqual([5, 6, dir]);
+      }
+      expect(local.world.squareBombTimers.size).toBe(4);
     } finally { for (const c of clients) c.close(); local.stop(); }
   });
-  for (const [number, scenario] of [[192, "dart"], [193, "slide"], [194, "tile"], [195, "paint"], [196, "brick"], [197, "capture"], [198, "capture-objects"], [199, "brick-bounds"], [200, "item-order"]] as const) {
-    test(`${number}) Phase ${number === 200 ? 173 : number >= 198 ? 172 : number >= 196 ? 171 : number === 195 ? 170 : number === 194 ? 169 : 168}: ${scenario} wire validation without optional collision assets`, async () => {
+  for (const [number, scenario] of [[192, "dart"], [193, "slide"], [194, "tile"], [195, "paint"], [196, "brick"], [197, "capture"], [198, "capture-objects"], [199, "brick-bounds"], [200, "item-order"], [201, "throw"]] as const) {
+    test(`${number}) Phase ${number === 201 ? 174 : number === 200 ? 173 : number >= 198 ? 172 : number >= 196 ? 171 : number === 195 ? 170 : number === 194 ? 169 : 168}: ${scenario} wire validation without optional collision assets`, async () => {
       const local = await startBnbServer(loadConfig({ bindHost: "127.0.0.1", publicIp: "127.0.0.1",
         loginPort: 0, loginUdpPort: 0, channelPort: 0, shopPort: 0, squarePort: 0,
         udpRelayPort: 0, metricsPort: -1, dbPath: ":memory:", assetsDir: "", autoRegister: true,
@@ -44937,7 +44948,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
           expect([custom.u8(), custom.u8()]).toEqual([50, 50]);
           expect(custom.remaining).toBe(0);
           expect(room.nextBombId).toBe(nextId + 2);
-        } else {
+        } else if (scenario === "item-order") {
           // sub_52677D takes (boxId, itemType), but its packet consumers read itemType first.
           room.nextBombId = 200;
           host.chClient.send(PacketWriter.withOpcode(134, 2).u8(37).u32(10).u32(20).u8(3).u8(4));
@@ -44958,6 +44969,24 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
             expect(packet.opcode).not.toBe(173);
           }
           expect(room.nextBombId).toBe(id);
+        } else {
+          const next = room.nextBombId;
+          const thrown = (dir: number) => PacketWriter.withOpcode(107, 2)
+            .u16(room.mapSeq).u8(0).u32(5000 + dir).u8(2).u8(3).u8(0).u8(0x21)
+            .u8(5).u8(6).u8(dir).u16(123);
+          for (let dir = 4; dir < 256; dir++) host.chClient.send(thrown(dir));
+          await ping(host.chClient);
+          expect(room.bombs.size).toBe(0);
+          expect(room.nextBombId).toBe(next);
+          expect(local.world.metrics.mapTileRejected).toBe(rejectedBefore + 252);
+          for (let dir = 0; dir < 4; dir++) {
+            host.chClient.send(thrown(dir));
+            const r = (await guest.chClient.waitOpcode(140)).reader;
+            r.u16(); expect(r.u8()).toBe(0); expect(r.u32()).toBe(5000 + dir);
+            r.u32(); r.u32(); r.u8(); r.u8(); r.u8(); r.u8();
+            expect([r.u8(), r.u8(), r.u8()]).toEqual([5, 6, dir]);
+            r.u16(); expect(r.u16()).toBe(123); expect(r.u8()).toBe(0); expect(r.remaining).toBe(0);
+          }
         }
       } finally { for (const c of clients) c.close(); local.stop(); }
     });

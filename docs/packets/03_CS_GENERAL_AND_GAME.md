@@ -342,6 +342,8 @@
 - `sub_4BB968` (`L166569`): 無（empty）
 
 ### `107` (`0x006B`) — **遊戲內放置水球（Place Bomb）** `TCP_BUF`
+
+- Phase 174：拋球尾段的 `dir` 必須為 `0..3`；客戶端 `sub_447392` 直接索引方向表，無 assets 時也強制驗證。
 - **呼叫點**：`CGameMsgCache::sub_5121C7` (`L242189`)
 - **欄位**：
   - `u16 bombSeqOrPower`（`*(u16*)(entry + 4)`）

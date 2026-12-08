@@ -220,6 +220,12 @@ export function handlePlaceBomb(world: WorldState, session: ClientSession, r: Pa
     ex2 = r.u8();
     ex3 = r.u8();
     ex4 = r.u16();
+    // sub_5186CA -> sub_50E0DF -> sub_446FE0 stores this direction;
+    // sub_447392 indexes the four-direction vector tables without a check.
+    if (ex3 > 3) {
+      world.metrics.mapTileRejected++;
+      return;
+    }
   }
   const liveTile = getRoomLiveTileGrid(world, room);
   if (liveTile) {
