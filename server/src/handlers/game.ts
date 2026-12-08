@@ -134,6 +134,7 @@ export function maybeEmitMatchStart(world: WorldState, room: GameRoom): boolean 
 
 /** C->S 130: Client finished loading map. When all players load, broadcast S->C 137! */
 export function handleMapLoaded(world: WorldState, session: ClientSession): void {
+  if (session.primary && !world.allowRoomAction(session.primary.account.id)) return;
   const room = getPlayingRoom(world, session);
   if (!room || room.matchStarted || room.matchSettled) return;
 
@@ -1925,6 +1926,7 @@ export function handleTerritoryCapture(world: WorldState, session: ClientSession
  * so malicious clients cannot prematurely force-draw an ongoing round.
  */
 export function handleModeTimerDone(world: WorldState, session: ClientSession): void {
+  if (session.primary && !world.allowRoomAction(session.primary.account.id)) return;
   const room = getPlayingRoom(world, session);
   if (!room || !room.matchStarted || room.matchSettled) return;
   const minTimeoutMs = Math.max(5, room.timeLimitSec - 2) * 1000;
@@ -2657,6 +2659,7 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
  * so echoing S->C 185 causes an exponential 2^N infinite TCP packet storm!
  */
 export function handleMatchEndAck(world: WorldState, session: ClientSession, r?: PacketReader): void {
+  if (session.primary && !world.allowRoomAction(session.primary.account.id)) return;
   if (r && r.remaining >= 1) r.u8(); // CA.exe sub_5167AB writes u8(1)
   if (session.roomId === null) return;
   const room = world.getRoom(session.roomChannelId ?? session.channelId, session.roomId);

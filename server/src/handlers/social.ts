@@ -1539,6 +1539,7 @@ export function handleGuildPendingCount(world: WorldState, session: ClientSessio
  * Note: accepting in sub_4E0571 opens CGuildInfoDlg and sends standard C->S 340 join request.
  */
 export function handleGuildInviteReply(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   const p = session.primary;
   if (!p || r.remaining < 1) return;
   const rawReason = r.u8();

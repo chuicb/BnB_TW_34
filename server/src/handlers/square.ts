@@ -755,7 +755,8 @@ export function handleSquareTileInteract(world: WorldState, session: ClientSessi
 }
 
 /** C->S 382 (sub_5EB200): Square object/tile batch sync (u8 a, u8 b, u16 cnt, cnt*(u8, u8)). */
-export function handleSquareMiscSync(_world: WorldState, session: ClientSession, r: PacketReader): void {
+export function handleSquareMiscSync(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.primary && !world.allowRoomAction(session.primary.account.id)) return;
   if (session.squareSlot < 0 || session.roomId !== null) return;
   if (r.remaining >= 4) {
     r.u8();

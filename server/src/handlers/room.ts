@@ -1626,6 +1626,7 @@ export function handlePracticeLevel(world: WorldState, session: ClientSession, r
  * Note: Do NOT emit S->C 118 here — sub_502D04 handles S->C 118 as BanChiefWarning (AFK host kick: u8, u16 sec)!
  */
 export function handleRoomOptionToggle(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.primary && !world.allowRoomAction(session.primary.account.id)) return;
   const room = getSessionRoom(world, session);
   if (!room || room.isPlaying) return;
   if (r.remaining < 1) return;

@@ -201,7 +201,8 @@ export function handleDirectInvite(world: WorldState, session: ClientSession, r:
 }
 
 /** C->S 74: Client category-9 preference/option toggle (u8 playerIdx, u8 flag). */
-export function handleLobbyRefresh(_world: WorldState, session: ClientSession, r?: PacketReader): void {
+export function handleLobbyRefresh(world: WorldState, session: ClientSession, r?: PacketReader): void {
+  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   if (!session.isAuthenticated) return;
   if (r && r.remaining >= 2) {
     r.u8(); // playerIdx
@@ -259,6 +260,7 @@ export function handleRoomInvite(world: WorldState, session: ClientSession, r: P
 
 /** C->S 104: Reply to room invite -> notify inviter if rejected. */
 export function handleRoomInviteReply(world: WorldState, session: ClientSession, r: PacketReader): void {
+  if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   if (!session.isAuthenticated || r.remaining < 7) return;
   const roomId = r.u16();
   const roomKey = r.u32();
