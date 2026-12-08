@@ -63,6 +63,7 @@
 | `121` | `0x0079` | `sub_4FD94B` | *(empty)* | 天梯配對取消（`"沒有找到適合的對手"`） |
 | `123` | `0x007B` | `sub_4D533A` | `u8 slotIdx, u16 itemId, u8 kind` | 更新聊天室人物展示道具（對應 `C→S 99`） |
 | `126` | `0x007E` | `sub_4FDA0B` | `u8 reason`（等級／Lucci／指定道具不足） | 無法開局／參賽提示 |
+| `136` | `0x0088` | `sub_5027DE` | `u8 slotIdx` | **指定房間新房主**（對應 `C→S 94`；收到後解鎖 Start 按鈕） |
 | `129` | `0x0081` | `sub_5C6916` | 依次分派號 | 交易室狀態廣播（交換、確認、取消，對應 `C→S 100`） |
 | `130` | `0x0082` | `sub_5C2D9C` | `u8 slotIdx, StockContainer` | 交易室放上道具廣播（對應 `C→S 100`） |
 | `132` | `0x0084` | `sub_5C4352` | `u8 ok` | 二次密碼/SSN交易驗證結果（對應 `C→S 101`） |
@@ -135,6 +136,7 @@ u8  hasExtraModeData;                 // != 0 時呼叫 sub_650C37(dword_9192AC,
 | `144` | `0x0090` | **`sub_519D37`** | `u8 slot (<8), u8 tileY, u8 tileX, u8 objIdx, u8 itemId (<116)`, *`[if itemType ∈ {97,99}: u8 coinMult, u8 bonusFlag, u32 bonusVal]`*（與 `C→S 111` 順序相同，`objIdx` 在前；TW v34 `Fx:Attr/ItemAttr` 中 `97`=`50..54`、`99`=`37..47`，缺省時伺服器補 `(1, 0, 0)` 防 `CReceivedPacketBase` 下溢與假倍數特效，`slot >= 8` 拒絕防 `sub_50D35D` 空指標） | **廣播撿取道具**（對應 `C→S 111`） |
 | `145` | `0x0091` | `sub_518971` | `u8 slot, u8 tileY, u8 tileX` | 廣播燒毀道具（對應 `C→S 112`） |
 | `147` | `0x0093` | **`sub_51F086`** | `u8 packed` (`(subType<<4)\|slot`), `u16 x, u16 y` ＋依 `subType`：<br>· `0`: `u8, u8, u8`（用道具）<br>· `1,2,6,7,9,10,12`: 無（下馬／包泡／無敵等）<br>· `3`: `u8 rescuer`（救援／自救）<br>· `4`: `u8 killer, u8 dropCnt, dropCnt×(u8 tileY, u8 tileX, u8 itemId)` + *`[if HasFlag(64) TW=啟 && mode==16: u8 n, n×(u8 itemType, u16 tileY, u16 tileX)]`*（**死亡＋掉寶**，`sub_5299F2` / `sub_52677D` 步幅 `51`）<br>· `5`: `u8 n, n×(u8 targetSlot, u16 px, u16 py)`（`9999,9999`=保留原位，`sub_50D35D` `L254059`）<br>· `8`: **`u8 tileY, u8 tileX, u8 packed`**（`(kind<<4)\|dir`，`sub_44AA3C` `L74328`）<br>· `11`: `u8 partnerSlot` + *`[if local: u32 itemId]`*（情侶針，`L254132 → LABEL_65`）<br>· `13`: `u8, u8`<br>· `14`: *`[if local: u8 hasUid, [if !=0: u32 uid]]`* | **廣播玩家對戰狀態事件**（對應 `C→S 113`） |
+| `158` | `0x009E` | `sub_55E652`(`+36`) | `u16 slotIdx, u16 playerScore, u16 deltaFlag, u16 teamId, u16 teamScore` | 抓兔兔（Mode 4）分數廣播 |
 | `148` | `0x0094` | `sub_5177BC` | `u8 type`（`0`=`u16 pixelX, u16 pixelY, u8 dir, u16 distPx`） | 飛鏢投擲 `CGODart::sub_439C25`（對應 `C→S 121`）；dir 必須為 0..3，即使未載入碰撞 grid（`sub_43E6FF` 無檢查方向表索引） |
 | `153` | `0x0099` | `sub_5494BF`(`+36`) | `(發起 C→S 114)` | 關卡物品生成（`CStageClearComponent::sub_548D82`） |
 | `155` | `0x009B` | `sub_540F3C`(`+36`) | `5 × u8` | 擊殺／分數（`CSurvivalComponent::sub_540C4B`） |
