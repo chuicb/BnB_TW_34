@@ -195,6 +195,7 @@ export interface GameRoom {
   nextBombId: number;
   bombs: Map<number, RoomBomb>;
   syncObjects: Map<number, NetSyncObject>;
+  activeItemBoxIds: Set<number>;
   /** Slots 0..9 (0..7 standard players, 8..9 extended slots) */
   slots: RoomSlot[];
   /** Guards maybeEmitMatchStart so duplicate C->S 130 cannot re-emit S->C 137 or reset round timeout. */
@@ -1526,6 +1527,7 @@ export class WorldState {
       nextBombId: 1,
       bombs: new Map(),
       syncObjects: new Map(),
+      activeItemBoxIds: new Set(),
       slots,
       matchStarted: false,
       matchSettled: false,

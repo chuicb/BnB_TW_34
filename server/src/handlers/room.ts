@@ -1808,6 +1808,7 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
   room.mapSeq = (room.mapSeq + 1) & 0xffff;
   room.matchStartedAt = Date.now();
   room.nextBombId = 1;
+  room.activeItemBoxIds.clear();
 
   const isRespawnMode = room.gameMode === 1 || room.gameMode === 10;
   const startTeams = new Set<number>();

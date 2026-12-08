@@ -14915,6 +14915,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         await cliH.waitOpcode(172);
         expect(room.nextBombId).toBe(1);
 
+        room.activeItemBoxIds.clear();
         room.nextBombId = 0xfffe;
         const brick = PacketWriter.withOpcode(134, 2);
         brick.u8(1);
@@ -14926,6 +14927,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         await cliH.waitOpcode(173);
         expect(room.nextBombId).toBe(1);
 
+        room.activeItemBoxIds.clear();
         room.nextBombId = 0xfffe;
         const cap = PacketWriter.withOpcode(140, 2);
         cap.u8(0); // host slot
@@ -42431,6 +42433,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
           [255, 6, 256],
           [0xfffe, ((0xfffe - 1) % 249) + 1, 1],
         ] as const) {
+          nsRm.activeItemBoxIds.clear();
           nsRm.nextBombId = seed;
           ns1.chClient.send(PacketWriter.withOpcode(132, 2).u16(1).u16(1).u8(1).u8(3).u8(2).u8(4));
           const r172 = (await ns2.chClient.waitOpcode(172)).reader;
@@ -42449,6 +42452,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
           [116, 116, 117],
           [0xfffe, ((0xfffe - 1) % 249) + 1, 1],
         ] as const) {
+          nsRm.activeItemBoxIds.clear();
           nsRm.nextBombId = seed;
           ns1.chClient.send(PacketWriter.withOpcode(134, 2).u8(1).u32(10).u32(0).u8(3).u8(4));
           const r173 = (await ns2.chClient.waitOpcode(173)).reader;
@@ -42459,6 +42463,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
           expect(brickId).toBeLessThan(250);
           expect(nsRm.nextBombId).toBe(expectedNext);
 
+          nsRm.activeItemBoxIds.clear();
           nsRm.nextBombId = seed;
           ns1.chClient.send(PacketWriter.withOpcode(140, 2).u8(0).u8(0).u8(1).u8(5).u8(6).u8(7));
           const r182 = (await ns2.chClient.waitOpcode(182)).reader;

@@ -157,11 +157,27 @@ function allocRoomObjId(room: GameRoom): number {
 }
 
 /**
- * Allocate next room `CItemBoxMan` byte ID strictly in `1..249` (`<= 0xF9`), advancing `room.nextBombId` (`1..0xFFFE`).
+ * Allocate next room `CItemBoxMan` byte ID strictly in `1..249` (`<= 0xF9`).
  * Prevents unguarded `sub_608B39` (`CA.exe.c:460348`) OOB heap writes past `+64,204` into `Src[100]` (`+64,212`) on `250..255`.
+ * Actively tracks IDs in use to avoid reusing an ID of an item that is still on the ground.
  */
 function allocItemBoxObjId(room: GameRoom): number {
-  return ((allocRoomObjId(room) - 1) % (TW_V34_ITEM_BOX_COUNT - 1)) + 1;
+  const cap = TW_V34_ITEM_BOX_COUNT - 1; // 249
+  if (room.activeItemBoxIds.size >= cap) {
+    // Failsafe: if the map is completely flooded with items, we must clear old trackers.
+    // In original this would just modulo wrap and overwrite old items in client memory.
+    // We evict the oldest (first in Set order) to prevent memory leak/stalls.
+    const oldest = room.activeItemBoxIds.values().next().value;
+    if (oldest !== undefined) room.activeItemBoxIds.delete(oldest);
+  }
+
+  // Probe starting from nextBombId % 249 + 1
+  let id = ((allocRoomObjId(room) - 1) % cap) + 1;
+  while (room.activeItemBoxIds.has(id)) {
+    id = ((allocRoomObjId(room) - 1) % cap) + 1;
+  }
+  room.activeItemBoxIds.add(id);
+  return id;
 }
 
 /** Clamped non-negative elapsed match time in ms (protects u32 wire ticks from backward NTP clock skew & >49.7d wrap). */
@@ -554,6 +570,7 @@ export function handlePickItem(world: WorldState, session: ClientSession, r: Pac
     w.u8(extraReward.param);
     w.u32(extraReward.val);
   }
+  room.activeItemBoxIds.delete(objIdx);
   broadcastRoom(world, room, w);
 }
 
@@ -2176,6 +2193,7 @@ export function handlePickLucciBrick(world: WorldState, session: ClientSession, 
     w.u32(lucciB);
     w.u8(tileY);
     w.u8(tileX);
+    room.activeItemBoxIds.delete(brickId);
     broadcastRoom(world, room, w);
   }
   // Only mark bricks broken once allowWriteBurst allows crediting so throttled players do not lose unclaimed brick rewards.
