@@ -41,7 +41,7 @@
 | Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
 |---|---|---|---|---|
 | `220` | `0x00DC` | `sub_5935F6` → `4BA9D3` | `SlotAppearanceCompact`（見 `02` §6） | 自身衣櫃預覽 |
-| `221` | `0x00DD` | `sub_58D3EB` | `SlotAppearanceCompact, u32 a, u32 b` | 他人商場／衣櫃預覽（對應 `C→S 293`） |
+| `221` | `0x00DD` | `sub_58D3EB` | `SlotAppearanceCompact, u32 a, u32 b`（`charId` 經 `sanitizeTwV34CharId(..., false, 0)` 正規化為已載入角色） | 他人商場／衣櫃預覽（對應 `C→S 293`） |
 | `222` | `0x00DE` | `sub_58DBB5` | `str introText` | 他人個人簽名／留言（對應 `C→S 292`） |
 | `262` | `0x0106` | `sub_593DF2` (`L368099`) / `sub_4DB987` (`L195107`) → `617874` (`L473974`) | `u32 cnt, cnt × (u8 idx [<12], u32 val, str name)` | 商場分類／看板對照表更新（配置固定 `12` 格 `28B` 結構，同 `S→C 224` 尾段） |
 | `353` | `0x0161` | `sub_596A60` | `u8 err`（`0`=`u32 itemId, u8 playerIdx`［`sub_606E15` 比對 `*(entry+0)` 從該角色背包移除道具並重送 `C→S 314`］；`24`=非成員, `25`=非會長, `27`=無效道具） | 使用**公會徽章**道具結果（對應 `C→S 377`） |
@@ -142,9 +142,9 @@
 | `336` | `0x0150` | `sub_5EDD00` | `u16 slot, str customTitle, u32 titleStyle` | 廣場角色稱號刷新 |
 | `337` | `0x0151` | `sub_5EDDA1` | `u16 slot, u8 flag` | 廣場角色旗標刷新 |
 | `338` | `0x0152` | `sub_5EDDCB` | `u16 slot, u32 guildId, str guildName` | 廣場角色公會刷新 |
-| `339` | `0x0153` | `sub_5E8705` | `u16 cnt, cnt × (u16 objId, u8 flag, [if flag==0: u32 bombId])` | 廣場水球引爆同步 |
-| `340` | `0x0154` | `sub_5E8DB5` | 同 S→C `140`（但開頭為 `u16 slot`，無 `u16 mapSeq`） | **廣場放置水球**（對應 `C→S 369`） |
-| `341` | `0x0155` | `sub_5E98A9` | `u16 slot, u8 tileY, u8 tileX, u8 itemObjId, u8 itemId (<116), [if type∈{97,99}: u8,u8,u32]` | **廣場撿取道具**（對應 `C→S 370`；`itemId` 無條件限 `< 116` 防 `CItemAttr` 越界） |
+| `339` | `0x0153` | `sub_5E8705` | `u16 cnt, cnt × (u16 objId [1..0xFFFE], u8 flag, [if flag==0: u32 bombId])` | 廣場水球引爆同步（`objId` 嚴格迴繞於 `1..0xFFFE`，避開 `sub_50DFBD` `-1`/`0xFFFF` 哨兵與 `0`） |
+| `340` | `0x0154` | `sub_5E8DB5` | 同 S→C `140`（但開頭為 `u16 slot`，無 `u16 mapSeq`；`seqObjId` 嚴格 `1..0xFFFE`） | **廣場放置水球**（對應 `C→S 369`） |
+| `341` | `0x0155` | `sub_5E98A9` | `u16 slot, u8 tileY, u8 tileX, u8 itemObjId, u8 itemId (<116), [if type∈{97,99}: u8 coinMult, u8 bonusFlag, u32 bonusVal]` | **廣場撿取道具**（對應 `C→S 370`；`itemId` 無條件限 `< 116`；官方金幣／寶物 `37..47`、`50..54` 未附尾端 6 B 時補預設 `(1, 0, 0)` 防下溢） |
 | `342` | `0x0156` | `sub_5F09D7` | `u8 flag, u32 key, u8 cnt (1..width, square01=49), cnt × (u8 itemId <116, u8 itemObjId <250, u8 tileY, u8 tileX)` | 廣場掉落道具生成（`cnt > sub_527F92(map)` 整包丟棄；`sub_60B0CE` 未檢 `itemObjId <= 249`） |
 | `343` | `0x0157` | `sub_5E9DC0` → `sub_5F5A20` | `u16 cnt, cnt × (u32 id, u8 startX, u8 startY, u16 linkCnt, linkCnt×u8 dir, u8 state, [if state==2: u32 igniteTick])` | **骨牌（Domino）完整快照**（設 `*(CDominoManager+2)=1` 清除 `DominoNotInit`；`dir` 見 `347`） |
 | `344, 345` | `0x158,0x159` | `5EB304` / `5EB4DE` | `u8 errCode`（`0`=ok, `1`=`DominoInvalid`, `3`=`DominoAlreadyIgnite`, `4`=`DominoFull`） | 骨牌起點（`344`）／延伸（`345`）錯誤 |

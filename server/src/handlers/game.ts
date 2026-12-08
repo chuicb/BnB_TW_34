@@ -46,6 +46,19 @@ export const TW_V34_ITEM_ATTR_COUNT = 116;
 /** Active dropped-item object slot count in `CA.exe` `CItemBoxMan::sub_60879C` (`CA.exe.c:460116`: `a2 <= 0xF9`, i.e. `0..249`). */
 export const TW_V34_ITEM_BOX_COUNT = 250;
 
+/** Instantiated bomber slot count in `CA.exe` `CGameStage` / `CPracticeStage` (`CMapPublicValue::sub_52559A`, `CA.exe.c:258826`: `sub_50CF08() === 8`). */
+export const TW_V34_BATTLE_BOMBER_SLOTS = 8;
+
+/**
+ * Returns true when `itemId` has `CItemAttr[itemId].attrs[2]` (`+192`) equal to `97` (`Treasure*`: `50..54`)
+ * or `99` (`Lucci*`: `37..47`) in official TW v34 `Fx:Attr/ItemAttr` (`116` drops).
+ * Both `S->C 144` (`sub_519D37`, `CA.exe.c:249807`) and `S->C 341` (`sub_5E98A9`, `CA.exe.c:431331`)
+ * unconditionally read 6 trailing bytes `(u8 coinMult, u8 bonusFlag, u32 bonusVal)` for these 16 items.
+ */
+export function isTwV34CoinRewardItem(itemId: number): boolean {
+  return (itemId >= 37 && itemId <= 47) || (itemId >= 50 && itemId <= 54);
+}
+
 /** Exact NPC / mount slot count in `CA.exe` `CGameStage` (`CA.exe.c:292053`: `20224 / 2528 = 8`, right before `CPlayMap*` at `+20260`). */
 const TW_V34_NPC_MOUNT_SLOTS = 8;
 
@@ -459,7 +472,10 @@ export function handlePickItem(world: WorldState, session: ClientSession, r: Pac
   if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
 
   const slotIdx = r.u8();
-  if (!canControlSlot(room, session, slotIdx) || !room.slots[slotIdx]?.alive) return;
+  // sub_519D37 (CA.exe.c:249813..249814) dereferences sub_50D35D(slotIdx) without a NULL check (sub_50CF08() === 8 even on 10-slot channels).
+  if (slotIdx >= TW_V34_BATTLE_BOMBER_SLOTS || !canControlSlot(room, session, slotIdx) || !room.slots[slotIdx]?.alive) {
+    return;
+  }
   const tileY = r.u8();
   const tileX = r.u8();
   const objIdx = r.u8();
@@ -475,9 +491,11 @@ export function handlePickItem(world: WorldState, session: ClientSession, r: Pac
   }
 
   // Real CA.exe C->S 111 (L242258) writes trailing (u32 p1, u32 p2, u32 p3, str tag);
-  // S->C 144 (sub_519D37 L249804) reads trailing (u8 rewardSlot, u8 rewardParam, u32 rewardVal)
+  // S->C 144 (sub_519D37 L249804) unconditionally reads trailing (u8 coinMult, u8 bonusFlag, u32 bonusVal)
   // when CItemAttr[itemId].attrs[2] (offset +192) is 97 (TW v34 indices 50..54) or 99 (indices 37..47).
-  // Retain non-zero trailing payload heuristic so both official CA.exe indices and legacy itemId=97 tests work.
+  // Retain non-zero trailing payload heuristic for legacy synthetic tests (e.g. itemId=97), and synthesize
+  // default (coinMult=1, bonusFlag=0, bonusVal=0) for official TW v34 coin items when omitted/zeroed so
+  // real clients never underflow CReceivedPacketBase or trigger spurious CGOXTimes popups (sub_44DC47 L76992).
   let extraReward: { slot: number; param: number; val: number } | null = null;
   if (r.remaining >= 12) {
     const p1 = r.u32();
@@ -495,6 +513,9 @@ export function handlePickItem(world: WorldState, session: ClientSession, r: Pac
     }
   } else if (r.remaining === 6) {
     extraReward = { slot: r.u8(), param: r.u8(), val: r.u32() };
+  }
+  if (!extraReward && isTwV34CoinRewardItem(itemId)) {
+    extraReward = { slot: 1, param: 0, val: 0 };
   }
 
   const w = PacketWriter.withOpcode(144, 3);
@@ -1501,6 +1522,8 @@ export function handleBlockDamage(world: WorldState, session: ClientSession, r: 
   if (!room || room.matchSettled || r.remaining < 4) return;
   if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const slot = r.u8();
+  // sub_51BC2E (CA.exe.c:251344..251360) unconditionally dereferences sub_50D35D(slot) at (*v5 + 308); reject slots >= 8 on 10-slot channels.
+  if (slot >= TW_V34_BATTLE_BOMBER_SLOTS) return;
   const sl = room.slots[slot];
   if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
   const isHost = isRoomHost(room, session);
@@ -1538,6 +1561,8 @@ export function handlePortalTrigger(world: WorldState, session: ClientSession, r
   const tileX = r.u8();
   const slot = r.u8();
   const flag = r.u8();
+  // sub_51BC2E (CA.exe.c:251344..251360) unconditionally dereferences sub_50D35D(slot) at (*v5 + 308); reject slots >= 8 on 10-slot channels.
+  if (slot >= TW_V34_BATTLE_BOMBER_SLOTS) return;
   const sl = room.slots[slot];
   if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
   const isHost = isRoomHost(room, session);
@@ -1621,14 +1646,21 @@ export function handleComboAction(world: WorldState, session: ClientSession, r: 
   if (!room || room.matchSettled || r.remaining < 3) return;
   if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const slot = r.u8();
+  if (slot >= TW_V34_BATTLE_BOMBER_SLOTS) return;
   const sl = room.slots[slot];
   if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
   const isHost = isRoomHost(room, session);
   if (!isHost && (!canControlSlot(room, session, slot) || !sl.alive)) return;
+  const b1 = r.u8();
+  const b2 = r.u8();
+  // sub_517974 (S->C 157, CA.exe.c:247672) dereferences sub_50D35D(b2 >> 4) without a NULL check.
+  const packedSlot = b2 >> 4;
+  const packedSl = packedSlot < TW_V34_BATTLE_BOMBER_SLOTS ? room.slots[packedSlot] : undefined;
+  if (!packedSl || (packedSl.state !== "player" && packedSl.state !== "ai")) return;
   const w = PacketWriter.withOpcode(157, 3);
   w.u8(slot);
-  w.u8(r.u8());
-  w.u8(r.u8());
+  w.u8(b1);
+  w.u8(b2);
   broadcastRoom(world, room, w);
 }
 
@@ -1749,6 +1781,7 @@ export function handlePaintTiles(world: WorldState, session: ClientSession, r: P
   if (!room || room.matchSettled || r.remaining < 2) return;
   if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const slotIdx = r.u8();
+  if (slotIdx >= TW_V34_BATTLE_BOMBER_SLOTS) return;
   if (!canControlSlot(room, session, slotIdx) && !isRoomHost(room, session)) return;
   if (!room.slots[slotIdx]?.alive) return;
   const cnt = Math.min(r.u8(), Math.floor(r.remaining / 2));
@@ -1798,6 +1831,8 @@ export function handleTerritoryCapture(world: WorldState, session: ClientSession
   if (!room || room.matchSettled || r.remaining < 2) return;
   if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const slot = r.u8();
+  // CBulaComponent::sub_531842 (CA.exe.c:270864) indexes fixed 8-slot score table *(this + slot + 292).
+  if (slot >= TW_V34_BATTLE_BOMBER_SLOTS) return;
   if (!canControlSlot(room, session, slot) && !isRoomHost(room, session)) return;
   if (!room.slots[slot]?.alive) return;
   const liveGrid = getRoomLiveTileGrid(world, room)?.grid;
@@ -1888,6 +1923,7 @@ export function handlePlayerSpecialInteract(world: WorldState, session: ClientSe
   if (!room || room.matchSettled || r.remaining < 4) return;
   if (session.primary && !world.allowBattleAction(session.primary.account.id)) return;
   const slot = r.u8();
+  if (slot >= TW_V34_BATTLE_BOMBER_SLOTS) return;
   const sl = room.slots[slot];
   if (!sl || (sl.state !== "player" && sl.state !== "ai")) return;
   const isHost = isRoomHost(room, session);

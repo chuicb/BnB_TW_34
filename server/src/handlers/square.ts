@@ -11,7 +11,7 @@
  *   S->C 334 (sub_5EB1A0): u16 slotIdx, u8 state
  *   S->C 339 (sub_5E8705): u16 cnt, cnt * (u16 objId, u8 flag, [if flag==0: u32 bombId])
  *   S->C 340 (sub_5E8DB5): u16 slot, u32 cliId, u32 srvId, u32 tickMs, u8 x, u8 y, u8 style, u8 flags, [if &0x20: 3*u8], u16 seq, u16 0, u8 0
- *   S->C 341 (sub_5E98A9): u16 slot, u8 x, u8 y, u8 objId, u8 itemId, [if type 97|99: u8, u8, u32]
+ *   S->C 341 (sub_5E98A9): u16 slot, u8 tileY, u8 tileX, u8 objId, u8 itemId, [if type 97|99: u8, u8, u32]
  *   S->C 343 (sub_5E9DC0): u16 chainCnt, chainCnt * (u32 id, u8 x, u8 y, u16 linkCnt, linkCnt*u8 dir, u8 state [, if 2: u32 tick]) — clears DominoNotInit!
  *   S->C 344 (sub_5EB304): u8 code (0=ok, 1=DominoInvalid, 3=DominoAlreadyIgnite, 4=DominoFull) — start chain error
  *   S->C 345 (sub_5EB4DE): u8 code (0=ok, 1=DominoInvalid, 3=DominoAlreadyIgnite, 4=DominoFull) — extend chain error
@@ -28,7 +28,7 @@ import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { DominoState, SquarePlayerState, WorldState } from "../state/world.ts";
 import { sanitizeTwV34CharId } from "./common.ts";
-import { TW_V34_ITEM_ATTR_COUNT, TW_V34_ITEM_BOX_COUNT } from "./game.ts";
+import { TW_V34_ITEM_ATTR_COUNT, TW_V34_ITEM_BOX_COUNT, isTwV34CoinRewardItem } from "./game.ts";
 
 const SQUARE_BOMB_FUSE_MS = 2_500;
 const MAX_SQUARE_BOMBS = 256;
@@ -393,7 +393,9 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
   }
 
   const serverBombId = (world.squareNextBombId++ >>> 0) || (world.squareNextBombId = 2, 1);
-  const seqObjId = serverBombId & 0xffff;
+  // Keep 16-bit sequence object ID strictly in 1..0xFFFE so S->C 340 / S->C 339 never emit
+  // 0xFFFF (-1 unassigned sentinel in CA.exe sub_50DFBD / sub_50D813) or 0 on wraparound.
+  const seqObjId = ((serverBombId - 1) % 0xfffe) + 1;
   const serverTickMs = Date.now() >>> 0;
 
   const w = PacketWriter.withOpcode(340, 3);
@@ -493,6 +495,14 @@ export function handleSquarePickItem(world: WorldState, session: ClientSession, 
     w.u8(r.u8());
     w.u8(r.u8());
     w.u32(r.u32());
+  } else if (isTwV34CoinRewardItem(itemId)) {
+    // Real CA.exe C->S 370 (CA.exe.c:430191) sends strictly 6 B with no reward tail, while S->C 341
+    // (sub_5E98A9, CA.exe.c:431331) unconditionally reads (u8 coinMult, u8 bonusFlag, u32 bonusVal)
+    // when CItemAttr[itemId].attrs[2] is 97 (50..54) or 99 (37..47). Emit neutral 1x coin defaults
+    // (sub_44DC47 L76992/77014) to prevent CReceivedPacketBase underflow and spurious CGOXTimes popups.
+    w.u8(1);
+    w.u8(0);
+    w.u32(0);
   }
   broadcastSquare(world, w);
 }
@@ -811,9 +821,10 @@ export function handleSquareChallengeReply(world: WorldState, session: ClientSes
   if (code === 0 && bothFreeForPk) {
     const destCh = resolveSquarePkChannel(world, targetAlive.session, session);
     if (destCh) {
+      const pkMapId = world.config.economy.squarePkMapId;
       const pkMaxPlayers = Math.max(
         session.players.length + targetAlive.session.players.length,
-        world.mapDefMap.get(1)?.maxPlayers ?? 8,
+        world.mapDefMap.get(pkMapId)?.maxPlayers ?? 8,
       );
       pkRoom = world.createRoom({
         channelId: destCh.id,
@@ -823,7 +834,7 @@ export function handleSquareChallengeReply(world: WorldState, session: ClientSes
         password: "",
         gameMode: 0,
         roomOption: 0,
-        mapId: world.config.economy.squarePkMapId,
+        mapId: pkMapId,
         maxPlayers: pkMaxPlayers,
       });
     }
@@ -886,7 +897,8 @@ export function handleSquareRoomShortcut(world: WorldState, session: ClientSessi
       !world.isRoomReservedForOther(rm, session, now) &&
       rm.slots.filter((s) => s.slotIdx < rm.maxPlayers && s.state === "open").length >= session.players.length,
   );
-  const shortcutMaxPlayers = Math.max(session.players.length, world.mapDefMap.get(1)?.maxPlayers ?? 8);
+  const pkMapId = world.config.economy.squarePkMapId;
+  const shortcutMaxPlayers = Math.max(session.players.length, world.mapDefMap.get(pkMapId)?.maxPlayers ?? 8);
   const rm =
     existing ??
     world.createRoom({
@@ -897,7 +909,7 @@ export function handleSquareRoomShortcut(world: WorldState, session: ClientSessi
       password: "",
       gameMode: 0,
       roomOption: 0,
-      mapId: world.config.economy.squarePkMapId,
+      mapId: pkMapId,
       maxPlayers: shortcutMaxPlayers,
     });
   if (!rm) return;

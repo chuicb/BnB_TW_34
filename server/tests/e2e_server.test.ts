@@ -98,7 +98,12 @@ import {
   handleUpdateRoomTitle,
   syncBattleRoomMaxPlayers,
 } from "../src/handlers/room.ts";
-import { checkAndSettleMatch, handlePlayerBattleEvent } from "../src/handlers/game.ts";
+import {
+  checkAndSettleMatch,
+  handlePlayerBattleEvent,
+  isTwV34CoinRewardItem,
+  TW_V34_BATTLE_BOMBER_SLOTS,
+} from "../src/handlers/game.ts";
 import {
   ClientSession,
   MAX_DISPATCH_QUEUE_DEPTH,
@@ -43465,6 +43470,287 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       }
       srv.stop();
       strictSrv.stop();
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("176) Phase 160: Square seqObjId 1..0xFFFE wrap, squarePkMapId maxPlayers, TW v34 coin (37..47/50..54) default (1,0,0) tail on SC 144/341, 10-slot CGameStage slot<8 & CS 129 packedSlot guards, SC 221 char_id sanitization", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "bnb-p160-"));
+    const clients: TestClient[] = [];
+    const srv = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        dbPath: join(tmpDir, "p160.db"),
+        strictMapTileValidation: false,
+        autoRegister: true,
+        economy: {
+          squarePkMapId: 7, // Ice01 (maxPlayers=4, vs hardcoded map 1 Village01 maxPlayers=8)
+        },
+        rateLimits: {
+          squareRoomCooldownMs: 0,
+        },
+      }),
+    );
+
+    const openSquare = async (login: Awaited<ReturnType<typeof loginAndEnterChannel>>) => {
+      login.chClient.send(PacketWriter.withOpcode(388, 2));
+      await login.chClient.waitOpcode(373);
+      const sq = await TestClient.open(srv.ports.squareTcp);
+      clients.push(sq);
+      sq.send(PacketWriter.withOpcode(6, 2).u8(1).str(login.nickname).u32(login.authKey));
+      await sq.waitOpcode(327);
+      const sqSlot = srv.world.findOnlineOnService(srv.db.getCharacterByNickname(login.nickname)!.id, "square")!.squareSlot;
+      return { sq, sqSlot };
+    };
+
+    try {
+      // (1) Unit bounds for isTwV34CoinRewardItem against live Fx:Attr/ItemAttr (attrs[2]==99: 37..47, attrs[2]==97: 50..54)
+      expect(TW_V34_BATTLE_BOMBER_SLOTS).toBe(8);
+      for (let id = 0; id < 120; id++) {
+        const expected = (id >= 37 && id <= 47) || (id >= 50 && id <= 54);
+        expect(isTwV34CoinRewardItem(id)).toBe(expected);
+      }
+
+      // (2) Square seqObjId wraparound (C->S 369 -> S->C 340) stays strictly in 1..0xFFFE (never 0xFFFF sentinel or 0)
+      const sqU1 = await loginAndEnterChannel(srv, "p160_sq1", "pass1234", 1);
+      const sqU2 = await loginAndEnterChannel(srv, "p160_sq2", "pass1234", 1);
+      clients.push(sqU1.chClient, sqU2.chClient);
+      const { sq: sq1, sqSlot: slot1 } = await openSquare(sqU1);
+      const { sq: sq2, sqSlot: slot2 } = await openSquare(sqU2);
+      await sq1.waitOpcode(330); // peer join notification
+
+      const placeAndReadSeq = async (clientBombId: number): Promise<{ serverBombId: number; seqObjId: number }> => {
+        sq1.send(PacketWriter.withOpcode(369, 2).u16(slot1).u32(clientBombId).u8(3).u8(4).u8(0).u8(1));
+        const r340 = (await sq2.waitOpcode(340)).reader;
+        expect(r340.u16()).toBe(slot1);
+        expect(r340.u32()).toBe(clientBombId);
+        const serverBombId = r340.u32();
+        r340.u32(); // serverTickMs
+        expect([r340.u8(), r340.u8(), r340.u8(), r340.u8()]).toEqual([3, 4, 0, 1]);
+        const seqObjId = r340.u16();
+        expect(r340.u16()).toBe(0);
+        expect(r340.u8()).toBe(0);
+        expect(r340.remaining).toBe(0);
+        return { serverBombId, seqObjId };
+      };
+
+      srv.world.squareNextBombId = 0xfffe;
+      expect(await placeAndReadSeq(9001)).toEqual({ serverBombId: 0xfffe, seqObjId: 0xfffe });
+      expect(await placeAndReadSeq(9002)).toEqual({ serverBombId: 0xffff, seqObjId: 1 }); // never 0xFFFF (-1)
+      expect(await placeAndReadSeq(9003)).toEqual({ serverBombId: 0x10000, seqObjId: 2 }); // never 0
+      srv.world.squareNextBombId = 0xffffffff;
+      // 0xFFFFFFFE % 0xFFFE === 2 (since 0x10000 ≡ 2 mod 0xFFFE => 2^32 ≡ 4 => 2^32-2 ≡ 2), +1 === 3
+      expect(await placeAndReadSeq(9004)).toEqual({ serverBombId: 0xffffffff, seqObjId: 3 });
+      expect(await placeAndReadSeq(9005)).toEqual({ serverBombId: 1, seqObjId: 1 });
+
+      // (3) Square C->S 370 (6 B authentic payload) -> S->C 341 appends default (1, 0, 0) for TW v34 coins 37..47 & 50..54
+      const expectSqCoin = async (itemId: number, objId: number) => {
+        sq1.send(PacketWriter.withOpcode(370, 2).u16(slot1).u8(5).u8(6).u8(objId).u8(itemId));
+        const r341 = (await sq2.waitOpcode(341)).reader;
+        expect([r341.u16(), r341.u8(), r341.u8(), r341.u8(), r341.u8()]).toEqual([slot1, 5, 6, objId, itemId]);
+        expect([r341.u8(), r341.u8(), r341.u32()]).toEqual([1, 0, 0]);
+        expect(r341.remaining).toBe(0);
+      };
+      const expectSqNorm = async (itemId: number, objId: number) => {
+        sq1.send(PacketWriter.withOpcode(370, 2).u16(slot1).u8(5).u8(6).u8(objId).u8(itemId));
+        const r341 = (await sq2.waitOpcode(341)).reader;
+        expect([r341.u16(), r341.u8(), r341.u8(), r341.u8(), r341.u8()]).toEqual([slot1, 5, 6, objId, itemId]);
+        expect(r341.remaining).toBe(0);
+      };
+      await expectSqCoin(37, 1); // LucciBronze (type 99)
+      await expectSqCoin(47, 2); // LucciPocketRandom (type 99)
+      await expectSqCoin(50, 3); // TreasureBronze (type 97)
+      await expectSqCoin(54, 4); // TreasurePocketGold (type 97)
+      await expectSqNorm(36, 5);
+      await expectSqNorm(48, 6);
+      await expectSqNorm(49, 7);
+      await expectSqNorm(55, 8);
+      // Explicit 6 B trailing reward tuple is preserved verbatim
+      sq1.send(PacketWriter.withOpcode(370, 2).u16(slot1).u8(5).u8(6).u8(9).u8(37).u8(3).u8(1).u32(900));
+      const r341Exp = (await sq2.waitOpcode(341)).reader;
+      expect([r341Exp.u16(), r341Exp.u8(), r341Exp.u8(), r341Exp.u8(), r341Exp.u8()]).toEqual([slot1, 5, 6, 9, 37]);
+      expect([r341Exp.u8(), r341Exp.u8(), r341Exp.u32()]).toEqual([3, 1, 900]);
+      expect(r341Exp.remaining).toBe(0);
+
+      // (4) Square PK (C->S 379/380) & shortcut (C->S 390) respect economy.squarePkMapId (Ice01 id=7 -> maxPlayers=4)
+      sq1.send(PacketWriter.withOpcode(379, 2).u16(slot1).u16(slot2));
+      expect((await sq2.waitOpcode(350)).reader.u16()).toBe(slot1);
+      sq2.send(PacketWriter.withOpcode(380, 2).u16(slot2).u16(slot1).u8(0));
+      const pk352 = (await sq1.waitOpcode(352)).reader;
+      const pkRoomId = pk352.u16();
+      const pkRoom = srv.world.getRoom(1, pkRoomId)!;
+      expect(pkRoom).toBeDefined();
+      expect(pkRoom.mapId).toBe(7);
+      expect(pkRoom.maxPlayers).toBe(4);
+      // Remove private PK room, then test C->S 390 shortcut creation
+      srv.world.roomsByChannel.get(1)?.delete(pkRoom.roomId);
+      srv.world.squareReservedRooms.delete(`${pkRoom.roomId}:${pkRoom.roomKey}`);
+      sq1.send(PacketWriter.withOpcode(390, 2));
+      const sc352 = (await sq1.waitOpcode(352)).reader;
+      const scRoomId = sc352.u16();
+      const scRoom = srv.world.getRoom(1, scRoomId)!;
+      expect(scRoom).toBeDefined();
+      expect(scRoom.mapId).toBe(7);
+      expect(scRoom.maxPlayers).toBe(4);
+      srv.world.roomsByChannel.get(1)?.delete(scRoom.roomId);
+      srv.world.squareReservedRooms.delete(`${scRoom.roomId}:${scRoom.roomKey}`);
+
+      // (5) Battle C->S 111 coin default (1,0,0) tail + 10-slot channel CGameStage slot<8 & CS 129 packedSlot guards
+      const u1 = await loginAndEnterChannel(srv, "p160_b1", "pass1234", 3); // ch 3 = chType 43 (10-slot ladder)
+      const u2 = await loginAndEnterChannel(srv, "p160_b2", "pass1234", 3);
+      const u3 = await loginAndEnterChannel(srv, "p160_b3", "pass1234", 3);
+      clients.push(u1.chClient, u2.chClient, u3.chClient);
+
+      u1.chClient.send(PacketWriter.withOpcode(75, 2).str("P160Ten").str("").u8(0).u8(1).u8(0).u32(1));
+      const r82 = (await u1.chClient.waitOpcode(82)).reader;
+      expect(r82.u8()).toBe(0);
+      const rid = r82.u16();
+      const rkey = r82.u32();
+      u2.chClient.send(PacketWriter.withOpcode(76, 2).u16(rid).u32(rkey).str("").u8(1).u8(0));
+      expect((await u2.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+      await u1.chClient.waitOpcode(103);
+
+      const rm = srv.world.getRoom(3, rid)!;
+      expect(rm.channelType).toBe(43);
+      // Distinct teams so match stays live
+      u2.chClient.send(PacketWriter.withOpcode(87, 2).u8(1));
+      await u1.chClient.waitOpcode(107);
+      u2.chClient.send(PacketWriter.withOpcode(85, 2).u8(1)); // ready
+      await u1.chClient.waitOpcode(105);
+      u1.chClient.send(PacketWriter.withOpcode(93, 2)); // start
+      await u1.chClient.waitOpcode(115);
+      await u2.chClient.waitOpcode(115);
+      u1.chClient.send(PacketWriter.withOpcode(130, 2));
+      u2.chClient.send(PacketWriter.withOpcode(130, 2));
+      await u1.chClient.waitOpcode(137);
+      await u2.chClient.waitOpcode(137);
+
+      // Attach u3 directly into slot 8 (alive observer/overflow slot on 10-slot channel; sub_50D35D(8) === NULL in CA.exe!)
+      const u3Sess = srv.world.findOnlineOnService(srv.db.getCharacterByNickname(u3.nickname)!.id, "channel")!;
+      u3Sess.roomId = rid;
+      u3Sess.roomChannelId = 3;
+      u3Sess.slotIdx = 8;
+      u3Sess.stage = "game";
+      rm.slots[8]!.state = "player";
+      rm.slots[8]!.session = u3Sess;
+      rm.slots[8]!.playerIdx = 0;
+      rm.slots[8]!.charId = srv.db.getCharacterByNickname(u3.nickname)!.id;
+      rm.slots[8]!.authKey = u3.authKey;
+      rm.slots[8]!.teamId = 0;
+      rm.slots[8]!.alive = true;
+
+      // Full CA.exe CS 111 with zeroed (0,0,0) for LucciGold (39, type 99) -> 11 B SC 144 with (1, 0, 0)
+      u1.chClient.send(
+        PacketWriter.withOpcode(111, 2).u8(0).u8(2).u8(3).u8(11).u8(39).u32(0).u32(0).u32(0).str("coin"),
+      );
+      const s144Coin = (await u2.chClient.waitOpcode(144)).reader;
+      expect([s144Coin.u8(), s144Coin.u8(), s144Coin.u8(), s144Coin.u8(), s144Coin.u8()]).toEqual([0, 2, 3, 11, 39]);
+      expect([s144Coin.u8(), s144Coin.u8(), s144Coin.u32()]).toEqual([1, 0, 0]);
+      expect(s144Coin.remaining).toBe(0);
+
+      // Short 5 B CS 111 for TreasureBronze (50, type 97) -> 11 B SC 144 with (1, 0, 0)
+      u1.chClient.send(PacketWriter.withOpcode(111, 2).u8(0).u8(2).u8(4).u8(12).u8(50));
+      const s144Tr = (await u2.chClient.waitOpcode(144)).reader;
+      expect([s144Tr.u8(), s144Tr.u8(), s144Tr.u8(), s144Tr.u8(), s144Tr.u8()]).toEqual([0, 2, 4, 12, 50]);
+      expect([s144Tr.u8(), s144Tr.u8(), s144Tr.u32()]).toEqual([1, 0, 0]);
+      expect(s144Tr.remaining).toBe(0);
+
+      // Non-zero explicit bonus on LucciPocketRandom (47) preserved verbatim
+      u1.chClient.send(
+        PacketWriter.withOpcode(111, 2).u8(0).u8(2).u8(5).u8(13).u8(47).u32(2).u32(1).u32(250).str("rnd"),
+      );
+      const s144Rnd = (await u2.chClient.waitOpcode(144)).reader;
+      expect([s144Rnd.u8(), s144Rnd.u8(), s144Rnd.u8(), s144Rnd.u8(), s144Rnd.u8()]).toEqual([0, 2, 5, 13, 47]);
+      expect([s144Rnd.u8(), s144Rnd.u8(), s144Rnd.u32()]).toEqual([2, 1, 250]);
+      expect(s144Rnd.remaining).toBe(0);
+
+      // Non-coin neighbor (49) with zeroed (0,0,0) stays 5 B
+      u1.chClient.send(
+        PacketWriter.withOpcode(111, 2).u8(0).u8(2).u8(6).u8(14).u8(49).u32(0).u32(0).u32(0).str("norm"),
+      );
+      const s144Norm = (await u2.chClient.waitOpcode(144)).reader;
+      expect([s144Norm.u8(), s144Norm.u8(), s144Norm.u8(), s144Norm.u8(), s144Norm.u8()]).toEqual([0, 2, 6, 14, 49]);
+      expect(s144Norm.remaining).toBe(0);
+
+      // Slot 8 actions (and bad CS 129 packedSlot = b2 >> 4 pointing at empty slot 5 or OOB slots 8/15) must ALL be dropped!
+      u3.chClient.send(PacketWriter.withOpcode(111, 2).u8(8).u8(1).u8(1).u8(99).u8(1));
+      u3.chClient.send(PacketWriter.withOpcode(122, 2).u8(8).u8(99).u8(1).u8(1));
+      u1.chClient.send(PacketWriter.withOpcode(122, 2).u8(8).u8(98).u8(1).u8(1)); // even host rejected for slot 8
+      u3.chClient.send(PacketWriter.withOpcode(126, 2).u8(1).u8(1).u8(8).u8(97));
+      u3.chClient.send(PacketWriter.withOpcode(139, 2).u8(8).u8(1).u8(1).u8(1));
+      u3.chClient.send(PacketWriter.withOpcode(140, 2).u8(8).u8(1).u8(1).u8(1).u8(0));
+      u3.chClient.send(PacketWriter.withOpcode(143, 2).u8(8).u8(99).u8(1).u8(1));
+      u3.chClient.send(PacketWriter.withOpcode(129, 2).u8(8).u8(1).u8(0));
+      u1.chClient.send(PacketWriter.withOpcode(129, 2).u8(0).u8(1).u8(0x50)); // packedSlot=5 empty
+      u1.chClient.send(PacketWriter.withOpcode(129, 2).u8(0).u8(1).u8(0x80)); // packedSlot=8 OOB
+      u1.chClient.send(PacketWriter.withOpcode(129, 2).u8(0).u8(1).u8(0xf0)); // packedSlot=15 OOB
+      // Sync barrier on u3 so all slot-8 packets execute before sentinel slot-0 packets
+      u3.chClient.send(PacketWriter.withOpcode(13, 2));
+      await u3.chClient.waitOpcode(18);
+
+      // Valid slot-0 sentinels MUST arrive first on u2!
+      u1.chClient.send(PacketWriter.withOpcode(111, 2).u8(0).u8(3).u8(4).u8(21).u8(2));
+      const ok144 = (await u2.chClient.waitOpcode(144)).reader;
+      expect([ok144.u8(), ok144.u8(), ok144.u8(), ok144.u8(), ok144.u8()]).toEqual([0, 3, 4, 21, 2]);
+
+      u1.chClient.send(PacketWriter.withOpcode(122, 2).u8(0).u8(22).u8(3).u8(4));
+      const ok184a = (await u2.chClient.waitOpcode(184)).reader;
+      expect([ok184a.u8(), ok184a.u8(), ok184a.u8(), ok184a.u8()]).toEqual([0, 22, 3, 4]);
+
+      u1.chClient.send(PacketWriter.withOpcode(126, 2).u8(3).u8(5).u8(0).u8(23));
+      const ok184b = (await u2.chClient.waitOpcode(184)).reader;
+      expect([ok184b.u8(), ok184b.u8(), ok184b.u8(), ok184b.u8()]).toEqual([0, 23, 3, 5]);
+
+      u1.chClient.send(PacketWriter.withOpcode(139, 2).u8(0).u8(1).u8(2).u8(3));
+      const ok181 = (await u2.chClient.waitOpcode(181)).reader;
+      expect([ok181.u8(), ok181.u8(), ok181.u8(), ok181.u8()]).toEqual([1, 2, 3, 0]);
+
+      u1.chClient.send(PacketWriter.withOpcode(140, 2).u8(0).u8(1).u8(2).u8(3).u8(0));
+      const ok182 = (await u2.chClient.waitOpcode(182)).reader;
+      expect([ok182.u8(), ok182.u8(), ok182.u8(), ok182.u8()]).toEqual([0, 1, 2, 3]);
+
+      u1.chClient.send(PacketWriter.withOpcode(143, 2).u8(0).u8(24).u8(3).u8(6));
+      const ok183 = (await u2.chClient.waitOpcode(183)).reader;
+      expect([ok183.u8(), ok183.u8(), ok183.u8(), ok183.u8()]).toEqual([0, 24, 3, 6]);
+
+      u1.chClient.send(PacketWriter.withOpcode(129, 2).u8(0).u8(7).u8(0x12)); // packedSlot=1 (u2 occupied)
+      const ok157 = (await u2.chClient.waitOpcode(157)).reader;
+      expect([ok157.u8(), ok157.u8(), ok157.u8()]).toEqual([0, 7, 0x12]);
+
+      // (6) S->C 221 (C->S 293 handleQueryTargetWardrobe) sanitizes unloaded & Random DB char_id
+      const u1Char = srv.db.getCharacterByNickname(u1.nickname)!;
+      const queryWardCharId = async (dbCharId: number): Promise<number> => {
+        srv.db.updateCharacterCharId(u1Char.id, dbCharId);
+        u2.chClient.send(PacketWriter.withOpcode(293, 2).str(u1.nickname));
+        const r221 = (await u2.chClient.waitOpcode(221)).reader;
+        expect(r221.u8()).toBe(0); // baseCount
+        const got = r221.u16();
+        expect(r221.u8()).toBe(0);
+        const eqCnt = r221.u16();
+        for (let i = 0; i < eqCnt; i++) r221.u32();
+        expect(r221.u16()).toBe(0);
+        r221.u32(); r221.u32();
+        expect(r221.remaining).toBe(0);
+        return got;
+      };
+      expect(await queryWardCharId(15)).toBe(0); // unloaded -> C00
+      expect(await queryWardCharId(12)).toBe(0); // Random sentinel -> C00
+      expect(await queryWardCharId(255)).toBe(0); // legacy OOB -> C00
+      expect(await queryWardCharId(24)).toBe(24); // loaded special char preserved
+      expect(await queryWardCharId(6)).toBe(6); // loaded C06 preserved
+    } finally {
+      for (const c of clients) {
+        try { c.close(); } catch { /* ignore */ }
+      }
+      srv.stop();
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });

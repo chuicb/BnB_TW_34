@@ -50,7 +50,7 @@ import {
 } from "../db/database.ts";
 import type { AuthenticatedPlayer, ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
-import { pushShopCash, pushShopLucci } from "./common.ts";
+import { pushShopCash, pushShopLucci, sanitizeTwV34CharId } from "./common.ts";
 import {
   sendFullInventory,
   sendFullMacros,
@@ -1448,7 +1448,7 @@ export function handleQueryTargetWardrobe(world: WorldState, session: ClientSess
   const now = Date.now();
   const equipped = ch ? world.db.getEquippedInventory(ch.id, now).map((it) => it.item_id) : [];
   const w = PacketWriter.withOpcode(221, 3);
-  writeSlotAppearanceCompact(w, ch?.char_id ?? 0, equipped);
+  writeSlotAppearanceCompact(w, sanitizeTwV34CharId(ch?.char_id ?? 0, false, 0), equipped);
   w.u32(0);
   w.u32(0);
   session.send(w);
