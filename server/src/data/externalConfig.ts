@@ -751,9 +751,14 @@ export function parseExternalConfigJson(
     const mf = readOptInt(root.economy, "megaphoneFee", 0, MAX_U32_VAL, "economy");
     const cf = readOptInt(root.economy, "coupleRingFee", 0, MAX_U32_VAL, "economy");
     const gf = readOptInt(root.economy, "guildCreateFee", 0, MAX_U32_VAL, "economy");
-    if (root.economy && typeof root.economy.aiBattleReward === "object" && root.economy.aiBattleReward !== null) {
-      const ar = root.economy.aiBattleReward as any;
-      econ.aiBattleReward = { itemId: Math.max(1, Math.trunc(Number(ar.itemId))), quantity: Math.max(1, Math.trunc(Number(ar.quantity))), days: Math.max(0, Math.trunc(Number(ar.days))) };
+    if ("aiBattleReward" in root.economy && root.economy.aiBattleReward !== undefined) {
+      const arRaw = root.economy.aiBattleReward;
+      if (!isRecord(arRaw)) throw new Error("economy.aiBattleReward must be an object");
+      econ.aiBattleReward = {
+        itemId: readInt(arRaw, "itemId", 1, MAX_U32_VAL, "economy.aiBattleReward"),
+        quantity: readInt(arRaw, "quantity", 1, MAX_U32_VAL, "economy.aiBattleReward"),
+        days: readInt(arRaw, "days", 0, 36500, "economy.aiBattleReward"),
+      };
     }
     const gil = readOptInt(root.economy, "guildInitialMemberLimit", 1, 500, "economy");
     const ges = readOptInt(root.economy, "guildExpandStep", 1, 100, "economy");

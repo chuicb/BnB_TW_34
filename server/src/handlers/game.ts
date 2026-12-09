@@ -2094,10 +2094,11 @@ const paramB = r.u16();
   let rName = "";
 
   if (reward && sl.state === "player" && sl.session && sl.session.primary) {
-    const accId = sl.session.primary.account.id;
     const charId = sl.session.primary.character.id;
     const { itemId, quantity, days } = reward;
-    const added = world.db.addInventoryItem(accId, charId, itemId, quantity, days);
+    // expireMs requires conversion from days. 0 days = 0 (permanent).
+    const expireMs = days > 0 ? days * 86400000 : 0;
+    const added = world.db.addInventoryItem(charId, itemId, quantity, expireMs);
     if (added) {
       rItemId = itemId;
       rQty = quantity;
