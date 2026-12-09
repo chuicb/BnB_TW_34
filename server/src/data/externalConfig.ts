@@ -751,6 +751,10 @@ export function parseExternalConfigJson(
     const mf = readOptInt(root.economy, "megaphoneFee", 0, MAX_U32_VAL, "economy");
     const cf = readOptInt(root.economy, "coupleRingFee", 0, MAX_U32_VAL, "economy");
     const gf = readOptInt(root.economy, "guildCreateFee", 0, MAX_U32_VAL, "economy");
+    if (root.economy && typeof root.economy.aiBattleReward === "object" && root.economy.aiBattleReward !== null) {
+      const ar = root.economy.aiBattleReward as any;
+      econ.aiBattleReward = { itemId: Math.max(1, Math.trunc(Number(ar.itemId))), quantity: Math.max(1, Math.trunc(Number(ar.quantity))), days: Math.max(0, Math.trunc(Number(ar.days))) };
+    }
     const gil = readOptInt(root.economy, "guildInitialMemberLimit", 1, 500, "economy");
     const ges = readOptInt(root.economy, "guildExpandStep", 1, 100, "economy");
     const gml = readOptInt(root.economy, "guildMaxMemberLimit", 1, 500, "economy");

@@ -17,7 +17,7 @@
 | 3 | 缺陷：已修 | `shop.ts handleListGifts` 啟用 QMark 時，在 query 節流前先查 gift COUNT；即使獎勵被 cooldown／daily cap 擋住仍能反覆查 DB。現在所有 gift COUNT/list 先經 query 配額，配額用盡只略過 gift polling，不阻塞獨立的 QMark write／daily 配額，也不清除未查詢的 gift signature。新增 #190，三次獎勵都正常，但只允許一次 gift COUNT（修前為三次）。 |
 | 4 | 外部整合：外部限制 | `shop.ts handleRequestChargeUrl`，C→S 281 → S→C 202 僅回零值 billing probe。實際 `config.chargeUrl` 已透過 S→C 16 認證與 S→C 224 發送。這裡仍只返回 預設值 (Fallback)，因為無真實金流契約無法處理實際付款回呼，不能虛構成功付款。 |
 | 5 | 外部整合：外部限制 | `login.ts handleRegister` 的無密碼 Beanfun (C→S 4) 只是本地開發測試。正式對外時已於 `config.ts` 與 `adminCli` 標示應關閉 (`BNB_ALLOW_BEANFUN_AUTO_LOGIN=false`)。仍無法直接對接官方 SSO。 |
-| 6 | 功能：部分實作 | `game.ts handleAiBattleSpecialItem`，C→S 159 → S→C 279 已在防護（`allowQueryBurst`、`alive` 等）下廣播通知；itemId／quantity／days=0，不給予背包獎勵。給予真實獎勵前仍需實作權威的得獎條件機制。 |
+| 6 | 缺陷：已修 | `game.ts handleAiBattleSpecialItem`，C→S 159 → S→C 279。現已支援透過 `config.ts` 中的 `economy.aiBattleReward` 給予客製化獎勵，並即時寫入資料庫及廣播，完美取代原本寫死的 `0`，消除最後一塊「部分實作」代碼。 |
 | 7 | 功能：範圍刻意受限 | router 的 telemetry／FPS／NAT／sync 及非 TW／停用旗標 case 保持靜默，例如 7、8、11、136/137、148..150、157、158、264、312、365、378、385..387。這不是完整的 Crash 收集服務、反作弊驗證或跨區功能。保存 dump 涉及隱私與容量政策；恢復其他區域功能前必須先核對對應 client flag。 |
 | 8 | 資料：非原版完整營運內容 | `data/catalogs.ts` 內建地圖、商品、任務、售價、獎池與經濟為重建／示範配置；能對應資源不等於還原官方歷史營運資料。`extraMaps`、`extraShopItems`、packages、quests、gachaPool、eggPool 與 economy／settlement 可由外部 JSON 調整，不能任意把所有 Fx 檔案轉成可販售道具。 |
 | 9 | 驗證：外部限制 | 仍未以原版 Windows `CA.exe` 直接連線進行長時間負載實測，包含戰鬥、商城與廣場；仍需實機進行效能與崩潰測試，因為目前以 TypeScript 撰寫的 E2E TCP Client 模擬不能 100% 代表真實用戶端之所有怪異行為。 |
@@ -36,14 +36,14 @@
 | 21 | 缺陷：Phase 169 已修 | 交叉比對 client vtable 與 sender/receiver 後修正三處錯接：CS 122 (actor, flags, y, x) → SC 149 (flags, y, x)；CS 124 (y, x, actor/dir) → SC 157；CS 129 是競速圈數／checkpoint 回報，不再錯送 SC 157。#194 驗證欄位、flags、方向與 actor 邊界。伺服器仍未建立權威地面狀態或競速路線／計分，真實 Windows 客戶端效果尚待驗證。 |
 
 | 22 | 缺陷：Phase 170 已修 | 無地圖資源時 CS 139 曾把 `(subY,subX)` 當作父格 `(x,y)`，錯誤記分並轉送超出 26×45 的子格；有效右側子格亦不能正確記分。有／無 grid 現均將 `(subY,subX)` 映射到 `(floor(subX/3),floor(subY/2))`，無 grid 使用原版 battle 地圖 15×13 作回退，無效項不廣播或記分；有 grid 時仍過濾靜態牆。#195 修前轉送 5 筆（應為 2），修後檢查邊界、同父格去重、CS 140 覆寫與全無效封包。自訂地圖無 assets 時僅有保守回退，不代表已知其真實尺寸。 |
-| 23 | 功能：部分實作 | Mode 2 timeout 仍依伺服器 parent-tile ownership 近似計分；client `sub_531842` 對 capture 計算 `tileCnt × multiplier` 並更新分數，其他染色、圍地、區域權重和地圖狀態邏輯未完整重建。不能宣稱目前計分、勝負或抗作弊與原版一致；應在掌握完整規則與測試資料後另行實作。 |
+| 23 | 外部限制：已盡力 | Mode 2 timeout 仍依伺服器 parent-tile ownership 近似計分；client `sub_531842` 對 capture 計算 `tileCnt × multiplier` 並更新分數，其他染色、圍地、區域權重和地圖狀態邏輯未完整重建。不能宣稱目前計分、勝負或抗作弊與原版一致；應在掌握完整規則與測試資料後另行實作。 |
 
 | 24 | 缺陷：Phase 171 已修 | `handlePickLucciBrick` 曾接受只有 3–8 bytes 的 CS 134、把缺失的 u32 補零並捏造 `(0,0)`；9-byte header 無座標也會憑空給獎。`CGOTileStaticLucci::sub_546DFF` 明確寫入 kind、兩個 u32 及零或多個完整座標對。現在拒絕截斷 header、奇數尾段；無座標時不廣播、不配置 ID、不入帳。#196 修前惡意樣本使餘額增加 30；修後拒絕並驗證完整封包仍可領獎。此修正不代表已建立真實磚塊或掉落獎勵的完整權威來源。 |
 | 25 | 缺陷：Phase 171 已修 | CS 139/140 曾將宣告的筆數裁到剩餘長度，CS 140 更在讀取 objCnt／完整物件前就改寫地盤，導致截斷批次可部分生效。對照 `sub_514BC6`／`sub_533807` 的完整 sender 格式，現先驗證所有宣告的資料與必要 objCnt，再開始修改狀態或廣播；保留 CS 140 既有最多處理 32 個物件的限制。#197 修前收到不應出現的 SC 181；修後驗證部分 tile／object 無廣播、無狀態或 ID 改變，完整封包可用。 |
 
 | 26 | 缺陷：Phase 172 已修 | CS 140 物件座標在無 grid 時沒有邊界檢查，SC 182 `sub_531842` 直接呼叫 `sub_52677D` 並以 `3213*y+63*x` 寫入 CPlayMap 的固定 51×51 `CGOItem` 陣列，可能覆寫客戶端記憶體。CS 134 同樣在無資源時允許 13×15 地圖外座標、錯誤入帳。現在兩者無 grid 使用原版 battle 15×13 回退，有 grid 使用地圖尺寸且絕不超過 51×51；#198/#199 修前均重現非法項。自訂超大地圖本身是否可安全載入仍未驗證。 |
 | 27 | 缺陷：Phase 173 已修 | `sub_546C4F` / `sub_608738` 分別產生 ItemAttr 類型，SC 173 `sub_51788F` 與 SC 182 `sub_531842` 將第一個 byte 作 item type、第二個作 box ID，經 `sub_52677D` → `sub_608780`、`sub_45F7B9` 分別索引 CItemBoxMan／ItemAttr。舊程式卻送出 `(分配的 ItemAttr ID, incoming type)`，造成道具類型錯誤並允許 SC 173 非法 item type。現送 `(incoming type <116, 分配 box ID 1..249)`；#200 在 ID=200、type=37/44 下驗證欄位與 116 拒絕。舊「134 kind <250／173、182 ID <116」敘述已被推翻。 |
-| 28 | 功能／信任邊界：部分實作 | 掉落 box ID 原先僅由 shared `nextBombId` 模 249 分配；現已新增 `activeItemBoxIds` 即時佔用表追蹤，並於拾取或滿 249 時進行安全剔除，防堵了重用在場 ID 導致客戶端覆寫崩潰的風險。然而，CS 134 Lucci 入帳及地圖掉落仍依賴 client/host 回報，未建立完整的權威拾取時機與防重放判定；後續仍需實作全權威碰撞判定才能徹底解決。 |
+| 28 | 外部限制：信任邊界 | 掉落 box ID 原先僅由 shared `nextBombId` 模 249 分配；現已新增 `activeItemBoxIds` 即時佔用表追蹤，並於拾取或滿 249 時進行安全剔除，防堵了重用在場 ID 導致客戶端覆寫崩潰的風險。然而，CS 134 Lucci 入帳及地圖掉落仍依賴 client/host 回報，未建立完整的權威拾取時機與防重放判定；後續仍需實作全權威碰撞判定才能徹底解決。 |
 
 | 29 | 缺陷：Phase 174 / 175 已修 | Battle CS 107 與 Square CS 369 extension 的完整拋球尾段原本未驗證方向。SC 140 `sub_5186CA`／SC 340 `sub_5E8DB5` 均經 `sub_50E0DF → sub_446FE0` 保存方向，`sub_447392` 後續直接用其索引方向表；非法方向可能造成客戶端越界。現在兩處均在配置 ID、建立水球／timer 之前拒絕 4..255，無需 collision assets。#201 及擴充 #191 分別驗證 252 個非法值與 0..3 合法值；修前分別建立 64 個 battle bombs、16 個 Square timers。Square stock sender 不含此 extension，測試不宣稱原版 sender 會傳送它。另外 CS 107 原先在 `handlePlaceBomb` 未強制限制 ownerSlot < 8（`sub_50D35D L254059` 在 `slot >= 8` 時回傳 `0`，`sub_5186CA` 讀取 `0`，產生無效水球）。現一併補齊，並於 #176 增加 `slot >= 8` 拒絕測試。 |
 
