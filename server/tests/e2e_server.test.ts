@@ -6980,7 +6980,6 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     const a = await loginAndEnterChannel(srv, "p27_a", "passA123");
     const b = await loginAndEnterChannel(srv, "p27_b", "passB123");
     const chA = srv.db.getCharacterByNickname("p27_a")!;
-    const chB = srv.db.getCharacterByNickname("p27_b")!;
 
     // 1) Database null guards & claimMarketProceeds > MAX_U32 preservation
     expect(srv.db.adjustCash(999_999_999, 500)).toBe(0);

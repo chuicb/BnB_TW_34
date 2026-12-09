@@ -1588,7 +1588,7 @@ export async function renderMapAnimatedFromAssets(
       }
     }
   }
-  for (const it of animatedItemTimelines) {
+  if (animatedItemTimelines.length > 0) {
     for (let t = 0; t < cycleTicks; t += itemAnimTicks) {
       changeTicks.add(t);
     }

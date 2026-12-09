@@ -54,7 +54,6 @@ import { pushShopCash, pushShopLucci, sanitizeTwV34CharId } from "./common.ts";
 import {
   sendFullInventory,
   sendFullMacros,
-  sendItemCatalog,
   sendLobbySelfInfo,
   syncSiblingInventory,
   syncSiblingMacros,
