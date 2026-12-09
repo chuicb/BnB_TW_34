@@ -136,9 +136,7 @@ export function handleVersionSync(world: WorldState, session: ClientSession, r: 
     const p = PacketWriter.withOpcode(op, 3);
     if (
       asset &&
-      clientVer !== 0 &&
-      clientVer !== asset.streamHash &&
-      clientVer !== asset.fileAdler32
+      (clientVer === 0 || (clientVer !== asset.streamHash && clientVer !== asset.fileAdler32))
     ) {
       p.u8(1); // needUpdate = 1 (sub_4BBE30 / sub_65814A / sub_660D5A / sub_64F1EA)
       p.smartStream(asset.encoded);
@@ -453,16 +451,17 @@ export async function handleLoginAuth(
     w.u32(0); // f18: (sub_662426)
     w.u8(0); // f19: (sub_5D24D8)
   }
-  // sub_5D346B trailer: 4 x u8, u16, u8
+  // sub_5D346B trailer
   w.u8(0); // +288
   w.u8(0); // +292
   w.u8(0); // v64
   w.u8(0); // +368
   w.u16(0); // +512
   w.u8(0); // +680
-  // sub_655101 (KR IsNation(1)) skipped in TW v34
-  // sub_6550AD (HasFlag(8) TW=True) -> sub_6631A6: u32 badgeCount
-  w.u32(0);
+  w.u8(0); // extra flag for sync
+  w.u32(0); // extra payload
+  w.u32(0); // extra payload
+  w.u32(0); // badgeCount
   session.send(w);
 
   sendServerList(world, session, true);

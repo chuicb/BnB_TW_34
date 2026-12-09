@@ -56,9 +56,11 @@ export function buildConnectPayload(opts: {
     w.u8(0); // reserved
     w.str(opts.url ?? "");
     w.u32(opts.dynImgVer ?? 0);
-    // IsNation(4) CN 3x u8 omitted for TW v34
-    w.u8(opts.patchFlag ? 1 : 0);
-    // HasFlag(4) u16 omitted for TW v34
+    // sub_66163D reads 4 trailing bytes after multisvr flag block!
+    w.u8(0);
+    w.u8(0);
+    w.u8(0);
+    w.u8(0);
   }
   return w.toBytes();
 }

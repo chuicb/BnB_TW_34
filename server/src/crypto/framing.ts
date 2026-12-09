@@ -85,6 +85,7 @@ export function tryDecodeConnectFrame(
     throw new FramingError(`Invalid S->C Connect payload length: ${len}`);
   }
   const initKey = deriveInitialKeyFromLead(buf[0]!, SC_LEAD_BASE, scSeq);
+  // NOTE: CA.exe actually reads the real 32-bit session key from the decoded payload later, but we use the low 4 bits from the lead byte just to decode the first byte in mode 3.
   if (initKey > 15) {
     throw new FramingError(`Invalid S->C Connect initial key: ${initKey} (expected 0..15)`);
   }
