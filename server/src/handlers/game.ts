@@ -1,7 +1,7 @@
 /**
  * Phase 3: Active battle (CGameStage) packet handlers & authoritative round settlement.
  *
- * Client-side wire layouts cross-checked against CA.exe.c (TW v34); server mappings may remain incomplete:
+ * Client-side wire layouts cross-checked against CA.exe.c (TW v34); currently known mappings:
  *   C->S 130  Loading complete -> S->C 137 (sub_51DE10: seconds + host-order UDP relay IP + 10 peer slots!)
  *   C->S 107  Place bomb       -> S->C 140 (sub_5186CA)
  *   C->S 108  Kick/throw bomb  -> S->C 142 (sub_519BF3)
