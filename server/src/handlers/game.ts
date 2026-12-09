@@ -2086,16 +2086,36 @@ export function handleAiBattleSpecialItem(world: WorldState, session: ClientSess
   if (!isHost && (!canControlSlot(room, session, slotIdx) || !sl.alive)) return;
   if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   const paramA = r.u16();
-  const paramB = r.u16();
+const paramB = r.u16();
+  const reward = world.config.economy.aiBattleReward;
+  let rItemId = 0;
+  let rQty = 0;
+  let rDays = 0;
+  let rName = "";
+
+  if (reward && sl.state === "player" && sl.session && sl.session.primary) {
+    const accId = sl.session.primary.account.id;
+    const charId = sl.session.primary.character.id;
+    const { itemId, quantity, days } = reward;
+    const added = world.db.addInventoryItem(accId, charId, itemId, quantity, days);
+    if (added) {
+      rItemId = itemId;
+      rQty = quantity;
+      rDays = days;
+      rName = world.shopItemMap.get(itemId)?.name || `Item ${itemId}`;
+      import("../handlers/shop.ts").then(shop => shop.syncOnlineCharacterInventory(world, charId));
+    }
+  }
+
   const w = PacketWriter.withOpcode(279, 3);
   w.u8(slotIdx);
   w.u8(1); // ok != 0
   w.u16(paramA);
   w.u16(paramB);
-  w.u32(0); // itemId
-  w.u32(0); // qty
-  w.u32(0); // days
-  w.str(""); // itemName
+  w.u32(rItemId);
+  w.u32(rQty);
+  w.u32(rDays);
+  w.str(rName);
   broadcastRoom(world, room, w);
 }
 

@@ -142,6 +142,8 @@ export interface EconomyConfig {
   coupleRingFee: number;
   /** Lucci fee for creating a guild C->S 342 (default 1,000). */
   guildCreateFee: number;
+  /** Optional reward granted for AI Battle special item drops (C->S 159). */
+  aiBattleReward?: { itemId: number; quantity: number; days: number };
   /** Additional member slots granted per C->S 383 guild-limit item (1..100; default 10). */
   guildExpandStep: number;
   /** Maximum guild member limit reachable via C->S 383 expansion (50..500; default 100). */
@@ -635,6 +637,7 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     starterCash: overrides.economy?.starterCash ?? extEcon.starterCash ?? DEFAULT_ECONOMY_CONFIG.starterCash,
     megaphoneFee: overrides.economy?.megaphoneFee ?? extEcon.megaphoneFee ?? DEFAULT_ECONOMY_CONFIG.megaphoneFee,
     coupleRingFee: overrides.economy?.coupleRingFee ?? extEcon.coupleRingFee ?? DEFAULT_ECONOMY_CONFIG.coupleRingFee,
+    aiBattleReward: overrides.economy?.aiBattleReward ?? extEcon.aiBattleReward,
     guildCreateFee:
       overrides.economy?.guildCreateFee ?? extEcon.guildCreateFee ?? DEFAULT_ECONOMY_CONFIG.guildCreateFee,
     marketTaxBps:
