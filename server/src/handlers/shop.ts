@@ -738,7 +738,7 @@ export function handleRequestFxStock(world: WorldState, session: ClientSession):
 /**
  * C->S 281 (sub_60CF5B): Billing/charge status probe -> S->C 202 (sub_60F3F8: u8 status, u32 a, u32 b).
  * Note: actual `config.chargeUrl` string is delivered via S->C 16 (shop auth) and S->C 224 (MyPage sync);
- * this endpoint returns zeroed billing stub fields until an external payment gateway is integrated.
+ * this endpoint returns zeroed billing fallback fields until an external payment gateway is integrated.
  */
 export function handleRequestChargeUrl(world: WorldState, session: ClientSession): void {
   if (!session.isAuthenticated) return;

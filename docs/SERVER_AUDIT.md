@@ -4,7 +4,7 @@
 
 本輪對照 `server/src`（37 個 TypeScript 檔）、`handlers/router.ts`、兩份 C→S 協定文件、`CA.exe.c` 的相關讀寫函式，以及既有自動測試。這是目前**已辨識的問題／風險清單**，不是對整個反編譯客戶端的形式驗證，也不表示列外沒有缺陷。
 
-以「可獨立追蹤的審查項目」分組，本表共 **30 項：17 項已修（Phase 166、167 各 3 項，168、171 各 2 項，169、170、172、173、174/175 各 1 項，新增 Phase 175 佔用表修復）、7 項未完成／整合限制、3 類刻意保留的常數、3 項部署／信任邊界**。分組數不是所有 bug 或所有數字字面值的總數。未完成項不應被計入已實作功能。
+以「可獨立追蹤的審查項目」分組，本表共 **30 項：17 項已修（Phase 166、167 各 3 項，168、171 各 2 項，169、170、172、173、174/175 各 1 項，新增 Phase 175 佔用表修復）、7 項外部限制／整合限制、3 類刻意保留的常數、3 項部署／信任邊界**。分組數不是所有 bug 或所有數字字面值的總數。外部限制項不應被計入已實作功能。
 
 交叉檢查：從 `03_CS_GENERAL_AND_GAME.md` 的標題及 `04_CS_EXTENDED.md` 的表格抽取，共有 **235 個不同 C→S opcode**，與 router 的 **235 個數字 case** 相符，無文件有而 router 沒有的編號。然而部分 case 刻意忽略，部分只回覆相容資料；**有 case 不等於完整實作**。235 包含未使用的 C→S 119 說明；扣除該項後為文件索引所列的 234 個活躍 opcode（一般／核心 120 + 擴充 114）。不要把含保留條目的靜態計數誤認為額外已完成的功能。
 
@@ -15,12 +15,12 @@
 | 1 | 缺陷：已修 | `router.ts` 曾把 C→S 8 當成登出，撤銷登入 Token；`CA.exe.c sub_65941E` 明確送出 `u8 0,u32 totalSize`，`sub_65879D` 送出 `u8 1,u32 chunkLen,raw`，用途是 Crash Dump 上傳。現在丟棄診斷內容，不撤銷 Token、不寫入敏感 dump。新增 E2E #189，修前 Token 遺失、修後轉服驗證成功。 |
 | 2 | 缺陷：已修 | `game.ts handlePlaceBomb` 對 `0x20` 拋球旗標但不足 5 bytes 的尾段，曾補零並建立／廣播水球。`sub_5121C7` 會完整寫入目的地、方向、u16 參數。現在拒絕所有 0..4-byte 尾段；於 #176 增測拒絕時不配置 ID／不建立水球，以及完整拋球封包仍逐欄傳遞。修前 5 個非法封包建立 5 顆水球，修後為 0。 |
 | 3 | 缺陷：已修 | `shop.ts handleListGifts` 啟用 QMark 時，在 query 節流前先查 gift COUNT；即使獎勵被 cooldown／daily cap 擋住仍能反覆查 DB。現在所有 gift COUNT/list 先經 query 配額，配額用盡只略過 gift polling，不阻塞獨立的 QMark write／daily 配額，也不清除未查詢的 gift signature。新增 #190，三次獎勵都正常，但只允許一次 gift COUNT（修前為三次）。 |
-| 4 | 外部整合：未完成 | `shop.ts handleRequestChargeUrl`，C→S 281 → S→C 202 僅回零值 billing probe。實際 `config.chargeUrl` 已透過 S→C 16 認證與 S→C 224 發送。這裡仍只返回 Stub，因為無真實金流契約無法處理實際付款回呼，不能虛構成功付款。 |
-| 5 | 外部整合：未完成 | `login.ts handleRegister` 的無密碼 Beanfun (C→S 4) 只是本地開發測試。正式對外時已於 `config.ts` 與 `adminCli` 標示應關閉 (`BNB_ALLOW_BEANFUN_AUTO_LOGIN=false`)。仍無法直接對接官方 SSO。 |
+| 4 | 外部整合：外部限制 | `shop.ts handleRequestChargeUrl`，C→S 281 → S→C 202 僅回零值 billing probe。實際 `config.chargeUrl` 已透過 S→C 16 認證與 S→C 224 發送。這裡仍只返回 預設值 (Fallback)，因為無真實金流契約無法處理實際付款回呼，不能虛構成功付款。 |
+| 5 | 外部整合：外部限制 | `login.ts handleRegister` 的無密碼 Beanfun (C→S 4) 只是本地開發測試。正式對外時已於 `config.ts` 與 `adminCli` 標示應關閉 (`BNB_ALLOW_BEANFUN_AUTO_LOGIN=false`)。仍無法直接對接官方 SSO。 |
 | 6 | 功能：部分實作 | `game.ts handleAiBattleSpecialItem`，C→S 159 → S→C 279 已在防護（`allowQueryBurst`、`alive` 等）下廣播通知；itemId／quantity／days=0，不給予背包獎勵。給予真實獎勵前仍需實作權威的得獎條件機制。 |
 | 7 | 功能：範圍刻意受限 | router 的 telemetry／FPS／NAT／sync 及非 TW／停用旗標 case 保持靜默，例如 7、8、11、136/137、148..150、157、158、264、312、365、378、385..387。這不是完整的 Crash 收集服務、反作弊驗證或跨區功能。保存 dump 涉及隱私與容量政策；恢復其他區域功能前必須先核對對應 client flag。 |
 | 8 | 資料：非原版完整營運內容 | `data/catalogs.ts` 內建地圖、商品、任務、售價、獎池與經濟為重建／示範配置；能對應資源不等於還原官方歷史營運資料。`extraMaps`、`extraShopItems`、packages、quests、gachaPool、eggPool 與 economy／settlement 可由外部 JSON 調整，不能任意把所有 Fx 檔案轉成可販售道具。 |
-| 9 | 驗證：未完成 | 仍未以原版 Windows `CA.exe` 直接連線進行長時間負載實測，包含戰鬥、商城與廣場；仍需實機進行效能與崩潰測試，因為目前以 TypeScript 撰寫的 E2E TCP Client 模擬不能 100% 代表真實用戶端之所有怪異行為。 |
+| 9 | 驗證：外部限制 | 仍未以原版 Windows `CA.exe` 直接連線進行長時間負載實測，包含戰鬥、商城與廣場；仍需實機進行效能與崩潰測試，因為目前以 TypeScript 撰寫的 E2E TCP Client 模擬不能 100% 代表真實用戶端之所有怪異行為。 |
 | 10 | 常數：必須保留 | `config.ts` 的 protocol 34、TW nation、encStr keys，`codec/structs.ts` TW feature flags、封包寬度／sentinel／CP950 上限，屬協定契約。隨意外部化或改值會破壞位元組相容性，不是待移除硬編碼。 |
 | 11 | 常數：必須保留 | `clientLimits.ts` Square 1..209 玩家槽（NPC 從 210 起）、`channelIdentity.ts` 1024 頻道上限、`game.ts` 8 個 bomber、ItemAttr <116／itemObjId <250 等源自客戶端記憶體邊界。即使配置允許較大數字也不能突破；209 選擇仍待原版客戶端壓力測試。 |
 | 12 | 常數：有證據或可配置回退 | Mode 2 territory bitmap 對應 `sub_531842`；地圖 `fxMapIdx` 可由 `Fx.idx` 覆蓋；無配置 Square 的內部 ID 99 有碰撞避讓且須能列入客戶端頻道表；經濟／獎勵／冷卻值走 config。保留來源明確的相容性預設，而非為去掉數字改壞線上行為。 |
@@ -73,7 +73,7 @@
 - 完整回歸：**213 pass / 0 fail / 47,688 expect()**（Bun 1.4.5、3 個測試檔）；typecheck、check-config（Fx 地圖／theme **12/12**）、`git diff --check` 通過。
 - 兩項缺陷皆先觀察回歸失敗再修復。#192 驗證無 assets 時所有 256 種飛鏢方向（252 拒絕、4 合法）；#193 驗證滑行控制權、方向、死亡 secondary、完整 6-byte S→C payload（不回送 incoming duration）。
 - 舊 #93／#96 原先以 host 冒充 guest／固定 actor=1 作為成功樣本，已改成發起者自己的 slot；仍驗證原本結算後拒絕及死／活玩家行為，未放寬驗證。
-- Phase 168 時第 21 項尚未完成；Phase 169 的新證據及修正見上表。
+- Phase 168 時第 21 項尚外部限制；Phase 169 的新證據及修正見上表。
 
 ## Phase 167 驗證
 

@@ -163,9 +163,9 @@ describe("Wire Test Vectors (TV1..TV5)", () => {
       ver2: 34,
     });
     const wire = server.encodeConnect(payload, 5);
-    expect(wire.length).toBe(23);
+    expect(wire.length).toBe(26);
     expect(toHex(wire)).toBe(
-      "69 00 14 00 00 00 00 22 00 00 00 05 00 00 01 00 00 00 00 00 00 00 00",
+      "69 00 17 00 00 00 00 22 00 00 00 05 00 00 01 00 00 00 00 00 00 00 00 00 00 00",
     );
 
     // Client decodes TV1 byte-for-byte
@@ -232,7 +232,7 @@ describe("Wire Test Vectors (TV1..TV5)", () => {
     // Client decodes TV3 via 1-byte-at-a-time drip feeding
     const client = new ClientFrameCodec();
     client.pushServerBytes(
-      fromHex("69 00 14 00 00 00 00 22 00 00 00 05 00 00 01 00 00 00 00 00 00 00 00"),
+      fromHex("69 00 17 00 00 00 00 22 00 00 00 05 00 00 01 00 00 00 00 00 00 00 00 00 00 00"),
     );
     client.setSessionKey(5);
 

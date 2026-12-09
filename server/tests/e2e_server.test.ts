@@ -314,15 +314,17 @@ function parseSc4LoginOk(
     r.u8(); // f19: (sub_5D24D8)
     out.push({ authKey, level, guildId, guildState, guildGrade, nickname, accountName });
   }
-  // Trailer: 4 x u8, u16, u8
+  // Trailer
   r.u8();
   r.u8();
   r.u8();
   r.u8();
   r.u16();
   r.u8();
-  // HasFlag(8) TW=True: sub_6631A6 u32 badgeCount
-  expect(r.u32()).toBe(0);
+  r.u8();
+  r.u32();
+  r.u32();
+  expect(r.u32()).toBe(0); // badgeCount
   expect(r.remaining).toBe(0);
   return out;
 }

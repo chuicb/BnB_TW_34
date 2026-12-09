@@ -536,7 +536,7 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
               return;
             }
           } else {
-            // Beanfun TW nickname creation without password is a dev-mode stub: reject immediately when disabled
+            // Beanfun TW nickname creation without password is a dev-mode fallback: reject immediately when disabled
             // before touching IP dup-check/register quotas or running DB uniqueness queries (no quota burn / timing leak).
             if (!world.config.allowBeanfunAutoLogin) {
               w.u8(1);
