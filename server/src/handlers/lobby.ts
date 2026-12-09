@@ -61,7 +61,7 @@ export function sendRoomListPage(world: WorldState, session: ClientSession, page
   session.sendEmpty(70);
 
   // S->C 85 ('U', sub_4E37F7 -> sub_4E3583): one full RoomListEntry_Battle per room on the page
-  // (NOTE: S->C 87 sub_4E368A omits isPlaying + mapCode and hardcodes 0 / 255!)
+  // (NOTE: S->C 87 sub_4E368A omits isPlaying + mapCode and emits default 0 / 255!)
   for (const rm of slice) {
     const w = PacketWriter.withOpcode(85, 3);
     writeRoomListEntryBattle(w, {

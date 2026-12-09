@@ -1692,7 +1692,7 @@ export function loadFxMapIndexTable(assetsDir: string): Map<string, number> {
       mapIdx++;
     }
   } catch {
-    // Non-fatal: headless/minimal deployments without client Fx.idx fall back to hardcoded MapDef.fxMapIdx.
+    // Non-fatal: headless/minimal deployments without client Fx.idx fall back to pre-defined MapDef.fxMapIdx.
   }
   return out;
 }

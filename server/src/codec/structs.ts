@@ -1,7 +1,7 @@
 /**
  * Bit-exact shared packet structure serializers matching CA.exe TW v34.
  *
- * All TW v34 feature flags are hardcoded per CNewConfig (sub_6553C1):
+ * All TW v34 feature flags are pre-determined per CNewConfig (sub_6553C1):
  *   Enabled:  HasFlag(8, 13, 17, 23, 30, 36, 46, 64), IsNation(8)
  *   Disabled: HasFlag(4, 5, 11, 18, 25, 32, 34, 37, 50, 56, 58), IsNation(1, 2, 4)
  */
@@ -399,7 +399,7 @@ export interface GameResultHeader {
  *   - `14` (`CStageClearComponent`, `sub_444DED`): standard + trailing `u32 stageClearScore` after `sub_442C4E`.
  *   - All other modes (`0` standard, `1` Kart, `2` Bula `sub_444D3A`, `3` Event2004 `sub_444DC3`, `4` RabbitCatch,
  *     `11` Hedgehog, `13` Timebomb, `15` Tutorial, `16` AIBattle): standard `sub_444D0B` (0 extra wire bytes).
- * - All TW v34 loops hardcode `0..7`; slots `8..9` (10-slot ladder channels) are never serialized into S->C 151.
+ * - All TW v34 loops constrain to `0..7`; slots `8..9` (10-slot ladder channels) are never serialized into S->C 151.
  */
 export function writeGameResultForMode(
   w: PacketWriter,

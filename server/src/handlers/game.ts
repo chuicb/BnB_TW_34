@@ -64,7 +64,7 @@ export function isTwV34CoinRewardItem(itemId: number): boolean {
 /** Exact NPC / mount slot count in `CA.exe` `CGameStage` (`CA.exe.c:292053`: `20224 / 2528 = 8`, right before `CPlayMap*` at `+20260`). */
 const TW_V34_NPC_MOUNT_SLOTS = 8;
 
-/** Hardcoded Mode 2 territory stack bitmap `v22[196]` (`0xC3 = 195 = 13 × 15`) in `CA.exe` `sub_531842` (`CA.exe.c:270846..270888`). */
+/** Original Mode 2 territory stack bitmap `v22[196]` (`0xC3 = 195 = 13 × 15`) in `CA.exe` `sub_531842` (`CA.exe.c:270846..270888`). */
 const TW_V34_BULA_STACK_WIDTH = 15;
 const TW_V34_BULA_STACK_HEIGHT = 13;
 
