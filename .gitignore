@@ -8,7 +8,6 @@ server/.env
 *.log
 .DS_Store
 server/config.json
-server/data/multisvr.local.ssd
 .idea/
 .vscode/
 *.swp
