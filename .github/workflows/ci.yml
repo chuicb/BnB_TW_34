@@ -1,0 +1,36 @@
+name: CI
+
+# Minimal continuous-integration for the TypeScript/Bun server rewrite.
+# The game client binaries in the repository root are tracked assets required by the
+# end-to-end protocol suite, so checkout must include them (do not enable sparse checkout).
+
+on:
+  push:
+    # Cover master and working branches (e.g. arena/*) so CI runs before merge.
+    branches: ['**']
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository (includes tracked CA.exe TW v34 assets)
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Install dependencies (frozen lockfile)
+        working-directory: server
+        run: bun install --frozen-lockfile
+
+      - name: Type-check (strict)
+        working-directory: server
+        run: bun run typecheck
+
+      - name: Run test suite (unit + end-to-end protocol)
+        working-directory: server
+        run: bun test

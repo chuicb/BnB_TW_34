@@ -1,0 +1,43 @@
+# BnB TW v34（爆爆王 Crazy Arcade）伺服器重寫專案
+
+> 非官方、逆向工程重構的 **爆爆王（Crazy Arcade / BnB）Taiwan v34** 私服伺服器（TypeScript 7.1 + Bun 1.4.5 + SQLite），目標為與原始 `CA.exe` 客戶端**位元級相容**的協議實作。本專案與 Nexon／Beanfun 官方沒有任何關聯，僅供互通性研究與 preservation 用途。
+
+## 目錄結構
+
+| 路徑 | 內容 |
+|---|---|
+| `CA.exe`、`CA.exe.c` | 原始 TW v34 客戶端二進位與其反編譯 C 參考（Ghidra 輸出，僅供對照） |
+| `Fx.idx`、`Fx.idd.zip`、`CharTE.*`、`EmoTE.*`、`*.ssd`、`Cx*.fft`、`Map/*` | 原始客戶端資料檔（協定逆向與離線資產稽核的必要參考） |
+| `assets/` | 伺服器所需 `.ssd` 檔案副本（`makeMultisvr --write` 可再生 `multisvr.local.ssd`） |
+| `server/` | **伺服器本體**（原始碼、測試、Dockerfile、README）——使用說明見 [`server/README.md`](./server/README.md) |
+| `docs/` | 封包規格文件（`docs/packets/00..10`）與 `SERVER_AUDIT.md`、`EXHAUSTIVE_INVENTORY.md` |
+| `PACKET_PROTOCOL.md` | 封包協定總表（C→S 235／S→C 332 口徑） |
+| `FINAL_AUDIT_REPORT.md` | 稽核總報告 |
+
+## 快速開始
+
+```bash
+cd server
+bun install
+bun test            # 227 pass / 0 fail / 48,773 expects / 4 檔（2026-12-10 重驗）
+bun run typecheck   # tsc --noEmit（strict）
+bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
+```
+
+完整環境變數、設定白名單、GM 指令、Docker（非 root／read-only／cap_drop ALL）與部署說明：[`server/README.md`](./server/README.md)。
+
+## 現況與限制（誠實聲明）
+
+- **自動測試**：協定級 E2E（模擬 CA.exe 客戶端）全綠（227 pass / 48,773 expects / 4 檔）；`tsc --noEmit` 0 錯誤；**實機啟動端對端探針 7/7 PASS**（`smokeProbe --json`：UDP 探針、4 個 TCP 服務握手 ver=34、`/health`、`/metrics`；`/metrics?format=prom` 恰 37 個 `# TYPE`，SIGTERM 乾淨停機，DB 即時實測 `0600`）。
+- **測試覆蓋率**（`bun test --coverage`，2026-12-10 實測）：全檔 **96.05% line / 93.69% function**，`bun test` 與 `--coverage` 兩種模式皆 **227 pass / 0 fail**（Phase 146 深度資產審計測試已調整為 30 s 逾時以容納插樁開銷）。
+- **無 Windows 實機驗證**：CA.exe 端對端渲染／GUI 行為未驗證；僅協定級與逆向靜態對照。
+- **官方營運資料**：道具／商店／任務目錄為重建／示範資料，非官方正式值；`.ssd` 官方簽章驗證不存在（僅結構與 CRC 檢查）。
+- **外部契約**：SSO／金流／官方 IdP 無法補齊（無金鑰）；Beanfun 為本機 dev 預設。
+- **客戶端信任模型**：部分 C→S 語意（如競速計數器、地面狀態驗證）客戶端本就不授權伺服器權威，屬刻意限制（見 `docs/EXHAUSTIVE_INVENTORY.md` §I）。
+- 本儲存庫包含原始客戶端二進位僅為逆向與互通性研究目的；重新散布前請自行評估當地法律。
+
+## 稽核與盤點
+
+- `docs/EXHAUSTIVE_INVENTORY.md`：全部未知／有疑慮／硬編碼／缺失項目之盤點與修復紀錄（含 2026-12-10 FK pragma／chmod 0600 修復）。
+- `docs/SERVER_AUDIT.md`：逐項稽核紀錄。
+- CI：`.github/workflows/ci.yml`（push/PR 跑 typecheck + 測試）。

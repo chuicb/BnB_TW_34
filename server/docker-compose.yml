@@ -1,0 +1,94 @@
+services:
+  bnb-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: bnb-tw34-server
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    pids_limit: 256
+    mem_limit: 512m
+    ports:
+      - "${BNB_LOGIN_PORT:-3838}:${BNB_LOGIN_PORT:-3838}/tcp"
+      - "${BNB_LOGIN_UDP_PORT:-3839}:${BNB_LOGIN_UDP_PORT:-3839}/udp"
+      - "${BNB_CHANNEL_PORT:-3840}:${BNB_CHANNEL_PORT:-3840}/tcp"
+      - "${BNB_SHOP_PORT:-3841}:${BNB_SHOP_PORT:-3841}/tcp"
+      - "${BNB_SQUARE_PORT:-3842}:${BNB_SQUARE_PORT:-3842}/tcp"
+      - "${BNB_UDP_RELAY_PORT:-3850}:${BNB_UDP_RELAY_PORT:-3850}/udp"
+    environment:
+      BNB_BIND_HOST: "0.0.0.0"
+      BNB_PUBLIC_IP: "${BNB_PUBLIC_IP:-127.0.0.1}"
+      # Legacy fallback alias for BNB_PUBLIC_IP (kept commented to match .env.example):
+      # BNB_PUBLIC_HOST: ""
+      BNB_LOGIN_PORT: "${BNB_LOGIN_PORT:-3838}"
+      BNB_LOGIN_UDP_PORT: "${BNB_LOGIN_UDP_PORT:-3839}"
+      BNB_CHANNEL_PORT: "${BNB_CHANNEL_PORT:-3840}"
+      BNB_SHOP_PORT: "${BNB_SHOP_PORT:-3841}"
+      BNB_SQUARE_PORT: "${BNB_SQUARE_PORT:-3842}"
+      BNB_UDP_RELAY_PORT: "${BNB_UDP_RELAY_PORT:-3850}"
+      BNB_DB_PATH: "/app/data/bnb_tw34.db"
+      # Production-safe defaults aligned with Dockerfile (override in .env for local dev)
+      BNB_SEED_WELCOME_COUPON: "${BNB_SEED_WELCOME_COUPON:-false}"
+      BNB_ASSETS_DIR: "/assets"
+      BNB_AUTO_REGISTER: "${BNB_AUTO_REGISTER:-false}"
+      BNB_ALLOW_BEANFUN_AUTO_LOGIN: "${BNB_ALLOW_BEANFUN_AUTO_LOGIN:-false}"
+      BNB_OPEN_GM_COMMANDS: "${BNB_OPEN_GM_COMMANDS:-false}"
+      BNB_MIN_PASSWORD_LEN: "${BNB_MIN_PASSWORD_LEN:-8}"
+      BNB_ARGON2_MEMORY_KB: "${BNB_ARGON2_MEMORY_KB:-19456}"
+      BNB_ARGON2_TIME_COST: "${BNB_ARGON2_TIME_COST:-2}"
+      BNB_MAX_LOGINS_PER_IP_WINDOW: "${BNB_MAX_LOGINS_PER_IP_WINDOW:-30}"
+      BNB_ENABLE_CHAT_FILTER: "${BNB_ENABLE_CHAT_FILTER:-false}"
+      BNB_STRICT_MAP_VALIDATION: "${BNB_STRICT_MAP_VALIDATION:-false}"
+      BNB_STRICT_MAP_TILE_VALIDATION: "${BNB_STRICT_MAP_TILE_VALIDATION:-false}"
+      BNB_STRICT_START_VALIDATION: "${BNB_STRICT_START_VALIDATION:-false}"
+      BNB_MAX_CONNECTIONS: "${BNB_MAX_CONNECTIONS:-2048}"
+      BNB_MAX_CONNECTIONS_PER_IP: "${BNB_MAX_CONNECTIONS_PER_IP:-64}"
+      BNB_IDLE_TIMEOUT_MS: "${BNB_IDLE_TIMEOUT_MS:-300000}"
+      BNB_MAINTENANCE_INTERVAL_MS: "${BNB_MAINTENANCE_INTERVAL_MS:-300000}"
+      BNB_MATCH_LOAD_TIMEOUT_MS: "${BNB_MATCH_LOAD_TIMEOUT_MS:-30000}"
+      BNB_MATCH_RETURN_PROBE_MS: "${BNB_MATCH_RETURN_PROBE_MS:-6000}"
+      BNB_MATCH_FORCE_RETURN_MS: "${BNB_MATCH_FORCE_RETURN_MS:-15000}"
+      BNB_CONFIG_FILE: "${BNB_CONFIG_FILE:-}"
+      # Leave BNB_CONFIG_FILE-overridable fields empty unless explicitly set so JSON config values are not clobbered
+      BNB_CHARGE_URL: "${BNB_CHARGE_URL:-}"
+      BNB_MARKET_TAX_BPS: "${BNB_MARKET_TAX_BPS:-}"
+      BNB_MARKET_LISTING_DAYS: "${BNB_MARKET_LISTING_DAYS:-}"
+      BNB_GIFT_EXPIRE_DAYS: "${BNB_GIFT_EXPIRE_DAYS:-}"
+      BNB_EXP_RATE: "${BNB_EXP_RATE:-}"
+      BNB_LUCCI_RATE: "${BNB_LUCCI_RATE:-}"
+      BNB_EXP_PER_LEVEL: "${BNB_EXP_PER_LEVEL:-}"
+      BNB_MATCH_TIME_LIMIT_SEC: "${BNB_MATCH_TIME_LIMIT_SEC:-}"
+      BNB_GACHA_CASH_PRICE: "${BNB_GACHA_CASH_PRICE:-}"
+      BNB_QMARK_LUCCI_REWARD: "${BNB_QMARK_LUCCI_REWARD:-}"
+      BNB_LUCCI_BRICK_REWARD: "${BNB_LUCCI_BRICK_REWARD:-}"
+      BNB_UNCATALOGED_EXTEND_PRICE: "${BNB_UNCATALOGED_EXTEND_PRICE:-}"
+      BNB_UNCATALOGED_EXTEND_DAYS: "${BNB_UNCATALOGED_EXTEND_DAYS:-}"
+      BNB_UNCATALOGED_SELL_LUCCI: "${BNB_UNCATALOGED_SELL_LUCCI:-}"
+      BNB_LOG_FORMAT: "${BNB_LOG_FORMAT:-text}"
+      BNB_METRICS_PORT: "${BNB_METRICS_PORT:--1}"
+      BNB_METRICS_HOST: "${BNB_METRICS_HOST:-127.0.0.1}"
+      BNB_METRICS_TOKEN: "${BNB_METRICS_TOKEN:-}"
+      BNB_MOTD: "${BNB_MOTD:-}"
+      BNB_VERBOSE: "${BNB_VERBOSE:-false}"
+    volumes:
+      # Note: container runs as non-root user `bun` (UID 1000); ensure host `./data` is writable (e.g. `chown 1000:1000 ./data`).
+      - ./data:/app/data
+      # Read-only mounts of original client .ssd & Fx.idx assets for C->S 0 dynamic hot-sync & check-config
+      - ../csysstr.ssd:/assets/csysstr.ssd:ro
+      - ../filterstr.ssd:/assets/filterstr.ssd:ro
+      - ../fxdynimginfo.ssd:/assets/fxdynimginfo.ssd:ro
+      - ../Fx.idx:/assets/Fx.idx:ro
+      # Optional: mount Fx.idd.zip directly (native streaming reader; no disk extraction) or extracted Fx.idd, plus extra client packs for inspect-assets --deep / strictMapTileValidation:
+      # - ../Fx.idd.zip:/assets/Fx.idd.zip:ro
+      # - ../Fx.idd:/assets/Fx.idd:ro
+      # - ../CharTE.idx:/assets/CharTE.idx:ro
+      # - ../CharTE.idd:/assets/CharTE.idd:ro
+      # - ../EmoTE.idx:/assets/EmoTE.idx:ro
+      # - ../EmoTE.idd:/assets/EmoTE.idd:ro
+      # To expose optional HTTP /health & /metrics, also set BNB_METRICS_HOST=0.0.0.0, BNB_METRICS_PORT=9100 and map `127.0.0.1:9100:9100/tcp`.

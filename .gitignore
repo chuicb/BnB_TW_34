@@ -1,0 +1,17 @@
+node_modules/
+/Fx.idd
+server/data/*.db
+server/data/*.db-wal
+server/data/*.db-shm
+server/dist/
+server/.env
+*.log
+.DS_Store
+server/config.json
+server/data/multisvr.local.ssd
+.idea/
+.vscode/
+*.swp
+*.swo
+Thumbs.db
+coverage/

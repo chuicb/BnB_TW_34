@@ -1,0 +1,26 @@
+# Binary assets — never normalize line endings or diff as text
+*.exe   binary
+*.dll   binary
+*.ssd   binary
+*.idx   binary
+*.idd   binary
+*.zip   binary
+*.fft   binary
+*.bik   binary
+*.asi   binary
+*.des   binary
+*.lnk   binary
+*.c     text eol=lf
+
+# Text sources — LF everywhere (client refs, docs, configs, TS)
+*.ts      text eol=lf
+*.json    text eol=lf
+*.md      text eol=lf
+*.yml     text eol=lf
+*.yaml    text eol=lf
+*.sh      text eol=lf
+*.lock    text eol=lf
+Dockerfile        text eol=lf
+.gitignore        text eol=lf
+.editorconfig     text eol=lf
+.gitattributes    text eol=lf
