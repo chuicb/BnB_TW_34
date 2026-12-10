@@ -27,6 +27,7 @@ import {
 import type { LogFormat } from "./util/logger.ts";
 
 export const PROTOCOL_VERSION = 34; // TW v34 (verified in CA.exe sub_62EE5B)
+export const NATION_TW = 8; // TW IsNation(8) — Taiwan nation flag used across CA.exe (TW v34).
 
 export const ENC_KEY_ACCOUNT = 0x11223344;
 export const ENC_KEY_PASSWORD = 0x44332211;

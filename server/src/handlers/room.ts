@@ -247,6 +247,11 @@ export function broadcastRoomDelete(world: WorldState, channelId: number, roomId
   }
 }
 
+/** Send the first room-list page (delta-or-full) to a freshly re-entering session. Additive companion to full-page broadcasts. */
+export function broadcastRoomListDeltaOrFull(world: WorldState, session: ClientSession): void {
+  sendRoomListPage(world, session, 0);
+}
+
 /** C->S 75: Create room -> S->C 82 (u8 0 + room info, or u8 errCode). */
 export function handleCreateRoom(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (!session.isAuthenticated) return;

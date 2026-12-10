@@ -211,6 +211,7 @@ export const DEFAULT_QUESTS: QuestDef[] = [
   { questId: 777, rewardLucci: 300, rewardExp: 50 },
   { questId: 1234, rewardLucci: 300, rewardExp: 50 },
 ];
+export const QUEST_MAP = new Map<number, QuestDef>(DEFAULT_QUESTS.map((q) => [q.questId, q]));
 
 /** Authentic TW v34 map themes matching keys & descriptions in csysstr.ssd. */
 export const DEFAULT_MAPS: MapDef[] = [
@@ -671,6 +672,8 @@ for (const entry of DEFAULT_SHOP_PACKAGES) {
   list.push(entry);
   SHOP_PACKAGE_MAP.set(entry.packageItemId, list);
 }
+
+export const MAP_DEF_MAP = new Map<number, MapDef>(DEFAULT_MAPS.map((m) => [m.id, m]));
 
 export interface WeightedPoolEntry {
   itemId: number;
@@ -1207,6 +1210,12 @@ export function containsChatFilterMatch(text: string, regex: RegExp | null): boo
   const hit = regex.test(text);
   regex.lastIndex = 0;
   return hit;
+}
+
+/** Functional form of the chat filter for one-shot checks (mirrors the compiled-filter path in `world.ts`). */
+export function applyChatFilter(text: string, patterns: readonly string[]): string {
+  if (!text || patterns.length === 0) return text;
+  return applyCompiledChatFilter(text, compileChatFilter(patterns));
 }
 
 /** Build the set of `itemId`s eligible for permanent consumable stacking (`category === 1` when enabled). */
