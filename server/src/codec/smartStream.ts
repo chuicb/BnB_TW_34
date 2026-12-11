@@ -120,6 +120,13 @@ export function encodeSsdFile(raw: Uint8Array, compress = true): Uint8Array {
   return out;
 }
 
+/**
+ * Hard cap on an on-disk `.ssd` file size we are willing to read into memory at startup.
+ * Authentic TW v34 companions are tiny (csysstr.ssd 82,481 B / filterstr.ssd 173 B / fxdynimginfo.ssd 166 B);
+ * 64 MiB leaves four orders of magnitude of headroom while bounding misconfigured/hostile assets directories.
+ */
+export const MAX_SSD_FILE_BYTES = 64 * 1024 * 1024;
+
 export function decodeSsdFile(fileBytes: Uint8Array): {
   raw: Uint8Array;
   encoded: Uint8Array;
