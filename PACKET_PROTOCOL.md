@@ -1,6 +1,6 @@
 # Crazy Arcade / 爆爆王 TW v34 (`CA.exe`) 完整網路封包協定規格書
 
-> 基於 `CA.exe`（TW v34, `5,244,882` B）與 IDA Hex-Rays 反編譯碼 `CA.exe.c`（`796,228` 行、`32,625` 函式）完整逆向分析與自動化交叉稽核。
+> 基於 `CA.exe`（TW v34, `5,244,882` B）與 IDA Hex-Rays 反編譯碼 `CA.exe.c`（`796,228` 行、`32,625` 個 Hex-Rays `//----- (addr)` marker（＝32,615 個有函式本體＋10 個 `#error` call-analysis-failed 樁））完整逆向分析與自動化交叉稽核。
 > 完整分冊文件位於 **`docs/packets/`**，總索引請見 [**`docs/packets/00_INDEX.md`**](./docs/packets/00_INDEX.md)。
 
 ---

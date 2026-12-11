@@ -1,6 +1,6 @@
 # 00 — BnB TW v34 封包協定文件總索引
 
-本系列文件由實際客戶端執行檔 **`CA.exe`**（5,244,882 bytes，Unpacked 32-bit VC++ PE with RTTI）與完整 IDA Hex-Rays 反編譯碼 **`CA.exe.c`**（796,228 行、32,625 個函式），搭配 4 個 `ssi1` zlib 資源檔（`multisvr.ssd`、`csysstr.ssd`、`filterstr.ssd`、`fxdynimginfo.ssd`）逐一逆向提取並以自動化腳本交叉驗證完成。
+本系列文件由實際客戶端執行檔 **`CA.exe`**（5,244,882 bytes，Unpacked 32-bit VC++ PE with RTTI）與完整 IDA Hex-Rays 反編譯碼 **`CA.exe.c`**（796,228 行、32,625 個 Hex-Rays `//----- (addr)` marker（＝32,615 個有函式本體＋10 個 `#error` call-analysis-failed 樁；marker 口徑與 `SERVER_AUDIT`/`FINAL_AUDIT_REPORT` 一致）），搭配 4 個 `ssi1` zlib 資源檔（`multisvr.ssd`、`csysstr.ssd`、`filterstr.ssd`、`fxdynimginfo.ssd`）逐一逆向提取並以自動化腳本交叉驗證完成。
 
 ---
 
