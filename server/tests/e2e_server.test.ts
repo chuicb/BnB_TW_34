@@ -126,6 +126,7 @@ import { isLoopbackHost } from "../src/util/net.ts";
 import {
   decodeMtUdpFrame,
   decodeMtUdpFrames,
+  decodeMtUdpFramesDetailed,
   encodeMtUdpFrame,
   LOGIN_PROBE_REQUEST,
   LOGIN_PROBE_RESPONSE,
@@ -45047,4 +45048,93 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       } finally { for (const c of clients) c.close(); local.stop(); }
     });
   }
+});
+
+describe("Config port-collision validation", () => {
+  test("loadConfig throws a clear RangeError when the two UDP listeners intend to bind the same port", () => {
+    expect(() => loadConfig({ loginUdpPort: 3850, udpRelayPort: 3850 })).toThrow(/Port collision \(UDP\)/);
+  });
+
+  test("loadConfig throws when two TCP listeners intend to bind the same port on overlapping hosts", () => {
+    expect(() => loadConfig({ loginPort: 3840, channelPort: 3840 })).toThrow(/Port collision \(TCP\)/);
+    expect(() => loadConfig({ shopPort: 3840, channelPort: 3840 })).toThrow(/Port collision \(TCP\).*shopTcp \(BNB_SHOP_PORT\)/);
+  });
+
+  test("loadConfig throws when the metrics HTTP port collides with a TCP listener port", () => {
+    expect(() => loadConfig({ metricsPort: 3841, shopPort: 3841 })).toThrow(/Port collision \(TCP\).*metricsHttp/);
+  });
+
+  test("port 0 (ephemeral) never collides, and different hosts with the same port are allowed", () => {
+    const cfg = loadConfig({ loginPort: 0, channelPort: 0, shopPort: 0, squarePort: 0, loginUdpPort: 0, udpRelayPort: 0 });
+    expect(cfg.loginUdpPort).toBe(0);
+    expect(cfg.udpRelayPort).toBe(0);
+    // Same numeric port on distinct non-wildcard hosts does not overlap.
+    const split = loadConfig({ bindHost: "127.0.0.1", metricsHost: "192.0.2.1", metricsPort: 3838 });
+    expect(split.metricsPort).toBe(3838);
+  });
+
+  test("default config has no collisions and metrics disabled by default", () => {
+    const cfg = loadConfig();
+    expect(cfg.loginPort).toBe(3838);
+    expect(cfg.loginUdpPort).toBe(3839);
+    expect(cfg.channelPort).toBe(3840);
+    expect(cfg.shopPort).toBe(3841);
+    expect(cfg.squarePort).toBe(3842);
+    expect(cfg.udpRelayPort).toBe(3850);
+    expect(cfg.metricsPort).toBe(-1);
+  });
+});
+
+describe("MTUDPBase framing edge cases", () => {
+  test("decodeMtUdpFramesDetailed reports consumed bytes and trailing garbage", () => {
+    const fA = encodeMtUdpFrame(new Uint8Array([9, 8]));
+    const fB = encodeMtUdpFrame(new Uint8Array([7, 6, 5]));
+    // Leading frame valid, tail CRC-broken: consumed counts only the valid frame.
+    const withTail = new Uint8Array(fA.length + 3);
+    withTail.set(fA, 0);
+    withTail.set([0xff, 0xff, 0xff], fA.length);
+    const partial = decodeMtUdpFramesDetailed(withTail);
+    expect(partial?.frames.length).toBe(1);
+    expect(partial?.consumedBytes).toBe(fA.length);
+    // Fully valid coalesced datagram consumes every byte.
+    const full = new Uint8Array(fA.length + fB.length);
+    full.set(fA, 0);
+    full.set(fB, fA.length);
+    const both = decodeMtUdpFramesDetailed(full);
+    expect(both?.frames.length).toBe(2);
+    expect(both?.consumedBytes).toBe(full.length);
+    // Leading frame invalid (bad CRC) -> null.
+    expect(decodeMtUdpFramesDetailed(new Uint8Array([0x03, 0x00, 0x05, 0x00]))).toBeNull();
+    // frameLen = 0 is rejected; truncated frame is rejected.
+    expect(decodeMtUdpFramesDetailed(new Uint8Array([0x00, 0x00]))).toBeNull();
+    expect(decodeMtUdpFramesDetailed(new Uint8Array([0x05, 0x00, 0x01]))).toBeNull();
+  });
+
+  test("Login UDP probe answers every coalesced probe frame in one datagram exactly once", async () => {
+    const probe = await startLoginUdpProbe("127.0.0.1", 0, 60);
+    try {
+      const coalesced = new Uint8Array(LOGIN_PROBE_REQUEST.length * 2);
+      coalesced.set(LOGIN_PROBE_REQUEST, 0);
+      coalesced.set(LOGIN_PROBE_REQUEST, LOGIN_PROBE_REQUEST.length);
+      let replies = 0;
+      const sock = await Bun.udpSocket({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: {
+          data(_s, buf) {
+            expect([...new Uint8Array(buf)]).toEqual([...LOGIN_PROBE_RESPONSE]);
+            replies++;
+            if (replies >= 2) _s.close();
+          },
+        },
+      });
+      sock.send(coalesced, probe.port, "127.0.0.1");
+      const deadline = Date.now() + 1500;
+      while (replies < 2 && Date.now() < deadline) await Bun.sleep(10);
+      expect(replies).toBe(2);
+      sock.close();
+    } finally {
+      probe.close();
+    }
+  });
 });

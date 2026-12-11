@@ -566,6 +566,44 @@ function clampOverrideInt(raw: number | undefined, fallback: number, min: number
   return Number.isFinite(raw) ? Math.max(min, Math.min(max, Math.trunc(raw))) : fallback;
 }
 
+function isWildcardHost(host: string): boolean {
+  const t = host.trim().toLowerCase();
+  return t === "" || t === "0.0.0.0" || t === "::" || t === "*";
+}
+
+function hostsOverlap(a: string, b: string): boolean {
+  const ta = a.trim().toLowerCase();
+  const tb = b.trim().toLowerCase();
+  if (ta === tb) return true;
+  // A wildcard bind covers every more-specific address on the same host.
+  return isWildcardHost(ta) || isWildcardHost(tb);
+}
+
+/**
+ * Fail fast when two listeners in the same protocol family intend to bind the same numeric port on
+ * overlapping hosts. Port 0 means "ephemeral" and can never collide. Bun reports a late, opaque
+ * EADDRINUSE from `Bun.listen`/`Bun.udpSocket`; this surfaces the real misconfiguration at config load.
+ */
+export function assertNoPortCollisions(tcp: ReadonlyArray<readonly [string, string, number]>, udp: ReadonlyArray<readonly [string, string, number]>): void {
+  const check = (list: ReadonlyArray<readonly [string, string, number]>, proto: "TCP" | "UDP"): void => {
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const [labelA, hostA, portA] = list[i]!;
+        const [labelB, hostB, portB] = list[j]!;
+        if (portA === 0 || portB === 0) continue;
+        if (portA !== portB) continue;
+        if (!hostsOverlap(hostA, hostB)) continue;
+        throw new RangeError(
+          `Port collision (${proto}): ${labelA} and ${labelB} both intend to bind port ${portA} on overlapping hosts (${hostA} / ${hostB}). ` +
+            `Assign distinct ports (BNB_*_PORT) or different bind hosts.`,
+        );
+      }
+    }
+  };
+  check(tcp, "TCP");
+  check(udp, "UDP");
+}
+
 export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig {
   const envChannelPort =
     overrides.channelPort !== undefined
@@ -1186,21 +1224,46 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     };
   });
 
-  return {
-    bindHost: (overrides.bindHost ?? nonEmptyEnv("BNB_BIND_HOST") ?? extSrv.bindHost ?? "0.0.0.0").trim(),
-    publicIp,
-    loginPort,
-    loginUdpPort: clampOverrideInt(
-      overrides.loginUdpPort,
-      parseIntEnv(
-        "BNB_LOGIN_UDP_PORT",
-        extSrv.loginUdpPort ?? (loginPort === 0 || loginPort >= 65535 ? 0 : loginPort + 1),
-        0,
-        65535,
-      ),
+  const bindHost = (overrides.bindHost ?? nonEmptyEnv("BNB_BIND_HOST") ?? extSrv.bindHost ?? "0.0.0.0").trim();
+  const loginUdpPort = clampOverrideInt(
+    overrides.loginUdpPort,
+    parseIntEnv(
+      "BNB_LOGIN_UDP_PORT",
+      extSrv.loginUdpPort ?? (loginPort === 0 || loginPort >= 65535 ? 0 : loginPort + 1),
       0,
       65535,
     ),
+    0,
+    65535,
+  );
+  const metricsPort = clampOverrideInt(
+    overrides.metricsPort,
+    parseIntEnv("BNB_METRICS_PORT", extSrv.metricsPort ?? -1, -1, 65535),
+    -1,
+    65535,
+  );
+  const metricsHost = (overrides.metricsHost ?? nonEmptyEnv("BNB_METRICS_HOST") ?? extSrv.metricsHost ?? "127.0.0.1").trim();
+
+  // Fail fast with an actionable message instead of a late opaque EADDRINUSE at bind time.
+  assertNoPortCollisions(
+    [
+      ["loginTcp (BNB_LOGIN_PORT)", bindHost, loginPort],
+      ["channelTcp (BNB_CHANNEL_PORT)", bindHost, channelPort],
+      ["shopTcp (BNB_SHOP_PORT)", bindHost, shopPort],
+      ["squareTcp (BNB_SQUARE_PORT)", bindHost, squarePort],
+      ...(metricsPort >= 0 ? [(["metricsHttp (BNB_METRICS_PORT)", metricsHost, metricsPort]) as const] : []),
+    ],
+    [
+      ["loginUdp (BNB_LOGIN_UDP_PORT)", bindHost, loginUdpPort],
+      ["udpRelay (BNB_UDP_RELAY_PORT)", bindHost, udpRelayPort],
+    ],
+  );
+
+  return {
+    bindHost,
+    publicIp,
+    loginPort,
+    loginUdpPort,
     channelPort,
     shopPort,
     squarePort,
@@ -1331,13 +1394,8 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     ),
     configFile,
     logFormat,
-    metricsPort: clampOverrideInt(
-      overrides.metricsPort,
-      parseIntEnv("BNB_METRICS_PORT", extSrv.metricsPort ?? -1, -1, 65535),
-      -1,
-      65535,
-    ),
-    metricsHost: (overrides.metricsHost ?? nonEmptyEnv("BNB_METRICS_HOST") ?? extSrv.metricsHost ?? "127.0.0.1").trim(),
+    metricsPort,
+    metricsHost,
     metricsToken: (overrides.metricsToken ?? process.env.BNB_METRICS_TOKEN ?? "").trim(),
     economy,
     settlement,
