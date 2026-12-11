@@ -210,3 +210,9 @@
 - **SQL 樣板插值 3 處**（皆既存安全，已加識別符白名單防禦層）：`PRAGMA busy_timeout`（clampInt 100..60,000）、`PRAGMA table_info(${table})`（hasColumn，呼叫點全硬編碼）、`adminCli stats COUNT(${table})`（同理）——新增 `^[A-Za-z_][A-Za-z0-9_]*$` 檢查，違反時 `RangeError`；行為不變。前輪 SERVER_AUDIT「0 命中」之記述過窄，本輪全倉重驗並如實修正。
 - **部署鏈**：`bun install --frozen-lockfile` 重跑 exit 0；Dockerfile multi-stage／`USER bun`／HEALTHCHECK（TCP+UDP+metrics）／compose（`read_only`、`cap_drop ALL`、tmpfs `noexec,nosuid`、pids 256、mem 512m）／`.dockerignore`／CI `contents: read` 複查通過。
 - **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **256 pass / 0 fail / 48,975 expects / 4 檔**（新鮮重跑）；src LOC **36,275→36,285**（白名單防禦層）。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第二十一輪全庫複核（2026-12-11 本輪）
+
+- **「宣稱但不可重現」的驗證入庫**：MTUDPBase 三個 decoder（`decodeMtUdpFrame`／`decodeMtUdpFrames`／`decodeMtUdpFramesDetailed`）先前依 #84 只記「一次性 40,107 例 fuzz、0 crash」——腳本未入庫。本輪新增 `crypto_codec.test.ts` **Phase 169** 確定性性質測試（`xorshift32(0x5eed1234)`）：20,000 純隨機＋20,000 突變／截斷／尾接＋round-trip 1..254×8＝**42,032 案例、0 crash**；結構不變式（`consumedBytes == Σ(frame+2)`）全數斷言。
+- **機械覆核全綠**：668 個匯出×全樹引用引用＝**0 零引用匯出**；`schema.sql` **18 表／17 索引**與文件一致；`bun install --frozen-lockfile` exit 0；env 對帳 **52↔52** 維持。
+- **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **259 pass / 0 fail / 77,926 expects / 4 檔**；coverage 維持 **93.07% line / 96.08% function**（lcov 重測）；src LOC **36,285**、test LOC **47,839**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
