@@ -234,3 +234,7 @@
   - **ZIP member 宣告 uncompressedSize**：deflate 不可由 compressedSize 推知；先前 `readPackEntriesRaw` 會信任 `Fx.idx`/`.idd.zip` 宣告 → 新增 member `uncompressedSize > 256 MiB` reject、`.idd` stat/total entries caps、slice length/total caps（皆 fail-fast 於 allocation 前）。
   - **API in-memory defense**：`parsePackIndex` >32 MiB reject；`decodeSsdFile` input >64 MiB reject（先於 magic check）。
   - 新增 Phase 173/174 sparse-file 回歸測試 → **268 pass / 0 fail / 77,945 expects / 4 檔**；`tsc` **0 錯誤**；coverage（lcov 重測）**93.01% line / 96.02% function**；src LOC **36,437（38 檔）**、test LOC **48,017**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第二十五輪全庫複核（2026-12-11 本輪）
+
+- **新角度：runtime config 中「會被廣播/雜湊」的字串缺少上限再審**。① `BNB_MOTD`／programmatic `motd` 先前可為任意長度且可含 ASCII control chars（JSON config 雖檢查，env 路徑繞過）→ 新增 `MAX_MOTD_CHARS = 240`＋`validateMotd()`，env/override/default 皆檢查。② `BNB_METRICS_TOKEN`／programmatic `metricsToken` 先前僅 `trim()`→ 新增 `MAX_METRICS_TOKEN_CHARS = 256`＋`validateMetricsToken()`，避免對任意長度 provided token 反覆 SHA-256。③ `.env.example` 補充 MOTD/token caps；`server/README` env table 同步；Phase 175 → **269 pass / 0 fail / 77,953 expects / 4 檔**；`tsc` **0 錯誤**；coverage（lcov 重測）**93.02% line / 96.02% function**；src LOC **36,468**、test LOC **48,048**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
