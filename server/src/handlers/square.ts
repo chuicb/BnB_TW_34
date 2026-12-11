@@ -40,18 +40,38 @@ const DEFAULT_SQUARE_MAX_DROPS_PER_PACKET = 49;
 const MAX_SQUARE_TILE_X = 49;
 const MAX_SQUARE_TILE_Y = 37;
 export const DOMINO_IGNITED_TTL_MS = 10_000;
+/** Wall-clock TTL for never-toppled (`state !== 2`) chains after their last create/extend. */
+export const DOMINO_STALE_TTL_MS = 30 * 60_000;
 
-/** Remove toppled (`state === 2`) domino chains whose wall-clock `ignitedAtMs` TTL has elapsed. */
+/**
+ * Remove domino chains whose wall-clock TTL has elapsed:
+ * toppled (`state === 2`) chains after `DOMINO_IGNITED_TTL_MS` from `ignitedAtMs`, and
+ * never-ignited chains after `DOMINO_STALE_TTL_MS` from `updatedAtMs` (create/last extend).
+ * Chains missing the relevant timestamp (or stamped `0`) are manual test overrides and are kept.
+ */
 export function pruneExpiredDominoes(world: WorldState, now = Date.now()): number {
   let removed = 0;
   for (const [id, chain] of world.squareDominoes) {
-    if (chain.state === 2 && chain.ignitedAtMs !== undefined && chain.ignitedAtMs > 0) {
-      if (chain.ignitedAtMs > now) {
-        chain.ignitedAtMs = now;
-      } else if (now - chain.ignitedAtMs >= DOMINO_IGNITED_TTL_MS) {
-        world.squareDominoes.delete(id);
-        removed++;
+    if (chain.state === 2) {
+      if (chain.ignitedAtMs !== undefined && chain.ignitedAtMs > 0) {
+        if (chain.ignitedAtMs > now) {
+          chain.ignitedAtMs = now;
+        } else if (now - chain.ignitedAtMs >= DOMINO_IGNITED_TTL_MS) {
+          world.squareDominoes.delete(id);
+          removed++;
+        }
       }
+      continue;
+    }
+    const touched = chain.updatedAtMs;
+    if (touched === undefined || touched === 0) continue;
+    if (touched > now) {
+      chain.updatedAtMs = now;
+      continue;
+    }
+    if (now - touched >= DOMINO_STALE_TTL_MS) {
+      world.squareDominoes.delete(id);
+      removed++;
     }
   }
   return removed;
@@ -455,48 +475,61 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
 
   // Schedule authoritative detonation broadcast (S->C 339, sub_5E8705) after fuse expires,
   // and ignite any domino chain whose endpoint shares the bomb tile.
+  const fuseBombIdForLog = serverBombId;
+  const fuseTileX = tileX;
+  const fuseTileY = tileY;
   const fuseTimer = setTimeout(() => {
-    world.squareBombTimers.delete(serverBombId);
-    // leaveSquare() detaches ownership while preserving the live fuse. The slot may
-    // already belong to someone else by now; never attribute this bomb to its new owner.
-    const hasLiveOwner = world.squareBombOwnerById.get(serverBombId) === slotIdx &&
-      !session.closed && session.squareSlot === slotIdx && world.squarePlayers.get(slotIdx)?.session === session;
-    world.squareBombOwnerById.delete(serverBombId);
-    if (world.squarePlayers.size === 0) return;
-    const pop = PacketWriter.withOpcode(339, 3);
-    pop.u16(1); // cnt = 1
-    pop.u16(seqObjId);
-    pop.u8(0); // flag = 0 -> followed by u32 bombId
-    pop.u32(serverBombId);
-    broadcastSquare(world, pop);
+    try {
+      world.squareBombTimers.delete(serverBombId);
+      // leaveSquare() detaches ownership while preserving the live fuse. The slot may
+      // already belong to someone else by now; never attribute this bomb to its new owner.
+      const hasLiveOwner = world.squareBombOwnerById.get(serverBombId) === slotIdx &&
+        !session.closed && session.squareSlot === slotIdx && world.squarePlayers.get(slotIdx)?.session === session;
+      world.squareBombOwnerById.delete(serverBombId);
+      if (world.squarePlayers.size === 0) return;
+      const pop = PacketWriter.withOpcode(339, 3);
+      pop.u16(1); // cnt = 1
+      pop.u16(seqObjId);
+      pop.u8(0); // flag = 0 -> followed by u32 bombId
+      pop.u32(serverBombId);
+      broadcastSquare(world, pop);
 
-    const nowMs = Date.now();
-    const nowTick = nowMs >>> 0;
-    const ignitedChains: typeof world.squareDominoes extends Map<number, infer V> ? V[] : never = [];
-    for (const chain of world.squareDominoes.values()) {
-      if (chain.state === 2) continue;
-      if (
-        (chain.startX === tileX && chain.startY === tileY) ||
-        (chain.headX === tileX && chain.headY === tileY)
-      ) {
-        chain.state = 2;
-        chain.igniteTick = nowTick;
-        chain.ignitedAtMs = nowMs;
-        ignitedChains.push(chain);
+      const nowMs = Date.now();
+      const nowTick = nowMs >>> 0;
+      const ignitedChains: typeof world.squareDominoes extends Map<number, infer V> ? V[] : never = [];
+      for (const chain of world.squareDominoes.values()) {
+        if (chain.state === 2) continue;
+        if (
+          (chain.startX === tileX && chain.startY === tileY) ||
+          (chain.headX === tileX && chain.headY === tileY)
+        ) {
+          chain.state = 2;
+          chain.igniteTick = nowTick;
+          chain.ignitedAtMs = nowMs;
+          ignitedChains.push(chain);
+        }
       }
-    }
-    // Broadcast S->C 348 (CDominoManager::sub_5F6317): u16 cnt, cnt*(u32 dominoId, u32 igniteTick, u16 winCnt, winCnt*u16 slot, u8 isComplete).
-    if (ignitedChains.length > 0) {
-      const ig = PacketWriter.withOpcode(348, 3);
-      ig.u16(Math.min(0xffff, ignitedChains.length));
-      for (const ch of ignitedChains.slice(0, 0xffff)) {
-        ig.u32(ch.id);
-        ig.u32(ch.igniteTick >>> 0);
-        ig.u16(hasLiveOwner ? 1 : 0);
-        if (hasLiveOwner) ig.u16(slotIdx);
-        ig.u8(ch.dirs.length >= 1 ? 1 : 0); // isEventComplete
+      // Broadcast S->C 348 (CDominoManager::sub_5F6317): u16 cnt, cnt*(u32 dominoId, u32 igniteTick, u16 winCnt, winCnt*u16 slot, u8 isComplete).
+      if (ignitedChains.length > 0) {
+        const ig = PacketWriter.withOpcode(348, 3);
+        ig.u16(Math.min(0xffff, ignitedChains.length));
+        for (const ch of ignitedChains.slice(0, 0xffff)) {
+          ig.u32(ch.id);
+          ig.u32(ch.igniteTick >>> 0);
+          ig.u16(hasLiveOwner ? 1 : 0);
+          if (hasLiveOwner) ig.u16(slotIdx);
+          ig.u8(ch.dirs.length >= 1 ? 1 : 0); // isEventComplete
+        }
+        broadcastSquare(world, ig);
       }
-      broadcastSquare(world, ig);
+    } catch (err) {
+      // Fuse timers broadcast and touch map/domino state; a failure here must not kill the process.
+      world.logger.warn("square_bomb_detonate_failed", {
+        bombId: fuseBombIdForLog,
+        tileX: fuseTileX,
+        tileY: fuseTileY,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }, SQUARE_BOMB_FUSE_MS);
   fuseTimer.unref?.();
@@ -746,6 +779,7 @@ export function handleSquareTileInteract(world: WorldState, session: ClientSessi
     state: 0,
     igniteTick: 0,
     ownerCharId,
+    updatedAtMs: Date.now(),
   });
   const w = PacketWriter.withOpcode(346, 3);
   w.u32(dominoId);
@@ -818,6 +852,7 @@ export function handleSquareExtraInteract(world: WorldState, session: ClientSess
   chain.lastDir = dir;
   chain.headX = tileX;
   chain.headY = tileY;
+  chain.updatedAtMs = Date.now();
 
   const w = PacketWriter.withOpcode(347, 3);
   w.u16(slotIdx);

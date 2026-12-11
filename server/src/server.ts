@@ -157,8 +157,27 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
             // Defer cleanup to a microtask so self-closing TX backpressure/write errors inside
             // broadcast loops release world/room/square slots immediately without mutating active
             // iteration sets; already-cleaned sessions short-circuit in world.removeSession().
+            // Isolated in try/catch: cleanupSession reaches leaveCurrentRoom/leaveSquare, which may
+            // touch SQLite (match settlement) — a DB failure must not kill the whole process.
             queueMicrotask(() => {
-              if (!stopped) cleanupSession(world, closedSession);
+              if (stopped) return;
+              try {
+                cleanupSession(world, closedSession);
+              } catch (err) {
+                world.logger.error("tcp.cleanup_error", {
+                  service,
+                  sessionId: closedSession.id,
+                  error: err instanceof Error ? err.message : String(err),
+                });
+                // Last-resort teardown so a failed cleanup cannot leak the socket/session slot.
+                try {
+                  world.removeSession(closedSession);
+                } catch {
+                  // ignore secondary teardown failure (e.g. a broken world state)
+                }
+                closedSession.closed = true;
+                closedSession.clearTxQueue();
+              }
             });
           });
           socket.data = { session };
@@ -186,7 +205,15 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
               error: err instanceof Error ? err.message : String(err),
             });
             session.close();
-            cleanupSession(world, session);
+            try {
+              cleanupSession(world, session);
+            } catch (cleanupErr) {
+              world.logger.error("tcp.framing_cleanup_error", {
+                service,
+                sessionId: session.id,
+                error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+              });
+            }
             return;
           }
           for (const payload of payloads) {
@@ -213,7 +240,15 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
               },
             );
             if (!enqueued) {
-              cleanupSession(world, session);
+              try {
+                cleanupSession(world, session);
+              } catch (cleanupErr) {
+                world.logger.error("tcp.overflow_cleanup_error", {
+                  service,
+                  sessionId: session.id,
+                  error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+                });
+              }
               break;
             }
             world.metrics.packetsDispatched++;
@@ -223,7 +258,16 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
           socket.data?.session?.flushPending();
         },
         close(socket) {
-          cleanupSession(world, socket.data?.session);
+          try {
+            cleanupSession(world, socket.data?.session);
+          } catch (err) {
+            // Socket close callbacks reach match-settlement DB paths; never kill the process here.
+            world.logger.error("tcp.close_cleanup_error", {
+              service,
+              sessionId: socket.data?.session?.id ?? null,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
         },
         error(socket, err) {
           world.logger.debug("tcp.socket_error", {
@@ -231,7 +275,15 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
             sessionId: socket.data?.session?.id ?? null,
             error: err.message,
           });
-          cleanupSession(world, socket.data?.session);
+          try {
+            cleanupSession(world, socket.data?.session);
+          } catch (cleanupErr) {
+            world.logger.error("tcp.error_cleanup_error", {
+              service,
+              sessionId: socket.data?.session?.id ?? null,
+              error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+            });
+          }
         },
       },
     });
@@ -282,8 +334,23 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     }
     for (const s of [...world.sessions]) {
       // Close socket BEFORE cleanupSession so room/square leave broadcasts don't enqueue onto dying sockets.
-      s.close();
-      cleanupSession(world, s);
+      try {
+        s.close();
+        cleanupSession(world, s);
+      } catch (err) {
+        // One broken session must not abort shutdown of the remaining sessions or skip db.close().
+        world.logger.warn("stop_cleanup_error", {
+          sessionId: s.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        try {
+          world.removeSession(s);
+          s.closed = true;
+          s.clearTxQueue();
+        } catch {
+          // ignore secondary teardown failure during shutdown
+        }
+      }
     }
     world.clearAllTimers();
     for (const l of listeners) {
@@ -367,7 +434,15 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
                 return new Response("Bad Request", { status: 400, headers: securityHeaders });
               }
               if (url.pathname === "/health" || url.pathname === "/healthz") {
-                const snap = world.getMetricsSnapshot();
+                let snap;
+                try {
+                  snap = world.getMetricsSnapshot();
+                } catch (err) {
+                  world.logger.error("metrics.health_snapshot_failed", {
+                    error: err instanceof Error ? err.message : String(err),
+                  });
+                  return new Response("Internal Server Error", { status: 500, headers: securityHeaders });
+                }
                 const isDraining = draining || stopped;
                 // Liveness payload is minimal for unauthenticated callers; operational detail (uptime/sessions/rooms/
                 // activeMatches) requires the same Bearer token as /metrics when one is configured. The probe surface
@@ -396,14 +471,28 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
                   });
                 }
                 if (url.searchParams.get("format") === "prom") {
-                  return new Response(world.formatPrometheusMetrics(), {
-                    headers: {
-                      ...securityHeaders,
-                      "content-type": "text/plain; version=0.0.4; charset=utf-8",
-                    },
-                  });
+                  try {
+                    return new Response(world.formatPrometheusMetrics(), {
+                      headers: {
+                        ...securityHeaders,
+                        "content-type": "text/plain; version=0.0.4; charset=utf-8",
+                      },
+                    });
+                  } catch (err) {
+                    world.logger.error("metrics.prometheus_render_failed", {
+                      error: err instanceof Error ? err.message : String(err),
+                    });
+                    return new Response("Internal Server Error", { status: 500, headers: securityHeaders });
+                  }
                 }
-                return Response.json(world.getMetricsSnapshot(), { headers: securityHeaders });
+                try {
+                  return Response.json(world.getMetricsSnapshot(), { headers: securityHeaders });
+                } catch (err) {
+                  world.logger.error("metrics.json_snapshot_failed", {
+                    error: err instanceof Error ? err.message : String(err),
+                  });
+                  return new Response("Internal Server Error", { status: 500, headers: securityHeaders });
+                }
               }
               return new Response("Not Found", { status: 404, headers: securityHeaders });
             },
@@ -415,14 +504,21 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     orphanReapTimer =
       config.orphanReapIntervalMs > 0
         ? setInterval(() => {
-            const now = Date.now();
-            world.reapOrphanRooms(SQUARE_RESERVATION_TTL_MS, now, (rm) => {
-              broadcastRoomDelete(world, rm.channelId, rm.roomId, rm.roomKey);
-            });
-            world.pruneStaleAuthTokens(now);
-            world.pruneRateLimitTrackers(now);
-            pruneExpiredDominoes(world, now);
-            sweepIdleRoomHosts(world, now);
+            try {
+              const now = Date.now();
+              world.reapOrphanRooms(SQUARE_RESERVATION_TTL_MS, now, (rm) => {
+                broadcastRoomDelete(world, rm.channelId, rm.roomId, rm.roomKey);
+              });
+              world.pruneStaleAuthTokens(now);
+              world.pruneRateLimitTrackers(now);
+              pruneExpiredDominoes(world, now);
+              sweepIdleRoomHosts(world, now);
+            } catch (err) {
+              // A failed reaper tick must never take down the process; the next interval retries.
+              world.logger.warn("orphan_reap.failed", {
+                error: err instanceof Error ? err.message : String(err),
+              });
+            }
           }, Math.max(1_000, config.orphanReapIntervalMs))
         : null;
     orphanReapTimer?.unref();
@@ -434,10 +530,18 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
             const cutoff = now - config.idleTimeoutMs;
             for (const s of [...world.sessions]) {
               if (s.closed) continue;
-              if (s.lastActivityAt > now) s.lastActivityAt = now;
-              else if (s.lastActivityAt < cutoff) {
-                s.close();
-                cleanupSession(world, s);
+              try {
+                if (s.lastActivityAt > now) s.lastActivityAt = now;
+                else if (s.lastActivityAt < cutoff) {
+                  s.close();
+                  cleanupSession(world, s);
+                }
+              } catch (err) {
+                // One broken session must not abort the idle sweep for every other peer.
+                world.logger.warn("idle_sweep.session_error", {
+                  sessionId: s.id,
+                  error: err instanceof Error ? err.message : String(err),
+                });
               }
             }
           }, Math.max(1000, Math.min(30_000, Math.floor(config.idleTimeoutMs / 2))))

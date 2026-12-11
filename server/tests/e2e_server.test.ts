@@ -152,7 +152,7 @@ import { parseMakeMultisvrArgs, parseMultiSvrSsd } from "../src/tools/makeMultis
 import { type RunningServer, startBnbServer } from "../src/server.ts";
 import type { WorldState } from "../src/state/world.ts";
 import { AUTH_TOKEN_TTL_MS, MAX_IP_RATE_TRACKERS, SQUARE_RESERVATION_TTL_MS } from "../src/state/world.ts";
-import { broadcastSquareItemDrops, DOMINO_IGNITED_TTL_MS, pruneExpiredDominoes } from "../src/handlers/square.ts";
+import { broadcastSquareItemDrops, DOMINO_IGNITED_TTL_MS, DOMINO_STALE_TTL_MS, pruneExpiredDominoes } from "../src/handlers/square.ts";
 import {
   buildBanChiefWarningPacket,
   HOST_IDLE_TRANSFER_GRACE_MS,
@@ -46116,5 +46116,401 @@ describe("Phase 176: chat-filter compile cost cap & chargeUrl credential rejecti
   test("chargeUrl with embedded userinfo is rejected even when otherwise safe https", () => {
     expect(() => validateChargeUrl("https://user:pass@pay.example.com/charge")).toThrow(/credentials/);
     expect(() => validateChargeUrl("https://pay.example.com/charge")).not.toThrow();
+  });
+});
+
+describe("Phase 180: dispatch-chain resilience, roomsByChannel inner-map reclaim & verified unique nicknames", () => {
+  test("a throwing onError reporter does not poison the FIFO dispatch chain", async () => {
+    const fakeSock = {
+      remoteAddress: "127.0.0.1",
+      write: () => 1,
+      end: () => {},
+    } as unknown as ConstructorParameters<typeof ClientSession>[1];
+    const s = new ClientSession("login", fakeSock, 0);
+    const order: string[] = [];
+    let h2Done!: () => void;
+    const h2DoneP = new Promise<void>((res) => {
+      h2Done = res;
+    });
+    expect(
+      s.enqueueDispatch(
+        () => {
+          order.push("handler");
+          throw new Error("handler boom");
+        },
+        () => {
+          order.push("report");
+          throw new Error("reporter boom");
+        },
+      ),
+    ).toBe(true);
+    expect(
+      s.enqueueDispatch(
+        () => {
+          order.push("handler2");
+          h2Done();
+        },
+        () => {},
+      ),
+    ).toBe(true);
+    await h2DoneP;
+    expect(order).toEqual(["handler", "report", "handler2"]);
+    expect(s.closed).toBe(false);
+  });
+
+  test("deleteRoomIfEmpty reclaims the empty per-channel roomsByChannel map", () => {
+    const channelId = 777; // deliberately unconfigured channel; createRoom only requires a positive integer id
+    const room = srv.world.createRoom({
+      channelId,
+      channelType: 43,
+      kind: "battle",
+      title: "P180Reclaim",
+      password: "",
+      gameMode: 0,
+      roomOption: 0,
+      mapId: 1,
+      maxPlayers: 8,
+    })!;
+    expect(room).not.toBeNull();
+    expect(srv.world.roomsByChannel.has(channelId)).toBe(true);
+    expect(srv.world.deleteRoomIfEmpty(room)).toBe(true);
+    expect(srv.world.roomsByChannel.has(channelId)).toBe(false); // inner map reclaimed
+  });
+
+  test("allocateUniqueNickname fallback throws instead of inserting an unverified nickname", async () => {
+    const orig = srv.db.isNicknameTaken.bind(srv.db);
+    srv.db.isNicknameTaken = () => true; // every candidate collides
+    try {
+      await expect(srv.db.createAccount("p180_dup_all", "pw180x", "p180_dup_all")).rejects.toThrow(
+        /unique nickname/,
+      );
+      expect(srv.db.findAccountByUsername("p180_dup_all")).toBeNull(); // transaction rolled back
+    } finally {
+      srv.db.isNicknameTaken = orig;
+    }
+    // After restore, the same account can be created fine (fallback not sticky).
+    const created = await srv.db.createAccount("p180_dup_ok", "pw180x", "p180_dup_ok");
+    expect(created.account.username).toBe("p180_dup_ok");
+  });
+});
+
+describe("Phase 181: coverage recovery for Phase 180 defensive guards (metrics 500 paths & nickname fallback success)", () => {
+  test("allocateUniqueNickname fallback returns a verified random candidate after deterministic suffix collisions", async () => {
+    const orig = srv.db.isNicknameTaken.bind(srv.db);
+    let calls = 0;
+    srv.db.isNicknameTaken = () => {
+      calls++;
+      return calls <= 33; // clean candidate + 32 deterministic suffixes all collide
+    };
+    try {
+      const created = await srv.db.createAccount("p181_rand", "pw181x", "p181_rand");
+      expect(created.character.nickname).toMatch(/^u\d+_[a-z0-9]+$/);
+      expect(calls).toBe(34); // exactly one fallback candidate needed verification
+    } finally {
+      srv.db.isNicknameTaken = orig;
+    }
+  });
+
+  test("metrics HTTP endpoints return HTTP 500 (never crash the process) when snapshot/render throws", async () => {
+    const mCfg = loadConfig({
+      bindHost: "127.0.0.1",
+      publicIp: "127.0.0.1",
+      dbPath: ":memory:",
+      loginPort: 0,
+      loginUdpPort: 0,
+      channelPort: 0,
+      shopPort: 0,
+      squarePort: 0,
+      udpRelayPort: 0,
+      metricsPort: 0,
+      assetsDir: "",
+    });
+    const mSrv = await startBnbServer(mCfg);
+    try {
+      const base = `http://127.0.0.1:${mSrv.ports.metricsHttp}`;
+      const origSnap = mSrv.world.getMetricsSnapshot.bind(mSrv.world);
+      const origProm = mSrv.world.formatPrometheusMetrics.bind(mSrv.world);
+      // Baseline: endpoints healthy when rendering works.
+      const okRes = await fetch(`${base}/health`);
+      expect(okRes.status).toBe(200);
+      // Snapshot throws -> /health and /metrics both answer 500 instead of erroring out.
+      mSrv.world.getMetricsSnapshot = () => {
+        throw new Error("snapshot boom");
+      };
+      expect((await fetch(`${base}/health`)).status).toBe(500);
+      expect((await fetch(`${base}/metrics`)).status).toBe(500);
+      // Prometheus renderer reads the snapshot internally, so it fails too while the snapshot is broken.
+      expect((await fetch(`${base}/metrics?format=prom`)).status).toBe(500);
+      // Restore snapshot; renderer throws -> prom endpoint answers 500.
+      mSrv.world.getMetricsSnapshot = origSnap;
+      mSrv.world.formatPrometheusMetrics = () => {
+        throw new Error("render boom");
+      };
+      expect((await fetch(`${base}/metrics?format=prom`)).status).toBe(500);
+      expect((await fetch(`${base}/metrics`)).status).toBe(200);
+      mSrv.world.formatPrometheusMetrics = origProm;
+    } finally {
+      mSrv.stop();
+    }
+  });
+});
+
+describe("Phase 182: match-load guard timer failure stays retriable (defense-in-depth)", () => {
+  test("a throwing session enumeration inside the load-guard timer is caught, logged, and never flips matchStarted", async () => {
+    const mCfg = loadConfig({
+      bindHost: "127.0.0.1",
+      publicIp: "127.0.0.1",
+      dbPath: ":memory:",
+      loginPort: 0,
+      loginUdpPort: 0,
+      channelPort: 0,
+      shopPort: 0,
+      squarePort: 0,
+      udpRelayPort: 0,
+      metricsPort: 0,
+      assetsDir: "",
+      matchLoadTimeoutMs: 100,
+    });
+    const mSrv = await startBnbServer(mCfg);
+    const clients: Array<{ close(): void }> = [];
+    try {
+      const a = await loginAndEnterChannel(mSrv, "p182_a", "pass1234", 1);
+      const b = await loginAndEnterChannel(mSrv, "p182_b", "pass1234", 1);
+      clients.push(a.chClient, b.chClient);
+      a.chClient.send(PacketWriter.withOpcode(75, 2).str("P182Guard").str("").u8(0).u8(1).u8(0).u32(1));
+      const created = (await a.chClient.waitOpcode(82)).reader;
+      expect(created.u8()).toBe(0);
+      const rid = created.u16();
+      const rkey = created.u32();
+      b.chClient.send(PacketWriter.withOpcode(76, 2).u16(rid).u32(rkey).u8(0).u8(1).u8(0));
+      expect((await b.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+      const sg = PacketWriter.withOpcode(93, 2);
+      sg.u32(1);
+      a.chClient.send(sg);
+      await a.chClient.waitOpcode(115);
+      await b.chClient.waitOpcode(115);
+      const room = mSrv.world.getRoom(1, rid)!;
+      expect(room.isPlaying).toBe(true);
+      expect(room.matchStarted).toBe(false);
+      for (const sl of room.slots) {
+        if (sl.state === "player") sl.loaded = true; // everyone "loaded" without sending C->S 130
+      }
+      const origGetRoomSessions = mSrv.world.getRoomSessions.bind(mSrv.world);
+      mSrv.world.getRoomSessions = () => {
+        throw new Error("sessions boom");
+      };
+      await new Promise((r) => setTimeout(r, 400)); // the 100ms load-guard timer fires here
+      expect(room.matchStarted).toBe(false); // never flipped without S->C 137
+      expect(room.matchLoadTimer).toBeUndefined(); // guard fired exactly once
+      mSrv.world.getRoomSessions = origGetRoomSessions;
+      // Server still answers after the caught timer failure.
+      const res = await fetch(`http://127.0.0.1:${mSrv.ports.metricsHttp}/health`);
+      expect(res.status).toBe(200);
+    } finally {
+      for (const c of clients) {
+        try {
+          c.close();
+        } catch {
+          // ignore close race
+        }
+      }
+      mSrv.stop();
+    }
+  });
+});
+
+describe("Phase 183: background-timer failure isolation (orphan reaper & idle sweep)", () => {
+  test("a throwing orphan reaper tick is caught and logged; the server stays healthy", async () => {
+    const oCfg = loadConfig({
+      bindHost: "127.0.0.1",
+      publicIp: "127.0.0.1",
+      dbPath: ":memory:",
+      loginPort: 0,
+      loginUdpPort: 0,
+      channelPort: 0,
+      shopPort: 0,
+      squarePort: 0,
+      udpRelayPort: 0,
+      metricsPort: 0,
+      assetsDir: "",
+      orphanReapIntervalMs: 1_000,
+    });
+    const oSrv = await startBnbServer(oCfg);
+    try {
+      const origReap = oSrv.world.reapOrphanRooms.bind(oSrv.world);
+      oSrv.world.reapOrphanRooms = () => {
+        throw new Error("reap boom");
+      };
+      await new Promise((r) => setTimeout(r, 1_400)); // at least one reaper tick fires here
+      // Server survived the failed ticks and still serves /health.
+      const res = await fetch(`http://127.0.0.1:${oSrv.ports.metricsHttp}/health`);
+      expect(res.status).toBe(200);
+      oSrv.world.reapOrphanRooms = origReap;
+    } finally {
+      oSrv.stop();
+    }
+  });
+
+  test("idle sweep isolates per-session cleanup failures and shutdown still completes", async () => {
+    const iCfg = loadConfig({
+      bindHost: "127.0.0.1",
+      publicIp: "127.0.0.1",
+      dbPath: ":memory:",
+      loginPort: 0,
+      loginUdpPort: 0,
+      channelPort: 0,
+      shopPort: 0,
+      squarePort: 0,
+      udpRelayPort: 0,
+      metricsPort: 0,
+      assetsDir: "",
+      idleTimeoutMs: 1_000,
+    });
+    const iSrv = await startBnbServer(iCfg);
+    const clients: Array<{ close(): void }> = [];
+    try {
+      const u = await loginAndEnterChannel(iSrv, "p183_idle", "pass1234", 1);
+      clients.push(u.chClient);
+      const ch = iSrv.db.getCharacterByNickname("p183_idle")!;
+      const sess = iSrv.world.findOnlineOnService(ch.id, "channel")!;
+      sess.lastActivityAt = Date.now() - 10_000; // stale; idle sweep will collect it
+      const origRemove = iSrv.world.removeSession.bind(iSrv.world);
+      iSrv.world.removeSession = () => {
+        throw new Error("remove boom");
+      };
+      await new Promise((r) => setTimeout(r, 1_400)); // idle tick fires, cleanup throws, sweep isolates it
+      const res = await fetch(`http://127.0.0.1:${iSrv.ports.metricsHttp}/health`);
+      expect(res.status).toBe(200);
+      expect(sess.closed).toBe(true); // s.close() ran before the failed cleanup
+      // Keep the stub in place: stop() must still complete shutdown (stop_cleanup_error arm) without throwing.
+      expect(() => iSrv.stop()).not.toThrow();
+      iSrv.world.removeSession = origRemove;
+      return; // skip the finally stop() below (already stopped)
+    } finally {
+      for (const c of clients) {
+        try {
+          c.close();
+        } catch {
+          // ignore close race
+        }
+      }
+      try {
+        iSrv.stop();
+      } catch {
+        // already stopped
+      }
+    }
+  });
+  test("184) Phase 184: un-ignited domino chains created/extended via handlers carry updatedAtMs; stale TTL evicts them", async () => {
+    const srv = await startBnbServer(loadConfig({
+      bindHost: "127.0.0.1", publicIp: "127.0.0.1", loginPort: 0, loginUdpPort: 0,
+      channelPort: 0, shopPort: 0, squarePort: 0, udpRelayPort: 0, metricsPort: -1,
+      dbPath: ":memory:", assetsDir: "", autoRegister: true,
+      rateLimits: { maxQueriesPerWindow: 0, maxSquareActionsPerWindow: 0 },
+    }));
+    const clients: TestClient[] = [];
+    try {
+      const a = await loginAndEnterChannel(srv, "p184_a", "pass1234");
+      const b = await loginAndEnterChannel(srv, "p184_b", "pass1234");
+      clients.push(a.chClient, b.chClient);
+      const sqA = await TestClient.open(srv.ports.squareTcp);
+      const sqB = await TestClient.open(srv.ports.squareTcp);
+      clients.push(sqA, sqB);
+      sqA.send(PacketWriter.withOpcode(6, 2).u8(1).str(a.nickname).u32(a.authKey));
+      await sqA.waitOpcode(327);
+      sqB.send(PacketWriter.withOpcode(6, 2).u8(1).str(b.nickname).u32(b.authKey));
+      await sqB.waitOpcode(327);
+      await sqA.waitOpcode(330);
+      const slot = srv.world.findOnlineOnService(srv.db.getCharacterByNickname(a.nickname)!.id, "square")!.squareSlot;
+      const before = Date.now();
+      const dm = PacketWriter.withOpcode(375, 2);
+      dm.u16(slot); dm.u8(5); dm.u8(5);
+      sqA.send(dm);
+      const created = (await sqA.waitOpcode(346)).reader;
+      const dominoId = created.u32();
+      const after = Date.now();
+      const chain = srv.world.squareDominoes.get(dominoId)!;
+      expect(chain.updatedAtMs).toBeGreaterThanOrEqual(before);
+      expect(chain.updatedAtMs).toBeLessThanOrEqual(after);
+      // Extend rightwards (5,5) -> (6,5); updatedAtMs must be refreshed, not reset to creation time.
+      const ext = PacketWriter.withOpcode(376, 2);
+      ext.u16(slot); ext.u32(dominoId); ext.u8(6); ext.u8(5);
+      sqA.send(ext);
+      await sqA.waitOpcode(347);
+      const extAt = chain.updatedAtMs!;
+      expect(extAt).toBeGreaterThanOrEqual(after);
+      // Stale the chain out; prune must evict it even though it was never ignited.
+      chain.updatedAtMs = Date.now() - DOMINO_STALE_TTL_MS - 1;
+      expect(pruneExpiredDominoes(srv.world)).toBe(1);
+      expect(srv.world.squareDominoes.has(dominoId)).toBe(false);
+    } finally {
+      for (const c of clients) {
+        try { c.close(); } catch { /* ignore close race */ }
+      }
+      try { srv.stop(); } catch { /* already stopped */ }
+    }
+  });
+
+  test("185) Phase 184: stale-chain TTL frees the global MAX_DOMINO_CHAINS cap; legacy/absent timestamps and ignited chains survive", async () => {
+    const srv = await startBnbServer(loadConfig({
+      bindHost: "127.0.0.1", publicIp: "127.0.0.1", loginPort: 0, loginUdpPort: 0,
+      channelPort: 0, shopPort: 0, squarePort: 0, udpRelayPort: 0, metricsPort: -1,
+      dbPath: ":memory:", assetsDir: "", autoRegister: true,
+    }));
+    try {
+      const now = Date.now();
+      // Fill the board with stale, never-ignited chains (the old permanent-leak vector).
+      for (let id = 1; id <= 63; id++) {
+        srv.world.squareDominoes.set(id, {
+          id, startX: id - 1, startY: 0, headX: id - 1, headY: 0,
+          lastDir: -2, dirs: [], state: 0, igniteTick: 0, ownerCharId: 100_000 + id,
+          updatedAtMs: now - DOMINO_STALE_TTL_MS - 1,
+        });
+      }
+      expect(srv.world.squareDominoes.size).toBe(63);
+      expect(pruneExpiredDominoes(srv.world, now)).toBe(63);
+      expect(srv.world.squareDominoes.size).toBe(0);
+      // state 1 chains (client-side flag; server never persists it) are treated identically.
+      srv.world.squareDominoes.set(1000, {
+        id: 1000, startX: 0, startY: 1, headX: 0, headY: 1,
+        lastDir: -2, dirs: [], state: 1, igniteTick: 0, ownerCharId: 7,
+        updatedAtMs: now - DOMINO_STALE_TTL_MS - 1,
+      });
+      expect(pruneExpiredDominoes(srv.world, now)).toBe(1);
+      // Legacy manual-test chain without any timestamp is kept (parity with ignitedAtMs override).
+      srv.world.squareDominoes.set(1001, {
+        id: 1001, startX: 0, startY: 2, headX: 0, headY: 2,
+        lastDir: -2, dirs: [], state: 0, igniteTick: 0, ownerCharId: 8,
+      });
+      expect(pruneExpiredDominoes(srv.world, now)).toBe(0);
+      expect(srv.world.squareDominoes.has(1001)).toBe(true);
+      // Explicit 0 is also a manual override marker and is kept.
+      srv.world.squareDominoes.set(1004, {
+        id: 1004, startX: 0, startY: 5, headX: 0, headY: 5,
+        lastDir: -2, dirs: [], state: 0, igniteTick: 0, ownerCharId: 11,
+        updatedAtMs: 0,
+      });
+      expect(pruneExpiredDominoes(srv.world, now)).toBe(0);
+      expect(srv.world.squareDominoes.has(1004)).toBe(true);
+      // Future updatedAtMs (clock skew / manual override) clamps to now and is kept.
+      srv.world.squareDominoes.set(1002, {
+        id: 1002, startX: 0, startY: 3, headX: 0, headY: 3,
+        lastDir: -2, dirs: [], state: 0, igniteTick: 0, ownerCharId: 9,
+        updatedAtMs: now + 120_000,
+      });
+      expect(pruneExpiredDominoes(srv.world, now)).toBe(0);
+      expect(srv.world.squareDominoes.get(1002)?.updatedAtMs).toBe(now);
+      // Ignited (state 2) chains are governed by DOMINO_IGNITED_TTL_MS, never by the stale TTL.
+      srv.world.squareDominoes.clear();
+      srv.world.squareDominoes.set(1003, {
+        id: 1003, startX: 0, startY: 4, headX: 0, headY: 4,
+        lastDir: -2, dirs: [], state: 2, igniteTick: 1, ownerCharId: 10,
+        ignitedAtMs: now - 1000, updatedAtMs: now - DOMINO_STALE_TTL_MS - 1,
+      });
+      expect(pruneExpiredDominoes(srv.world, now)).toBe(0);
+      expect(srv.world.squareDominoes.has(1003)).toBe(true);
+    } finally {
+      try { srv.stop(); } catch { /* already stopped */ }
+    }
   });
 });

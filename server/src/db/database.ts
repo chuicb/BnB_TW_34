@@ -536,7 +536,15 @@ export class GameDatabase {
       const cand = `${clean.slice(0, Math.max(1, 24 - suffix.length))}${suffix}`;
       if (!this.isNicknameTaken(cand)) return cand;
     }
-    return `u${accountId}_${Date.now().toString(36).slice(-6)}`.slice(0, 24);
+    // Final fallback previously returned an *unverified* candidate (which could hit the UNIQUE
+    // index with an opaque constraint error, or worse, pollute the pool with near-misses).
+    // Now draw bounded random candidates (CSPRNG, no clock dependence) and verify each one.
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const rand = crypto.getRandomValues(new Uint32Array(1))[0]!.toString(36).padStart(7, "0").slice(-7);
+      const cand = `u${accountId}_${rand}`.slice(0, 24);
+      if (!this.isNicknameTaken(cand)) return cand;
+    }
+    throw new Error(`Unable to allocate a unique nickname for account #${accountId}`);
   }
 
   public async createAccount(

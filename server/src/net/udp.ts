@@ -474,17 +474,27 @@ export async function startUdpRelay(
 
   // Start sweep timer only after socket binds so failed binds (e.g. EADDRINUSE) never leak a timer.
   const cleanupTimer = setInterval(() => {
-    const now = Date.now();
-    for (const [authKey, peer] of peersByAuthKey) {
-      if (peer.lastSeen > now) peer.lastSeen = now;
-      if (
-        now - peer.lastSeen > PEER_TTL_MS ||
-        (world && (!world.getValidAuthToken(authKey, now) || !hasActiveTcpSession(authKey)))
-      ) {
-        peersByAuthKey.delete(authKey);
+    try {
+      const now = Date.now();
+      for (const [authKey, peer] of peersByAuthKey) {
+        if (peer.lastSeen > now) peer.lastSeen = now;
+        if (
+          now - peer.lastSeen > PEER_TTL_MS ||
+          (world && (!world.getValidAuthToken(authKey, now) || !hasActiveTcpSession(authKey)))
+        ) {
+          peersByAuthKey.delete(authKey);
+        }
+      }
+      notePeerCount();
+    } catch (err) {
+      // A failed sweep must never take down the UDP relay listener; the next interval retries.
+      const message = err instanceof Error ? err.message : String(err);
+      if (world) {
+        world.logger.warn("udp_relay_sweep_error", { error: message });
+      } else {
+        console.warn(JSON.stringify({ ts: new Date().toISOString(), level: "warn", event: "udp_relay_sweep_error", message }));
       }
     }
-    notePeerCount();
   }, SWEEP_INTERVAL_MS);
   cleanupTimer.unref();
 
