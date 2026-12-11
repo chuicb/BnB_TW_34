@@ -54,3 +54,29 @@ function expandTsFiles(dir: string): string[] {
   }
   return out;
 }
+
+// Metrics parity guard: `WorldMetrics` counter fields, the `/metrics?format=prom` emitter and the
+// `# TYPE` banner lines must stay in 1:1 lockstep. A counter added to the interface without an
+// emitter line (or vice versa) would silently ship a half-wired metric.
+test("Phase 186: WorldMetrics fields, prom emitter and # TYPE lines are in 1:1 parity", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const world = readFileSync(join(root, "server/src/state/world.ts"), "utf8");
+  const iface = world.match(/export interface WorldMetrics \{([\s\S]*?)\n\}/);
+  expect(iface).not.toBeNull();
+  const fields = [...iface![1]!.matchAll(/^\s*([a-zA-Z][a-zA-Z0-9]*)\s*:/gm)].map((m) => m[1]!);
+  expect(fields).toContain("startedAt");
+  const counterFields = fields.filter((f) => f !== "startedAt"); // uptime seed; not a metric itself
+  expect(counterFields.length).toBe(32);
+  // Each counter field emitted exactly once via `counters.<field>`…
+  for (const f of counterFields) {
+    expect([...world.matchAll(new RegExp(`counters\\.${f}\\b`, "g"))].length, `counters.${f}`).toBe(1);
+  }
+  // …and no emitter references a field that does not exist on the interface.
+  for (const m of world.matchAll(/counters\.([a-zA-Z0-9]+)/g)) {
+    expect(counterFields).toContain(m[1]!);
+  }
+  const typeLines = world.match(/# TYPE bnb_[a-z0-9_]+/g) ?? [];
+  expect(typeLines.length).toBe(43);
+  expect((world.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(32);
+  expect((world.match(/# TYPE bnb_[a-z0-9_]+ gauge/g) ?? []).length).toBe(11);
+});
