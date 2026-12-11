@@ -133,6 +133,9 @@ export function decodeSsdFile(fileBytes: Uint8Array): {
   fileAdler32: number;
   streamHash: number;
 } {
+  if (fileBytes.byteLength > MAX_SSD_FILE_BYTES) {
+    throw new RangeError(`.ssd input exceeds ${MAX_SSD_FILE_BYTES} B cap (${fileBytes.byteLength} B)`);
+  }
   if (
     fileBytes.length < 13 ||
     fileBytes[0] !== 0x73 ||

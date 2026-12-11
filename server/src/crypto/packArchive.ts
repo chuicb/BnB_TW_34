@@ -32,7 +32,10 @@ import { createInflateRaw } from "node:zlib";
 import { decodeCp950 } from "../codec/cp950.ts";
 import { crc32 } from "./crc.ts";
 import { type DeepAssetAuditResult, runDeepAssetAudit } from "./packSubformats.ts";
-import { readFileCappedSync, MAX_PACK_INDEX_BYTES } from "../util/file.ts";
+import { readFileCappedSync, MAX_ASSET_FILE_BYTES, MAX_PACK_INDEX_BYTES } from "../util/file.ts";
+
+/** Hard cap for an authentic or hostile ZIP central directory (authentic .idd container has 1 entry ≈ 88 B). */
+export const MAX_ZIP_CENTRAL_DIRECTORY_BYTES = 16 * 1024 * 1024;
 
 export * from "./packSubformats.ts";
 export * from "./spritePng.ts";
@@ -308,6 +311,9 @@ export function encryptPackIndex(plain: Uint8Array, key: number): Uint8Array {
  * Decrypt and parse a `.idx` archive directory matching `CPackSysMan::sub_6FD940` (CA.exe.c:680766..680834).
  */
 export function parsePackIndex(raw: Uint8Array, key: number): PackIndex {
+  if (raw.byteLength > MAX_PACK_INDEX_BYTES) {
+    throw new RangeError(`Pack index exceeds ${MAX_PACK_INDEX_BYTES} B cap (${raw.byteLength} B)`);
+  }
   if (raw.length < 4) {
     throw new Error(`Pack index too short: ${raw.length} bytes`);
   }
@@ -736,6 +742,11 @@ function locateZipMember(zipPath: string, memberName: string): ZipMemberMeta {
     if (cdSize === 0xffffffff || cdOffset === 0xffffffff || cdOffset + cdSize > fileSize) {
       throw new Error(`Unsupported Zip64 or invalid central directory in ${zipPath}`);
     }
+    if (cdSize > MAX_ZIP_CENTRAL_DIRECTORY_BYTES) {
+      throw new RangeError(
+        `ZIP central directory exceeds ${MAX_ZIP_CENTRAL_DIRECTORY_BYTES} B cap (${cdSize} B) in ${zipPath}`,
+      );
+    }
 
     const cd = new Uint8Array(cdSize);
     const cdRead = readSync(fd, cd, 0, cdSize, cdOffset);
@@ -765,6 +776,11 @@ function locateZipMember(zipPath: string, memberName: string): ZipMemberMeta {
       if (name.toLowerCase() === targetLower) {
         if (compressedSize === 0xffffffff || uncompressedSize === 0xffffffff || localHeaderOffset === 0xffffffff) {
           throw new Error(`Zip64 member ${name} is not supported`);
+        }
+        if (uncompressedSize > MAX_ASSET_FILE_BYTES) {
+          throw new RangeError(
+            `ZIP member ${name} uncompressed size exceeds ${MAX_ASSET_FILE_BYTES} B cap (${uncompressedSize} B) in ${zipPath}`,
+          );
         }
         if (localHeaderOffset + 30 > fileSize) {
           throw new Error(`ZIP local header out of range for ${name} in ${zipPath}`);
@@ -810,6 +826,9 @@ export async function readZipMemberSlice(
 ): Promise<Uint8Array> {
   if (!Number.isInteger(offset) || !Number.isInteger(length) || offset < 0 || length < 0) {
     throw new Error(`Invalid ZIP slice bounds [${offset}, len=${length}) for ${memberName}`);
+  }
+  if (length > MAX_ASSET_FILE_BYTES) {
+    throw new RangeError(`ZIP slice length ${length} B exceeds ${MAX_ASSET_FILE_BYTES} B read cap for ${memberName}`);
   }
   if (length === 0) return new Uint8Array(0);
   const meta = locateZipMember(zipPath, memberName);
@@ -924,6 +943,7 @@ export async function readZipMemberSlices(
       !Number.isInteger(s.length) ||
       s.offset < 0 ||
       s.length < 0 ||
+      s.length > MAX_ASSET_FILE_BYTES ||
       s.offset + s.length > meta.uncompressedSize
     ) {
       throw new Error(
@@ -937,6 +957,13 @@ export async function readZipMemberSlices(
     .map((s, idx) => ({ idx, start: s.offset, end: s.offset + s.length, written: 0 }))
     .filter((t) => t.end > t.start)
     .sort((a, b) => a.start - b.start);
+
+  const totalSliceBytes = active.reduce((sum, t) => sum + (t.end - t.start), 0);
+  if (totalSliceBytes > MAX_ASSET_FILE_BYTES) {
+    throw new RangeError(
+      `ZIP slices total ${totalSliceBytes} B (> ${MAX_ASSET_FILE_BYTES} B read cap) for ${memberName}`,
+    );
+  }
 
   if (active.length === 0) return results;
 
@@ -1059,9 +1086,29 @@ export async function readPackEntriesRaw(
   entries: readonly PackIndexEntry[],
 ): Promise<Uint8Array[]> {
   if (entries.length === 0) return [];
+  const totalEntryBytes = entries.reduce((sum, entry) => {
+    if (
+      !Number.isSafeInteger(entry.offset) ||
+      !Number.isSafeInteger(entry.size) ||
+      entry.offset < 0 ||
+      entry.size < 0 ||
+      !Number.isSafeInteger(sum + entry.size)
+    ) {
+      throw new Error(`Pack entry ${entry.name} in ${packName} exceeds safe integer bounds`);
+    }
+    return sum + entry.size;
+  }, 0);
+  if (totalEntryBytes > MAX_ASSET_FILE_BYTES) {
+    throw new RangeError(
+      `Pack ${packName} entries total ${totalEntryBytes} B (> ${MAX_ASSET_FILE_BYTES} B read cap)`,
+    );
+  }
   const iddPath = join(assetsDir, `${packName}.idd`);
   if (existsSync(iddPath)) {
     const fileSize = statSync(iddPath).size;
+    if (fileSize > MAX_ASSET_FILE_BYTES) {
+      throw new RangeError(`${iddPath} exceeds ${MAX_ASSET_FILE_BYTES} B .idd read cap (${fileSize} B)`);
+    }
     const fd = openSync(iddPath, "r");
     try {
       return entries.map((entry) => {
@@ -1111,6 +1158,9 @@ export async function readPackEntryRaw(
   const iddPath = join(assetsDir, `${packName}.idd`);
   if (existsSync(iddPath)) {
     const size = statSync(iddPath).size;
+    if (size > MAX_ASSET_FILE_BYTES) {
+      throw new RangeError(`${iddPath} exceeds ${MAX_ASSET_FILE_BYTES} B .idd read cap (${size} B)`);
+    }
     if (
       !Number.isInteger(entry.offset) ||
       !Number.isInteger(entry.size) ||

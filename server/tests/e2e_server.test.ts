@@ -1,14 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import dgram from "node:dgram";
-import { existsSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, truncateSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Socket } from "bun";
 import { buildClientChannels, channelWireIdentity } from "../src/codec/channelIdentity.ts";
 import { encodeCp950, hasUnencodableCp950, truncateCp950 } from "../src/codec/cp950.ts";
 import { oleDateToUnixMs, PacketReader, PacketWriter, unixMsToOleDate } from "../src/codec/packet.ts";
-import { decodeSmartStream, SmartStreamReader, SmartStreamWriter, MAX_SSD_FILE_BYTES } from "../src/codec/smartStream.ts";
-import { readFileCappedSync, MAX_TEXT_FILE_BYTES } from "../src/util/file.ts";
+import { decodeSmartStream, decodeSsdFile, SmartStreamReader, SmartStreamWriter, MAX_SSD_FILE_BYTES } from "../src/codec/smartStream.ts";
+import { readFileCappedSync, MAX_ASSET_FILE_BYTES, MAX_PACK_INDEX_BYTES, MAX_TEXT_FILE_BYTES } from "../src/util/file.ts";
 import {
   buildSlotAccessoryFromInventory,
   clampCoupleRingLevel,
@@ -59,7 +59,9 @@ import {
 import {
   encryptPackIndex,
   inspectClientAssets,
+  MAX_ZIP_CENTRAL_DIRECTORY_BYTES,
   PACK_KEY_FX,
+  parsePackIndex,
   readPackEntriesRaw,
   readPackEntryRaw,
   readZipMemberSlice,
@@ -45907,5 +45909,122 @@ describe("Phase 172: smoke probe HTTP responses are byte-capped", () => {
       headers: { "content-length": String(MAX_SMOKE_RESPONSE_BYTES + 1) },
     });
     await expect(readSmokeResponseBodyCapped(huge)).rejects.toThrow("cap");
+  });
+});
+
+describe("Phase 173: ZIP/pack read caps reject hostile declared sizes without allocation", () => {
+  test("central directory larger than cap is rejected before reading it", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "bnb-zip-cd-cap-"));
+    try {
+      const zipPath = join(tmpDir, "huge-cd.zip");
+      const fileSize = MAX_ZIP_CENTRAL_DIRECTORY_BYTES + 1024;
+      const eocd = new Uint8Array(22);
+      const dv = new DataView(eocd.buffer);
+      dv.setUint32(0, 0x06054b50, true);
+      dv.setUint16(4, 1, true); // number of this disk
+      dv.setUint16(6, 1, true); // central directory start disk
+      dv.setUint16(8, 1, true); // entries on this disk
+      dv.setUint16(10, 1, true); // total entries
+      dv.setUint32(12, MAX_ZIP_CENTRAL_DIRECTORY_BYTES + 1, true); // cdSize > cap
+      dv.setUint32(16, 0, true); // cdOffset
+      dv.setUint16(20, 0, true); // comment length
+      const fd = openSync(zipPath, "w");
+      writeSync(fd, eocd, 0, eocd.length, fileSize - eocd.length);
+      closeSync(fd);
+      truncateSync(zipPath, fileSize);
+      await expect(readZipMemberSlice(zipPath, "Fx.idd", 0, 1)).rejects.toThrow(RangeError);
+      await expect(readZipMemberSlice(zipPath, "Fx.idd", 0, 1)).rejects.toThrow("central directory");
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("pack-entry total declared size is rejected before .idd exists / before allocations", async () => {
+    await expect(
+      readPackEntriesRaw(join(tmpdir(), "bnb-nonexistent-pack-"), "Fx", [
+        { name: "Huge", offset: 0, size: MAX_ASSET_FILE_BYTES + 1, key: 0, crc: 0 },
+      ]),
+    ).rejects.toThrow(RangeError);
+  });
+});
+
+describe("Phase 174: direct decoder/API caps are enforced in-function", () => {
+  test("decodeSsdFile and parsePackIndex reject oversized in-memory inputs before parsing", () => {
+    expect(() => decodeSsdFile(new Uint8Array(MAX_SSD_FILE_BYTES + 1))).toThrow(RangeError);
+    expect(() => parsePackIndex(new Uint8Array(MAX_PACK_INDEX_BYTES + 1), PACK_KEY_FX)).toThrow(RangeError);
+  });
+
+  test("readPackEntryRaw rejects oversized .idd stat before attempting a read", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "bnb-idd-cap-"));
+    try {
+      const iddPath = join(tmpDir, "Fx.idd");
+      writeFileSync(iddPath, Buffer.alloc(0));
+      truncateSync(iddPath, MAX_ASSET_FILE_BYTES + 1);
+      await expect(
+        readPackEntryRaw(tmpDir, "Fx", { name: "big", offset: 0, size: 1, key: 0, crc: 0 }),
+      ).rejects.toThrow(RangeError);
+      await expect(
+        readPackEntriesRaw(tmpDir, "Fx", [{ name: "small", offset: 0, size: 1, key: 0, crc: 0 }]),
+      ).rejects.toThrow(RangeError);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("readZipMemberSlice rejects over-cap requested length before touching the ZIP", async () => {
+    await expect(
+      readZipMemberSlice(join(tmpdir(), "bnb-missing-zip-"), "Fx.idd", 0, MAX_ASSET_FILE_BYTES + 1),
+    ).rejects.toThrow(RangeError);
+  });
+
+  test("ZIP member with absurd declared uncompressed size is rejected before local-header/read", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "bnb-zip-member-cap-"));
+    try {
+      const zipPath = join(tmpDir, "huge-member.zip");
+      const fileSize = 4096;
+      const fd = openSync(zipPath, "w");
+      try {
+        const cd = new Uint8Array(52); // fixed part (46) + "Fx.idd" (6)
+        const cdv = new DataView(cd.buffer);
+        cdv.setUint32(0, 0x02014b50, true);
+        cdv.setUint16(4, 20, true); // version made by
+        cdv.setUint16(6, 20, true); // version needed
+        cdv.setUint16(8, 0, true); // flags
+        cdv.setUint16(10, 8, true); // deflate
+        cdv.setUint16(12, 0, true); // mod time
+        cdv.setUint16(14, 0, true); // mod date
+        cdv.setUint32(16, 0, true); // crc32
+        cdv.setUint32(20, 1, true); // compressedSize
+        cdv.setUint32(24, MAX_ASSET_FILE_BYTES + 1, true); // uncompressedSize > cap
+        cdv.setUint16(28, 6, true); // name length
+        cdv.setUint16(30, 0, true); // extra length
+        cdv.setUint16(32, 0, true); // comment length
+        cdv.setUint16(34, 0, true); // disk
+        cdv.setUint16(36, 0, true); // internal attrs
+        cdv.setUint32(38, 0, true); // external attrs
+        cdv.setUint32(42, 0, true); // local header offset
+        cd.set([70, 120, 46, 105, 100, 100], 46); // Fx.idd
+        writeSync(fd, cd, 0, cd.length, 0);
+
+        const eocd = new Uint8Array(22);
+        const eocdv = new DataView(eocd.buffer);
+        eocdv.setUint32(0, 0x06054b50, true);
+        eocdv.setUint16(4, 0, true);
+        eocdv.setUint16(6, 0, true);
+        eocdv.setUint16(8, 1, true);
+        eocdv.setUint16(10, 1, true);
+        eocdv.setUint32(12, cd.length, true);
+        eocdv.setUint32(16, 0, true);
+        eocdv.setUint16(20, 0, true);
+        writeSync(fd, eocd, 0, eocd.length, fileSize - eocd.length);
+        truncateSync(zipPath, fileSize);
+      } finally {
+        closeSync(fd);
+      }
+      await expect(readZipMemberSlice(zipPath, "Fx.idd", 0, 1)).rejects.toThrow(RangeError);
+      await expect(readZipMemberSlice(zipPath, "Fx.idd", 0, 1)).rejects.toThrow("uncompressed size");
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
