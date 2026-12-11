@@ -7,10 +7,11 @@
  *   bun run src/tools/makeMultisvr.ts --host 127.0.0.1 --port 3838 --out data/multisvr.local.ssd
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { decodeSsdFile, encodeSsdFile, SmartStreamReader, SmartStreamWriter } from "../codec/smartStream.ts";
 import { ipv4ToNetBytes } from "../config.ts";
+import { readFileCappedSync, MAX_SSD_TOOL_BYTES } from "../util/file.ts";
 
 export interface MultiSvrEntry {
   host: string;
@@ -172,7 +173,7 @@ if (import.meta.main) {
     const action = parseMakeMultisvrArgs(args);
     if (action.mode === "inspect") {
       const inspectPath = action.inspectPath!;
-      const buf = new Uint8Array(readFileSync(inspectPath));
+      const buf = new Uint8Array(readFileCappedSync(inspectPath, MAX_SSD_TOOL_BYTES, ".ssd inspect"));
       const decoded = decodeSsdFile(buf);
       console.log(
         `File: ${inspectPath} (${buf.length} B, raw=${decoded.raw.length} B, adler32=0x${decoded.fileAdler32.toString(16)})`,

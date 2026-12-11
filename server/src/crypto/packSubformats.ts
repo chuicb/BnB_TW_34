@@ -17,7 +17,7 @@
  * - `PACK0001` nested archive (`CharTE/IDDX/*`, `12/12` exact-to-EOF, `CA.exe.c:543810`).
  * - `CxUni*.fft` / `CxDefault.fft` bitmap font headers.
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { decodeCp950 } from "../codec/cp950.ts";
@@ -54,6 +54,7 @@ import {
   resolveBnbPlayerColor,
   validateSpriteV2AtlasRle,
 } from "./spritePng.ts";
+import { readFileCappedSync, MAX_ASSET_FILE_BYTES, MAX_FONT_FILE_BYTES, MAX_PACK_INDEX_BYTES } from "../util/file.ts";
 
 /**
  * Exact TW v34 `CA.exe` fixed logic & ObjectTable animation tick interval in milliseconds
@@ -1105,7 +1106,7 @@ export async function renderMapTexturedFromAssets(
   mapEntryName: string,
   options: TexturedMapRenderOptions = {},
 ): Promise<TexturedMapRenderResult> {
-  const fxIdx = parsePackIndex(new Uint8Array(readFileSync(join(assetsDir, "Fx.idx"))), PACK_KEY_FX);
+  const fxIdx = parsePackIndex(new Uint8Array(readFileCappedSync(join(assetsDir, "Fx.idx"), MAX_PACK_INDEX_BYTES, "Fx.idx")), PACK_KEY_FX);
   const otEntry = fxIdx.byLowerName.get("objecttable/objecttable");
   if (!otEntry) {
     throw new Error("Fx.idx missing ObjectTable/ObjectTable");
@@ -1313,7 +1314,7 @@ export async function renderMapAnimatedFromAssets(
     throw new Error(`Invalid maxCycleTicks: ${maxCycleTicks} (expected 1..65535)`);
   }
   const maxAutoPad = Math.max(0, Math.min(1024, Math.floor(options.maxAutoPad ?? 256)));
-  const fxIdx = parsePackIndex(new Uint8Array(readFileSync(join(assetsDir, "Fx.idx"))), PACK_KEY_FX);
+  const fxIdx = parsePackIndex(new Uint8Array(readFileCappedSync(join(assetsDir, "Fx.idx"), MAX_PACK_INDEX_BYTES, "Fx.idx")), PACK_KEY_FX);
   const otEntry = fxIdx.byLowerName.get("objecttable/objecttable");
   if (!otEntry) throw new Error("Fx.idx missing ObjectTable/ObjectTable");
   const normMap = mapEntryName.replace(/\\/g, "/").replace(/^\/+/, "");
@@ -1697,7 +1698,7 @@ export async function loadMapDestructibleGridsFromAssets(
     return result;
   }
 
-  const fxIndex = parsePackIndex(new Uint8Array(readFileSync(idxPath)), PACK_KEY_FX);
+  const fxIndex = parsePackIndex(new Uint8Array(readFileCappedSync(idxPath, MAX_PACK_INDEX_BYTES, "Fx.idx")), PACK_KEY_FX);
   const otEntry = fxIndex.byLowerName.get("objecttable/objecttable");
   const tiEntry = fxIndex.byLowerName.get("tileinfo/tileinfolist");
   if (!otEntry || !tiEntry) return result;
@@ -3106,7 +3107,7 @@ export async function runDeepAssetAudit(
     const iddPath = join(assetsDir, `${pack}.idd`);
     const zipPath = join(assetsDir, `${pack}.idd.zip`);
     if (existsSync(iddPath)) {
-      const fullBuf = new Uint8Array(readFileSync(iddPath));
+      const fullBuf = new Uint8Array(readFileCappedSync(iddPath, MAX_ASSET_FILE_BYTES, `${pack}.idd`));
       for (const e of idx.entries) {
         if (e.offset + e.size > fullBuf.length) {
           errors.push(`deep ${pack}:${e.name}: exceeds ${pack}.idd length`);
@@ -3203,7 +3204,7 @@ export async function runDeepAssetAudit(
     const fPath = join(assetsDir, fontName);
     if (!existsSync(fPath)) continue;
     try {
-      validateFontFftBounds(new Uint8Array(readFileSync(fPath)));
+      validateFontFftBounds(new Uint8Array(readFileCappedSync(fPath, MAX_FONT_FILE_BYTES, fontName)));
       out.fontsOk++;
     } catch (err) {
       out.fontsFailed++;
@@ -3219,7 +3220,7 @@ export async function runDeepAssetAudit(
       if (statSync(sPath).size > MAX_SSD_FILE_BYTES) {
         throw new Error(`.ssd exceeds ${MAX_SSD_FILE_BYTES} B read cap (refusing to load into memory)`);
       }
-      decodeSsdFile(new Uint8Array(readFileSync(sPath)));
+      decodeSsdFile(new Uint8Array(readFileCappedSync(sPath, MAX_SSD_FILE_BYTES, ssdName)));
       out.ssdOk++;
     } catch (err) {
       out.ssdFailed++;
@@ -3317,7 +3318,7 @@ export async function listPackAssets(
     if (!existsSync(idxPath)) continue;
     foundAnyIdx = true;
     const key = pack === "Fx" ? PACK_KEY_FX : PACK_KEY_TE;
-    const idx = parsePackIndex(new Uint8Array(readFileSync(idxPath)), key);
+    const idx = parsePackIndex(new Uint8Array(readFileCappedSync(idxPath, MAX_PACK_INDEX_BYTES, `${pack}.idx`)), key);
     for (const e of idx.entries) {
       if (encryptedOnly && e.key === 0) continue;
       if (prefixLower && !e.name.toLowerCase().startsWith(prefixLower)) continue;
@@ -3363,7 +3364,7 @@ export async function readQualifiedPackAsset(
     throw new Error(`Pack index not found: ${idxPath}`);
   }
   const packKey = pack === "Fx" ? PACK_KEY_FX : PACK_KEY_TE;
-  const idx = parsePackIndex(new Uint8Array(readFileSync(idxPath)), packKey);
+  const idx = parsePackIndex(new Uint8Array(readFileCappedSync(idxPath, MAX_PACK_INDEX_BYTES, `${pack}.idx`)), packKey);
 
   const bang = entryName.indexOf("!");
   if (bang >= 0) {
@@ -3897,7 +3898,7 @@ export async function buildFullMapCatalogFromAssets(
   if (!existsSync(fxIdxPath)) {
     throw new Error(`Missing Fx.idx in ${assetsDir}`);
   }
-  const fxIdx = parsePackIndex(new Uint8Array(readFileSync(fxIdxPath)), PACK_KEY_FX);
+  const fxIdx = parsePackIndex(new Uint8Array(readFileCappedSync(fxIdxPath, MAX_PACK_INDEX_BYTES, "Fx.idx")), PACK_KEY_FX);
   const mapEntries = fxIdx.entries.filter((e) => e.name.toLowerCase().startsWith("map/"));
 
   // Build available Fx Theme basenames for clean prefix matching.
@@ -3999,4 +4000,3 @@ export async function buildFullMapCatalogFromAssets(
     maps,
   };
 }
-

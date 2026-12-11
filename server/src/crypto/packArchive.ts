@@ -26,12 +26,13 @@
  *     `u32 count, count * (u32 nameLen, cp950 name, i32 offset [-1 = dir])`
  */
 
-import { closeSync, createReadStream, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, createReadStream, existsSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createInflateRaw } from "node:zlib";
 import { decodeCp950 } from "../codec/cp950.ts";
 import { crc32 } from "./crc.ts";
 import { type DeepAssetAuditResult, runDeepAssetAudit } from "./packSubformats.ts";
+import { readFileCappedSync, MAX_PACK_INDEX_BYTES } from "../util/file.ts";
 
 export * from "./packSubformats.ts";
 export * from "./spritePng.ts";
@@ -1308,7 +1309,7 @@ export async function inspectClientAssets(
 
     let index: PackIndex;
     try {
-      index = parsePackIndex(new Uint8Array(readFileSync(idxPath)), spec.key);
+      index = parsePackIndex(new Uint8Array(readFileCappedSync(idxPath, MAX_PACK_INDEX_BYTES, `${spec.pack}.idx`)), spec.key);
       loadedIndices[spec.pack] = index;
     } catch (err) {
       errors.push(`${spec.pack}.idx: ${err instanceof Error ? err.message : String(err)}`);

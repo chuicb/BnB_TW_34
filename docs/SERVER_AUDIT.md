@@ -222,3 +222,7 @@
 - **新角度：不可信輸入邊界全倉再審（磁碟→archive→SmartStream→inflate）**。先前**無上限**：`.ssd` 啟動讀取（`loadClientSsdAssets`／deep-asset audit）→ 新增 `MAX_SSD_FILE_BYTES = 64 MiB`（真品 82 KB，跳過缺失語義）；Phase 170 回歸測試稀疏超限檔驗證。
 - **確認已具備的上限（無變更）**：SmartStream inflate `maxOutputLength = min(expectedRawLen, 16 MiB)`；PACK0001 `32 MiB`；minimap `16 MiB`；ZIP slice 串流越宣告上限即錯誤、配置只含請求片段；central directory 迴圈前進 ≥46 B 無活鎖。
 - **環境重建**：沙箱 bun/node_modules 遺失 → `npm i -g bun@1.4.5`＋`bun install --frozen-lockfile`（CI 相同路徑）重建；`tsc` **0 錯誤**；`bun test` **260 pass / 0 fail / 77,929 expects / 4 檔**；coverage **93.06% line / 96.08% function**；src LOC **36,285→36,298**、test LOC **47,839→47,863**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第二十三輪全庫複核（2026-12-11 本輪）
+
+- **新角度：同步讀取／網路回應鏈 byte-cap 缺口再審**。① 新增 `src/util/file.ts` `readFileCappedSync`：fresh `statSync` size guard（`RangeError` on cap exceed），caps——text `4 MiB`（external config／schema.sql）、pack `.idx` `32 MiB`、font `.fft` `16 MiB`、deep-asset `.idd` whole-file `256 MiB`（authentic ≤86 MB）、工具 `.ssd` `4 MiB`；**所有直接 `readFileSync` 皆走此助手**（`parsePackIndex` 各呼叫點、`loadExternalConfigFile`、DB schema boot、`loadClientSsdAssets` #100 check-then-read race 也改為 cap-inside、deep audit `.idd`、font render／inspect／`.ssd` inspect）。② smoke probe HTTP response `res.text()` → `readSmokeResponseBodyCapped()`（streaming 1 MiB cap；cancel on overflow）。③ Phase 171/172 → **262 pass / 0 fail / 77,935 expects / 4 檔**；`tsc` **0 錯誤**；coverage **93.06% line / 96.08% function**；src LOC **36,298→36,384（38 檔）**、test LOC **47,863→47,898**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。

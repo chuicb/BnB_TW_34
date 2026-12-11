@@ -21,7 +21,7 @@
  *   reset-password <username> <newPassword>
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { buildClientChannels } from "../codec/channelIdentity.ts";
 import { decodeCp950 } from "../codec/cp950.ts";
@@ -77,6 +77,7 @@ import {
 } from "../crypto/packArchive.ts";
 import { buildStackableItemIds, DEFAULT_MAPS, mergeServerCatalogs } from "../data/catalogs.ts";
 import { GameDatabase, MAX_MEMOS_PER_CHAR, MAX_U32, PERMANENT_BAN_SENTINEL_MS } from "../db/database.ts";
+import { readFileCappedSync, MAX_FONT_FILE_BYTES, MAX_PACK_INDEX_BYTES } from "../util/file.ts";
 
 const MAX_BAN_HOURS = 876_000; // ~100 years (prevents Date overflow / Invalid time value)
 
@@ -419,7 +420,7 @@ export function runCheckConfig(configPath?: string): string {
   }
   const fxIdxPath = cfg.assetsDir ? join(cfg.assetsDir, "Fx.idx") : "";
   if (fxIdxPath && existsSync(fxIdxPath)) {
-    const fxIndex = parsePackIndex(new Uint8Array(readFileSync(fxIdxPath)), PACK_KEY_FX);
+    const fxIndex = parsePackIndex(new Uint8Array(readFileCappedSync(fxIdxPath, MAX_PACK_INDEX_BYTES, "Fx.idx")), PACK_KEY_FX);
     const xcheck = crossCheckMapsAgainstFxIndex(merged.maps, fxIndex);
     if (xcheck.missingFiles.length === 0 && xcheck.missingThemes.length === 0) {
       lines.push(`fxAssets      : OK (${xcheck.checked}/${xcheck.checked} maps & themes present in Fx.idx)`);
@@ -969,7 +970,7 @@ export async function runExportAsset(
         const itemLabel = options.items ? `, items=${tex.fixedItemsDrawn}` : "";
         return `Exported Textured Map PNG: ${pack}:${asset.entryName} (${tex.tileWidth}x${tex.tileHeight} tiles -> ${outImg.width}x${outImg.height}px, pad=${tex.padTop}/${tex.padRight}/${tex.padBottom}/${tex.padLeft}, sprites=${tex.spritesLoaded}${itemLabel}, missing=${tex.missingSprites.length}) -> ${outPath} (${pngBytes.length} bytes)`;
       }
-      const fxIdx = parsePackIndex(new Uint8Array(readFileSync(join(assetsDir, "Fx.idx"))), PACK_KEY_FX);
+      const fxIdx = parsePackIndex(new Uint8Array(readFileCappedSync(join(assetsDir, "Fx.idx"), MAX_PACK_INDEX_BYTES, "Fx.idx")), PACK_KEY_FX);
       const otEntry = fxIdx.byLowerName.get("objecttable/objecttable");
       const tiEntry = fxIdx.byLowerName.get("tileinfo/tileinfolist");
       if (!otEntry || !tiEntry) {
@@ -1273,7 +1274,7 @@ export function runRenderFont(
     throw new Error(`Font file not found for ${JSON.stringify(fontSpec)} (tried: ${candidates.join(", ")})`);
   }
 
-  const fftRaw = new Uint8Array(readFileSync(resolved));
+  const fftRaw = new Uint8Array(readFileCappedSync(resolved, MAX_FONT_FILE_BYTES, fontSpec));
   const hdr = parseFontFftHeader(fftRaw);
   const baseImg = renderFftTextToRgba(fftRaw, text, { fg, outline, bg, padding });
   const scaled = scaleRgbaNearest(baseImg, scale);
