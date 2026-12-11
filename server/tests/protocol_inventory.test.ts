@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { parseMakeMultisvrArgs, parseMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
+import { SmartStreamWriter, encodeSsdFile } from "../src/codec/smartStream.ts";
 import { join } from "node:path";
 
 // Static routing/documentation parity, NOT proof of semantic implementation.
@@ -330,4 +332,109 @@ test("Phase 191: adminCli HELP_TEXT, arity table, and dispatch paths agree on ex
   expect([...dispatched].sort()).toEqual([...known].sort());
   expect([...dispatched].sort()).toEqual([...helpCmds].sort());
   expect([...known].sort()).toEqual([...helpCmds].sort());
+});
+
+// Repo-integrity pin (#117): the top-level protocol spec, packet index, DB schema and
+// toolchain pins quoted by docs are all machine-checked here. Previously these headline
+// facts (CA.exe size, CA.exe.c line/marker counts, packets/ file existence, 18-table
+// schema, bun 1.4.5 pin) were verified by hand each round but had no regression guard —
+// an edit to any of them could silently strand the docs with CI staying green.
+test("Phase 192: PACKET_PROTOCOL/00_INDEX headline facts, schema.sql and toolchain pins are machine-checked", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const read = (p: string) => readFileSync(join(root, p), "utf8");
+
+  // (1) Tracked client-binary facts quoted verbatim by the top-level spec.
+  expect(statSync(join(root, "CA.exe")).size).toBe(5_244_882);
+  const caC = readFileSync(join(root, "CA.exe.c"));
+  let newlines = 0;
+  for (let i = 0; i < caC.length; i++) if (caC[i] === 0x0a) newlines++;
+  expect(newlines).toBe(796_228);
+  const markers = caC.toString("latin1").match(/^\/\/----- \([0-9A-Fa-f]+\)/gm);
+  expect(markers?.length ?? 0).toBe(32_625);
+
+  // (2) PACKET_PROTOCOL.md headline numbers must match the verified facts, and
+  //     every packets/ document it links must exist in the repo.
+  const spec = read("PACKET_PROTOCOL.md");
+  for (const token of ["5,244,882", "796,228", "32,625", "**235**", "**332**", "**331**", "**381**", "**382**"]) {
+    expect(spec.includes(token), `PACKET_PROTOCOL.md missing ${JSON.stringify(token)}`).toBe(true);
+  }
+  for (const name of [
+    "00_INDEX.md", "01_TRANSPORT_AND_CRYPTO.md", "02_SHARED_STRUCTS.md",
+    "03_CS_GENERAL_AND_GAME.md", "04_CS_EXTENDED.md", "05_SC_CONNECT_AND_COMMON.md",
+    "06_SC_LOBBY_ROOM_GAME.md", "07_SC_SHOP_TRADE_MARKET_SQUARE.md", "08_UDP_P2P_AND_SYNC.md",
+    "09_SERVER_ARCHITECTURE_NOTES.md", "10_PACK_ARCHIVE_AND_ASSETS.md",
+  ]) {
+    expect(existsSync(join(root, "docs/packets", name)), `docs/packets/${name} missing`).toBe(true);
+  }
+
+  // (3) 00_INDEX.md coverage-table headline cells (332/331/381/382 already machine-checked in Phase 187).
+  const index = read("docs/packets/00_INDEX.md");
+  expect(index).toContain("| **C→S TCP Opcodes** | **235** | **235** | **0** |");
+  expect(index).toContain("| **S→C TCP Opcodes** | **332** | **332** | **0** |");
+
+  // (4) schema.sql: exactly the documented 18 tables (17 domain + schema_meta) and
+  //     17 file-level CREATE INDEX statements; the 18th runtime index is created by
+  //     runMigrations() in database.ts (idx_reports_target_char_id).
+  const schema = read("server/src/db/schema.sql");
+  const expectedTables = [
+    "accounts", "characters", "inventory", "macros", "gifts", "memos", "couples",
+    "guilds", "guild_posts", "guild_requests", "market_listings", "coupons",
+    "coupon_redemptions", "quests", "reports", "basket_items", "qmark_daily", "schema_meta",
+  ];
+  const tables = [...schema.matchAll(/CREATE TABLE IF NOT EXISTS ([a-z_]+)/g)].map((m) => m[1]!);
+  expect(tables.slice().sort()).toEqual(expectedTables.slice().sort());
+  expect([...schema.matchAll(/CREATE INDEX IF NOT EXISTS/g)].length).toBe(17);
+  expect(read("server/src/db/database.ts")).toContain("idx_reports_target_char_id");
+
+  // (5) Bun 1.4.5 toolchain pinned consistently across package.json / Dockerfile / CI / README.
+  expect(read("server/package.json")).toContain('">=1.4.5"');
+  expect(read("server/Dockerfile")).toContain("oven/bun:1.4.5-slim");
+  expect(read(".github/workflows/ci.yml")).toContain('bun-version: "1.4.5"');
+  expect(read("README.md")).toContain("Bun 1.4.5");
+});
+
+// makeMultisvr CLI residual branches (#117): the parser error branches and the
+// multi-group .ssd parse path that subprocess-spawned tests cannot attribute to coverage.
+test("Phase 193: makeMultisvr parser error branches and multi-group parse path are covered", () => {
+  // (a) --entry with too many colon-separated parts.
+  expect(() => parseMakeMultisvrArgs(["--entry", "1.2.3.4:3838:0:extra"])).toThrow(/Invalid --entry/);
+  // (b) --entry port out of range / non-numeric.
+  expect(() => parseMakeMultisvrArgs(["--entry", "1.2.3.4:0:0"])).toThrow(/Invalid port/);
+  expect(() => parseMakeMultisvrArgs(["--entry", "1.2.3.4:65536:0"])).toThrow(/Invalid port/);
+  expect(() => parseMakeMultisvrArgs(["--entry", "1.2.3.4:x:0"])).toThrow(/Invalid port/);
+  // (c) --entry groupIdx out of range / non-numeric; a valid third part still parses.
+  expect(() => parseMakeMultisvrArgs(["--entry", "1.2.3.4:3838:256"])).toThrow(/Invalid group/);
+  expect(() => parseMakeMultisvrArgs(["--entry", "1.2.3.4:3838:y"])).toThrow(/Invalid group/);
+  expect(parseMakeMultisvrArgs(["--entry", "1.2.3.4:3838:255", "--out", "x.ssd"]).entries).toEqual([
+    { host: "1.2.3.4", port: 3838, groupIdx: 255 },
+  ]);
+  // (d) --inspect with whitespace-only path cannot pass validation.
+  expect(() => parseMakeMultisvrArgs(["--inspect", "   "])).toThrow(/--inspect path cannot be empty/);
+  // (e) A valid --inspect selector yields the inspect action, not the build path.
+  const insp = parseMakeMultisvrArgs(["--inspect", "../multisvr.ssd"]);
+  expect(insp.mode).toBe("inspect");
+  expect(insp.inspectPath).toBe("../multisvr.ssd");
+  // (f) Default build path: no flags at all → 127.0.0.1:3838 group 0, default out path.
+  const def = parseMakeMultisvrArgs([]);
+  expect(def.mode).toBe("build");
+  expect(def.entries).toEqual([{ host: "127.0.0.1", port: 3838, groupIdx: 0 }]);
+  expect(def.outPath).toBe("data/multisvr.local.ssd");
+  // (g) Default-entry (no --entry) --port/--group out of range are rejected.
+  expect(() => parseMakeMultisvrArgs(["--port", "0"])).toThrow(/Invalid --port/);
+  expect(() => parseMakeMultisvrArgs(["--port", "65536"])).toThrow(/Invalid --port/);
+  expect(() => parseMakeMultisvrArgs(["--group", "256"])).toThrow(/Invalid --group/);
+  expect(() => parseMakeMultisvrArgs(["--group", "z"])).toThrow(/Invalid --group/);
+  // (h) --out with whitespace-only path cannot be empty.
+  expect(() => parseMakeMultisvrArgs(["--out", "   "])).toThrow(/--out path cannot be empty/);
+  // (i) parseMultiSvrSsd with groupCount > 0: synthetic multi-group file
+  //     exercises the group-record skip loop (untrusted .ssd tolerance).
+  const w = new SmartStreamWriter(64);
+  w.u8(1); // groupCount = 1
+  w.str("tw"); w.str("TW"); w.u32(7); // one group record (3 fields skipped by the reader)
+  w.u16(1); // serverCount = 1
+  w.raw(new Uint8Array([210, 208, 92, 71])); // 210.208.92.71
+  w.u16(3838); w.u8(3);
+  w.u8(0); // trailerFlag
+  const bytes = encodeSsdFile(w.toRaw(), true);
+  expect(parseMultiSvrSsd(bytes)).toEqual([{ host: "210.208.92.71", port: 3838, groupIdx: 3 }]);
 });
