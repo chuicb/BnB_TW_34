@@ -30,6 +30,19 @@ import {
 } from "./catalogs.ts";
 
 const MAX_U32_VAL = 0xffff_ffff;
+/**
+ * Hard caps on external-catalog array sizes. The 4 MiB `MAX_TEXT_FILE_BYTES` envelope already bounds
+ * total JSON size, but nothing per-catalog stopped a config (e.g. generated/automated) from stuffing
+ * ~50k entries into one catalog — CPU cost for search/validation/merge and startup work scales with
+ * it. TW v34's stock catalogs are ≤ ~2k items (570 stock maps); these bounds leave ample headroom.
+ */
+export const MAX_EXTRA_SHOP_ITEMS = 4096;
+/** Cap for `extraMaps` (570 stock TW v34 maps; headroom for custom maps). */
+export const MAX_EXTRA_MAPS = 2048;
+/** Cap for `extraPackages` (one entry per package×child pair). */
+export const MAX_EXTRA_PACKAGES = 4096;
+/** Cap for `extraQuests`. */
+export const MAX_EXTRA_QUESTS = 4096;
 const UNSAFE_URL_CHAR_RE = /[\x00-\x20\x7f"'`<>|\\^]/;
 function assertAllowedKeys(obj: Record<string, unknown>, allowed: ReadonlySet<string>, path: string): void {
   for (const k of Object.keys(obj)) {
@@ -998,6 +1011,9 @@ export function parseExternalConfigJson(
   }
   if (root.extraShopItems !== undefined) {
     if (!Array.isArray(root.extraShopItems)) throw new Error("root.extraShopItems must be an array");
+    if (root.extraShopItems.length > MAX_EXTRA_SHOP_ITEMS) {
+      throw new Error(`root.extraShopItems exceeds max entries (${MAX_EXTRA_SHOP_ITEMS})`);
+    }
     const seenItemIds = new Set<number>();
     out.extraShopItems = root.extraShopItems.map((it, i) => {
       const parsed = parseShopItem(it, i);
@@ -1010,6 +1026,9 @@ export function parseExternalConfigJson(
   }
   if (root.extraMaps !== undefined) {
     if (!Array.isArray(root.extraMaps)) throw new Error("root.extraMaps must be an array");
+    if (root.extraMaps.length > MAX_EXTRA_MAPS) {
+      throw new Error(`root.extraMaps exceeds max entries (${MAX_EXTRA_MAPS})`);
+    }
     const seenMapIds = new Set<number>();
     out.extraMaps = root.extraMaps.map((m, i) => {
       const parsed = parseMapDef(m, i);
@@ -1022,6 +1041,9 @@ export function parseExternalConfigJson(
   }
   if (root.extraPackages !== undefined) {
     if (!Array.isArray(root.extraPackages)) throw new Error("root.extraPackages must be an array");
+    if (root.extraPackages.length > MAX_EXTRA_PACKAGES) {
+      throw new Error(`root.extraPackages exceeds max entries (${MAX_EXTRA_PACKAGES})`);
+    }
     const seenPkgPairs = new Set<string>();
     out.extraPackages = root.extraPackages.map((pkg, i) => {
       const parsed = parsePackageEntry(pkg, i);
@@ -1037,6 +1059,9 @@ export function parseExternalConfigJson(
   }
   if (root.extraQuests !== undefined) {
     if (!Array.isArray(root.extraQuests)) throw new Error("root.extraQuests must be an array");
+    if (root.extraQuests.length > MAX_EXTRA_QUESTS) {
+      throw new Error(`root.extraQuests exceeds max entries (${MAX_EXTRA_QUESTS})`);
+    }
     const seenQuestIds = new Set<number>();
     out.extraQuests = root.extraQuests.map((q, i) => {
       const parsed = parseQuestDef(q, i);

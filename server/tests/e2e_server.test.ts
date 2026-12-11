@@ -96,7 +96,14 @@ import {
   SHOP_ITEM_MAP,
   validateAndResolveWeightedPool,
 } from "../src/data/catalogs.ts";
-import { parseExternalConfigJson, validateChargeUrl } from "../src/data/externalConfig.ts";
+import {
+  parseExternalConfigJson,
+  validateChargeUrl,
+  MAX_EXTRA_SHOP_ITEMS,
+  MAX_EXTRA_MAPS,
+  MAX_EXTRA_PACKAGES,
+  MAX_EXTRA_QUESTS,
+} from "../src/data/externalConfig.ts";
 import { createLogger } from "../src/util/logger.ts";
 import { formatUrlHost, normIp, stripIpv6Brackets } from "../src/util/net.ts";
 import {
@@ -46059,6 +46066,41 @@ describe("Phase 175: runtime config banner/token safety bounds", () => {
       if (savedMotd === undefined) delete process.env.BNB_MOTD; else process.env.BNB_MOTD = savedMotd;
       if (savedToken === undefined) delete process.env.BNB_METRICS_TOKEN; else process.env.BNB_METRICS_TOKEN = savedToken;
     }
+  });
+});
+
+describe("Phase 177: external-catalog array-size caps (regression for unbounded catalog configs)", () => {
+  const base = JSON.stringify({});
+  const withExtra = (key: string, arr: unknown[]) => JSON.stringify({ [key]: arr });
+
+  test("extraShopItems beyond MAX_EXTRA_SHOP_ITEMS is rejected with a clear error", () => {
+    const item = { itemId: 1, category: 0, name: "x", price: 0, currency: "lucci" };
+    const arr = Array.from({ length: MAX_EXTRA_SHOP_ITEMS + 1 }, (_, i) => ({ ...item, itemId: i + 1 }));
+    expect(() => parseExternalConfigJson(withExtra("extraShopItems", arr), 10001, 20001)).toThrow(/extraShopItems exceeds max entries/);
+    // boundary: exactly MAX is accepted (ids unique)
+    const ok = Array.from({ length: MAX_EXTRA_SHOP_ITEMS }, (_, i) => ({ ...item, itemId: i + 1 }));
+    expect(() => parseExternalConfigJson(withExtra("extraShopItems", ok), 10001, 20001)).not.toThrow();
+  });
+
+  test("extraMaps beyond MAX_EXTRA_MAPS is rejected", () => {
+    const map = { id: 1, code: 1, themeType: 0, name: "m", fileName: "f", themeFile: "t", minPlayers: 1, maxPlayers: 2 };
+    const arr = Array.from({ length: MAX_EXTRA_MAPS + 1 }, (_, i) => ({ ...map, id: i + 1 }));
+    expect(() => parseExternalConfigJson(withExtra("extraMaps", arr), 10001, 20001)).toThrow(/extraMaps exceeds max entries/);
+  });
+
+  test("extraPackages beyond MAX_EXTRA_PACKAGES is rejected", () => {
+    const arr = Array.from({ length: MAX_EXTRA_PACKAGES + 1 }, (_, i) => ({ packageItemId: 10_000_000 + i, childItemId: 1 }));
+    expect(() => parseExternalConfigJson(withExtra("extraPackages", arr), 10001, 20001)).toThrow(/extraPackages exceeds max entries/);
+  });
+
+  test("extraQuests beyond MAX_EXTRA_QUESTS is rejected", () => {
+    const quest = { questId: 1, name: "q", minStep: 0, rewardLucci: 0 };
+    const arr = Array.from({ length: MAX_EXTRA_QUESTS + 1 }, (_, i) => ({ ...quest, questId: i + 1 }));
+    expect(() => parseExternalConfigJson(withExtra("extraQuests", arr), 10001, 20001)).toThrow(/extraQuests exceeds max entries/);
+  });
+
+  test("empty catalogs still parse fine (caps do not clamp legitimate configs)", () => {
+    expect(() => parseExternalConfigJson(base, 10001, 20001)).not.toThrow();
   });
 });
 

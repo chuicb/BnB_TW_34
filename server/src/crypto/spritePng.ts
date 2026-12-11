@@ -94,6 +94,12 @@ export interface ParsedOggVorbisHeader {
 const MAX_SPRITE_FRAMES = 65_536;
 const MAX_SPRITE_ATLASES = 65_536;
 const MAX_SPRITE_PIXELS = 4096 * 4096;
+/**
+ * Hard cap on nearest-neighbor upscaled output pixels (bytes = px*4). Generous headroom for the
+ * largest legitimate CLI renders (512-char FFT text at 16x ≈ 44M px); blocks accidental
+ * `--scale 16` on multi-megapixel atlases from demanding >256 MiB allocations.
+ */
+export const MAX_SCALED_PIXELS = 64 * 1024 * 1024;
 const DEFAULT_MAX_MINIMAP_BYTES = 16 * 1024 * 1024;
 const PNG_SIGNATURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -1027,6 +1033,9 @@ export function scaleRgbaNearest(img: DecodedRgbaImage, scale: number): DecodedR
   if (scale === 1) return img;
   const w = img.width * scale;
   const h = img.height * scale;
+  if (w * h > MAX_SCALED_PIXELS) {
+    throw new RangeError(`Scaled output exceeds pixel budget: ${w}x${h} (max ${MAX_SCALED_PIXELS} px)`);
+  }
   const out = new Uint8Array(w * h * 4);
   for (let y = 0; y < h; y++) {
     const sy = Math.floor(y / scale) * img.width;

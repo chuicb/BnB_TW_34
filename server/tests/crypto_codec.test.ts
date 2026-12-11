@@ -23,6 +23,9 @@ import {
   validateJpegStructure,
   validateOggPagesCrc,
   composeAlignedFramesToSheet,
+  MAX_FFT_TEXT_CODE_UNITS,
+  MAX_MAP_RENDER_PIXELS,
+  MAX_SCALED_PIXELS,
   compositeTexturedMapToRgba,
   hlsToRgbBnb,
   resolveBnbPlayerColor,
@@ -101,6 +104,70 @@ function fromHex(hex: string): Uint8Array {
 }
 
 const REPO_ROOT = join(import.meta.dir, "..", "..");
+
+describe("Phase 178: defensive pixel/code-unit budgets for renderers & upscaler (defense-in-depth)", () => {
+  test("compositeTexturedMapToRgba raises RangeError when cols*tileSize+pad would exceed MAX_MAP_RENDER_PIXELS", () => {
+    const huge = {
+      header: {
+        width: 256,
+        height: 256,
+        unknown1: 0,
+        unknown2: 0,
+        unknown3: 0,
+        gameMode: 0,
+        spawnCount: 0,
+        spawns: [],
+        tailLength: 0,
+        headerBytes: 0,
+      },
+      groundIdx: new Int32Array(256 * 256).fill(-1),
+      blockIdx: new Int32Array(256 * 256).fill(-1),
+      fixedItems: [],
+      randomDrops: [],
+      paths: [],
+      modeNpcs: [],
+      extraTailBytes: 0,
+      scriptXml: null,
+    } as unknown as Parameters<typeof compositeTexturedMapToRgba>[0];
+    // 256 * 128 = 32768 px wide each side → 1.07 billion px ≫ MAX_MAP_RENDER_PIXELS
+    expect(() => compositeTexturedMapToRgba(huge, new Map(), { tileSize: 128, autoPad: false })).toThrow(RangeError);
+    expect(() => compositeTexturedMapToRgba(huge, new Map(), { tileSize: 128, autoPad: false })).toThrow(/pixel budget/);
+    expect(() => compositeTexturedMapToRgba(huge, new Map(), { tileSize: 128, autoPad: false })).toThrow(String(MAX_MAP_RENDER_PIXELS));
+  });
+
+  test("renderMapCollisionGridToRgba raises RangeError when grid*cellSize exceeds MAX_MAP_RENDER_PIXELS", () => {
+    const grid = {
+      fileNameLower: "synthetic",
+      width: 256,
+      height: 256,
+      destructibleMask: new Uint8Array(256 * 256),
+      staticMask: new Uint8Array(256 * 256),
+      passableMask: new Uint8Array(256 * 256),
+      fixedBoxCount: 0,
+      movableBoxCount: 0,
+      totalDestructible: 0,
+      staticCount: 0,
+      passableCount: 0,
+    };
+    expect(() => renderMapCollisionGridToRgba({} as never, grid, 64)).toThrow(RangeError);
+    expect(() => renderMapCollisionGridToRgba({} as never, grid, 64)).toThrow(/pixel budget/);
+  });
+
+  test("renderFftTextToRgba rejects text longer than MAX_FFT_TEXT_CODE_UNITS", () => {
+    const fft = new Uint8Array(16); // content irrelevant: length guard fires before parsing
+    expect(() => renderFftTextToRgba(fft, "a".repeat(MAX_FFT_TEXT_CODE_UNITS + 1))).toThrow(RangeError);
+    expect(() => renderFftTextToRgba(fft, "a".repeat(MAX_FFT_TEXT_CODE_UNITS + 1))).toThrow(/MAX_FFT_TEXT_CODE_UNITS/);
+  });
+
+  test("scaleRgbaNearest rejects output larger than MAX_SCALED_PIXELS", () => {
+    const big = { width: 2048, height: 2048, rgba: new Uint8Array(2048 * 2048 * 4) };
+    expect(() => scaleRgbaNearest(big, 16)).toThrow(RangeError); // 32768x32768 = 1.07G px
+    expect(() => scaleRgbaNearest(big, 16)).toThrow(/pixel budget/);
+    expect(() => scaleRgbaNearest(big, 16)).toThrow(String(MAX_SCALED_PIXELS)); // error message carries the configured cap
+    const ok = { width: 8, height: 8, rgba: new Uint8Array(8 * 8 * 4) };
+    expect(scaleRgbaNearest(ok, 16).width).toBe(128); // small inputs still scale fine
+  });
+});
 
 describe("S-Box tables (CA.exe 0x008CE480 / 0x008CF480)", () => {
   test("exact lengths and SHA-256 digests", () => {
