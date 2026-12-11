@@ -193,7 +193,7 @@
 ## 第十八輪全庫複核（2026-12-11 本輪）
 
 - **新角度：UDP 覆蓋率逐行裁定（Phase 168，新增 13 項對抗測試）**：probe 尾端垃圾仍服務合法幀＋anomaly 1:1 計數、coalesced probe 非-`op5`／sub-2B 幀靜默忽略、`maxUdpProbePacketsPerSec=0` 不限、probe tracker 滿載先驅逐過期再退首鍵；relay 前導幀 CRC 無效丟棄、coalesced 子-9B 內層逐幀遞補丟棄、`srcAuthKey===0` 丟棄、peer 表滿載先驅逐過期項再收新 peer、滿載全活躍時拒絕新 peer 而不驅逐活躍 peer、dst TTL 過期驅逐並丟棄、dst endpoint 與 src 完全相同（ip+port）丟棄、**NTP 倒退一小時 dst peer self-heal**。
-- **剩餘 22 行逐一裁定為不可觸發之 kernel／OS 防禦分支**（`MSG_TRUNC`×2：117-118／278-279；`send()` 回傳 `false`×2：170-171／444-446；`send()` 例外×2：173-174／448-450；socket `error` 回呼×2：178／180-184／463／465-469；外層 catch：456／458-459——`encodeMtUdpFrame` 對 `payload ≤ 246` 不可在此丟出 `RangeError`，屬純防禦）——loopback 無法注入，**未偽造覆蓋**；裁定記於 `docs/EXHAUSTIVE_INVENTORY.md` §F-16。
+- **剩餘 29 行逐一裁定為不可觸發之 kernel／OS 防禦分支**（`DA:<line>,0` 精確清單：117-118,170-171,173-174,178,180-184,278-279,444-446,448-450,456,458-459,463,465-469；lcov `net/udp.ts` `LF:316 / LH:287` → **90.82% line**）（`MSG_TRUNC`×2：117-118／278-279；`send()` 回傳 `false`×2：170-171／444-446；`send()` 例外×2：173-174／448-450；socket `error` 回呼×2：178／180-184／463／465-469；外層 catch：456／458-459——`encodeMtUdpFrame` 對 `payload ≤ 246` 不可在此丟出 `RangeError`，屬純防禦）——loopback 無法注入，**未偽造覆蓋**；裁定記於 `docs/EXHAUSTIVE_INVENTORY.md` §F-16。
 - **src 零行為變更**（本輪缺陷為零）；測試 **244→256**、expects **48,945→48,975**；`net/udp.ts` 覆蓋率 **81.33→90.82% line / 90.48% function**；全檔 **93.53→93.07% line / 95.70→96.08% function**（插樁口徑，新增 362 行測試）；src LOC **36,275** 不變；test LOC **47,384→47,746**。
 - **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **256 pass / 0 fail / 48,975 expects / 4 檔**（新鮮重跑）。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
 
