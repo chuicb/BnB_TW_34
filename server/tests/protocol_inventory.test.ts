@@ -299,3 +299,35 @@ test("Phase 190: every opcode cross-reference in packets/03..07 points at a docu
     }
   }
 });
+
+// Admin CLI surface parity (#116): the three registrations of every admin command — HELP_TEXT entries,
+// COMMAND_MAX_POSITIONAL arity keys (plus the `send-memo` special case), and the two dispatch paths
+// (main switch + pre-SQLite offline handlers) — must describe exactly the same 44-command surface.
+test("Phase 191: adminCli HELP_TEXT, arity table, and dispatch paths agree on exactly 44 commands", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const text = readFileSync(join(root, "server/src/tools/adminCli.ts"), "utf8");
+  // HELP_TEXT command names (lines starting with two spaces + lowercase command, excluding flag-continuation lines).
+  const helpMatch = /const HELP_TEXT = `([\s\S]*?)`/.exec(text);
+  expect(helpMatch).not.toBeNull();
+  const helpCmds = new Set([...helpMatch![1]!.matchAll(/^  ([a-z][a-z0-9-]*)(?= |$)/gm)].map((m) => m[1]!));
+  // COMMAND_MAX_POSITIONAL arity table keys.
+  const arityMatch = /const COMMAND_MAX_POSITIONAL[^=]*=\s*\{([\s\S]*?)\}/.exec(text);
+  expect(arityMatch).not.toBeNull();
+  const arityKeys = new Set([...arityMatch![1]!.matchAll(/^\s*(?:"([^"]+)"|([a-zA-Z_][\w-]*))\s*:/gm)].map((m) => m[1] ?? m[2]!));
+  // Dispatch: main switch case labels.
+  const switchCmds = new Set([...text.matchAll(/^    case "([^"]+)":/gm)].map((m) => m[1]!));
+  // Dispatch: pre-SQLite offline handlers (routed before opening SQLite).
+  const offlineCmds = ["check-config", "inspect-assets", "list-assets", "export-asset", "export-map-catalog", "render-font"];
+  for (const cmd of offlineCmds) {
+    expect(text.includes(`preCmd === "${cmd}"`), `offline handler for ${cmd} not found`).toBe(true);
+  }
+  const dispatched = new Set([...switchCmds, ...offlineCmds]);
+  // KNOWN set as computed by isKnownAdminCommand().
+  const known = new Set([...arityKeys, "send-memo"]);
+  expect(helpCmds.size).toBe(44);
+  expect(arityKeys.size).toBe(43);
+  expect(switchCmds.size).toBe(38);
+  expect([...dispatched].sort()).toEqual([...known].sort());
+  expect([...dispatched].sort()).toEqual([...helpCmds].sort());
+  expect([...known].sort()).toEqual([...helpCmds].sort());
+});
