@@ -160,3 +160,12 @@
 - **`sub_` 引用終局對帳**（裸＋表格逸出、大小寫正規化）：docs 共 **944** 個唯一 `sub_` 引用；**934** 個對到 `CA.exe.c` marker；**10** 個無 marker——即 7 個 Fabricated 歷史更正註記（`4d9578`/`4d976a`/`4d9842`/`5027de`/`5d2411`/`5d4e3a`/`5d68b3`）＋ 3 個 Phase 177 刻意保留註記（`542a5b`/`655101`/`591adf`），**與文件記載集合完全一致**（舊「934 唯一引用」為裸形不計逸出口徑）。
 - **其他實測**：`multisvr.ssd --inspect` **16 組 TW 登入端點**（8×3838＋8×3848）✓；`export-map-catalog` **570/570** ✓；`EmoTE.idd` `86,922,520` B ✓；CI 結構完整（`permissions`／`concurrency`／SHA 釘選）✓。
 - **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**；`--coverage` **93.58% line / 95.70% function**；本輪**僅 docs 兩處措辭修正，無 src 行為變更**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第十四輪全庫複核（2026-12-11 本輪）
+
+- **修正 2 處文件事實錯誤**：根 `README.md` 目錄結構表將 `CA.exe.c` 誤標為「**Ghidra 輸出**」——實為 **IDA Hex-Rays v9.5.0.261026**（`CA.exe.c` 檔頭自述，其餘 9 處皆為 Hex-Rays）→ 已改寫；`docs/EXHAUSTIVE_INVENTORY.md` §I-7「現行 `a43fe47`」為 #66 當時 HEAD 值 → 標註為當時值。
+- **文件↔程式碼路徑引用對帳**：docs＋README 全掃 **654** 個 path-like code-span token，「missing」全數可歸類（已追蹤／刻意未入庫／client 資源字串／歷史誤稿刻意引用）——**0 個未解釋缺失引用**。
+- **S→C 實送 opcode 重計＝199**（188 個靜態字面值 − smokeProbe 之 C→S `0` ＋ 11 個變數 opcode 呼叫點）——與文件一致；**SQLite schema 實測 18 表／17 索引**；`check-config config.example.json` 實跑 **FX 資產 12/12 OK**。
+- **client 檔名雙影對帳**：`fxdynmapinfo.ssd`（DYNAMICMAP_CACHE_FILE）vs `fxdynimginfo.ssd`（DYNAMICIMG_CACHE_FILE，已追蹤）＝兩個不同 client 資源，非拼字錯誤；`csysqstr.ssd` 亦確認存在於 client 字串表。
+- **依賴現況**：`iconv-lite` 0.7.3／`@types/bun` 1.4.5／`bun` 1.4.5 = registry `latest`；`typescript 7.1.1-rc` 維持（registry `latest=7.0.2`、`rc=7.1.1-rc`，7.1 無 stable）——server README 註記屬實。
+- **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**；本輪**僅 docs/README 兩處措辭修正，無 src 行為變更**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
