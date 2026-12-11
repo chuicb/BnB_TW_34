@@ -7010,7 +7010,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     srv.db.db.query("DELETE FROM market_listings WHERE seller_id = ?").run(chA.id);
     srv.db.db.query("UPDATE characters SET lucci = 50000 WHERE id = ?").run(chA.id);
 
-    // 2) UDP relay blocks idle Lobby/Square peers and >2048 B packets; permits same-room peers
+    // 2) UDP relay blocks idle Lobby/Square peers and >4096 B packets; permits same-room peers
     const wrapRelay = (srcKey: number, dstKey: number, payload: Uint8Array): Uint8Array => {
       const inner = new Uint8Array(8 + payload.length);
       const dv = new DataView(inner.buffer);
@@ -7060,16 +7060,30 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     await a.chClient.waitOpcode(94);
     expect(room.title).toBe("CleanTitle");
 
-    // B joins same room -> UDP relay now succeeds for small packets, drops >2048 B
+    // B joins same room -> UDP relay now succeeds for small packets, drops >4096 B
     const jn = PacketWriter.withOpcode(76, 2);
     jn.u16(rid); jn.u32(rkey); jn.str(""); jn.u8(1); jn.u8(1);
     b.chClient.send(jn);
     await b.chClient.waitOpcode(83);
+    // UDP endpoints are bound to the source/dest TCP session IP, not merely to a shell of the authKey.
+    const sessBIp = [...srv.world.sessions].find((s) => s.service === "channel" && s.primary?.authKey === b.authKey)!;
+    expect(Reflect.set(sessA, "remoteAddress", "198.51.100.78")).toBe(true); // TEST-NET-2; never routed here.
+    sockA.send(wrapRelay(a.authKey, b.authKey, new Uint8Array([0x01])), srv.ports.udpRelay, "127.0.0.1");
+    await Bun.sleep(40);
+    expect(rxB.length).toBe(0);
+    expect(Reflect.set(sessA, "remoteAddress", "127.0.0.1")).toBe(true);
+
+    expect(Reflect.set(sessBIp, "remoteAddress", "203.0.113.79")).toBe(true); // TEST-NET-3; never routed here.
+    sockA.send(wrapRelay(a.authKey, b.authKey, new Uint8Array([0x02])), srv.ports.udpRelay, "127.0.0.1");
+    await Bun.sleep(40);
+    expect(rxB.length).toBe(0);
+    expect(Reflect.set(sessBIp, "remoteAddress", "127.0.0.1")).toBe(true);
+
     sockA.send(wrapRelay(a.authKey, b.authKey, new Uint8Array([0xde, 0xad])), srv.ports.udpRelay, "127.0.0.1");
     await Bun.sleep(40);
     expect(rxB.length).toBeGreaterThanOrEqual(1);
     const countAfterValid = rxB.length;
-    const oversized = new Uint8Array(2050);
+    const oversized = new Uint8Array(4098);
     oversized.set(wrapRelay(a.authKey, b.authKey, new Uint8Array([0xfe])), 0);
     sockA.send(oversized, srv.ports.udpRelay, "127.0.0.1");
     await Bun.sleep(40);
@@ -28074,7 +28088,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
   });
 
   test("118) Phase 102: final CS 280/298/305/319/389 allowQueryBurst + auth guard, indexed CS 100 offer lookup, overflow-safe >INT64_MAX market SUM, reconnect-safe CS 390 cooldown, 23 Prometheus counters & config.example.json parity", async () => {
-    // 1) config.example.json 100% parity for economy(40), settlement(19), rateLimits(29) & check-config summary
+    // 1) config.example.json 100% parity for economy(40), settlement(19), rateLimits(30) & check-config summary
     const defCfg = loadConfig({ dbPath: ":memory:" });
     const exRaw = JSON.parse(readFileSync(join(import.meta.dir, "..", "config.example.json"), "utf8")) as {
       economy: Record<string, unknown>;
@@ -28083,9 +28097,10 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     };
     expect(Object.keys(exRaw.economy).length).toBe(40);
     expect(Object.keys(exRaw.settlement).length).toBe(19);
-    expect(Object.keys(exRaw.rateLimits).length).toBe(29);
+    expect(Object.keys(exRaw.rateLimits).length).toBe(30);
+    expect(defCfg.rateLimits.maxUdpProbePacketsPerSec).toBe(60);
     const chk = runCheckConfig(join(import.meta.dir, "..", "config.example.json"));
-    expect(chk).toContain("query=120/10000ms pwd=5 udp=300/s");
+    expect(chk).toContain("query=120/10000ms pwd=5 udp=300/s probe=60/s");
 
     const srv102 = await startBnbServer(
       loadConfig({

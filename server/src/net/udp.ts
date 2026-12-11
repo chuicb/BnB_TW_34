@@ -63,6 +63,10 @@ export interface UdpHandle {
   close(): void;
 }
 
+// TW v34 clients never transmit UDP datagrams larger than 4 KiB (MTUDPBase's documented ceiling).
+const MAX_UDP_DATAGRAM_BYTES = 4096;
+const MAX_UDP_RELAY_FRAMES_PER_DATAGRAM = 16;
+
 const MAX_PROBE_IP_TRACKERS = 16_384;
 const PROBE_MAX_PPS_PER_IP = 60;
 
@@ -149,8 +153,8 @@ const MAX_UDP_RELAY_PEERS = 8192;
  *     where `srcAuthKey` = sender's authKey (`*(peer+80)` written via big-endian `sub_6F2630`)
  *     and `dstAuthKey` = target peer's authKey (`*(peer+84)`).
  *   - When `world` is provided, requires both `srcAuthKey` and `dstAuthKey` to be valid issued
- *     authTokens, requires an active IP-matched TCP session to register/refresh `peersByAuthKey`,
- *     bounds `peersByAuthKey` size, sweeps disconnected/expired peers periodically, and
+ *     authTokens, requires an active TCP session whose IP matches the relevant UDP endpoint to register
+ *     `peersByAuthKey`, bounds `peersByAuthKey` size, sweeps disconnected/expired peers periodically, and
  *     unconditionally requires both peers to belong to the same active room before forwarding.
  *   - Records/refreshes `srcAuthKey -> (srcAddr, srcPort)`.
  *   - Drops `payload[0] === 4` (relay NAT keep-alive) after updating the peer endpoint.
@@ -170,14 +174,23 @@ export async function startUdpRelay(
     return world.getActiveSessionsByAuthKey(authKey).length > 0;
   };
 
-  const findRoomForAuthKey = (authKey: number): { channelId: number; roomId: number } | null => {
-    if (!world) return null;
-    for (const s of world.getActiveSessionsByAuthKey(authKey)) {
+  const findRoomForSessionIp = (
+    sessions: ReturnType<WorldState["getActiveSessionsByAuthKey"]>,
+    endpointIp: string,
+  ): { channelId: number; roomId: number } | null => {
+    const normalizedEndpointIp = normIp(endpointIp);
+    for (const s of sessions) {
+      if (normIp(s.remoteAddress) !== normalizedEndpointIp) continue;
       if ((s.service === "channel" || s.service === "square") && s.roomId !== null) {
         return { channelId: s.roomChannelId ?? s.channelId, roomId: s.roomId };
       }
     }
     return null;
+  };
+
+  const findRoomForAuthKey = (authKey: number, endpointIp: string): { channelId: number; roomId: number } | null => {
+    if (!world) return null;
+    return findRoomForSessionIp(world.getActiveSessionsByAuthKey(authKey), endpointIp);
   };
 
   const socket = await Bun.udpSocket({
@@ -188,12 +201,12 @@ export async function startUdpRelay(
         const drop = (): void => {
           if (world) world.metrics.udpPacketsDropped++;
         };
-        if (buf.byteLength < 11 || buf.byteLength > 2048) {
+        if (buf.byteLength < 11 || buf.byteLength > MAX_UDP_DATAGRAM_BYTES) {
           drop();
           return;
         }
         const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-        const frames = decodeMtUdpFrames(bytes);
+        const frames = decodeMtUdpFrames(bytes, MAX_UDP_RELAY_FRAMES_PER_DATAGRAM);
         if (!frames) {
           drop();
           return;
@@ -227,9 +240,8 @@ export async function startUdpRelay(
             const srcSessions = world.getActiveSessionsByAuthKey(srcAuthKey);
             let matchedSessionIp = false;
             for (const s of srcSessions) {
-              if (!matchedSessionIp && normIp(s.remoteAddress) === srcIp) {
-                matchedSessionIp = true;
-              }
+              if (normIp(s.remoteAddress) !== srcIp) continue;
+              matchedSessionIp = true;
               if (!srcRoom && (s.service === "channel" || s.service === "square") && s.roomId !== null) {
                 srcRoom = { channelId: s.roomChannelId ?? s.channelId, roomId: s.roomId };
               }
@@ -323,7 +335,7 @@ export async function startUdpRelay(
           }
 
           if (world) {
-            const dstRoom = findRoomForAuthKey(dstAuthKey);
+            const dstRoom = findRoomForAuthKey(dstAuthKey, dst.address);
             if (
               !srcRoom ||
               !dstRoom ||
