@@ -192,3 +192,65 @@ test("Phase 188: router gating sets ⊆ documented C→S opcodes + service/auth 
   expect(doc03).toContain("121 個 Opcode 紀錄");
   expect(doc04).toContain("全客戶端 235 筆 C→S TCP Opcode 紀錄");
 });
+
+// Config drift guard (#114): `config.example.json` is the canonical external-override example;
+// every key it uses must belong to the load-bearing ALLOWED_* whitelists in externalConfig.ts
+// (unknown keys make loadExternalConfig throw on a fresh checkout), and the whitelist sizes
+// must match the documented counts (34 server / 40 economy / 19 settlement / 34 rate limits).
+test("Phase 189: config.example.json is fully inside the ALLOWED_* whitelists", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const read = (p: string) => readFileSync(join(root, p), "utf8");
+  const text = read("server/src/data/externalConfig.ts");
+  const cfg = JSON.parse(read("server/config.example.json")) as Record<string, unknown>;
+  const parseSet = (name: string): Set<string> => {
+    const m = new RegExp(name + " = new Set\\(\\[([^\\]]*)\\]\\)").exec(text);
+    if (!m) throw new Error(`externalConfig.ts: cannot locate ${name}`);
+    return new Set([...m[1]!.matchAll(/"([^"]+)"/g)].map((t) => t[1]!));
+  };
+  const rootKeys = parseSet("ALLOWED_ROOT_KEYS");
+  for (const k of Object.keys(cfg)) {
+    expect(rootKeys.has(k), `config.example.json root key ${JSON.stringify(k)} is not in ALLOWED_ROOT_KEYS`).toBe(true);
+  }
+  const sectionAllowed: Array<[string, string]> = [
+    ["economy", "ALLOWED_ECONOMY_KEYS"],
+    ["settlement", "ALLOWED_SETTLEMENT_KEYS"],
+    ["rateLimits", "ALLOWED_RATE_LIMIT_KEYS"],
+  ];
+  for (const [section, allowedName] of sectionAllowed) {
+    const allowed = parseSet(allowedName);
+    const sectionObj = cfg[section] as Record<string, unknown>;
+    for (const k of Object.keys(sectionObj)) {
+      expect(allowed.has(k), `config.example.json ${section}.${k} is not in ${allowedName}`).toBe(true);
+    }
+  }
+  // Documented whitelist sizes (README / docs / config.example.json _comment).
+  expect(parseSet("ALLOWED_SERVER_KEYS").size).toBe(34);
+  expect(parseSet("ALLOWED_ECONOMY_KEYS").size).toBe(40);
+  expect(parseSet("ALLOWED_SETTLEMENT_KEYS").size).toBe(19);
+  expect(parseSet("ALLOWED_RATE_LIMIT_KEYS").size).toBe(34);
+  expect(rootKeys.size).toBe(18);
+  // Nested collection entries in the example must also be whitelist-clean.
+  const entrySets: Array<[string, string]> = [
+    ["extraShopItems", "ALLOWED_SHOP_ITEM_KEYS"],
+    ["extraPackages", "ALLOWED_PACKAGE_ENTRY_KEYS"],
+    ["extraQuests", "ALLOWED_QUEST_DEF_KEYS"],
+    ["starterItems", "ALLOWED_STARTER_ITEM_KEYS"],
+    ["gachaPool", "ALLOWED_WEIGHTED_POOL_ENTRY_KEYS"],
+    ["eggPool", "ALLOWED_WEIGHTED_POOL_ENTRY_KEYS"],
+  ];
+  for (const [section, allowedName] of entrySets) {
+    const allowed = parseSet(allowedName);
+    const entries = cfg[section] as Array<Record<string, unknown>>;
+    expect(Array.isArray(entries)).toBe(true);
+    for (const entry of entries) {
+      for (const k of Object.keys(entry)) {
+        expect(allowed.has(k), `config.example.json ${section}[].${k} is not in ${allowedName}`).toBe(true);
+      }
+    }
+  }
+  // guildTierThresholds (if present) must be positive ascending numbers — loader type-checks it.
+  const tiers = cfg["guildTierThresholds"] as number[];
+  for (const t of tiers) expect(typeof t === "number" && Number.isFinite(t) && t > 0).toBe(true);
+  expect(typeof cfg["motd"]).toBe("string");
+  expect(typeof cfg["chargeUrl"]).toBe("string");
+});
