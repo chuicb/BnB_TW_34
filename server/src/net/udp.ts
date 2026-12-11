@@ -80,6 +80,7 @@ export async function startLoginUdpProbe(
   hostname: string,
   port: number,
   maxPpsPerIp = PROBE_MAX_PPS_PER_IP,
+  world: WorldState | null = null,
 ): Promise<UdpHandle> {
   const ipPps = new Map<string, { windowStartMs: number; count: number }>();
   const socket = await Bun.udpSocket({
@@ -98,7 +99,10 @@ export async function startLoginUdpProbe(
             const ipKey = normIp(srcAddr) || "unknown";
             const entry = ipPps.get(ipKey);
             if (entry && now >= entry.windowStartMs && now - entry.windowStartMs < 1_000) {
-              if (entry.count >= maxPpsPerIp) return;
+              if (entry.count >= maxPpsPerIp) {
+                if (world) world.metrics.udpProbeThrottled++;
+                return;
+              }
               entry.count++;
             } else {
               if (!entry && ipPps.size >= MAX_PROBE_IP_TRACKERS) {
@@ -115,6 +119,7 @@ export async function startLoginUdpProbe(
           }
           try {
             sock.send(LOGIN_PROBE_RESPONSE, srcPort, srcAddr);
+            if (world) world.metrics.udpProbeReplies++;
           } catch {
             // ignore transient send errors
           }
@@ -214,19 +219,18 @@ export async function startUdpRelay(
         }
         const now = Date.now();
         const srcIp = normIp(srcAddr);
-        for (const frameInner of frames) {
+        const relayOneFrame = (frameInner: Uint8Array): void => {
           if (frameInner.length < 9) {
             drop();
-            continue;
+            return;
           }
-
           const dv = new DataView(frameInner.buffer, frameInner.byteOffset, frameInner.byteLength);
           const srcAuthKey = dv.getUint32(0, false); // big-endian (sub_6F2630)
           const dstAuthKey = dv.getUint32(4, false); // big-endian (sub_6F2630)
           const payload = frameInner.subarray(8);
           if (srcAuthKey === 0) {
             drop();
-            continue;
+            return;
           }
 
           let srcRoom: { channelId: number; roomId: number } | null = null;
@@ -234,7 +238,7 @@ export async function startUdpRelay(
             const srcTok = world.getValidAuthToken(srcAuthKey, now);
             if (!srcTok) {
               drop();
-              continue;
+              return;
             }
             // O(1) indexed lookup: require an active non-closed TCP session holding srcAuthKey matching UDP source IP.
             // Rejecting unattached/logged-out tokens prevents both 24h open-relay tunneling and peer-table pollution.
@@ -249,7 +253,7 @@ export async function startUdpRelay(
             }
             if (!matchedSessionIp) {
               drop();
-              continue;
+              return;
             }
           }
 
@@ -263,7 +267,7 @@ export async function startUdpRelay(
             normIp(existingPeer.address) !== srcIp
           ) {
             drop();
-            continue;
+            return;
           }
           if (!existingPeer && peersByAuthKey.size >= MAX_UDP_RELAY_PEERS) {
             for (const [k, p] of peersByAuthKey) {
@@ -277,7 +281,7 @@ export async function startUdpRelay(
             }
             if (peersByAuthKey.size >= MAX_UDP_RELAY_PEERS) {
               drop();
-              continue;
+              return;
             }
           }
           const inSameWindow =
@@ -293,7 +297,7 @@ export async function startUdpRelay(
               existingPeer.ppsCount = ppsCount;
             }
             drop();
-            continue;
+            return;
           }
           peersByAuthKey.set(srcAuthKey, {
             authKey: srcAuthKey,
@@ -306,33 +310,33 @@ export async function startUdpRelay(
 
           // CUDPPeerManBase type=4 keep-alive: acknowledge silently after registering endpoint
           if (payload[0] === 4) {
-            continue;
+            return;
           }
 
           if (dstAuthKey === 0 || dstAuthKey === srcAuthKey) {
             drop();
-            continue;
+            return;
           }
           if (world && !world.getValidAuthToken(dstAuthKey, now)) {
             drop();
-            continue;
+            return;
           }
 
           const dst = peersByAuthKey.get(dstAuthKey);
           if (!dst) {
             drop();
-            continue;
+            return;
           }
           if (dst.lastSeen > now) {
             dst.lastSeen = now;
           } else if (now - dst.lastSeen > PEER_TTL_MS) {
             peersByAuthKey.delete(dstAuthKey);
             drop();
-            continue;
+            return;
           }
           if (normIp(dst.address) === srcIp && dst.port === srcPort) {
             drop();
-            continue;
+            return;
           }
 
           if (world) {
@@ -344,7 +348,7 @@ export async function startUdpRelay(
               srcRoom.roomId !== dstRoom.roomId
             ) {
               drop();
-              continue;
+              return;
             }
           }
 
@@ -355,7 +359,17 @@ export async function startUdpRelay(
           } catch {
             drop();
           }
+        };
+        for (const frameInner of frames) {
+          try {
+            relayOneFrame(frameInner);
+          } catch {
+            // A single malformed frame must never take down the UDP relay listener.
+            drop();
+          }
         }
+
+
       },
     },
   });

@@ -319,7 +319,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     const shopTcp = listenTcp("shop", config.shopPort);
     const squareTcp = listenTcp("square", config.squarePort);
 
-    loginUdp = await startLoginUdpProbe(config.bindHost, config.loginUdpPort, config.rateLimits.maxUdpProbePacketsPerSec);
+    loginUdp = await startLoginUdpProbe(config.bindHost, config.loginUdpPort, config.rateLimits.maxUdpProbePacketsPerSec, world);
     udpRelay = await startUdpRelay(config.bindHost, config.udpRelayPort, world);
 
     // Sync actual bound ports (supports ephemeral port 0 in tests!)
