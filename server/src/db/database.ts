@@ -322,6 +322,11 @@ export class GameDatabase {
   }
 
   private hasColumn(table: string, column: string): boolean {
+    // table names are interpolated into PRAGMA; only allow simple SQL identifiers (defense in depth —
+    // all current callers pass hardcoded literals, but the guard kills the maintenance-trap class).
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) {
+      throw new RangeError(`hasColumn: unsafe table identifier: ${JSON.stringify(table)}`);
+    }
     const cols = this.db.query(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
     return cols.some((c) => c.name === column);
   }

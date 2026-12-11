@@ -203,3 +203,10 @@
 - **埠位／配置一致性複驗（0 漂移）**：Dockerfile／docker-compose.yml／.env.example／config.example.json 與 `config.ts` 預設值全對齊（`3839/udp`、`3850/udp`、6 個 UDP rateLimits 鍵）。
 - **文件缺口修補**：relay world-less（獨立）模式先前無文件——現於 `docs/packets/08 §6.4` 明文為「僅供測試／離線對照」；生產一律經 `startBnbServer` 傳入 world。
 - **src 零行為變更、無新增測試**（維持 `256 pass / 0 fail / 48,975 expects`）；靜態巡檢 `net/udp.ts`／`util/net.ts` 無 TODO/placeholder；`4096/256/60` 三組上限皆有文件背書。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第二十輪全庫複核（2026-12-11 本輪）
+
+- **新角度：env 逐 token 對帳＋SQL 樣板插值全倉重掃＋部署鏈靜態複核**。`BNB_*` src 讀取 − 3 TS 常數 = **52** ↔ `.env.example` **52** 一致；Dockerfile 僅缺 JSON 覆寫型鍵（by design）。
+- **SQL 樣板插值 3 處**（皆既存安全，已加識別符白名單防禦層）：`PRAGMA busy_timeout`（clampInt 100..60,000）、`PRAGMA table_info(${table})`（hasColumn，呼叫點全硬編碼）、`adminCli stats COUNT(${table})`（同理）——新增 `^[A-Za-z_][A-Za-z0-9_]*$` 檢查，違反時 `RangeError`；行為不變。前輪 SERVER_AUDIT「0 命中」之記述過窄，本輪全倉重驗並如實修正。
+- **部署鏈**：`bun install --frozen-lockfile` 重跑 exit 0；Dockerfile multi-stage／`USER bun`／HEALTHCHECK（TCP+UDP+metrics）／compose（`read_only`、`cap_drop ALL`、tmpfs `noexec,nosuid`、pids 256、mem 512m）／`.dockerignore`／CI `contents: read` 複查通過。
+- **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **256 pass / 0 fail / 48,975 expects / 4 檔**（新鮮重跑）；src LOC **36,275→36,285**（白名單防禦層）。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。

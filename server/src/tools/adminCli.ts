@@ -1460,8 +1460,13 @@ export async function runAdminCommand(
 
   switch (cmd) {
     case "stats": {
-      const count = (table: string): number =>
-        (db.db.query(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c;
+      const count = (table: string): number => {
+        // Defense in depth: COUNT over interpolated identifiers restricted to simple SQL identifiers
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) {
+          throw new RangeError(`stats: unsafe table identifier: ${JSON.stringify(table)}`);
+        }
+        return (db.db.query(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c;
+      };
       const lines = [
         `schema_version  : ${db.getSchemaVersion()}`,
         `accounts        : ${count("accounts")}`,
