@@ -69,6 +69,7 @@ export interface WorldMetrics {
   udpPacketsDropped: number;
   udpProbeReplies: number;
   udpProbeThrottled: number;
+  udpSocketErrors: number;
   queryRateLimited: number;
   chatRateLimited: number;
   memoRateLimited: number;
@@ -419,6 +420,7 @@ export class WorldState {
     udpPacketsDropped: 0,
     udpProbeReplies: 0,
     udpProbeThrottled: 0,
+    udpSocketErrors: 0,
     queryRateLimited: 0,
     chatRateLimited: 0,
     memoRateLimited: 0,
@@ -624,6 +626,8 @@ export class WorldState {
       `bnb_udp_probe_replies_total ${snap.counters.udpProbeReplies}`,
       `# TYPE bnb_udp_probe_throttled_total counter`,
       `bnb_udp_probe_throttled_total ${snap.counters.udpProbeThrottled}`,
+      `# TYPE bnb_udp_socket_errors_total counter`,
+      `bnb_udp_socket_errors_total ${snap.counters.udpSocketErrors}`,
       `# TYPE bnb_query_rate_limited_total counter`,
       `bnb_query_rate_limited_total ${snap.counters.queryRateLimited}`,
       `# TYPE bnb_chat_rate_limited_total counter`,

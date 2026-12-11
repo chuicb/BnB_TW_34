@@ -87,7 +87,9 @@ export async function startLoginUdpProbe(
     hostname,
     port,
     socket: {
-      data(sock, buf, srcPort, srcAddr) {
+      data(sock, buf, srcPort, srcAddr, flags) {
+        // Kernel truncated the datagram (MSG_TRUNC): never attempt to parse a partial frame.
+        if (flags?.truncated) return;
         if (buf.byteLength < 4 || buf.byteLength > 256) return;
         const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
         const payload = decodeMtUdpFrame(bytes);
@@ -118,12 +120,22 @@ export async function startLoginUdpProbe(
             }
           }
           try {
-            sock.send(LOGIN_PROBE_RESPONSE, srcPort, srcAddr);
-            if (world) world.metrics.udpProbeReplies++;
+            // Bun returns false (no throw) when the datagram could not be handed to the OS.
+            const sent = sock.send(LOGIN_PROBE_RESPONSE, srcPort, srcAddr);
+            if (sent) {
+              if (world) world.metrics.udpProbeReplies++;
+            } else if (world) {
+              world.metrics.udpSocketErrors++;
+            }
           } catch {
-            // ignore transient send errors
+            if (world) world.metrics.udpSocketErrors++;
           }
         }
+      },
+      error(_sock, err) {
+        // Async transport-level socket failure (e.g. unreachable/route error). Count it; never crash.
+        if (world) world.metrics.udpSocketErrors++;
+        console.warn(JSON.stringify({ ts: new Date().toISOString(), level: "warn", event: "udp_probe_socket_error", message: String(err) }));
       },
     },
   });
@@ -203,7 +215,12 @@ export async function startUdpRelay(
     hostname,
     port,
     socket: {
-      data(sock, buf, srcPort, srcAddr) {
+      data(sock, buf, srcPort, srcAddr, flags) {
+        // Kernel truncated the datagram (MSG_TRUNC): never attempt to parse a partial datagram.
+        if (flags?.truncated) {
+          if (world) world.metrics.udpPacketsDropped++;
+          return;
+        }
         const drop = (): void => {
           if (world) world.metrics.udpPacketsDropped++;
         };
@@ -354,10 +371,17 @@ export async function startUdpRelay(
 
           // Strip 8-byte routing header and wrap payload in outer MTUDPBase frame (sub_675FE5)
           try {
-            sock.send(encodeMtUdpFrame(payload), dst.port, dst.address);
-            if (world) world.metrics.udpPacketsRelayed++;
+            // Bun returns false (no throw) when the datagram could not be handed to the OS.
+            const sent = sock.send(encodeMtUdpFrame(payload), dst.port, dst.address);
+            if (sent) {
+              if (world) world.metrics.udpPacketsRelayed++;
+            } else {
+              drop();
+              if (world) world.metrics.udpSocketErrors++;
+            }
           } catch {
             drop();
+            if (world) world.metrics.udpSocketErrors++;
           }
         };
         for (const frameInner of frames) {
@@ -366,10 +390,14 @@ export async function startUdpRelay(
           } catch {
             // A single malformed frame must never take down the UDP relay listener.
             drop();
+            if (world) world.metrics.udpSocketErrors++;
           }
         }
-
-
+      },
+      error(_sock, err) {
+        // Async transport-level socket failure. Count it; never crash the relay listener.
+        if (world) world.metrics.udpSocketErrors++;
+        console.warn(JSON.stringify({ ts: new Date().toISOString(), level: "warn", event: "udp_relay_socket_error", message: String(err) }));
       },
     },
   });

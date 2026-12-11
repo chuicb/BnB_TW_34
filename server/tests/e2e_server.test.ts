@@ -28367,7 +28367,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(prom).toContain("bnb_square_room_rate_limited_total 1");
       expect(prom).toContain("bnb_udp_probe_replies_total 0");
       expect(prom).toContain("bnb_udp_probe_throttled_total 0");
-      expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(30);
+      expect(prom).toContain("bnb_udp_socket_errors_total 0");
+      expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(31);
 
       // pruneRateLimitTrackers clears expired lastSquareRoomByCharId
       srv102.world.pruneRateLimitTrackers(Date.now() + 120_000);
@@ -28602,7 +28603,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       // Prometheus exposes bnb_write_rate_limited_total (24 total counters) & pruneRateLimitTrackers clears map
       const prom = srv103.world.formatPrometheusMetrics();
       expect(prom).toContain("bnb_write_rate_limited_total 6");
-      expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(30);
+      expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(31);
       expect(srv103.world.writeAttemptsByAccount.size).toBe(2);
       srv103.world.pruneRateLimitTrackers(Date.now() + 120_000);
       expect(srv103.world.writeAttemptsByAccount.size).toBe(0);
