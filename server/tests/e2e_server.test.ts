@@ -45488,3 +45488,365 @@ describe("Orphan-reaper externalization, CI SHA pins & /health detail gating (Ph
     expect(ci).toContain("oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6");
   });
 });
+
+describe("Phase 168: UDP coverage adjudication (2026-12-11 第十八輪)", () => {
+  const makeRelayStub = (rateLimits: { udpRelayPeerTtlMs: number; maxUdpRelayPeers: number; udpRelayPeerSweepIntervalMs?: number }) =>
+    ({
+      metrics: { udpPacketsRelayed: 0, udpPacketsDropped: 0, udpSocketErrors: 0 },
+      logger: { warn: () => {}, info: () => {}, error: () => {} },
+      config: { rateLimits: { udpRelayPeerSweepIntervalMs: 15_000, ...rateLimits } },
+      getValidAuthToken: () => ({}),
+      getActiveSessionsByAuthKey: () => [
+        { remoteAddress: "127.0.0.1", service: "channel", roomId: 7, roomChannelId: 1, channelId: 1 },
+      ],
+      udpRelayPeers: 0,
+      udpProbeTrackedIps: 0,
+    }) as unknown as WorldState;
+
+  const keepAlive = (srcKey: number) => {
+    const inner = new Uint8Array(9);
+    const dv = new DataView(inner.buffer);
+    dv.setUint32(0, srcKey, false);
+    dv.setUint32(4, 0, false);
+    inner[8] = 4; // CUDPPeerManBase keep-alive (sub_675FE5 payload[0] === 4)
+    return encodeMtUdpFrame(inner);
+  };
+  const dataFrame = (srcKey: number, dstKey: number, payload: number[]) => {
+    const inner = new Uint8Array(8 + payload.length);
+    const dv = new DataView(inner.buffer);
+    dv.setUint32(0, srcKey, false);
+    dv.setUint32(4, dstKey, false);
+    inner.set(payload, 8);
+    return encodeMtUdpFrame(inner);
+  };
+  const rawDataSocket = async () => {
+    const sock = await Bun.udpSocket({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    return sock;
+  };
+
+  test("probe: coalesced datagram with trailing garbage serves valid frames + counts anomaly", async () => {
+    const stub = {
+      metrics: { udpProbeReplies: 0, udpProbeThrottled: 0, udpProbeMalformed: 0, udpSocketErrors: 0 },
+      logger: { warn: () => {}, info: () => {}, error: () => {} },
+      config: { rateLimits: { maxUdpProbeIpTrackers: 32 } },
+      udpRelayPeers: 0,
+      udpProbeTrackedIps: 0,
+    } as unknown as WorldState;
+    const probe = await startLoginUdpProbe("127.0.0.1", 0, 60, stub);
+    let replies = 0;
+    const rx = await Bun.udpSocket({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: { data() { replies++; } },
+    });
+    try {
+      const frame = LOGIN_PROBE_REQUEST;
+      const datagram = new Uint8Array(frame.length * 2 + 3);
+      datagram.set(frame, 0);
+      datagram.set(frame, frame.length);
+      datagram.set([0xba, 0xad, 0xf0], frame.length * 2); // trailing garbage: CRC cannot start here
+      rx.send(datagram, probe.port, "127.0.0.1");
+      const deadline = Date.now() + 1500;
+      while (replies < 2 && Date.now() < deadline) await Bun.sleep(10);
+      expect(replies).toBe(2);
+      await Bun.sleep(20);
+      expect(stub.metrics.udpProbeMalformed).toBe(1); // anomaly counted exactly once
+      expect(stub.metrics.udpProbeReplies).toBe(2);
+    } finally {
+      rx.close();
+      probe.close();
+    }
+  });
+
+  test("probe: non-op5 & sub-2-byte payload frames are silently ignored (no reply, no malformed)", async () => {
+    const stub = {
+      metrics: { udpProbeReplies: 0, udpProbeThrottled: 0, udpProbeMalformed: 0, udpSocketErrors: 0 },
+      logger: { warn: () => {}, info: () => {}, error: () => {} },
+      config: { rateLimits: { maxUdpProbeIpTrackers: 32 } },
+      udpRelayPeers: 0,
+      udpProbeTrackedIps: 0,
+    } as unknown as WorldState;
+    const probe = await startLoginUdpProbe("127.0.0.1", 0, 60, stub);
+    let replies = 0;
+    const rx = await Bun.udpSocket({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: { data() { replies++; } },
+    });
+    try {
+      const fProbe = LOGIN_PROBE_REQUEST;                       // op=5 payload [00 05]
+      const fOther = encodeMtUdpFrame(new Uint8Array([0x00, 0x06])); // op=6: not a probe
+      const fShort = encodeMtUdpFrame(new Uint8Array([0x00]));       // payload < 2 bytes
+      const datagram = new Uint8Array(fProbe.length + fOther.length + fShort.length);
+      let off = 0;
+      for (const f of [fProbe, fOther, fShort]) { datagram.set(f, off); off += f.length; }
+      rx.send(datagram, probe.port, "127.0.0.1");
+      const deadline = Date.now() + 1000;
+      while (replies < 1 && Date.now() < deadline) await Bun.sleep(10);
+      await Bun.sleep(100);
+      expect(replies).toBe(1);                             // only the op=5 frame answered
+      expect(stub.metrics.udpProbeReplies).toBe(1);
+      expect(stub.metrics.udpProbeMalformed).toBe(0);      // silently ignored, uncounted
+    } finally {
+      rx.close();
+      probe.close();
+    }
+  });
+
+  test("probe: maxPpsPerIp = 0 disables the per-IP PPS ceiling entirely (documented 0 = 不限)", async () => {
+    const stub = {
+      metrics: { udpProbeReplies: 0, udpProbeThrottled: 0, udpProbeMalformed: 0, udpSocketErrors: 0 },
+      logger: { warn: () => {}, info: () => {}, error: () => {} },
+      config: { rateLimits: { maxUdpProbeIpTrackers: 32 } },
+      udpRelayPeers: 0,
+      udpProbeTrackedIps: 0,
+    } as unknown as WorldState;
+    const probe = await startLoginUdpProbe("127.0.0.1", 0, 0, stub); // 0 = unlimited
+    let replies = 0;
+    const rx = await Bun.udpSocket({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: { data() { replies++; } },
+    });
+    try {
+      for (let i = 0; i < 20; i++) rx.send(LOGIN_PROBE_REQUEST, probe.port, "127.0.0.1");
+      const deadline = Date.now() + 2000;
+      while (replies < 20 && Date.now() < deadline) await Bun.sleep(10);
+      expect(replies).toBe(20);
+      expect(stub.metrics.udpProbeThrottled).toBe(0);
+    } finally {
+      rx.close();
+      probe.close();
+    }
+  });
+
+  test("relay: leading frame invalid (CRC mismatch) drops datagram without forwarding", async () => {
+    const stub = makeRelayStub({ udpRelayPeerTtlMs: 60_000, maxUdpRelayPeers: 8 });
+    const relay = await startUdpRelay("127.0.0.1", 0, stub);
+    try {
+      const rx = await rawDataSocket();
+      // frameLen=10 -> totalLen=11 passes the 11-byte floor, but CRC8 mismatch -> decode fails -> 292-293 drop path
+      rx.send(new Uint8Array([0x0a, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0xff]), relay.port, "127.0.0.1");
+      const deadline = Date.now() + 1500;
+      while (stub.metrics.udpPacketsDropped < 1 && Date.now() < deadline) await Bun.sleep(10);
+      expect(stub.metrics.udpPacketsDropped).toBe(1);
+      expect(stub.metrics.udpPacketsRelayed).toBe(0);
+      rx.close();
+    } finally {
+      relay.close();
+    }
+  });
+
+  test("relay: inner routing frame shorter than 9 bytes (header only) is dropped", async () => {
+    const stub = makeRelayStub({ udpRelayPeerTtlMs: 60_000, maxUdpRelayPeers: 8 });
+    const relay = await startUdpRelay("127.0.0.1", 0, stub);
+    try {
+      const rx = await rawDataSocket();
+      // A standalone sub-9-byte inner frame can never clear the 11-byte datagram floor on its own,
+      // so exercise the frame-level guard via a coalesced datagram: 3-byte frame (1-byte inner)
+      // + 10-byte frame (8-byte inner) = 13 bytes >= 11. Both frames must be dropped individually.
+      const f1 = encodeMtUdpFrame(new Uint8Array([0xaa]));
+      const f2 = encodeMtUdpFrame(new Uint8Array([0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]));
+      const datagram = new Uint8Array(f1.length + f2.length);
+      datagram.set(f1, 0);
+      datagram.set(f2, f1.length);
+      rx.send(datagram, relay.port, "127.0.0.1");
+      const deadline = Date.now() + 1500;
+      while (stub.metrics.udpPacketsDropped < 2 && Date.now() < deadline) await Bun.sleep(10);
+      expect(stub.metrics.udpPacketsDropped).toBe(2);
+      rx.close();
+    } finally {
+      relay.close();
+    }
+  });
+
+  test("relay: srcAuthKey === 0 datagrams are dropped before any session lookup", async () => {
+    const stub = makeRelayStub({ udpRelayPeerTtlMs: 60_000, maxUdpRelayPeers: 8 });
+    const relay = await startUdpRelay("127.0.0.1", 0, stub);
+    try {
+      const rx = await rawDataSocket();
+      rx.send(dataFrame(0, 0x1234, [1, 0xaa]), relay.port, "127.0.0.1"); // src authKey 0
+      const deadline = Date.now() + 1500;
+      while (stub.metrics.udpPacketsDropped < 1 && Date.now() < deadline) await Bun.sleep(10);
+      expect(stub.metrics.udpPacketsDropped).toBe(1);
+      expect(stub.udpRelayPeers).toBe(0); // 0-key never materializes a peer entry
+      rx.close();
+    } finally {
+      relay.close();
+    }
+  });
+
+  test("relay: peer table full of EXPIRED entries evicts them to admit the new peer", async () => {
+    const stub = makeRelayStub({ udpRelayPeerTtlMs: 1, maxUdpRelayPeers: 1 }); // 1 ms TTL
+    const relay = await startUdpRelay("127.0.0.1", 0, stub);
+    try {
+      const rx = await rawDataSocket();
+      rx.send(keepAlive(0xfeed0001), relay.port, "127.0.0.1"); // fills the only slot
+      const d1 = Date.now() + 1500;
+      while (stub.udpRelayPeers < 1 && Date.now() < d1) await Bun.sleep(5);
+      expect(stub.udpRelayPeers).toBe(1);
+      await Bun.sleep(30); // let the single slot expire (TTL=1ms)
+      const droppedBefore = stub.metrics.udpPacketsDropped;
+      rx.send(keepAlive(0xfeed0002), relay.port, "127.0.0.1"); // new key must be admitted after eviction
+      await Bun.sleep(80); // allow the datagram to be fully processed before asserting
+      expect(stub.udpRelayPeers).toBe(1);      // eviction replaced, gauge back to 1
+      expect(stub.metrics.udpPacketsDropped).toBe(droppedBefore); // no drop on admission (would be +1 if wrongly rejected)
+      rx.close();
+    } finally {
+      relay.close();
+    }
+  });
+
+  test("relay: peer table full of LIVE entries drops the newcomer (no silent eviction of live peers)", async () => {
+    const stub = makeRelayStub({ udpRelayPeerTtlMs: 60_000, maxUdpRelayPeers: 1 });
+    const relay = await startUdpRelay("127.0.0.1", 0, stub);
+    try {
+      const rx = await rawDataSocket();
+      rx.send(keepAlive(0xbeef0001), relay.port, "127.0.0.1"); // occupies the only slot
+      const d1 = Date.now() + 1500;
+      while (stub.udpRelayPeers < 1 && Date.now() < d1) await Bun.sleep(5);
+      expect(stub.udpRelayPeers).toBe(1);
+      const droppedBefore = stub.metrics.udpPacketsDropped;
+      rx.send(keepAlive(0xbeef0002), relay.port, "127.0.0.1"); // live table full -> drop
+      const d2 = Date.now() + 1500;
+      while (stub.metrics.udpPacketsDropped < droppedBefore + 1 && Date.now() < d2) await Bun.sleep(5);
+      expect(stub.metrics.udpPacketsDropped).toBe(droppedBefore + 1);
+      expect(stub.udpRelayPeers).toBe(1);      // live peer NOT evicted
+      rx.close();
+    } finally {
+      relay.close();
+    }
+  });
+
+  test("relay: TTL-expired dst peer is evicted and the datagram dropped (no stale delivery)", async () => {
+    const stub = makeRelayStub({ udpRelayPeerTtlMs: 1, maxUdpRelayPeers: 8 }); // 1 ms TTL
+    const relay = await startUdpRelay("127.0.0.1", 0, stub);
+    try {
+      const sockB = await rawDataSocket();
+      const sockA = await rawDataSocket();
+      sockB.send(keepAlive(0xf00d0001), relay.port, "127.0.0.1"); // dst peer registers
+      const d1 = Date.now() + 1500;
+      while (stub.udpRelayPeers < 1 && Date.now() < d1) await Bun.sleep(5);
+      expect(stub.udpRelayPeers).toBe(1);
+      await Bun.sleep(30); // dst peer goes stale
+      sockA.send(keepAlive(0xf00d0002), relay.port, "127.0.0.1"); // src registers
+      const d2 = Date.now() + 1500;
+      while (stub.udpRelayPeers < 2 && Date.now() < d2) await Bun.sleep(5);
+      const droppedBefore = stub.metrics.udpPacketsDropped;
+      sockA.send(dataFrame(0xf00d0002, 0xf00d0001, [1, 0x42]), relay.port, "127.0.0.1"); // dst expired
+      const d3 = Date.now() + 1500;
+      while (stub.metrics.udpPacketsDropped < droppedBefore + 1 && Date.now() < d3) await Bun.sleep(5);
+      expect(stub.metrics.udpPacketsDropped).toBe(droppedBefore + 1);
+      expect(stub.metrics.udpPacketsRelayed).toBe(0);             // never delivered to stale endpoint
+      expect(stub.udpRelayPeers).toBe(1);                          // stale dst evicted from table
+      sockB.close();
+      sockA.close();
+    } finally {
+      relay.close();
+    }
+  });
+
+  test("relay: backward NTP step self-heals dst peer clock skew without rejecting it", async () => {
+    const { startUdpRelay: startStandaloneRelay, encodeMtUdpFrame: enc } = await import("../src/net/udp.ts");
+    const relay = await startStandaloneRelay("0.0.0.0", 0); // standalone: no token/session checks, pure peer-table logic
+    const bindUdp = () =>
+      new Promise<dgram.Socket>((resolve, reject) => {
+        const sock = dgram.createSocket("udp4");
+        sock.once("error", reject);
+        sock.bind(0, "127.0.0.1", () => resolve(sock));
+      });
+    const sockDst = await bindUdp();
+    const sockSrc = await bindUdp();
+    const origNow = Date.now;
+    let fakeNow = 1_800_000_000_000;
+    Date.now = () => fakeNow;
+    const got: Buffer[] = [];
+    sockDst.on("message", (m) => got.push(m));
+    try {
+      const ka = (k: number) => {
+        const inner = new Uint8Array(9);
+        const dv = new DataView(inner.buffer);
+        dv.setUint32(0, k, false);
+        dv.setUint32(4, 0, false);
+        inner[8] = 4;
+        return enc(inner);
+      };
+      sockDst.send(ka(0xbeef0001), relay.port, "127.0.0.1");
+      await Bun.sleep(30);
+      fakeNow -= 3_600_000; // NTP steps wall clock backward 1 hour
+      const inner = new Uint8Array(10);
+      const dv = new DataView(inner.buffer);
+      dv.setUint32(0, 0xbeef0002, false);
+      dv.setUint32(4, 0xbeef0001, false);
+      inner[8] = 1;
+      inner[9] = 0x77;
+      sockSrc.send(ka(0xbeef0002), relay.port, "127.0.0.1"); // src registers under skewed clock
+      await Bun.sleep(30);
+      sockSrc.send(enc(inner), relay.port, "127.0.0.1"); // dst.lastSeen > now -> self-healed, delivery proceeds
+      await Bun.sleep(50);
+      expect(got.length).toBe(1);
+    } finally {
+      Date.now = origNow;
+      sockDst.close();
+      sockSrc.close();
+      relay.close();
+    }
+  });
+
+  test("relay: dst entry identical to src endpoint (same ip:port) drops the datagram", async () => {
+    const stub = makeRelayStub({ udpRelayPeerTtlMs: 60_000, maxUdpRelayPeers: 8 });
+    const relay = await startUdpRelay("127.0.0.1", 0, stub);
+    try {
+      const rx = await rawDataSocket(); // ONE socket registers two distinct auth keys
+      rx.send(keepAlive(0xabc00001), relay.port, "127.0.0.1");
+      const d1 = Date.now() + 1500;
+      while (stub.udpRelayPeers < 1 && Date.now() < d1) await Bun.sleep(5);
+      rx.send(keepAlive(0xabc00002), relay.port, "127.0.0.1");
+      const d2 = Date.now() + 1500;
+      while (stub.udpRelayPeers < 2 && Date.now() < d2) await Bun.sleep(5);
+      expect(stub.udpRelayPeers).toBe(2);
+      const droppedBefore = stub.metrics.udpPacketsDropped;
+      rx.send(dataFrame(0xabc00001, 0xabc00002, [1, 0x99]), relay.port, "127.0.0.1"); // dst == src endpoint
+      const d3 = Date.now() + 1500;
+      while (stub.metrics.udpPacketsDropped < droppedBefore + 1 && Date.now() < d3) await Bun.sleep(5);
+      expect(stub.metrics.udpPacketsDropped).toBe(droppedBefore + 1);
+      expect(stub.metrics.udpPacketsRelayed).toBe(0);
+      rx.close();
+    } finally {
+      relay.close();
+    }
+  });
+
+  test("probe: tracker table full evicts the oldest key only after the expiry sweep finds nothing", async () => {
+    // maxUdpProbeIpTrackers = 1: admitting a SECOND distinct source IP must run the eviction path
+    // (expired-entry sweep, then first-key eviction) instead of dropping or leaking capacity.
+    const stub = {
+      metrics: { udpProbeReplies: 0, udpProbeThrottled: 0, udpProbeMalformed: 0, udpSocketErrors: 0 },
+      logger: { warn: () => {}, info: () => {}, error: () => {} },
+      config: { rateLimits: { maxUdpProbeIpTrackers: 1 } },
+      udpRelayPeers: 0,
+      udpProbeTrackedIps: 0,
+    } as unknown as WorldState;
+    const probe = await startLoginUdpProbe("127.0.0.1", 0, 60, stub);
+    const rx1 = await rawDataSocket(); // 127.0.0.1
+    // 127.0.0.2 is a distinct source IP yet same probe listener (Linux loopback /8)
+    const rx2 = await Bun.udpSocket({ hostname: "127.0.0.2", port: 0, socket: { data() {} } });
+    try {
+      rx1.send(LOGIN_PROBE_REQUEST, probe.port, "127.0.0.1");
+      const d1 = Date.now() + 1500;
+      while (stub.udpProbeTrackedIps < 1 && Date.now() < d1) await Bun.sleep(5);
+      expect(stub.udpProbeTrackedIps).toBe(1);
+      const droppedBefore = stub.metrics.udpProbeReplies;
+      rx2.send(LOGIN_PROBE_REQUEST, probe.port, "127.0.0.1"); // distinct src IP, table full of LIVE entries
+      const d2 = Date.now() + 1500;
+      while (stub.udpProbeTrackedIps < 1 && Date.now() < d2) await Bun.sleep(5);
+      await Bun.sleep(80);
+      expect(stub.metrics.udpProbeReplies).toBe(droppedBefore + 1); // new IP admitted after eviction
+      expect(stub.udpProbeTrackedIps).toBe(1);                       // gauge still bounded by tracker cap
+    } finally {
+      rx1.close();
+      rx2.close();
+      probe.close();
+    }
+  });
+});

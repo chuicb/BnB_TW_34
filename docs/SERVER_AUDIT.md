@@ -189,3 +189,10 @@
 - **`normIp` v4-mapped hex 修正（真實缺陷）**：`::ffff:7f00:1`（hex 雙元組書寫法）未正規化 → TCP↔UDP IP 勾稽會靜默丟棄合法 relay 流量；現展開為 dotted-decimal；`isLoopbackHost` 同步受益（`::ffff:7f00:1` → `true`）。新增 8 項斷言（6 normIp＋2 isLoopbackHost）。
 - **覆蓋度複驗（無變更）**：probe/relay 與 `CA.exe.c sub_71E440`/`sub_675FE5` 對照、MTUDP coalescing、`4096 B`、CRC-8 TV7、8 counters＋2 gauges、埠位碰撞 fail-fast、`S→C 127` 不發送決策（§F-14）、`C→S 137` 地圖生成回報更正（§F-14）。
 - **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **244 pass / 0 fail / 48,945 expects / 4 檔**；coverage **95.70% function / 93.53% line**（`net/udp.ts` 90.48/81.33；`util/net.ts` 100/95.65）。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第十八輪全庫複核（2026-12-11 本輪）
+
+- **新角度：UDP 覆蓋率逐行裁定（Phase 168，新增 13 項對抗測試）**：probe 尾端垃圾仍服務合法幀＋anomaly 1:1 計數、coalesced probe 非-`op5`／sub-2B 幀靜默忽略、`maxUdpProbePacketsPerSec=0` 不限、probe tracker 滿載先驅逐過期再退首鍵；relay 前導幀 CRC 無效丟棄、coalesced 子-9B 內層逐幀遞補丟棄、`srcAuthKey===0` 丟棄、peer 表滿載先驅逐過期項再收新 peer、滿載全活躍時拒絕新 peer 而不驅逐活躍 peer、dst TTL 過期驅逐並丟棄、dst endpoint 與 src 完全相同（ip+port）丟棄、**NTP 倒退一小時 dst peer self-heal**。
+- **剩餘 22 行逐一裁定為不可觸發之 kernel／OS 防禦分支**（`MSG_TRUNC`×2：117-118／278-279；`send()` 回傳 `false`×2：170-171／444-446；`send()` 例外×2：173-174／448-450；socket `error` 回呼×2：178／180-184／463／465-469；外層 catch：456／458-459——`encodeMtUdpFrame` 對 `payload ≤ 246` 不可在此丟出 `RangeError`，屬純防禦）——loopback 無法注入，**未偽造覆蓋**；裁定記於 `docs/EXHAUSTIVE_INVENTORY.md` §F-16。
+- **src 零行為變更**（本輪缺陷為零）；測試 **244→256**、expects **48,945→48,975**；`net/udp.ts` 覆蓋率 **81.33→90.82% line / 90.48% function**；全檔 **93.53→93.07% line / 95.70→96.08% function**（插樁口徑，新增 362 行測試）；src LOC **36,275** 不變；test LOC **47,384→47,746**。
+- **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **256 pass / 0 fail / 48,975 expects / 4 檔**（新鮮重跑）。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
