@@ -88,7 +88,7 @@ import {
   compileChatFilter,
   containsChatFilterMatch,
 } from "../src/data/catalogs.ts";
-import { decodeMtUdpFrame, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
+import { decodeMtUdpFrame, decodeMtUdpFrames, decodeMtUdpFramesDetailed, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
 import { buildMultiSvrSsd, parseMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
 
 function toHex(bytes: Uint8Array): string {
@@ -1791,5 +1791,98 @@ describe("BomberAttr fixed-table bound (MAX_BOMBER_ATTR_ENTRIES = 32)", () => {
   test("truncated trailing entry still throws the truncation error", () => {
     const buf = makeBomberAttrBuffer(1);
     expect(() => parseBomberAttr(buf.subarray(0, buf.length - 5))).toThrow();
+  });
+});
+
+describe("MTUDPBase decoder fuzz & round-trip (Phase 169)", () => {
+  // Deterministic xorshift32 PRNG — never Math.random; same seed ⇒ same 42,032 cases on every run.
+  const xorshift32 = (seed: number): (() => number) => {
+    let x = seed >>> 0 || 1;
+    return () => {
+      x ^= (x << 13) >>> 0; x >>>= 0;
+      x ^= x >>> 17;
+      x ^= (x << 5) >>> 0; x >>>= 0;
+      return x;
+    };
+  };
+  const rand = xorshift32(0x5eed1234);
+  const nextByte = () => rand() & 0xff;
+  const nextInt = (n: number) => Math.floor((rand() / 0x100000000) * n);
+
+  test("pure random datagrams never crash the decoders; non-null results are structurally consistent", () => {
+    let nonNull = 0;
+    for (let i = 0; i < 20000; i++) {
+      const len = nextInt(301);
+      const dgram = new Uint8Array(len);
+      for (let j = 0; j < len; j++) dgram[j] = nextByte();
+      const res = decodeMtUdpFramesDetailed(dgram);
+      if (res) {
+        nonNull++;
+        expect(res.frames.length).toBeGreaterThanOrEqual(1);
+        expect(res.consumedBytes).toBeGreaterThanOrEqual(0);
+        expect(res.consumedBytes).toBeLessThanOrEqual(dgram.length);
+        let sum = 0;
+        for (const f of res.frames) {
+          expect(f.length).toBeLessThanOrEqual(254);
+          sum += f.length + 2;
+        }
+        expect(sum).toBe(res.consumedBytes);
+      }
+    }
+    // CRC-valid random frames are ~1/256 per frame; nonNull is recorded for observability only
+    expect(Number.isInteger(nonNull)).toBe(true);
+  });
+
+  test("mutated valid frames (bit flip / truncation / garbage tail) never crash and stay consistent", () => {
+    for (let i = 0; i < 20000; i++) {
+      const payloadLen = nextInt(255);
+      const payload = new Uint8Array(payloadLen);
+      for (let j = 0; j < payloadLen; j++) payload[j] = nextByte();
+      const frame = encodeMtUdpFrame(payload);
+      const mutation = nextInt(4);
+      let dgram: Uint8Array;
+      if (mutation === 0) {
+        dgram = Uint8Array.from(frame);
+        if (dgram.length) dgram[nextInt(dgram.length)]! ^= 1 << nextInt(8);
+      } else if (mutation === 1) {
+        dgram = frame.slice(0, nextInt(frame.length));
+      } else if (mutation === 2) {
+        dgram = new Uint8Array(frame.length + 1 + nextInt(8));
+        dgram.set(frame, 0);
+        for (let j = frame.length; j < dgram.length; j++) dgram[j] = nextByte();
+      } else {
+        dgram = new Uint8Array(frame.length);
+        const off = nextInt(Math.min(frame.length, 4));
+        for (let j = 0; j < dgram.length; j++) dgram[j] = off <= j ? frame[j]! : nextByte();
+      }
+      const res = decodeMtUdpFramesDetailed(dgram);
+      if (res) {
+        let sum = 0;
+        for (const f of res.frames) sum += f.length + 2;
+        expect(sum).toBe(res.consumedBytes);
+        expect(res.consumedBytes).toBeLessThanOrEqual(dgram.length);
+      }
+    }
+  });
+
+  test("encode/decode round-trip is byte-exact for every payload length 1..254 (8 seeded payloads each)", () => {
+    for (let len = 1; len <= 254; len++) {
+      for (let k = 0; k < 8; k++) {
+        const payload = new Uint8Array(len);
+        for (let j = 0; j < len; j++) payload[j] = nextByte();
+        const frame = encodeMtUdpFrame(payload);
+        expect(frame.length).toBe(payload.length + 2);
+        const single = decodeMtUdpFrame(frame);
+        expect(single).not.toBeNull();
+        expect(single!.length).toBe(len);
+        expect(single!).toEqual(payload);
+        const all = decodeMtUdpFrames(frame);
+        expect(all).not.toBeNull();
+        expect(all!.length).toBe(1);
+        const detailed = decodeMtUdpFramesDetailed(frame);
+        expect(detailed).not.toBeNull();
+        expect(detailed!.consumedBytes).toBe(frame.length);
+      }
+    }
   });
 });
