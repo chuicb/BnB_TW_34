@@ -6,7 +6,7 @@
  */
 
 import { randomInt } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { MAX_CLIENT_CHANNELS } from "../codec/channelIdentity.ts";
 import { effectiveSquareCapacity } from "../codec/clientLimits.ts";
@@ -17,6 +17,7 @@ import {
   decodeSmartStream,
   decodeSsdFile,
   encodeSsdFile,
+  MAX_SSD_FILE_BYTES,
 } from "../codec/smartStream.ts";
 import { type ChannelDef, ipv4ToNetBytes } from "../config.ts";
 
@@ -77,6 +78,8 @@ export function loadClientSsdAssets(
     const p = join(trimmedDir, fileName);
     if (!existsSync(p)) return undefined;
     try {
+      // Bound the startup read: an oversized .ssd is treated as missing (same skip semantics as invalid files)
+      if (statSync(p).size > MAX_SSD_FILE_BYTES) return undefined;
       const dec = decodeSsdFile(new Uint8Array(readFileSync(p)));
       return { fileName, encoded: dec.encoded, fileAdler32: dec.fileAdler32, streamHash: dec.streamHash };
     } catch {

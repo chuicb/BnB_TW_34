@@ -216,3 +216,9 @@
 - **「宣稱但不可重現」的驗證入庫**：MTUDPBase 三個 decoder（`decodeMtUdpFrame`／`decodeMtUdpFrames`／`decodeMtUdpFramesDetailed`）先前依 #84 只記「一次性 40,107 例 fuzz、0 crash」——腳本未入庫。本輪新增 `crypto_codec.test.ts` **Phase 169** 確定性性質測試（`xorshift32(0x5eed1234)`）：20,000 純隨機＋20,000 突變／截斷／尾接＋round-trip 1..254×8＝**42,032 案例、0 crash**；結構不變式（`consumedBytes == Σ(frame+2)`）全數斷言。
 - **機械覆核全綠**：668 個匯出×全樹引用引用＝**0 零引用匯出**；`schema.sql` **18 表／17 索引**與文件一致；`bun install --frozen-lockfile` exit 0；env 對帳 **52↔52** 維持。
 - **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **259 pass / 0 fail / 77,926 expects / 4 檔**；coverage 維持 **93.07% line / 96.08% function**（lcov 重測）；src LOC **36,285**、test LOC **47,839**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第二十二輪全庫複核（2026-12-11 本輪）
+
+- **新角度：不可信輸入邊界全倉再審（磁碟→archive→SmartStream→inflate）**。先前**無上限**：`.ssd` 啟動讀取（`loadClientSsdAssets`／deep-asset audit）→ 新增 `MAX_SSD_FILE_BYTES = 64 MiB`（真品 82 KB，跳過缺失語義）；Phase 170 回歸測試稀疏超限檔驗證。
+- **確認已具備的上限（無變更）**：SmartStream inflate `maxOutputLength = min(expectedRawLen, 16 MiB)`；PACK0001 `32 MiB`；minimap `16 MiB`；ZIP slice 串流越宣告上限即錯誤、配置只含請求片段；central directory 迴圈前進 ≥46 B 無活鎖。
+- **環境重建**：沙箱 bun/node_modules 遺失 → `npm i -g bun@1.4.5`＋`bun install --frozen-lockfile`（CI 相同路徑）重建；`tsc` **0 錯誤**；`bun test` **260 pass / 0 fail / 77,929 expects / 4 檔**；coverage **93.06% line / 96.08% function**；src LOC **36,285→36,298**、test LOC **47,839→47,863**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。

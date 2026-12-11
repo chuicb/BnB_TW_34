@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import dgram from "node:dgram";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Socket } from "bun";
 import { buildClientChannels, channelWireIdentity } from "../src/codec/channelIdentity.ts";
 import { encodeCp950, hasUnencodableCp950, truncateCp950 } from "../src/codec/cp950.ts";
 import { oleDateToUnixMs, PacketReader, PacketWriter, unixMsToOleDate } from "../src/codec/packet.ts";
-import { decodeSmartStream, SmartStreamReader, SmartStreamWriter } from "../src/codec/smartStream.ts";
+import { decodeSmartStream, SmartStreamReader, SmartStreamWriter, MAX_SSD_FILE_BYTES } from "../src/codec/smartStream.ts";
 import {
   buildSlotAccessoryFromInventory,
   clampCoupleRingLevel,
@@ -45847,6 +45847,30 @@ describe("Phase 168: UDP coverage adjudication (2026-12-11 第十八輪)", () =>
       rx1.close();
       rx2.close();
       probe.close();
+    }
+  });
+});
+
+describe("Phase 170: .ssd startup read cap (MAX_SSD_FILE_BYTES)", () => {
+  test("oversized companion .ssd is treated as missing; authentic small .ssd still loads", () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "bnb-ssd-cap-"));
+    try {
+      // Oversized sparse csysstr.ssd (cap + 1 byte) MUST be skipped, not read into memory
+      const bigPath = join(tmpDir, "csysstr.ssd");
+      writeFileSync(bigPath, Buffer.alloc(0));
+      truncateSync(bigPath, MAX_SSD_FILE_BYTES + 1);
+      const outSkip = loadClientSsdAssets(tmpDir);
+      expect(outSkip.csysstr).toBeUndefined();
+      // Authentic small filterstr.ssd (repo-tracked client asset) MUST still load
+      const rootFilterstr = join(import.meta.dir, "..", "..", "filterstr.ssd");
+      if (existsSync(rootFilterstr)) {
+        writeFileSync(join(tmpDir, "filterstr.ssd"), readFileSync(rootFilterstr));
+        const outOk = loadClientSsdAssets(tmpDir);
+        expect(outOk.filterstr).toBeDefined();
+        expect(outOk.filterstr!.encoded.length).toBeGreaterThan(0);
+      }
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

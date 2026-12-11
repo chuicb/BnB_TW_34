@@ -17,11 +17,11 @@
  * - `PACK0001` nested archive (`CharTE/IDDX/*`, `12/12` exact-to-EOF, `CA.exe.c:543810`).
  * - `CxUni*.fft` / `CxDefault.fft` bitmap font headers.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { decodeCp950 } from "../codec/cp950.ts";
-import { decodeSsdFile } from "../codec/smartStream.ts";
+import { decodeSsdFile, MAX_SSD_FILE_BYTES } from "../codec/smartStream.ts";
 import {
   type KnownPackName,
   PACK_KEY_FX,
@@ -3216,6 +3216,9 @@ export async function runDeepAssetAudit(
     const sPath = join(assetsDir, ssdName);
     if (!existsSync(sPath)) continue;
     try {
+      if (statSync(sPath).size > MAX_SSD_FILE_BYTES) {
+        throw new Error(`.ssd exceeds ${MAX_SSD_FILE_BYTES} B read cap (refusing to load into memory)`);
+      }
       decodeSsdFile(new Uint8Array(readFileSync(sPath)));
       out.ssdOk++;
     } catch (err) {
