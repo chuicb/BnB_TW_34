@@ -2,7 +2,7 @@
 
 本文件涵蓋 `CA.exe`（TW v34）所有 **Mode 2** 的 C→S TCP 擴充封包（`PKT_GAME`，編號 **`258..394`**，合計 **114 個 Opcode**），涵蓋：購物商場、背包／裝備、禮物盒、轉蛋（Gachapon）、紙條（Memo）、好友／情侶、玩家市集（UserMarket）、公會（Guild）、安全驗證、GM 指令與廣場（Square）。
 
-> 加上 `03_CS_GENERAL_AND_GAME.md` 的 120 個 Opcode，**全客戶端 235 筆 C→S TCP Opcode 紀錄 100% 完整收錄**（**234 個活躍** + `CS 119` 未使用說明，見 `03`）。
+> 加上 `03_CS_GENERAL_AND_GAME.md` 的 121 個 Opcode 紀錄（120 個活躍），**全客戶端 235 筆 C→S TCP Opcode 紀錄 100% 完整收錄**（**234 個活躍** + `CS 119` 未使用說明，見 `03`）。
 > 通道標記同 `03`：`TCP`（預設，含 `sub_62F011`）、`TCP_BUF`、`PRI`（`sub_6612F4` 主連線）、`SQR`（`sub_6612E0` 廣場副連線）。
 
 ---
