@@ -528,6 +528,21 @@ export function parseMapBinary(
   return result;
 }
 
+/**
+ * Hard cap on rendered map-bitmap pixels (defense-in-depth against corrupt/hostile map binaries:
+ * `renderMapCollisionGridToRgba` & `compositeTexturedMapToRgba` historically trusted
+ * `cols*tileSize + pad` blindly — a 256x256 map at tileSize 128 + pad could demand ~5 GB).
+ * 8192x8192 px RGBA = 256 MiB; every stock TW v34 map is far below this.
+ */
+export const MAX_MAP_RENDER_PIXELS = 8192 * 8192;
+
+/**
+ * Hard cap on code units accepted by `renderFftTextToRgba` (defense-in-depth: the admin CLI limits
+ * text to 512 chars, but the renderer itself had no bound and each unit can advance the pen up to
+ * ~32 px). 2048 code units ≈ 64k px wide max — far above any legitimate render.
+ */
+export const MAX_FFT_TEXT_CODE_UNITS = 2048;
+
 export interface MapDestructibleGrid {
   /** Map basename (lowercased, without `"Map/"` prefix). */
   fileNameLower: string;
@@ -653,6 +668,9 @@ export function renderMapCollisionGridToRgba(
   }
   const imgW = grid.width * cellSize;
   const imgH = grid.height * cellSize;
+  if (imgW * imgH > MAX_MAP_RENDER_PIXELS) {
+    throw new RangeError(`Map render exceeds pixel budget: ${imgW}x${imgH} (max ${MAX_MAP_RENDER_PIXELS} px)`);
+  }
   const rgba = new Uint8Array(imgW * imgH * 4);
 
   const fillRect = (
@@ -936,6 +954,9 @@ export function compositeTexturedMapToRgba(
   const padBottom = options.fixedPad ? options.fixedPad.bottom : Math.min(maxAutoPad, Math.max(0, maxY - boardH));
   const width = boardW + padLeft + padRight;
   const height = boardH + padTop + padBottom;
+  if (width * height > MAX_MAP_RENDER_PIXELS) {
+    throw new RangeError(`Textured map render exceeds pixel budget: ${width}x${height} (max ${MAX_MAP_RENDER_PIXELS} px)`);
+  }
   const rgba = new Uint8Array(width * height * 4);
 
   const blitOver = (sp: TexturedTileSprite, dstX0: number, dstY0: number, alphaScale = 1) => {
@@ -2271,6 +2292,9 @@ export function renderFftTextToRgba(
   text: string,
   options: RenderFftTextOptions = {},
 ): DecodedRgbaImage {
+  if (text.length > MAX_FFT_TEXT_CODE_UNITS) {
+    throw new RangeError(`FFT text exceeds MAX_FFT_TEXT_CODE_UNITS (${text.length} > ${MAX_FFT_TEXT_CODE_UNITS})`);
+  }
   const hdr = parseFontFftHeader(fftRaw);
   const fg: readonly [number, number, number, number] = options.fg ?? [255, 255, 255, 255];
   const outline: readonly [number, number, number, number] | null =
