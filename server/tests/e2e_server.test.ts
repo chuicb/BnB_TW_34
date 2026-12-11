@@ -41,6 +41,8 @@ import {
   ipv4ToHostU32,
   ipv4ToNetBytes,
   loadConfig,
+  MAX_METRICS_TOKEN_CHARS,
+  MAX_MOTD_CHARS,
   PROTOCOL_VERSION,
 } from "../src/config.ts";
 import { adler32, crc32, crc8 } from "../src/crypto/crc.ts";
@@ -46025,6 +46027,35 @@ describe("Phase 174: direct decoder/API caps are enforced in-function", () => {
       await expect(readZipMemberSlice(zipPath, "Fx.idd", 0, 1)).rejects.toThrow("uncompressed size");
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Phase 175: runtime config banner/token safety bounds", () => {
+  test("BNB_MOTD and metricsToken reject control chars/overlength before startup", () => {
+    const savedMotd = process.env.BNB_MOTD;
+    const savedToken = process.env.BNB_METRICS_TOKEN;
+    try {
+      process.env.BNB_MOTD = "bad\u001bmote";
+      expect(() => loadConfig()).toThrow(/motd/);
+      process.env.BNB_MOTD = "x".repeat(MAX_MOTD_CHARS + 1);
+      expect(() => loadConfig()).toThrow(RangeError);
+      process.env.BNB_MOTD = "正常公告";
+      expect(loadConfig().motd).toBe("正常公告");
+
+      delete process.env.BNB_MOTD;
+      expect(() => loadConfig({ motd: "x".repeat(MAX_MOTD_CHARS + 1) })).toThrow(RangeError);
+      expect(() => loadConfig({ motd: "bad\u007f" })).toThrow(/control/);
+
+      process.env.BNB_METRICS_TOKEN = "tok\u001b";
+      expect(() => loadConfig()).toThrow(/metricsToken/);
+      process.env.BNB_METRICS_TOKEN = "x".repeat(MAX_METRICS_TOKEN_CHARS + 1);
+      expect(() => loadConfig()).toThrow(RangeError);
+      process.env.BNB_METRICS_TOKEN = "ok-token";
+      expect(loadConfig().metricsToken).toBe("ok-token");
+    } finally {
+      if (savedMotd === undefined) delete process.env.BNB_MOTD; else process.env.BNB_MOTD = savedMotd;
+      if (savedToken === undefined) delete process.env.BNB_METRICS_TOKEN; else process.env.BNB_METRICS_TOKEN = savedToken;
     }
   });
 });

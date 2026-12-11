@@ -37,8 +37,8 @@ Clean-room server implementation matching the `CA.exe` (爆爆王 / Crazy Arcade
 cd server
 bun install
 bun run typecheck   # TypeScript 7.1 strict check
-bun test            # Full unit + end-to-end simulated-client suite (268 passing tests, 77,945 expect() calls, 4 files, re-verified 2026-12-11)
-bun test --coverage # Same suite with coverage instrumentation (93.01% line / 96.02% function; 268 passing, re-verified 2026-12-11)
+bun test            # Full unit + end-to-end simulated-client suite (269 passing tests, 77,953 expect() calls, 4 files, re-verified 2026-12-11)
+bun test --coverage # Same suite with coverage instrumentation (93.02% line / 96.02% function; 269 passing, re-verified 2026-12-11)
 bun run start       # Launch all 6 services
 ```
 
@@ -111,8 +111,8 @@ bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.
 | `BNB_LOG_FORMAT` | `text` | Structured logging format (`text` \| `json` NDJSON) |
 | `BNB_METRICS_PORT` | `-1` | Optional HTTP `/health` & `/metrics` (`?format=prom`) port (`-1` = disabled, `0` = ephemeral) |
 | `BNB_METRICS_HOST` | `127.0.0.1` | Bind address for optional HTTP `/health` & `/metrics` listener |
-| `BNB_METRICS_TOKEN` | _(empty)_ | Optional Bearer token requiring `Authorization: Bearer <token>` on `/metrics` (constant-time SHA-256 compare); also gates the operational detail in `/health` — unauthenticated callers only receive `status` + `protocolVersion` when a token is set |
-| `BNB_MOTD` | `歡迎來到爆爆王 TW v34 伺服器！` | Welcome banner |
+| `BNB_METRICS_TOKEN` | _(empty)_ | Optional Bearer token requiring `Authorization: Bearer <token>` on `/metrics` (constant-time SHA-256 compare); also gates the operational detail in `/health` — unauthenticated callers only receive `status` + `protocolVersion` when a token is set; max 256 chars, no ASCII control chars |
+| `BNB_MOTD` | `歡迎來到爆爆王 TW v34 伺服器！` | Welcome banner (max 240 chars, no ASCII control chars) |
 | `BNB_VERBOSE` | `false` | Log connections and unhandled opcodes |
 
 ## Docker Deployment

@@ -367,6 +367,37 @@ export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
   maxBattleActionsPerWindow: 600,
 };
 
+export const MAX_MOTD_CHARS = 240;
+export const MAX_METRICS_TOKEN_CHARS = 256;
+
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+
+/** Validate a user-visible MOTD before it can be broadcast to every client. */
+export function validateMotd(raw: unknown, label = "motd"): string {
+  if (typeof raw !== "string") throw new TypeError(`${label} must be a string`);
+  if (raw.length > MAX_MOTD_CHARS) {
+    throw new RangeError(`${label} must be at most ${MAX_MOTD_CHARS} characters (got ${raw.length})`);
+  }
+  if (CONTROL_CHAR_RE.test(raw)) {
+    throw new Error(`${label} must not contain ASCII control characters`);
+  }
+  return raw;
+}
+
+/** Validate the optional Bearer token used by /metrics (empty is allowed). */
+export function validateMetricsToken(raw: unknown, label = "metricsToken"): string {
+  if (raw === undefined || raw === null) return "";
+  if (typeof raw !== "string") throw new TypeError(`${label} must be a string`);
+  const token = raw.trim();
+  if (token.length > MAX_METRICS_TOKEN_CHARS) {
+    throw new RangeError(`${label} must be at most ${MAX_METRICS_TOKEN_CHARS} characters (got ${token.length})`);
+  }
+  if (CONTROL_CHAR_RE.test(token)) {
+    throw new Error(`${label} must not contain ASCII control characters`);
+  }
+  return token;
+}
+
 export interface ServerConfig {
   bindHost: string;
   /** Public IPv4 announced to clients in S->C 7 / S->C 278 / S->C 350 / S->C 137 (e.g. "127.0.0.1"). */
@@ -1466,7 +1497,7 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     logFormat,
     metricsPort,
     metricsHost,
-    metricsToken: (overrides.metricsToken ?? process.env.BNB_METRICS_TOKEN ?? "").trim(),
+    metricsToken: validateMetricsToken(overrides.metricsToken ?? process.env.BNB_METRICS_TOKEN ?? "", "metricsToken"),
     economy,
     settlement,
     rateLimits,
@@ -1485,7 +1516,7 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       overrides.chargeUrl ?? nonEmptyEnv("BNB_CHARGE_URL") ?? ext?.chargeUrl ?? "",
       "chargeUrl",
     ),
-    motd: overrides.motd ?? nonEmptyEnv("BNB_MOTD") ?? ext?.motd ?? "歡迎來到爆爆王 TW v34 伺服器！",
+    motd: validateMotd(overrides.motd ?? nonEmptyEnv("BNB_MOTD") ?? ext?.motd ?? "歡迎來到爆爆王 TW v34 伺服器！"),
     verbose: overrides.verbose ?? parseBoolEnv("BNB_VERBOSE", extSrv.verbose ?? false),
     channels: overrides.channels ?? ext?.channels ?? [
       {
