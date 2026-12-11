@@ -329,6 +329,7 @@
 - **⑤ 驗證**：`tsc --noEmit` **0 錯誤**；`bun test` **298 pass / 0 fail / 78,621 expects / 4 檔**（+1 test／+182 expects）；coverage（lcov 重測）**92.86% line / 96.03% function**（src 不變）；src LOC **36,806**（38 檔）／test LOC **48,888**；`git fsck --full` exit **0**；markdown 表格 **1,113 rows / 0 issues**、本地連結 **0 斷鏈**。
 - **⑥ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon 實建、官方營運資料／`filterstr.ssd` 簽章；設計性決策（S→C 127 不發送、C→S 7/8/11 診斷性 no-op、C→S 137 探針、KR·CN-gated opcodes、GameGuard）不變——與 §I 相同。
 - **⑦ 交叉驗證（文件→CI）**：push `9ea2a47` 後 CI `48884848171` **success**（2026-12-11 第三十六輪）。
+- **⑧ 交叉驗證（文件→CI）**：push `6c3df0e` 後 CI `48889333966` **success**（2026-12-11 第三十七輪）。
 ## 第三十七輪全庫複核（2026-12-11 本輪）
 
 - **本輪性質：封包文件交叉引用完整性機器化＋Phase 引用一致性＋安全面覆核（使用者三十七度指示同題盤點）。新增 1 項測試（Phase 190）；0 src 變更**——伺服器側可實施之修復面已達本環境可達上限。
