@@ -37,8 +37,8 @@ Clean-room server implementation matching the `CA.exe` (爆爆王 / Crazy Arcade
 cd server
 bun install
 bun run typecheck   # TypeScript 7.1 strict check
-bun test            # Full unit + end-to-end simulated-client suite (234 passing tests, 48,811 expect() calls, 4 files, re-verified 2026-12-11)
-bun test --coverage # Same suite with coverage instrumentation (95.68% line / 93.51% function; 234 passing, re-verified 2026-12-11)
+bun test            # Full unit + end-to-end simulated-client suite (235 passing tests, 48,817 expect() calls, 4 files, re-verified 2026-12-11)
+bun test --coverage # Same suite with coverage instrumentation (95.68% line / 93.47% function; 235 passing, re-verified 2026-12-11)
 bun run start       # Launch all 6 services
 ```
 
@@ -70,7 +70,7 @@ bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.
 | `BNB_SQUARE_PORT` | `3842` | Square TCP port |
 | `BNB_UDP_RELAY_PORT` | `3850` | UDP P2P relay port |
 
-> **Port collision fail-fast (2026-12-11)**: `loadConfig()` rejects same-family port overlaps at startup with a `RangeError` instead of a late opaque `EADDRINUSE` — TCP family (`BNB_LOGIN_PORT`/`BNB_CHANNEL_PORT`/`BNB_SHOP_PORT`/`BNB_SQUARE_PORT` and `BNB_METRICS_PORT` when enabled) and UDP family (`BNB_LOGIN_UDP_PORT`/`BNB_UDP_RELAY_PORT`) are checked pairwise; `0` (ephemeral) is exempt and different non-wildcard bind hosts may share a numeric port.
+> **Port collision fail-fast (2026-12-11)**: `loadConfig()` rejects same-family port overlaps at startup with a `RangeError` instead of a late opaque `EADDRINUSE` — TCP family (`BNB_LOGIN_PORT`/`BNB_CHANNEL_PORT`/`BNB_SHOP_PORT`/`BNB_SQUARE_PORT` and `BNB_METRICS_PORT` when enabled) and UDP family (`BNB_LOGIN_UDP_PORT`/`BNB_UDP_RELAY_PORT`) are checked pairwise. Family-aware hosts: `::` covers every address (dual-stack Linux), `0.0.0.0` covers only non-IPv6, `[::1]` brackets are stripped before comparison, `""`/`"*"` cover everything, `0` (ephemeral) is exempt; different non-wildcard bind hosts may share a numeric port. Startup config errors print a single-line `Configuration error: <msg>` and exit 1 (no stack traces).
 | `BNB_DB_PATH` | `data/bnb_tw34.db` | SQLite database file path |
 | `BNB_SEED_WELCOME_COUPON` | `true` (`false` in Docker) | Seed default `WELCOME2026` coupon on startup |
 | `BNB_ASSETS_DIR` | `..` | Directory of client `.ssd` / `.idx` files for `C→S 0` hot-sync & validation (empty/whitespace falls back to `..`; point to an empty folder to disable, or pass `assetsDir: ""` programmatically) |

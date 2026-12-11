@@ -615,6 +615,25 @@ describe("UDP Probe & P2P Relay", () => {
       expect(receivedByB.length).toBe(1);
       const innerPayload = decodeMtUdpFrame(receivedByB[0]!);
       expect([...innerPayload!]).toEqual([1, 0xaa, 0xbb, 0xcc]);
+
+      // Trailing CRC-invalid bytes after a valid frame: valid frame still forwarded; tail counted as udpPacketsDropped.
+      const droppedBefore = srv.world.metrics.udpPacketsDropped;
+      const secondFrame = wrapRelay(udpPeerA.authKey, udpPeerB.authKey, new Uint8Array([1, 0xee, 0xff]));
+      const withGarbage = new Uint8Array(secondFrame.length + 3);
+      withGarbage.set(secondFrame, 0);
+      withGarbage.set([0xba, 0xad, 0xf0], secondFrame.length);
+      const gotB2 = new Promise<void>((resolve) => {
+        const iv = setInterval(() => {
+          if (receivedByB.length >= 2) {
+            clearInterval(iv);
+            resolve();
+          }
+        }, 10);
+      });
+      sockA.send(withGarbage, srv.ports.udpRelay, "127.0.0.1");
+      await gotB2;
+      expect(receivedByB.length).toBe(2);
+      expect(srv.world.metrics.udpPacketsDropped).toBe(droppedBefore + 1);
     } finally {
       udpPeerA.chClient.close();
       udpPeerB.chClient.close();
@@ -45071,6 +45090,16 @@ describe("Config port-collision validation", () => {
     // Same numeric port on distinct non-wildcard hosts does not overlap.
     const split = loadConfig({ bindHost: "127.0.0.1", metricsHost: "192.0.2.1", metricsPort: 3838 });
     expect(split.metricsPort).toBe(3838);
+    // Bracketed IPv6 metricsHost is normalized before comparison ([::1] === ::1).
+    expect(() => loadConfig({ bindHost: "::1", metricsHost: "[::1]", metricsPort: 3838 })).toThrow(/Port collision \(TCP\)/);
+    expect(loadConfig({ bindHost: "0.0.0.0", metricsHost: "[::1]", metricsPort: 3838 }).metricsPort).toBe(3838);
+  });
+
+  test("IPv4 wildcard bindHost does not collide with an IPv6-specific metricsHost on the same port", () => {
+    // IPv4 0.0.0.0 never covers ::1; conversely an IPv6 wildcard covers everything on dual-stack Linux.
+    const ok = loadConfig({ bindHost: "0.0.0.0", metricsHost: "::1", metricsPort: 3838 });
+    expect(ok.metricsPort).toBe(3838);
+    expect(() => loadConfig({ bindHost: "::", metricsHost: "127.0.0.1", metricsPort: 3838 })).toThrow(/Port collision \(TCP\)/);
   });
 
   test("default config has no collisions and metrics disabled by default", () => {

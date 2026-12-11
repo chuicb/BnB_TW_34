@@ -2,12 +2,26 @@
  * CLI entrypoint for the Crazy Arcade (爆爆王) TW v34 Server Suite.
  */
 
-import { collectInsecureConfigWarnings, findShadowedServerConfigKeys, loadConfig, PROTOCOL_VERSION } from "./config.ts";
+import { collectInsecureConfigWarnings, findShadowedServerConfigKeys, loadConfig, PROTOCOL_VERSION, type ServerConfig } from "./config.ts";
 import { startBnbServer } from "./server.ts";
 import { formatUrlHost, isLoopbackHost } from "./util/net.ts";
 
-const config = loadConfig();
-const running = await startBnbServer(config);
+let config: ServerConfig;
+try {
+  config = loadConfig();
+} catch (err) {
+  // Fail-fast with an actionable single-line message (no stack traces for config mistakes).
+  console.error(`Configuration error: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+}
+let running: Awaited<ReturnType<typeof startBnbServer>>;
+try {
+  running = await startBnbServer(config);
+} catch (err) {
+  // startBnbServer already closed any partially bound listeners/sockets/DB (see its internal stopAll()).
+  console.error(`Startup failed: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+}
 
 if (config.logFormat === "json") {
   running.world.logger.info("server.started", {
