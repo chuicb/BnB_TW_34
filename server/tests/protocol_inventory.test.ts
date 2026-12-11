@@ -80,3 +80,71 @@ test("Phase 186: WorldMetrics fields, prom emitter and # TYPE lines are in 1:1 p
   expect((world.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(32);
   expect((world.match(/# TYPE bnb_[a-z0-9_]+ gauge/g) ?? []).length).toBe(11);
 });
+
+// S->C inventory completeness guard (docs-internal arithmetic):
+// slots 1..381 = 331 documented opcodes (packets/05..07, all notations) + 50 declared empty slots;
+// the 54-entry empty list in 00_INDEX includes the four documented compatibility no-op acks (35/36/37/197).
+test("Phase 187: S->C opcode inventory is complete (331 documented + 54 empty list = 1..381)", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const read = (p: string) => readFileSync(join(root, p), "utf8");
+  const expandCell = (cell: string): number[] => {
+    const out: number[] = [];
+    for (const part of cell.split(",")) {
+      const p = part.trim();
+      const range = /^(\d+)\.\.(\d+)$/.exec(p);
+      if (range) {
+        const a = Number(range[1]!);
+        const b = Number(range[2]!);
+        for (let n = a; n <= b; n++) out.push(n);
+      } else if (/^\d+$/.test(p)) {
+        out.push(Number(p));
+      }
+    }
+    return out;
+  };
+  const documented = new Set<number>();
+  const files = [
+    "docs/packets/05_SC_CONNECT_AND_COMMON.md",
+    "docs/packets/06_SC_LOBBY_ROOM_GAME.md",
+    "docs/packets/07_SC_SHOP_TRADE_MARKET_SQUARE.md",
+  ];
+  for (const f of files) {
+    const text = read(f);
+    // Table rows whose first cell is a bare opcode or compound (`61, 64` / `226..234`).
+    for (const m of text.matchAll(/^\|\s*`([0-9][0-9,.\s]*)`\s*\|/gm)) {
+      for (const n of expandCell(m[1]!)) documented.add(n);
+    }
+    // Initial-sync table second-cell rows (e.g. `| *(跳過)* | \`67\` (\`0x0043\`) |`).
+    for (const m of text.matchAll(/^\|[^|\n]*\|\s*`(\d{1,3})`\s*\(/gm)) {
+      documented.add(Number(m[1]!));
+    }
+    // Bullet rows (e.g. `- \`128\` (\`5C80D9\`): …`).
+    for (const m of text.matchAll(/^\s*-\s+`(\d{1,3})`\s*\(/gm)) {
+      documented.add(Number(m[1]!));
+    }
+    // Bullet rows with bold markers (e.g. `- **\`178\` (\`0x00B2\`) …`).
+    for (const m of text.matchAll(/^\s*-\s+\*\*`(\d{1,3})`/gm)) {
+      documented.add(Number(m[1]!));
+    }
+    // Cells consisting solely of one backticked opcode (component tables, e.g. `| \`133\` |`).
+    for (const m of text.matchAll(/\|\s*`(\d{1,3})`\s*\|/g)) {
+      documented.add(Number(m[1]!));
+    }
+    // ``op（addr）`` forms inside merged component-table cells (e.g. `\`162\`（`54022E`）`).
+    for (const m of text.matchAll(/`(\d{1,3})`（`[0-9A-Za-z]/g)) {
+      documented.add(Number(m[1]!));
+    }
+  }
+  // Declared empty slots: the single 54-entry comma/range list in 00_INDEX.
+  const index = read("docs/packets/00_INDEX.md");
+  const emptyLists = [...index.matchAll(/`([0-9][0-9,.\s]*?\.\.[0-9][0-9,.\s]*)`/g)]
+    .map((m) => expandCell(m[1]!))
+    .filter((a) => a.length === 54);
+  expect(emptyLists.length).toBe(1);
+  const empty = new Set(emptyLists[0]!);
+  const all = new Set(Array.from({ length: 381 }, (_, i) => i + 1));
+  const uncovered = [...all].filter((n) => !documented.has(n) && !empty.has(n));
+  expect(uncovered).toEqual([]);
+  expect([...documented].filter((n) => empty.has(n)).sort((a, b) => a - b)).toEqual([35, 36, 37, 197]);
+  expect([...documented].filter((n) => n >= 1 && n <= 381).length).toBe(331);
+});
