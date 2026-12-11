@@ -145,3 +145,10 @@
 - **`.dockerignore` 硬化**：補 `coverage/`、`config.json`（本機 dev 設定）、`.env.*`（`!.env.example` 例外保留）；本機設定不再進 Docker build context；既有 Phase 斷言續通過。
 - **機械掃描**：vacuous-assert 0；`JSON.parse` 2 處皆 try/catch；除零字面量 0；無過時期望數字（48,759/48,783/48,908/241 全倉 0 命中）；成對重跑 **244/244 雙綠**。
 - **重驗**：`tsc --noEmit` **0 錯誤**、`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**；本輪**無 src 行為變更**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第十二輪全庫複核（2026-12-11 本輪）
+
+- **實機啟動冒煙（埠段 18810-18815、metrics 18899、Bearer token 已設）**：`smokeProbe --json` **7/7 PASS**（udp-probe `030002b3`、tcp-login `ver=34 ssdSync=[192,2,1,51]`、tcp-channel/shop/square、http-health 36 B、http-metrics 200）；anon `/metrics` **401**；anon `/health` 恰 `{status,protocolVersion}`；Bearer `/health` 含 `uptimeSec/sessions/rooms/activeMatches`；`/metrics?format=prom` 恰 **43 個 `# TYPE`**；新建 DB 檔 mode **0600**；SIGTERM 乾淨停機；臨時 DB／log 已刪。
+- **git fsck 現況如實記載**：`git fsck --full` exit **0**，出現 **2 個 dangling blob**（`e2f01a0…`＝盤點文件舊版、`39351d5…`＝根 README 舊版；抽驗均為文件、無憑證）——不擅改 `.git`（清理需使用者裁定；#64 曾有 75 個、#52 時為空）。
+- **對帳複驗**：`.env.example` 52 ↔ src 55 token −3 TS 常數 = 52 ↔ README env 表 51 列（`BNB_PUBLIC_HOST` 別名併列）一致；tracked binary 全為客戶端二進位；CRLF **0**；`bun install --frozen-lockfile` 8 installs 無變更；`admin --help` **44**；無未用相依；compose/Dockerfile **0 憑證**。
+- **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**；`--coverage` **93.58% line / 95.70% function**（雙跑一致）；本輪**無 src 行為變更**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
