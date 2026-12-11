@@ -32,7 +32,7 @@ Several endpoints explicitly ignore fields or return `return;`:
 
 ## 4. Final Remaining Items in SERVER_AUDIT.md
 `SERVER_AUDIT.md` notes three main "External Limits":
-1. **Beanfun SSO & Real Payment Gateway**: We do not possess the Gamania SSO keys or a real payment sandbox. Implementing fake logic would be a critical security vulnerability. 
+1. **Beanfun SSO & Real Payment Gateway**: We do not possess the Gamania SSO keys or a real payment sandbox. Implementing fake logic would be a critical security vulnerability.
 2. **Mode 2 (Bula/Rabbit) Score Physics**: `sub_531842` was fully reverse-engineered (`L270826`): per-slot `this[slot+292] += tileCnt * scorePerTile` weighted score is result-screen display only (no client-side win/loss path); `sub_53303E` (`L272397`) elects the leader by the active-team bitmask with `this[team+54]` parent-tile counts and sets render-only CAreaIndicator elimination flags; `sub_533470` manages the neutral pool (`this[62]`) and per-team counts with `-1/-2` neutral detection. The server's parent-grid ownership counting is **exactly equivalent** to `this[54+team]` (each tile recorded once per team, flips overwrite), and the strict-leader timeout check matches `sub_53303E` leader election (ties → draw); see `SERVER_AUDIT #23`. No undocumented physics matrix remains unaccounted for.
 3. **Live Load Testing**: Requires actual Windows PCs.
 

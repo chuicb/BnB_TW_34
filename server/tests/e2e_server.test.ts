@@ -43390,7 +43390,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       u1.chClient.send(PacketWriter.withOpcode(134, 2).u8(116).u32(10).u32(0).u8(1).u8(2));
       await pingSync(u1.chClient);
       expect(srv.db.getCharacterById(u1Row0.id)!.lucci).toBe(u1Row0.lucci);
-      
+
       // Impersonate owner slot 8 on C->S 107
       u1.chClient.send(PacketWriter.withOpcode(107, 3).u16(55).u8(8).u32(1).u8(3).u8(3).u8(1).u8(0));
       u1.chClient.send(PacketWriter.withOpcode(134, 2).u8(115).u32(10).u32(0).u8(1).u8(2));
