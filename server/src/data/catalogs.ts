@@ -1183,15 +1183,26 @@ export function decodeFilterStrings(encoded: Uint8Array): string[] {
  * Precompile `filterstr.ssd` patterns into a single case-insensitive alternation `RegExp`
  * (deduplicated & sorted longest-first so compound phrases mask before shorter substrings).
  */
+/** Maximum number of distinct filter phrases retained for matching (authentic filterstr.ssd is tiny). */
+export const MAX_CHAT_FILTER_TERMS = 512;
+/** Maximum aggregate raw character count retained for matching (bound regex construction/scan cost). */
+export const MAX_CHAT_FILTER_TOTAL_CHARS = 32 * 1024;
+
 export function compileChatFilter(patterns: readonly string[]): RegExp | null {
   const unique = new Set<string>();
   for (const pat of patterns) {
     if (pat) unique.add(pat);
   }
   if (unique.size === 0) return null;
-  const escaped = [...unique]
-    .sort((a, b) => b.length - a.length)
-    .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const retained: string[] = [];
+  let totalChars = 0;
+  for (const pat of [...unique].sort((a, b) => b.length - a.length)) {
+    if (retained.length >= MAX_CHAT_FILTER_TERMS) break;
+    if (totalChars + pat.length > MAX_CHAT_FILTER_TOTAL_CHARS) break;
+    retained.push(pat);
+    totalChars += pat.length;
+  }
+  const escaped = retained.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   return new RegExp(escaped.join("|"), "gi");
 }
 
