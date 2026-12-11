@@ -183,3 +183,9 @@
 - **UDP 實作覆核（`net/udp.ts` vs `docs/packets/08`）**：新增 `docs/packets/08 §6.4「本私服已落地的實作」`，逐條固化 inner payload 不透明轉發（`type=4` 消費、未定義 type 原樣轉發由 client `sub_675FE5` 丟棄）、outer drain 尾端 garbage 計 `bnb_udp_packets_dropped_total`、src/dst 雙端 TCP-IP＋同房間綁定、TTL/sweep/容量/PPS 上限、coalesced probe 幀逐 Op-5 幀服務、2 gauges＋6 counters 對照 `/metrics`。
 - **`S→C 127` 不發送**（決策記錄於 §F-14）：Relay 同房間綁定＋TTL sweep 已可剪枝端點；`sub_676292` 僅設 dead 標記，TW v34 未實機驗證跨局 slot 重用語義。
 - **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**；markdown 表格審計 OK；本地連結審計 OK（0 斷鏈）。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第十七輪全庫複核（2026-12-11 本輪）
+
+- **`normIp` v4-mapped hex 修正（真實缺陷）**：`::ffff:7f00:1`（hex 雙元組書寫法）未正規化 → TCP↔UDP IP 勾稽會靜默丟棄合法 relay 流量；現展開為 dotted-decimal；`isLoopbackHost` 同步受益（`::ffff:7f00:1` → `true`）。新增 8 項斷言（6 normIp＋2 isLoopbackHost）。
+- **覆蓋度複驗（無變更）**：probe/relay 與 `CA.exe.c sub_71E440`/`sub_675FE5` 對照、MTUDP coalescing、`4096 B`、CRC-8 TV7、8 counters＋2 gauges、埠位碰撞 fail-fast、`S→C 127` 不發送決策（§F-14）、`C→S 137` 地圖生成回報更正（§F-14）。
+- **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **244 pass / 0 fail / 48,945 expects / 4 檔**；coverage **95.70% function / 93.53% line**（`net/udp.ts` 90.48/81.33；`util/net.ts` 100/95.65）。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
