@@ -169,3 +169,10 @@
 - **client 檔名雙影對帳**：`fxdynmapinfo.ssd`（DYNAMICMAP_CACHE_FILE）vs `fxdynimginfo.ssd`（DYNAMICIMG_CACHE_FILE，已追蹤）＝兩個不同 client 資源，非拼字錯誤；`csysqstr.ssd` 亦確認存在於 client 字串表。
 - **依賴現況**：`iconv-lite` 0.7.3／`@types/bun` 1.4.5／`bun` 1.4.5 = registry `latest`；`typescript 7.1.1-rc` 維持（registry `latest=7.0.2`、`rc=7.1.1-rc`，7.1 無 stable）——server README 註記屬實。
 - **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**；本輪**僅 docs/README 兩處措辭修正，無 src 行為變更**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第十五輪全庫複核（2026-12-11 本輪）
+
+- **C→S opcode 覆蓋率機械對帳**：`03` **121** 節（`0..47` 31＋`64..159` 90 含 `CS 119` 保留＝89 活躍）、`04` **114**（`258..394`）——合計 **235**，與 router（`protocol_inventory.test.ts` 斷言 235）一致；`0..47` 缺 17、`64..159` 缺 6（`69/84/102/125/152/153`）皆為文件主動不列之非 opcode。
+- **S→C 331+Connect 逐 opcode 覆蓋實測**：全掃 backticked token（逗號分隔 `375, 376`、範圍語法 `39..45`）→ `1..381` **全數覆蓋**，缺席 17 個皆 ∈ 文件 50 空號（`210, 216..219, 223, 225, 236, 247, 265, 271, 307, 308, 321, 329, 360, 370`）；4 條相容 ack（`35/36/37/197`）皆在案。
+- **PACKET_PROTOCOL.md** 口徑一致（235／332／199／50 空號）；**本地 markdown 連結審計** **30 links / 0 斷鏈**。
+- **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**；**本輪無任何文件錯誤需修正、無 src 行為變更**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
