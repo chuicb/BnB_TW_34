@@ -442,7 +442,12 @@ export async function dispatchClientPacket(
     case 148:
     case 149:
     case 150:
-      // Battle FPS stats, NAT reports, sync checks
+      // 136: Battle FPS stats (5×u32, docs/03 §136)
+      // 137: map/event spawn report (u16 event type + raw(24) spawn descriptor; sub_5FB44C L446664 — verified 8 callsites, docs/03 §137 / EXHAUSTIVE_INVENTORY §F-14; NOT UDP/NAT)
+      // 148: UDP peer timeout / relay-switch report (peerId u8, elapsedMs u32, flag u8; sub_5FE581)
+      // 149: bomb sync error telemetry (docs/03 §149)
+      // 150: UDP peer disconnect report (peerId u8; relay endpoints pruned via TCP-session room check + TTL sweep instead; sub_5FE581)
+      // all silent no-ops (server-authoritative spawns & relay-based P2P, see net/udp.ts)
       return;
     case 157:
       // C->S 157 anti-stuck report (sub_50D681 / sub_50F769): client reports an

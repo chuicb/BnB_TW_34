@@ -18,7 +18,7 @@
 | 4 | 外部整合：外部限制 | `shop.ts handleRequestChargeUrl`，C→S 281 → S→C 202 僅回零值 billing probe。實際 `config.chargeUrl` 已透過 S→C 16 認證與 S→C 224 發送。這裡仍只返回 預設值 (Fallback)，因為無真實金流契約無法處理實際付款回呼，不能虛構成功付款。 |
 | 5 | 外部整合：外部限制 | `login.ts handleRegister` 的無密碼 Beanfun (C→S 4) 只是本地開發測試。正式對外時已於 `config.ts` 與 `adminCli` 標示應關閉 (`BNB_ALLOW_BEANFUN_AUTO_LOGIN=false`)。仍無法直接對接官方 SSO。 |
 | 6 | 缺陷：已修 | `game.ts handleAiBattleSpecialItem`，C→S 159 → S→C 279。現已支援透過 `config.ts` 中的 `economy.aiBattleReward` 給予客製化獎勵，並即時寫入資料庫及廣播，完美取代原本寫死的 `0`，消除最後一塊「部分實作」代碼。 |
-| 7 | 功能：範圍刻意受限 | router 的 telemetry／FPS／NAT／sync 及非 TW／停用旗標 case 保持靜默，例如 7、8、11、136/137、148..150、158、264、312、365、378、385..387（157 另列，見下）。這不是完整的 Crash 收集服務、反作弊驗證或跨區功能。保存 dump 涉及隱私與容量政策；恢復其他區域功能前必須先核對對應 client flag。157 為客戶端防卡死回報（sub_50D681/sub_50F769：實體卡住超過 0x2710 ms 後回報，payload `u16 type(0\|1), u16 sub_62BECD(dword_8D1814, 0)（反作弊保護值，非使用者 id）, u16 slotIdx [, u16 count, count × (u16 x, u16 y)]`），位置狀態採客戶端權威、伺服器無需對帳，故靜默丟棄，非 telemetry。 |
+| 7 | 功能：範圍刻意受限 | router 的 telemetry／FPS／UDP peer／spawn／sync 及非 TW／停用旗標 case 保持靜默，例如 7、8、11、136/137、148..150、158、264、312、365、378、385..387（157 另列，見下）。這不是完整的 Crash 收集服務、反作弊驗證或跨區功能。保存 dump 涉及隱私與容量政策；恢復其他區域功能前必須先核對對應 client flag。157 為客戶端防卡死回報（sub_50D681/sub_50F769：實體卡住超過 0x2710 ms 後回報，payload `u16 type(0\|1), u16 sub_62BECD(dword_8D1814, 0)（反作弊保護值，非使用者 id）, u16 slotIdx [, u16 count, count × (u16 x, u16 y)]`），位置狀態採客戶端權威、伺服器無需對帳，故靜默丟棄，非 telemetry。（2026-12-11 覆核：`136`=FPS 遙測、`137`=**地圖／事件生成回報**（`sub_5FB44C` 全 8 呼叫點，非 NAT；見 `docs/03 §137`、`EXHAUSTIVE_INVENTORY §F-14`）、`148..150`=UDP peer 超時／斷線回報。） |
 | 8 | 資料：非原版完整營運內容 | `data/catalogs.ts` 內建地圖、商品、任務、售價、獎池與經濟為重建／示範配置；能對應資源不等於還原官方歷史營運資料。`extraMaps`、`extraShopItems`、packages、quests、gachaPool、eggPool 與 economy／settlement 可由外部 JSON 調整，不能任意把所有 Fx 檔案轉成可販售道具。 |
 | 9 | 驗證：外部限制 | 仍未以原版 Windows `CA.exe` 直接連線進行長時間負載實測，包含戰鬥、商城與廣場；仍需實機進行效能與崩潰測試，因為目前以 TypeScript 撰寫的 E2E TCP Client 模擬不能 100% 代表真實用戶端之所有怪異行為。 |
 | 10 | 常數：必須保留 | `config.ts` 的 protocol 34、TW nation、encStr keys，`codec/structs.ts` TW feature flags、封包寬度／sentinel／CP950 上限，屬協定契約。隨意外部化或改值會破壞位元組相容性，不是待移除硬編碼。 |
@@ -176,3 +176,10 @@
 - **S→C 331+Connect 逐 opcode 覆蓋實測**：全掃 backticked token（逗號分隔 `375, 376`、範圍語法 `39..45`）→ `1..381` **全數覆蓋**，缺席 17 個皆 ∈ 文件 50 空號（`210, 216..219, 223, 225, 236, 247, 265, 271, 307, 308, 321, 329, 360, 370`）；4 條相容 ack（`35/36/37/197`）皆在案。
 - **PACKET_PROTOCOL.md** 口徑一致（235／332／199／50 空號）；**本地 markdown 連結審計** **30 links / 0 斷鏈**。
 - **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**；**本輪無 src 行為變更**；本輪覆核期後段精確化文件空隙措辭（#93 修正，無內容錯誤）。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第十六輪全庫複核（2026-12-11 本輪）
+
+- **`C→S 137` 標注錯誤更正**：原「回報本機 UDP 端點／NAT 資訊」→ 二進位證據（`sub_5FB44C` L446664，全 8 呼叫點）為**地圖／事件／物件生成回報**；`docs/03 §137`／`router.ts` 註解／`EXHAUSTIVE_INVENTORY` §A 已更正並新增 §F-14；`docs/SERVER_AUDIT` #7 措辭同步；**行為不變**（私服生成權威、靜默 NO-OP）。FPS 遙測（136）與 UDP peer 回報（148/150）標注維持正確。
+- **UDP 實作覆核（`net/udp.ts` vs `docs/packets/08`）**：新增 `docs/packets/08 §6.4「本私服已落地的實作」`，逐條固化 inner payload 不透明轉發（`type=4` 消費、未定義 type 原樣轉發由 client `sub_675FE5` 丟棄）、outer drain 尾端 garbage 計 `bnb_udp_packets_dropped_total`、src/dst 雙端 TCP-IP＋同房間綁定、TTL/sweep/容量/PPS 上限、coalesced probe 幀逐 Op-5 幀服務、2 gauges＋6 counters 對照 `/metrics`。
+- **`S→C 127` 不發送**（決策記錄於 §F-14）：Relay 同房間綁定＋TTL sweep 已可剪枝端點；`sub_676292` 僅設 dead 標記，TW v34 未實機驗證跨局 slot 重用語義。
+- **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**；markdown 表格審計 OK；本地連結審計 OK（0 斷鏈）。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
