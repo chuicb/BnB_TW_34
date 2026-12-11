@@ -207,5 +207,5 @@ Relay -> C:
 ## 6. 伺服器實作建議（TypeScript / Bun）
 
 1. **登入 UDP 探測埠**：每個登入伺服器 TCP 埠（如 `3838`）旁綁定 `3839`（`port + 1`）；收到合法 `MTUDPBase` 幀 `[0x03, 0x00, 0x05, 0xa6]`（`CRC8(0, [0x03, 0x00, 0x05]) = 0xA6`）後，原 IP:Port 回傳 `[0x03, 0x00, 0x02, CRC8(0, [0x03, 0x00, 0x02])]`（即 **`03 00 02 b3`**）。
-2. **UDP Relay Server**：以 CA.exe 指紋 `[u32_be srcAuthKey][u32_be dstAuthKey]` 封裝外層 `MTUDPBase`（8-byte 路由頭）。**實作**：收到任一玩家 token 後，除 token 仍有效外，還要驗證來源 IP 與該 authKey 的**活躍 TCP session IP 一致**，並依 O(1) `sessionsByAuthKey` 找出同 channel/square 的同房間；僅當目的端 peer 亦已登錄、IP 有效、且同房間才剝除 8-byte 頭轉發。`type=4` keep-alive 僅用於註冊/刷新端點（不轉發），`4096 B` / max-16 outer frames 硬上限，per-authKey `maxUdpPacketsPerSec` 限流並驅逐過期/撤銷節點。
+2. **UDP Relay Server**：以 CA.exe 指紋 `[u32_be srcAuthKey][u32_be dstAuthKey]` 封裝外層 `MTUDPBase`（8-byte 路由頭）。**實作**：收到任一玩家 token 後，除 token 仍有效外，還要驗證來源 IP 與該 authKey 的**活躍 TCP session IP 一致**，並依 O(1) `sessionsByAuthKey` 找出同 channel/square 的同房間；僅當目的端 peer 亦已登錄、IP 有效、且同房間才剝除 8-byte 頭轉發。`type=4` keep-alive 僅用於註冊/刷新端點（不轉發），`4096 B` 硬上限（outer frame 數僅受 datagram 大小線性約束，無人為上限），per-authKey `maxUdpPacketsPerSec` 限流並驅逐過期/撤銷節點。
 3. **不依賴 UDP 做勝負判定**：BnB 關鍵事件（放水球、爆破、撿道具、包泡、戳破、結算）均經由 TCP（如 `C→S 107..113` / `S→C 140..151`）同步，UDP 僅負責高頻座標平滑插值。

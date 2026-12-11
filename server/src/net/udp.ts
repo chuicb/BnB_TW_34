@@ -39,13 +39,15 @@ export function decodeMtUdpFrame(frame: Uint8Array): Uint8Array | null {
 }
 
 /**
- * Decode all concatenated MTUDPBase frames inside a single UDP datagram (matching `sub_71E440` loop).
- * Stops at the first truncated or CRC-invalid tail; returns `null` when even the leading frame is invalid.
+ * Decode all concatenated MTUDPBase frames inside a single UDP datagram (matching the `sub_71E440`
+ * drain loop, which carries no count limit). Work is linear in `datagram.length`, which callers already
+ * bound to `MAX_UDP_DATAGRAM_BYTES`; decoding stops at the first truncated or CRC-invalid tail and
+ * returns `null` when even the leading frame is invalid.
  */
-export function decodeMtUdpFrames(datagram: Uint8Array, maxFrames = 16): Uint8Array[] | null {
+export function decodeMtUdpFrames(datagram: Uint8Array): Uint8Array[] | null {
   const frames: Uint8Array[] = [];
   let offset = 0;
-  while (offset < datagram.length && frames.length < maxFrames) {
+  while (offset < datagram.length) {
     const remaining = datagram.subarray(offset);
     if (remaining.length < 2) break;
     const frameLen = remaining[0]!;
@@ -65,7 +67,6 @@ export interface UdpHandle {
 
 // TW v34 clients never transmit UDP datagrams larger than 4 KiB (MTUDPBase's documented ceiling).
 const MAX_UDP_DATAGRAM_BYTES = 4096;
-const MAX_UDP_RELAY_FRAMES_PER_DATAGRAM = 16;
 
 const MAX_PROBE_IP_TRACKERS = 16_384;
 const PROBE_MAX_PPS_PER_IP = 60;
@@ -206,7 +207,7 @@ export async function startUdpRelay(
           return;
         }
         const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-        const frames = decodeMtUdpFrames(bytes, MAX_UDP_RELAY_FRAMES_PER_DATAGRAM);
+        const frames = decodeMtUdpFrames(bytes);
         if (!frames) {
           drop();
           return;
