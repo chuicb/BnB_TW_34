@@ -38,13 +38,20 @@ export function decodeMtUdpFrame(frame: Uint8Array): Uint8Array | null {
   return frame.slice(1, frameLen);
 }
 
+export interface DecodedMtUdpFrames {
+  /** Payloads of every valid leading MTUDPBase frame, in datagram order. */
+  frames: Uint8Array[];
+  /** Bytes of `datagram` consumed by valid frames. `consumedBytes < datagram.length` means the tail was truncated/CRC-invalid. */
+  consumedBytes: number;
+}
+
 /**
  * Decode all concatenated MTUDPBase frames inside a single UDP datagram (matching the `sub_71E440`
  * drain loop, which carries no count limit). Work is linear in `datagram.length`, which callers already
- * bound to `MAX_UDP_DATAGRAM_BYTES`; decoding stops at the first truncated or CRC-invalid tail and
- * returns `null` when even the leading frame is invalid.
+ * bound to `MAX_UDP_DATAGRAM_BYTES`; decoding stops at the first truncated or CRC-invalid tail.
+ * Returns `null` when even the leading frame is invalid.
  */
-export function decodeMtUdpFrames(datagram: Uint8Array): Uint8Array[] | null {
+export function decodeMtUdpFramesDetailed(datagram: Uint8Array): DecodedMtUdpFrames | null {
   const frames: Uint8Array[] = [];
   let offset = 0;
   while (offset < datagram.length) {
@@ -57,7 +64,11 @@ export function decodeMtUdpFrames(datagram: Uint8Array): Uint8Array[] | null {
     frames.push(remaining.slice(1, frameLen));
     offset += totalLen;
   }
-  return frames.length > 0 ? frames : null;
+  return frames.length > 0 ? { frames, consumedBytes: offset } : null;
+}
+
+export function decodeMtUdpFrames(datagram: Uint8Array): Uint8Array[] | null {
+  return decodeMtUdpFramesDetailed(datagram)?.frames ?? null;
 }
 
 export interface UdpHandle {
@@ -70,10 +81,13 @@ const MAX_UDP_DATAGRAM_BYTES = 4096;
 
 const MAX_PROBE_IP_TRACKERS = 16_384;
 const PROBE_MAX_PPS_PER_IP = 60;
+// A single probe is exactly 4 bytes; allow coalesced datagrams (a few concatenated frames) but bound CRC work.
+const MAX_PROBE_DATAGRAM_BYTES = 256;
 
 /**
  * Start Login UDP Probe responder on loginPort + 1 (default 3839).
- * Replies `03 00 02 b3` whenever a valid `03 00 05 a6` probe arrives, with bounded per-IP PPS throttling
+ * Replies `03 00 02 b3` whenever a valid `03 00 05 a6` probe arrives. Datagrams may carry coalesced
+ * MTUDPBase frames; every valid probe frame is served once, each charging the bounded per-IP PPS budget
  * (`60/s` default) to prevent UDP reflection/amplification floods.
  */
 export async function startLoginUdpProbe(
@@ -90,12 +104,16 @@ export async function startLoginUdpProbe(
       data(sock, buf, srcPort, srcAddr, flags) {
         // Kernel truncated the datagram (MSG_TRUNC): never attempt to parse a partial frame.
         if (flags?.truncated) return;
-        if (buf.byteLength < 4 || buf.byteLength > 256) return;
+        if (buf.byteLength < 4 || buf.byteLength > MAX_PROBE_DATAGRAM_BYTES) return;
         const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-        const payload = decodeMtUdpFrame(bytes);
-        if (!payload || payload.length < 2) return;
-        const op = (payload[0]! << 8) | payload[1]!;
-        if (op === 5) {
+        // Drain every valid frame in the datagram (a coalesced probe datagram must be fully served,
+        // not just its leading frame). Per-frame op=5 frames each charge the per-IP PPS budget.
+        const decoded = decodeMtUdpFramesDetailed(bytes);
+        if (!decoded) return;
+        for (const payload of decoded.frames) {
+          if (payload.length < 2) continue;
+          const op = (payload[0]! << 8) | payload[1]!;
+          if (op !== 5) continue;
           if (maxPpsPerIp > 0) {
             const now = Date.now();
             const ipKey = normIp(srcAddr) || "unknown";
@@ -103,7 +121,7 @@ export async function startLoginUdpProbe(
             if (entry && now >= entry.windowStartMs && now - entry.windowStartMs < 1_000) {
               if (entry.count >= maxPpsPerIp) {
                 if (world) world.metrics.udpProbeThrottled++;
-                return;
+                continue;
               }
               entry.count++;
             } else {
@@ -162,6 +180,8 @@ interface RelayPeer {
 }
 
 const MAX_UDP_RELAY_PEERS = 8192;
+// Same 15 s sweep cadence as the TCP/maintenance reaping timers (server.ts orphanReapTimer).
+const PEER_SWEEP_INTERVAL_MS = 15_000;
 
 /**
  * Byte-exact P2P UDP Relay matching CA.exe TW v34 (`CUDPPeer::sub_675A06` / `sub_71E510` /
@@ -224,19 +244,26 @@ export async function startUdpRelay(
         const drop = (): void => {
           if (world) world.metrics.udpPacketsDropped++;
         };
+        // Minimum valid relay datagram: frameLen(1) + 8-byte routing header + >=1 payload byte + CRC8(1).
         if (buf.byteLength < 11 || buf.byteLength > MAX_UDP_DATAGRAM_BYTES) {
           drop();
           return;
         }
         const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-        const frames = decodeMtUdpFrames(bytes);
-        if (!frames) {
+        const decoded = decodeMtUdpFramesDetailed(bytes);
+        if (!decoded) {
           drop();
           return;
         }
+        if (decoded.consumedBytes < bytes.length) {
+          // Trailing bytes were truncated/CRC-invalid; the valid frames below are still served, but count the anomaly.
+          drop();
+        }
+        const frames = decoded.frames;
         const now = Date.now();
         const srcIp = normIp(srcAddr);
         const relayOneFrame = (frameInner: Uint8Array): void => {
+          // Relay routing header is 8 bytes (2 x u32_be); anything shorter carries no payload.
           if (frameInner.length < 9) {
             drop();
             return;
@@ -414,7 +441,7 @@ export async function startUdpRelay(
         peersByAuthKey.delete(authKey);
       }
     }
-  }, 15_000);
+  }, PEER_SWEEP_INTERVAL_MS);
   cleanupTimer.unref();
 
   let closed = false;
