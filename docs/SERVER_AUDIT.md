@@ -226,3 +226,11 @@
 ## 第二十三輪全庫複核（2026-12-11 本輪）
 
 - **新角度：同步讀取／網路回應鏈 byte-cap 缺口再審**。① 新增 `src/util/file.ts` `readFileCappedSync`：fresh `statSync` size guard（`RangeError` on cap exceed），caps——text `4 MiB`（external config／schema.sql）、pack `.idx` `32 MiB`、font `.fft` `16 MiB`、deep-asset `.idd` whole-file `256 MiB`（authentic ≤86 MB）、工具 `.ssd` `4 MiB`；**所有直接 `readFileSync` 皆走此助手**（`parsePackIndex` 各呼叫點、`loadExternalConfigFile`、DB schema boot、`loadClientSsdAssets` #100 check-then-read race 也改為 cap-inside、deep audit `.idd`、font render／inspect／`.ssd` inspect）。② smoke probe HTTP response `res.text()` → `readSmokeResponseBodyCapped()`（streaming 1 MiB cap；cancel on overflow）。③ Phase 171/172 → **262 pass / 0 fail / 77,935 expects / 4 檔**；`tsc` **0 錯誤**；coverage **93.06% line / 96.08% function**；src LOC **36,298→36,384（38 檔）**、test LOC **47,863→47,898**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第二十四輪全庫複核（2026-12-11 本輪）
+
+- **新角度：ZIP/pack/decoder 的 in-function 資源上限再審**。#101 已統一 `readFileSync`，本輪補齊 reader/ZIP 層：
+  - **Central directory**：authentic `fx.idd.zip` 中央目錄極小；先前 `cdSize` 僅受實體 fileSize 限制 → 新增 `MAX_ZIP_CENTRAL_DIRECTORY_BYTES = 16 MiB`，超限 `RangeError`（避開 allocation）。
+  - **ZIP member 宣告 uncompressedSize**：deflate 不可由 compressedSize 推知；先前 `readPackEntriesRaw` 會信任 `Fx.idx`/`.idd.zip` 宣告 → 新增 member `uncompressedSize > 256 MiB` reject、`.idd` stat/total entries caps、slice length/total caps（皆 fail-fast 於 allocation 前）。
+  - **API in-memory defense**：`parsePackIndex` >32 MiB reject；`decodeSsdFile` input >64 MiB reject（先於 magic check）。
+  - 新增 Phase 173/174 sparse-file 回歸測試 → **268 pass / 0 fail / 77,945 expects / 4 檔**；`tsc` **0 錯誤**；coverage（lcov 重測）**93.01% line / 96.02% function**；src LOC **36,437（38 檔）**、test LOC **48,017**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
