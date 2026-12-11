@@ -16,6 +16,53 @@ import { ClientFrameCodec } from "../crypto/framing.ts";
 import { LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../net/udp.ts";
 import { formatUrlHost, stripIpv6Brackets } from "../util/net.ts";
 
+/** Maximum HTTP body accepted by the smoke probe before failing the check (1 MiB). */
+export const MAX_SMOKE_RESPONSE_BYTES = 1024 * 1024;
+
+/** Read an HTTP response body with a hard byte cap (cancels the stream instead of trusting Content-Length). */
+export async function readSmokeResponseBodyCapped(
+  res: Response,
+  maxBytes = MAX_SMOKE_RESPONSE_BYTES,
+): Promise<string> {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+    throw new RangeError(`Invalid HTTP response cap ${maxBytes}`);
+  }
+  const advertised = Number(res.headers.get("content-length") ?? 0);
+  if (Number.isFinite(advertised) && advertised > maxBytes) {
+    await res.body?.cancel();
+    throw new Error(`HTTP response exceeds ${maxBytes} B cap (content-length=${advertised})`);
+  }
+  if (!res.body) {
+    const fallback = await res.text();
+    if (fallback.length > maxBytes) throw new Error(`HTTP response exceeds ${maxBytes} B cap`);
+    return fallback;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error(`HTTP response exceeds ${maxBytes} B cap`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(out);
+}
+
 export interface SmokeProbeOptions {
   host: string;
   loginPort: number;
@@ -242,7 +289,7 @@ async function probeHttp(
     const headers: Record<string, string> = {};
     if (token) headers.authorization = `Bearer ${token}`;
     const res = await fetch(url, { signal: ac.signal, headers });
-    const body = await res.text();
+    const body = await readSmokeResponseBodyCapped(res);
     if (!res.ok) {
       return { name: label, ok: false, ms: roundMs(start), detail: `HTTP ${res.status}` };
     }

@@ -8,6 +8,7 @@ import { buildClientChannels, channelWireIdentity } from "../src/codec/channelId
 import { encodeCp950, hasUnencodableCp950, truncateCp950 } from "../src/codec/cp950.ts";
 import { oleDateToUnixMs, PacketReader, PacketWriter, unixMsToOleDate } from "../src/codec/packet.ts";
 import { decodeSmartStream, SmartStreamReader, SmartStreamWriter, MAX_SSD_FILE_BYTES } from "../src/codec/smartStream.ts";
+import { readFileCappedSync, MAX_TEXT_FILE_BYTES } from "../src/util/file.ts";
 import {
   buildSlotAccessoryFromInventory,
   clampCoupleRingLevel,
@@ -133,7 +134,7 @@ import {
   startLoginUdpProbe,
   startUdpRelay,
 } from "../src/net/udp.ts";
-import { formatSmokeReport, parseSmokeCliArgs, resolveProbeHost, runSmokeProbe } from "../src/tools/smokeProbe.ts";
+import { formatSmokeReport, parseSmokeCliArgs, readSmokeResponseBodyCapped, resolveProbeHost, runSmokeProbe, MAX_SMOKE_RESPONSE_BYTES } from "../src/tools/smokeProbe.ts";
 import { parseMakeMultisvrArgs, parseMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
 import { type RunningServer, startBnbServer } from "../src/server.ts";
 import type { WorldState } from "../src/state/world.ts";
@@ -45872,5 +45873,39 @@ describe("Phase 170: .ssd startup read cap (MAX_SSD_FILE_BYTES)", () => {
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Phase 171: capped file-read utility", () => {
+  test("oversized file is rejected by fresh statSync before allocation; small file reads exact bytes", () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "bnb-capped-read-"));
+    try {
+      const bigPath = join(tmpDir, "huge.json");
+      writeFileSync(bigPath, Buffer.alloc(0));
+      truncateSync(bigPath, MAX_TEXT_FILE_BYTES + 1);
+      expect(() => readFileCappedSync(bigPath, MAX_TEXT_FILE_BYTES, "huge.json")).toThrow(RangeError);
+      expect(() => readFileCappedSync(bigPath, MAX_TEXT_FILE_BYTES, "huge.json")).toThrow("exceeds");
+
+      const okPath = join(tmpDir, "ok.json");
+      const okBytes = Buffer.from('{"motd":"ok"}', "utf8");
+      writeFileSync(okPath, okBytes);
+      expect(readFileCappedSync(okPath, MAX_TEXT_FILE_BYTES, "ok.json").equals(okBytes)).toBeTrue();
+      expect(() => readFileCappedSync(okPath, -1)).toThrow(RangeError);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Phase 172: smoke probe HTTP responses are byte-capped", () => {
+  test("bounded reader returns small text and rejects oversized streams", async () => {
+    const small = new Response("ok", { status: 200 });
+    expect(await readSmokeResponseBodyCapped(small)).toBe("ok");
+
+    const huge = new Response(new Uint8Array(MAX_SMOKE_RESPONSE_BYTES + 1), {
+      status: 200,
+      headers: { "content-length": String(MAX_SMOKE_RESPONSE_BYTES + 1) },
+    });
+    await expect(readSmokeResponseBodyCapped(huge)).rejects.toThrow("cap");
   });
 });

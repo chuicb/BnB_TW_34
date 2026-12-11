@@ -2,7 +2,7 @@
  * Shared in-memory runtime world state across Login, Channel/Game, Shop/Market, and Square services.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { buildClientChannels } from "../codec/channelIdentity.ts";
 import { effectiveSquareCapacity, MAX_SQUARE_PLAYER_SLOTS } from "../codec/clientLimits.ts";
@@ -41,6 +41,7 @@ import {
 import type { CharacterRow, GameDatabase } from "../db/database.ts";
 import type { ClientSession, ExchangeOffer } from "../net/session.ts";
 import { type Logger, createLogger } from "../util/logger.ts";
+import { readFileCappedSync, MAX_PACK_INDEX_BYTES } from "../util/file.ts";
 
 export const AUTH_TOKEN_TTL_MS = 86_400_000; // 24 hours
 /** Hard ceiling on cached auth tokens to prevent unbounded memory growth under login floods. */
@@ -1706,7 +1707,7 @@ export function loadFxMapIndexTable(assetsDir: string): Map<string, number> {
   const idxPath = join(trimmed, "Fx.idx");
   if (!existsSync(idxPath)) return out;
   try {
-    const index = parsePackIndex(readFileSync(idxPath), PACK_KEY_FX);
+    const index = parsePackIndex(readFileCappedSync(idxPath, MAX_PACK_INDEX_BYTES, "Fx.idx"), PACK_KEY_FX);
     let mapIdx = 0;
     for (const e of index.entries) {
       const normalized = e.name.replace(/\\/g, "/");

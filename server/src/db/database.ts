@@ -3,7 +3,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
   computeCoupleRingLevel,
@@ -12,6 +12,7 @@ import {
   TW_TZ_OFFSET_MS,
 } from "../codec/structs.ts";
 import { DEFAULT_STARTER_ITEMS } from "../config.ts";
+import { readFileCappedSync, MAX_TEXT_FILE_BYTES } from "../util/file.ts";
 
 export const MAX_U32 = 0xffffffff;
 /** Current SQLite schema/migration version recorded in `schema_meta(key='schema_version')`. */
@@ -295,7 +296,7 @@ export class GameDatabase {
     // guilds.master_id intentionally has no ON DELETE action (deleteAccount pre-checks it).
     this.db.exec("PRAGMA foreign_keys = ON;");
     const schemaPath = join(import.meta.dir, "schema.sql");
-    this.db.exec(readFileSync(schemaPath, "utf8"));
+    this.db.exec(readFileCappedSync(schemaPath, MAX_TEXT_FILE_BYTES, "database schema").toString("utf8"));
     this.runMigrations();
     if (opts?.seedWelcomeCoupon !== false) {
       this.seedDefaults();

@@ -4,7 +4,7 @@
  * without editing TypeScript source files. Fails loudly with descriptive errors on invalid data.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileCappedSync, MAX_TEXT_FILE_BYTES } from "../util/file.ts";
 import { MAX_CLIENT_CHANNELS } from "../codec/channelIdentity.ts";
 import { MAX_SQUARE_PLAYER_SLOTS } from "../codec/clientLimits.ts";
 import { validateCoupleRingThresholds, validateGuildTierThresholds } from "../codec/structs.ts";
@@ -1083,6 +1083,6 @@ export function loadExternalConfigFile(
   defaultSquarePort: number,
   opts?: ExternalConfigParseOptions,
 ): ExternalConfigData {
-  const raw = readFileSync(filePath, "utf8");
+  const raw = readFileCappedSync(filePath, MAX_TEXT_FILE_BYTES, "external config").toString("utf8");
   return parseExternalConfigJson(raw, defaultChannelPort, defaultSquarePort, opts);
 }
