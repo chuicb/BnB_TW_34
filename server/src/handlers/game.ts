@@ -172,10 +172,12 @@ function allocItemBoxObjId(room: GameRoom): number {
     if (oldest !== undefined) room.activeItemBoxIds.delete(oldest);
   }
 
-  // Probe starting from nextBombId % 249 + 1
+  // Probe starting from nextBombId % 249 + 1. Advance a local counter instead of consuming
+  // `allocRoomObjId` per probe: up to 248 slots may be in use, so burning the shared bomb
+  // counter up to 249 times per allocation would starve unrelated object-id consumers.
   let id = ((allocRoomObjId(room) - 1) % cap) + 1;
   while (room.activeItemBoxIds.has(id)) {
-    id = ((allocRoomObjId(room) - 1) % cap) + 1;
+    id = (id % cap) + 1;
   }
   room.activeItemBoxIds.add(id);
   return id;

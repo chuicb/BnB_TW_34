@@ -93,7 +93,7 @@ export interface ParsedOggVorbisHeader {
 
 const MAX_SPRITE_FRAMES = 65_536;
 const MAX_SPRITE_ATLASES = 65_536;
-const MAX_SPRITE_PIXELS = 4096 * 4096;
+export const MAX_SPRITE_PIXELS = 4096 * 4096;
 /**
  * Hard cap on nearest-neighbor upscaled output pixels (bytes = px*4). Generous headroom for the
  * largest legitimate CLI renders (512-char FFT text at 16x ≈ 44M px); blocks accidental
@@ -1296,6 +1296,13 @@ export function compositeLayeredSpriteV2AlignedFrames(
   }
   const width = hasNonEmpty ? Math.max(1, maxX - minX) : 1;
   const height = hasNonEmpty ? Math.max(1, maxY - minY) : 1;
+  // Bound the per-frame canvas before allocating: `hotX`/`hotY` are unvalidated int32 values,
+  // so hostile/corrupt layer pairs could otherwise demand multi-gigabyte canvases. Mirrors the
+  // `MAX_SPRITE_PIXELS` guard in `decodeSpriteV2AlignedFrames` (frame extents themselves are
+  // crop-bounded only once an atlas is decoded, which happens after this allocation).
+  if (width * height > MAX_SPRITE_PIXELS) {
+    throw new RangeError(`Layered aligned sprite canvas exceeds limit: ${width}x${height} (max ${MAX_SPRITE_PIXELS} px)`);
+  }
   const anchorX = hasNonEmpty ? -minX : 0;
   const anchorY = hasNonEmpty ? -minY : 0;
 

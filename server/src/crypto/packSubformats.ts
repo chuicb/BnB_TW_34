@@ -44,6 +44,7 @@ import {
 import {
   type DecodedAlignedSpriteFrames,
   type DecodedRgbaImage,
+  MAX_SCALED_PIXELS,
   compositeLayeredSpriteV2AlignedFrames,
   decodeSpriteV2AlignedFrames,
   decodeSpriteV2Atlas,
@@ -1244,6 +1245,13 @@ export async function renderMapTexturedFromAssets(
     if (!frame || frame.width <= 0 || frame.height <= 0) return null;
     const atlas = holder.parsed.atlases[frame.atlasIndex];
     if (!atlas) return null;
+    // Defense-in-depth: reject crops that exceed the atlas before allocating `frame.width * frame.height * 4`
+    // (frame bounds are unvalidated int32 diffs; `decodeSpriteV2Frame` applies the same check).
+    if (frame.left < 0 || frame.top < 0 || frame.right > atlas.width || frame.bottom > atlas.height) {
+      throw new RangeError(
+        `FX frame #${safeIdx} crop [${frame.left},${frame.top}..${frame.right},${frame.bottom}] exceeds atlas ${atlas.width}x${atlas.height}`,
+      );
+    }
     let atlasRgba = holder.atlasCache.get(frame.atlasIndex);
     if (!atlasRgba) {
       atlasRgba = decodeSpriteV2Atlas(holder.plain, atlas);
@@ -1471,6 +1479,13 @@ export async function renderMapAnimatedFromAssets(
     if (!frame || frame.width <= 0 || frame.height <= 0) return null;
     const atlas = holder.parsed.atlases[frame.atlasIndex];
     if (!atlas) return null;
+    // Defense-in-depth: reject crops that exceed the atlas before allocating `frame.width * frame.height * 4`
+    // (frame bounds are unvalidated int32 diffs; `decodeSpriteV2Frame` applies the same check).
+    if (frame.left < 0 || frame.top < 0 || frame.right > atlas.width || frame.bottom > atlas.height) {
+      throw new RangeError(
+        `FX frame #${safeIdx} crop [${frame.left},${frame.top}..${frame.right},${frame.bottom}] exceeds atlas ${atlas.width}x${atlas.height}`,
+      );
+    }
     let atlasRgba = holder.atlasCache.get(frame.atlasIndex);
     if (!atlasRgba) {
       atlasRgba = decodeSpriteV2Atlas(holder.plain, atlas);
@@ -3857,6 +3872,18 @@ export function composeAlignedFramesToSheet(
   if (frames.length === 0) {
     throw new Error("Cannot build sprite sheet from 0 frames");
   }
+  if (
+    !Number.isInteger(cellWidth) ||
+    !Number.isInteger(cellHeight) ||
+    cellWidth < 1 ||
+    cellHeight < 1 ||
+    cellWidth * cellHeight > MAX_SCALED_PIXELS
+  ) {
+    throw new RangeError(`Invalid sprite sheet cell size: ${cellWidth}x${cellHeight} (expected integers >= 1, area <= ${MAX_SCALED_PIXELS} px)`);
+  }
+  if (colsOpt !== undefined && (!Number.isInteger(colsOpt) || colsOpt < 1)) {
+    throw new RangeError(`Invalid --cols grid size: ${colsOpt} (expected an integer >= 1)`);
+  }
   const cols = Math.max(
     1,
     Math.min(frames.length, colsOpt ?? Math.ceil(Math.sqrt(frames.length))),
@@ -3864,6 +3891,11 @@ export function composeAlignedFramesToSheet(
   const rows = Math.ceil(frames.length / cols);
   const width = cols * cellWidth;
   const height = rows * cellHeight;
+  // Fail with a clear error instead of an opaque typed-array-length overflow / multi-GB allocation
+  // when callers pass an extreme grid (e.g. `--cols 256` on gigantic aligned frames).
+  if (width * height > MAX_SCALED_PIXELS) {
+    throw new RangeError(`Sprite sheet exceeds pixel budget: ${width}x${height} (max ${MAX_SCALED_PIXELS} px)`);
+  }
   const rgba = new Uint8Array(width * height * 4);
   const rowBytes = cellWidth * 4;
   for (let i = 0; i < frames.length; i++) {
