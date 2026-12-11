@@ -152,3 +152,11 @@
 - **git fsck 現況如實記載**：`git fsck --full` exit **0**，出現 **2 個 dangling blob**（`e2f01a0…`＝盤點文件舊版、`39351d5…`＝根 README 舊版；抽驗均為文件、無憑證）——不擅改 `.git`（清理需使用者裁定；#64 曾有 75 個、#52 時為空）。
 - **對帳複驗**：`.env.example` 52 ↔ src 55 token −3 TS 常數 = 52 ↔ README env 表 51 列（`BNB_PUBLIC_HOST` 別名併列）一致；tracked binary 全為客戶端二進位；CRLF **0**；`bun install --frozen-lockfile` 8 installs 無變更；`admin --help` **44**；無未用相依；compose/Dockerfile **0 憑證**。
 - **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**；`--coverage` **93.58% line / 95.70% function**（雙跑一致）；本輪**無 src 行為變更**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第十三輪全庫複核（2026-12-11 本輪）
+
+- **CA.exe/CA.exe.c 檔案級實測**：`CA.exe` `5,244,882` B ✓；`CA.exe.c` `796,228` 行 ✓；`//----- (addr)` marker **32,625** ✓ ＝ **32,615** 有函式本體＋**10** 個 Hex-Rays `#error`「call analysis failed」樁（如 `6541A6` funcsize=9）；`L<n>` 最大 715,171／`CA.exe.c:<line>` 最大 711,767（皆 ≤ 796,228）✓。**修正 1 處文件事實錯誤**：`00_INDEX.md`／`PACKET_PROTOCOL.md`「32,625 個函式」→ 改寫為 marker 口徑（32,615 本體＋10 樁）。
+- **`inspect-assets --deep` 重跑全綠、與文件逐項一致 0 漂移**：12,351/12,351 外層 CRC（576/576 加密）、570/570 地圖、213/213 腳本、11,452 Sprite v2（125,857 影格／94,521 Atlas）、275/275 Ogg（5,514/5,514 頁）、25/25 JPEG、4,239 ObjectTable 葉／8,488/8,886 可播狀態（2,915 雙層）／79,807 步、973/973 `mapTileLeavesOk`、40/40 固定道具（3,852 放置）、61/63 dropOverrides（同 2 筆原版拼字 `Factory90:IItem/ItemBomb`／`mine98:BoxFixedItem`）、PACK0001 12→46/46＋36/36 sprites＋10/10 ObjectTable＋20/20 雙層可播、5/5 Cx*.fft、4/4 .ssd、`xmlInitNation=taiwan`、`fxLangKeys=579`、`clientStringCount=4,920`、`tileInfoCount=1,589`。
+- **`sub_` 引用終局對帳**（裸＋表格逸出、大小寫正規化）：docs 共 **944** 個唯一 `sub_` 引用；**934** 個對到 `CA.exe.c` marker；**10** 個無 marker——即 7 個 Fabricated 歷史更正註記（`4d9578`/`4d976a`/`4d9842`/`5027de`/`5d2411`/`5d4e3a`/`5d68b3`）＋ 3 個 Phase 177 刻意保留註記（`542a5b`/`655101`/`591adf`），**與文件記載集合完全一致**（舊「934 唯一引用」為裸形不計逸出口徑）。
+- **其他實測**：`multisvr.ssd --inspect` **16 組 TW 登入端點**（8×3838＋8×3848）✓；`export-map-catalog` **570/570** ✓；`EmoTE.idd` `86,922,520` B ✓；CI 結構完整（`permissions`／`concurrency`／SHA 釘選）✓。
+- **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**；`--coverage` **93.58% line / 95.70% function**；本輪**僅 docs 兩處措辭修正，無 src 行為變更**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
