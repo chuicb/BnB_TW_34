@@ -84,8 +84,10 @@ import {
   encodeShopStockStream,
   expandPackageItems,
   isValidEquipSlotForCategory,
+  compileChatFilter,
   itemCategoryToMarketTab,
   loadClientSsdAssets,
+  MAX_CHAT_FILTER_TERMS,
   MAX_PACKAGE_EXPAND_DEPTH,
   MAX_PACKAGE_EXPAND_ITEMS,
   MAX_WEIGHTED_POOL_ENTRIES,
@@ -46057,5 +46059,20 @@ describe("Phase 175: runtime config banner/token safety bounds", () => {
       if (savedMotd === undefined) delete process.env.BNB_MOTD; else process.env.BNB_MOTD = savedMotd;
       if (savedToken === undefined) delete process.env.BNB_METRICS_TOKEN; else process.env.BNB_METRICS_TOKEN = savedToken;
     }
+  });
+});
+
+describe("Phase 176: chat-filter compile cost cap & chargeUrl credential rejection", () => {
+  test("distinct filter phrases retain at most MAX_CHAT_FILTER_TERMS and compile safely", () => {
+    const patterns = Array.from({ length: MAX_CHAT_FILTER_TERMS + 80 }, (_, i) => `phrase-${i}`);
+    const filter = compileChatFilter(patterns);
+    expect(filter).not.toBeNull();
+    expect(filter!.source.split("|").length).toBeLessThanOrEqual(MAX_CHAT_FILTER_TERMS);
+    expect(filter!.test("phrase-591")).toBe(true);
+  });
+
+  test("chargeUrl with embedded userinfo is rejected even when otherwise safe https", () => {
+    expect(() => validateChargeUrl("https://user:pass@pay.example.com/charge")).toThrow(/credentials/);
+    expect(() => validateChargeUrl("https://pay.example.com/charge")).not.toThrow();
   });
 });

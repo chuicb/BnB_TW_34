@@ -238,3 +238,7 @@
 ## 第二十五輪全庫複核（2026-12-11 本輪）
 
 - **新角度：runtime config 中「會被廣播/雜湊」的字串缺少上限再審**。① `BNB_MOTD`／programmatic `motd` 先前可為任意長度且可含 ASCII control chars（JSON config 雖檢查，env 路徑繞過）→ 新增 `MAX_MOTD_CHARS = 240`＋`validateMotd()`，env/override/default 皆檢查。② `BNB_METRICS_TOKEN`／programmatic `metricsToken` 先前僅 `trim()`→ 新增 `MAX_METRICS_TOKEN_CHARS = 256`＋`validateMetricsToken()`，避免對任意長度 provided token 反覆 SHA-256。③ `.env.example` 補充 MOTD/token caps；`server/README` env table 同步；Phase 175 → **269 pass / 0 fail / 77,953 expects / 4 檔**；`tsc` **0 錯誤**；coverage（lcov 重測）**93.02% line / 96.02% function**；src LOC **36,468**、test LOC **48,048**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第二十六輪全庫複核（2026-12-11 本輪）
+
+- **新角度：operator-supplied 非機密字串被廣播/shell 開啟時的低級但真實洩漏再審**。① `BNB_CHARGE_URL`／config `chargeUrl` 先前允許 `https://user:pass@host/...` 內嵌 credential，該 URL 會廣播給每個客戶端 → `validateChargeUrl()` 拒絕 `parsed.username || parsed.password`。② `filterstr.ssd` 聊天過濾先前可編譯成任意大的 alternation regex → `compileChatFilter()` 新增 `MAX_CHAT_FILTER_TERMS = 512`／`MAX_CHAT_FILTER_TOTAL_CHARS = 32 KiB` 截斷。③ `.env.example` 既有 `BNB_MOTD`／token 補充；server README env table 同步；Phase 176 → **271 pass / 0 fail / 77,958 expects / 4 檔**；`tsc` **0 錯誤**；coverage（lcov 重測）**93.02% line / 96.02% function**；src LOC **36,482**、test LOC **48,065**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。

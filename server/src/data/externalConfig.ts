@@ -353,6 +353,9 @@ export function validateChargeUrl(raw: string, label = "chargeUrl"): string {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(`${label} must use http:// or https:// protocol`);
   }
+  if (parsed.username || parsed.password) {
+    throw new Error(`${label} must not contain embedded credentials (user:password@host)`);
+  }
   return raw;
 }
 

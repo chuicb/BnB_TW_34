@@ -37,8 +37,8 @@ Clean-room server implementation matching the `CA.exe` (爆爆王 / Crazy Arcade
 cd server
 bun install
 bun run typecheck   # TypeScript 7.1 strict check
-bun test            # Full unit + end-to-end simulated-client suite (269 passing tests, 77,953 expect() calls, 4 files, re-verified 2026-12-11)
-bun test --coverage # Same suite with coverage instrumentation (93.02% line / 96.02% function; 269 passing, re-verified 2026-12-11)
+bun test            # Full unit + end-to-end simulated-client suite (271 passing tests, 77,958 expect() calls, 4 files, re-verified 2026-12-11)
+bun test --coverage # Same suite with coverage instrumentation (93.02% line / 96.02% function; 271 passing, re-verified 2026-12-11)
 bun run start       # Launch all 6 services
 ```
 
@@ -75,7 +75,7 @@ bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.
 | `BNB_SEED_WELCOME_COUPON` | `true` (`false` in Docker) | Seed default `WELCOME2026` coupon on startup |
 | `BNB_ASSETS_DIR` | `..` | Directory of client `.ssd` / `.idx` files for `C→S 0` hot-sync & validation (empty/whitespace falls back to `..`; point to an empty folder to disable, or pass `assetsDir: ""` programmatically) |
 | `BNB_CONFIG_FILE` | *(empty)* | Optional external JSON config override file (`economy`, `settlement`, `rateLimits`, `starterItems`, `channels`, extra catalogs, `gachaPool`, `eggPool`, `guildTierThresholds`; see `config.example.json`) |
-| `BNB_CHARGE_URL` | *(empty)* | Optional safe `http(s)` cash-charge URL passed in `S→C 16` / `S→C 224` |
+| `BNB_CHARGE_URL` | *(empty)* | Optional safe `http(s)` cash-charge URL passed in `S→C 16` / `S→C 224` (max 256 chars, no whitespace/quotes/shell chars; embedded `user:pass@host` rejected) |
 | `BNB_AUTO_REGISTER` | `true` (`false` in Docker) | Auto-create account on first login (`false` to require explicit registration) |
 | `BNB_ALLOW_BEANFUN_AUTO_LOGIN` | `true` (`false` in Docker) | Allow passwordless `C→S 4` Beanfun auto-login/registration (`false` recommended on public servers) |
 | `BNB_MAX_LOGINS_PER_IP_WINDOW` | `0` (`30` in Docker) | Per-IP total `C→S 2/29/31` Argon2id login attempts per `loginWindowMs` (`0` = unlimited; `1..100000`) |
