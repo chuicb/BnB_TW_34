@@ -23,9 +23,11 @@ import {
   validateJpegStructure,
   validateOggPagesCrc,
   composeAlignedFramesToSheet,
+  compositeLayeredSpriteV2AlignedFrames,
   MAX_FFT_TEXT_CODE_UNITS,
   MAX_MAP_RENDER_PIXELS,
   MAX_SCALED_PIXELS,
+  MAX_SPRITE_PIXELS,
   compositeTexturedMapToRgba,
   hlsToRgbBnb,
   resolveBnbPlayerColor,
@@ -166,6 +168,85 @@ describe("Phase 178: defensive pixel/code-unit budgets for renderers & upscaler 
     expect(() => scaleRgbaNearest(big, 16)).toThrow(String(MAX_SCALED_PIXELS)); // error message carries the configured cap
     const ok = { width: 8, height: 8, rgba: new Uint8Array(8 * 8 * 4) };
     expect(scaleRgbaNearest(ok, 16).width).toBe(128); // small inputs still scale fine
+  });
+});
+
+describe("Phase 179: canvas budget for layered composite & sprite-sheet grid (defense-in-depth)", () => {
+  /** Build a synthetic Sprite v2 container with `frameSpecs` (hotX/hotY pairs), one 1x1 empty atlas. */
+  function buildCompositeSprite(frameSpecs: ReadonlyArray<{ hotX: number; hotY: number }>): Uint8Array {
+    const frameCount = frameSpecs.length;
+    const headerAndTables = 16 + 8 + frameCount * 48 + 4;
+    const buf = new Uint8Array(headerAndTables);
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(0, frameCount, true); // frameCount
+    dv.setUint32(4, 2, true); // version = 2
+    dv.setUint32(8, 1, true); // atlasCount
+    dv.setUint32(12, 0, true); // reserved
+    dv.setUint32(16, 1, true); // atlas height (CA.exe stores height first)
+    dv.setUint32(20, 1, true); // atlas width
+    let pos = 24;
+    for (const spec of frameSpecs) {
+      dv.setInt32(pos + 0, spec.hotX, true);
+      dv.setInt32(pos + 4, spec.hotY, true);
+      dv.setInt32(pos + 8, -1, true); // flag
+      dv.setInt32(pos + 12, 0, true); // atlasIndex
+      dv.setInt32(pos + 16, 0, true); // left
+      dv.setInt32(pos + 20, 0, true); // top
+      dv.setInt32(pos + 24, 1, true); // right
+      dv.setInt32(pos + 28, 1, true); // bottom
+      dv.setInt32(pos + 32, 1, true); // canvasWidth
+      dv.setInt32(pos + 36, 1, true); // canvasHeight
+      dv.setInt32(pos + 40, 0, true); // trimX
+      dv.setInt32(pos + 44, 0, true); // trimY
+      pos += 48;
+    }
+    dv.setUint32(pos, 0, true); // atlas dataLength = 0 (empty encoding)
+    return buf;
+  }
+
+  test("compositeLayeredSpriteV2AlignedFrames rejects extents beyond MAX_SPRITE_PIXELS before allocating", () => {
+    // Four 1x1 frames planted at the extreme corners of the hotX/hotY range: the union canvas is
+    // 46001x46001 px (~2.1 gigapixels) — must throw the clear budget error, not a 8.6 GB allocation.
+    const hostile = buildCompositeSprite([
+      { hotX: 23000, hotY: 23000 },
+      { hotX: -23000, hotY: 23000 },
+      { hotX: 23000, hotY: -23000 },
+      { hotX: -23000, hotY: -23000 },
+    ]);
+    expect(() => compositeLayeredSpriteV2AlignedFrames(hostile, null)).toThrow(RangeError);
+    expect(() => compositeLayeredSpriteV2AlignedFrames(hostile, null)).toThrow(/exceeds limit/);
+    expect(() => compositeLayeredSpriteV2AlignedFrames(hostile, null)).toThrow(String(MAX_SPRITE_PIXELS));
+  });
+
+  test("compositeLayeredSpriteV2AlignedFrames still composites small layer pairs", () => {
+    const small = buildCompositeSprite([{ hotX: 0, hotY: 0 }, { hotX: -1, hotY: -1 }]);
+    const out = compositeLayeredSpriteV2AlignedFrames(small, null);
+    expect(out.frameCount).toBe(2);
+    expect(out.width).toBe(2);
+    expect(out.height).toBe(2);
+    expect(out.frames.length).toBe(2);
+    expect(out.frames[0]!.length).toBe(out.width * out.height * 4);
+  });
+
+  test("composeAlignedFramesToSheet rejects over-budget grids, cells, and non-integer colsOpt", () => {
+    const tiny = new Uint8Array(4);
+    const frames = Array.from({ length: 256 }, () => tiny);
+    // 256 cols x 1024px cells = 262144px wide; rows=1 -> over MAX_SCALED_PIXELS before allocation.
+    expect(() => composeAlignedFramesToSheet(1024, 1024, frames, 256)).toThrow(RangeError);
+    expect(() => composeAlignedFramesToSheet(1024, 1024, frames, 256)).toThrow(/pixel budget/);
+    expect(() => composeAlignedFramesToSheet(1024, 1024, frames, 256)).toThrow(String(MAX_SCALED_PIXELS));
+    // Invalid cell dimensions fail with a clear message instead of an opaque typed-array length error.
+    expect(() => composeAlignedFramesToSheet(0, 1, frames, 1)).toThrow(RangeError);
+    expect(() => composeAlignedFramesToSheet(1.5, 1, frames, 1)).toThrow(RangeError);
+    // Non-integer / non-positive colsOpt fails fast.
+    expect(() => composeAlignedFramesToSheet(1, 1, frames, 2.5)).toThrow(RangeError);
+    expect(() => composeAlignedFramesToSheet(1, 1, frames, 0)).toThrow(RangeError);
+    // Small grids still compose normally.
+    const ok = composeAlignedFramesToSheet(2, 2, [new Uint8Array(16), new Uint8Array(16)], 2);
+    expect(ok.cols).toBe(2);
+    expect(ok.rows).toBe(1);
+    expect(ok.width).toBe(4);
+    expect(ok.height).toBe(2);
   });
 });
 
