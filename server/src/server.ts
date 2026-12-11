@@ -369,17 +369,24 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
               if (url.pathname === "/health" || url.pathname === "/healthz") {
                 const snap = world.getMetricsSnapshot();
                 const isDraining = draining || stopped;
-                return Response.json(
-                  {
-                    status: isDraining ? "draining" : snap.status,
-                    protocolVersion: PROTOCOL_VERSION,
-                    uptimeSec: snap.uptimeSec,
-                    sessions: snap.sessions,
-                    rooms: snap.rooms,
-                    activeMatches: snap.activeMatches,
-                  },
-                  { status: isDraining ? 503 : 200, headers: securityHeaders },
-                );
+                // Liveness payload is minimal for unauthenticated callers; operational detail (uptime/sessions/rooms/
+                // activeMatches) requires the same Bearer token as /metrics when one is configured. The probe surface
+                // needed by Docker HEALTHCHECK / load balancers (`status` + `protocolVersion`) stays unauthenticated.
+                const includeDetail = !metricsTokenDigest || isMetricsAuthorized(req);
+                const body = includeDetail
+                  ? {
+                      status: isDraining ? "draining" : snap.status,
+                      protocolVersion: PROTOCOL_VERSION,
+                      uptimeSec: snap.uptimeSec,
+                      sessions: snap.sessions,
+                      rooms: snap.rooms,
+                      activeMatches: snap.activeMatches,
+                    }
+                  : {
+                      status: isDraining ? "draining" : snap.status,
+                      protocolVersion: PROTOCOL_VERSION,
+                    };
+                return Response.json(body, { status: isDraining ? 503 : 200, headers: securityHeaders });
               }
               if (url.pathname === "/metrics") {
                 if (!isMetricsAuthorized(req)) {
@@ -403,18 +410,22 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
           })
         : null;
 
-    // Always reap orphaned empty rooms, stale reservations, auth tokens & rate-limit maps independent of idleTimeoutMs.
-    orphanReapTimer = setInterval(() => {
-      const now = Date.now();
-      world.reapOrphanRooms(SQUARE_RESERVATION_TTL_MS, now, (rm) => {
-        broadcastRoomDelete(world, rm.channelId, rm.roomId, rm.roomKey);
-      });
-      world.pruneStaleAuthTokens(now);
-      world.pruneRateLimitTrackers(now);
-      pruneExpiredDominoes(world, now);
-      sweepIdleRoomHosts(world, now);
-    }, 15_000);
-    orphanReapTimer.unref();
+    // Reap orphaned empty rooms, stale reservations, auth tokens & rate-limit maps independent of idleTimeoutMs.
+    // Interval is operator-tunable (`BNB_ORPHAN_REAP_INTERVAL_MS` / `server.orphanReapIntervalMs`, default 15s; 0 = disabled).
+    orphanReapTimer =
+      config.orphanReapIntervalMs > 0
+        ? setInterval(() => {
+            const now = Date.now();
+            world.reapOrphanRooms(SQUARE_RESERVATION_TTL_MS, now, (rm) => {
+              broadcastRoomDelete(world, rm.channelId, rm.roomId, rm.roomKey);
+            });
+            world.pruneStaleAuthTokens(now);
+            world.pruneRateLimitTrackers(now);
+            pruneExpiredDominoes(world, now);
+            sweepIdleRoomHosts(world, now);
+          }, Math.max(1_000, config.orphanReapIntervalMs))
+        : null;
+    orphanReapTimer?.unref();
 
     idleTimer =
       config.idleTimeoutMs > 0

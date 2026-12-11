@@ -1,5 +1,5 @@
 {
-  "_comment": "Optional root keys omitted below: 'server' (33 non-secret runtime overrides, incl. strictMapTileValidation/strictStartValidation/allowBeanfunAutoLogin/maxLoginsPerIpWindow), 'welcomeCoupon' ({code,itemId,quantity,days,maxUses}), 'channels' (array overriding default 4 channels), and 'extraMaps' (array merging onto DEFAULT_MAPS; checked against Fx.idx; generate all 570 maps via `adminCli export-map-catalog`).",
+  "_comment": "Optional root keys omitted below: 'server' (34 non-secret runtime overrides, incl. strictMapTileValidation/strictStartValidation/allowBeanfunAutoLogin/maxLoginsPerIpWindow), 'welcomeCoupon' ({code,itemId,quantity,days,maxUses}), 'channels' (array overriding default 4 channels), and 'extraMaps' (array merging onto DEFAULT_MAPS; checked against Fx.idx; generate all 570 maps via `adminCli export-map-catalog`).",
   "motd": "歡迎來到爆爆王 TW v34 自訂伺服器！",
   "chargeUrl": "",
   "economy": {

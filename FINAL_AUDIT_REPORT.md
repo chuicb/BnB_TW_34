@@ -1,5 +1,7 @@
 # BnB TW v34 Server: Final Source Code Audit Report
 
+> **2026-12-11 第八輪總盤點（超越下文歷史戳記）：** 全庫（src/tests/config/Docker/CI/docs）未知／疑慮／硬編碼／缺失總查後實作：(1) `orphanReapTimer` 15s magic number → 外部化為 `BNB_ORPHAN_REAP_INTERVAL_MS`／`server.orphanReapIntervalMs`（env＋JSON，預設 15000、`0`=停用、`readOptInt` 夾取；`ALLOWED_SERVER_KEYS` 33→34；env 1:1 對帳 51→52；insecure-warning、`check-config`、Dockerfile/compose/.env.example/README 全數同步）；(2) 匿名 `/health` 詳情脫敏（設 `BNB_METRICS_TOKEN` 時未認證僅回 `status`+`protocolVersion`；liveness 欄位固定開放）；(3) CI action commit-SHA 釘選（checkout `11d5960a`＝v4、setup-bun `0c5077e5`＝v2）；(4) 新增 Phase 123 測試 3 例（48,908→**48,937 expects**）。現行狀態：**244 pass / 0 fail / 48,937 expects / 4 檔**、`tsc --noEmit` 0 錯誤、coverage 93.57% line / 95.60% function（`% Funcs | % Lines`）、冒煙 7/7 PASS（token 模式 /health 36 B、/metrics 401）。殘餘環境限制（Windows 實機 CA.exe E2E、官方 SSO/金流、Docker daemon）與前輪相同，不宣稱。詳見 `docs/EXHAUSTIVE_INVENTORY.md`（#86）、`docs/packets/09_SERVER_ARCHITECTURE_NOTES.md`（#86 覆核段）。
+
 > **2026-12-10 續（超越下文歷史戳記）：** 下文 `221/221` 為歷史重驗值。本日續盤點修復兩項缺失：(1) `PRAGMA foreign_keys = ON`（SQLite 連線級預設 OFF，schema 18 條 `REFERENCES` 原為裝飾；`deleteAccount` 級聯實際失效）；(2) DB 檔案開啟即 `chmod 0600`（主檔與 `-wal`/`-shm` sidecar）。另新增 `tests/db_foreign_keys.test.ts`、`.github/workflows/ci.yml`（push/PR：typecheck＋bun test）與根目錄 `README.md`；`exactOptionalPropertyTypes` 經覆核維持 `false`（刻意）。現行狀態：**241 pass / 0 fail / 48,908 expects / 4 檔**、`tsc --noEmit` 0 錯誤。完整現行盤點與覆核：`docs/EXHAUSTIVE_INVENTORY.md`（§G-40..45、§H、§I）。下文內容保留為 Phase 177/178 歷史紀錄原貌。
 
 ## 1. Goal and Verification
@@ -67,7 +69,7 @@ The follow-up mandate was to exhaustively re-audit the codebase for unknown, dou
 
 **Re-verification:** `npx bun test` → **221 pass / 0 fail / 48,758 expect()** (3 test files); `npx tsc --noEmit` → 0 errors; root (`npx bun test server/tests/`) and `server/` (`npx bun test`) both green.
 
-> **2026-12-10 現行數據（Phase 174 之後修訂不回頭改寫歷史記錄）**：本文件所有 221 pass / 48,758 expect() / 3 測試檔為當時記錄；現行為 **241 pass / 0 fail / 48,908 expects / 4 檔**（另有 `tsc --noEmit` 0 errors）。Docker build 仍為環境限制未實跑。詳見 `README.md`、`docs/EXHAUSTIVE_INVENTORY.md`。
+> **2026-12-10 現行數據（Phase 174 之後修訂不回頭改寫歷史記錄）**：本文件所有 221 pass / 48,758 expect() / 3 測試檔為當時記錄；現行為 **244 pass / 0 fail / 48,937 expects / 4 檔**（另有 `tsc --noEmit` 0 errors）。Docker build 仍為環境限制未實跑。詳見 `README.md`、`docs/EXHAUSTIVE_INVENTORY.md`。
 
 ## 7. Final Status
 All actionable gaps, packet mismatches, and `TODO`/`FIXME` labels have been fully eradicated (38 tracked audit items; see `docs/SERVER_AUDIT.md`). The codebase utilizes modern TypeScript with Bun 1.4.5, native SQLite (WAL mode), and passes **224/224 tests (48,769 expect() calls)** from both the repository root and `server/`, verifying byte-exactness (re-verified 2026-12-10 after the Phase 178 doc-parity pass aligned the stale `187 → 189` assertion in the Phase 143 test and with the regenerated `server/bun.lock` / build-time `multisvr.local.ssd` in the Dockerfile).

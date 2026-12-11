@@ -80,6 +80,7 @@ const ALLOWED_SERVER_KEYS = new Set([
   "maxConnectionsPerIp",
   "idleTimeoutMs",
   "maintenanceIntervalMs",
+  "orphanReapIntervalMs",
   "seedWelcomeCoupon",
   "matchLoadTimeoutMs",
   "matchReturnProbeMs",
@@ -287,6 +288,7 @@ export interface ServerRuntimeConfigOverrides {
   maxConnectionsPerIp?: number;
   idleTimeoutMs?: number;
   maintenanceIntervalMs?: number;
+  orphanReapIntervalMs?: number;
   seedWelcomeCoupon?: boolean;
   matchLoadTimeoutMs?: number;
   matchReturnProbeMs?: number;
@@ -443,6 +445,7 @@ export const SERVER_KEY_TO_ENV: Readonly<Record<keyof ServerRuntimeConfigOverrid
   maxConnectionsPerIp: ["BNB_MAX_CONNECTIONS_PER_IP"],
   idleTimeoutMs: ["BNB_IDLE_TIMEOUT_MS"],
   maintenanceIntervalMs: ["BNB_MAINTENANCE_INTERVAL_MS"],
+  orphanReapIntervalMs: ["BNB_ORPHAN_REAP_INTERVAL_MS"],
   seedWelcomeCoupon: ["BNB_SEED_WELCOME_COUPON"],
   matchLoadTimeoutMs: ["BNB_MATCH_LOAD_TIMEOUT_MS"],
   matchReturnProbeMs: ["BNB_MATCH_RETURN_PROBE_MS"],
@@ -485,6 +488,7 @@ function parseServerRuntime(raw: unknown): ServerRuntimeConfigOverrides {
   const maxConnectionsPerIp = readOptInt(raw, "maxConnectionsPerIp", 0, 65535, "server");
   const idleTimeoutMs = readOptInt(raw, "idleTimeoutMs", 0, 86_400_000, "server");
   const maintenanceIntervalMs = readOptInt(raw, "maintenanceIntervalMs", 0, 86_400_000, "server");
+  const orphanReapIntervalMs = readOptInt(raw, "orphanReapIntervalMs", 0, 86_400_000, "server");
   const seedWelcomeCoupon = readOptBool(raw, "seedWelcomeCoupon", "server");
   const matchLoadTimeoutMs = readOptInt(raw, "matchLoadTimeoutMs", 100, 300_000, "server");
   const matchReturnProbeMs = readOptInt(raw, "matchReturnProbeMs", 50, 60_000, "server");
@@ -523,6 +527,7 @@ function parseServerRuntime(raw: unknown): ServerRuntimeConfigOverrides {
   if (maxConnectionsPerIp !== undefined) srv.maxConnectionsPerIp = maxConnectionsPerIp;
   if (idleTimeoutMs !== undefined) srv.idleTimeoutMs = idleTimeoutMs;
   if (maintenanceIntervalMs !== undefined) srv.maintenanceIntervalMs = maintenanceIntervalMs;
+  if (orphanReapIntervalMs !== undefined) srv.orphanReapIntervalMs = orphanReapIntervalMs;
   if (seedWelcomeCoupon !== undefined) srv.seedWelcomeCoupon = seedWelcomeCoupon;
   if (matchLoadTimeoutMs !== undefined) srv.matchLoadTimeoutMs = matchLoadTimeoutMs;
   if (matchReturnProbeMs !== undefined) srv.matchReturnProbeMs = matchReturnProbeMs;

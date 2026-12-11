@@ -394,6 +394,8 @@ export interface ServerConfig {
   idleTimeoutMs: number;
   /** Optional periodic background DB maintenance sweep interval in ms (0 = disabled; `BNB_MAINTENANCE_INTERVAL_MS`). */
   maintenanceIntervalMs: number;
+  /** Interval in ms for the orphaned-room/reservation/auth-token/rate-limit reaper sweep (0 = disabled; `BNB_ORPHAN_REAP_INTERVAL_MS`; default 15_000). */
+  orphanReapIntervalMs: number;
   /** Seed the default welcome coupon on database startup (set false in production if removed). */
   seedWelcomeCoupon: boolean;
   /** Coupon seeded when `seedWelcomeCoupon` is true (customizable via `BNB_CONFIG_FILE` `welcomeCoupon`). */
@@ -1361,6 +1363,12 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       0,
       86_400_000,
     ),
+    orphanReapIntervalMs: clampOverrideInt(
+      overrides.orphanReapIntervalMs,
+      parseIntEnv("BNB_ORPHAN_REAP_INTERVAL_MS", extSrv.orphanReapIntervalMs ?? 15_000, 0, 86_400_000),
+      0,
+      86_400_000,
+    ),
     seedWelcomeCoupon:
       overrides.seedWelcomeCoupon ?? parseBoolEnv("BNB_SEED_WELCOME_COUPON", extSrv.seedWelcomeCoupon ?? true),
     welcomeCoupon: (() => {
@@ -1569,6 +1577,11 @@ export function collectInsecureConfigWarnings(config: ServerConfig): string[] {
     }
     if (config.maintenanceIntervalMs === 0) {
       warnings.push("BNB_MAINTENANCE_INTERVAL_MS=0 disables periodic DB expiry/WAL maintenance");
+    }
+    if (config.orphanReapIntervalMs === 0) {
+      warnings.push(
+        "BNB_ORPHAN_REAP_INTERVAL_MS=0 disables periodic orphaned room/reservation/auth-token/rate-limit reaping",
+      );
     }
   }
   return warnings;
