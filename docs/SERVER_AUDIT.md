@@ -122,3 +122,11 @@
 2. 真付款／SSO 需先取得服務契約與 sandbox；缺少這些不能安全完成外部整合。
 3. AI 特殊獎勵與原版目錄需先確定可信內容／得獎規則；不以任意發幣或假商品填補空缺。
 4. 若要求公開多人營運等級反作弊與可用性，另行設計權威戰鬥、負載／復原測試，不把事件轉送層誤標為完整模擬器。
+
+## 第九輪全庫複核（2026-12-11 本輪）
+
+- **死匯出真正刪除 5 個**（`NATION_TW`、`QUEST_MAP`、`MAP_DEF_MAP`、`applyChatFilter`、`broadcastRoomListDeltaOrFull`）：文件 #18–#20 早期宣稱已移除，實為 #67 merge 再帶入；現行代碼與文件一致（無行為變更，`buildMergedCatalogs` 本就使用合併後的 map/quest map，chat filter 走 compiled 路徑）。
+- **文件修正 5 處「`makeMultisvr --write`」幻影指令**（實為 `bun run make-multisvr -- --out data/multisvr.local.ssd`）及根 README 誤寫之「adminCli makeMultisvr --write」；Markdown 表格 code-span 感知審計 **ALL TABLES OK**；`#82`/`#83`/`#84` 三列補尾端 `|`。
+- **過時宣告修正**：`EXHAUSTIVE_INVENTORY §I-7「交付未 commit／未 push」`（已入庫推送，改寫現狀）、`§E-5 assets/`（已於 #72 刪除）、e2e 行數 → **45,481**。
+- **CLI 負面路徑實測**：壞 JSON／未知 `root.*`／未知 `server.*`／不存在路徑皆 **exit 1**；`export-map-catalog` **570/570**；`db-check` FK **0 violations**；`check-config` OK。
+- **重驗**：`tsc --noEmit` **0 errors**；`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**；冒煙 **7/7 PASS**（Bearer 模式 `/health` 36 B 匿名／完整 body；anon `/metrics` 401；43 `# TYPE`）；src LOC **36,256**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。

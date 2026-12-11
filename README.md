@@ -8,7 +8,7 @@
 |---|---|
 | `CA.exe`、`CA.exe.c` | 原始 TW v34 客戶端二進位與其反編譯 C 參考（Ghidra 輸出，僅供對照） |
 | `Fx.idx`、`Fx.idd.zip`、`CharTE.*`、`EmoTE.*`、`*.ssd`、`Cx*.fft`、`Map/*` | 原始客戶端資料檔（協定逆向與離線資產稽核的必要參考） |
-| 根目錄 `*.ssd`（`csysstr`／`filterstr`／`fxdynimginfo`／`multisvr`） | 伺服器 `C→S 0` 熱同步與 `check-config` 交叉校驗所需原始資產（`BNB_ASSETS_DIR` 預設 `..`＝repo root；設空資料夾可停用；`server/data/multisvr.local.ssd` 由 `adminCli makeMultisvr --write` 再生）。Docker 映像以唯讀掛載 `/assets`（`docker-compose.yml` bind `../*.ssd`＋`Fx.idx`）提供同一資產 |
+| 根目錄 `*.ssd`（`csysstr`／`filterstr`／`fxdynimginfo`／`multisvr`） | 伺服器 `C→S 0` 熱同步與 `check-config` 交叉校驗所需原始資產（`BNB_ASSETS_DIR` 預設 `..`＝repo root；設空資料夾可停用；`server/data/multisvr.local.ssd` 由 `bun run make-multisvr -- --out data/multisvr.local.ssd` 再生）。Docker 映像以唯讀掛載 `/assets`（`docker-compose.yml` bind `../*.ssd`＋`Fx.idx`）提供同一資產 |
 | `server/` | **伺服器本體**（原始碼、測試、Dockerfile、README）——使用說明見 [`server/README.md`](./server/README.md) |
 | `docs/` | 封包規格文件（`docs/packets/00..10`）與 `SERVER_AUDIT.md`、`EXHAUSTIVE_INVENTORY.md` |
 | `PACKET_PROTOCOL.md` | 封包協定總表（C→S 235／S→C 332 口徑） |
