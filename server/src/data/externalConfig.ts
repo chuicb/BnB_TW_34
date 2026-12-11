@@ -186,6 +186,7 @@ const ALLOWED_RATE_LIMIT_KEYS = new Set([
   "maxQueriesPerWindow",
   "maxPasswordChangesPerWindow",
   "maxUdpPacketsPerSec",
+  "maxUdpProbePacketsPerSec",
   "writeWindowMs",
   "maxWritesPerWindow",
   "squareActionWindowMs",
@@ -914,6 +915,7 @@ export function parseExternalConfigJson(
     const mqw = readOptInt(root.rateLimits, "maxQueriesPerWindow", 0, 10_000, "rateLimits");
     const mpw = readOptInt(root.rateLimits, "maxPasswordChangesPerWindow", 0, 1_000, "rateLimits");
     const mup = readOptInt(root.rateLimits, "maxUdpPacketsPerSec", 0, 100_000, "rateLimits");
+    const mupProbe = readOptInt(root.rateLimits, "maxUdpProbePacketsPerSec", 0, 10_000, "rateLimits");
     const wwm = readOptInt(root.rateLimits, "writeWindowMs", 1_000, 3_600_000, "rateLimits");
     const mww = readOptInt(root.rateLimits, "maxWritesPerWindow", 0, 10_000, "rateLimits");
     const saw = readOptInt(root.rateLimits, "squareActionWindowMs", 1_000, 3_600_000, "rateLimits");
@@ -943,6 +945,7 @@ export function parseExternalConfigJson(
     if (mqw !== undefined) rl.maxQueriesPerWindow = mqw;
     if (mpw !== undefined) rl.maxPasswordChangesPerWindow = mpw;
     if (mup !== undefined) rl.maxUdpPacketsPerSec = mup;
+    if (mupProbe !== undefined) rl.maxUdpProbePacketsPerSec = mupProbe;
     if (wwm !== undefined) rl.writeWindowMs = wwm;
     if (mww !== undefined) rl.maxWritesPerWindow = mww;
     if (saw !== undefined) rl.squareActionWindowMs = saw;

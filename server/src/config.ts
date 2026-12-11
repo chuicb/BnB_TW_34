@@ -303,6 +303,8 @@ export interface RateLimitConfig {
   maxPasswordChangesPerWindow: number;
   /** Max inbound UDP relay datagrams per authenticated `authKey` per 1-second window (0 = unlimited; 0..100_000; default 300). */
   maxUdpPacketsPerSec: number;
+  /** Max inbound login-UDP probes per source IP per 1-second window (0 = unlimited; 0..10_000; default 60). */
+  maxUdpProbePacketsPerSec: number;
   /** Sliding window in ms for per-account mutating SQLite write handlers (1_000..3_600_000; default 10_000). */
   writeWindowMs: number;
   /** Max mutating SQLite write requests per account within `writeWindowMs` (0 = unlimited; 0..10_000; default 60). */
@@ -343,6 +345,7 @@ export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
   maxQueriesPerWindow: 120,
   maxPasswordChangesPerWindow: 5,
   maxUdpPacketsPerSec: 300,
+  maxUdpProbePacketsPerSec: 60,
   writeWindowMs: 10_000,
   maxWritesPerWindow: 60,
   squareActionWindowMs: 10_000,
@@ -1101,6 +1104,15 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       return Number.isFinite(raw)
         ? Math.max(0, Math.min(100_000, Math.trunc(raw)))
         : DEFAULT_RATE_LIMIT_CONFIG.maxUdpPacketsPerSec;
+    })(),
+    maxUdpProbePacketsPerSec: (() => {
+      const raw =
+        overrides.rateLimits?.maxUdpProbePacketsPerSec ??
+        extRl.maxUdpProbePacketsPerSec ??
+        DEFAULT_RATE_LIMIT_CONFIG.maxUdpProbePacketsPerSec;
+      return Number.isFinite(raw)
+        ? Math.max(0, Math.min(10_000, Math.trunc(raw)))
+        : DEFAULT_RATE_LIMIT_CONFIG.maxUdpProbePacketsPerSec;
     })(),
     writeWindowMs: (() => {
       const raw =
