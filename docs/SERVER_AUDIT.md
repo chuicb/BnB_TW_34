@@ -138,3 +138,10 @@
 - **文件命令審計**（`bun run X` ↔ package.json scripts）**0** 過時；**本地 markdown 連結審計**（剝離 fence／code span）**30 links / 0 斷鏈**；docs 禁用語彙複掃 **0**；`git ls-files` 105 檔，敏感檔名與硬編碼憑證樣式掃描 **0**。
 - **`console.*` 面複核**：src 中僅 `index.ts`／`tools/*`／`logger.ts` 使用 console，外加 3 處刻意的 pre-logger fallback（`config.ts warnConfig`、`net/udp.ts` 兩處 socket error handler），全數為設計使然並保留。
 - **重驗**：`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**；本輪**無 src 行為變更**（LOC 36,256）。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第十一輪全庫複核（2026-12-11 本輪）
+
+- **coverage 真值再量測**（#87 刪除死匯出後必變）：`bun test --coverage` → **93.58% line / 95.70% function**；README／server README 兩處現行值已改寫（舊值 93.57/95.60 為 #85 當時值；歷史段落保留）。
+- **`.dockerignore` 硬化**：補 `coverage/`、`config.json`（本機 dev 設定）、`.env.*`（`!.env.example` 例外保留）；本機設定不再進 Docker build context；既有 Phase 斷言續通過。
+- **機械掃描**：vacuous-assert 0；`JSON.parse` 2 處皆 try/catch；除零字面量 0；無過時期望數字（48,759/48,783/48,908/241 全倉 0 命中）；成對重跑 **244/244 雙綠**。
+- **重驗**：`tsc --noEmit` **0 錯誤**、`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**；本輪**無 src 行為變更**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
