@@ -136,6 +136,7 @@ import {
 import { formatSmokeReport, parseSmokeCliArgs, resolveProbeHost, runSmokeProbe } from "../src/tools/smokeProbe.ts";
 import { parseMakeMultisvrArgs, parseMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
 import { type RunningServer, startBnbServer } from "../src/server.ts";
+import type { WorldState } from "../src/state/world.ts";
 import { AUTH_TOKEN_TTL_MS, MAX_IP_RATE_TRACKERS, SQUARE_RESERVATION_TTL_MS } from "../src/state/world.ts";
 import { broadcastSquareItemDrops, DOMINO_IGNITED_TTL_MS, pruneExpiredDominoes } from "../src/handlers/square.ts";
 import {
@@ -28111,7 +28112,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
   });
 
   test("118) Phase 102: final CS 280/298/305/319/389 allowQueryBurst + auth guard, indexed CS 100 offer lookup, overflow-safe >INT64_MAX market SUM, reconnect-safe CS 390 cooldown, 23 Prometheus counters & config.example.json parity", async () => {
-    // 1) config.example.json 100% parity for economy(40), settlement(19), rateLimits(30) & check-config summary
+    // 1) config.example.json 100% parity for economy(40), settlement(19), rateLimits(34) & check-config summary
     const defCfg = loadConfig({ dbPath: ":memory:" });
     const exRaw = JSON.parse(readFileSync(join(import.meta.dir, "..", "config.example.json"), "utf8")) as {
       economy: Record<string, unknown>;
@@ -28120,7 +28121,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     };
     expect(Object.keys(exRaw.economy).length).toBe(40);
     expect(Object.keys(exRaw.settlement).length).toBe(19);
-    expect(Object.keys(exRaw.rateLimits).length).toBe(30);
+    expect(Object.keys(exRaw.rateLimits).length).toBe(34);
     expect(defCfg.rateLimits.maxUdpProbePacketsPerSec).toBe(60);
     const chk = runCheckConfig(join(import.meta.dir, "..", "config.example.json"));
     expect(chk).toContain("query=120/10000ms pwd=5 udp=300/s probe=60/s");
@@ -28391,7 +28392,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(prom).toContain("bnb_udp_probe_replies_total 0");
       expect(prom).toContain("bnb_udp_probe_throttled_total 0");
       expect(prom).toContain("bnb_udp_socket_errors_total 0");
-      expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(31);
+      expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(32);
 
       // pruneRateLimitTrackers clears expired lastSquareRoomByCharId
       srv102.world.pruneRateLimitTrackers(Date.now() + 120_000);
@@ -28626,7 +28627,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       // Prometheus exposes bnb_write_rate_limited_total (24 total counters) & pruneRateLimitTrackers clears map
       const prom = srv103.world.formatPrometheusMetrics();
       expect(prom).toContain("bnb_write_rate_limited_total 6");
-      expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(31);
+      expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(32);
       expect(srv103.world.writeAttemptsByAccount.size).toBe(2);
       srv103.world.pruneRateLimitTrackers(Date.now() + 120_000);
       expect(srv103.world.writeAttemptsByAccount.size).toBe(0);
@@ -45168,5 +45169,178 @@ describe("MTUDPBase framing edge cases", () => {
     } finally {
       probe.close();
     }
+  });
+});
+
+describe("UDP operational caps, capacity gauges & probe malformed counter (Phase 121)", () => {
+  test("loadConfig defaults, override clamping and external JSON validation for the 4 new UDP caps", () => {
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    expect(defCfg.rateLimits.maxUdpRelayPeers).toBe(8_192);
+    expect(defCfg.rateLimits.udpRelayPeerTtlMs).toBe(60_000);
+    expect(defCfg.rateLimits.udpRelayPeerSweepIntervalMs).toBe(15_000);
+    expect(defCfg.rateLimits.maxUdpProbeIpTrackers).toBe(16_384);
+
+    // Programmatic overrides clamp (rateLimits convention: clamp, never throw)
+    const clamped = loadConfig({
+      dbPath: ":memory:",
+      rateLimits: { maxUdpRelayPeers: 0, udpRelayPeerTtlMs: 5, udpRelayPeerSweepIntervalMs: 99_999_999, maxUdpProbeIpTrackers: 1 },
+    });
+    expect(clamped.rateLimits.maxUdpRelayPeers).toBe(1);
+    expect(clamped.rateLimits.udpRelayPeerTtlMs).toBe(1_000);
+    expect(clamped.rateLimits.udpRelayPeerSweepIntervalMs).toBe(3_600_000);
+    expect(clamped.rateLimits.maxUdpProbeIpTrackers).toBe(16);
+
+    // External JSON: valid values applied, out-of-range rejected with a clear message
+    const parsed = parseExternalConfigJson(
+      JSON.stringify({ rateLimits: { maxUdpRelayPeers: 1234, udpRelayPeerTtlMs: 30_000, udpRelayPeerSweepIntervalMs: 5_000, maxUdpProbeIpTrackers: 512 } }),
+      3840,
+      3842,
+    );
+    expect(parsed.rateLimits?.maxUdpRelayPeers).toBe(1234);
+    expect(parsed.rateLimits?.udpRelayPeerTtlMs).toBe(30_000);
+    expect(parsed.rateLimits?.udpRelayPeerSweepIntervalMs).toBe(5_000);
+    expect(parsed.rateLimits?.maxUdpProbeIpTrackers).toBe(512);
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ rateLimits: { maxUdpRelayPeers: 0 } }), 3840, 3842),
+    ).toThrow(/maxUdpRelayPeers/);
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ rateLimits: { udpRelayPeerTtlMs: 999 } }), 3840, 3842),
+    ).toThrow(/udpRelayPeerTtlMs/);
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ rateLimits: { maxUdpProbeIpTrackers: 15 } }), 3840, 3842),
+    ).toThrow(/maxUdpProbeIpTrackers/);
+  });
+
+  test("probe counts malformed datagrams into bnb_udp_probe_malformed_total without replying", async () => {
+    const before = srv.world.metrics.udpProbeMalformed;
+    const sock = await Bun.udpSocket({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    try {
+      // 3 bytes < minimum probe datagram: rejected before any decode work
+      sock.send(new Uint8Array([0x01, 0x02, 0x03]), srv.ports.loginUdp, "127.0.0.1");
+      // CRC-invalid frame: rejected by decode
+      sock.send(new Uint8Array([0x03, 0x00, 0x05, 0x00]), srv.ports.loginUdp, "127.0.0.1");
+      const deadline = Date.now() + 1500;
+      while (srv.world.metrics.udpProbeMalformed - before < 2 && Date.now() < deadline) await Bun.sleep(10);
+      expect(srv.world.metrics.udpProbeMalformed - before).toBe(2);
+    } finally {
+      sock.close();
+    }
+  });
+
+  test("udp_relay_peers / udp_probe_tracked_ips gauges track live table sizes and appear in prom text", async () => {
+    const peer = await loginAndEnterChannel(srv, "udp_gauge_peer", "pass1234", 1);
+    try {
+      // Valid probe from 127.0.0.1 registers/refreshes the per-IP tracker entry
+      const probeSock = await Bun.udpSocket({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+      probeSock.send(LOGIN_PROBE_REQUEST, srv.ports.loginUdp, "127.0.0.1");
+      await Bun.sleep(50);
+      probeSock.close();
+      expect(srv.world.udpProbeTrackedIps).toBeGreaterThanOrEqual(1);
+
+      // Register the peer in the relay table: src token + session IP match -> peer recorded
+      // BEFORE dst validation drops the packet (dst authKey 42 is intentionally not issued).
+      const relayBefore = srv.world.udpRelayPeers;
+      const relaySock = await Bun.udpSocket({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+      const inner = new Uint8Array(8 + 2);
+      const dv = new DataView(inner.buffer);
+      dv.setUint32(0, peer.authKey >>> 0, false);
+      dv.setUint32(4, 42, false);
+      inner.set([1, 0xaa], 8);
+      relaySock.send(encodeMtUdpFrame(inner), srv.ports.udpRelay, "127.0.0.1");
+      const deadline = Date.now() + 1500;
+      while (srv.world.udpRelayPeers < relayBefore + 1 && Date.now() < deadline) await Bun.sleep(10);
+      expect(srv.world.udpRelayPeers).toBe(relayBefore + 1);
+      relaySock.close();
+    } finally {
+      peer.chClient.close();
+    }
+
+    const prom = srv.world.formatPrometheusMetrics();
+    expect(prom).toContain("# TYPE bnb_udp_relay_peers gauge");
+    expect(prom).toContain("# TYPE bnb_udp_probe_tracked_ips gauge");
+    expect(prom).toContain("# TYPE bnb_udp_probe_malformed_total counter");
+    // 32 counters (# TYPE bnb_*_total) and 11 gauges overall
+    expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(32);
+    expect((prom.match(/# TYPE bnb_[a-z0-9_]+ gauge/g) ?? []).length).toBe(11);
+    expect((prom.match(/# TYPE bnb_[a-z0-9_]+/g) ?? []).length).toBe(43);
+  });
+});
+
+describe("UDP capacity gauges with stub world & frame size guard (Phase 122)", () => {
+  test("relay register->close zeroes udp_relay_peers and is idempotent", async () => {
+    const stub = {
+      metrics: { udpPacketsRelayed: 0, udpPacketsDropped: 0, udpSocketErrors: 0 },
+      logger: { warn: () => {}, info: () => {}, error: () => {} },
+      config: { rateLimits: { udpRelayPeerTtlMs: 60_000, maxUdpRelayPeers: 4, udpRelayPeerSweepIntervalMs: 15_000 } },
+      getValidAuthToken: () => ({}),
+      getActiveSessionsByAuthKey: () => [
+        { remoteAddress: "127.0.0.1", service: "channel", roomId: 7, roomChannelId: 1, channelId: 1 },
+      ],
+      udpRelayPeers: 0,
+      udpProbeTrackedIps: 0,
+    } as unknown as WorldState;
+    const relay = await startUdpRelay("127.0.0.1", 0, stub);
+    const sock = await Bun.udpSocket({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    try {
+      const inner = new Uint8Array(8 + 2);
+      const dv = new DataView(inner.buffer);
+      dv.setUint32(0, 0xdeadbeef, false); // src authKey (accepted by stub world)
+      dv.setUint32(4, 42, false); // dst authKey: passes token check, peer unknown -> drop
+      inner.set([1, 0xaa], 8);
+      sock.send(encodeMtUdpFrame(inner), relay.port, "127.0.0.1");
+      const deadline = Date.now() + 1500;
+      while (stub.udpRelayPeers < 1 && Date.now() < deadline) await Bun.sleep(10);
+      expect(stub.udpRelayPeers).toBe(1);
+      expect(stub.metrics.udpPacketsDropped).toBe(1);
+    } finally {
+      sock.close();
+    }
+    relay.close();
+    expect(stub.udpRelayPeers).toBe(0);
+    expect(() => relay.close()).not.toThrow();
+  });
+
+  test("probe tracks IP, counts malformed datagrams and zeroes tracked-ips gauge on close", async () => {
+    const stub = {
+      metrics: { udpProbeReplies: 0, udpProbeThrottled: 0, udpProbeMalformed: 0, udpSocketErrors: 0 },
+      logger: { warn: () => {}, info: () => {}, error: () => {} },
+      config: { rateLimits: { maxUdpProbeIpTrackers: 32 } },
+      udpRelayPeers: 0,
+      udpProbeTrackedIps: 0,
+    } as unknown as WorldState;
+    const probe = await startLoginUdpProbe("127.0.0.1", 0, 60, stub);
+    const got = new Promise<void>((resolve) => {
+      void Bun.udpSocket({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: {
+          data() {
+            resolve();
+          },
+        },
+      }).then((s) => {
+        s.send(LOGIN_PROBE_REQUEST, probe.port, "127.0.0.1");
+        setTimeout(() => s.close(), 400);
+      });
+    });
+    await got;
+    const deadline = Date.now() + 1500;
+    while (stub.metrics.udpProbeReplies < 1 && Date.now() < deadline) await Bun.sleep(10);
+    expect(stub.metrics.udpProbeReplies).toBe(1);
+    expect(stub.udpProbeTrackedIps).toBe(1);
+    // Garbage datagram: counted, never replied to
+    const junk = await Bun.udpSocket({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    junk.send(new Uint8Array([0xde, 0xad]), probe.port, "127.0.0.1");
+    const d2 = Date.now() + 1500;
+    while (stub.metrics.udpProbeMalformed < 1 && Date.now() < d2) await Bun.sleep(10);
+    expect(stub.metrics.udpProbeMalformed).toBe(1);
+    junk.close();
+    probe.close();
+    expect(stub.udpProbeTrackedIps).toBe(0);
+  });
+
+  test("encodeMtUdpFrame rejects payloads larger than 254 bytes", () => {
+    expect(() => encodeMtUdpFrame(new Uint8Array(255))).toThrow(/254/);
+    expect(encodeMtUdpFrame(new Uint8Array(254)).length).toBe(256);
   });
 });

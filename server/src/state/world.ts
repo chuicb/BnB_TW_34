@@ -70,6 +70,7 @@ export interface WorldMetrics {
   udpProbeReplies: number;
   udpProbeThrottled: number;
   udpSocketErrors: number;
+  udpProbeMalformed: number;
   queryRateLimited: number;
   chatRateLimited: number;
   memoRateLimited: number;
@@ -312,6 +313,10 @@ export class WorldState {
   public readonly sessions = new Set<ClientSession>();
   /** Secondary O(1) index of authenticated TCP sessions keyed by `player.authKey` (used by UDP relay). */
   public readonly sessionsByAuthKey = new Map<number, Set<ClientSession>>();
+  /** Live count of registered peers in the UDP P2P relay peer table (maintained by net/udp.ts; backs the `bnb_udp_relay_peers` gauge). */
+  public udpRelayPeers = 0;
+  /** Live count of tracked source IPs in the login-UDP probe per-IP PPS table (maintained by net/udp.ts; backs the `bnb_udp_probe_tracked_ips` gauge). */
+  public udpProbeTrackedIps = 0;
   /** Auth tokens issued at login for cross-server handoff (C->S 6 / C->S 37). */
   public readonly authTokens = new Map<number, AuthTokenEntry>();
 
@@ -421,6 +426,7 @@ export class WorldState {
     udpProbeReplies: 0,
     udpProbeThrottled: 0,
     udpSocketErrors: 0,
+    udpProbeMalformed: 0,
     queryRateLimited: 0,
     chatRateLimited: 0,
     memoRateLimited: 0,
@@ -567,6 +573,8 @@ export class WorldState {
       activeMatches,
       squarePlayers: activeSquarePlayers,
       authTokens: this.authTokens.size,
+      udpRelayPeers: this.udpRelayPeers,
+      udpProbeTrackedIps: this.udpProbeTrackedIps,
       catalogItems: this.shopItems.length,
       catalogMaps: this.maps.length,
       channels,
@@ -596,6 +604,10 @@ export class WorldState {
       `bnb_square_players ${snap.squarePlayers}`,
       `# TYPE bnb_auth_tokens gauge`,
       `bnb_auth_tokens ${snap.authTokens}`,
+      `# TYPE bnb_udp_relay_peers gauge`,
+      `bnb_udp_relay_peers ${snap.udpRelayPeers}`,
+      `# TYPE bnb_udp_probe_tracked_ips gauge`,
+      `bnb_udp_probe_tracked_ips ${snap.udpProbeTrackedIps}`,
       `# TYPE bnb_tcp_connections_accepted_total counter`,
       `bnb_tcp_connections_accepted_total ${snap.counters.tcpConnectionsAccepted}`,
       `# TYPE bnb_tcp_connections_rejected_total counter`,
@@ -628,6 +640,8 @@ export class WorldState {
       `bnb_udp_probe_throttled_total ${snap.counters.udpProbeThrottled}`,
       `# TYPE bnb_udp_socket_errors_total counter`,
       `bnb_udp_socket_errors_total ${snap.counters.udpSocketErrors}`,
+      `# TYPE bnb_udp_probe_malformed_total counter`,
+      `bnb_udp_probe_malformed_total ${snap.counters.udpProbeMalformed}`,
       `# TYPE bnb_query_rate_limited_total counter`,
       `bnb_query_rate_limited_total ${snap.counters.queryRateLimited}`,
       `# TYPE bnb_chat_rate_limited_total counter`,

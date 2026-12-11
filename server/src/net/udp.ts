@@ -11,6 +11,7 @@
  */
 
 import { crc8 } from "../crypto/crc.ts";
+import { DEFAULT_RATE_LIMIT_CONFIG } from "../config.ts";
 import type { WorldState } from "../state/world.ts";
 import { normIp } from "../util/net.ts";
 
@@ -79,7 +80,6 @@ export interface UdpHandle {
 // TW v34 clients never transmit UDP datagrams larger than 4 KiB (MTUDPBase's documented ceiling).
 const MAX_UDP_DATAGRAM_BYTES = 4096;
 
-const MAX_PROBE_IP_TRACKERS = 16_384;
 const PROBE_MAX_PPS_PER_IP = 60;
 // A single probe is exactly 4 bytes; allow coalesced datagrams (a few concatenated frames) but bound CRC work.
 const MAX_PROBE_DATAGRAM_BYTES = 256;
@@ -97,6 +97,15 @@ export async function startLoginUdpProbe(
   world: WorldState | null = null,
 ): Promise<UdpHandle> {
   const ipPps = new Map<string, { windowStartMs: number; count: number }>();
+  // Bounded per-IP tracker table; capacity is externalized (`rateLimits.maxUdpProbeIpTrackers`, default 16_384).
+  const maxIpTrackers =
+    world?.config.rateLimits.maxUdpProbeIpTrackers ?? DEFAULT_RATE_LIMIT_CONFIG.maxUdpProbeIpTrackers;
+  const noteTrackedIps = (): void => {
+    if (world) world.udpProbeTrackedIps = ipPps.size;
+  };
+  const countMalformed = (): void => {
+    if (world) world.metrics.udpProbeMalformed++;
+  };
   const socket = await Bun.udpSocket({
     hostname,
     port,
@@ -104,13 +113,26 @@ export async function startLoginUdpProbe(
     socket: {
       data(sock, buf, srcPort, srcAddr, flags) {
         // Kernel truncated the datagram (MSG_TRUNC): never attempt to parse a partial frame.
-        if (flags?.truncated) return;
-        if (buf.byteLength < 4 || buf.byteLength > MAX_PROBE_DATAGRAM_BYTES) return;
+        if (flags?.truncated) {
+          countMalformed();
+          return;
+        }
+        if (buf.byteLength < 4 || buf.byteLength > MAX_PROBE_DATAGRAM_BYTES) {
+          countMalformed();
+          return;
+        }
         const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
         // Drain every valid frame in the datagram (a coalesced probe datagram must be fully served,
         // not just its leading frame). Per-frame op=5 frames each charge the per-IP PPS budget.
         const decoded = decodeMtUdpFramesDetailed(bytes);
-        if (!decoded) return;
+        if (!decoded) {
+          countMalformed();
+          return;
+        }
+        if (decoded.consumedBytes < bytes.length) {
+          // Trailing garbage: valid frames below are still served; count the anomaly (relay parity).
+          countMalformed();
+        }
         for (const payload of decoded.frames) {
           if (payload.length < 2) continue;
           const op = (payload[0]! << 8) | payload[1]!;
@@ -126,16 +148,18 @@ export async function startLoginUdpProbe(
               }
               entry.count++;
             } else {
-              if (!entry && ipPps.size >= MAX_PROBE_IP_TRACKERS) {
+              if (!entry && ipPps.size >= maxIpTrackers) {
                 for (const [k, v] of ipPps) {
                   if (v.windowStartMs > now || now - v.windowStartMs >= 1_000) ipPps.delete(k);
                 }
-                if (ipPps.size >= MAX_PROBE_IP_TRACKERS) {
+                if (ipPps.size >= maxIpTrackers) {
                   const firstKey = ipPps.keys().next().value;
                   if (firstKey !== undefined) ipPps.delete(firstKey);
                 }
+                noteTrackedIps();
               }
               ipPps.set(ipKey, { windowStartMs: now, count: 1 });
+              noteTrackedIps();
             }
           }
           try {
@@ -170,23 +194,19 @@ export async function startLoginUdpProbe(
       if (closed) return;
       closed = true;
       ipPps.clear();
+      noteTrackedIps();
       socket.close();
     },
   };
 }
 
 interface RelayPeer {
-  authKey: number;
   address: string;
   port: number;
   lastSeen: number;
   ppsWindowStartMs: number;
   ppsCount: number;
 }
-
-const MAX_UDP_RELAY_PEERS = 8192;
-// Same 15 s sweep cadence as the TCP/maintenance reaping timers (server.ts orphanReapTimer).
-const PEER_SWEEP_INTERVAL_MS = 15_000;
 
 /**
  * Byte-exact P2P UDP Relay matching CA.exe TW v34 (`CUDPPeer::sub_675A06` / `sub_71E510` /
@@ -210,7 +230,18 @@ export async function startUdpRelay(
   world?: WorldState,
 ): Promise<UdpHandle> {
   const peersByAuthKey = new Map<number, RelayPeer>();
-  const PEER_TTL_MS = 60_000;
+  // Peer capacity / idle TTL / sweep cadence are externalized operational caps
+  // (`rateLimits.maxUdpRelayPeers` / `udpRelayPeerTtlMs` / `udpRelayPeerSweepIntervalMs`).
+  const PEER_TTL_MS =
+    world?.config.rateLimits.udpRelayPeerTtlMs ?? DEFAULT_RATE_LIMIT_CONFIG.udpRelayPeerTtlMs;
+  const MAX_UDP_RELAY_PEERS =
+    world?.config.rateLimits.maxUdpRelayPeers ?? DEFAULT_RATE_LIMIT_CONFIG.maxUdpRelayPeers;
+  const SWEEP_INTERVAL_MS =
+    world?.config.rateLimits.udpRelayPeerSweepIntervalMs ??
+    DEFAULT_RATE_LIMIT_CONFIG.udpRelayPeerSweepIntervalMs;
+  const notePeerCount = (): void => {
+    if (world) world.udpRelayPeers = peersByAuthKey.size;
+  };
 
   const hasActiveTcpSession = (authKey: number): boolean => {
     if (!world) return true;
@@ -329,6 +360,7 @@ export async function startUdpRelay(
                 peersByAuthKey.delete(k);
               }
             }
+            notePeerCount();
             if (peersByAuthKey.size >= MAX_UDP_RELAY_PEERS) {
               drop();
               return;
@@ -350,13 +382,13 @@ export async function startUdpRelay(
             return;
           }
           peersByAuthKey.set(srcAuthKey, {
-            authKey: srcAuthKey,
             address: srcAddr,
             port: srcPort,
             lastSeen: now,
             ppsWindowStartMs,
             ppsCount,
           });
+          notePeerCount();
 
           // CUDPPeerManBase type=4 keep-alive: acknowledge silently after registering endpoint
           if (payload[0] === 4) {
@@ -381,6 +413,7 @@ export async function startUdpRelay(
             dst.lastSeen = now;
           } else if (now - dst.lastSeen > PEER_TTL_MS) {
             peersByAuthKey.delete(dstAuthKey);
+            notePeerCount();
             drop();
             return;
           }
@@ -451,7 +484,8 @@ export async function startUdpRelay(
         peersByAuthKey.delete(authKey);
       }
     }
-  }, PEER_SWEEP_INTERVAL_MS);
+    notePeerCount();
+  }, SWEEP_INTERVAL_MS);
   cleanupTimer.unref();
 
   let closed = false;
@@ -462,6 +496,7 @@ export async function startUdpRelay(
       closed = true;
       clearInterval(cleanupTimer);
       peersByAuthKey.clear();
+      notePeerCount();
       socket.close();
     },
   };

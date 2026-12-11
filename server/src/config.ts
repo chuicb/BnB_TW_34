@@ -305,6 +305,14 @@ export interface RateLimitConfig {
   maxUdpPacketsPerSec: number;
   /** Max inbound login-UDP probes per source IP per 1-second window (0 = unlimited; 0..10_000; default 60). */
   maxUdpProbePacketsPerSec: number;
+  /** Max concurrent registered peers in the UDP P2P relay peer table (1..1_000_000; default 8_192). */
+  maxUdpRelayPeers: number;
+  /** Idle TTL in ms for UDP relay peers not seen since the last packet (1_000..86_400_000; default 60_000). */
+  udpRelayPeerTtlMs: number;
+  /** Sweep interval in ms for expiring idle UDP relay peers (1_000..3_600_000; default 15_000). */
+  udpRelayPeerSweepIntervalMs: number;
+  /** Max tracked source IPs in the login-UDP probe per-IP PPS table (16..10_000_000; default 16_384). */
+  maxUdpProbeIpTrackers: number;
   /** Sliding window in ms for per-account mutating SQLite write handlers (1_000..3_600_000; default 10_000). */
   writeWindowMs: number;
   /** Max mutating SQLite write requests per account within `writeWindowMs` (0 = unlimited; 0..10_000; default 60). */
@@ -346,6 +354,10 @@ export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
   maxPasswordChangesPerWindow: 5,
   maxUdpPacketsPerSec: 300,
   maxUdpProbePacketsPerSec: 60,
+  maxUdpRelayPeers: 8_192,
+  udpRelayPeerTtlMs: 60_000,
+  udpRelayPeerSweepIntervalMs: 15_000,
+  maxUdpProbeIpTrackers: 16_384,
   writeWindowMs: 10_000,
   maxWritesPerWindow: 60,
   squareActionWindowMs: 10_000,
@@ -662,8 +674,14 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     extSrv.publicIp ??
     "127.0.0.1"
   ).trim();
-  // Validate eagerly at startup so hostnames fail fast with a clear message (CA.exe wire fields require IPv4).
-  ipv4ToHostU32(publicIp);
+  // Validate eagerly at startup so hostnames/IPv6 fail fast with a clear message (CA.exe wire fields require IPv4).
+  try {
+    ipv4ToHostU32(publicIp);
+  } catch {
+    throw new RangeError(
+      `Invalid IPv4 address for publicIp/BNB_PUBLIC_IP (CA.exe wire fields require dotted-decimal IPv4): ${JSON.stringify(publicIp)}`,
+    );
+  }
 
   const envLogFormat = nonEmptyEnv("BNB_LOG_FORMAT");
   let logFormat: LogFormat = extSrv.logFormat ?? "text";
@@ -1160,6 +1178,42 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       return Number.isFinite(raw)
         ? Math.max(0, Math.min(10_000, Math.trunc(raw)))
         : DEFAULT_RATE_LIMIT_CONFIG.maxUdpProbePacketsPerSec;
+    })(),
+    maxUdpRelayPeers: (() => {
+      const raw =
+        overrides.rateLimits?.maxUdpRelayPeers ??
+        extRl.maxUdpRelayPeers ??
+        DEFAULT_RATE_LIMIT_CONFIG.maxUdpRelayPeers;
+      return Number.isFinite(raw)
+        ? Math.max(1, Math.min(1_000_000, Math.trunc(raw)))
+        : DEFAULT_RATE_LIMIT_CONFIG.maxUdpRelayPeers;
+    })(),
+    udpRelayPeerTtlMs: (() => {
+      const raw =
+        overrides.rateLimits?.udpRelayPeerTtlMs ??
+        extRl.udpRelayPeerTtlMs ??
+        DEFAULT_RATE_LIMIT_CONFIG.udpRelayPeerTtlMs;
+      return Number.isFinite(raw)
+        ? Math.max(1_000, Math.min(86_400_000, Math.trunc(raw)))
+        : DEFAULT_RATE_LIMIT_CONFIG.udpRelayPeerTtlMs;
+    })(),
+    udpRelayPeerSweepIntervalMs: (() => {
+      const raw =
+        overrides.rateLimits?.udpRelayPeerSweepIntervalMs ??
+        extRl.udpRelayPeerSweepIntervalMs ??
+        DEFAULT_RATE_LIMIT_CONFIG.udpRelayPeerSweepIntervalMs;
+      return Number.isFinite(raw)
+        ? Math.max(1_000, Math.min(3_600_000, Math.trunc(raw)))
+        : DEFAULT_RATE_LIMIT_CONFIG.udpRelayPeerSweepIntervalMs;
+    })(),
+    maxUdpProbeIpTrackers: (() => {
+      const raw =
+        overrides.rateLimits?.maxUdpProbeIpTrackers ??
+        extRl.maxUdpProbeIpTrackers ??
+        DEFAULT_RATE_LIMIT_CONFIG.maxUdpProbeIpTrackers;
+      return Number.isFinite(raw)
+        ? Math.max(16, Math.min(10_000_000, Math.trunc(raw)))
+        : DEFAULT_RATE_LIMIT_CONFIG.maxUdpProbeIpTrackers;
     })(),
     writeWindowMs: (() => {
       const raw =

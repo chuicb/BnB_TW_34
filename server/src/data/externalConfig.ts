@@ -187,6 +187,10 @@ const ALLOWED_RATE_LIMIT_KEYS = new Set([
   "maxPasswordChangesPerWindow",
   "maxUdpPacketsPerSec",
   "maxUdpProbePacketsPerSec",
+  "maxUdpRelayPeers",
+  "udpRelayPeerTtlMs",
+  "udpRelayPeerSweepIntervalMs",
+  "maxUdpProbeIpTrackers",
   "writeWindowMs",
   "maxWritesPerWindow",
   "squareActionWindowMs",
@@ -916,6 +920,10 @@ export function parseExternalConfigJson(
     const mpw = readOptInt(root.rateLimits, "maxPasswordChangesPerWindow", 0, 1_000, "rateLimits");
     const mup = readOptInt(root.rateLimits, "maxUdpPacketsPerSec", 0, 100_000, "rateLimits");
     const mupProbe = readOptInt(root.rateLimits, "maxUdpProbePacketsPerSec", 0, 10_000, "rateLimits");
+    const murp = readOptInt(root.rateLimits, "maxUdpRelayPeers", 1, 1_000_000, "rateLimits");
+    const urpt = readOptInt(root.rateLimits, "udpRelayPeerTtlMs", 1_000, 86_400_000, "rateLimits");
+    const urps = readOptInt(root.rateLimits, "udpRelayPeerSweepIntervalMs", 1_000, 3_600_000, "rateLimits");
+    const mupTrack = readOptInt(root.rateLimits, "maxUdpProbeIpTrackers", 16, 10_000_000, "rateLimits");
     const wwm = readOptInt(root.rateLimits, "writeWindowMs", 1_000, 3_600_000, "rateLimits");
     const mww = readOptInt(root.rateLimits, "maxWritesPerWindow", 0, 10_000, "rateLimits");
     const saw = readOptInt(root.rateLimits, "squareActionWindowMs", 1_000, 3_600_000, "rateLimits");
@@ -946,6 +954,10 @@ export function parseExternalConfigJson(
     if (mpw !== undefined) rl.maxPasswordChangesPerWindow = mpw;
     if (mup !== undefined) rl.maxUdpPacketsPerSec = mup;
     if (mupProbe !== undefined) rl.maxUdpProbePacketsPerSec = mupProbe;
+    if (murp !== undefined) rl.maxUdpRelayPeers = murp;
+    if (urpt !== undefined) rl.udpRelayPeerTtlMs = urpt;
+    if (urps !== undefined) rl.udpRelayPeerSweepIntervalMs = urps;
+    if (mupTrack !== undefined) rl.maxUdpProbeIpTrackers = mupTrack;
     if (wwm !== undefined) rl.writeWindowMs = wwm;
     if (mww !== undefined) rl.maxWritesPerWindow = mww;
     if (saw !== undefined) rl.squareActionWindowMs = saw;
