@@ -152,8 +152,12 @@ export async function startLoginUdpProbe(
       },
       error(_sock, err) {
         // Async transport-level socket failure (e.g. unreachable/route error). Count it; never crash.
-        if (world) world.metrics.udpSocketErrors++;
-        console.warn(JSON.stringify({ ts: new Date().toISOString(), level: "warn", event: "udp_probe_socket_error", message: String(err) }));
+        if (world) {
+          world.metrics.udpSocketErrors++;
+          world.logger.warn("udp_probe_socket_error", { error: err instanceof Error ? err : String(err) });
+        } else {
+          console.warn(JSON.stringify({ ts: new Date().toISOString(), level: "warn", event: "udp_probe_socket_error", message: String(err) }));
+        }
       },
     },
   });
@@ -423,8 +427,12 @@ export async function startUdpRelay(
       },
       error(_sock, err) {
         // Async transport-level socket failure. Count it; never crash the relay listener.
-        if (world) world.metrics.udpSocketErrors++;
-        console.warn(JSON.stringify({ ts: new Date().toISOString(), level: "warn", event: "udp_relay_socket_error", message: String(err) }));
+        if (world) {
+          world.metrics.udpSocketErrors++;
+          world.logger.warn("udp_relay_socket_error", { error: err instanceof Error ? err : String(err) });
+        } else {
+          console.warn(JSON.stringify({ ts: new Date().toISOString(), level: "warn", event: "udp_relay_socket_error", message: String(err) }));
+        }
       },
     },
   });

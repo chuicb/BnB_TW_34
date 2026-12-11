@@ -566,17 +566,26 @@ function clampOverrideInt(raw: number | undefined, fallback: number, min: number
   return Number.isFinite(raw) ? Math.max(min, Math.min(max, Math.trunc(raw))) : fallback;
 }
 
-function isWildcardHost(host: string): boolean {
+function stripHostBrackets(host: string): string {
   const t = host.trim().toLowerCase();
-  return t === "" || t === "0.0.0.0" || t === "::" || t === "*";
+  return t.startsWith("[") && t.endsWith("]") ? t.slice(1, -1) : t;
 }
 
+/**
+ * Host-overlap check used by `assertNoPortCollisions`.
+ * Rules: identical strings overlap; `""`/`"*"` overlap everything; the IPv6 wildcard `::` overlaps
+ * everything (dual-stack Linux binds cover IPv4 too); the IPv4 wildcard `0.0.0.0` overlaps only
+ * non-IPv6 addresses (it never covers `::1` & co.); anything else must match exactly.
+ */
 function hostsOverlap(a: string, b: string): boolean {
-  const ta = a.trim().toLowerCase();
-  const tb = b.trim().toLowerCase();
+  const ta = stripHostBrackets(a);
+  const tb = stripHostBrackets(b);
   if (ta === tb) return true;
-  // A wildcard bind covers every more-specific address on the same host.
-  return isWildcardHost(ta) || isWildcardHost(tb);
+  if (ta === "" || ta === "*" || tb === "" || tb === "*") return true;
+  if (ta === "::" || tb === "::") return true;
+  if (ta === "0.0.0.0") return !tb.includes(":");
+  if (tb === "0.0.0.0") return !ta.includes(":");
+  return false;
 }
 
 /**
