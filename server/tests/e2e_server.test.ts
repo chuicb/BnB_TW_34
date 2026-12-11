@@ -37764,7 +37764,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(readme).not.toContain("BNB_MIN_PASSWORD_LEN=6");
       expect(readme).toContain("`0` (`30` in Docker)");
       expect(readme).toContain("`0` (`300000` in Docker)");
-      expect(readme).toContain("`33` non-secret");
+      expect(readme).toContain("`34` non-secret");
       expect(dockerignore.split(/\r?\n/)).toContain("tests");
     } finally {
       fakeHttp.stop(true);
@@ -42409,7 +42409,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
 
       // (4) Config / Docker / .gitignore parity checks
       const cfgEx = readFileSync(join(import.meta.dir, "..", "config.example.json"), "utf8");
-      expect(cfgEx).toContain("33 non-secret runtime overrides");
+      expect(cfgEx).toContain("34 non-secret runtime overrides");
       expect(cfgEx).toContain("strictMapTileValidation");
       const dockerfile = readFileSync(join(import.meta.dir, "..", "Dockerfile"), "utf8");
       expect(dockerfile).toContain("BNB_STRICT_MAP_TILE_VALIDATION=false");
@@ -45342,5 +45342,140 @@ describe("UDP capacity gauges with stub world & frame size guard (Phase 122)", (
   test("encodeMtUdpFrame rejects payloads larger than 254 bytes", () => {
     expect(() => encodeMtUdpFrame(new Uint8Array(255))).toThrow(/254/);
     expect(encodeMtUdpFrame(new Uint8Array(254)).length).toBe(256);
+  });
+});
+
+describe("Orphan-reaper externalization, CI SHA pins & /health detail gating (Phase 123)", () => {
+  test("orphanReapIntervalMs: defaults, programmatic clamping, external JSON validation & insecure-warning", () => {
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    expect(defCfg.orphanReapIntervalMs).toBe(15_000);
+
+    // Programmatic overrides clamp to [0, 86_400_000]; the 1s timer floor is applied at scheduling time.
+    expect(loadConfig({ dbPath: ":memory:", orphanReapIntervalMs: 250 }).orphanReapIntervalMs).toBe(250);
+    expect(loadConfig({ dbPath: ":memory:", orphanReapIntervalMs: 0 }).orphanReapIntervalMs).toBe(0);
+    expect(loadConfig({ dbPath: ":memory:", orphanReapIntervalMs: 500_000_000 }).orphanReapIntervalMs).toBe(86_400_000);
+
+    // External JSON `server.orphanReapIntervalMs`: valid values applied, out-of-range rejected with a clear message
+    const parsed = parseExternalConfigJson(JSON.stringify({ server: { orphanReapIntervalMs: 45_000 } }), 3840, 3842);
+    expect(parsed.server?.orphanReapIntervalMs).toBe(45_000);
+    const parsedZero = parseExternalConfigJson(JSON.stringify({ server: { orphanReapIntervalMs: 0 } }), 3840, 3842);
+    expect(parsedZero.server?.orphanReapIntervalMs).toBe(0);
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ server: { orphanReapIntervalMs: 86_400_001 } }), 3840, 3842),
+    ).toThrow(/orphanReapIntervalMs/);
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ server: { orphanReapIntervalMs: -1 } }), 3840, 3842),
+    ).toThrow(/orphanReapIntervalMs/);
+
+    // collectInsecureConfigWarnings: explicit 0 warns; default does not
+    const exposedZero = loadConfig({
+      bindHost: "0.0.0.0",
+      publicIp: "203.0.113.10",
+      autoRegister: true,
+      allowBeanfunAutoLogin: true,
+      minPasswordLength: 1,
+      argon2MemoryKb: 4096,
+      argon2TimeCost: 1,
+      seedWelcomeCoupon: true,
+      idleTimeoutMs: 0,
+      maintenanceIntervalMs: 0,
+      enableOpenGmCommands: false,
+      orphanReapIntervalMs: 0,
+    });
+    expect(collectInsecureConfigWarnings(exposedZero).some((w) => w.includes("BNB_ORPHAN_REAP_INTERVAL_MS"))).toBe(true);
+    const exposedDefault = loadConfig({
+      bindHost: "0.0.0.0",
+      publicIp: "203.0.113.10",
+      autoRegister: true,
+      allowBeanfunAutoLogin: true,
+      minPasswordLength: 1,
+      argon2MemoryKb: 4096,
+      argon2TimeCost: 1,
+      seedWelcomeCoupon: true,
+      idleTimeoutMs: 0,
+      maintenanceIntervalMs: 0,
+      enableOpenGmCommands: false,
+    });
+    expect(collectInsecureConfigWarnings(exposedDefault).some((w) => w.includes("BNB_ORPHAN_REAP_INTERVAL_MS"))).toBe(false);
+  });
+
+  test("/health returns minimal liveness payload to unauthenticated callers when a metrics token is configured", async () => {
+    const token = "phase123-metrics-token!";
+    const gated = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        metricsHost: "127.0.0.1",
+        metricsToken: token,
+        dbPath: ":memory:",
+      }),
+    );
+    try {
+      const base = `http://127.0.0.1:${gated.ports.metricsHttp}`;
+      const anon = await fetch(`${base}/health`);
+      expect(anon.status).toBe(200);
+      const anonBody = (await anon.json()) as Record<string, unknown>;
+      expect(anonBody.status).toBe("ok");
+      expect(anonBody.protocolVersion).toBe(34);
+      expect(Object.keys(anonBody).sort()).toEqual(["protocolVersion", "status"]);
+
+      const authed = await fetch(`${base}/health`, { headers: { authorization: `Bearer ${token}` } });
+      expect(authed.status).toBe(200);
+      const authedBody = (await authed.json()) as Record<string, unknown>;
+      expect(authedBody.status).toBe("ok");
+      for (const key of ["uptimeSec", "sessions", "rooms", "activeMatches"]) {
+        expect(authedBody[key]).toBeDefined();
+      }
+    } finally {
+      gated.stop();
+    }
+
+    // Without a configured token (loopback default trust posture, identical to /metrics), /health keeps full detail.
+    const open = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: 0,
+        metricsHost: "127.0.0.1",
+        dbPath: ":memory:",
+      }),
+    );
+    try {
+      const base = `http://127.0.0.1:${open.ports.metricsHttp}`;
+      const anon = await fetch(`${base}/health`);
+      expect(anon.status).toBe(200);
+      const anonBody = (await anon.json()) as Record<string, unknown>;
+      expect(anonBody.activeMatches).toBeDefined();
+      expect(anonBody.sessions).toBeDefined();
+    } finally {
+      open.stop();
+    }
+  });
+
+  test("Docker/.env.example/docker-compose/CI parity for BNB_ORPHAN_REAP_INTERVAL_MS and SHA-pinned actions", () => {
+    const dockerfile = readFileSync(join(import.meta.dir, "..", "Dockerfile"), "utf8");
+    expect(dockerfile).toContain("BNB_ORPHAN_REAP_INTERVAL_MS=15000");
+    const compose = readFileSync(join(import.meta.dir, "..", "docker-compose.yml"), "utf8");
+    expect(compose).toContain('BNB_ORPHAN_REAP_INTERVAL_MS: "${BNB_ORPHAN_REAP_INTERVAL_MS:-15000}"');
+    const envExample = readFileSync(join(import.meta.dir, "..", ".env.example"), "utf8");
+    expect(envExample).toContain("BNB_ORPHAN_REAP_INTERVAL_MS=15000");
+    const exampleJson = readFileSync(join(import.meta.dir, "..", "config.example.json"), "utf8");
+    expect(exampleJson).toContain("34 non-secret runtime overrides");
+    const ci = readFileSync(join(import.meta.dir, "..", "..", ".github", "workflows", "ci.yml"), "utf8");
+    expect(ci).toContain("actions/checkout@11d5960a326750d5838078e36cf38b85af677262");
+    expect(ci).toContain("oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6");
   });
 });

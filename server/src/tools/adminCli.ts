@@ -387,7 +387,7 @@ export function runCheckConfig(configPath?: string): string {
     `publicIp      : ${cfg.publicIp}`,
     `logFormat     : ${cfg.logFormat}`,
     `metrics       : ${cfg.metricsPort >= 0 ? `${cfg.metricsHost}:${cfg.metricsPort} (${cfg.metricsToken ? "bearer-auth" : "unauthenticated"})` : "disabled"}`,
-    `guards        : chatFilter=${cfg.enableChatFilter ? "ON" : "OFF"} strictMap=${cfg.strictMapValidation ? "ON" : "OFF"} maintenance=${cfg.maintenanceIntervalMs > 0 ? `${cfg.maintenanceIntervalMs}ms` : "OFF"} strictTile=${cfg.strictMapTileValidation ? "ON" : "OFF"}`,
+    `guards        : chatFilter=${cfg.enableChatFilter ? "ON" : "OFF"} strictMap=${cfg.strictMapValidation ? "ON" : "OFF"} maintenance=${cfg.maintenanceIntervalMs > 0 ? `${cfg.maintenanceIntervalMs}ms` : "OFF"} strictTile=${cfg.strictMapTileValidation ? "ON" : "OFF"} orphanReap=${cfg.orphanReapIntervalMs > 0 ? `${cfg.orphanReapIntervalMs}ms` : "OFF"}`,
     `auth          : autoRegister=${cfg.autoRegister ? "ON" : "OFF"} beanfun=${cfg.allowBeanfunAutoLogin ? "ON" : "OFF"} strictStart=${cfg.strictStartValidation ? "ON" : "OFF"} loginIpLimit=${cfg.maxLoginsPerIpWindow > 0 ? `${cfg.maxLoginsPerIpWindow}/${cfg.rateLimits.loginWindowMs}ms` : "OFF"}`,
     `chargeUrl     : ${cfg.chargeUrl || "(empty)"}`,
     `motd          : ${cfg.motd}`,

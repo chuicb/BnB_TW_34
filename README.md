@@ -8,7 +8,7 @@
 |---|---|
 | `CA.exe`、`CA.exe.c` | 原始 TW v34 客戶端二進位與其反編譯 C 參考（Ghidra 輸出，僅供對照） |
 | `Fx.idx`、`Fx.idd.zip`、`CharTE.*`、`EmoTE.*`、`*.ssd`、`Cx*.fft`、`Map/*` | 原始客戶端資料檔（協定逆向與離線資產稽核的必要參考） |
-| `assets/` | 伺服器所需 `.ssd` 檔案副本（`makeMultisvr --write` 可再生 `multisvr.local.ssd`） |
+| 根目錄 `*.ssd`（`csysstr`／`filterstr`／`fxdynimginfo`／`multisvr`） | 伺服器 `C→S 0` 熱同步與 `check-config` 交叉校驗所需原始資產（`BNB_ASSETS_DIR` 預設 `..`＝repo root；設空資料夾可停用；`server/data/multisvr.local.ssd` 由 `adminCli makeMultisvr --write` 再生）。Docker 映像以唯讀掛載 `/assets`（`docker-compose.yml` bind `../*.ssd`＋`Fx.idx`）提供同一資產 |
 | `server/` | **伺服器本體**（原始碼、測試、Dockerfile、README）——使用說明見 [`server/README.md`](./server/README.md) |
 | `docs/` | 封包規格文件（`docs/packets/00..10`）與 `SERVER_AUDIT.md`、`EXHAUSTIVE_INVENTORY.md` |
 | `PACKET_PROTOCOL.md` | 封包協定總表（C→S 235／S→C 332 口徑） |
@@ -19,7 +19,7 @@
 ```bash
 cd server
 bun install
-bun test            # 241 pass / 0 fail / 48,908 expects / 4 檔（2026-12-11 重驗）
+bun test            # 244 pass / 0 fail / 48,937 expects / 4 檔（2026-12-11 重驗）
 bun run typecheck   # tsc --noEmit（strict）
 bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 ```
@@ -28,8 +28,8 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 
 ## 現況與限制（誠實聲明）
 
-- **自動測試**：協定級 E2E（模擬 CA.exe 客戶端）全綠（241 pass / 48,908 expects / 4 檔）；`tsc --noEmit` 0 錯誤；**實機啟動端對端探針 7/7 PASS**（`smokeProbe --json`：UDP 探針、4 個 TCP 服務握手 ver=34、`/health`、`/metrics`；`/metrics?format=prom` 恰 43 個 `# TYPE`（32 counters + 11 gauges；`bnb_udp_probe_malformed_total` counter＋`bnb_udp_relay_peers`／`bnb_udp_probe_tracked_ips` 2 gauges 新增），SIGTERM 乾淨停機，DB 即時實測 `0600`）；UDP Relay/Probe 四項營運上限（`rateLimits.{maxUdpRelayPeers,udpRelayPeerTtlMs,udpRelayPeerSweepIntervalMs,maxUdpProbeIpTrackers}`，預設 `8192`／`60s`／`15s`／`16384`）已外部化至 rateLimits JSON（`check-config` 可查）；probe 對畸形/截斷/CRC 無效 Datagram 1:1 計入 `bnb_udp_probe_malformed_total`（與 relay 對稱；不回覆政策不變）；Relay peer 表與 Probe per-IP 追蹤表 size 即時暴露為 `bnb_udp_relay_peers`／`bnb_udp_probe_tracked_ips` live gauges（`close()` 歸零）；type=4 keep-alive 與 per-peer 活動時間戳經二進位證據確認為 TW v34 write-only 死欄位，relay 消費不轉發安全；UDP Relay 現已以 **來源/目的 TCP session IP + 同房間** 雙重綁定且 `4096 B` 上限（outer frame 數無人為上限）；UDP Probe 對串接合併幀逐幀回覆（每幀各查 per-IP PPS 預算）；Relay 對 Datagram 尾端 CRC 無效/截斷位元組計入 `udpPacketsDropped`；啟動時 TCP/UDP 埠位碰撞（含 `/metrics` HTTP 埠；族感知——`::` 涵蓋雙棧、`0.0.0.0` 僅 IPv4）以 `RangeError` **fail-fast**（`src/index.ts` 印單行 `Configuration error:` 並 exit 1，取代不透明 `EADDRINUSE`／uncaught stack trace）；probe/relay 雙 socket 釘定 `binaryType=uint8array`，所有 MTUDPBase decoder 通過 **40,107 例 fuzz**（0 crash）＋254/254 round-trip；`normIp` 全小寫正規化（IPv6 大小寫不造成端點比對誤拒）；雙棧（`::`）實測 IPv4 客戶端經 `::ffff:a.b.c.d` 抵達且 raw 位址回送成功。
-- **測試覆蓋率**（`bun test --coverage`，2026-12-11 實測）：全檔 **93.57% line / 95.60% function**（bun coverage 欄序為 `% Funcs | % Lines`；先前 #82-#84 段之「line/function」標籤對調，本輪更正），`bun test` 與 `--coverage` 兩種模式皆 **241 pass / 0 fail**（Phase 146 深度資產審計測試已調整為 30 s 逾時以容納插樁開銷）。
+- **自動測試**：協定級 E2E（模擬 CA.exe 客戶端）全綠（244 pass / 48,937 expects / 4 檔）；`tsc --noEmit` 0 錯誤；**孤兒掃除排程外部化**（`BNB_ORPHAN_REAP_INTERVAL_MS`／`server.orphanReapIntervalMs`，預設 `15000`、`0`=停用、`readOptInt` 0..86,400,000；只保留 liveness 欄位的匿名 `/health`——`/health` 的營運明細（uptime/sessions/rooms/activeMatches）於設定 `BNB_METRICS_TOKEN` 後需 Bearer 才能讀取，探針必要的 `status`／`protocolVersion` 固定開放）；CI action 全數以 commit SHA 釘選（`actions/checkout@11d5960a`／`oven-sh/setup-bun@0c5077e5`）；**實機啟動端對端探針 7/7 PASS**（`smokeProbe --json`：UDP 探針、4 個 TCP 服務握手 ver=34、`/health`、`/metrics`；`/metrics?format=prom` 恰 43 個 `# TYPE`（32 counters + 11 gauges；`bnb_udp_probe_malformed_total` counter＋`bnb_udp_relay_peers`／`bnb_udp_probe_tracked_ips` 2 gauges 新增），SIGTERM 乾淨停機，DB 即時實測 `0600`）；UDP Relay/Probe 四項營運上限（`rateLimits.{maxUdpRelayPeers,udpRelayPeerTtlMs,udpRelayPeerSweepIntervalMs,maxUdpProbeIpTrackers}`，預設 `8192`／`60s`／`15s`／`16384`）已外部化至 rateLimits JSON（`check-config` 可查）；probe 對畸形/截斷/CRC 無效 Datagram 1:1 計入 `bnb_udp_probe_malformed_total`（與 relay 對稱；不回覆政策不變）；Relay peer 表與 Probe per-IP 追蹤表 size 即時暴露為 `bnb_udp_relay_peers`／`bnb_udp_probe_tracked_ips` live gauges（`close()` 歸零）；type=4 keep-alive 與 per-peer 活動時間戳經二進位證據確認為 TW v34 write-only 死欄位，relay 消費不轉發安全；UDP Relay 現已以 **來源/目的 TCP session IP + 同房間** 雙重綁定且 `4096 B` 上限（outer frame 數無人為上限）；UDP Probe 對串接合併幀逐幀回覆（每幀各查 per-IP PPS 預算）；Relay 對 Datagram 尾端 CRC 無效/截斷位元組計入 `udpPacketsDropped`；啟動時 TCP/UDP 埠位碰撞（含 `/metrics` HTTP 埠；族感知——`::` 涵蓋雙棧、`0.0.0.0` 僅 IPv4）以 `RangeError` **fail-fast**（`src/index.ts` 印單行 `Configuration error:` 並 exit 1，取代不透明 `EADDRINUSE`／uncaught stack trace）；probe/relay 雙 socket 釘定 `binaryType=uint8array`，所有 MTUDPBase decoder 通過 **40,107 例 fuzz**（0 crash）＋254/254 round-trip；`normIp` 全小寫正規化（IPv6 大小寫不造成端點比對誤拒）；雙棧（`::`）實測 IPv4 客戶端經 `::ffff:a.b.c.d` 抵達且 raw 位址回送成功。
+- **測試覆蓋率**（`bun test --coverage`，2026-12-11 實測）：全檔 **93.57% line / 95.60% function**（bun coverage 欄序為 `% Funcs | % Lines`；先前 #82-#84 段之「line/function」標籤對調，本輪更正），`bun test` 與 `--coverage` 兩種模式皆 **244 pass / 0 fail**（Phase 146 深度資產審計測試已調整為 30 s 逾時以容納插樁開銷）。
 - **無 Windows 實機驗證**：CA.exe 端對端渲染／GUI 行為未驗證；僅協定級與逆向靜態對照。
 - **官方營運資料**：道具／商店／任務目錄為重建／示範資料，非官方正式值；`.ssd` 官方簽章驗證不存在（僅結構與 CRC 檢查）。
 - **外部契約**：SSO／金流／官方 IdP 無法補齊（無金鑰）；Beanfun 為本機 dev 預設。
@@ -40,4 +40,4 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 
 - `docs/EXHAUSTIVE_INVENTORY.md`：全部未知／有疑慮／硬編碼／缺失項目之盤點與修復紀錄（含 2026-12-10 FK pragma／chmod 0600 修復）。
 - `docs/SERVER_AUDIT.md`：逐項稽核紀錄。
-- CI：`.github/workflows/ci.yml`（push/PR 跑 typecheck + 測試）。
+- CI：`.github/workflows/ci.yml`（push/PR 跑 typecheck + 測試；`actions/checkout`／`oven-sh/setup-bun` 以 commit SHA 釘選）。
