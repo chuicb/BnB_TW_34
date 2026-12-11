@@ -11726,6 +11726,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(normIp(" 127.0.0.1 ")).toBe("127.0.0.1");
     expect(normIp("::1")).toBe("::1");
     expect(normIp("")).toBe("");
+    expect(normIp("[::1]")).toBe("::1");
+    expect(normIp("[::FFFF:192.168.1.5]")).toBe("192.168.1.5");
+    expect(normIp("2001:DB8::ABCD")).toBe("2001:db8::abcd");
     expect(formatUrlHost("::1")).toBe("[::1]");
     expect(formatUrlHost("[::1]")).toBe("[::1]");
     expect(formatUrlHost("fe80::1")).toBe("[fe80::1]");

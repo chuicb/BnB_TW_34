@@ -9,11 +9,13 @@
  * keeps TCP-vs-UDP binding checks consistent regardless of which API produced the string.
  */
 export function normIp(ip: string): string {
-  let trimmed = ip.trim();
+  // IPs are case-insensitive; normalize everything (IPv6 hextet case, IPv4-mapped prefix) so TCP↔UDP
+  // endpoint comparisons can never mismatch on casing alone.
+  let trimmed = ip.trim().toLowerCase();
   if (trimmed.length >= 2 && trimmed.startsWith("[") && trimmed.endsWith("]")) {
     trimmed = trimmed.slice(1, -1);
   }
-  if (trimmed.length > 7 && trimmed.slice(0, 7).toLowerCase() === "::ffff:") {
+  if (trimmed.length > 7 && trimmed.startsWith("::ffff:")) {
     return trimmed.slice(7);
   }
   return trimmed;

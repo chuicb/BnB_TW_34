@@ -37,8 +37,8 @@ Clean-room server implementation matching the `CA.exe` (爆爆王 / Crazy Arcade
 cd server
 bun install
 bun run typecheck   # TypeScript 7.1 strict check
-bun test            # Full unit + end-to-end simulated-client suite (235 passing tests, 48,817 expect() calls, 4 files, re-verified 2026-12-11)
-bun test --coverage # Same suite with coverage instrumentation (95.68% line / 93.47% function; 235 passing, re-verified 2026-12-11)
+bun test            # Full unit + end-to-end simulated-client suite (235 passing tests, 48,820 expect() calls, 4 files, re-verified 2026-12-11)
+bun test --coverage # Same suite with coverage instrumentation (95.68% line / 93.54% function; 235 passing, re-verified 2026-12-11)
 bun run start       # Launch all 6 services
 ```
 

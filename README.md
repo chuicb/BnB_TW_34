@@ -19,7 +19,7 @@
 ```bash
 cd server
 bun install
-bun test            # 235 pass / 0 fail / 48,817 expects / 4 檔（2026-12-11 重驗）
+bun test            # 235 pass / 0 fail / 48,820 expects / 4 檔（2026-12-11 重驗）
 bun run typecheck   # tsc --noEmit（strict）
 bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 ```
@@ -28,8 +28,8 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 
 ## 現況與限制（誠實聲明）
 
-- **自動測試**：協定級 E2E（模擬 CA.exe 客戶端）全綠（235 pass / 48,817 expects / 4 檔）；`tsc --noEmit` 0 錯誤；**實機啟動端對端探針 7/7 PASS**（`smokeProbe --json`：UDP 探針、4 個 TCP 服務握手 ver=34、`/health`、`/metrics`；`/metrics?format=prom` 恰 40 個 `# TYPE`（31 counters + 9 gauges；`bnb_udp_probe_replies/throttled_total`、`bnb_udp_socket_errors_total` 新增），SIGTERM 乾淨停機，DB 即時實測 `0600`）；UDP Relay 現已以 **來源/目的 TCP session IP + 同房間** 雙重綁定且 `4096 B` 上限（outer frame 數無人為上限）；UDP Probe 對串接合併幀逐幀回覆（每幀各查 per-IP PPS 預算）；Relay 對 Datagram 尾端 CRC 無效/截斷位元組計入 `udpPacketsDropped`；啟動時 TCP/UDP 埠位碰撞（含 `/metrics` HTTP 埠；族感知——`::` 涵蓋雙棧、`0.0.0.0` 僅 IPv4）以 `RangeError` **fail-fast**（`src/index.ts` 印單行 `Configuration error:` 並 exit 1，取代不透明 `EADDRINUSE`／uncaught stack trace）。
-- **測試覆蓋率**（`bun test --coverage`，2026-12-11 實測）：全檔 **95.68% line / 93.47% function**，`bun test` 與 `--coverage` 兩種模式皆 **235 pass / 0 fail**（Phase 146 深度資產審計測試已調整為 30 s 逾時以容納插樁開銷）。
+- **自動測試**：協定級 E2E（模擬 CA.exe 客戶端）全綠（235 pass / 48,820 expects / 4 檔）；`tsc --noEmit` 0 錯誤；**實機啟動端對端探針 7/7 PASS**（`smokeProbe --json`：UDP 探針、4 個 TCP 服務握手 ver=34、`/health`、`/metrics`；`/metrics?format=prom` 恰 40 個 `# TYPE`（31 counters + 9 gauges；`bnb_udp_probe_replies/throttled_total`、`bnb_udp_socket_errors_total` 新增），SIGTERM 乾淨停機，DB 即時實測 `0600`）；UDP Relay 現已以 **來源/目的 TCP session IP + 同房間** 雙重綁定且 `4096 B` 上限（outer frame 數無人為上限）；UDP Probe 對串接合併幀逐幀回覆（每幀各查 per-IP PPS 預算）；Relay 對 Datagram 尾端 CRC 無效/截斷位元組計入 `udpPacketsDropped`；啟動時 TCP/UDP 埠位碰撞（含 `/metrics` HTTP 埠；族感知——`::` 涵蓋雙棧、`0.0.0.0` 僅 IPv4）以 `RangeError` **fail-fast**（`src/index.ts` 印單行 `Configuration error:` 並 exit 1，取代不透明 `EADDRINUSE`／uncaught stack trace）；probe/relay 雙 socket 釘定 `binaryType=uint8array`，所有 MTUDPBase decoder 通過 **40,107 例 fuzz**（0 crash）＋254/254 round-trip；`normIp` 全小寫正規化（IPv6 大小寫不造成端點比對誤拒）；雙棧（`::`）實測 IPv4 客戶端經 `::ffff:a.b.c.d` 抵達且 raw 位址回送成功。
+- **測試覆蓋率**（`bun test --coverage`，2026-12-11 實測）：全檔 **95.68% line / 93.54% function**，`bun test` 與 `--coverage` 兩種模式皆 **235 pass / 0 fail**（Phase 146 深度資產審計測試已調整為 30 s 逾時以容納插樁開銷）。
 - **無 Windows 實機驗證**：CA.exe 端對端渲染／GUI 行為未驗證；僅協定級與逆向靜態對照。
 - **官方營運資料**：道具／商店／任務目錄為重建／示範資料，非官方正式值；`.ssd` 官方簽章驗證不存在（僅結構與 CRC 檢查）。
 - **外部契約**：SSO／金流／官方 IdP 無法補齊（無金鑰）；Beanfun 為本機 dev 預設。

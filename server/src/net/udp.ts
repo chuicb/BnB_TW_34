@@ -100,6 +100,7 @@ export async function startLoginUdpProbe(
   const socket = await Bun.udpSocket({
     hostname,
     port,
+    binaryType: "uint8array",
     socket: {
       data(sock, buf, srcPort, srcAddr, flags) {
         // Kernel truncated the datagram (MSG_TRUNC): never attempt to parse a partial frame.
@@ -238,6 +239,7 @@ export async function startUdpRelay(
   const socket = await Bun.udpSocket({
     hostname,
     port,
+    binaryType: "uint8array",
     socket: {
       data(sock, buf, srcPort, srcAddr, flags) {
         // Kernel truncated the datagram (MSG_TRUNC): never attempt to parse a partial datagram.
