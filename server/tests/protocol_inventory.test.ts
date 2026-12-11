@@ -148,3 +148,47 @@ test("Phase 187: S->C opcode inventory is complete (331 documented + 54 empty li
   expect([...documented].filter((n) => empty.has(n)).sort((a, b) => a - b)).toEqual([35, 36, 37, 197]);
   expect([...documented].filter((n) => n >= 1 && n <= 381).length).toBe(331);
 });
+
+// C->S dispatch surface guard (#113): the four service/auth gating sets in router.ts must
+// reference only documented opcodes, keep their designed disjointness, and the packets/03/04
+// documents must state the exact counts their bodies contain (regression guard for the
+// header drift found 2026-12-12: "89/120" -> "90/121").
+test("Phase 188: router gating sets ⊆ documented C→S opcodes + service/auth set invariants", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const read = (path: string) => readFileSync(join(root, path), "utf8");
+  const router = read("server/src/handlers/router.ts");
+  const docs = ["03_CS_GENERAL_AND_GAME.md", "04_CS_EXTENDED.md"]
+    .map((name) => read(`docs/packets/${name}`)).join("\n");
+  const documented = new Set([...docs.matchAll(/(?:^### |^\| )`(\d+)`/gm)].map((m) => Number(m[1])));
+  const extractSet = (name: string): Set<number> => {
+    const m = new RegExp(name + " = new Set\\(\\[([^\\]]*)\\]\\)").exec(router);
+    if (!m) throw new Error(`router.ts: cannot locate ${name}`);
+    return new Set([...m[1]!.matchAll(/\d+/g)].map((t) => Number(t[0])));
+  };
+  const preAuth = extractSet("PRE_AUTH_OPCODES");
+  const loginService = extractSet("LOGIN_SERVICE_OPCODES");
+  const loginOnly = extractSet("LOGIN_ONLY_OPCODES");
+  const squareOnly = extractSet("SQUARE_ONLY_OPCODES");
+  // 1. Every gating set references only documented opcodes.
+  for (const [name, set] of Object.entries({ preAuth, loginService, loginOnly, squareOnly })) {
+    const orphans = [...set].filter((n) => !documented.has(n));
+    expect(orphans, `${name} references undocumented opcodes: ${orphans.join(",")}`).toEqual([]);
+  }
+  // 2. Invariants by design (see router.ts comments): credential opcodes are login-socket-only,
+  //    square-only opcodes never reach the login socket, and square-only excludes credentials.
+  for (const n of loginOnly) expect(loginService.has(n)).toBe(true);
+  for (const n of squareOnly) expect(loginService.has(n)).toBe(false);
+  for (const n of squareOnly) expect(loginOnly.has(n)).toBe(false);
+  // 3. The documents state the exact counts they contain (regression guard for header drift).
+  const doc03 = read("docs/packets/03_CS_GENERAL_AND_GAME.md");
+  const doc04 = read("docs/packets/04_CS_EXTENDED.md");
+  const d3Low = [...doc03.matchAll(/^### `(\d+)`/gm)].map((m) => Number(m[1])).filter((n) => n <= 47).length;
+  const d3High = [...doc03.matchAll(/^### `(\d+)`/gm)].map((m) => Number(m[1])).filter((n) => n >= 64 && n <= 159).length;
+  const d4Rows = [...doc04.matchAll(/^\| `(\d+)` \|/gm)].length;
+  expect(d3Low).toBe(31);
+  expect(d3High).toBe(90); // 89 active + reserved CS 119 (documented as unused)
+  expect(d4Rows).toBe(114);
+  expect(doc03).toContain("PKT_GAME`，90 個");
+  expect(doc03).toContain("121 個 Opcode 紀錄");
+  expect(doc04).toContain("全客戶端 235 筆 C→S TCP Opcode 紀錄");
+});
