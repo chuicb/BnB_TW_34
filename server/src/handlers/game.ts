@@ -76,6 +76,9 @@ export function maybeEmitMatchStart(world: WorldState, room: GameRoom): boolean 
   if (!hasHuman) return false;
   const allLoaded = room.slots.every((sl) => sl.state !== "player" || sl.loaded);
   if (!allLoaded) return false;
+  // Resolve recipients BEFORE mutating room state: if session enumeration fails, the match must
+  // stay in "waiting for load" (retriable) instead of being flipped to matchStarted without S->C 137.
+  const members = world.getRoomSessions(room);
 
   room.matchStarted = true;
   room.matchStartedAt = Date.now();
@@ -88,7 +91,7 @@ export function maybeEmitMatchStart(world: WorldState, room: GameRoom): boolean 
   const relayIpHost = ipv4ToHostU32(world.config.publicIp);
   const relayPort = world.config.udpRelayPort;
 
-  for (const member of world.getRoomSessions(room)) {
+  for (const member of members) {
     const myPeerId = Math.max(0, member.slotIdx);
     // S->C 137 (sub_51DE10): exact TW v34 layout!
     const w = PacketWriter.withOpcode(137, 3);
@@ -124,10 +127,20 @@ export function maybeEmitMatchStart(world: WorldState, room: GameRoom): boolean 
   // without clobbering actual per-slot `alive` flags (preserves `survivalB` death indicator).
   if (room.matchTimeoutTimer) clearTimeout(room.matchTimeoutTimer);
   const roundId = room.roundId;
+  const roomKeyForLog = room.roomKey;
   room.matchTimeoutTimer = setTimeout(() => {
     room.matchTimeoutTimer = undefined;
     if (!room.isPlaying || room.matchSettled || room.roundId !== roundId) return;
-    checkAndSettleMatch(world, room, { forceSingleSurvivor: true, reason: "timeout" });
+    try {
+      checkAndSettleMatch(world, room, { forceSingleSurvivor: true, reason: "timeout" });
+    } catch (err) {
+      // Timer callbacks reach DB-backed settlement; a failure here must not kill the process.
+      world.logger.warn("match_timeout_settle_failed", {
+        roomId: room.roomId,
+        roomKey: roomKeyForLog,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   }, Math.max(5, room.timeLimitSec) * 1000 + 2000);
   room.matchTimeoutTimer.unref?.();
   return true;
@@ -2590,18 +2603,38 @@ export function checkAndSettleMatch(
     room.matchForceReturnTimer = undefined;
   }
   const settledRoundId = room.roundId;
+  const settledRoomKeyForLog = room.roomKey;
   room.matchReturnTimer = setTimeout(() => {
     room.matchReturnTimer = undefined;
     if (!room.isPlaying || !room.matchSettled || room.roundId !== settledRoundId) return;
-    const probe = PacketWriter.withOpcode(185, 3);
-    broadcastRoom(world, room, probe);
+    try {
+      const probe = PacketWriter.withOpcode(185, 3);
+      broadcastRoom(world, room, probe);
+    } catch (err) {
+      // The return probe is best-effort; the force-return timer below is the safety net that
+      // still returns players to the prepare stage even when the probe broadcast fails.
+      world.logger.warn("match_return_probe_failed", {
+        roomId: room.roomId,
+        roomKey: settledRoomKeyForLog,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
     room.matchForceReturnTimer = setTimeout(() => {
       room.matchForceReturnTimer = undefined;
-      if (!room.isPlaying || !room.matchSettled || room.roundId !== settledRoundId) return;
-      for (const sl of room.slots) {
-        if (sl.state === "player") sl.endAcked = true;
+      try {
+        if (!room.isPlaying || !room.matchSettled || room.roundId !== settledRoundId) return;
+        for (const sl of room.slots) {
+          if (sl.state === "player") sl.endAcked = true;
+        }
+        maybeFinishMatchReturn(world, room);
+      } catch (err) {
+        // Timer callbacks reach DB-backed settlement settlement paths; a failure here must not kill the process.
+        world.logger.warn("match_force_return_failed", {
+          roomId: room.roomId,
+          roomKey: settledRoomKeyForLog,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
-      maybeFinishMatchReturn(world, room);
     }, world.config.matchForceReturnMs);
     room.matchForceReturnTimer.unref?.();
   }, world.config.matchReturnProbeMs);

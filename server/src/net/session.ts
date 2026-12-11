@@ -204,13 +204,25 @@ export class ClientSession {
       try {
         await fn();
       } catch (err) {
-        onError(err);
+        try {
+          onError(err);
+        } catch {
+          // The error reporter itself threw. The original handler error has already been routed
+          // to onError once; swallow this secondary failure so the FIFO chain can never be poisoned
+          // (a rejected chain link used to silently swallow every later packet on this session).
+        }
       }
     };
-    const next = (this.dispatchChain ? this.dispatchChain.then(run) : run()).finally(() => {
-      this.dispatchDepth = Math.max(0, this.dispatchDepth - 1);
-      if (this.dispatchChain === next) this.dispatchChain = null;
-    });
+    // `.then(run, run)` keeps the FIFO queue moving even if a previous link rejected for
+    // any reason; the trailing `.catch` guarantees `next` never rejects so the chain cannot
+    // strand the session without handler processing.
+    const chained = this.dispatchChain ? this.dispatchChain.then(run, run) : run();
+    const next = chained
+      .finally(() => {
+        this.dispatchDepth = Math.max(0, this.dispatchDepth - 1);
+        if (this.dispatchChain === next) this.dispatchChain = null;
+      })
+      .catch(() => undefined);
     this.dispatchChain = next;
     return true;
   }

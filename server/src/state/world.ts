@@ -285,6 +285,11 @@ export interface DominoState {
   ownerCharId?: number;
   /** Wall-clock ms when ignited (`state = 2`) for post-topple TTL pruning (0/undefined = manual test override). */
   ignitedAtMs?: number;
+  /**
+   * Wall-clock ms when the chain was created or last extended for stale-chain pruning (0/undefined = manual test override).
+   * Un-ignited (`state !== 2`) chains that are never toppled would otherwise occupy a `MAX_DOMINO_CHAINS` slot forever.
+   */
+  updatedAtMs?: number;
 }
 
 /** Fold ASCII `A-Z` to `a-z` only, matching SQLite's built-in `COLLATE NOCASE` (preserving CP950 fullwidth `Ａ`/`ａ`). */
@@ -1630,7 +1635,13 @@ export class WorldState {
       this.squareReservedRooms.delete(resKey);
     }
     this.roomVoteKicks.delete(`${room.channelId}:${room.roomId}:${room.roomKey}`);
-    this.roomsByChannel.get(room.channelId)?.delete(room.roomId);
+    const inner = this.roomsByChannel.get(room.channelId);
+    inner?.delete(room.roomId);
+    // Reclaim the per-channel room map once its last room is gone so a long-lived process
+    // that creates/deletes many rooms does not accumulate empty inner Maps forever.
+    if (inner && inner.size === 0) {
+      this.roomsByChannel.delete(room.channelId);
+    }
     return true;
   }
 

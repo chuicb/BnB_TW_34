@@ -1834,13 +1834,23 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
 
   // Schedule a map-load guard timer so a stalled/malicious client withholding C->S 130 cannot freeze the room forever.
   const startedRoundId = room.roundId;
+  const loadRoomKeyForLog = room.roomKey;
   room.matchLoadTimer = setTimeout(() => {
     room.matchLoadTimer = undefined;
-    if (!room.isPlaying || room.matchStarted || room.matchSettled || room.roundId !== startedRoundId) return;
-    for (const sl of room.slots) {
-      if (sl.state === "player") sl.loaded = true;
+    try {
+      if (!room.isPlaying || room.matchStarted || room.matchSettled || room.roundId !== startedRoundId) return;
+      for (const sl of room.slots) {
+        if (sl.state === "player") sl.loaded = true;
+      }
+      maybeEmitMatchStart(world, room);
+    } catch (err) {
+      // Timer callbacks reach DB-backed match-start paths; a failure here must not kill the process.
+      world.logger.warn("match_load_guard_failed", {
+        roomId: room.roomId,
+        roomKey: loadRoomKeyForLog,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
-    maybeEmitMatchStart(world, room);
   }, world.config.matchLoadTimeoutMs);
   room.matchLoadTimer.unref?.();
 
