@@ -1,6 +1,6 @@
 # BnB TW v34 Server: Final Source Code Audit Report
 
-> **2026-12-10 續（超越下文歷史戳記）：** 下文 `221/221` 為歷史重驗值。本日續盤點修復兩項缺失：(1) `PRAGMA foreign_keys = ON`（SQLite 連線級預設 OFF，schema 18 條 `REFERENCES` 原為裝飾；`deleteAccount` 級聯實際失效）；(2) DB 檔案開啟即 `chmod 0600`（主檔與 `-wal`/`-shm` sidecar）。另新增 `tests/db_foreign_keys.test.ts`、`.github/workflows/ci.yml`（push/PR：typecheck＋bun test）與根目錄 `README.md`；`exactOptionalPropertyTypes` 經覆核維持 `false`（刻意）。現行狀態：**224 pass / 0 fail / 48,769 expects / 4 檔**、`tsc --noEmit` 0 錯誤。完整現行盤點與覆核：`docs/EXHAUSTIVE_INVENTORY.md`（§G-40..45、§H、§I）。下文內容保留為 Phase 177/178 歷史紀錄原貌。
+> **2026-12-10 續（超越下文歷史戳記）：** 下文 `221/221` 為歷史重驗值。本日續盤點修復兩項缺失：(1) `PRAGMA foreign_keys = ON`（SQLite 連線級預設 OFF，schema 18 條 `REFERENCES` 原為裝飾；`deleteAccount` 級聯實際失效）；(2) DB 檔案開啟即 `chmod 0600`（主檔與 `-wal`/`-shm` sidecar）。另新增 `tests/db_foreign_keys.test.ts`、`.github/workflows/ci.yml`（push/PR：typecheck＋bun test）與根目錄 `README.md`；`exactOptionalPropertyTypes` 經覆核維持 `false`（刻意）。現行狀態：**227 pass / 0 fail / 48,776 expects / 4 檔**、`tsc --noEmit` 0 錯誤。完整現行盤點與覆核：`docs/EXHAUSTIVE_INVENTORY.md`（§G-40..45、§H、§I）。下文內容保留為 Phase 177/178 歷史紀錄原貌。
 
 ## 1. Goal and Verification
 The core mandate was to:
@@ -67,7 +67,7 @@ The follow-up mandate was to exhaustively re-audit the codebase for unknown, dou
 
 **Re-verification:** `npx bun test` → **221 pass / 0 fail / 48,758 expect()** (3 test files); `npx tsc --noEmit` → 0 errors; root (`npx bun test server/tests/`) and `server/` (`npx bun test`) both green.
 
-> **2026-12-10 現行數據（Phase 174 之後修訂不回頭改寫歷史記錄）**：本文件所有 221 pass / 48,758 expect() / 3 測試檔為當時記錄；現行為 **227 pass / 0 fail / 48,773 expects / 4 檔**（另有 `tsc --noEmit` 0 errors）。Docker build 仍為環境限制未實跑。詳見 `README.md`、`docs/EXHAUSTIVE_INVENTORY.md`。
+> **2026-12-10 現行數據（Phase 174 之後修訂不回頭改寫歷史記錄）**：本文件所有 221 pass / 48,758 expect() / 3 測試檔為當時記錄；現行為 **227 pass / 0 fail / 48,776 expects / 4 檔**（另有 `tsc --noEmit` 0 errors）。Docker build 仍為環境限制未實跑。詳見 `README.md`、`docs/EXHAUSTIVE_INVENTORY.md`。
 
 ## 7. Final Status
 All actionable gaps, packet mismatches, and `TODO`/`FIXME` labels have been fully eradicated (38 tracked audit items; see `docs/SERVER_AUDIT.md`). The codebase utilizes modern TypeScript with Bun 1.4.5, native SQLite (WAL mode), and passes **224/224 tests (48,769 expect() calls)** from both the repository root and `server/`, verifying byte-exactness (re-verified 2026-12-10 after the Phase 178 doc-parity pass aligned the stale `187 → 189` assertion in the Phase 143 test and with the regenerated `server/bun.lock` / build-time `multisvr.local.ssd` in the Dockerfile).

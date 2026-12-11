@@ -57,7 +57,7 @@
 | 37 | 缺陷：Phase 177 已修（防禦加強） | `catalogs.ts pickWeightedShopItem` 最終 fallback `fallbackShopItems[0]!` 理論上可能回傳 package wrapper（`type === "package"`）；加權池驗證（`validateAndResolveWeightedPool`：range/重複/wrapper/權重 全檢查並於啟動時 throw）使其不可達，現再以 `find(nonPkg) ?? fallbackShopItems[0]!` 雙保險包住，確保任何路徑都不會把 package 包裝商品當成單品發給玩家。 |
 | 38 | 文件／註解缺陷：Phase 177 已修（無行為變更） | `game.ts` Bula 結算分數註解對齊二進位：tiebreak 指標為每隊獨立擁有的 parent-tile 數（`CBulaComponent::sub_53303E` `L272397`：`this[54..61]` 掃描、`sub_50D35D`/`sub_438F32`、`sub_530C10(this+40081, team, 0/1)` 標記），13×15 grid 翻轉 ±1；`this[292+slot]` 加權分數（`sub_531842` `this[292+slot] += cnt1*mult`）僅為結算畫面顯示，客戶端無勝負決策，伺服器無需重現。（玩家 `recordBulaTile`／parent 轉換邏輯不變。）`handleRaceCheckpoint`（CS 129）註解改為「client-reported, untrusted」。`shop.ts` S→C 197 header 註記為 unused TW v34 slot / compat-only ack。 |
 
-> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **227 pass / 0 fail / 48,773 expects / 4 檔**（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
+> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **227 pass / 0 fail / 48,776 expects / 4 檔**（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
 ## Phase 177 驗證
 
 - 全 `docs/` + root `.md` 的 `sub_` 引用掃描（887 個唯一引用 → 修正／註記後 0 個不存在的非歷史註記）與 `L<n>` 行號上限（796,228）驗證皆為 0 錯誤。**2026-12-10 重新掃描：934 個唯一 `sub_` 引用，與 `CA.exe.c` 全部 `//----- (XXXXXXXX)` marker（32,625 個）逐一比對，僅 3 個無 marker（皆為 Phase 177 保留之刻意註記：`sub\_542A5B`、`sub\_655101`、`sub\_591ADF`，逸出形式與裸形式皆納入），0 個未註記的缺 marker 引用；`L<n>` 上限複驗 0 違反（373 個 `L<引用>`，最大 715,171；`CA.exe.c:<line>` 引用全數 ≤ 796,228）。**
@@ -66,14 +66,14 @@
 - 完整回歸：**221 pass / 0 fail / 48,758 expect()**（Bun，3 個測試檔）；`npx tsc --noEmit` 無錯誤。
 - docs 與程式碼僅文件／註解與上述三處邏輯（#32/#33/#37）變更；`CA.exe.c`、`Fx.*` 與其他原始客戶端資源不變。
 
-> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **227 pass / 0 fail / 48,773 expects / 4 檔**（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
+> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **227 pass / 0 fail / 48,776 expects / 4 檔**（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
 ## Phase 176 驗證
 
 - `login.ts` S→C 4 移除 9 個不在協定中的額外位元組（`u8 extra flag` + `u32` × 2），badgeDefCount 緊接 `globalFlag680`；packet 佈局以合成 client 抓包逐欄比對並與 `sub_652B92` 讀取順序一致。
 - 完整回歸：**221 pass / 0 fail / 48,758 expect()**（Bun 1.4.5、3 個測試檔）；`npx tsc --noEmit` 無錯誤；root（`npx bun test server/tests/`）與 `server/`（`npx bun test`）雙位置全綠。
 - E2E 測試環境路徑全部去除對 cwd 的依賴；`tests_backup/` 與 root 的 `fix_*.patch` 等先前暫存檔當時保留未動（**現已於 #72 依使用者裁定刪除**）。
 
-> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **227 pass / 0 fail / 48,773 expects / 4 檔**（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
+> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **227 pass / 0 fail / 48,776 expects / 4 檔**（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
 ## Phase 174 / 175 驗證
 
 - 完整回歸：**221 pass / 0 fail / 48,758 expect()**（Bun 1.4.5、3 個測試檔）；typecheck、check-config（Fx 地圖／theme **12/12**）、`git diff --check` 通過。

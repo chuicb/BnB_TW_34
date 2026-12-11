@@ -118,6 +118,7 @@ const ALLOWED_ECONOMY_KEYS = new Set([
   "gachaCashPrice",
   "qmarkLucciReward",
   "lucciBrickReward",
+  "aiBattleReward",
   "maxBrickRewardsPerRound",
   "marketListingDays",
   "expPerLevel",

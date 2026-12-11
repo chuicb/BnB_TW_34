@@ -39,6 +39,7 @@ import { ipv4ToHostU32 } from "../config.ts";
 import type { ClientSession } from "../net/session.ts";
 import { pushShopLucci } from "./common.ts";
 import { syncSiblingInventory } from "./login.ts";
+import { syncOnlineCharacterInventory } from "./shop.ts";
 import type { GameRoom, WorldState } from "../state/world.ts";
 import { broadcastRoomUpdate, syncBattleRoomMaxPlayers } from "./room.ts";
 
@@ -2088,7 +2089,7 @@ export function handleAiBattleSpecialItem(world: WorldState, session: ClientSess
   if (!isHost && (!canControlSlot(room, session, slotIdx) || !sl.alive)) return;
   if (session.primary && !world.allowQueryBurst(session.primary.account.id)) return;
   const paramA = r.u16();
-const paramB = r.u16();
+  const paramB = r.u16();
   const reward = world.config.economy.aiBattleReward;
   let rItemId = 0;
   let rQty = 0;
@@ -2106,7 +2107,7 @@ const paramB = r.u16();
       rQty = quantity;
       rDays = days;
       rName = world.shopItemMap.get(itemId)?.name || `Item ${itemId}`;
-      import("../handlers/shop.ts").then(shop => shop.syncOnlineCharacterInventory(world, charId));
+      syncOnlineCharacterInventory(world, charId);
     }
   }
 
