@@ -242,3 +242,7 @@
 ## 第二十六輪全庫複核（2026-12-11 本輪）
 
 - **新角度：operator-supplied 非機密字串被廣播/shell 開啟時的低級但真實洩漏再審**。① `BNB_CHARGE_URL`／config `chargeUrl` 先前允許 `https://user:pass@host/...` 內嵌 credential，該 URL 會廣播給每個客戶端 → `validateChargeUrl()` 拒絕 `parsed.username || parsed.password`。② `filterstr.ssd` 聊天過濾先前可編譯成任意大的 alternation regex → `compileChatFilter()` 新增 `MAX_CHAT_FILTER_TERMS = 512`／`MAX_CHAT_FILTER_TOTAL_CHARS = 32 KiB` 截斷。③ `.env.example` 既有 `BNB_MOTD`／token 補充；server README env table 同步；Phase 176 → **271 pass / 0 fail / 77,958 expects / 4 檔**；`tsc` **0 錯誤**；coverage（lcov 重測）**93.02% line / 96.02% function**；src LOC **36,482**、test LOC **48,065**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第二十七輪全庫複核（2026-12-11 本輪）
+
+- **新角度：git 物件完整性再驗＋credential／argv 暴露面收尾＋全倉機械掃描回歸**。① `git fsck --full` exit **0** 且輸出為空——`#90` 記錄之 2 個 dangling blob（`e2f01a0…`／`39351d5…`，皆文件舊版、無憑證）現已不存在；`.git` 未擅改。② `smokeProbe --metrics-token <tok>` 暴露於 process list／shell history → HELP_TEXT 現明文建議共享/生產主機改用 `BNB_METRICS_TOKEN` env（server `README.md` smoke 段同步；旗標保留向下相容）。③ `PacketWriter.zeros()` 呼叫點更正：先前「全倉無呼叫點（待定案）」筆記不精確——`tests/e2e_server.test.ts` 多處直接使用（`:15565`／`:18943`／`:18944`／`:19590`／`:19594`／`:19596`／`:19936`）；公共 codec API 保留、非缺陷。④ **全倉機械掃描複驗 0 命中**；`git ls-files` **106** 檔無敏感檔名。⑤ `#104` CI `48805462662` **success**。⑥ **驗證**：`tsc` **0 錯誤**；`bun test` **271 pass / 0 fail / 77,958 expects / 4 檔**；coverage（lcov 重測）**93.01% line / 96.02% function**；src LOC **36,482→36,484**、test LOC **48,065**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。

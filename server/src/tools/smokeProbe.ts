@@ -481,6 +481,8 @@ if (import.meta.main) {
         "  --metrics-host <host>  Optional HTTP metrics host (default: same as --host)",
         "  --metrics-port <p>     Optional HTTP /health & /metrics port (default: BNB_METRICS_PORT if > 0)",
         "  --metrics-token <tok>  Optional Bearer token for /metrics (default: BNB_METRICS_TOKEN)",
+        "                         NOTE: argv is visible in the process list & shell history;",
+        "                         prefer the BNB_METRICS_TOKEN env var on shared/production hosts",
         "  --timeout-ms <ms>      Per-check timeout in ms, 100..60000 (default: 3000)",
         "  --json                 Emit machine-readable JSON output",
       ].join("\n"),
