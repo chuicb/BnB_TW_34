@@ -2,9 +2,17 @@
  * Shared IP normalization and HTTP host formatting helpers.
  */
 
-/** Strip IPv4-mapped IPv6 prefix (`::ffff:a.b.c.d` -> `a.b.c.d`, case-insensitive) and trim. */
+/**
+ * Strip surrounding `[...]` brackets from IPv6 literals, then an IPv4-mapped IPv6 prefix
+ * (`[::ffff:a.b.c.d]` / `::ffff:a.b.c.d` -> `a.b.c.d`, case-insensitive), and trim.
+ * Brackets may appear depending on the socket API; normalizing both sides of an IP comparison
+ * keeps TCP-vs-UDP binding checks consistent regardless of which API produced the string.
+ */
 export function normIp(ip: string): string {
-  const trimmed = ip.trim();
+  let trimmed = ip.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    trimmed = trimmed.slice(1, -1);
+  }
   if (trimmed.length > 7 && trimmed.slice(0, 7).toLowerCase() === "::ffff:") {
     return trimmed.slice(7);
   }
