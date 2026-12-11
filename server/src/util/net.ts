@@ -8,15 +8,29 @@
  * Brackets may appear depending on the socket API; normalizing both sides of an IP comparison
  * keeps TCP-vs-UDP binding checks consistent regardless of which API produced the string.
  */
+const IPV4_MAPPED_HEX_RE = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/;
+
 export function normIp(ip: string): string {
   // IPs are case-insensitive; normalize everything (IPv6 hextet case, IPv4-mapped prefix) so TCP↔UDP
-  // endpoint comparisons can never mismatch on casing alone.
+  // endpoint comparisons can never mismatch on casing or v4-mapped encoding alone.
   let trimmed = ip.trim().toLowerCase();
   if (trimmed.length >= 2 && trimmed.startsWith("[") && trimmed.endsWith("]")) {
     trimmed = trimmed.slice(1, -1);
   }
   if (trimmed.length > 7 && trimmed.startsWith("::ffff:")) {
-    return trimmed.slice(7);
+    const rest = trimmed.slice(7);
+    // Canonical dotted form "::ffff:a.b.c.d" — strip the prefix (RFC 5952 preferred text form).
+    if (rest.includes(".")) return rest;
+    // Hex-pair form "::ffff:hhhh:hhhh" (e.g. "::ffff:7f00:1") — what some socket APIs print for
+    // IPv4-mapped connections. Expand to dotted-decimal so TCP↔UDP endpoint comparisons
+    // (used by the UDP relay to bind src/dst to the active TCP session IP) can never mismatch.
+    const m = IPV4_MAPPED_HEX_RE.exec(rest);
+    if (m) {
+      const hi = parseInt(m[1]!, 16);
+      const lo = parseInt(m[2]!, 16);
+      return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+    }
+    return rest;
   }
   return trimmed;
 }

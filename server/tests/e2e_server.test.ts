@@ -11730,6 +11730,13 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(normIp("[::1]")).toBe("::1");
     expect(normIp("[::FFFF:192.168.1.5]")).toBe("192.168.1.5");
     expect(normIp("2001:DB8::ABCD")).toBe("2001:db8::abcd");
+    // IPv4-mapped hex-pair form ("::ffff:7f00:1") — what some socket APIs print for v4-mapped sockets.
+    expect(normIp("::ffff:7f00:1")).toBe("127.0.0.1");
+    expect(normIp("::FFFF:C0A8:105")).toBe("192.168.1.5");
+    expect(normIp("[::ffff:7f00:1]")).toBe("127.0.0.1");
+    expect(normIp("::ffff:ffff:ffff")).toBe("255.255.255.255");
+    expect(normIp("::ffff:0:0")).toBe("0.0.0.0");
+    expect(normIp("::ffff:dead:beef")).toBe("222.173.190.239");
     expect(formatUrlHost("::1")).toBe("[::1]");
     expect(formatUrlHost("[::1]")).toBe("[::1]");
     expect(formatUrlHost("fe80::1")).toBe("[fe80::1]");
@@ -37783,6 +37790,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(isLoopbackHost("127.0.0.1")).toBe(true);
     expect(isLoopbackHost("localhost")).toBe(true);
     expect(isLoopbackHost("[::ffff:10.0.0.1]")).toBe(false);
+    expect(isLoopbackHost("::ffff:7f00:1")).toBe(true); // hex-pair v4-mapped loopback
+    expect(isLoopbackHost("[::ffff:7f00:1]")).toBe(true);
     expect(isLoopbackHost("0.0.0.0")).toBe(false);
     expect(isLoopbackHost("[::]")).toBe(false);
 
