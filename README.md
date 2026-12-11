@@ -40,4 +40,4 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 
 - `docs/EXHAUSTIVE_INVENTORY.md`：全部未知／有疑慮／硬編碼／缺失項目之盤點與修復紀錄（含 2026-12-10 FK pragma／chmod 0600 修復）。
 - `docs/SERVER_AUDIT.md`：逐項稽核紀錄。
-- CI：`.github/workflows/ci.yml`（push/PR 跑 typecheck + 測試；`actions/checkout`／`oven-sh/setup-bun` 以 commit SHA 釘選）。
+- CI：`.github/workflows/ci.yml`（push/PR 跑 typecheck + 測試；`actions/checkout`／`oven-sh/setup-bun` 以 commit SHA 釘選；workflow 最小權限 `contents: read`＋同 ref concurrency 取消過時執行）。

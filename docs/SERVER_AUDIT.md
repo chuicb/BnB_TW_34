@@ -130,3 +130,11 @@
 - **過時宣告修正**：`EXHAUSTIVE_INVENTORY §I-7「交付未 commit／未 push」`（已入庫推送，改寫現狀）、`§E-5 assets/`（已於 #72 刪除）、e2e 行數 → **45,481**。
 - **CLI 負面路徑實測**：壞 JSON／未知 `root.*`／未知 `server.*`／不存在路徑皆 **exit 1**；`export-map-catalog` **570/570**；`db-check` FK **0 violations**；`check-config` OK。
 - **重驗**：`tsc --noEmit` **0 errors**；`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**；冒煙 **7/7 PASS**（Bearer 模式 `/health` 36 B 匿名／完整 body；anon `/metrics` 401；43 `# TYPE`）；src LOC **36,256**。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第十輪全庫複核（2026-12-11 本輪）
+
+- **CI 權限最小化**：`.github/workflows/ci.yml` 補上頂層 `permissions: { contents: read }`（先前未宣告、沿用 GITHUB_TOKEN 倉庫預設）＋ `concurrency: ci-${{ github.workflow }}-${{ github.ref }}`（`cancel-in-progress: true`）；bun YAML loader 真實解析通過。
+- **SHA 釘選活體複驗**（`gh api`）：`actions/checkout` v4 → `11d5960a326750d5838078e36cf38b85af677262`；`oven-sh/setup-bun` v2 → `0c5077e51419868618aeaa5fe8019c62421857d6`；與 workflow 完全一致（未漂移）。
+- **文件命令審計**（`bun run X` ↔ package.json scripts）**0** 過時；**本地 markdown 連結審計**（剝離 fence／code span）**30 links / 0 斷鏈**；docs 禁用語彙複掃 **0**；`git ls-files` 105 檔，敏感檔名與硬編碼憑證樣式掃描 **0**。
+- **`console.*` 面複核**：src 中僅 `index.ts`／`tools/*`／`logger.ts` 使用 console，外加 3 處刻意的 pre-logger fallback（`config.ts warnConfig`、`net/udp.ts` 兩處 socket error handler），全數為設計使然並保留。
+- **重驗**：`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**；本輪**無 src 行為變更**（LOC 36,256）。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
