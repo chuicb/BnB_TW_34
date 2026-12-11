@@ -20,6 +20,11 @@
     "gachaCashPrice": 50,
     "qmarkLucciReward": 500,
     "lucciBrickReward": 10,
+    "aiBattleReward": {
+      "itemId": 9001,
+      "quantity": 1,
+      "days": 30
+    },
     "marketListingDays": 3,
     "expPerLevel": 1000,
     "matchTimeLimitSec": 180,

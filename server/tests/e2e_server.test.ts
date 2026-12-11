@@ -25922,6 +25922,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
           guildInitialMemberLimit: 20,
           guildMaxMemberLimit: 40,
           maxBrickRewardsPerRound: 2,
+          aiBattleReward: { itemId: 9001, quantity: 3, days: 30 },
         },
         rateLimits: {
           queryWindowMs: 15_000,
@@ -25935,10 +25936,21 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(parsed94.economy?.guildInitialMemberLimit).toBe(20);
     expect(parsed94.economy?.guildMaxMemberLimit).toBe(40);
     expect(parsed94.economy?.maxBrickRewardsPerRound).toBe(2);
+    expect(parsed94.economy?.aiBattleReward).toEqual({ itemId: 9001, quantity: 3, days: 30 });
     expect(parsed94.rateLimits?.queryWindowMs).toBe(15_000);
     expect(parsed94.rateLimits?.maxQueriesPerWindow).toBe(25);
 
     // Invalid types / cross-field bounds rejected
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ economy: { aiBattleReward: { itemId: 0, quantity: 1, days: 30 } } }), 3840, 3842),
+    ).toThrow();
+    expect(() =>
+      parseExternalConfigJson(
+        JSON.stringify({ economy: { aiBattleReward: { itemId: 9001, quantity: "1", days: 30 } } }),
+        3840,
+        3842,
+      ),
+    ).toThrow();
     expect(() =>
       parseExternalConfigJson(JSON.stringify({ economy: { stackConsumables: "yes" } }), 3840, 3842),
     ).toThrow();
@@ -28062,14 +28074,14 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
   });
 
   test("118) Phase 102: final CS 280/298/305/319/389 allowQueryBurst + auth guard, indexed CS 100 offer lookup, overflow-safe >INT64_MAX market SUM, reconnect-safe CS 390 cooldown, 23 Prometheus counters & config.example.json parity", async () => {
-    // 1) config.example.json 100% parity for economy(30), settlement(19), rateLimits(21) & check-config summary
+    // 1) config.example.json 100% parity for economy(40), settlement(19), rateLimits(29) & check-config summary
     const defCfg = loadConfig({ dbPath: ":memory:" });
     const exRaw = JSON.parse(readFileSync(join(import.meta.dir, "..", "config.example.json"), "utf8")) as {
       economy: Record<string, unknown>;
       settlement: Record<string, unknown>;
       rateLimits: Record<string, unknown>;
     };
-    expect(Object.keys(exRaw.economy).length).toBe(39);
+    expect(Object.keys(exRaw.economy).length).toBe(40);
     expect(Object.keys(exRaw.settlement).length).toBe(19);
     expect(Object.keys(exRaw.rateLimits).length).toBe(29);
     const chk = runCheckConfig(join(import.meta.dir, "..", "config.example.json"));
