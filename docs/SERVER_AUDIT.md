@@ -196,3 +196,10 @@
 - **剩餘 22 行逐一裁定為不可觸發之 kernel／OS 防禦分支**（`MSG_TRUNC`×2：117-118／278-279；`send()` 回傳 `false`×2：170-171／444-446；`send()` 例外×2：173-174／448-450；socket `error` 回呼×2：178／180-184／463／465-469；外層 catch：456／458-459——`encodeMtUdpFrame` 對 `payload ≤ 246` 不可在此丟出 `RangeError`，屬純防禦）——loopback 無法注入，**未偽造覆蓋**；裁定記於 `docs/EXHAUSTIVE_INVENTORY.md` §F-16。
 - **src 零行為變更**（本輪缺陷為零）；測試 **244→256**、expects **48,945→48,975**；`net/udp.ts` 覆蓋率 **81.33→90.82% line / 90.48% function**；全檔 **93.53→93.07% line / 95.70→96.08% function**（插樁口徑，新增 362 行測試）；src LOC **36,275** 不變；test LOC **47,384→47,746**。
 - **重驗**：`tsc --noEmit` **0 錯誤**；`bun test` **256 pass / 0 fail / 48,975 expects / 4 檔**（新鮮重跑）。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
+
+## 第十九輪全庫複核（2026-12-11 本輪）
+
+- **實機啟動冒煙新鮮實跑 7/7 PASS**（臨時 ports/metrics/DB，模式 `0600`；SIGTERM 乾淨停機；臨時 DB 已刪）：UDP 探針回 `030002b3`、4 個 TCP 服務 ver=34 握手、`/health` 200（36B）、`/metrics` 200、`/metrics?format=prom` 恰 **43 個 `# TYPE`**；`bnb_udp_probe_replies_total 2`、`bnb_udp_probe_tracked_ips 1`、`bnb_udp_relay_peers 0`、malformed `0`。
+- **埠位／配置一致性複驗（0 漂移）**：Dockerfile／docker-compose.yml／.env.example／config.example.json 與 `config.ts` 預設值全對齊（`3839/udp`、`3850/udp`、6 個 UDP rateLimits 鍵）。
+- **文件缺口修補**：relay world-less（獨立）模式先前無文件——現於 `docs/packets/08 §6.4` 明文為「僅供測試／離線對照」；生產一律經 `startBnbServer` 傳入 world。
+- **src 零行為變更、無新增測試**（維持 `256 pass / 0 fail / 48,975 expects`）；靜態巡檢 `net/udp.ts`／`util/net.ts` 無 TODO/placeholder；`4096/256/60` 三組上限皆有文件背書。Docker daemon／Windows 實機／官方 SSO 依舊未實跑（見 §I）。
