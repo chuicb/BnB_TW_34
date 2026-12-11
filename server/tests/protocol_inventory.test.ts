@@ -254,3 +254,48 @@ test("Phase 189: config.example.json is fully inside the ALLOWED_* whitelists", 
   expect(typeof cfg["motd"]).toBe("string");
   expect(typeof cfg["chargeUrl"]).toBe("string");
 });
+
+// Cross-reference integrity (#115): opcode references written as `C->S <n>` / `S->C <n>` anywhere
+// inside the protocol documents (packets/03..07) must point at documented opcodes — a dangling
+// pointer (e.g. citing a never-audited opcode) would be a doc/implementation mismatch.
+test("Phase 190: every opcode cross-reference in packets/03..07 points at a documented opcode", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const read = (p: string) => readFileSync(join(root, p), "utf8");
+  const csDocs = ["03_CS_GENERAL_AND_GAME.md", "04_CS_EXTENDED.md"].map((n) => read(`docs/packets/${n}`));
+  const csDocumented = new Set<number>();
+  const [d3, d4] = csDocs;
+  for (const m of d3!.matchAll(/^### `(\d+)`/gm)) csDocumented.add(Number(m[1]));
+  for (const m of d4!.matchAll(/^\|\s*`(\d+)`\s*\|/gm)) csDocumented.add(Number(m[1]));
+  const scFiles = ["05_SC_CONNECT_AND_COMMON.md", "06_SC_LOBBY_ROOM_GAME.md", "07_SC_SHOP_TRADE_MARKET_SQUARE.md"];
+  const scDocumented = new Set<number>([0]); // Connect
+  const expandCell = (cell: string): number[] => {
+    const out: number[] = [];
+    for (const part of cell.split(",")) {
+      const p = part.trim();
+      const range = /^(\d+)\.\.(\d+)$/.exec(p);
+      if (range) for (let n = Number(range[1]); n <= Number(range[2]); n++) out.push(n);
+      else if (/^\d+$/.test(p)) out.push(Number(p));
+    }
+    return out;
+  };
+  for (const name of scFiles) {
+    const text = read(`docs/packets/${name}`);
+    for (const m of text.matchAll(/^\|\s*`([0-9][0-9,.\s]*)`\s*\|/gm)) for (const n of expandCell(m[1]!)) scDocumented.add(n);
+    for (const m of text.matchAll(/^\|[^|\n]*\|\s*`(\d{1,3})`\s*\(/gm)) scDocumented.add(Number(m[1]!));
+    for (const m of text.matchAll(/^\s*-\s+`(\d{1,3})`\s*\(/gm)) scDocumented.add(Number(m[1]!));
+    for (const m of text.matchAll(/^\s*-\s+\*\*`(\d{1,3})`/gm)) scDocumented.add(Number(m[1]!));
+    for (const m of text.matchAll(/\|\s*`(\d{1,3})`\s*\|/gm)) scDocumented.add(Number(m[1]!));
+    for (const m of text.matchAll(/`(\d{1,3})`（`[0-9A-Za-z]/g)) scDocumented.add(Number(m[1]!));
+  }
+  for (const name of ["03_CS_GENERAL_AND_GAME.md", "04_CS_EXTENDED.md", ...scFiles]) {
+    const text = read(`docs/packets/${name}`);
+    for (const m of text.matchAll(/C→S `?(\d{1,3})`?/g)) {
+      const n = Number(m[1]);
+      expect(csDocumented.has(n), `${name} cites undocumented C->S ${n}`).toBe(true);
+    }
+    for (const m of text.matchAll(/S→C `?(\d{1,3})`?/g)) {
+      const n = Number(m[1]);
+      expect(scDocumented.has(n), `${name} cites undocumented S->C ${n}`).toBe(true);
+    }
+  }
+});
