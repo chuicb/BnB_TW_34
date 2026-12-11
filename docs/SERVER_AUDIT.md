@@ -57,7 +57,7 @@
 | 37 | 缺陷：Phase 177 已修（防禦加強） | `catalogs.ts pickWeightedShopItem` 最終 fallback `fallbackShopItems[0]!` 理論上可能回傳 package wrapper（`type === "package"`）；加權池驗證（`validateAndResolveWeightedPool`：range/重複/wrapper/權重 全檢查並於啟動時 throw）使其不可達，現再以 `find(nonPkg) ?? fallbackShopItems[0]!` 雙保險包住，確保任何路徑都不會把 package 包裝商品當成單品發給玩家。 |
 | 38 | 文件／註解缺陷：Phase 177 已修（無行為變更） | `game.ts` Bula 結算分數註解對齊二進位：tiebreak 指標為每隊獨立擁有的 parent-tile 數（`CBulaComponent::sub_53303E` `L272397`：`this[54..61]` 掃描、`sub_50D35D`/`sub_438F32`、`sub_530C10(this+40081, team, 0/1)` 標記），13×15 grid 翻轉 ±1；`this[292+slot]` 加權分數（`sub_531842` `this[292+slot] += cnt1*mult`）僅為結算畫面顯示，客戶端無勝負決策，伺服器無需重現。（玩家 `recordBulaTile`／parent 轉換邏輯不變。）`handleRaceCheckpoint`（CS 129）註解改為「client-reported, untrusted」。`shop.ts` S→C 197 header 註記為 unused TW v34 slot / compat-only ack。 |
 
-> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **299 pass / 0 fail / 78,878 expects / 4 檔**（`#115` 現行值；`#108`–`#114` 為當時值；下文 round 段落的 244 為當輪當時值，保留不改）（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
+> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **300 pass / 0 fail / 78,892 expects / 4 檔**（`#116` 現行值；`#108`–`#115` 為當時值；下文 round 段落的 244 為當輪當時值，保留不改）（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
 ## Phase 177 驗證
 
 - 全 `docs/` + root `.md` 的 `sub_` 引用掃描（887 個唯一引用 → 修正／註記後 0 個不存在的非歷史註記）與 `L<n>` 行號上限（796,228）驗證皆為 0 錯誤。**2026-12-10 重新掃描：934 個唯一 `sub_` 引用，與 `CA.exe.c` 全部 `//----- (XXXXXXXX)` marker（32,625 個）逐一比對，僅 3 個無 marker（皆為 Phase 177 保留之刻意註記：`sub\_542A5B`、`sub\_655101`、`sub\_591ADF`，逸出形式與裸形式皆納入），0 個未註記的缺 marker 引用；`L<n>` 上限複驗 0 違反（373 個 `L<引用>`，最大 715,171；`CA.exe.c:<line>` 引用全數 ≤ 796,228）。**
@@ -66,14 +66,14 @@
 - 完整回歸：**221 pass / 0 fail / 48,758 expect()**（Bun，3 個測試檔）；`npx tsc --noEmit` 無錯誤。
 - docs 與程式碼僅文件／註解與上述三處邏輯（#32/#33/#37）變更；`CA.exe.c`、`Fx.*` 與其他原始客戶端資源不變。
 
-> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **299 pass / 0 fail / 78,878 expects / 4 檔**（`#115` 現行值；`#108`–`#114` 為當時值；下文 round 段落的 244 為當輪當時值，保留不改）（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
+> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **300 pass / 0 fail / 78,892 expects / 4 檔**（`#116` 現行值；`#108`–`#115` 為當時值；下文 round 段落的 244 為當輪當時值，保留不改）（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
 ## Phase 176 驗證
 
 - `login.ts` S→C 4 移除 9 個不在協定中的額外位元組（`u8 extra flag` + `u32` × 2），badgeDefCount 緊接 `globalFlag680`；packet 佈局以合成 client 抓包逐欄比對並與 `sub_652B92` 讀取順序一致。
 - 完整回歸：**221 pass / 0 fail / 48,758 expect()**（Bun 1.4.5、3 個測試檔）；`npx tsc --noEmit` 無錯誤；root（`npx bun test server/tests/`）與 `server/`（`npx bun test`）雙位置全綠。
 - E2E 測試環境路徑全部去除對 cwd 的依賴；`tests_backup/` 與 root 的 `fix_*.patch` 等先前暫存檔當時保留未動（**現已於 #72 依使用者裁定刪除**）。
 
-> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **299 pass / 0 fail / 78,878 expects / 4 檔**（`#115` 現行值；`#108`–`#114` 為當時值；下文 round 段落的 244 為當輪當時值，保留不改）（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
+> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **300 pass / 0 fail / 78,892 expects / 4 檔**（`#116` 現行值；`#108`–`#115` 為當時值；下文 round 段落的 244 為當輪當時值，保留不改）（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
 ## Phase 174 / 175 驗證
 
 - 完整回歸：**221 pass / 0 fail / 48,758 expect()**（Bun 1.4.5、3 個測試檔）；typecheck、check-config（Fx 地圖／theme **12/12**）、`git diff --check` 通過。
@@ -338,4 +338,13 @@
 - **③ 新增 Phase 190**（`tests/protocol_inventory.test.ts`）：`packets/03..07` 內每個 `C→S`／`S→C` opcode 引用皆 ∈ 已文件 opcode 集（首跑即綠）。
 - **④ 實機冒煙 7/7 PASS**（全新臨時實例 ports 38940–38945／metrics 38914）：smokeProbe `--json` ok:true；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`；SIGTERM 乾淨停機（正確單 PID kill）、埠全關閉、臨時 DB 已刪；DB `0600`、`integrity_check=ok`、`fk_check` 空、`schema_meta schema_version=3`、18 表。
 - **⑤ 驗證**：`tsc --noEmit` **0 錯誤**；`bun test` **299 pass / 0 fail / 78,878 expects / 4 檔**（+1 test／+257 expects）；coverage（lcov 重測）**92.87% line / 96.10% function**（23,280/25,068；files=37；functions 1,330/1,384）；src LOC **36,806**（38 檔）／test LOC **48,933**；`git fsck --full` exit **0**；markdown 表格 **1,114 rows / 0 issues**、本地連結 **0 斷鏈**。
+- **⑥ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon 實建、官方營運資料／`filterstr.ssd` 簽章；設計性決策（S→C 127 不發送、C→S 7/8/11 診斷性 no-op、C→S 137 探針、KR·CN-gated opcodes、GameGuard）不變——與 §I 相同。
+## 第三十八輪全庫複核（2026-12-11 本輪）
+
+- **本輪性質：金流原子性路徑覆核＋Admin CLI 三重註冊閉合審計（使用者三十八度指示同題盤點）。新增 1 項測試（Phase 191）；0 src 變更**——伺服器側可實施之修復面已達本環境可達上限。
+- **① 金流原子性路徑覆核**：`buyMarketListing`（transaction＋條件式 `UPDATE ... WHERE status = 0` 防雙賣；扣款→入帳單一交易；tax 夾取 0..5000 bps；proceeds 分塊累加、`BigInt` 溢位安全）、`claimGift`（transaction＋條件式 `UPDATE ... WHERE claimed = 0`＋`changes === 0` 即放棄；inventory cap 預檢）、`redeemCoupon`（transaction＋每帳號唯一 `coupon_redemptions` PK 硬背板＋同步序列化下 check-then-increment 安全）；gachapon/weighted pool 以 `node:crypto.randomInt`（CSPRNG）抽獎、池上限 256 項／weight 1..1,000,000／total ≤ 2^48−1。
+- **② Admin CLI 三重註冊閉合審計並實作守護**：HELP_TEXT **44** 指令 = `COMMAND_MAX_POSITIONAL` 43 keys＋`send-memo` 特例 = main switch **38** cases＋**6** 個 pre-SQLite 離線處理器（`check-config`/`inspect-assets`/`list-assets`/`export-asset`/`export-map-catalog`/`render-font`）；dispatch↔known↔help 三集合**完全相等**、`isKnownAdminCommand` 閉合；`bun admin -- help` 實跑恰 **44** 指令 ✓ README 宣稱屬實。
+- **③ 新增 Phase 191**（`tests/protocol_inventory.test.ts`）：上述 parity 釘死（44/43/38/6 結構性不變量＋三集合相等斷言；首跑即綠）。
+- **④ 實機冒煙 7/7 PASS**（全新臨時實例 ports 38950–38955／metrics 38916）：smokeProbe `--json` ok:true；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪；DB `0600`、`integrity_check=ok`、`fk_check` 空、`schema_meta schema_version=3`、18 表。
+- **⑤ 驗證**：`tsc --noEmit` **0 錯誤**；`bun test` **300 pass / 0 fail / 78,892 expects / 4 檔**（+1 test／+14 expects）；coverage（lcov 重測）**92.86% line / 96.03% function**（23,279/25,068；files=37；functions 1,329/1,384）；src LOC **36,806**（38 檔）／test LOC **48,965**；`git fsck --full` exit **0**；markdown 表格 **1,115 rows / 0 issues**、本地連結 **0 斷鏈**。
 - **⑥ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon 實建、官方營運資料／`filterstr.ssd` 簽章；設計性決策（S→C 127 不發送、C→S 7/8/11 診斷性 no-op、C→S 137 探針、KR·CN-gated opcodes、GameGuard）不變——與 §I 相同。
