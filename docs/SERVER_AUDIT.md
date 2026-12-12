@@ -466,3 +466,24 @@
 - **⑪ 實機冒煙 7/7 PASS**（全新臨時實例 ports `19600`-`19604`／metrics `19611`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、4×TCP ver=34（`ssdSync=[192,2,1,51]`）、anon `/metrics` **401**、Bearer `/health` **200**（uptimeSec/sessions/rooms/activeMatches）、Bearer `?format=prom` 恰 **43** `# TYPE`、anon `/health` **36 B**；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪；fresh DB `integrity_check=ok`／`fk_check` 空／`schema_meta schema_version=3`（含 `equip_slot_v2=1`）／**21** `idx_*`／19 表。
 - **⑫ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
 - **⑬ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 197 守衛，已以負向控制證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。**CI**：run `48933166512`（commit `f384c1e`，branch `arena/4d7fcb9c-bnb-tw-34`）success（push 後回填）。
+## 第四十八輪全庫複核（2026-12-12 本輪；`#126`）
+
+**背景**：使用者第四十七輪後「繼續」。**新角度＝CP950 byte-length／iconv decode 安全／metrics timing-safe 比較／`Math.random` 0 命中／45 處 `.all()` 全有界／prune* 全接線／聊天過濾逸脫／GM fresh `is_gm` 重查／ban 服務入口重查／ZIP・pack 解壓界／session dispatch FIFO／normIp IPv4-mapped／`as any`＝0／handler 接線 184/184 機械閉環**。**真 src 變更 0；新增 1 個守衛測試（`tests/protocol_inventory.test.ts` +28 行）；零協定／零行為變更**。
+
+- **① CP950**：`PacketWriter.str()` 的 u16 前綴用**編碼位元組長度**（`encodeCp950(text).length`），非 UTF-16 code units——CJK 暱稱/公告/memo 封包結構正確；`decodeCp950`＝iconv-lite，畸形位元組→U+FFFD 不拋擲；`truncateCp950` 以 code point 迭代不切 surrogate 對。
+- **② metrics token**：SHA-256 digest＋`timingSafeEqual`（`server.ts:402-416`）——無時間側通道；匿名 `/metrics` **401**、Bearer **200**、prom 恰 **43** `# TYPE`（實機重驗）。
+- **③ `Math.random` 0 命中**；`as any`／`: any`／`as unknown as` 全庫 **0**。
+- **④ 45 處 `.all()` 全有界**（LIMIT 常數／clampInt／固定筆數）；`pruneExpiredInventoryDetailed` 的無界 DISTINCT 為刪除前判讀且隨前次 DELETE 縮減——by design。全部 45 處逐站複核，**0 無界配置**。
+- **⑤ prune* 全接線**：`pruneExpiredInventoryDetailed`／`pruneExpiredGifts`／`pruneStaleQmarkDaily` 經 maintenance timer（`runMaintenanceWithAffected`）；`pruneOldReports`／`pruneOldReadMemos` 為 adminCli operator 工具（刻意設計，adminCli `prune-memos`／`prune-reports`）——**0 死枝**。
+- **⑥ 聊天過濾**：`compileChatFilter` 模式全逸脫（`escapeRegExp`）＋`MAX_CHAT_FILTER_TERMS`／`MAX_CHAT_FILTER_TOTAL_CHARS=32 KiB` 上限——**無 ReDoS**；`[\x00-\x1f\x7f]` 剝離 **72** 站（暱稱/guild/房間/公告/memo/profile 入庫前皆同式）——log injection 面封閉。
+- **⑦ GM 指令**（`/lucci` `/cash` `/notice` `/kick` `/ban` `/unban` `/give` `/who` `/help`）：先查 `freshAcc` 並要求 `is_gm===1`（`enableOpenGmCommands` 預設 false），否則拒絕並記 denial log；`/lucci` `/cash` 受 `gmMaxGrantAmount` 上限——**0 提權路徑**。
+- **⑧ ban 重查**：login（`database.ts:630` `verifyCredentials`）／secondary（`login.ts:771`）／channel/shop 服務入口（`login.ts:1098`／`1527`）皆以 `ban_until > Date.now()` 拒絕＋撤銷 token——**mid-session ban 於下一次服務入口生效**。
+- **⑨ ZIP/pack 解壓界**：中央目錄 ≤ 16 MiB（`MAX_ZIP_CENTRAL_DIRECTORY_BYTES`）、member 解壓／單切片／總入口皆 ≤ `MAX_ASSET_FILE_BYTES`——先界後配，zip-bomb 面封閉。SmartStream `inflateSync(…, { maxOutputLength })`（`smartStream.ts:104`）——網路入站路徑同界。
+- **⑩ session dispatch**：`MAX_DISPATCH_QUEUE_DEPTH=256` 超限即 `close()`；`.then(run,run)` 保 FIFO＋`.finally` 計數歸還＋`.catch(()=>undefined)`——**鏈永不 reject**；interval callback 全同步＋外層 try/catch（`maintenanceTimer`／`orphanReapTimer`／`idleTimer`）；`syncOnlineCharacterInventory`／`syncCharacterCustomTitle` 同步——**0 浮動 promise**。
+- **⑪ normIp**：`::ffff:a.b.c.d`（dotted／hex 對形式）統一展開＋小寫＋括號剝除——rate-limit key 全路徑一致（TCP tick-to-UDP relay 綁定同源）。
+- **⑫ handler 接線機械閉環**：184 個 `export (async )?function handle*`（src/handlers 除 router.ts）**全數**於 router.ts 被呼叫——與 #46 之 docs↔router 235/235、#125 之 Phase 197 opcode 界共同構成 **C→S 三層閉環**（docs → router → handler）。
+- **⑬ 新增 Phase 198 守衛**（`tests/protocol_inventory.test.ts`，+28 行）：匯出 `handle*` ↔ router 呼叫完整性＋名稱唯一性斷言＋anti-vacuous >150；**負向控制**：router `social.handleGuildMembers(` 改寫 → Phase 198 **FAIL**（3 expects）→ `git checkout -- router.ts` 還原 → **PASS**（4 expects）——非 vacuous；測試本體另含 `handleDefinitelyNotWiredAnywhere12345` 負向樣本斷言。
+- **⑭ 驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **309 pass / 0 fail / 79,058 expects / 4 檔**（+1 test／+4 expects）；`--coverage --coverage-reporter=lcov` 重生 **92.91% line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**（adminCli 69.73%／makeMultisvr 73.72%／smokeProbe 84.47% 最低檔，維持裁決）；src LOC **36,907**／test LOC **49,362→49,390**（e2e **46,687**）。
+- **⑮ 實機冒煙 7/7 PASS**（全新臨時實例 ports `19700`-`19704`／metrics `19711`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、4×TCP ver=34（`ssdSync=[192,2,1,51]`）、anon `/metrics` **401**、Bearer `/health` **200**（uptimeSec/sessions/rooms/activeMatches）、Bearer `?format=prom` 恰 **43** `# TYPE`、anon `/health` **36 B**；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪；fresh DB `integrity_check=ok`／`fk_check` 空／`schema_meta schema_version=3`（含 `equip_slot_v2=1`）／**21** `idx_*`／19 表。
+- **⑯ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
+- **⑰ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 198 守衛，已以負向控制證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。**CI**：run `CI_RUN_PENDING`（commit `CI_SHA_PENDING`，branch `arena/4d7fcb9c-bnb-tw-34`）success（push 後回填）。

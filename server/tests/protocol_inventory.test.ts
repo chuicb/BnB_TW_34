@@ -557,3 +557,31 @@ test("Phase 197: non-literal S->C opcode unions & call sites stay within documen
     }
   }
 });
+
+// Handler-wiring completeness guard: every `export (async )?function handle*`
+// in src/handlers/*.ts (except router.ts itself) must be invoked from router.ts.
+// An exported-but-never-routed handler is dead wiring — usually a packet handler
+// that was written but never attached to a case — and no other check in this
+// suite would fail. Pin the full population so a silently dropped handler fails CI.
+test("Phase 198: every exported handle* handler is invoked in router.ts", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const srcDir = join(root, "server", "src", "handlers");
+  const router = readFileSync(join(srcDir, "router.ts"), "utf8");
+  const exported: string[] = [];
+  for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".ts") || entry.name === "router.ts") continue;
+    const text = readFileSync(join(srcDir, entry.name), "utf8");
+    for (const m of text.matchAll(/^export (?:async )?function (handle\w+)\s*\(/gm)) {
+      exported.push(m[1]!);
+    }
+  }
+  // Anti-vacuous: the scan must actually find the full handler population.
+  expect(exported.length).toBeGreaterThan(150);
+  // Handler names are the wiring contract — duplicates across modules would make
+  // "invoked in router.ts" meaningless, so demand uniqueness too.
+  expect(new Set(exported).size, "duplicate handler names across handler modules").toBe(exported.length);
+  const dead = exported.filter((name) => !new RegExp(`\\b${name}\\s*\\(`).test(router));
+  expect(dead, "exported handlers never invoked in router.ts").toEqual([]);
+  // Negative control: the call-site matcher must not be trivially true.
+  expect(new RegExp(`\\bhandleDefinitelyNotWiredAnywhere12345\\s*\\(`).test(router)).toBe(false);
+});
