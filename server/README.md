@@ -37,8 +37,8 @@ Clean-room server implementation matching the `CA.exe` (爆爆王 / Crazy Arcade
 cd server
 bun install
 bun run typecheck   # TypeScript 7.1 strict check
-bun test            # Full unit + end-to-end simulated-client suite (305 passing tests, 78,949 expect() calls, 4 files, re-verified 2026-12-12 #120; #108–#119 當時值)
-bun test --coverage # Same suite with coverage instrumentation (92.91% line / 96.03% function; 305 passing, re-verified 2026-12-12 #120; #108–#119 當時值; #120 新增 util/text.ts 共用常數（36,843→36,874 行／39 檔），死狀態 syncObjects 移除)
+bun test            # Full unit + end-to-end simulated-client suite (306 passing tests, 78,953 expect() calls, 4 files, re-verified 2026-12-12 #121; #108–#120 當時值)
+bun test --coverage # Same suite with coverage instrumentation (92.91% line / 96.03% function; 306 passing, re-verified 2026-12-12 #121; #108–#120 當時值; #121 新增 FK-cascade 支援索引 ×3（schema.sql 17→19 索引＋runMigrations 防護 idx_reports_reporter_id）與 Phase 195 守衛；fresh DB 21 idx_*／legacy 20 idx_*；src 36,874→36,880 行／39 檔)
 bun run start       # Launch all 6 services
 ```
 

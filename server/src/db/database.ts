@@ -370,6 +370,12 @@ export class GameDatabase {
       this.db.exec("ALTER TABLE reports ADD COLUMN target_char_id INTEGER NOT NULL DEFAULT 0;");
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_reports_target_char_id ON reports(target_char_id);");
+    // FK-cascade support (#121): guarded by hasColumn because the oldest supported legacy
+    // reports table (Phase-0 shape) predates the reporter_id column; schema.sql executes
+    // before this, so the index cannot live there. Fresh/current DBs build it at every boot.
+    if (this.hasColumn("reports", "reporter_id")) {
+      this.db.exec("CREATE INDEX IF NOT EXISTS idx_reports_reporter_id ON reports(reporter_id);");
+    }
     // One-time migration from legacy equip_slot=0 (unequipped) to 255 (0xFF = CA.exe unequipped sentinel),
     // freeing slot 0 so all 24 equipment slots (0..23) work properly.
     const meta = this.db

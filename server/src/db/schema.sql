@@ -218,4 +218,14 @@ CREATE INDEX IF NOT EXISTS idx_basket_items_char_id ON basket_items(char_id);
 CREATE INDEX IF NOT EXISTS idx_reports_target_name ON reports(target_name);
 CREATE INDEX IF NOT EXISTS idx_reports_created_at ON reports(created_at);
 CREATE INDEX IF NOT EXISTS idx_market_listings_status_item ON market_listings(status, item_id, price);
+-- FK-cascade support indexes (2026-12-12 #121): every ON DELETE CASCADE child column
+-- must be reachable by an index whose leftmost column is the FK column — without it the
+-- cascade degenerates into a full child-table scan per parent delete (foreign_keys=ON
+-- is enforced connection-wide). Both tables here are created fresh from this file on every
+-- boot (their FKs are original columns), so these indexes are always applicable.
+-- idx_reports_reporter_id lives in runMigrations() instead: reports.reporter_id did not
+-- exist in the oldest supported legacy reports table, and schema.sql executes before
+-- column migrations.
+CREATE INDEX IF NOT EXISTS idx_guild_requests_char_id ON guild_requests(char_id);
+CREATE INDEX IF NOT EXISTS idx_coupon_redemptions_account_id ON coupon_redemptions(account_id);
 
