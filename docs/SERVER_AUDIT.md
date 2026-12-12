@@ -819,3 +819,19 @@
 - **結論：0 真缺陷、src 零變更、test 零變更**。**未經 daemon 實跑**：Docker HEALTHCHECK 邏輯經文件與常數對帳屬機械驗證，**Docker daemon 不存在（`which docker` → command not found）——不宣稱 HEALTHCHECK 經 daemon 實測**；其餘未完成項全數為環境性或設計性——**不宣稱完成**。**CI**：commit `9baca91`（7 files／+31−10）→ **CI run 48965634798 success**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #143 戳、`EXHAUSTIVE_INVENTORY` #143 row／行 5／§H 測試列。
+## 第六十六輪 倉庫衛生／分支全量對帳／二進位資產完整性閉環（2026-12-12 本輪；`#144`）
+
+**背景**：使用者再次指示同題盤點（「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分；竭盡所能把它們全都徹底弄清楚並仔細實作完整；完畢後再確認是否真的完整且無誤無疑慮並做整理」）。**新角度＝倉庫衛生與分支累計對帳**（前輪聚焦供應鏈／crypto／asset render，本輪轉向「樹內有什麼、二進位資產是否完整、分支累計變了什麼、.git 是否健康」）。
+
+- **① CA.exe.c 機械複核**：`wc -l` **796,228 行**；`grep -c -- "//----- ("` **32,625** markers——與 `00_INDEX`／FINAL_AUDIT_REPORT 口徑完全一致。
+- **② 二進位資產大小吻合**：`CA.exe` 5,244,882 B；`EmoTE.idd` 86,922,520 B；`CharTE.idd` 58,602,212 B；`Fx.idd.zip` 55,842,724 B；`CxUni*.fft` 2,949,107 B×4；`d3dx9_30.dll` 2,388,176 B——與文件記載全數吻合。
+- **③ 可重現 build 實測**：`bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out <tmp>` → 25 B、md5 **`4e1c25676a29b336c8c0bbf9ee9a9d76`**——與追蹤檔 `server/data/multisvr.local.ssd` **逐位元組一致**（Dockerfile 建置期同指令同預期）。
+- **④ 行尾／編碼衛生**：`git ls-files --eol` — 75 text files 全 `i/lf w/lf`、33 binary `i/-text w/-text`、**0 CRLF**；`.gitattributes` 二進位資產＋LF 雙軌治理完整。
+- **⑤ 分支累計**：`master...HEAD`＝**127 commits／65 files／+6,890−635**；副檔名 37 ts／17 md／Dockerfile／bun.lock／config.example.json；**0 二進位／PNG／DB 工件入庫**。
+- **⑥ .git 健康**：106 MB（pack 92.19 MiB）；`git count-objects` garbage **0**；dangling blobs＝歷史文件迭代殘留（#111/#88 記錄，無憑證）。
+- **⑦ 工作樹無散落工件**：`git status --ignored` 僅 ignored 目錄 `server/coverage/`（1.1 M）＋`server/node_modules/`（47 M）；#142 之 570 張地圖渲染未落入樹內；`server/data/` 僅追蹤之 `multisvr.local.ssd`；/tmp 本輪暫存已清除。
+- **⑧ 全新實跑**：`tsc --noEmit` **0 錯誤**；`bun test` **331 pass／0 fail／2,325,321 expects／5 檔**；audit.py **17 files／1,145 rows／0 broken links**。
+- **⑨ 實機冒煙 7/7 PASS**（全新臨時實例 ports `29990`-`29995`／metrics `30000`；UDP `030002b3`、4×TCP ver=34（login ssdSync `[192,2,1,51]`）、channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer `/metrics?format=prom` 恰 **43** `# TYPE`、`/health` 200（36 B）；SIGTERM 乾淨停機；DB `0600`；臨時 DB 已刪）。
+- **結論：0 真缺陷、src 零變更、test 零變更**。**未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe E2E／官方 SSO／金流／Docker daemon／官方營運資料／GameGuard——與 §I 相同。**CI**：commit 待回填。
+
+**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #144 戳、`EXHAUSTIVE_INVENTORY` #144 row／行 5／§H 測試列。
