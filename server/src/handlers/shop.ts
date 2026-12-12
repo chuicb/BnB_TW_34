@@ -59,7 +59,7 @@ import {
   syncSiblingInventory,
   syncSiblingMacros,
 } from "./login.ts";
-import { MAX_CHAT_TEXT_LEN, MAX_TARGET_NAME_LEN } from "../util/text.ts";
+import { containsControlChars, MAX_CHAT_TEXT_LEN, MAX_TARGET_NAME_LEN } from "../util/text.ts";
 
 /** True when a catalog item is a custom user-title ticket (`category === 36` or `role === "title_ticket"`). */
 export function isTitleTicketDef(def: { category: number; role?: string } | undefined): boolean {
@@ -928,6 +928,8 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
     session.send(throttled);
     return;
   }
+  // Reject control-char codes outright (never strip-then-match, which could redeem a DIFFERENT coupon).
+  // Blank/overlong is handled below; control chars are treated the same as an unknown code.
   const code = r.str().trim().slice(0, 64);
   const targetName = r.remaining >= 2 ? r.str().trim().slice(0, MAX_TARGET_NAME_LEN) : "";
   const target = targetName ? world.db.getCharacterByNickname(targetName) : p.character;
@@ -937,8 +939,8 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
     session.send(w);
     return;
   }
-  if (!code) {
-    w.u8(6); // NotFound (skip getCouponByCode + redeemCoupon transaction on blank code)
+  if (!code || containsControlChars(code)) {
+    w.u8(6); // NotFound (skip getCouponByCode + redeemCoupon transaction on blank/control-laden code)
     session.send(w);
     return;
   }

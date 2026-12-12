@@ -13,7 +13,19 @@
 import { crc8 } from "../crypto/crc.ts";
 import { DEFAULT_RATE_LIMIT_CONFIG } from "../config.ts";
 import type { WorldState } from "../state/world.ts";
+import { createLogger } from "../util/logger.ts";
 import { normIp } from "../util/net.ts";
+
+/**
+ * Fallback for the standalone (world-less) path, used when the UDP helpers are exercised without a
+ * WorldState (e.g. unit tests). Honors the *current* BNB_LOG_FORMAT on every call (matches the
+ * config-time warning path) so output stays machine-parseable when json is configured.
+ * World-bound callers always go through `world.logger` instead.
+ */
+function logStandaloneWarn(event: string, fields: Record<string, unknown>): void {
+  const format = (process.env.BNB_LOG_FORMAT ?? "").trim().toLowerCase() === "json" ? "json" : "text";
+  createLogger({ format, verbose: false }).warn(event, fields);
+}
 
 export const LOGIN_PROBE_REQUEST = new Uint8Array([0x03, 0x00, 0x05, 0xa6]);
 export const LOGIN_PROBE_RESPONSE = new Uint8Array([0x03, 0x00, 0x02, 0xb3]);
@@ -191,7 +203,7 @@ export async function startLoginUdpProbe(
           world.metrics.udpSocketErrors++;
           world.logger.warn("udp_probe_socket_error", { error: err instanceof Error ? err : String(err) });
         } else {
-          console.warn(JSON.stringify({ ts: new Date().toISOString(), level: "warn", event: "udp_probe_socket_error", message: String(err) }));
+          logStandaloneWarn("udp_probe_socket_error", { error: String(err) });
         }
       },
     },
@@ -216,7 +228,7 @@ export async function startLoginUdpProbe(
             if (world) {
               world.logger.warn("udp_probe_sweep_error", { error: message });
             } else {
-              console.warn(JSON.stringify({ ts: new Date().toISOString(), level: "warn", event: "udp_probe_sweep_error", message }));
+              logStandaloneWarn("udp_probe_sweep_error", { error: message });
             }
           }
         }, sweepIntervalMs)
@@ -503,7 +515,7 @@ export async function startUdpRelay(
           world.metrics.udpSocketErrors++;
           world.logger.warn("udp_relay_socket_error", { error: err instanceof Error ? err : String(err) });
         } else {
-          console.warn(JSON.stringify({ ts: new Date().toISOString(), level: "warn", event: "udp_relay_socket_error", message: String(err) }));
+          logStandaloneWarn("udp_relay_socket_error", { error: String(err) });
         }
       },
     },
@@ -529,7 +541,7 @@ export async function startUdpRelay(
       if (world) {
         world.logger.warn("udp_relay_sweep_error", { error: message });
       } else {
-        console.warn(JSON.stringify({ ts: new Date().toISOString(), level: "warn", event: "udp_relay_sweep_error", message }));
+        logStandaloneWarn("udp_relay_sweep_error", { error: message });
       }
     }
   }, SWEEP_INTERVAL_MS);

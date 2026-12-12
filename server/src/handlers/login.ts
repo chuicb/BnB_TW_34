@@ -37,7 +37,7 @@ import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER, ipv4ToHostU32 } from "../config.ts"
 import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import { type InventoryRow, isInventoryEquipped, isInventoryExpired, PERMANENT_BAN_THRESHOLD_MS } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
-import { foldAsciiLower, type WorldState } from "../state/world.ts";
+import { foldAsciiLower, tallyChannelUsers, type WorldState } from "../state/world.ts";
 import { MAX_PASSWORD_LEN, MAX_TARGET_NAME_LEN, TW34_NAME_MAX } from "../util/text.ts";
 import { normIp } from "../util/net.ts";
 import { sanitizeTwV34CharId, sendSystemNotice } from "./common.ts";
@@ -922,10 +922,12 @@ export function sendServerList(world: WorldState, session: ClientSession, forceU
 export function sendChannelUserCounts(world: WorldState, session: ClientSession): void {
   const p12 = PacketWriter.withOpcode(12, 3);
   const count = world.clientChannels.length;
+  const channelUserTally = tallyChannelUsers(world.sessions);
+  const squarePlayers = world.countSquarePlayers();
   p12.u16(count);
   for (let i = 0; i < count; i++) {
     const ch = world.clientChannels[i]!;
-    const users = ch.isSquare ? world.countSquarePlayers() : world.countChannelUsers(ch.id);
+    const users = ch.isSquare ? squarePlayers : channelUserTally.get(ch.id) ?? 0;
     p12.u16(Math.max(0, Math.min(0xffff, users)));
   }
   session.send(p12);

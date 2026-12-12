@@ -53,3 +53,13 @@ export const MAX_ROOM_TITLE_LEN = 40;
 
 /** Max CP950 characters accepted for private room passwords. */
 export const MAX_ROOM_PASSWORD_LEN = 16;
+
+/** Shared strip rule for C0 control characters and DEL (same idiom as inline `replace(/[\x00-\x1f\x7f]/g, "")` call sites). */
+export function stripControlChars(input: string): string {
+  return input.replace(/[\x00-\x1f\x7f]/g, "");
+}
+
+/** True when `input` contains C0 control characters or DEL (used for REJECT decisions where stripping would corrupt semantics, e.g. codes). */
+export function containsControlChars(input: string): boolean {
+  return /[\x00-\x1f\x7f]/.test(input);
+}
