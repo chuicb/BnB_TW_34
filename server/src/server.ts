@@ -55,6 +55,14 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
   if (config.channels.length > MAX_CLIENT_CHANNELS) {
     throw new Error(`channels exceeds client limit of ${MAX_CLIENT_CHANNELS}`);
   }
+  // Run a shutdown step whose failure is non-fatal (close races during teardown).
+  const ignoreCloseRace = (step: () => void): void => {
+    try {
+      step();
+    } catch {
+      // ignore close race
+    }
+  };
   const db = new GameDatabase(config.dbPath, {
     seedWelcomeCoupon: config.seedWelcomeCoupon,
     welcomeCoupon: config.welcomeCoupon,
@@ -87,16 +95,47 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
       }
     }
   } catch (err) {
-    try {
-      db.close();
-    } catch {
-      // ignore close race
-    }
+    ignoreCloseRace(() => db.close());
     throw err;
   }
   const listeners: Array<TCPSocketListener<SessionSocketData>> = [];
   let draining = false;
   let stopped = false;
+
+  // Tear down a freshly opened socket that must be refused (server draining/stopped, or a
+  // connection cap hit). Structural socket type keeps this helper independent of Bun's generics.
+  const rejectConnection = (socket: { end(): void }): void => {
+    world.metrics.tcpConnectionsRejected++;
+    try {
+      socket.end();
+    } catch {
+      // ignore close race
+    }
+  };
+
+  /** True when a fresh connection must be refused: draining/stopped, or any connection cap (global / per-IP) is reached. */
+  const connectionRejected = (remoteAddress: string | undefined): boolean => {
+    if (draining || stopped) return true;
+    if (config.maxConnections > 0) {
+      let activeConns = 0;
+      for (const s of world.sessions) {
+        if (!s.closed) activeConns++;
+      }
+      if (activeConns >= config.maxConnections) return true;
+    }
+    if (config.maxConnectionsPerIp > 0) {
+      const clientIp = normIp(remoteAddress ?? "");
+      if (clientIp) {
+        let sameIp = 0;
+        for (const s of world.sessions) {
+          if (s.closed) continue;
+          if (normIp(s.remoteAddress) === clientIp) sameIp++;
+        }
+        if (sameIp >= config.maxConnectionsPerIp) return true;
+      }
+    }
+    return false;
+  };
 
   const listenTcp = (service: ServiceKind, port: number): TCPSocketListener<SessionSocketData> => {
     const listener = Bun.listen<SessionSocketData>({
@@ -104,50 +143,9 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
       port,
       socket: {
         open(socket) {
-          if (draining || stopped) {
-            world.metrics.tcpConnectionsRejected++;
-            try {
-              socket.end();
-            } catch {
-              // ignore close race
-            }
+          if (connectionRejected(socket.remoteAddress)) {
+            rejectConnection(socket);
             return;
-          }
-          if (config.maxConnections > 0) {
-            let activeConns = 0;
-            for (const s of world.sessions) {
-              if (!s.closed) activeConns++;
-            }
-            if (activeConns >= config.maxConnections) {
-              world.metrics.tcpConnectionsRejected++;
-              try {
-                socket.end();
-              } catch {
-                // ignore close race
-              }
-              return;
-            }
-          }
-          if (config.maxConnectionsPerIp > 0) {
-            const clientIp = normIp(socket.remoteAddress ?? "");
-            if (clientIp) {
-              let sameIp = 0;
-              for (const s of world.sessions) {
-                if (s.closed) continue;
-                if (normIp(s.remoteAddress) === clientIp) {
-                  sameIp++;
-                  if (sameIp >= config.maxConnectionsPerIp) {
-                    world.metrics.tcpConnectionsRejected++;
-                    try {
-                      socket.end();
-                    } catch {
-                      // ignore close race
-                    }
-                    return;
-                  }
-                }
-              }
-            }
           }
           world.metrics.tcpConnectionsAccepted++;
           // initKey MUST be in 0..15 (CA.exe verifies `key < 16` in CPacketSocket!)
@@ -337,11 +335,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     if (orphanReapTimer) clearInterval(orphanReapTimer);
     if (idleTimer) clearInterval(idleTimer);
     if (maintenanceTimer) clearInterval(maintenanceTimer);
-    try {
-      metricsServer?.stop(true);
-    } catch {
-      // ignore close race
-    }
+    ignoreCloseRace(() => metricsServer?.stop(true));
     for (const s of [...world.sessions]) {
       // Close socket BEFORE cleanupSession so room/square leave broadcasts don't enqueue onto dying sockets.
       try {
@@ -364,27 +358,11 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     }
     world.clearAllTimers();
     for (const l of listeners) {
-      try {
-        l.stop(true);
-      } catch {
-        // ignore close race
-      }
+      ignoreCloseRace(() => l.stop(true));
     }
-    try {
-      loginUdp?.close();
-    } catch {
-      // ignore close race
-    }
-    try {
-      udpRelay?.close();
-    } catch {
-      // ignore close race
-    }
-    try {
-      db.close();
-    } catch {
-      // ignore close race
-    }
+    ignoreCloseRace(() => loginUdp?.close());
+    ignoreCloseRace(() => udpRelay?.close());
+    ignoreCloseRace(() => db.close());
     const done = resolveGracefulStop;
     resolveGracefulStop = null;
     done?.();
