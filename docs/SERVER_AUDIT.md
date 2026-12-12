@@ -684,6 +684,6 @@
 - **⑭ 驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **317 pass / 0 fail / 79,172 expects / 4 檔**（＋1 test／＋8 expects）；coverage（lcov 重生）**92.91% line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**；src LOC **36,907**（不變）／test LOC **49,719→49,757**（e2e **46,687**）。
 - **⑮ 實機冒煙 7/7 PASS**（全新臨時實例 ports `19990`-`19995`／metrics `20000`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、TCP login ver=34（`ssdSync=[192,2,1,51]`）、channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、anon `/health` **200（36 B）**；SIGTERM 乾淨停機＋子進程補 TERM、埠全關閉、臨時 DB `0600` 已刪。
 - **⑯ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
-- **⑰ 結論：0 真缺陷（src 未動）；新增 Phase 206 守衛；唯一變更＝測試 1 檔（+38 行）；剩餘未知全為環境性／設計性，非缺失**。**CI**（commit 待回填）。
+- **⑰ 結論：0 真缺陷（src 未動）；新增 Phase 206 守衛；唯一變更＝測試 1 檔（+38 行）；剩餘未知全為環境性／設計性，非缺失**。**CI**：commit `aff54ba`（7 files／+73−5）→ **CI run 48953783415 success**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #134 戳、`docs/EXHAUSTIVE_INVENTORY.md` #134 row／line 5／§H 測試列／§FK 值。
