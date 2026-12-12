@@ -1,6 +1,8 @@
 # BnB TW v34 Server: Final Source Code Audit Report
 
-> **逐輪稽核戳記已整體移至 [`docs/AUDIT_LOG.md`](./docs/AUDIT_LOG.md) §A**（2026-12-10 續 → 2026-12-12 `#150`，最新在該檔最上方）。本檔保留 Phase 176／177 主體與現行結論；現行驗證數值見 `README.md` 現況段與 [`docs/EXHAUSTIVE_INVENTORY.md`](./docs/EXHAUSTIVE_INVENTORY.md) 統計總覽／§H。
+> **逐輪稽核戳記已整體移至 [`docs/AUDIT_LOG.md`](./docs/AUDIT_LOG.md) §A**（2026-12-10 續 → 2026-12-12 `#151`，最新在該檔最上方）。本檔保留 Phase 176／177 主體與現行結論；現行驗證數值見 `README.md` 現況段與 [`docs/EXHAUSTIVE_INVENTORY.md`](./docs/EXHAUSTIVE_INVENTORY.md) 統計總覽／§H。
+
+**#151 覆核（2026-12-12，零 src／零 test 變更）**：13 項殘留疑慮逐一源碼佐證——全部「非缺陷／刻意設計／已守衛」（`str()/encStr()` >0x7fff 安全網、`systemTime()` 非法年份 fail-closed、`offset` 夾值＋`check()` 雙保險、`nextSessionId` 僅 log/metrics、`channelType=43`＝CA.exe `sub_62136D`、`u32(Date.now())` 線協定、SELECT LIMIT／`setInterval` unref、`externalConfig.ts` 192 鍵閉合、catalogs 加權池／套件展開三重上限、UDP flood 閉環、`adminCli` 無拼接 SQL、`runMigrations()` 冪等、`stripControlChars` 呼叫鏈全覆蓋）。現行值與 `#150` 完全一致；明細見 `docs/AUDIT_LOG.md` §C 第七十三輪。
 
 ## 1. Goal and Verification
 The core mandate was to:

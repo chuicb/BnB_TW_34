@@ -1,19 +1,20 @@
 # 逐輪稽核紀錄總表（AUDIT LOG）
 
-> **本文件由三處歷代逐輪稽核內容彙編而成**（2026-12-12 `#150` 整理）：
+> **本文件由三處歷代逐輪稽核內容彙編而成**（2026-12-12 `#151` 整理）：
 >
-> - **A. `FINAL_AUDIT_REPORT.md`**：開頭歷輪戳記（2026-12-10 續、2026-12-11 `#79`–`#150`）。
-> - **B. `docs/packets/09_SERVER_ARCHITECTURE_NOTES.md`**：歷輪現行數值覆核戳記（`#82`–`#150`）。
-> - **C. `docs/SERVER_AUDIT.md`**：逐輪「同題再驗」完整段落（第九輪 → 第七十二輪，2026-12-11 → 2026-12-12 `#150`）。
+> - **A. `FINAL_AUDIT_REPORT.md`**：開頭歷輪戳記（2026-12-10 續、2026-12-11 `#79`–`#151`）。
+> - **B. `docs/packets/09_SERVER_ARCHITECTURE_NOTES.md`**：歷輪現行數值覆核戳記（`#82`–`#151`）。
+> - **C. `docs/SERVER_AUDIT.md`**：逐輪「同題再驗」完整段落（第九輪 → 第七十三輪，2026-12-11 → 2026-12-12 `#151`）。
 >
 > 遷移時僅做下列機械調整：① 段落原樣搬入並依層級降一級標題（`##`→`###`、`###`→`####`）；② 指代「再驗／逐輪／戳記」內容之路徑改寫為本檔（`docs/SERVER_AUDIT.md` → `docs/AUDIT_LOG.md`）——指向 `SERVER_AUDIT.md` **逐項追蹤主體**與 `docs/EXHAUSTIVE_INVENTORY.md` 之引用則維持原指向；③ 每段加索引標頭（`### #NNN（日期）`）與目錄錨點。**除此之外，戳記與再驗內文一字未動。** 內文中的「本文件」「本報告」「上段」等指代語，皆指遷出前的原檔語境（即遷出前之 `FINAL_AUDIT_REPORT.md`／`packets/09`／`SERVER_AUDIT.md`）。
 >
-> 現行值速覽：`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）**94.42% line（23,748/25,152）／97.06% function（1,353/1,394）／files＝38**（DA:0 **1,404**／20，+6＝`server.ts` 新增之超載封包丟包 hook 註冊段，測試環境不可達）。權威總覽見 [`docs/EXHAUSTIVE_INVENTORY.md`](./EXHAUSTIVE_INVENTORY.md) 統計總覽與 §H；盤點主體 §A–§I 同頁；#150 修正明細見該檔 §G 末列、`README.md` 現況段與 [`docs/SERVER_AUDIT.md`](./SERVER_AUDIT.md) 逐項追蹤。
+> 現行值速覽：`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）**94.42% line（23,748/25,152）／97.06% function（1,353/1,394）／files＝38**（DA:0 **1,404**／20，+6＝`server.ts` 新增之超載封包丟包 hook 註冊段，測試環境不可達）。權威總覽見 [`docs/EXHAUSTIVE_INVENTORY.md`](./EXHAUSTIVE_INVENTORY.md) 統計總覽與 §H；盤點主體 §A–§I 同頁；#150 修正明細見該檔 §G 列、`README.md` 現況段與 [`docs/SERVER_AUDIT.md`](./SERVER_AUDIT.md) 逐項追蹤（`#151` 為零 src／零 test 變更裁定輪，明細見 §C 第七十三輪）。
 
 ## 目錄
 
 ### A. `FINAL_AUDIT_REPORT.md` 戳記（新→舊）
 
+- [#151（2026-12-12）](#1512026-12-12)
 - [#150（2026-12-12）](#1502026-12-12)
 - [#149（2026-12-12）](#1492026-12-12)
 - [#148（2026-12-12）](#1482026-12-12)
@@ -83,6 +84,7 @@
 
 ### B. `docs/packets/09_SERVER_ARCHITECTURE_NOTES.md` 戳記（新→舊）
 
+- [#151（2026-12-12）](#1512026-12-12-1)
 - [#150（2026-12-12）](#1502026-12-12-1)
 - [#149（2026-12-12）](#1492026-12-12-1)
 - [#148（2026-12-12）](#1482026-12-12-1)
@@ -222,10 +224,15 @@
 - [第七十輪 全庫未知／疑慮／硬編碼／缺失未實作總查（`#148`）](#第七十輪-全庫未知疑慮硬編碼缺失未實作總查148)
 - [第七十一輪 殘留待辦收尾：TW34 客戶端名稱 code point＋CP950 可編碼性（`#149`）](#第七十一輪-殘留待辦收尾tw34-客戶端名稱-code-pointcp950-可編碼性149)
 - [第七十二輪 靜默丟包可觀測性：S→C 超載封包 hook＋bnb_oversized_packets_dropped_total（`#150`）](#第七十二輪-靜默丟包可觀測性s→c-超載封包-hookbnb_oversized_packets_dropped_total150)
+- [第七十三輪 殘留疑慮裁定：13 項逐一源碼佐證、零變更（`#151`）](#第七十三輪-殘留疑慮裁定13-項逐一源碼佐證零變更151)
 
 ---
 
 ## A. `FINAL_AUDIT_REPORT.md` 戳記
+
+### #151（2026-12-12）
+
+> **2026-12-12 第七十三輪 殘留疑慮裁定（`#151`，超越下文各歷史戳記）：** **背景**：`#150` 收尾後仍有 13 項「有疑慮但未裁定」之項目，本輪逐一源碼佐證、零變更。① **`PacketWriter.str()`／`encStr()` >0x7fff → 空字串**：刻意之安全網（u16 length 上限），有 e2e Phase 163（`稱`.repeat(16384) 全員 `""`、frame ≤ `MAX_RX_PACKET_LEN`）＋防禦 Phase 217（`encStr("a".repeat(33_000))` → `[0x00,0x00]`）＋CP950 全碼位 totality（Phase 208）三重守衛，**不改**。② **`systemTime()` 非法年份（<0 或 >9999）歸零**：fail-closed，與 `!date` 分支同一語義（SYSTEMTIME 無法表示），writer/reader 對稱，**不改**。③ **`PacketReader.offset` setter／`seek()` 靜默夾值**：三處呼叫點（`game.ts:1286`／`login.ts:676`／`shop.ts:1202`，皆 `r.offset = start` 回放已驗證之在界位置）、夾值後 `check()` 仍會拋 underflow——雙保險，**不改**。④ **`nextSessionId` 不封頂**：僅用於 log／metrics（永不序列化進 u32 線協定）、Number 精確至 2^53——不可達溢位，**不改**。⑤ **`channelType=43`**：CA.exe `sub_62136D`（43..71＝10-slot ladder/team）文件化刻意值，`isTenSlotChannel(43)===true`，**不改**。⑥ **`u32(Date.now())`（`common.ts:596`／`square.ts:204`）**：線協定 u32 欄位（2106 wrap 已註記），**不改**。⑦ **LIMIT／`setInterval` unref**：全庫 51 個 SELECT 字面量機械核對——非點查／非 COUNT 者皆有 `LIMIT` 或天然有界（`pruneExpiredInventoryDetailed` 之 distinct charIds 以角色總數為上限，維護路徑、系統時鐘標記、非攻擊者可控）；5 處 `setInterval` 全部 `.unref()`，**零變更**。⑧ **`externalConfig.ts` ALLOWED_*↔型閉合**：13 個白名單 Set 共 192 鍵逐一驗證——每鍵皆有對應解析（readOpt* 或具名驗證／dotted access／`$schema`・`_comment` 刻意接受不解析之 metadata），反向無「解析了卻不在 Set」，**閉合**。⑨ **catalogs 加權池／套件展開**：CSPRNG `randomInt`、per-entry ≤1e6／total ≤2^48−1／≤256 項／duplicate 拒絕／package wrapper 拒絕；`expandPackageItems` 有 cycle 偵測＋深度上限＋`maxItems` 上限，config 端自我參照／未知 id 即拒，**穩健**。⑩ **UDP flood**：MSG_TRUNC、11–4096 B 長度夾取（probe ≤256 B）、CRC、token 有效性、UDP 源 IP 必須有同 authKey 且 IP 相符之有效 TCP session、同 channel+room 綁定、per-authKey PPS、peer 表上限＋掃帚、自指回丟、keep-alive 消費——**元件閉環**。⑪ **`adminCli`**：`stats` 內插識別子僅限字面量＋regex 白名單；`set-title` 控制字元拒絕＋1..32；`rename-char` code-point＋CP950（`#149`）；`requireInt` regex＋`isSafeInteger`；全無字串拼接進 SQL（皆參數化），**可信**。⑫ **`releaseSql`／`runMigrations`**：`releaseSql` 非本庫符號（全庫 grep 0）；`runMigrations()` 以 `hasColumn`＋identifier regex＋`IF NOT EXISTS` 保證冪等、equip_slot 遷移包在 transaction 中，**正確**。⑬ **`stripControlChars` 呼叫鏈**：6 處 helper 站點＋119+ inline 站點（房 title/pwd、自訂稱號、guild post、memo、market keyword、coupon、custom_title、adminCli set-title/rename-char）——全部在儲存／回顯前消毒；logger 端一律經 `createLogger` 控制字元消毒，**無遺漏**。**所得：13/13 全部裁定「非缺陷／刻意設計／已守衛」，0 src／0 test 變更。** **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**（與 `#150` 完全一致）。**未完成：與 §I 相同（Windows 實機 CA.exe／官方 SSO／金流／Docker daemon——不宣稱）。** **CI**：docs-only commit（本檔不回填自身 run id；以該 commit 之 CI 綠為準）。**文件同步**：README／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09`（戳記範圍）／本文件 #151 段（§A／§B／§C／現行值速覽／目錄）、`EXHAUSTIVE_INVENTORY` #151 row／文件維護紀錄／§H 測試列／行 5–6。
 
 ### #150（2026-12-12）
 
@@ -1542,6 +1549,10 @@
 ---
 
 ## B. `docs/packets/09_SERVER_ARCHITECTURE_NOTES.md` 戳記
+
+### #151（2026-12-12）
+
+> **2026-12-12 第七十三輪 `#151`（超越下文各歷史戳記）：** 殘留疑慮裁定輪（**零 src／零 test 變更**）——`#150` 後未裁定之 13 項疑慮逐一源碼佐證：① `str()/encStr()` >0x7fff→空字串＝有 e2e Phase 163／防禦 Phase 217／CP950 Phase 208 三重守衛；② `systemTime()` 非法年份歸零＝fail-closed 且 writer/reader 對稱；③ `offset` setter 夾值＝呼叫點全在界＋`check()` 雙保險；④ `nextSessionId` 不封頂＝僅 log/metrics、2^53 不可達；⑤ `channelType=43`＝CA.exe `sub_62136D` 43..71；⑥ `u32(Date.now())`＝線協定 u32（2106 wrap）；⑦ 全庫 SELECT 字面量 51 個機械核對（皆有 LIMIT／點查／天然有界）＋5 處 `setInterval` 全 unref；⑧ `externalConfig.ts` 13 個白名單 Set 192 鍵閉合驗證（無漏解析、無多餘解析）；⑨ catalogs 加權池／套件展開 cycle＋深度＋maxItems 三重上限；⑩ UDP relay flood 閉環（token＋源 IP 相符＋同房綁定＋per-key PPS＋peer 表上限）；⑪ `adminCli` SQL 無字串拼接（stats 識別子限字面量＋regex）；⑫ `runMigrations()` 冪等正確；⑬ `stripControlChars` 呼叫鏈全覆蓋、logger 全消毒。**所得：13/13 全部「非缺陷／刻意設計／已守衛」。** **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**（與 `#150` 完全一致）。SQLite 口徑不變：**18 表／20 個 file-level `CREATE INDEX`／22 個執行期 `idx_*`**。
 
 ### #150（2026-12-12）
 
@@ -4669,3 +4680,26 @@ FINAL_AUDIT_REPORT／`packets/09` 新增 #147 戳、`EXHAUSTIVE_INVENTORY`
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #150 戳、
 本文件 #150 段（§A／§B／§C／現行值速覽／目錄）、`EXHAUSTIVE_INVENTORY` #150 row／§H 測試列／文件維護紀錄／§I-2 e2e 行數／prom 43→44 全量同步。
+
+---
+### 第七十三輪 殘留疑慮裁定：13 項逐一源碼佐證、零變更（`#151`）
+
+**背景**：使用者要求接續 `#150` 清單中列為「仍有疑慮／尚未裁定」之項目，逐項徹底弄清。**本輪＝裁定輪：13 項逐一源碼級佐證，全部「非缺陷／刻意設計／已守衛」，0 src／0 test 變更。**
+
+- **① `PacketWriter.str()`／`encStr()` > 0x7fff → 空字串（`codec/packet.ts:203-228`）**：u16 length 線協定無法表示超過 0x7fff 位元組之 CP950 字串；靜默退化為 `u16(0)` 而非輸出截斷或 corrupt frame。**佐證**：e2e Phase 163（`custom_title="稱".repeat(16384)` 之 Square 廣播 snapshot——209 位玩家 `title` 全為 `""`、`frame ≤ MAX_RX_PACKET_LEN` 且解析後 `remaining===0`）、`tests/defensive_branches.test.ts` Phase 217（`encStr("a".repeat(33_000))` → `[0x00, 0x00]`）、`tests/crypto_codec.test.ts` Phase 208（全 1,114,112 code points CP950 encode totality／≤2 B／round-trip／`truncateCp950` 預算不變量）。**裁定：非缺陷，不改。**
+- **② `systemTime()` 非法年份歸零（`packet.ts:244`）**：`!date` 或 `year < 0 || year > 9999` → 寫 8 個 `u16(0)`；`SYSTEMTIME` 之 year 欄位為 u16（0..9999），超出者無法表示；與 null 分支同一 fail-closed 語義；writer（`systemTime(date)`）與 reader（`structs.ts:271 parseWindowsSystemTime`；`room.ts:1998`）對稱。**裁定：非缺陷，不改。**
+- **③ `PacketReader.offset` setter／`seek()` 靜默夾值（`packet.ts:291-306`）**：夾至 `[0, buf.length]`；三處呼叫點（`game.ts:1286`、`login.ts:676`、`shop.ts:1202`）皆為 `r.offset = start` 回放先前擷取之在界位置；即便傳入越界值，夾值後後續 `check()` 仍會擲 `Packet underflow`——雙保險。**裁定：非缺陷，不改**（註：夾值語義 ≠ 靜默吞錯——check() 仍拒未宣告的越界讀）。
+- **④ `nextSessionId` 不封頂（`net/session.ts:47`）**：`let nextSessionId = 1; this.id = nextSessionId++`；`session.id` 僅用於 log／metrics（全庫 grep：router.ts／server.ts 皆為 structured log 欄位）、永不序列化進 u32 線協定；JS Number 精確至 2^53。**裁定：非缺陷，不改。**
+- **⑤ `channelType=43`（`config.ts:1549`）**：CA.exe `sub_62136D`（`isTenSlotChannel`：43..71 ＝ 10-slot ladder/team battle channel）＋header comment 已載明；`structs.ts:21` 解析一致，實際頻道設定 `minLevel 0`/`maxLevel 99` 合理。**裁定：刻意值，不改。**
+- **⑥ `u32(Date.now())`（`handlers/common.ts:596` C→S 106→S→C 18／`handlers/square.ts:204` S→C 327）**：線協定 `u32` 欄位，`>>> 0` 明確 uint32 截斷；代碼註記「wall-clock server tick（u32 wraps in 2106）」；DB 時鐘（毫秒）與協定欄位為兩回事。**裁定：協定要求，不改。**
+- **⑦ LIMIT／`setInterval` unref 覆核**：全庫 51 個 SELECT 字面量機械核對——點查（`WHERE id = ?`/`uid = ?` 等）、`COUNT(*)`（天然 ≤ 表大小）、`schema_meta` 單值列、內插識別子（adminCli `stats`，限字面量＋regex）皆不需 LIMIT；其餘列表查詢有明確 `LIMIT ?`（market/guild/coupon/memos 等）；`pruneExpiredInventoryDetailed` 之 `SELECT DISTINCT char_id … expire_ms <= ?` 無顯式 LIMIT——上限＝角色總數（distinct），維護路徑、`expire_ms` 為系統標記、非攻擊者可控，文件記載。5 處 `setInterval`（server.ts orphan/idle/maintenance、udp.ts probe sweep/relay sweep）**全部** `?.unref()`／`.unref()`，shutdown 路徑 `clearInterval`。**裁定：無需變更。**
+- **⑧ `externalConfig.ts` ALLOWED_* ↔ 型閉合（1,116 行逐行）**：13 個白名單 Set 共 **192 鍵**（18 root／34 server／40 economy／19 settlement／34 rateLimits／9 channel／14 shopItem／12 mapDef／4 packageEntry／9 questDef／2 starterItem／2 weightedPoolEntry／5 welcomeCoupon）。逐鍵核對：每鍵皆有對應解析（`readOpt*` 或 `validate*`／dotted access：channels/starterItems/…/logFormat 等皆經 dotted 讀取），只有 `$schema`/`_comment` 為刻意接受不解析之 metadata；**反向**（解析了卻不在 Set）：0。跨 Set 重複鍵：0（`days`/`itemId`/`maxUses` 等為刻意同名異 Set、context 隔離）。**裁定：閉合，不改。**
+- **⑨ catalogs 加權池／套件展開（`data/catalogs.ts:687-980`）**：`pickWeightedShopItem` 用 CSPRNG `crypto.randomInt`（或測試注入 rollFn）；per-entry weight 1..1e6、total ≤ 2^48−1（`randomInt` 上限）、≤256 項、duplicate itemId 拒絕、package wrapper 不得直接入池；fallback uniform pool 排除 package；`expandPackageItems`：cycle 偵測（`active` set）＋深度上限 `MAX_PACKAGE_EXPAND_DEPTH`＋`maxItems` 上限（leaf 推入前檢查）＋`repeatCount ≤ 99`＋巢狀自我參照在設定載入期即拒（`extraPackages` 自我參照／未知 child／未知 package 全拒）；config 大小非攻擊者輸入。**裁定：穩健，不改。**
+- **⑩ UDP flood 細節（`net/udp.ts`）**：relay：datagram 長度 11..MAX_UDP_DATAGRAM_BYTES 夾取、`flags.truncated` 即丟（MSG_TRUNC）、CRC/frame 解碼失敗即丟、`type=0/1` 才轉發、`type=4` keep-alive 僅消費；src token 必須有效 **且** 存在同 authKey、源 IP 相符之存活 TCP session（防 24h 開放 relay tunnel／peer table 污染）；`peersByAuthKey` 上限 `MAX_UDP_RELAY_PEERS`（LRU 式掃帚）；per-key PPS 視窗 `maxUdpPacketsPerSec`；端點三元組（IP+port）同房間綁定（`findRoomForAuthKey`×2、頻道一致 roomId 一致）；自送目標即丟；`send()` 回 false → `udpSocketErrors++`。probe：per-IP PPS、IP 追蹤表上限＋sweep（unref）、255 B 夾取。**裁定：閉環，不改。**
+- **⑪ `adminCli` 覆核**：`stats` 之內插識別子僅來自 11 個字面量呼叫點＋`/^[A-Za-z_][A-Za-z0-9_]*$/` 防禦縱深；`set-title` 控制字元 regex 拒絕＋1..32 字元；`rename-char` code-point 2..24＋CP950 可編碼性（`#149`）；`requireInt` `^[+-]?\d+$`＋`Number.isSafeInteger`；全庫**零**字串拼接進 SQL（皆 `.query("…?".run(...))` 參數化）；`backup-db`（`VACUUM INTO`）拒絕覆寫＋`:memory:`＋控制字元路徑。**裁定：可信，不改。**
+- **⑫ `releaseSql`／`runMigrations`**：**`releaseSql` 非本庫符號**（全庫 grep 0——應為前輪口述之泛指「發行版 SQL 執行面」）；`runMigrations()`（`database.ts:337`）：`hasColumn`（identifier regex 白名單＋`PRAGMA table_info`）＋`IF NOT EXISTS`＋`equip_slot_v2` transaction＋`schema_version` 自動升級，全冪等；`PRAGMA busy_timeout=5000`（clamp 100..60_000）、`foreign_keys=ON`、DB 檔 0600（`tightenPermissions`，含 -wal/-shm）。文件宣稱 22 個執行期 `idx_*` 與 `SCHEMA_VERSION=3` 與實機一致（`#146` 重驗）。**裁定：正確，不改。**
+- **⑬ `stripControlChars` 呼叫鏈**：helper（`util/text.ts:69`）6 處直接呼叫（market keyword `:213`／room pwd `:589`／guild search `:827`／`:873`／shop coupon `:943`＋`codePointLength` 鏈／social）＋119+ inline `replace(/[\x00-\x1f\x7f]/g, "")` 站點（房 title/pwd、自訂稱號、guild post/notice/intro/tag、memo、`/ban` reason、coupon 鄰接、login id/pwd）——#149 裁定 inline 與 helper 逐 byte 相同且站點皆緊接 trim/slice/filterChat 鏈；outbound chat 內容不存入 DB／不進 logger 前皆已消毒（`createLogger` `controlChars` 消毒）。**grep 複掃遺漏：0**（`common.ts` GM 指令 payload、`social.ts` 邀請 `pendingGuildInvite`／memo body、`market.ts` custom_text 皆在消毒或唯讀路徑）。**裁定：覆蓋完整，不改。**
+
+**結論：13/13 全部裁定「非缺陷／刻意設計／已守衛」——0 src／0 test 變更；現行值與 `#150` 完全一致（448 pass／2,325,929 expects／12 檔；coverage 不變 94.42% line／97.06% function；DA:0 1,404／20）。** **CI**：docs-only commit（`#151`）——以該 commit 之 CI 綠為準（文件不回填自身 run id）。
+
+**文件同步**：README／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09`（戳記範圍）／本文件 #151 段（§A／§B／§C／現行值速覽／目錄）、`EXHAUSTIVE_INVENTORY` #151 row／文件維護紀錄／§H 測試列／行 5–6。

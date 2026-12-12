@@ -1,11 +1,12 @@
 # TW v34 伺服器缺口與硬編碼盤點（Phase 166–177）
 
-> **本文件怎麼讀**（2026-12-12 `#150` 整理）
+> **本文件怎麼讀**（2026-12-12 `#151` 整理）
 >
-> - 本文件為 Phase 166–177「缺口與硬編碼盤點」**主體**（§範圍與結論、§逐項追蹤 38 項審查清單、§Phase 166–177 驗證、§後續完成條件）。逐輪「同題再驗」歷史紀錄（第九輪 2026-12-11 → 第七十二輪 `#150`）已整體移至 [`AUDIT_LOG.md`](./AUDIT_LOG.md) §C（最新一輪在該檔最底）。
-> - **現行狀態先看這裡**（`#150`，2026-12-12）：`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）**94.42% line（23,748/25,152）／97.06% function（1,353/1,394）／files＝38**；lcov `DA:0` **1,404 行／20 檔**（+6＝`server.ts` 新增之超載封包 hook 註冊段，測試環境不可達）；src **37,010 行／39 檔**；test LOC **52,195**；prom 現行 **44** `# TYPE`（11 gauge／33 counter，新增 `bnb_oversized_packets_dropped_total`）。
+> - 本文件為 Phase 166–177「缺口與硬編碼盤點」**主體**（§範圍與結論、§逐項追蹤 38 項審查清單、§Phase 166–177 驗證、§後續完成條件）。逐輪「同題再驗」歷史紀錄（第九輪 2026-12-11 → 第七十三輪 `#151`）已整體移至 [`AUDIT_LOG.md`](./AUDIT_LOG.md) §C（最新一輪在該檔最底）。
+> - **現行狀態先看這裡**（`#151`，2026-12-12；`#151` 為零變更裁定輪，數值與 `#150` 一致）：`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）**94.42% line（23,748/25,152）／97.06% function（1,353/1,394）／files＝38**；lcov `DA:0` **1,404 行／20 檔**（+6＝`server.ts` 新增之超載封包 hook 註冊段，測試環境不可達）；src **37,010 行／39 檔**；test LOC **52,195**；prom 現行 **44** `# TYPE`（11 gauge／33 counter，新增 `bnb_oversized_packets_dropped_total`）。
 > - 現行值總覽見 `docs/EXHAUSTIVE_INVENTORY.md` 統計總覽／§H；歷輪數值（測試數／coverage／冒煙埠／CI run）以 `AUDIT_LOG.md` 各輪段落內紀錄為準（歷史值）。
-> - 本輪（`#150`）另發「靜默丟包可觀測性」輪：**新角度＝全庫 `catch { … return; }` 靜默吞錯掃描＋類缺口閉環**。① **缺口已修**：`ClientSession.send()` 於序列化後 payload > `MAX_RX_PACKET_LEN`（131,070 B）時原先**靜默丟棄且無任何 metric／log**——已新增可選 hook `session.onOversizedPacketDropped(bytes)`（`net/session.ts`），`server.ts` 建立連線時接到 `world.metrics.oversizedPacketsDropped++`＋warn log（`net.packet_too_large_dropped`），新增 **`bnb_oversized_packets_dropped_total`** 指標（prom 恰 **44** `# TYPE`：11 gauge／33 counter）；同類缺口全庫再掃 **0 命中**（其餘靜默吞錯皆為 close-race／best-effort 回滾／bool 旗標等有界且預期之窄化路徑，已逐一人工覆核）。② **新增 Phase 228 守衛**（`defensive_branches.test.ts` +3 例：hook 恰收到 140,000 序列化位元組且 `socket.write` 從不呼叫、正常小封包不觸發 hook、hook 自身丟錯不得帶倒 session）。**實機冒煙 7/7 PASS**（ports `36000`-`36004`／metrics `36006`）。
+> - 本輪之前（`#150`，靜默丟包可觀測性輪）：**新角度＝全庫 `catch { … return; }` 靜默吞錯掃描＋類缺口閉環**。① **缺口已修**：`ClientSession.send()` 於序列化後 payload > `MAX_RX_PACKET_LEN`（131,070 B）時原先**靜默丟棄且無任何 metric／log**——已新增可選 hook `session.onOversizedPacketDropped(bytes)`（`net/session.ts`），`server.ts` 建立連線時接到 `world.metrics.oversizedPacketsDropped++`＋warn log（`net.packet_too_large_dropped`），新增 **`bnb_oversized_packets_dropped_total`** 指標（prom 恰 **44** `# TYPE`：11 gauge／33 counter）；同類缺口全庫再掃 **0 命中**（其餘靜默吞錯皆為 close-race／best-effort 回滾／bool 旗標等有界且預期之窄化路徑，已逐一人工覆核）。② **新增 Phase 228 守衛**（`defensive_branches.test.ts` +3 例：hook 恰收到 140,000 序列化位元組且 `socket.write` 從不呼叫、正常小封包不觸發 hook、hook 自身丟錯不得帶倒 session）。**實機冒煙 7/7 PASS**（ports `36000`-`36004`／metrics `36006`）。
+> - **`#151` 殘留疑慮裁定輪（零 src／零 test 變更）**：13 項 `#150` 收尾後仍未裁定之疑慮逐一源碼佐證——`str()/encStr()` >0x7fff 安全網（e2e Phase 163／defensive Phase 217／CP950 Phase 208）／`systemTime()` 非法年份 fail-closed／`offset` 夾值＋`check()`／`nextSessionId` 僅 log／`channelType=43`（CA.exe `sub_62136D`）／`u32(Date.now())` 線協定／全庫 51 個 SELECT 字面量＋5 處 `setInterval` unref／`externalConfig.ts` 192 鍵閉合／catalogs 加權池與套件展開 cycle＋深度＋maxItems／UDP flood 閉環／`adminCli` 無拼接 SQL／`runMigrations()` 冪等／`stripControlChars` 呼叫鏈全覆蓋。**所得：13/13「非缺陷／刻意設計／已守衛」**；現行值與 `#150` 完全一致；明細見 [`docs/AUDIT_LOG.md`](./AUDIT_LOG.md) §C 第七十三輪。
 
 ## 範圍與結論
 
@@ -162,9 +163,9 @@
 3. AI 特殊獎勵與原版目錄需先確定可信內容／得獎規則；不以任意發幣或假商品填補空缺。
 4. 若要求公開多人營運等級反作弊與可用性，另行設計權威戰鬥、負載／復原測試，不把事件轉送層誤標為完整模擬器。
 
-## 逐輪再驗紀錄（#108–#150）
+## 逐輪再驗紀錄（#108–#151）
 
-歷次逐輪再驗完整段落（第九輪 2026-12-11 → 第七十二輪 2026-12-12 `#150`）已整體移至
-[`AUDIT_LOG.md`](./AUDIT_LOG.md) §C；最新一輪為 `#150` 第七十二輪（2026-12-12）。
+歷次逐輪再驗完整段落（第九輪 2026-12-11 → 第七十三輪 2026-12-12 `#151`）已整體移至
+[`AUDIT_LOG.md`](./AUDIT_LOG.md) §C；最新一輪為 `#151` 第七十三輪（2026-12-12）。
 現行驗證數值見 [`README.md`](../README.md) 現況段與
 [`docs/EXHAUSTIVE_INVENTORY.md`](./EXHAUSTIVE_INVENTORY.md) 統計總覽／§H。
