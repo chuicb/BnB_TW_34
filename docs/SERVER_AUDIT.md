@@ -835,3 +835,16 @@
 - **結論：0 真缺陷、src 零變更、test 零變更**。**未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe E2E／官方 SSO／金流／Docker daemon／官方營運資料／GameGuard——與 §I 相同。**CI**：commit `fc8f450`（7 files／+29−10）→ **CI run 48966307052 success**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #144 戳、`EXHAUSTIVE_INVENTORY` #144 row／行 5／§H 測試列。
+## 第六十七輪 README env 表↔src DEFAULT_* 三方核對＋docs § 交叉引用機械對帳（2026-12-12 本輪；`#145`）
+
+**背景**：使用者再次指示同題盤點（「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分；竭盡所能把它們全都徹底弄清楚並仔細實作完整；完畢後再確認是否真的完整且無誤無疑慮並做整理」）。**新角度＝文件內部一致性**（README env 表每個預設值是否等於程式碼實際預設；docs 內部 `§` 交叉引用是否全部可解析）。
+
+- **① README env 表逐值核對**：`server/README.md` env 表 **51 rows**（`BNB_PUBLIC_IP` 列兼記 `BNB_PUBLIC_HOST` legacy alias＝52 keys，與 `.env.example` 52 keys 一致）——每 row 預設值與 `src/config.ts`／`DEFAULT_ECONOMY_CONFIG` 實際預設**51/51 一致，0 漂移**；38 條可正則抽取者機械核對（ports／`IDLE_TIMEOUT_MS` `0`／`MATCH_*`／`MAX_CONNECTIONS` `2048`／ARGON2 `4096`/`1`／ECONOMY 全欄等）；13 條難抽者逐一人工對源碼行確認（`BIND_HOST` `0.0.0.0` L1322／`PUBLIC_IP` `127.0.0.1` L703-708／`LOGIN_UDP_PORT`＝`loginPort+1` L1326／`CHANNEL` `3840` L687／`SQUARE` `3842` L694／`DB_PATH` L1366／`ASSETS_DIR` L1367／`CONFIG_FILE` L670／`CHARGE_URL` L1516／`LOG_FORMAT` `text` L463/516／`METRICS_PORT` `-1` L1336／`METRICS_HOST` L1340／`METRICS_TOKEN` L1500／`MOTD` L1519）。
+- **② .env.example ↔ README 一致**（dev 預設：`MIN_PASSWORD_LEN=1`／ARGON2 `4096`/`1`／`IDLE_TIMEOUT_MS=0`／`MAINTENANCE_INTERVAL_MS=0`…）；**Dockerfile production 覆蓋全部為文件化刻意覆蓋**（README 逐 row 標注 `(false in Docker)` 等，compose `:-8` 等對齊）。
+- **③ docs § 交叉引用全掃**：16 個唯一編號引用（`§C-2/3/8/14`、`§E-5/7`、`§F-1/3/14/15/16`、`§G-30/40`、`§I-2/3/7`）——**全部可解析、0 斷鏈**；unnumbered `§A`–`§I` 章節全存在。
+- **④ Docker daemon 再確認**：`which docker` → command not found（§I 維持）。
+- **⑤ 全新實跑**：`tsc --noEmit` **0 錯誤**；`bun test` **331 pass／0 fail／2,325,321 expects／5 檔**；`check-config` **Config OK**（fxAssets 12/12）；audit.py **17 files／1,146 rows／0 broken links**。
+- **⑥ 實機冒煙 7/7 PASS**（全新臨時實例 ports `30990`-`30995`／metrics `31000`；UDP `030002b3`、4×TCP ver=34（login ssdSync `[192,2,1,51]`）、channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、`/health` 200（36 B）；SIGTERM 乾淨停機；DB `0600`；臨時 DB 已刪）。
+- **結論：0 真缺陷、src 零變更、test 零變更**。**未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe E2E／官方 SSO／金流／Docker daemon／官方營運資料／GameGuard——與 §I 相同。**CI**：commit 待回填。
+
+**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #145 戳、`EXHAUSTIVE_INVENTORY` #145 row／行 5／§H 測試列。
