@@ -595,3 +595,26 @@
 - **⑮ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 203 守衛（非缺陷修補），已以負向控制 ×1 證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。**CI run `48947743510`（commit `0992f90`，branch `arena/4d7fcb9c-bnb-tw-34`）success**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #131 戳、`docs/EXHAUSTIVE_INVENTORY.md` #131 row／line 5／§H 測試列。
+
+## 第五十四輪全庫複核（2026-12-12 本輪；`#132`）
+
+**背景**：使用者第五十三輪收尾後再次指示同題盤點（「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分並全部實作完，完畢後再確認是否真的完整且無誤無疑慮並做整理」）。
+**新角度＝位移運算／除法除數有界性／`||` 數字 fallback 誤判面／`Math.hypot`·`pow`·`**`／晦澀語言特性（structuredClone／for...in／debugger／console.assert／throw 字面量／Object.assign）／全域解析器紀律**。
+
+- **① 1 項一致性偏差已修**：`src/util/net.ts:29-30` 兩處**裸 `parseInt(m[1]!, 16)`／`parseInt(m[2]!, 16)`**（`normIp` IPv4-mapped hex→dotted 展開）→ 改 `Number.parseInt(…, 16)`（radix 16 不變；結果相同；Phase 204 機械禁令排除 bare 呼叫）——**自 #131 以來首項 src 變更；行為不變（純符號替換）**。
+- **② 位移運算 165 站全安全**：`<<24`／`<<16`／`>>>16`／`>>>8` 皆 `>>> 0` guard 或最終 `>>> 0` 歸位（`config.ts:502` `ipToHostU32`／`crc.ts:10` CRC-32 表／`packSubformats.ts:2569` OGG CRC 表——中間值可負、最終 `>>> 0`）；`1 << col` ≤ 16 bits（字型 glyph u8/u16 位元圖）；`(1 << (bsByte & 0x0f))` ≤ 2^15；xorCbc/packArchive/packArchive 尾端 `>>> (j*8)`（j≤3）。
+- **③ 除法/模除法除數全有界或 prechecked 非零**（**除零 0**）：`cols` 1..256（`composeAlignedFramesToSheet`／`decodeSpriteV2Sheet`）／`effectiveCols ≥ 1`／`scale` 整數 1..16 且 `scale === 1` 早退／`itemAnimTicks` 整數 1..60／`tl.periodTicks ≥ 1`／`list.length === 0` 前置跳過／`gcdInt` `return x || 1`（gcd(0,0)→1）／`lcmCapped` 早退／`outA > 0` guard ×2（alpha blend）／`510 - sum`（`max ≠ min` 時 d≥1 ⇒ sum<510）／`spawnPoolSize = Math.max(1, …)`／`cap = 249` 常數；`allocItemBoxObjId` 恆 ≥1；`activeIdx % spawnPoolSize`。
+- **④ `||` 後接數字字面量 12 站逐一判讀**：全為「0 非有效值 → fallback 1」刻意設計（`x || 1` gcdInt／`mapId || 1`（0 非有效地圖鍵）／`aiDifficulty || 1`／`attr1 || 1`／`rawRing || 1`／`title_style || 1`／`levelOrAction || 1`／`(rnd & 0x7fffffff) || 1`／`spawnPoolSize`）——**非 0 誤判缺陷**。
+- **⑤ `Math.round` 11 站**：`oleDateToUnixMs` 有 `Number.isFinite(ms)` 檢查（非有限 → 0）；`game.ts:2193/2434/2437` 皆 `Math.max(0, …)` 或 `Math.min(0xffffffff, …)` 飽和；其餘全為非負像素/alpha 混合值。
+- **⑥ 晦澀語言特性全 0 站**：`Math.hypot`／`Math.pow`／`**`／`structuredClone`／`for...in`／`for await`／generator／`console.assert`／`debugger`／`Object.assign`／global `isFinite(`／`isNaN(`／`parseFloat(`／`Infinity`／`NaN` 字面——全 **0**。
+- **⑦ logger**：text 格式 string 值與 event 名剝除 C0/DEL（`\x00-\x1f\x7f → " "`）；json 格式 NDJSON `JSON.stringify` 自動轉義＋迴圈引用 WeakSet 偵測＋BigInt/Error replacer＋外層 try/catch——**log injection／NDJSON 破列 0**。
+- **⑧ 動態鍵寫入無原型污染**：typed-array 索引；`packArchive.ts:1563/1565` `versions[vk]`／`dimensions[dk]`（`vk = String(number)`、`dk` 數字模板——**不可能為 `__proto__`**）；`strings[lcid]` 數字鍵。
+- **⑨ JSON.stringify 呼叫點**：全有限物件（env 原始字串／number 陣列／DB 列／logger 受控）——循環引用僅 logger 內（WeakSet 防護）。
+- **⑩ `Bun.password`（argon2id）／`Bun.udpSocket`／`Bun.serve`／`Bun.listen`／`Bun.connect`（tools client）／`Bun.Socket`（型別）**：全 allow-list（Phase 201）或工具客戶端；`node:` builtins 僅 fs/path/zlib/crypto/net/dgram。**tsconfig**：`noUnusedLocals`／`noUnusedParameters`／`noUncheckedIndexedAccess` 全開。**Phase 編號連續**（192..204 全數存在）。
+- **⑪ 新增 Phase 204 守衛**（`tests/protocol_inventory.test.ts` +56 行）：12 條 banPattern（global `parseInt(`／global `parseFloat(`／global `isFinite(`／global `isNaN(`／`Number.parseInt` 無 radix／`eval(`／`new Function(`／`structuredClone(`／`for...in`／`debugger`／`console.assert(`／throw 字面量）——src 全掃 **0 命中**；內建 negative controls（sanctioned 形式不被誤傷）；**負向控制 ×4**：注入 `eval("1")`／`throw "boom"`／bare `parseInt("10")`／`Number.parseInt("10")`（無 radix）→ Phase 204 **FAIL** → 還原 → **PASS**。
+- **⑫ 驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **315 pass / 0 fail / 79,125 expects / 4 檔**（＋1 test／＋20 expects）；`--coverage --coverage-reporter=lcov` 重生 **92.91% line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**（src net.ts 僅符號替換、DA 不變）；src LOC **36,907**（不變）／test LOC **49,610→49,666**（e2e **46,687**）。
+- **⑬ 實機冒煙 7/7 PASS**（全新臨時實例 ports `19960`-`19965`／metrics `19971`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、TCP login ver=34（`ssdSync=[192,2,1,51]`）、channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、anon `/health` **36 B**；SIGTERM 乾淨停機（對子進程 `bun run src/index.ts` 補送 SIGTERM——同 #130/#131 教訓）、埠全關閉、臨時 DB `0600` 已刪。
+- **⑭ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
+- **⑮ 結論**：本輪 **1 項一致性偏差已修（net.ts bare parseInt → Number.parseInt；radix／行為不變）＋新增 Phase 204 守衛（12 條機械禁令，負向控制 ×4 全紅→綠）；0 真缺陷；剩餘未知全為環境性／設計性，非缺失**。**CI**（commit 待回填）。
+
+**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #132 戳、`docs/EXHAUSTIVE_INVENTORY.md` #132 row／line 5／§H 測試列。

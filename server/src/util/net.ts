@@ -26,8 +26,8 @@ export function normIp(ip: string): string {
     // (used by the UDP relay to bind src/dst to the active TCP session IP) can never mismatch.
     const m = IPV4_MAPPED_HEX_RE.exec(rest);
     if (m) {
-      const hi = parseInt(m[1]!, 16);
-      const lo = parseInt(m[2]!, 16);
+      const hi = Number.parseInt(m[1]!, 16);
+      const lo = Number.parseInt(m[2]!, 16);
       return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
     }
     return rest;

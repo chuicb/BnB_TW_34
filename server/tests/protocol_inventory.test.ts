@@ -805,3 +805,59 @@ test("Phase 203: SQL statement interpolation is confined to allow-listed integer
   expect(payload.test("DROP TABLE ${name}")).toBe(true);
   expect(payload.test("SELECT * FROM accounts WHERE id = ?")).toBe(false);
 });
+
+// High-risk language-feature and parser-API confinement guard: every parse/unsafe/eval-like
+// construct is banned from src outright; the ONLY parsing of integers is `Number.parseInt(_, radix)`
+// and the only finite check is `Number.isFinite`. Prevents silent reliance on ambient globals and
+// non-Error throws from slipping back in. Zero allowed hits; any new occurrence is a review event.
+test("Phase 204: high-risk language features and global parser APIs are banned from src", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const srcDir = join(root, "server", "src");
+  const files = expandTsFiles(srcDir);
+  const rel = (f: string): string => f.slice(srcDir.length + 1).replace(/\\/g, "/");
+  const banPatterns: Array<{ name: string; re: RegExp }> = [
+    { name: "global parseInt( (use Number.parseInt with radix)", re: /(?<![\w.])parseInt\(/g },
+    { name: "global parseFloat( (use Number.parseFloat or explicit regex)", re: /(?<![\w.])parseFloat\(/g },
+    { name: "global isFinite( (use Number.isFinite)", re: /(?<![\w.])isFinite\(/g },
+    { name: "global isNaN( (use Number.isNaN)", re: /(?<![\w.])isNaN\(/g },
+    { name: "Number.parseInt without a radix", re: /Number\.parseInt\(\s*[^,)]*\)/g },
+    { name: "eval(", re: /(?<![\w.])eval\(/g },
+    { name: "new Function(", re: /new\s+Function\s*\(/g },
+    { name: "structuredClone(", re: /(?<![\w.])structuredClone\(/g },
+    { name: "for...in", re: /for\s*\(\s*(const|let|var)\s+[A-Za-z_$][\w$]*\s+in\s/g },
+    { name: "debugger statement", re: /(?<![\w.])debugger\b/g },
+    { name: "console.assert(", re: /console\.assert\s*\(/g },
+    { name: "throw of a string/number literal (throw an Error)", re: /throw\s+(\"[^\"]*\"|'[^']*'|`[^`]*`|[0-9])/g },
+  ];
+  const hits: string[] = [];
+  for (const f of files) {
+    const text = readFileSync(f, "utf8");
+    for (const { name, re } of banPatterns) {
+      for (const m of text.matchAll(re)) {
+        hits.push(`${rel(f)} :: ${name} :: ${JSON.stringify(m[0])}`);
+      }
+    }
+  }
+  expect(hits, "high-risk construct found in src").toEqual([]);
+  // Negative controls: each rule must match a real violation and must not match the sanctioned form,
+  // so the guard can never silently pass on a vacuous fixture.
+  expect(/(?<![\w.])parseInt\(/.test("const x = parseInt('10', 16);")).toBe(true);
+  expect(/(?<![\w.])parseInt\(/.test("const x = Number.parseInt('10', 16);")).toBe(false);
+  expect(/(?<![\w.])parseFloat\(/.test("const x = parseFloat('1');")).toBe(true);
+  expect(/(?<![\w.])parseFloat\(/.test("const x = Number.parseFloat('1');")).toBe(false);
+  expect(/(?<![\w.])isFinite\(/.test("if (isFinite(x))")).toBe(true);
+  expect(/(?<![\w.])isFinite\(/.test("if (Number.isFinite(x))")).toBe(false);
+  expect(/(?<![\w.])isNaN\(/.test("if (isNaN(x))")).toBe(true);
+  expect(/(?<![\w.])isNaN\(/.test("if (Number.isNaN(x))")).toBe(false);
+  expect(/Number\.parseInt\(\s*[^,)]*\)/.test("Number.parseInt('10')")).toBe(true);
+  expect(/Number\.parseInt\(\s*[^,)]*\)/.test("Number.parseInt('10', 16)")).toBe(false);
+  expect(/(?<![\w.])eval\(/.test("eval(src)")).toBe(true);
+  expect(/new\s+Function\s*\(/.test("const f = new Function('return 1')")).toBe(true);
+  expect(/(?<![\w.])structuredClone\(/.test("const y = structuredClone(x)")).toBe(true);
+  expect(/for\s*\(\s*(const|let|var)\s+[A-Za-z_$][\w$]*\s+in\s/.test("for (const k in obj)")).toBe(true);
+  expect(/for\s*\(\s*(const|let|var)\s+[A-Za-z_$][\w$]*\s+in\s/.test("for (const k of arr)")).toBe(false);
+  expect(/(?<![\w.])debugger\b/.test("debugger;")).toBe(true);
+  expect(/console\.assert\s*\(/.test("console.assert(x)")).toBe(true);
+  expect(/throw\s+(\"[^\"]*\"|'[^']*'|`[^`]*`|[0-9])/.test("throw 'boom'")).toBe(true);
+  expect(/throw\s+(\"[^\"]*\"|'[^']*'|`[^`]*`|[0-9])/.test("throw new Error('boom')")).toBe(false);
+});
