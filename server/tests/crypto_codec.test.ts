@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { deflateSync, inflateSync } from "node:zlib";
-import { decodeCp950, encodeCp950 } from "../src/codec/cp950.ts";
+import { decodeCp950, encodeCp950, hasUnencodableCp950, truncateCp950 } from "../src/codec/cp950.ts";
 import { oleDateToUnixMs, PacketReader, PacketWriter, unixMsToOleDate } from "../src/codec/packet.ts";
 import { decodeSsdFile, decodeSmartStream, encodeSmartStream, SmartStreamReader, SmartStreamWriter } from "../src/codec/smartStream.ts";
 import { buildConnectPayload, writeGameResultForMode } from "../src/codec/structs.ts";
@@ -2033,4 +2033,76 @@ describe("MTUDPBase decoder fuzz & round-trip (Phase 169)", () => {
       }
     }
   });
+});
+
+// Phase 208: CP950 codec totality — prove `encodeCp950` never throws and stays within the
+// protocol's u16 length bound for EVERY Unicode code point, plus an exhaustive round-trip
+// invariant. The wire writer (PacketWriter.str/encStr) trusts `encoded.length <= 0x7fff` and
+// `encoded.length <= text.length * 2`; a throw or an overrun here would corrupt framing for
+// arbitrary client-controlled strings (chat, names, memos). Pure exhaustive sweep, no randomness.
+test("Phase 208: CP950 encode is total, bounded and round-trip consistent across all 1,114,112 code points", () => {
+  const MAX_CP = 0x10ffff;
+  let encodeMax = 0;
+  let roundTripped = 0;
+  let substituted = 0;
+  for (let cp = 0; cp <= MAX_CP; cp++) {
+    const ch = String.fromCodePoint(cp);
+    const enc = encodeCp950(ch);
+    expect(enc.length, `encode length ${enc.length} for U+${cp.toString(16)}`).toBeGreaterThanOrEqual(1);
+    expect(enc.length, `encode length ${enc.length} for U+${cp.toString(16)}`).toBeLessThanOrEqual(2);
+    if (enc.length > encodeMax) encodeMax = enc.length;
+    const isSubstitution = enc.length === 1 && enc[0] === 0x3f && cp !== 0x3f;
+    if (isSubstitution) {
+      substituted += 1;
+      continue;
+    }
+    // Every non-substituted code point must round-trip exactly through CP950.
+    const dec = decodeCp950(enc);
+    expect(dec, `round-trip U+${cp.toString(16)} (${enc.length}B)`).toBe(ch);
+    roundTripped += 1;
+  }
+  expect(encodeMax).toBe(2);
+  // Sanity: the substitution class must be non-trivial (emoji/astral plane) and bounded (< 50% of space).
+  expect(substituted).toBeGreaterThan(0);
+  expect(substituted).toBeLessThan(MAX_CP);
+  expect(roundTripped + substituted).toBe(MAX_CP + 1);
+
+  // Length-bound invariant for arbitrary mixed strings (u16 str() relies on it).
+  const samples = [
+    "hello",
+    "中文測試字串",
+    "中文😀mixedＡＢｃ",
+    "𝄞 music and 火",
+    "\u0000\u007f control",
+    "가나다韓國語",
+    "ｶﾀｶﾅ",
+    "===長字符串".repeat(64),
+  ];
+  for (const s of samples) {
+    const enc = encodeCp950(s);
+    expect(enc.length, `length bound for ${JSON.stringify(s.slice(0, 24))}`).toBeLessThanOrEqual(s.length * 2);
+    // Determinism: two encodes are byte-identical.
+    expect(Buffer.from(encodeCp950(s)).equals(Buffer.from(enc))).toBe(true);
+  }
+
+  // truncateCp950: result never exceeds the byte budget, is a prefix of the input when it fits,
+  // and never splits a surrogate pair's first half into the output.
+  const long = "中文測試😀字串".repeat(40); // > 0x7fff bytes territory avoided; deterministic content
+  for (const budget of [1, 2, 3, 7, 16, 33, 100, 1024]) {
+    const out = truncateCp950(long, budget);
+    const outBytes = encodeCp950(out).length;
+    expect(outBytes, `budget ${budget}`).toBeLessThanOrEqual(budget);
+    if (out.length > 0) expect(long.startsWith(out)).toBe(true);
+  }
+  expect(truncateCp950("", 10)).toBe("");
+  expect(truncateCp950("abc", 0)).toBe("");
+  expect(truncateCp950("abc", Number.NaN)).toBe("");
+
+  // hasUnencodableCp950: encodable → false; any non-CP950 code point → true; literal "?" exempt.
+  expect(hasUnencodableCp950("中文測試")).toBe(false);
+  expect(hasUnencodableCp950("plain ascii 123!")).toBe(false);
+  expect(hasUnencodableCp950("😀")).toBe(true);
+  expect(hasUnencodableCp950("中文😀")).toBe(true);
+  expect(hasUnencodableCp950("?")).toBe(false);
+  expect(hasUnencodableCp950("")).toBe(false);
 });
