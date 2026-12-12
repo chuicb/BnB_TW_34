@@ -8,12 +8,13 @@
 >
 > 遷移時僅做下列機械調整：① 段落原樣搬入並依層級降一級標題（`##`→`###`、`###`→`####`）；② 指代「再驗／逐輪／戳記」內容之路徑改寫為本檔（`docs/SERVER_AUDIT.md` → `docs/AUDIT_LOG.md`）——指向 `SERVER_AUDIT.md` **逐項追蹤主體**與 `docs/EXHAUSTIVE_INVENTORY.md` 之引用則維持原指向；③ 每段加索引標頭（`### #NNN（日期）`）與目錄錨點。**除此之外，戳記與再驗內文一字未動。** 內文中的「本文件」「本報告」「上段」等指代語，皆指遷出前的原檔語境（即遷出前之 `FINAL_AUDIT_REPORT.md`／`packets/09`／`SERVER_AUDIT.md`）。
 >
-> 現行值速覽：`bun test` **442 pass／0 fail／2,325,908 expects／12 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）**94.43% line（23,722/25,120）／97.13% function（1,352/1,392）／files＝38**。權威總覽見 [`docs/EXHAUSTIVE_INVENTORY.md`](./EXHAUSTIVE_INVENTORY.md) 統計總覽與 §H；盤點主體 §A–§I 同頁；#148 修正明細見該檔 §G 末列、`README.md` 現況段與 [`docs/SERVER_AUDIT.md`](./SERVER_AUDIT.md) 逐項追蹤。
+> 現行值速覽：`bun test` **445 pass／0 fail／2,325,920 expects／12 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）**94.44% line（23,740/25,138）／97.13% function（1,353/1,393）／files＝38**（DA:0 1,398／20 不變）。權威總覽見 [`docs/EXHAUSTIVE_INVENTORY.md`](./EXHAUSTIVE_INVENTORY.md) 統計總覽與 §H；盤點主體 §A–§I 同頁；#149 修正明細見該檔 §G 末列、`README.md` 現況段與 [`docs/SERVER_AUDIT.md`](./SERVER_AUDIT.md) 逐項追蹤。
 
 ## 目錄
 
 ### A. `FINAL_AUDIT_REPORT.md` 戳記（新→舊）
 
+- [#149（2026-12-12）](#1492026-12-12)
 - [#148（2026-12-12）](#1482026-12-12)
 - [#147（2026-12-12）](#1472026-12-12)
 - [第六十八輪（2026-12-12）](#第六十八輪2026-12-12)
@@ -81,6 +82,7 @@
 
 ### B. `docs/packets/09_SERVER_ARCHITECTURE_NOTES.md` 戳記（新→舊）
 
+- [#149（2026-12-12）](#1492026-12-12-1)
 - [#148（2026-12-12）](#1482026-12-12-1)
 - [#147（2026-12-12）](#1472026-12-12-1)
 - [B-01（2026-12-10）](#b-012026-12-10)
@@ -216,10 +218,15 @@
 - [第六十八輪 DB schema↔查詢↔索引覆蓋盤點（`#146`）](#第六十八輪-db-schema查詢索引覆蓋盤點146)
 - [第六十九輪 DA:0 行枚舉分類＋覆蓋率補測＋docs 重組（`#147`）](#第六十九輪-da0-行枚舉分類覆蓋率補測docs-重組147)
 - [第七十輪 全庫未知／疑慮／硬編碼／缺失未實作總查（`#148`）](#第七十輪-全庫未知疑慮硬編碼缺失未實作總查148)
+- [第七十一輪 殘留待辦收尾：TW34 客戶端名稱 code point＋CP950 可編碼性（`#149`）](#第七十一輪-殘留待辦收尾tw34-客戶端名稱-code-pointcp950-可編碼性149)
 
 ---
 
 ## A. `FINAL_AUDIT_REPORT.md` 戳記
+
+### #149（2026-12-12）
+
+> **2026-12-12 第七十一輪 殘留待辦收尾（`#149`，超越下文各歷史戳記）：** **背景**：使用者要求接續 `#148` 清單中列為「殘留待辦」之項目逐項查清。**新角度＝逐項嚴格佐證（每一項或實作修正、或出示已有守衛之源碼證明）**。處理：① **`shop.ts` newName UTF-16 vs CP950（已修）**：客戶端名稱驗證全面改以 **Unicode code point** 計數（新增 `codePointLength`，`util/text.ts`）並加 **CP950 可編碼性拒絕**（`hasUnencodableCp950`）——TW34 客戶端暱稱／公會名 13 站：`login.ts` auto-register／`handleCheckDuplicate`／TW Beanfun 建立 `n1`、`n2`／`handleRegister`(id)／`handleExtCheckDuplicate`／`handleExtRegister`、`shop.ts handleRenameCharacter`（handler＋`world.config` 之 `TW34_NAME_MAX`）、`database.ts renameCharacter` backstop（handler／adminCli 共用）、`adminCli.ts rename-char`、`social.ts handleGuildCheckName`／`handleGuildCreate`（guild 名同型）。非 BMP 字元自此不再以 2 code units 灌水通過「24」限制；無法 CP950 編碼之名稱（emoji／簡體）不再靜默退化為 `0x3F`。② **`shop.ts:1133` `Number(rawPayoutBig)`（已查證安全，零變更）**：上方 `rawPayoutBig > BigInt(MAX_U32)` 已拒絕，`Number()` 精確無誤。③ **`adminCli.ts` `requireInt`／`util/net.ts` IPv4 octet `Number()`／`common.ts` `/ban` 小時數 `Number()`（已查證安全，零變更）**：前者 `/^[+-]?\d+$/`＋`Number.isSafeInteger`、octet 有 `^(?:0|[1-9]\d{0,2})$`＋0..255 夾取、後者 `/^\d+$/`＋`Math.min(24*365*10, ...)` 夾取。④ **gift／coupon／market `maxInventoryItems` 傳入（已查證全數到位，零變更）**：`claimGift`（`shop.ts:481` `claimPendingGift`）／`redeemCoupon`（`shop.ts:964`）／`buyMarketListing`（`market.ts:289`）皆傳 `world.config.economy.maxInventoryItems`；purchase／coupon／gacha／trade 亦有同事務 `countInventoryItems + neededSlots > max` 預檢；market reclaim／cancel give-back 依設計不擋（不得毀玩家物品）。⑤ **inline strip 呼叫點統一與否（裁決：維持現狀，不做全域替換）**：`replace(/[\x00-\x1f\x7f]/g, "")` 慣例與 `stripControlChars` 語義完全相同；inline 站幾乎全數緊接 `.trim()`／`.slice()`／`filterChat()` 鏈式呼叫（room title/password、login id/pwd、memo、notice、custom title 等），機械替換只會做出 119+ 處無行為差異的 churn 並放大 review 面——`stripControlChars` 保留供新程式碼與 `market.ts`／`social.ts`／`shop.ts`（#148）使用；未強制統一。**驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **445 pass／0 fail／2,325,920 expects／12 檔**（+3 test／+12 expects）；coverage（lcov 重生）**94.44% line（23,740/25,138）／97.13% function（1,353/1,393）／files＝38**（新增 18 行全數覆蓋；DA:0 **1,398 行／20 檔**不變）；src LOC **36,983**（+25）／test LOC **52,132**（+25）；**新增 Phase 227 守衛**（`defensive_branches.test.ts` +3 例）。**實機冒煙 7/7 PASS**（全新臨時實例 ports `35990`-`35994`／metrics `35996`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`；SIGTERM 乾淨停機、埠全關、臨時 DB `0600` 已刪）。**未完成：與 §I 相同（Windows 實機 CA.exe／官方 SSO／金流／Docker daemon——不宣稱）。** **CI**：commit `d2bf7ff`（feat，7 files／+72−22）→ **CI run 48987466653 success**。**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #149 戳、本文件 #149 段／§A／§B／§C／現行值速覽、`EXHAUSTIVE_INVENTORY` #149 row／§H 測試列／文件維護紀錄／§I-2 e2e 行數。
 
 ### #148（2026-12-12）
 
@@ -1528,6 +1535,10 @@
 ---
 
 ## B. `docs/packets/09_SERVER_ARCHITECTURE_NOTES.md` 戳記
+
+### #149（2026-12-12）
+
+> **2026-12-12 第七十一輪 `#149`（超越下文各歷史戳記）：** 殘留待辦收尾——① TW34 客戶端暱稱／公會名驗證全面改以 **Unicode code point** 計數（新增 `codePointLength`）並加 **CP950 可編碼性拒絕**（`hasUnencodableCp950`）：`login.ts` auto-register／dup-check／TW Beanfun `n1`、`n2`／標準 register／ext dup-check／ext register、`shop.ts` rename、`database.ts renameCharacter` backstop、`adminCli.ts rename-char`、`social.ts` guild check-name／create（13 站）；② **已查證安全零變更**：`shop.ts` resell `Number(rawPayoutBig)`（`MAX_U32` 預檢在前）、`requireInt`／`util/net.ts` IPv4 octet／`common.ts` `/ban` 小時數（regex＋safe-integer／0..255／clamp）、gift／coupon／market `maxInventoryItems` 已全數傳入（回購／兌換／購買同事務計數預檢；give-back 路徑依設計不擋）；③ **inline strip 裁決：維持現狀**（與 `stripControlChars` 語義相同，inline 站皆緊接 trim/slice/filterChat；全域替換僅引入 119+ 處無行為差異 churn）。**驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **445 pass／0 fail／2,325,920 expects／12 檔**；coverage（lcov 重生）**94.44% line（23,740/25,138）／97.13% function（1,353/1,393）／files＝38**；DA:0 **1,398 行／20 檔**（不變）；src LOC **36,983**／test LOC **52,132**。SQLite 口徑不變：**18 表／20 個 file-level `CREATE INDEX`／22 個執行期 `idx_*`**。**實機冒煙 7/7 PASS**（全新臨時實例 ports `35990`-`35994`／metrics `35996`，2026-12-12）。**CI**：commit `d2bf7ff`（feat）→ **CI run 48987466653 success**。
 
 ### #148（2026-12-12）
 
@@ -4587,3 +4598,39 @@ FINAL_AUDIT_REPORT／`packets/09` 新增 #147 戳、`EXHAUSTIVE_INVENTORY`
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #148 戳、
 本文件 #148 段（§A／§B／§C／現行值速覽／目錄）、`EXHAUSTIVE_INVENTORY` #148 row／§H 測試列／§I-2 e2e 行數。
+
+---
+
+### 第七十一輪 殘留待辦收尾：TW34 客戶端名稱 code point＋CP950 可編碼性（`#149`）
+
+**背景**：使用者要求接續 `#148` 後清單中列為「殘留待辦」的項目逐項處理並更新。**新角度＝逐項源碼級佐證（實作修正或出示守衛證明）＋ inline strip 呼叫點統一與否之裁決。**
+
+- **① 已實作修正：TW34 客戶端暱稱／公會名驗證 UTF-16 → code point（`#148` 遺留）**：先前 `newName.length`／`TW34_NAME_MAX` 比較以 UTF-16 code units 計數——非 BMP 字元（emoji／擴展 B 區）以 2 計，24 限制名存實亡；且名稱未檢查 CP950 可編碼性，無法表示之字元會靜默退化為 `0x3F` 回顯（兩個不同 emoji 名顯示為同一串 `????`）。新增 `codePointLength()`（`util/text.ts`，`for…of` 以 code point 迭代計數，不配置陣列），並一律加上 `hasUnencodableCp950()` 拒絕（`cp950.ts` 既有 helper）：
+  | 檔案 | 站點 | 變更 |
+  |---|---|---|
+  | `handlers/login.ts` | auto-register eligibility（`c.username`） | codePointLength＋encodability |
+  | `handlers/login.ts` | `handleCheckDuplicate`（C→S 3 dup-check） | codePointLength＋encodability |
+  | `handlers/login.ts` | TW Beanfun 建立 nickname `n1` ／ `n2` | codePointLength＋encodability |
+  | `handlers/login.ts` | `handleRegister`（標準 register，`id`） | codePointLength＋encodability |
+  | `handlers/login.ts` | `handleExtCheckDuplicate`（C→S 34，`value`） | codePointLength＋encodability |
+  | `handlers/login.ts` | `handleExtRegister`（C→S 35，`id`） | codePointLength＋encodability |
+  | `handlers/shop.ts` | `handleRenameCharacter`（`newName`） | codePointLength＋encodability＋`TW34_NAME_MAX`（原字面量 24） |
+  | `db/database.ts` | `renameCharacter` backstop（handler／adminCli 共用） | codePointLength＋encodability＋`TW34_NAME_MAX`（原字面量 24） |
+  | `tools/adminCli.ts` | `rename-char` UX 檢查 | codePointLength＋encodability＋`TW34_NAME_MAX`；錯誤訊息改「CP950 printable characters」 |
+  | `handlers/social.ts` | `handleGuildCheckName`（C→S 349） | codePointLength＋encodability＋`TW34_NAME_MAX` |
+  | `handlers/social.ts` | `handleGuildCreate`（C→S 342） | codePointLength＋encodability＋`TW34_NAME_MAX` |
+  | `util/text.ts` | 新增 `codePointLength()` | `for (const _ of input) n += 1`（迭代 code point，不配置陣列） |
+  合法 BMP 中文名（每字 2 code units／1 code point）行為完全不變；非 BMP 名稱現在以 1 計且不可編碼即被拒絕。
+- **② 已查證安全（零變更，出示守衛證明）**：
+  1. **`shop.ts:1133` `Number(rawPayoutBig)`**：上一行 `if (rawPayoutBig > BigInt(MAX_U32))` 已拒絕，`Number(rawPayoutBig)` 精確（≤ 2^32−1，遠小於 2^53）——保留。
+  2. **`adminCli.ts:367` `requireInt`**：`/^[+-]?\d+$/` regex 拒絕非數字，`Number(trimmed)` 後 `Number.isSafeInteger(n)` 拒絕越界——保留。
+  3. **`util/net.ts` `parseIpv4Octets`／`isValidIpv4` `Number(octet)`**：octets 先過 `^(?:0|[1-9]\d{0,2})$`（≤3 位）、再 `< 0 || > 255` 夾取——保留。
+  4. **`common.ts` `/ban` 小時數 `Number(durToken)`**：`/^\d+$/` 後 `Math.max(1, …)`＋`Math.min(24 * 365 * 10, …)` 雙夾取——保留。
+  5. **gift／coupon／market `maxInventoryItems` 傳入（全數到位）**：`claimGift`（`shop.ts` `claimPendingGift` 傳入 `world.config.economy.maxInventoryItems`）／`redeemCoupon`（`shop.ts`）／`buyMarketListing`（`market.ts`）皆傳入；`purchase`（`shop.ts:340` 區塊）／coupon／gacha（`shop.ts:1529`）／trade settle（`room.ts:2078` transaction 內 re-verify＋throw rollback）皆有同事務或前置計數預檢；GM `/give`（`common.ts:865`）前置預檢；gift 入箱上限由 `tryAddGift`／`maxUnclaimedGiftsPerChar` 把關（入箱 ≠ 背包）；market reclaim／cancel give-back 刻意不擋（#148 裁決維持）。
+- **③ inline strip 呼叫點統一與否（裁決：維持現狀）**：全庫 `replace(/[\x00-\x1f\x7f]/g, "")` 慣例與 `stripControlChars` 語義逐 byte 相同；inline 站幾乎全數緊接 `.trim()`／`.slice()`／`filterChat()`（`login.ts` id/pwd、`room.ts` title/password、`common.ts` `/ban` reason、custom title、guild notice/intro/tag 等）——全部為「剝離後再夾寬或過濾」之鏈式上下文。機械替換不會改變任何行為（同 regex、同順序），只會引入 119+ 處零行為差異 churn 與 review 面擴大；且本輪才為名稱驗證新增 `codePointLength`，再加一層全域替換風險不成比例。**`stripControlChars`／`containsControlChars` 保留供新程式碼與 market／guild search／coupon 拒絕路徑使用；未強制統一、未排程統一。** 若未來決定統一，建議以 codemod 一次完成並以全套測試＋coverage 對帳。
+- **④ 新增測試（Phase 227，`defensive_branches.test.ts` +3 例）**：`codePointLength`（ASCII／CJK／非 BMP emoji 3 例計數）、`TW34_NAME_MAX` code-point 邊界（24 emoji＝48 UTF-16 units 恰在上限、25 越界）、`hasUnencodableCp950`（CJK／fullwidth ASCII 可編碼、emoji／簡體不可編碼）＋`containsControlChars` 鄰接語義。**`tsc --noEmit` 0 錯誤**；**`bun test` 全新重跑 445 pass／0 fail／2,325,920 expects／12 檔**；coverage（lcov 重生）**94.44% line（23,740/25,138）／97.13% function（1,353/1,393）／files＝38**；DA:0 **1,398 行／20 檔**（不變；新增 18 行全數覆蓋）；src LOC **36,983**（+25）／test LOC **52,132**（+25）。**實機冒煙 7/7 PASS**（全新臨時實例 ports `35990`-`35994`／metrics `35996`：UDP `030002b3`、4×TCP ver=34（login ssdSync `[192,2,1,51]`）、channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer `/metrics?format=prom` 恰 **43** `# TYPE`、`/health` 200（36 B）；SIGTERM 乾淨停機、埠全關、臨時 DB `0600` 已刪）。未驗證 Windows 實機 CA.exe、官方 SSO／金流、Docker daemon——與 §I 相同，不宣稱。
+
+**結論：1 項遺留缺陷已修（TW34 名稱 UTF-16→code point＋CP950 可編碼性，13 站）；4 類 `Number()`／`maxInventoryItems` 遺留全數源碼級查證安全、零變更；1 項統一化裁決（維持現狀）；0 協定變更、0 行為變更（除拒絕不可編碼暱稱/公會名之 fail-closed 收緊）。** **CI**：commit `d2bf7ff`（feat，7 files／+72−22）→ **CI run 48987466653 success**（`#149`）。
+
+**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #149 戳、
+本文件 #149 段（§A／§B／§C／現行值速覽／目錄）、`EXHAUSTIVE_INVENTORY` #149 row／§H 測試列／§I-2 e2e 行數／文件維護紀錄。
