@@ -20,7 +20,7 @@ export function buildClientChannels(channels: ChannelDef[], squarePort: number):
 }
 
 /** CA.exe sub_65D027 maps selection group 18 to 10. */
-export function channelWireGroup(channel: ChannelDef): number {
+function channelWireGroup(channel: ChannelDef): number {
   return channel.serverGroup === 18 ? 10 : channel.serverGroup;
 }
 

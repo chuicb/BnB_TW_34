@@ -322,14 +322,14 @@ export interface ServerRuntimeConfigOverrides {
   verbose?: boolean;
 }
 
-export interface ExternalConfigParseOptions {
+interface ExternalConfigParseOptions {
   /** When true, caller supplied an explicit channel port (override/env) that takes priority over `server.channelPort` for omitted `channels[].port`. */
   explicitChannelPort?: boolean;
   /** When true, caller supplied an explicit square port (override/env) that takes priority over `server.squarePort` for omitted `channels[].port`. */
   explicitSquarePort?: boolean;
 }
 
-export interface ExternalConfigData {
+interface ExternalConfigData {
   server?: ServerRuntimeConfigOverrides;
   motd?: string;
   chargeUrl?: string;

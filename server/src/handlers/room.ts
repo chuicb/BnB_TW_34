@@ -101,7 +101,7 @@ function findIdleTransferCandidate(room: GameRoom): RoomSlot | null {
 }
 
 /** Reconcile `allReadySinceMs` / `hostWarnedAtMs` after room ready/roster/host mutations. */
-export function syncRoomAllReadyTimer(room: GameRoom, now = Date.now(), resetIfActive = false): void {
+function syncRoomAllReadyTimer(room: GameRoom, now = Date.now(), resetIfActive = false): void {
   const candidate = findIdleTransferCandidate(room);
   if (!candidate) {
     room.allReadySinceMs = undefined;
@@ -191,7 +191,7 @@ export function sweepIdleRoomHosts(
   return { warned, transferred };
 }
 
-export function buildSlotStatePacket(room: GameRoom, sl: RoomSlot): PacketWriter {
+function buildSlotStatePacket(room: GameRoom, sl: RoomSlot): PacketWriter {
   const w = PacketWriter.withOpcode(105, 3);
   w.u8(sl.slotIdx);
   w.raw(

@@ -7,7 +7,8 @@
 4. **`CStage`**（`0x004E1393`）與 **`CChatStage`**（`0x004D27EA`）全遊戲共通封包
 5. **`CSessionStage`**（`0x004D9538`）共通房間封包與 **全域子分派器**（紙條 `66CD65`/`49CFD2`、密碼確認 `47816F`）
 
-> 除非註明 `Mode 0`，所有封包開頭皆為 `u16 opcode`（Mode 2/3 XOR `0xA569` + Big-Endian）。表中僅列 opcode **之後**的欄位。
+> 除非註明 `Mode 0`，所有封包開頭皆為 `u16 opcode`（Mode 2/3 XOR `0xA569` + Big-Endian）。表中僅列 opcode **之後**
+> 的欄位。
 
 ---
 
@@ -38,7 +39,8 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | 3 | `1` (`0x0001`) | `sub_660D5A` | `u8 needUpdate`, *`[if != 0: SmartStream]`* | **`multisvr.ssd`**（TW 單流；注意私服應回傳指向自身的端點，避免覆蓋本機設定！） |
 | 4 | `51` (`0x0033`) | `sub_64F1EA` | `u8 needUpdate`, *`[if != 0: SmartStream]`* | **`filterstr.ssd`** |
 
-> **實作重點**：若伺服器端不需要更新本地 `.ssd`，4 包皆回傳 `u8 0`（僅 3 bytes payload：`u16 opcode + u8 0`）即可瞬間完成同步！
+> **實作重點**：若伺服器端不需要更新本地 `.ssd`，4 包皆回傳 `u8 0`（僅 3 bytes payload：`u16 opcode + u8 0`）
+> 即可瞬間完成同步！
 
 ---
 
@@ -106,16 +108,61 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | `4` | `0x0004` | Login | `sub_5D5042` | `u8 code` (0=成功), `[20-field TW player info]` | **登入驗證結果**（對應 `C→S 2` / `31`） |
 | `5` | `0x0005` | Login | `sub_5D2FD8` | `u8 status`（`0`=可用 `ErrIdOk`, `1`=已存在 `ErrAlreadyId`, 其他=`ErrInCheckingId`；JP `status==0` 多 `u8`） | 檢查帳號重複結果 |
 | `6` | `0x0006` | Login | `sub_5D4D12` | `u8 status`（`0`=成功, `1`=已存在, 其他=`ErrInRegisteringId`） | 註冊／建角結果 |
-| `7` | `0x0007` | SelectServer / Lobby / Session / Credit | `5D7652`, `4E75E8`, `4D9281`, `4D4B07`, `4D861A` | `u8 code`：<br>**SelectServer**：`1`（或非下列錯誤碼）接 `u8 selectionGroup, u32 groupOrdinal, u32 ipv4, u16 port`；`0`=ErrCannotConnect, `2`=PremiumRecommend, `4`=ErrVersionMisMatch, `5`=ErrServerNotActive, `11`=ErrCheckingServer, `12`=AdultOnlyCh, `13`=NexClubRegNotice, `14`=`str customMsg`, `15`=TournamentAlreadyStarted, `16`=2PCannotEnterTournament, `17`=TournamentChannelChecking<br>**Lobby/Session**：`u8 ok`（`!=0` 接 `u8 selectionGroup, u32 groupOrdinal, u32 ipv4, u16 port`） | **頻道／伺服器轉移位址回覆**（收到後連向新 IP:Port 並送 `C→S 6`） |
+
+### `7`（`0x0007`）
+
+- **Stage**：SelectServer / Lobby / Session / Credit
+- **處理函式**：`5D7652`, `4E75E8`, `4D9281`, `4D4B07`, `4D861A`
+- **欄位（opcode 後）**：`u8 code`：<br>**SelectServer**：`1`（或非下列錯誤碼）接 `u8 selectionGroup, u32 groupOrdinal, u32 ipv4, u16 port`；`0`=ErrCannotConnect, `2`=PremiumRecommend, `4`=ErrVersionMisMatch, `5`=ErrServerNotActive, `11`=ErrCheckingServer, `12`=AdultOnlyCh, `13`=NexClubRegNotice, `14`=`str customMsg`, `15`=TournamentAlreadyStarted, `16`=2PCannotEnterTournament, `17`=TournamentChannelChecking<br>**Lobby/Session**：`u8 ok`（`!=0` 接 `u8 selectionGroup, u32 groupOrdinal, u32 ipv4, u16 port`）
+- **說明**：**頻道／伺服器轉移位址回覆**（收到後連向新 IP:Port 並送 `C→S 6`）
+
+| Opcode | Hex | Stage | 處理函式 | 欄位（opcode 後） | 說明 |
+|---|---|---|---|---|---|
 | `9` | `0x0009` | CStage | `sub_4DAA8D` → `sub_65879D` | `u32 offset` | **伺服器要求上傳客戶端崩潰傾印**：客戶端讀取 `<WindowsDir>\Crash_CA.dmp` 自 `offset` 起最多 `0x3E80` bytes，以 **C→S 8**（`u32 1`, `u32 size`, raw bytes）回傳；送完即 `DeleteFileA` 刪除傾印檔（`sub_65879D` L533739） |
 | `10` | `0x000A` | CStage | `sub_65D2A1` → `65CE39` | `u8 needUpdate`, *`[if != 0: SmartStream]`* | **伺服器／頻道清單**（後呼 `sub_661200`） |
 | `11` | `0x000B` | Login | `sub_5D3AB8` | `SmartStream`（內含 `str, u16, u16, u16, u8 mode, ...`） | 登入畫面公告／活動資訊 |
 | `12` | `0x000C` | CStage / Login / SelectServer / Square | `65D0EF`, `5D24FD`, `5D7499`, `5E9BA6` | `u16 channelCount`, `channelCount × u16 userCount` | **各頻道即時在線人數更新** |
 | `13` | `0x000D` | CStage (`+192`) | `4DB6BE` / `4E31A0` | `u8 flag17` *(TW=啟)*, `u8 flag23` *(TW=啟)*, `u8 chFlagA`, `u8 chFlagB` | 頻道功能開關（轉蛋／市集／狀態） |
-| `14` | `0x000E` | CStage（offset-0 vtable slot 50，byte `+200`） | `4DAAC6`（`ret 4` 純 no-op；subobject 對應 `CStage::sub_4D0AEC` `return 0`） | *(tiny no-op)* | 保留；**已逐一核驗 TW v34 所有 CStage 子類別 offset-0 vtable 之 slot 50 皆為 `ret 4`（`0x4DAAC6`）**（Lobby/Login/LoginChina/SelectServer/Shop/UserMarket/Square/Game/Prepare/PreparePractice/Exchange/Chat/Chatting/Credit/Session/Slot；全數對 `CA.exe` 位元組級比對）。私有伺服器將本封包複用為 deny/kick 提示（`u8 1`=重複登入被踢、`u8 2`=驗證／進入遭拒）；**真實 TW v34 客戶端對此封包為完全無感知**（`CStage` 確有 dispatch → offset-0 vtable byte `+200` slot 50；全子類別皆為 `ret 4` no-op），故真實客戶端需依賴 TCP 斷線感知重複登入。進入拒絕不主動斷線（重新驗證遭拒時既有已認證 session 必須保留；未認證拒絕由 idle timeout 回收）；重複踢下線則於提示後 `s.close()` |
-| `26` | `0x001A` | Chat（經 `CGameStage`/`CSessionStage`/`CLobbyStage`/`CSquareStage`/`CChattingStage`/`CPrepareStage`/`CExchangeStage` 之 fallthrough 鏈可達；`CLoginStage`/`CSelectServerStage`/`CShopStageNew`/`CUserMarketStage`/`CCreditStage` 直跳 `CStage`，此鏈不含 CChatStage） | `CChatStage::sub_4D27EA`（`L186877`）→ `sub_4CD76B` | `u8 eventType, str winnerName`（`eventType == 12` → `eventGoldFlag`，否則 `eventCoupon`） | **活動獲獎廣播**（黃金旗幟／酷碰券）。TW v34 客戶端於可達 `CChatStage` 之 stage 皆會處理（本檔 §4 `CChatStage` 表同列）；直跳 `CStage` 之鏈落入 `LABEL_152`（無相符全域子分派器）→ 靜默丟棄。私服從未送出。舊版所列 `sub\_4D9578` 在 `CA.exe` 中**不存在**（Phase 177 移除捏造 handler 名，但誤將整列標為「無 handler」，Phase 177 覆核已更正） |
-| `27` | `0x001B` | Chat（fallthrough 鏈同 `26`） | `CChatStage::sub_4D27EA`（`L186877`）→ `sub_4C819D` | `str message` | **系統聊天欄訊息**。`sub_4C819D` 讀取 `str` 後呼叫 vtable[+280]（聊天欄附加顯示）。TW v34 客戶端於可達 `CChatStage` 之 stage 皆會處理（本檔 §4 `CChatStage` 表同列）；直跳 `CStage` 之鏈落入 `LABEL_152`（無相符全域子分派器）→ 靜默丟棄。私服從未送出。舊版所列 `sub\_4D976A` 在 `CA.exe` 中**不存在**（Phase 177 移除捏造 handler 名，但誤將整列標為「無 handler」，Phase 177 覆核已更正） |
-| `28` | `0x001C` | Lobby | `CLobbyStage::sub_4EC102` (`L209090`) | 依首筆 record `u8 type` 分流雙形態：<br>**A**：`u8 count>0`，`count × (u8 1, str mapName, u8 a, u8 b)` → `RecommendMapDlg`（推薦地圖；語義依對話框類別推斷）<br>**B**：首筆 `u8 0`，接續 `str s1, str s2, u16 skip(讀取後忽略), 8×u16 eventIds` → `CEventNoticeDlg`（8 個 u16，餘欄位歸零） | 推薦地圖／活動公告對話框（僅 `CLobbyStage` 處理；`count==0` 時直接結束）。私服從未送出。舊版所列 `sub\_4D9842`（不存在）及「預覽畫布完整還原」語義經比對二進位確認為憑空捏造 |
+
+### `14`（`0x000E`）
+
+- **Stage**：CStage（offset-0 vtable slot 50，byte `+200`）
+- **處理函式**：`4DAAC6`（`ret 4` 純 no-op；subobject 對應 `CStage::sub_4D0AEC` `return 0`）
+- **欄位（opcode 後）**：*(tiny no-op)*
+- **說明**：保留；**已逐一核驗 TW v34 所有 CStage 子類別 offset-0 vtable 之 slot 50 皆為 `ret 4`（`0x4DAAC6`）**（Lobby/Login/LoginChina/SelectServer/Shop/UserMarket/Square/Game/Prepare/PreparePractice/Exchange/Chat/Chatting/Credit/Session/Slot；全數對 `CA.exe` 位元組級比對）。私有伺服器將本封包複用為 deny/kick 提示（`u8 1`=重複登入被踢、`u8 2`=驗證／進入遭拒）；**真實 TW v34 客戶端對此封包為完全無感知**（`CStage` 確有 dispatch → offset-0 vtable byte `+200` slot 50；全子類別皆為 `ret 4` no-op），故真實客戶端需依賴 TCP 斷線感知重複登入。進入拒絕不主動斷線（重新驗證遭拒時既有已認證 session 必須保留；未認證拒絕由 idle timeout 回收）；重複踢下線則於提示後 `s.close()`
+
+| Opcode | Hex | Stage | 處理函式 | 欄位（opcode 後） | 說明 |
+|---|---|---|---|---|---|
+
+### `26`（`0x001A`）
+
+- **Stage**：Chat（經 `CGameStage`/`CSessionStage`/`CLobbyStage`/`CSquareStage`/`CChattingStage`/`CPrepareStage`/`CExchangeStage` 之 fallthrough 鏈可達；`CLoginStage`/`CSelectServerStage`/`CShopStageNew`/`CUserMarketStage`/`CCreditStage` 直跳 `CStage`，此鏈不含 CChatStage）
+- **處理函式**：`CChatStage::sub_4D27EA`（`L186877`）→ `sub_4CD76B`
+- **欄位（opcode 後）**：`u8 eventType, str winnerName`（`eventType == 12` → `eventGoldFlag`，否則 `eventCoupon`）
+- **說明**：**活動獲獎廣播**（黃金旗幟／酷碰券）。TW v34 客戶端於可達 `CChatStage` 之 stage 皆會處理（本檔 §4 `CChatStage` 表同列）；直跳 `CStage` 之鏈落入 `LABEL_152`（無相符全域子分派器）→ 靜默丟棄。私服從未送出。舊版所列 `sub\_4D9578` 在 `CA.exe` 中**不存在**（Phase 177 移除捏造 handler 名，但誤將整列標為「無 handler」，Phase 177 覆核已更正）
+
+| Opcode | Hex | Stage | 處理函式 | 欄位（opcode 後） | 說明 |
+|---|---|---|---|---|---|
+
+### `27`（`0x001B`）
+
+- **Stage**：Chat（fallthrough 鏈同 `26`）
+- **處理函式**：`CChatStage::sub_4D27EA`（`L186877`）→ `sub_4C819D`
+- **欄位（opcode 後）**：`str message`
+- **說明**：**系統聊天欄訊息**。`sub_4C819D` 讀取 `str` 後呼叫 vtable[+280]（聊天欄附加顯示）。TW v34 客戶端於可達 `CChatStage` 之 stage 皆會處理（本檔 §4 `CChatStage` 表同列）；直跳 `CStage` 之鏈落入 `LABEL_152`（無相符全域子分派器）→ 靜默丟棄。私服從未送出。舊版所列 `sub\_4D976A` 在 `CA.exe` 中**不存在**（Phase 177 移除捏造 handler 名，但誤將整列標為「無 handler」，Phase 177 覆核已更正）
+
+| Opcode | Hex | Stage | 處理函式 | 欄位（opcode 後） | 說明 |
+|---|---|---|---|---|---|
+
+### `28`（`0x001C`）
+
+- **Stage**：Lobby
+- **處理函式**：`CLobbyStage::sub_4EC102` (`L209090`)
+- **欄位（opcode 後）**：依首筆 record `u8 type` 分流雙形態：<br>**A**：`u8 count>0`，`count × (u8 1, str mapName, u8 a, u8 b)` → `RecommendMapDlg`（推薦地圖；語義依對話框類別推斷）<br>**B**：首筆 `u8 0`，接續 `str s1, str s2, u16 skip(讀取後忽略), 8×u16 eventIds` → `CEventNoticeDlg`（8 個 u16，餘欄位歸零）
+- **說明**：推薦地圖／活動公告對話框（僅 `CLobbyStage` 處理；`count==0` 時直接結束）。私服從未送出。舊版所列 `sub\_4D9842`（不存在）及「預覽畫布完整還原」語義經比對二進位確認為憑空捏造
+
+| Opcode | Hex | Stage | 處理函式 | 欄位（opcode 後） | 說明 |
+|---|---|---|---|---|---|
 | `15` | `0x000F` | SelectServer / Lobby | `5D81AD`, `4E7D9E` | *(empty)* | 提示 `"GuildUserOnly"` 並退回 |
 | `39..45` | `0x27..0x2D` | LoginChina | `5CF04C, 5CCEAC, 5CE66D/8B9/C84` | CN 專用二級安全碼／註冊流程（TW 不進入 `CLoginStageChina`） | — |
 | `57` | `0x0039` | Login | `sub_5D2565` | `u8 code`, `str msg` | 登入訊息通知 |
@@ -124,11 +171,22 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | `64` | `0x0040` | Shop | `sub_61D6AF` | `SmartStream` (無 `u32` 版本前綴) | 道具屬性清單更新（`CItemAttr`） |
 | `65` | `0x0041` | Shop | `sub_6182B2` | `SmartStream` | 商場上架商品清單（`fxstock.ini`，對應 `C→S 280`） |
 | `66` | `0x0042` | Shop | `sub_61852D` | `SmartStream` | 禮包內容映射表（`packagemap.ini`，對應 `C→S 258`） |
-| `73` | `0x0049` | **S→C registry（`dword_8D8EC4`）** — 不經 stage opcode switch（`CStage` 無 `73` case；base fallthrough `LABEL_152` 亦不命中） | thunk `sub_4DB0BC`（`L194572`）→ stage `+180` 之 `CServerPacketHandler<PUserInfoResult>` subobject → `vt[+12]`：base `CStage` 完整物件鏈為 `CGameServerPacketHandler<PUserInfoResult>` subobject vftable；TW v34 各 stage 的 `+180` subobject vftable slot `+12`（RTTI 全 17 個皆已逐一驗證）：CChatStage 家族 11 類（`CChatStage`/`CSessionStage`/`CChattingStage`/`CPrepareStage`/`CPrepareStagePractice`/`CExchangeStage`/`CGameStage`/`CSlotStage`/`CShopStageNew`/`CUserMarketStage`/`CSquareStage`）= `sub_4C6122`（`L176792`，先讀目前 stage id（`dword_8D189C+188`）∉ {13,14,19,20}（遊戲／商場／市集／廣場）時呼叫 `sub_73436C(dword_8D2744, *(member+116))`，再呼叫 base handler `CGameServerPacketHandler::sub_4DDDCB`，`L197272`）；`CLobbyStage` = `sub_4E2B9D`（`L201444`，先 `vt[+252]` 清零再轉 `sub_4C6122`）；`CCreditStage`/`CLoginStage`/`CLoginStageChina`/`CSelectServerStage`（＋base `CStage`）= 直接 `sub_4DDDCB`（`0x004DDDCB`） | `CTypedPacket` (`PUserInfoResult`) | 玩家詳細資料查詢回覆（對應 `C→S 66`）。TW v34 **確有 handler**，走全域 S→C 註冊表：所有派生自 `CServerPacketHandler<PUserInfoResult, enGameServerPacket>` 之 stage 類別（CStage、CChatStage、CChattingStage、CCreditStage、CPrepareStage、CPrepareStagePractice、CLobbyStage、CSessionStage、CGameStage、CExchangeStage、CSquareStage、CUserMarketStage、CShopStageNew、CSlotStage、CLoginStageChina、CLoginStage、CSelectServerStage 共 17 類）於 ctor/dtor 註冊 `73`→`sub_4DB0BC`（shared ctor `CServerPacketHandler<PUserInfoResult>::possible_ctor_or_dtor_2`／`_1`，`L199539`／`L197975`，`sub_4E0C46`→`sub_4DD184` remove-then-insert）；`CMainWnd::sub_6341F4`（`L500305`）收到封包先查 `dword_92177C`（TW v34 **無任何註冊**，恆 miss）、再查 `dword_8D8EC4`（`sub_634190`→`sub_6340D2` broadcast，`L500275`），皆未命中才 fallthrough active stage（`CMainWnd+180` → stage **完整 vftable** slot `+184` bytes；見 `01` §8.2 分派表）。舊版所列 `CStage`/`sub\_4374A5`（`L55956` 實為 `PUserInfoResult::sub_4374A5@<eax>`，係 `PUserInfoResult` 封包類別之成員函式，非 handler）錯誤 |
+
+### `73`（`0x0049`）
+
+- **Stage**：**S→C registry（`dword_8D8EC4`）** — 不經 stage opcode switch（`CStage` 無 `73` case；base fallthrough `LABEL_152` 亦不命中）
+- **處理函式**：thunk `sub_4DB0BC`（`L194572`）→ stage `+180` 之 `CServerPacketHandler<PUserInfoResult>` subobject → `vt[+12]`：base `CStage` 完整物件鏈為 `CGameServerPacketHandler<PUserInfoResult>` subobject vftable；TW v34 各 stage 的 `+180` subobject vftable slot `+12`（RTTI 全 17 個皆已逐一驗證）：CChatStage 家族 11 類（`CChatStage`/`CSessionStage`/`CChattingStage`/`CPrepareStage`/`CPrepareStagePractice`/`CExchangeStage`/`CGameStage`/`CSlotStage`/`CShopStageNew`/`CUserMarketStage`/`CSquareStage`）= `sub_4C6122`（`L176792`，先讀目前 stage id（`dword_8D189C+188`）∉ {13,14,19,20}（遊戲／商場／市集／廣場）時呼叫 `sub_73436C(dword_8D2744, *(member+116))`，再呼叫 base handler `CGameServerPacketHandler::sub_4DDDCB`，`L197272`）；`CLobbyStage` = `sub_4E2B9D`（`L201444`，先 `vt[+252]` 清零再轉 `sub_4C6122`）；`CCreditStage`/`CLoginStage`/`CLoginStageChina`/`CSelectServerStage`（＋base `CStage`）= 直接 `sub_4DDDCB`（`0x004DDDCB`）
+- **欄位（opcode 後）**：`CTypedPacket` (`PUserInfoResult`)
+- **說明**：玩家詳細資料查詢回覆（對應 `C→S 66`）。TW v34 **確有 handler**，走全域 S→C 註冊表：所有派生自 `CServerPacketHandler<PUserInfoResult, enGameServerPacket>` 之 stage 類別（CStage、CChatStage、CChattingStage、CCreditStage、CPrepareStage、CPrepareStagePractice、CLobbyStage、CSessionStage、CGameStage、CExchangeStage、CSquareStage、CUserMarketStage、CShopStageNew、CSlotStage、CLoginStageChina、CLoginStage、CSelectServerStage 共 17 類）於 ctor/dtor 註冊 `73`→`sub_4DB0BC`（shared ctor `CServerPacketHandler<PUserInfoResult>::possible_ctor_or_dtor_2`／`_1`，`L199539`／`L197975`，`sub_4E0C46`→`sub_4DD184` remove-then-insert）；`CMainWnd::sub_6341F4`（`L500305`）收到封包先查 `dword_92177C`（TW v34 **無任何註冊**，恆 miss）、再查 `dword_8D8EC4`（`sub_634190`→`sub_6340D2` broadcast，`L500275`），皆未命中才 fallthrough active stage（`CMainWnd+180` → stage **完整 vftable** slot `+184` bytes；見 `01` §8.2 分派表）。舊版所列 `CStage`/`sub\_4374A5`（`L55956` 實為 `PUserInfoResult::sub_4374A5@<eax>`，係 `PUserInfoResult` 封包類別之成員函式，非 handler）錯誤
+
+| Opcode | Hex | Stage | 處理函式 | 欄位（opcode 後） | 說明 |
+|---|---|---|---|---|---|
 | `357..359` | `0x165..0x167` | LoginChina | `5CF2CD, 5CF44A, 5D0728` | `357`: `u8 idx, 3×u8 coord`；`358`: `2×(u8 has, [u8, 3×u8])`；`359`: E-Key 挑戰 | CN 密保卡／E-Key 驗證請求 |
 
-> 頻道 SmartStream 每項 `name, u16 id` 後的兩個 `u8` 依 `sub_65D2A1 → sub_65D144` 分別是 **遊戲 channelType**（
-> `sub_62132B`）及 **selectionGroup**（`sub_65D027`，`18` 映為 `10`）。`C→S 5`／`S→C 7` 使用 group 與同組零起始序號，由
+> 頻道 SmartStream 每項 `name, u16 id` 後的兩個 `u8` 依 `sub_65D2A1 → sub_65D144` 分別是 **遊戲 channelType**
+> （
+> `sub_62132B`）及 **selectionGroup**（`sub_65D027`，`18` 映為 `10`）。`C→S 5`／`S→C 7` 使用 group 與同組零起始序
+> 號，由
 > `sub_65D050` 反查；非內部 id。`CChannelInfo::sub_65D3FB` 配置 1024 項，本服拒絕超過上限的設定。
 
 ---

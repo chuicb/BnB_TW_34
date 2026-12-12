@@ -28,8 +28,8 @@ import { createLogger, type LogFormat } from "./util/logger.ts";
 
 export const PROTOCOL_VERSION = 34; // TW v34 (verified in CA.exe sub_62EE5B)
 
-export const ENC_KEY_ACCOUNT = 0x11223344;
-export const ENC_KEY_PASSWORD = 0x44332211;
+const ENC_KEY_ACCOUNT = 0x11223344;
+const ENC_KEY_PASSWORD = 0x44332211;
 export const ENC_STR_KEY_USER = ENC_KEY_ACCOUNT;
 export const ENC_STR_KEY_PASS = ENC_KEY_PASSWORD;
 
@@ -217,7 +217,7 @@ export interface EconomyConfig {
   dbBusyTimeoutMs: number;
 }
 
-export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
+const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
   starterLucci: 50_000,
   starterCash: 10_000,
   megaphoneFee: 100,
@@ -376,7 +376,7 @@ export const MAX_METRICS_TOKEN_CHARS = 256;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 
 /** Validate a user-visible MOTD before it can be broadcast to every client. */
-export function validateMotd(raw: unknown, label = "motd"): string {
+function validateMotd(raw: unknown, label = "motd"): string {
   if (typeof raw !== "string") throw new TypeError(`${label} must be a string`);
   if (raw.length > MAX_MOTD_CHARS) {
     throw new RangeError(`${label} must be at most ${MAX_MOTD_CHARS} characters (got ${raw.length})`);
@@ -388,7 +388,7 @@ export function validateMotd(raw: unknown, label = "motd"): string {
 }
 
 /** Validate the optional Bearer token used by /metrics (empty is allowed). */
-export function validateMetricsToken(raw: unknown, label = "metricsToken"): string {
+function validateMetricsToken(raw: unknown, label = "metricsToken"): string {
   if (raw === undefined || raw === null) return "";
   if (typeof raw !== "string") throw new TypeError(`${label} must be a string`);
   const token = raw.trim();
@@ -605,7 +605,7 @@ function normalizeWeightedPoolConfig(raw: unknown, label: string): WeightedPoolE
   return out;
 }
 
-export type ServerConfigOverrides = Omit<Partial<ServerConfig>, "economy" | "settlement" | "rateLimits"> & {
+type ServerConfigOverrides = Omit<Partial<ServerConfig>, "economy" | "settlement" | "rateLimits"> & {
   economy?: Partial<EconomyConfig>;
   settlement?: Partial<SettlementConfig>;
   rateLimits?: Partial<RateLimitConfig>;
@@ -643,7 +643,7 @@ function hostsOverlap(a: string, b: string): boolean {
  * overlapping hosts. Port 0 means "ephemeral" and can never collide. Bun reports a late, opaque
  * EADDRINUSE from `Bun.listen`/`Bun.udpSocket`; this surfaces the real misconfiguration at config load.
  */
-export function assertNoPortCollisions(tcp: ReadonlyArray<readonly [string, string, number]>, udp: ReadonlyArray<readonly [string, string, number]>): void {
+function assertNoPortCollisions(tcp: ReadonlyArray<readonly [string, string, number]>, udp: ReadonlyArray<readonly [string, string, number]>): void {
   const check = (list: ReadonlyArray<readonly [string, string, number]>, proto: "TCP" | "UDP"): void => {
     for (let i = 0; i < list.length; i++) {
       for (let j = i + 1; j < list.length; j++) {
@@ -1666,7 +1666,7 @@ export function collectLoginUdpPortWarnings(config: ServerConfig): string[] {
   ];
 }
 
-export interface ShadowedServerConfigKey {
+interface ShadowedServerConfigKey {
   key: keyof ServerRuntimeConfigOverrides;
   envVar: string;
   jsonValue: string | number | boolean;

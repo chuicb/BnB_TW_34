@@ -1,8 +1,10 @@
 # 00 — BnB TW v34 封包協定文件總索引
 
-本系列文件由實際客戶端執行檔 **`CA.exe`**（5,244,882 bytes，Unpacked 32-bit VC++ PE with RTTI）與完整 IDA Hex-Rays 反編譯碼
+本系列文件由實際客戶端執行檔 **`CA.exe`**（5,244,882 bytes，Unpacked 32-bit VC++ PE with RTTI）與完整 IDA Hex-R
+ays 反編譯碼
 **`CA.exe.c`**（796,228 行、32,625 個 Hex-Rays `//----- (addr)` marker（＝32,615 個有函式本體＋10 個 `#error`
-call-analysis-failed 樁；marker 口徑與 `docs/AUDIT_LOG.md`（§A／§C，原 `SERVER_AUDIT`／`FINAL_AUDIT_REPORT` 戳記）一致）），搭配 4 個 `ssi1` zlib 資源檔（
+call-analysis-failed 樁；marker 口徑與 `docs/audit/FINAL_AUDIT_REPORT_STAMPS.md`（§A／§C，原 `SERVER_AUDIT`／`FINAL_AUDIT_REPORT`
+戳記）一致）），搭配 4 個 `ssi1` zlib 資源檔（
 `multisvr.ssd`、`csysstr.ssd`、`filterstr.ssd`、`fxdynimginfo.ssd`）逐一逆向提取並以自動化腳本交叉驗證完成。
 
 ---
@@ -13,10 +15,16 @@ call-analysis-failed 樁；marker 口徑與 `docs/AUDIT_LOG.md`（§A／§C，�
 |---|---:|---:|---:|---|
 | **TCP 傳輸模式** | 4 (`Mode 0..3`) | 4 | 0 | 含 Lead Byte、S-Box、XOR-CBC、CRC32/CRC8、TV1～TV7 |
 | **C→S TCP Opcodes** | **235** | **235** | **0** | `0..47` (31) + `64..159` (89 活躍，另附 1 條未使用說明 `CS 119`) + `258..394` (114)；含 `CSendPacketBase` 專用 `2, 31` |
-| **S→C TCP Opcodes** | **332** | **332** | **0** | 文件口徑：op-0 `Connect` (`0`) + **331** 個逐 opcode 文件；`1..381` 共 **381** 個 slot（**331** 個逐 opcode 文件，涵蓋 16 個 `CStage`、18+ 子分派器、`sub_626F1D` 初始同步、2 個 `CTypedPacket` `73, 186`、全域子分派器 `33, 74, 220..222, 242..246, 257..259, 296, 298..300, 306, 310, 313, 316`；原始 slot 列舉口徑為 **382**（Connect + `1..381`），非文件計數口徑（文件口徑 **332**）；54 個空號無客戶端 dispatch：其中 `35/36/37/197` 文件化為伺服器相容 no-op ack（計入 331），餘 50 個為未逐列規格之空號清單；`26/27/136` 已於 Phase 177 覆核從空號移除） |
+| **S→C TCP Opcodes** | **332** | **332** | **0** | 文件口徑（計數口徑見下方「S→C 計數口徑」註） |
 | **UDP 協定** | 100% | 100% | 0 | `MTUDPBase` 直連 / 8B Relay、`CUDPPeerManBase` (`0/1/4`)、Login Probe (`5/2`)、P2P `CSendPacketUDP` (`0..4`, flag-56 `7..11`) |
 | **`.ssd` `SmartStream` 檔** | 4 | 4 | 0 | 全部解壓驗證完畢（含 `multisvr.ssd` 16 組 TW 登入端點） |
 | **`.idx`/`.idd` Pack 資源** | `12,351` | `12,351` | `0` | `Fx` (`5,115`) + `CharTE` (`3,695`) + `EmoTE` (`3,541`)、`570` 地圖 / `570` 縮圖 / `11,452` Sprite v2 / `275` Ogg / `4,239` ObjectTable 葉 / `12` `PACK0001` |
+
+> **S→C 計數口徑**：op-0 `Connect` (`0`) + **331** 個逐 opcode 文件；`1..381` 共 **381** 個 slot
+>（**331** 個逐 opcode 文件，涵蓋 16 個 `CStage`、18+ 子分派器、`sub_626F1D` 初始同步、2 個 `CTypedPacket` `73, 186`、
+> 全域子分派器 `33, 74, 220..222, 242..246, 257..259, 296, 298..300, 306, 310, 313, 316`；原始 slot 列舉口徑為 **382**
+>（Connect + `1..381`），非文件計數口徑（文件口徑 **332**）；54 個空號無客戶端 dispatch：其中 `35/36/37/197` 文件化為伺服器相容
+> no-op ack（計入 331），餘 50 個為未逐列規格之空號清單；`26/27/136` 已於 Phase 177 覆核從空號移除）
 
 > 註：S→C `1..381` 中共有 54 個未使用空號（
 > `3, 8, 29, 32, 34..38, 46, 49, 52, 54, 62..63, 68, 71, 75, 77, 92..93, 95..99, 101..102, 134, 146, 150, 165..166, 175, 195, 197, 209..210, 216..219, 223, 225, 236, 247, 265, 271, 307..308, 321, 329, 360, 370`
@@ -27,7 +35,7 @@ call-analysis-failed 樁；marker 口徑與 `docs/AUDIT_LOG.md`（§A／§C，�
 > `CPrepareStage`/`CExchangeStage` 鏈可達；三者皆**非**空號，Phase 177 初版此三項之「全無 dispatch」結論錯誤，已修正）。`S→C 28` 僅由
 > `CLobbyStage::sub_4EC102` 處理；`S→C 35/36/37` 及 `197` 列於空號（客戶端無分派），但**伺服器確實送出**四者作為相容 no-op ack（`35` 對
 > `C→S 34`、`36` 對 `C→S 35`、`37` 對 `C→S 36`、`197` 對市集儲存），文件化於 05／07 並計入逐 opcode 文件 **331** 與實送 **199**；
-> 54 空號扣除此四條後之**餘 50 條**（見 `EXHAUSTIVE_INVENTORY §B`）為零客戶端 dispatch、零伺服器送出、零逐列文件規格，`00_INDEX`
+> 54 空號扣除此四條後之**餘 50 條**（見 `docs/inventory/B_SC_NOT_SENT.md §B`）為零客戶端 dispatch、零伺服器送出、零逐列文件規格，`00_INDEX`
 > 不渲染其欄位規格。
 
 ---

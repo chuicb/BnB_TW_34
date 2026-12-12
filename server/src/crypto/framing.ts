@@ -24,7 +24,7 @@ export type PacketMode = 0 | 1 | 2 | 3;
 
 export const SC_LEAD_BASE = 102; // 0x66 (client recvBase)
 export const CS_LEAD_BASE = 192; // 0xC0 (client sendBase)
-export const LEAD_KEY_SALT = 231; // 0xE7
+const LEAD_KEY_SALT = 231; // 0xE7
 export const INITIAL_SEQ = 40; // 0x28
 export const SEQ_STEP = 3;
 

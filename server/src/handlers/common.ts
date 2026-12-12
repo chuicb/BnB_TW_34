@@ -17,6 +17,17 @@ import { MAX_BROADCAST_TEXT_LEN, MAX_CHAT_TEXT_LEN, MAX_MEGAPHONE_LINE_LEN, MAX_
 
 // Cooldown windows are read dynamically from `world.config.rateLimits`.
 
+/** 由暱稱查角色；查無此人時以系統公告回覆並回傳 null（呼叫端應 `if (!targetChar) return;`）。 */
+function getCharacterOrNotify(
+  world: WorldState,
+  session: ClientSession,
+  targetNick: string,
+): ReturnType<WorldState["db"]["getCharacterByNickname"]> {
+  const targetChar = world.db.getCharacterByNickname(targetNick);
+  if (!targetChar) sendSystemNotice(session, `找不到角色：${targetNick}`);
+  return targetChar;
+}
+
 /** C->S 13: Ping / keep-alive -> S->C 18 (sub_4E1393: u32 serverTimeMs, u32 clientEchoMs). */
 export function handlePing(session: ClientSession, r: PacketReader): void {
   const clientTimeMs = r.remaining >= 4 ? r.u32() : 0;
@@ -378,7 +389,7 @@ export function handleUpdateStatusFlag(world: WorldState, session: ClientSession
 export const TW_V34_BOMBER_ATTR_COUNT = 32;
 
 /** Random character selection sentinel in TW v34 (`sub_676B16`, `CA.exe.c:560532`). */
-export const TW_V34_RANDOM_CHAR_ID = 12;
+const TW_V34_RANDOM_CHAR_ID = 12;
 
 /**
  * True when `charId` maps to one of the 16 populated official TW v34 `Fx:Attr/BomberAttr` slots
@@ -711,11 +722,8 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
       sendSystemNotice(session, "用法：/kick <角色暱稱>");
       return;
     }
-    const targetChar = world.db.getCharacterByNickname(targetNick);
-    if (!targetChar) {
-      sendSystemNotice(session, `找不到角色：${targetNick}`);
-      return;
-    }
+    const targetChar = getCharacterOrNotify(world, session, targetNick);
+    if (!targetChar) return;
     const kicked = disconnectAccountSessions(world, targetChar.account_id, "您已被 GM 踢出伺服器");
     world.logger.info("gm.kick", {
       gmAccountId: p.account.id,
@@ -735,11 +743,8 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
       sendSystemNotice(session, "用法：/ban <角色暱稱> [小時數|perm] [原因]");
       return;
     }
-    const targetChar = world.db.getCharacterByNickname(targetNick);
-    if (!targetChar) {
-      sendSystemNotice(session, `找不到角色：${targetNick}`);
-      return;
-    }
+    const targetChar = getCharacterOrNotify(world, session, targetNick);
+    if (!targetChar) return;
     if (targetChar.account_id === p.account.id) {
       sendSystemNotice(session, "無法封鎖自己的帳號");
       return;
@@ -829,11 +834,8 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
       sendSystemNotice(session, `無效的道具 ID：${itemId}`);
       return;
     }
-    const targetChar = world.db.getCharacterByNickname(targetNick);
-    if (!targetChar) {
-      sendSystemNotice(session, `找不到角色：${targetNick}`);
-      return;
-    }
+    const targetChar = getCharacterOrNotify(world, session, targetNick);
+    if (!targetChar) return;
     const qty = qtyRaw !== undefined ? Math.max(1, Math.min(9999, Number(qtyRaw))) : Math.max(1, def.quantity);
     const days = daysRaw !== undefined ? Math.max(0, Math.min(3650, Number(daysRaw))) : Math.max(0, def.days);
     const now = Date.now();

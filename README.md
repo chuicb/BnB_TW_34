@@ -1,6 +1,8 @@
 # BnB TW v34（爆爆王 Crazy Arcade）伺服器重寫專案
 
-> 非官方、逆向工程重構的 **爆爆王（Crazy Arcade / BnB）Taiwan v34** 私服伺服器（TypeScript 7.1 + Bun 1.4.5 + SQLite），目標為與原始 `CA.exe` 客戶端**位元級相容**的協議實作。本專案與 Nexon／Beanfun 官方沒有任何關聯，僅供互通性研究與 preservation 用途。
+> 非官方、逆向工程重構的 **爆爆王（Crazy Arcade / BnB）Taiwan v34** 私服伺服器（TypeScript 7.1 + Bun 1.4.5 + SQL
+> ite），目標為與原始 `CA.exe` 客戶端**位元級相容**的協議實作。本專案與 Nexon／Beanfun 官方沒有任何關聯，
+> 僅供互通性研究與 preservation 用途。
 
 ## 目錄結構
 
@@ -9,10 +11,10 @@
 | `CA.exe`、`CA.exe.c` | 原始 TW v34 客戶端二進位與其 `CA.exe.c` 參考反編譯碼（IDA Hex-Rays v9.5.0.261026，僅供對照） |
 | `Fx.idx`、`Fx.idd.zip`、`CharTE.*`、`EmoTE.*`、`*.ssd`、`Cx*.fft`、`Map/*` | 原始客戶端資料檔（協定逆向與離線資產稽核的必要參考） |
 | 根目錄 `*.ssd`（`csysstr`／`filterstr`／`fxdynimginfo`／`multisvr`） | 伺服器 `C→S 0` 熱同步與 `check-config` 交叉校驗所需原始資產（`BNB_ASSETS_DIR` 預設 `..`＝repo root；設空資料夾可停用；`server/data/multisvr.local.ssd` 由 `bun run make-multisvr -- --out data/multisvr.local.ssd` 再生）。Docker 映像以唯讀掛載 `/assets`（`docker-compose.yml` bind `../*.ssd`＋`Fx.idx`）提供同一資產 |
-| `server/` | **伺服器本體**（原始碼、測試、Dockerfile、README）——使用說明見 [`server/README.md`](./server/README.md) |
-| `docs/` | 封包規格文件（`docs/packets/00..10`）、`SERVER_AUDIT.md`、`AUDIT_LOG.md`、`EXHAUSTIVE_INVENTORY.md` |
+| `server/` | **伺服器本體**（原始碼、測試、Dockerfile、README）——使用說明見 [`server/README.md`](server/README.md) |
+| `docs/` | 封包規格文件（`docs/packets/00..10`）、`SERVER_AUDIT.md`、`docs/AUDIT_LOG.md`、`docs/EXHAUSTIVE_INVENTORY.md` |
 | `PACKET_PROTOCOL.md` | 封包協定總表（C→S 235／S→C 332 口徑） |
-| `FINAL_AUDIT_REPORT.md` | 稽核總報告（Phase 176／177 主體；逐輪戳記見 `docs/AUDIT_LOG.md` §A） |
+| `FINAL_AUDIT_REPORT.md` | 稽核總報告（Phase 176／177 主體；逐輪戳記見 `docs/audit/FINAL_AUDIT_REPORT_STAMPS.md` §A） |
 
 ## 快速開始
 
@@ -24,24 +26,30 @@ bun run typecheck   # tsc --noEmit（strict）
 bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 ```
 
-完整環境變數、設定白名單、GM 指令、Docker（非 root／read-only／cap_drop ALL）與部署說明：[`server/README.md`](./server/README.md)。
+完整環境變數、設定白名單、GM 指令、Docker（非 root／read-only／cap_drop ALL）與部署說明：[`server/README.md`](server/README.md)
+。
 
 ## 現況（2026-12-12，`#152` 後）
 
 - **自動測試**：協定級 E2E（模擬 `CA.exe` 客戶端）全綠——
   **452 pass / 0 fail / 2,325,956 expects / 12 檔**（`tests/` 12 檔、52,323 行；
-  `#152` 新增 Phase 227 守衛（`e2e_server.test.ts`：op5 精確 payload 閘／coalesced bogus+good／`udpProbeSweepIntervalMs` 旋鈕／`collectLoginUdpPortWarnings`）；
-  `#151` 為零 src／零 test 變更裁定輪；`#150` 新增 Phase 228 守衛；`#149` 新增 Phase 227 守衛（`defensive_branches.test.ts`；與 `e2e_server.test.ts` 的 Phase 227 同號、不同檔）。
+  `#152` 新增 Phase 227 守衛（`e2e_server.test.ts`：op5 精確 payload 閘／coalesced bogus+good／
+  `udpProbeSweepIntervalMs` 旋鈕／`collectLoginUdpPortWarnings`）；
+  `#151` 為零 src／零 test 變更裁定輪；`#150` 新增 Phase 228 守衛；`#149` 新增 Phase 227 守衛（
+  `defensive_branches.test.ts`；與 `e2e_server.test.ts` 的 Phase 227 同號、不同檔）。
 - **測試覆蓋率**（`bun test --coverage --coverage-reporter=lcov`，2026-12-12 `#152` 實測）：
   全檔 **94.43% line（23,785/25,189）／97.06% function（1,355/1,396）**，files＝38；
   lcov `DA:0`（未覆蓋行）維持 **1,404 行／20 檔**（`#152` 新增 67 行 src 皆有測試覆蓋，DA:0 不變）。
 - **實機冒煙**（2026-12-12，全新臨時實例 ports `18850`-`18854`／`18870`-`18874`）：PASS
-  （`#152`：probe `030005a6` → `030002b3`；`BNB_LOGIN_UDP_PORT=18899`（loginPort=18870，≠ loginPort+1）→ `login_udp.port_mismatch` warn 正確記錄、預設對齊（+1）時靜默；SIGTERM 乾淨停機；臨時 DB 已刪）。
+  （`#152`：probe `030005a6` → `030002b3`；`BNB_LOGIN_UDP_PORT=18899`（loginPort=18870，≠ loginPort+1）→
+  `login_udp.port_mismatch` warn 正確記錄、預設對齊（+1）時靜默；SIGTERM 乾淨停機；臨時 DB 已刪）。
 - **原始碼**：src LOC **37,077**（39 檔；`#152` 本輪有 src 變更：probe exact-payload 閘＋
   `rateLimits.udpProbeSweepIntervalMs` 外部化＋`collectLoginUdpPortWarnings` 啟動 advisory）；
   test LOC **52,323**。
-- **文件**：逐輪稽核紀錄見 `docs/AUDIT_LOG.md`（§A＝`FINAL_AUDIT_REPORT.md` 戳記／§B＝`packets/09` 現行數值覆核戳記／§C＝`SERVER_AUDIT.md` 再驗段；最新在各節最上）；
-  逐項追蹤主體見 `docs/SERVER_AUDIT.md`（`FINAL_AUDIT_REPORT.md` 保留 Phase 176／177 主體）、`docs/EXHAUSTIVE_INVENTORY.md`
+- **文件**：逐輪稽核紀錄見 `docs/audit/FINAL_AUDIT_REPORT_STAMPS.md`（§A＝`FINAL_AUDIT_REPORT.md` 戳記／§B＝`packets/09` 現行數值覆
+  核戳記／§C＝`SERVER_AUDIT.md` 再驗段；最新在各節最上）；
+  逐項追蹤主體見 `docs/SERVER_AUDIT.md`（`FINAL_AUDIT_REPORT.md` 保留 Phase 176／177 主體）、
+  `docs/EXHAUSTIVE_INVENTORY.md`
   （§A–§I 盤點總表，§G 輪次表、§H 重驗清單）。
 - **CI**：`.github/workflows/ci.yml`（push/PR 跑 typecheck + 測試；action 以 commit SHA 釘選；
   `contents: read`；同 ref concurrency 取消過時執行）。
@@ -51,13 +59,16 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **無 Windows 實機驗證**：`CA.exe` 端對端渲染／GUI 行為未驗證；僅協定級與逆向靜態對照。
 - **官方營運資料**：道具／商店／任務目錄為重建／示範資料，非官方正式值；`.ssd` 官方簽章驗證不存在（僅結構與 CRC 檢查）。
 - **外部契約**：SSO／金流／官方 IdP 無法補齊（無金鑰）；Beanfun 為本機 dev 預設。
-- **客戶端信任模型**：部分 C→S 語意（如競速計數器、地面狀態驗證）客戶端本就不授權伺服器權威，屬刻意限制（見 `docs/EXHAUSTIVE_INVENTORY.md` §I）。
+- **客戶端信任模型**：部分 C→S 語意（如競速計數器、地面狀態驗證）客戶端本就不授權伺服器權威，屬刻意限制（見
+  `docs/inventory/I_ENV_LIMITS.md` §I）。
 - 本儲存庫包含原始客戶端二進位僅為逆向與互通性研究目的；重新散布前請自行評估當地法律。
 
 ## 稽核與盤點
 
-- `docs/EXHAUSTIVE_INVENTORY.md`：全部未知／有疑慮／硬編碼／缺失項目之盤點與修復紀錄（含 2026-12-10 FK pragma／chmod 0600 修復）。
+- `docs/EXHAUSTIVE_INVENTORY.md`：全部未知／有疑慮／硬編碼／缺失項目之盤點與修復紀錄（含 2026-12-10 FK
+  pragma／chmod 0600 修復）。
 - `docs/SERVER_AUDIT.md`：逐項追蹤主體（Phase 166–177，38 項審查清單）。
-- `docs/AUDIT_LOG.md`：逐輪稽核紀錄彙編（`#79`–`#152`，§A／§B／§C 三節，最新在各節最上）。
+- `docs/AUDIT_LOG.md`：逐輪稽核紀錄彙編（`#79`–`#152`，本索引＋`docs/audit/` 四個分檔 §A／§B／§C／§D，最新在各節最上）。
 - `docs/packets/`：協定規格分冊（`00_INDEX`–`10_PACK_ARCHIVE_AND_ASSETS`），含覆蓋率稽核與型別清單。
-- 歷次逐輪數值（測試數／coverage／冒煙／CI run）以 `docs/EXHAUSTIVE_INVENTORY.md` §H 與 `docs/AUDIT_LOG.md` 各輪紀錄為權威；本 README 僅保留現行值。
+- 歷次逐輪數值（測試數／coverage／冒煙／CI run）以 `docs/inventory/H_REVERIFICATION.md` §H 與 `docs/AUDIT_LOG.md`
+  各輪紀錄為權威；本 README 僅保留現行值。

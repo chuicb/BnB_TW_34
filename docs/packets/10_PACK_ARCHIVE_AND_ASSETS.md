@@ -1,15 +1,20 @@
 # 10 — Pack Archive 與客戶端資源二進位格式規格書
 
-> **Phase 173 更正：** 下列歷史紀錄中若把 SC 173／182 寫成 `(allocated ItemAttr ID, incoming box ID)` 或將 CS 134
+> **Phase 173 更正：** 下列歷史紀錄中若把 SC 173／182 寫成 `(allocated ItemAttr ID, incoming box ID)` 或將 CS
+> 134
 > 類型界限定為 250，均已被 client sender/receiver 比對推翻；正確為 `(itemType <116, allocated boxId <250)`，見
 > `../SERVER_AUDIT.md` 第 27–28 項。
 
-> **Phase 169 更正：** 以下歷史稽核紀錄若將 CS 122 接到 SC 184、CS 124 接到 SC 149，或將 CS 129 視為 SC 157 packed-slot，
+> **Phase 169 更正：** 以下歷史稽核紀錄若將 CS 122 接到 SC 184、CS 124 接到 SC 149，或將 CS 129 視為 SC 157
+> packed-slot，
 > 均已被新證據推翻。現況及伺服器端權威競速／地面邊界驗證，請以 `../SERVER_AUDIT.md` 第 21 項及封包文件為準。
 
-本文件完整記錄 Crazy Arcade / 爆爆王 **TW v34** 客戶端三組封裝資源檔（`Fx`、`CharTE`、`EmoTE`）、巢狀 `PACK0001`（
-`CharTE/IDDX/*`）、自研 `CDataI16` v2 Sprite RLE 影像、zlib 縮圖（`Etc/*_mm`）、完整 `Map/*` 二進位關卡與 `<mapscript>`、
-`TileInfoList` 52-byte 磚塊屬性、`Attr/*` 數值表、`ObjectTable/*` 動畫狀態機、本地化字串表、Ogg Vorbis 音訊、`*.ssd` 與
+本文件完整記錄 Crazy Arcade / 爆爆王 **TW v34** 客戶端三組封裝資源檔（`Fx`、`CharTE`、`EmoTE`）、巢狀 `PACK0001`
+（
+`CharTE/IDDX/*`）、自研 `CDataI16` v2 Sprite RLE 影像、zlib 縮圖（`Etc/*_mm`）、完整
+`Map/*` 二進位關卡與 `<mapscript>`、
+`TileInfoList` 52-byte 磚塊屬性、`Attr/*` 數值表、
+`ObjectTable/*` 動畫狀態機、本地化字串表、Ogg Vorbis 音訊、`*.ssd` 與
 `Cx*.fft` 點陣字型之精確位元組規格。
 
 所有結構均由 **`CA.exe`** / **`CA.exe.c`** 反編譯碼逐行確認，並透過
@@ -20,8 +25,10 @@
 
 ## 1. 封裝檔總覽與掛載優先序
 
-`CA.exe` 於啟動時透過 `sub_6282FE`（`CA.exe.c:489205..489259`）依序掛載三組 `.idx` / `.idd`；查詢函式 `CPackSysMan`（
-`CA.exe.c:679630..679714`）採**反向掃描**（後掛載優先，覆蓋順序：`EmoTE` → `CharTE` → `Fx`）。額外動態補丁 `.pak` 由
+`CA.exe` 於啟動時透過 `sub_6282FE`（`CA.exe.c:489205..489259`）依序掛載三組 `.idx` / `.idd`；查詢函式 `CPackSysMan`
+（
+`CA.exe.c:679630..679714`）採**反向掃描**（後掛載優先，覆蓋順序：`EmoTE` → `CharTE` → `Fx`）。額外動態補丁
+`.pak` 由
 `CA.exe.c:544955..545019` 掛載；開發期磁碟路徑對映位於 `sub_6FCC80`（`CA.exe.c:680055..680254`）。
 
 | Pack | `.idx` 金鑰 (`u32`) | `.idx` 大小 (B) | `.idd` 大小 (B) | 版本 | 條目數 | 目錄數 | 加密條目數 | 備註 |
@@ -31,7 +38,8 @@
 | **`EmoTE`** | `0x05B201FC` | `157,672` | `86,922,520` | `v15` | `3,541` | `7` | `1` | 含 `18` 個 `Wave/*`（`Wave/Fanfare014` 為 `0 B`）與 `ObjectTable/EmoTEObjectTable` |
 | **合計** | — | `551,615` | `259,322,466` | `v15` | **`12,351`** | `90` | **`576`** | 0 間隙、0 重疊、全純 ASCII、`_mbsicmp` 排序、`576` 組唯一條目金鑰 |
 
-- **跨 Pack 同名碰撞（唯 1 筆）**：`Icon/Set_defaulticon`（`Fx` `2,950 B` ≠ `EmoTE` `2,157 B`；因反向掛載實際由 `EmoTE` 勝出）。
+- **跨 Pack 同名碰撞（唯 1 筆）**：`Icon/Set_defaulticon`（`Fx` `2,950 B` ≠ `EmoTE` `2,157 B`；
+  因反向掛載實際由 `EmoTE` 勝出）。
 - **防竄改雜湊**：`sub_62697F`（`CA.exe.c:487691`）對 `Fx.idx` / `Fx.idd` 執行全檔完整性檢驗。
 
 ---
@@ -72,11 +80,13 @@ for j in 0 .. (len % 4) - 1:
     out[4*n + j] = in[4*n + j] ^ ((prev >> (j * 8)) & 0xFF)
 ```
 
-> **重要**：尾端 `len & 3` 零散位元組**必須**以最後一個明文 dword 的低位元組 XOR（否則 `Attr/MapGroup` 等非 4 倍數檔案尾字會亂碼）。
+> **重要**：尾端 `len & 3` 零散位元組**必須**以最後一個明文 dword 的低位元組 XOR（否則 `Attr/MapGroup` 等非 4
+> 倍數檔案尾字會亂碼）。
 
 ### 2.4 CRC-32 檢驗 — `sub_6F2400` / `CPackData::Load`（`CA.exe.c:669910`, `680517..680566`）
 
-- 演算法為 Nexon 自訂 MSB-first CRC-32（與 PNG IEEE 802.3 反射式 CRC-32 不同），初始種子為 `entry.key`，對**解密後明文**計算。
+- 演算法為 Nexon 自訂 MSB-first CRC-32（與 PNG IEEE 802.3 反射式 CRC-32 不同），初始種子為 `entry.key`，
+  對**解密後明文**計算。
 - 若 `entry.crc == 0` 則略過；`entry.crc == 1` 為客戶端哨兵值（匹配 `actual <= 1`）。
 - 失敗錯誤字串：`"Kikutake-Chandra-Kirpichov's On-flow Algorithm Crashed!"`。
 
@@ -103,7 +113,8 @@ for j in 0 .. (len % 4) - 1:
 
 ## 4. `CDataI16` Sprite v2 與 `Etc/*_mm` 縮圖格式
 
-對應反編譯：`CA.exe.c:683555..683674`（GDI 載入器 → `sub_6F44F0`）、`CA.exe.c:685015..685134`（`CDataI16` → `sub_6FADE0`）。
+對應反編譯：`CA.exe.c:683555..683674`（GDI 載入器 → `sub_6F44F0`）、`CA.exe.c:685015..685134`（`CDataI16` → `sub_6FADE0`
+）。
 
 ### 4.1 `Etc/*_mm` zlib 封裝（`CA.exe.c:680515..680527`）
 
@@ -125,7 +136,8 @@ for j in 0 .. (len % 4) - 1:
 ### 4.3 RLE 像素位元組碼 — `sub_6F44F0` / `sub_6F8BA0` / `sub_6F7030`
 
 判斷 `rleData[0] & 0xC0`：
-- **`== 0xC0`（`bgr24-rle`，`Fx` 全部 `9,356` 個非空 Atlas）**：跳過首 byte `0xC0`，每像素 **3 bytes (`B, G, R`)**，
+- **`== 0xC0`（`bgr24-rle`，`Fx` 全部 `9,356` 個非空 Atlas）**：跳過首 byte `0xC0`，每像素
+  **3 bytes (`B, G, R`)**，
   `alpha = 255`（`sub_7017A0(&out, v4[2], v4[1], v4[0])`）。
 - **`!= 0xC0`（`rgb565-rle`，`CharTE` `68,850` + `EmoTE` `10,074` = `78,924` 個非空 Atlas）**：從 offset `0`
   開始，每像素 **`u16le` RGB565**，依 `sub_71B7B0`（`CA.exe.c:705507`）高位補齊展開：
@@ -143,7 +155,8 @@ for j in 0 .. (len % 4) - 1:
 | `0x40..0x7F` (`tag & 0x40`) | **重複填色**（RLE run） | `tag & 0x3F` | `1 × bpp` (`3 B` 或 `2 B`) |
 | `0x00..0x3F` | **原始像素**（literal run） | `tag` | `cnt × bpp` |
 
-> 全庫驗證：**`11,452 / 11,452` OK**（`125,857` 影格、`94,521` Atlas、`0` 失敗）。實作見 `server/src/crypto/spritePng.ts`。
+> 全庫驗證：**`11,452 / 11,452` OK**（`125,857` 影格、`94,521` Atlas、`0` 失敗）。實作見 `server/src/crypto/spritePng.ts`
+> 。
 
 ---
 
@@ -165,7 +178,8 @@ for j in 0 .. (len % 4) - 1:
 
 - **5 組位元組完全相同地圖**：`Camp07 == Hidden01`、`forest21 == Hidden03`、`Hidden02 == PangLand15`、
   `Monster45 == Monster92`、`Ocean26 == Ocean99`。
-- **`<mapscript>` 類型分布（213 張）**：`StageClearScript` (`154`)、`RabbitCatchScript` (`11`)、`GlobalScript` (
+- **`<mapscript>` 類型分布（213 張）**：`StageClearScript` (`154`)、`RabbitCatchScript` (`11`)、
+  `GlobalScript` (
   `2`)、`SquareScript` (`1`)、`TutorialScript` (`1`) 等；常見觸發器 `Default` / `BomberDie` / `Die` /
   `BomberLocked` / `SelfLocked` / `SelfReleased`；高頻動作 `say` (`7,981`)、`setState` (`4,229`)、`pattern` (
   `3,813`)、`wait` (`3,468`)、`playAnim` (`2,765`)、`move` (`1,753`)、`attack` (`1,694`)、`turn` (`1,408`)、
@@ -196,7 +210,8 @@ for j in 0 .. (len % 4) - 1:
 
 ### 7.1 `ObjectTable/*`（`4,239 / 4,239` 葉節點連續驗證通過）
 
-- **目錄表**：`u32 entryCount`, `entryCount × (u32 nameLen, cp950 name, i32 offset)`（`offset == -1` 表示目錄節點）。
+- **目錄表**：`u32 entryCount`, `entryCount × (u32 nameLen, cp950 name, i32 offset)`（`offset == -1`
+  表示目錄節點）。
 - **葉節點動畫狀態機（自 `offset` 起）**：
   ```text
   u32 stateCount
@@ -275,7 +290,8 @@ for j in 0 .. (len % 4) - 1:
 2. **檔名尾端空白（5 筆）**：`Fx` 3 筆、`EmoTE` 2 筆（均經 `.idx` 原樣保留）。
 3. **跨 Pack 同名遮蔽（1 筆）**：`Icon/Set_defaulticon`（`EmoTE` 覆蓋 `Fx`）。
 4. **0-byte 音訊檔（1 筆）**：`EmoTE:Wave/Fanfare014`。
-5. **拼字錯誤與命名錯位**：`PraticeMapGroup`、`Boss_Warnig`、`SItem_DoNotUseIt`；`CharTE:IDDX/A06_20_0007` 內部實際封裝 `A06_20_0006_*`。
+5. **拼字錯誤與命名錯位**：`PraticeMapGroup`、`Boss_Warnig`、`SItem_DoNotUseIt`；`CharTE:IDDX/A06_20_0007` 內部實際封
+   裝 `A06_20_0006_*`。
 6. **未初始化記憶體殘留**：Sprite v2 `dword[3]` 含 WinXP `ntdll` 指標 `0x7C93D9DA`；`Map/*` Header 含
    `0x010EF5CC / 0x7C9400B8`；`TileInfoList` `+32..+43` 含 `0x011DCCE8 / 0x0041378E`。
 

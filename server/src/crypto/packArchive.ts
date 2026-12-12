@@ -45,7 +45,7 @@ export const PACK_KEY_FX = 0x719cab30;
 /** Pack index decryption key for `CharTE.idx` and `EmoTE.idx` (CA.exe.c:489230..489231). */
 export const PACK_KEY_TE = 0x05b201fc;
 /** Constant XOR mask inside `sub_6FBEE0` (CA.exe.c:679421). */
-export const IDD_XOR_CONST = 0x9c6c95ce;
+const IDD_XOR_CONST = 0x9c6c95ce;
 
 export type KnownPackName = "Fx" | "CharTE" | "EmoTE";
 
@@ -66,14 +66,14 @@ export interface PackIndex {
   byLowerName: Map<string, PackIndexEntry>;
 }
 
-export interface PackCrcCheck {
+interface PackCrcCheck {
   ok: boolean;
   skipped: boolean;
   expected: number;
   actual: number;
 }
 
-export interface BomberAttrEntry {
+interface BomberAttrEntry {
   name: string;
   /** Character tier/group flag at struct offset +412 (`3` indexes slots `20+`, CA.exe.c:522741). */
   tier: number;
@@ -81,31 +81,31 @@ export interface BomberAttrEntry {
   stats: readonly [number, number, number, number, number, number, number, number, number];
 }
 
-export interface ItemAttrShip {
+interface ItemAttrShip {
   id: number;
   name: string;
   attrs: readonly [number, number, number, number, number, number, number, number];
 }
 
-export interface ItemAttrDrop {
+interface ItemAttrDrop {
   spritePath: string;
   iconPath: string;
   attrs: readonly [number, number, number, number, number, number, number, number];
 }
 
-export interface ItemAttrTable {
+interface ItemAttrTable {
   dropRate: number;
   reserved: number;
   ships: ItemAttrShip[];
   items: ItemAttrDrop[];
 }
 
-export interface MapGroupEntry {
+interface MapGroupEntry {
   name: string;
   maps: string[];
 }
 
-export interface MapSpawnPoint {
+interface MapSpawnPoint {
   x: number;
   y: number;
 }
@@ -140,7 +140,7 @@ export interface ParsedMapHeader {
   extraCount: number;
 }
 
-export interface ObjectTableEntry {
+interface ObjectTableEntry {
   name: string;
   /** Byte offset into the ObjectTable payload, or `-1` for a directory node. */
   offset: number;
@@ -154,7 +154,7 @@ export interface ObjectTableIndex {
   entries: ObjectTableEntry[];
 }
 
-export interface MapAssetCheckTarget {
+interface MapAssetCheckTarget {
   id: number;
   name: string;
   fileName: string;
@@ -163,19 +163,19 @@ export interface MapAssetCheckTarget {
   maxPlayers?: number;
 }
 
-export interface MapAssetCrossCheck {
+interface MapAssetCrossCheck {
   checked: number;
   missingFiles: { id: number; name: string; fileName: string; expected: string }[];
   missingThemes: { id: number; name: string; themeFile: string; expected: string }[];
 }
 
-export interface ShopAssetCheckTarget {
+interface ShopAssetCheckTarget {
   itemId: number;
   name: string;
   resourceName?: string;
 }
 
-export interface ShopAssetCrossCheck {
+interface ShopAssetCrossCheck {
   checked: number;
   exactMatches: number;
   /** Matched only after prepending `Item/` or `Icon/` (e.g. `Shield` -> `Fx:Item/Shield`). */
@@ -184,7 +184,7 @@ export interface ShopAssetCrossCheck {
   missingResources: { itemId: number; name: string; resourceName: string }[];
 }
 
-export interface MapBinaryCheckResult {
+interface MapBinaryCheckResult {
   id: number;
   name: string;
   entryName: string;
@@ -197,7 +197,7 @@ export interface MapBinaryCheckResult {
   error?: string;
 }
 
-export interface AllMapsAuditSummary {
+interface AllMapsAuditSummary {
   total: number;
   crcOk: number;
   crcFailed: number;
@@ -208,7 +208,7 @@ export interface AllMapsAuditSummary {
   maxSpawns: number;
 }
 
-export interface ObjectTableSummary {
+interface ObjectTableSummary {
   pack: KnownPackName;
   name: string;
   entryCount: number;
@@ -216,7 +216,7 @@ export interface ObjectTableSummary {
   leafCount: number;
 }
 
-export interface InspectClientAssetsOptions {
+interface InspectClientAssetsOptions {
   /** Decrypt, CRC-32 verify, and parse binary headers for every configured server map (single streaming pass). */
   verifyMaps?: boolean;
   /** Decrypt, CRC-32 verify, and parse binary headers for ALL `Map/*` entries in `Fx.idx`. */
@@ -227,7 +227,7 @@ export interface InspectClientAssetsOptions {
   shopItems?: readonly ShopAssetCheckTarget[];
 }
 
-export interface PackSummary {
+interface PackSummary {
   pack: KnownPackName;
   idxPresent: boolean;
   dataSource: "idd" | "zip" | "missing";
@@ -237,7 +237,7 @@ export interface PackSummary {
   verifiedEntries: { name: string; size: number; crcOk: boolean; expected: number; actual: number }[];
 }
 
-export interface ClientAssetReport {
+interface ClientAssetReport {
   assetsDir: string;
   ok: boolean;
   packs: PackSummary[];

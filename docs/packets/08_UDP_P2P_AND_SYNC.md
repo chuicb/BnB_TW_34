@@ -1,9 +1,11 @@
 # 08 — UDP、P2P、中繼伺服器與遊戲物件同步協定
 
-本文件完整記錄 `CA.exe`（TW v34）所有 UDP 封包格式，涵蓋底層 `MTUDPBase` 幀封裝、中繼（Relay）封頭、`CUDPPeerManBase` P2P 節點控制、登入
+本文件完整記錄 `CA.exe`（TW v34）所有 UDP 封包格式，涵蓋底層 `MTUDPBase` 幀封裝、中繼（Relay）封頭、`CUDPPeerManBase` P
+2P 節點控制、登入
 UDP 探測，以及對戰期間全部 `CSendPacketUDP` Opcode（`0..5`, `7..11`）。
 
-> **重要**：所有 UDP 內層封包（`CSendPacketUDP` / `CReceivedPacketBase`）皆使用 **Mode 0**（Big-Endian、**無 XOR 遮罩**、
+> **重要**：所有 UDP 內層封包（`CSendPacketUDP` / `CReceivedPacketBase`）皆使用 **Mode 0**（Big-Endian、**無 XOR 遮罩**
+> 、
 > **無 XOR-CBC 加密**、**無 Lead Byte**，直接在 `MTUDPBase` 幀內傳送，以 CRC-8 保護完整性）。
 
 ---
@@ -20,7 +22,8 @@ UDP 探測，以及對戰期間全部 `CSendPacketUDP` Opcode（`0..5`, `7..11`�
 +-------------------+-------------------------+---------------+
   frameLen = N + 1    0 <= N <= 254             CRC8(0, [frameLen, ...payload])
 ```
-- **長度限制**：`frameLen = N + 1` 必須 `<= 255`（`0xFF`），否則 `sub_71E510` 回傳錯誤碼 `2`；單幀總長度為 `N + 2` bytes。
+- **長度限制**：`frameLen = N + 1` 必須 `<= 255`（`0xFF`），否則 `sub_71E510` 回傳錯誤碼 `2`；單幀總長度為 `N + 2`
+  bytes。
 - **校驗演算法**：`sub_6F2590(seed=0, buf[0 .. frameLen-1], frameLen)`（MSB-first 多項式 `0x07`）。接收端計算
   `CRC8(0, buf[0 .. frameLen])`，因 CRC 性質合法幀必為 `0x00`。
 - **接收迴圈**：
@@ -30,15 +33,18 @@ UDP 探測，以及對戰期間全部 `CSendPacketUDP` Opcode（`0..5`, `7..11`�
 
 ### 1.2 中繼模式（Relay，`*(this + 76) != 0`，`sub_6756C6` / `sub_675A06` / `sub_675FE5`）
 
-當雙方 NAT 穿透失敗改由 UDP Relay Server 轉發時，`sub_6756C6(relayIp, relayPort, myAuthKey, peerAuthKey)` 寫入：
+當雙方 NAT 穿透失敗改由 UDP Relay Server 轉發時，`sub_6756C6(relayIp, relayPort, myAuthKey, peerAuthKey)`
+寫入：
 - `*(this + 64)`: `u32 relayIp`
 - `*(this + 68)`: `u16 relayPort`
 - `*(this + 80)`: `u32 srcAuthKey`（發送端 `authKey`）
 - `*(this + 84)`: `u32 dstAuthKey`（目標端 `authKey`）
 
 `CUDPPeer::sub_675A06` 先用 **`sub_6F2630`（Big-Endian）** 組成 `[srcAuthKey][dstAuthKey][payload]`，再呼叫
-`sub_71E510` 以 **外層 `MTUDPBase` 幀** 封裝送往 Relay Server；Relay 收到後剝除 8-byte 路由頭，重新以 `MTUDPBase` 封裝
-`[payload]` 轉發給 `dstAuthKey`（對應接收端 `CUDPPeerManBase::sub_675FE5 -> sub_71E440` 直接讀取 `u8 pktType`）：
+`sub_71E510` 以 **外層 `MTUDPBase` 幀** 封裝送往 Relay Server；Relay 收到後剝除 8-byte 路由頭，重新以 `MTUDPBase`
+封裝
+`[payload]` 轉發給 `dstAuthKey`（對應接收端 `CUDPPeerManBase::sub_675FE5 -> sub_71E440` 直接讀取
+`u8 pktType`）：
 
 ```text
 C -> Relay:
@@ -79,7 +85,8 @@ Relay -> C:
 
 ### 3.0 `HasFlag(25)` 的完整溯源（`#152` 源碼裁定，2026-12-12）
 
-登入 UDP 探測在客戶端全鏈路皆以 `sub_6550AD(25)` 把關（`CStage::sub_4DB353` 重送節流、`CStage::sub_4DB7C8` 的 S→C op5 計數、
+登入 UDP 探測在客戶端全鏈路皆以 `sub_6550AD(25)` 把關（`CStage::sub_4DB353` 重送節流、`CStage::sub_4DB7C8` 的 S→
+C op5 計數、
 `sub_4DB48D` 的 C→S 365 發送、`sub_4DB7C8`／`sub_4DB7F1` 等），本節補齊其判定來源（本輪逐行核對 `CA.exe.c`）：
 
 1. `sub_6550AD(a1)`（`L530877`）→ `sub_654FE8(dword_921760, a1)`（`L530839`）：在 `dword_921760+7` 的 **std::map\<int,int\>** 中查找鍵
@@ -105,16 +112,23 @@ Relay -> C:
 - **方向**：C → S（目標：`loginIp`, `loginPort + 1`，即 TW 預設 `3839` 或 `3849`）
 - **Payload（2 bytes）**：`u16_BE(5)`（`00 05`）
 - **MTUDPBase 完整線路（4 bytes）**：`03 00 05 <crc8>`（`CRC8(0, [03 00 05]) = 0xA6`）
-- **客戶端重送節流**（`CStage::sub_4DB353` `L194683` 為節流驅動者；狀態欄位 `this+2..6` 屬 `CCheckLadderRestrict` 單例
-  （`dword_8D8EC0`，`this` 佈局 `2=state`、`3=首次探測時間`、`4=上次發送`、`5=attempts`、`6=responses`；`CCheckLadderRestrict`
-  ctor `possible_ctor_or_dtor` 全零初始化 a1[2..6]，`sub_5CADEE`／`sub_4DB353` 讀寫欄位一致）：`state == 2` 且 `timeGetTime() - 首次探測 > 5000 ms` → `responses >= 3 ? state = 0（完成）:
-  state = 3（停止探測）`；`attempts < 3` 且距上次發送 > **1000 ms** → `sub_5CADEE` 重送（`attempts+1`、更新上次發送時間、首發時
+- **客戶端重送節流**（`CStage::sub_4DB353` `L194683` 為節流驅動者；狀態欄位 `this+2..6` 屬
+  `CCheckLadderRestrict` 單例
+  （`dword_8D8EC0`，`this` 佈局 `2=state`、`3=首次探測時間`、`4=上次發送`、`5=attempts`、`6=responses`；
+  `CCheckLadderRestrict`
+  ctor `possible_ctor_or_dtor` 全零初始化 a1[2..6]，`sub_5CADEE`／`sub_4DB353` 讀寫欄位一致）：`state == 2` 且
+  `timeGetTime() - 首次探測 > 5000 ms` → `responses >= 3 ? state = 0（完成）:
+  state = 3（停止探測）`；`attempts < 3` 且距上次發送 > **1000 ms** → `sub_5CADEE` 重送（`attempts+1`、更新上次
+  發送時間、首發時
   記錄首次探測時間）。收到 S→C op5 且 `HasFlag(25)` 時 `CStage::sub_4DB7C8` 呼叫 `sub_5CAD3E`：**responses += 1**，
-  `responses >= 3 → state = 0`。收到帶 `u8 flag` 的 TCP 封包時進入共用的 `HasFlag(25)` 尾段（`sub_5CAF16`）：該尾段由
-  **S→C `322`**（GameGuard 反作弊挑戰，客戶端會先自動回 `C→S 363`）與 **S→C `326`**（天梯限制旗標，`05_SC_CONNECT_AND_COMMON.md` §326）
+  `responses >= 3 → state = 0`。收到帶 `u8 flag` 的 TCP 封包時進入共用的 `HasFlag(25)` 尾段（`sub_5CAF16`）：
+  該尾段由
+  **S→C `322`**（GameGuard 反作弊挑戰，客戶端會先自動回 `C→S 363`）與 **S→C `326`**（天梯限制旗標，`05_SC_CONNECT_AND_COMMON.md`
+  §326）
   的分派分支共同到達；`flag==2 → state=1`；`flag==1 → state=2` 且清零 responses／attempts、經 `sub_675F79` 將
   loginIp:loginPort+1 註冊進 `dword_8D8EA8`（CUDPPeerMan）、立即發送首個探測；`flag==0 → state=0`。
-- **對應 S→C（`CStage::sub_4DB7C8`）**：收到 `u16_BE(5)` 時，僅在 **`HasFlag(25)`（TW = 停用）** 下呼叫 `sub_5CAD3E(dword_8D8EC0)`。
+- **對應 S→C（`CStage::sub_4DB7C8`）**：收到 `u16_BE(5)` 時，僅在 **`HasFlag(25)`（TW = 停用）** 下呼叫
+  `sub_5CAD3E(dword_8D8EC0)`。
 
 ### 3.2 Opcode `2` — 登入伺服器 UDP 探測回應（`CLoginStage::sub_5D230F` / `CLoginStageChina::sub_5CD778`）
 
@@ -136,44 +150,73 @@ Relay -> C:
 ### 3.3 Relay 端點下發：S→C `137`（遊戲開始）／`369`（重入），非內建常數（`#152` 源碼裁定，2026-12-12）
 
 `dword_8CE300`／`word_8CE304`（MTUDPPeer 的 "relay 全域預設端點"，`06` 文件舊稱 `relayIp/relayPort` 全域）**在整個 TW v34 binary 中從未被寫入**
-（15 處引用全是讀取或 `&dword_8CE300` 傳給 `sub_6758FE` 的 `is-relay?` 比對；`.data` 段落原始位元組全 `00`）→ 若客戶端僅靠此全域值，
-Relay 路徑完全惰性（`sub_71EF60` 於 `ip==0||port==0` 直接回傳 0）。**官方 TW 客戶端從不用它；Relay 端點一律由伺服器於遊戲開始封包下發**：
+（15 處引用全是讀取或 `&dword_8CE300` 傳給 `sub_6758FE` 的 `is-relay?` 比對；`.data` 段落原始位元組全 `00`）→
+若客戶端僅靠此全域值，
+Relay 路徑完全惰性（`sub_71EF60` 於 `ip==0||port==0` 直接回傳 0）。
+**官方 TW 客戶端從不用它；Relay 端點一律由伺服器於遊戲開始封包下發**：
 
-- **S→C `137`**（`0x0089`，`sub_51DE10`，`CGameStage` S→C 分派 `v11 = v3 - 137 == 0`）：`u32 randSeed, u32 roundId, u32 timeLimitSec,
-  u32 suddenDeathSec, u8 isSuddenDeath, u32 relayIpv4_host, u16 relayPort, u8 myPeerId` + `10 × (u8 hasPeer, [if !=0: 3 × (u32 ip, u16 port)])`。
-  `relayIpv4_host` 以 **wire big-endian** 寫入（與一切 SmartStream u32 相同）；客戶端 BE 讀取後於 `sub_51DE10` 內 `htonl()` 一次存入
-  `this+1936`，發送 Relay 封包時 `sub_71E510` 又 `htonl()` 一次寫入 `sin_addr` → **雙重 htonl 抵消**，實務上伺服器寫 `ipv4ToHostU32(ip)`
-  （`a<<24|b<<16|c<<8|d`）BE 即正確（`relayPort` 同理：BE 讀入→`htons` 寫入 `sin_port`，雙次轉換抵消）。`myPeerId` →
-  `sub_67630E` 寫入 byte `1948`（該 u16 於 `sub_676434` 建 slot 時 `sub_6756E7(peer+128, byte1948)` ×1000 → `CUDPPeerClient+136`，
-  語義為 **peer keep-alive 間隔 ms**——TW 實機未驗證其是否即 `1..10 s`；同一 byte `1948` 亦於 `sub_51DE10` 由 `sub_67630E` 寫入）。
-  若 `relayIpv4_host == 0` 則**完全不註冊**（client 直接走純直連路徑）；否則 `sub_675FC3(dword_8D8EA8, htonl(relayIpv4_host), relayPort)`
-  註冊進 `CUDPPeerManBase` 的 Relay 表（`this+8` 的 `MTUDPPeer` 表，`sub_71EF60` 建 host），並於 `sub_676434` 建 slot 時對每個對手
-  呼叫 `sub_6756C6(slot + 128, this+1936, this+1940, srcAuthKey, dstAuthKey)`（此處 `slot+128`＝`CUDPPeerClient`）。
-- **S→C `137` 的 direct-punch 語義**（`10 × (u8 hasPeer, 3 × (u32 ip, u16 port))`）：`hasPeer==1` 表示該槽位有玩家且其 **direct** 端點
-  可能透過 NAT 穿透互連——客戶端對每個非零 direct 端點呼叫 `sub_71EF60`（建直連 host）；全 0 端點則跳過 → 該對手走 Relay。
-  私服（`server/src/handlers/game.ts maybeEmitMatchStart`）一律送 `hasPeer=1, 3 × u32(0)/u16(0)`：強制所有對手走 **Relay**，
+- **S→C `137`**（`0x0089`，`sub_51DE10`，`CGameStage` S→C 分派 `v11 = v3 - 137 == 0`）：`u32 randSeed, u32
+  roundId, u32 timeLimitSec,
+  u32 suddenDeathSec, u8 isSuddenDeath, u32 relayIpv4_host, u16 relayPort, u8 myPeerId` + `10 × (u8 hasPeer, [
+  if !=0: 3 × (u32 ip, u16 port)])`。
+  `relayIpv4_host` 以 **wire big-endian** 寫入（與一切 SmartStream u32 相同）；客戶端 BE 讀取後於
+  `sub_51DE10` 內 `htonl()` 一次存入
+  `this+1936`，發送 Relay 封包時 `sub_71E510` 又 `htonl()` 一次寫入 `sin_addr` → **雙重 htonl 抵消**，
+  實務上伺服器寫 `ipv4ToHostU32(ip)`
+  （`a<<24|b<<16|c<<8|d`）BE 即正確（`relayPort` 同理：BE 讀入→`htons` 寫入 `sin_port`，雙次轉換抵消）。
+  `myPeerId` →
+  `sub_67630E` 寫入 byte `1948`（該 u16 於 `sub_676434` 建 slot 時 `sub_6756E7(peer+128, byte1948)` ×1000 →
+  `CUDPPeerClient+136`，
+  語義為 **peer keep-alive 間隔 ms**——TW 實機未驗證其是否即 `1..10 s`；同一 byte `1948` 亦於 `sub_51DE10` 由
+  `sub_67630E` 寫入）。
+  若 `relayIpv4_host == 0` 則**完全不註冊**（client 直接走純直連路徑）；否則
+  `sub_675FC3(dword_8D8EA8, htonl(relayIpv4_host), relayPort)`
+  註冊進 `CUDPPeerManBase` 的 Relay 表（`this+8` 的 `MTUDPPeer` 表，`sub_71EF60` 建 host），並於 `sub_676434`
+  建 slot 時對每個對手
+  呼叫 `sub_6756C6(slot + 128, this+1936, this+1940, srcAuthKey, dstAuthKey)`（此處
+  `slot+128`＝`CUDPPeerClient`）。
+- **S→C `137` 的 direct-punch 語義**（`10 × (u8 hasPeer, 3 × (u32 ip, u16 port))`）：`hasPeer==1`
+  表示該槽位有玩家且其 **direct** 端點
+  可能透過 NAT 穿透互連——客戶端對每個非零 direct 端點呼叫 `sub_71EF60`（建直連 host）；全 0 端點則跳過 → 該對手走 R
+  elay。
+  私服（`server/src/handlers/game.ts maybeEmitMatchStart`）一律送 `hasPeer=1, 3 × u32(0)/u16(0)`：
+  強制所有對手走 **Relay**，
   不嘗試直連打洞（LAN/公網皆可用，且不需要 peer 端內網位址揭露）。
 - **S→C `369`**（`0x0171`，`sub_52110A`，Vietnam-only flag 56）：先 `sub_675F33(dword_8D8EA8)`（銷毀全部 12 個
-  `CUDPPeerClient` slot、銷毀 `this+1808` 的 `CUDPPeerServer`、清零 byte 1956）再重跑 `sub_51DE10`——用於遊戲重入時清空重建 Relay 狀態。
-  TW v34 flag 56 = 0（case 1/2/4/8/0x10 皆無 56；僅 Vietnam（default 分支且 `*this == 64`）集合含 56）→ TW 死碼。
-- **S→C `369` 與 `137` 攜帶的 Relay 端點為同一組欄位**；私服僅實作 `137`（文件化 `06_SC_LOBBY_ROOM_GAME.md` §137），未送 `369`
+  `CUDPPeerClient` slot、銷毀 `this+1808` 的 `CUDPPeerServer`、清零 byte 1956）再重跑 `sub_51DE10`——
+  用於遊戲重入時清空重建 Relay 狀態。
+  TW v34 flag 56 = 0（case 1/2/4/8/0x10 皆無 56；僅 Vietnam（default 分支且 `*this == 64`）集合含 56）→ TW
+  死碼。
+- **S→C `369` 與 `137` 攜帶的 Relay 端點為同一組欄位**；私服僅實作 `137`（文件化 `06_SC_LOBBY_ROOM_GAME.md`
+  §137），未送 `369`
   （TW 不可達，同 F-14 裁定紋理：不在拿到實機客戶端前注入新封包）。
-- **`myPeerId`（u8）的語義提醒**：私服送 `member.slotIdx`（0-9）。該 byte（peerman byte `1948`）在 TW v34 中**雙重用途**——
-  ① `sub_676434` 於建 slot 時 `sub_6756E7(peer+128, byte1948)`：`peer+136 := 1000 × byte1948`（`CUDPPeerClient` 的 keep-alive 門檻 ms，
-  `CUDPPeerClient::sub_6756FB` 以 `Time - lastSeen <= 門檻` 閘控 keep-alive 簿記）；② **C→S `148` builder**（`L450247`）：`sub_720A40(v5,
-  *(u8*)(this+1948))` 將其回送作為尾欄 u8（供伺服器辨識回報者）。**TW 官方伺服器實際下發值未知**（slotIdx 會使槽位 0 的門檻為 0 ms；
-  常數則失去回報者辨識）——私服選 slotIdx 以滿足 ② 的辨識語義；send `slotIdx` 與 `C→S 148` 回送一致。TW 實機未驗證 ① 的確切效果。
+- **`myPeerId`（u8）的語義提醒**：私服送 `member.slotIdx`（0-9）。該 byte（peerman byte `1948`）在 TW v34
+  中**雙重用途**——
+  ① `sub_676434` 於建 slot 時 `sub_6756E7(peer+128, byte1948)`：
+  `peer+136 := 1000 × byte1948`（`CUDPPeerClient` 的 keep-alive 門檻 ms，
+  `CUDPPeerClient::sub_6756FB` 以 `Time - lastSeen <= 門檻` 閘控 keep-alive 簿記）；②
+  **C→S `148` builder**（`L450247`）：`sub_720A40(v5,
+  *(u8*)(this+1948))` 將其回送作為尾欄 u8（供伺服器辨識回報者）。**TW 官方伺服器實際下發值未知**（slotIdx 會使槽位 0
+  的門檻為 0 ms；
+  常數則失去回報者辨識）——私服選 slotIdx 以滿足 ② 的辨識語義；send `slotIdx` 與 `C→S 148` 回送一致。TW 實機未驗證
+  ① 的確切效果。
 
 > 結論：`publicIp:udpRelayPort`（預設 `3850`）經 S→C 137 下發，客戶端自行註冊並路由 in-game UDP 同步 → **`loginPort+1`（probe，flag 25，
-> TW 死）與 `3850`（in-game Relay）是兩條互不相干的 UDP 路徑**，無任何衝突；客戶端從不自行決定 relay 埠，完全由 `S→C 137` 攜帶。
+> TW 死）與 `3850`（in-game Relay）是兩條互不相干的 UDP 路徑**，無任何衝突；客戶端從不自行決定 relay 埠，
+> 完全由 `S→C 137` 攜帶。
 
 ### 3.4 `sub_5174ED`（`CGameStage` 開場時的重複註冊）與 `sub_653B88`（`sub_654DBB` 尾呼）
 
-- `sub_5174ED`（`L247393`，呼叫點 `CGameStage::sub_51E591`，即進入對戰 `CGameStage` 建 `CNetSyncMan` 的開場流程）：`memset(this+10500, 0, 0x28)`
-  後再次 `sub_675F79(dword_8D8EA8, loginIp, loginPort+1)`——即**每次進入對戰都會再註冊一次 probe 端點**（重複註冊同一 host，
-  `sub_71EF60` 內部以 `sub_675366` 查找後重建 `cHost`，無功能差異）；`this+10500..10539` 為 per-slot sync-object 生存旗標區，於開場刷新。
-- `sub_653B88`（`L529070`）：`sub_654DBB`（nation 字串 → nation id）結尾尾呼——`switch(nation) { case 1: sub_6F08B0(949); case 2: (932);
-  case 4: (936); case 8: (950); case 0x40: (1258); default: (1252); }`，即 **依 nation 設定系統碼頁**（KR 949／JP 932／CN 936／TW 950／VN 1258／其餘 1252）。
+- `sub_5174ED`（`L247393`，呼叫點 `CGameStage::sub_51E591`，即進入對戰 `CGameStage` 建 `CNetSyncMan`
+  的開場流程）：`memset(this+10500, 0, 0x28)`
+  後再次 `sub_675F79(dword_8D8EA8, loginIp, loginPort+1)`——
+  即**每次進入對戰都會再註冊一次 probe 端點**（重複註冊同一 host，
+  `sub_71EF60` 內部以 `sub_675366` 查找後重建 `cHost`，無功能差異）；`this+10500..10539` 為 per-slot sync-
+  object 生存旗標區，於開場刷新。
+- `sub_653B88`（`L529070`）：`sub_654DBB`（nation 字串 → nation id）結尾尾呼——`switch(nation) { case 1:
+  sub_6F08B0(949); case 2: (932);
+  case 4: (936); case 8: (950); case 0x40: (1258); default: (1252); }`，即 **依 nation 設定系統碼頁**（KR
+  949／JP 932／CN 936／TW 950／VN 1258／其餘 1252）。
   與 `HasFlag` 無關（`sub_6F08B0` 僅設定 codepage）。
 
 ### 3.5 `sub_655057` vs `sub_6550AD`（兩個同名風格不同的旗標 API，勿混用）
@@ -189,9 +232,12 @@ Relay 路徑完全惰性（`sub_71EF60` 於 `ip==0||port==0` 直接回傳 0）�
 
 ### 3.6 LOWORD 截斷／loginPort 16-bit 語義
 
-- `sub_5CADEE`：`LOWORD(v5) = *(_WORD *)(dword_8D2760 + 28) + 1`——login TCP port 於 `dword_8D2760+28` 以 **u16** 儲存；`+1` 不進位
-  （65535 → 0，u16 環繞，TW 未實機觀察）。私服 probe 綁定埠由 `BNB_LOGIN_UDP_PORT`／`loginPort + 1`（`config.ts`，
-  `loginPort >= 65535 → wrap 0`）一律以 u16 與客戶端對齊；`#152` 啟動 advisory（`collectLoginUdpPortWarnings`）於發散或 wrap 時警告。
+- `sub_5CADEE`：`LOWORD(v5) = *(_WORD *)(dword_8D2760 + 28) + 1`——login TCP port 於 `dword_8D2760+28` 以 **u16**
+  儲存；`+1` 不進位
+  （65535 → 0，u16 環繞，TW 未實機觀察）。私服 probe 綁定埠由 `BNB_LOGIN_UDP_PORT`
+  ／`loginPort + 1`（`config.ts`，
+  `loginPort >= 65535 → wrap 0`）一律以 u16 與客戶端對齊；`#152` 啟動 adviso
+  ry（`collectLoginUdpPortWarnings`）於發散或 wrap 時警告。
 
 ## 4. 遊戲內 P2P UDP 封包（`CGameStage::sub_51BDDD`，`vtable[+228]`）
 
@@ -201,7 +247,8 @@ Relay 路徑完全惰性（`sub_71EF60` 於 `ip==0||port==0` 直接回傳 0）�
 - `gameKey` = `*(u8*)(gameStage + 10476)`（本局遊戲金鑰，由 S→C 開局封包設定）
 - `playerKey(slot)` = `sub_62A5DF(dword_8D1814, slot)`（各槽位 1-byte 防偽金鑰）
 - 序號防重放（`seq`）：每槽記錄 `lastSeq = *(u8*)(gameStage + 10492 + slot)`；接受條件為
-  `seq > lastSeq || (lastSeq - seq) >= 10`（允許 `u8` 捲繞）。每當 `seq % 5 == 0` 更新該 Peer 的最後活躍時間（`sub_676338`
+  `seq > lastSeq || (lastSeq - seq) >= 10`（允許 `u8` 捲繞）。每當 `seq % 5 == 0` 更新該 Peer
+  的最後活躍時間（`sub_676338`
   ）。
 
 > 以下「總長 `a2[6]`」包含開頭 2-byte `u16_BE opcode`。
@@ -279,7 +326,8 @@ Relay 路徑完全惰性（`sub_71EF60` 於 `ip==0||port==0` 直接回傳 0）�
 | 3 | 2 | `u16_BE` | `objectId` | 物件同步 ID（`*(u16*)(obj + 144)`） |
 | 5 | 變長 | — | `objPayload` | 由該 `CSyncGameObject` 子類 `vtable[+140]` 寫入、`vtable[+136]` 讀取（預設含 `u8 state, u16 x, u16 y`） |
 
-> `CA.exe` RTTI 中共存在 **17 個 `CSyncGameObject` 子類**（包含 NPC、地圖機關／移動物件等），均共用此 `objectId` 註冊表（`sub_5FC432` 查找）。
+> `CA.exe` RTTI 中共存在 **17 個 `CSyncGameObject` 子類**（包含 NPC、地圖機關／移動物件等），均共用此 `objectId`
+> 註冊表（`sub_5FC432` 查找）。
 
 ### 4.6 Opcode `7..11` — 斷線重連／中途觀戰全場快照（**`HasFlag(56)`，TW = 停用**）
 
@@ -324,53 +372,82 @@ Relay 路徑完全惰性（`sub_71EF60` 於 `ip==0||port==0` 直接回傳 0）�
 ### 6.2 UDP Relay Server
 
 2. **UDP Relay Server**：以 CA.exe 指紋 `[u32_be srcAuthKey][u32_be dstAuthKey]` 封裝外層 `MTUDPBase`（8-byte
-   路由頭）。**實作**：收到任一玩家 token 後，除 token 仍有效外，還要驗證來源 IP 與該 authKey 的**活躍 TCP session IP 一致**，並依 O(1)
-   `sessionsByAuthKey` 找出同 channel/square 的同房間；僅當目的端 peer 亦已登錄、IP 有效、且同房間才剝除 8-byte 頭轉發。`type=4`
-   keep-alive 僅用於註冊/刷新端點（不轉發），`4096 B` 硬上限（outer frame 數僅受 datagram 大小線性約束，無人為上限），per-authKey
+   路由頭）。**實作**：收到任一玩家 token 後，除 token 仍有效外，還要驗證來源 IP 與該 authKey 的
+   **活躍 TCP session IP 一致**，並依 O(1)
+   `sessionsByAuthKey` 找出同 channel/square 的同房間；僅當目的端 peer 亦已登錄、IP 有效、且同房間才剝除 8-
+   byte 頭轉發。`type=4`
+   keep-alive 僅用於註冊/刷新端點（不轉發），`4096 B` 硬上限（outer frame 數僅受 datagram 大小線性約束，無
+   人為上限），per-authKey
    `maxUdpPacketsPerSec` 限流並驅逐過期/撤銷節點。
 ### 6.3 不依賴 UDP 做勝負判定
 
-3. **不依賴 UDP 做勝負判定**：BnB 關鍵事件（放水球、爆破、撿道具、包泡、戳破、結算）均經由 TCP（如 `C→S 107..113` / `S→C 140..151`）同步，UDP 僅負責高頻座標平滑插值。
+3. **不依賴 UDP 做勝負判定**：BnB 關鍵事件（放水球、爆破、撿道具、包泡、戳破、結算）均經由 TCP（如 `C→S 107..113`
+   / `S→C 140..151`）同步，UDP 僅負責高頻座標平滑插值。
 
 ### 6.4 本私服已落地的實作（對照 `server/src/net/udp.ts`）
 
-（2026-12-11 覆核；`#118` 補記 per-IP 追蹤表 sweeper）本節為 `#94`／`#97` 歷次引用的 `08 §6.4` 之正式小節位置（先前僅為 §6 編號第 4 項，無 `### 6.4` 標頭）：
-- **Relay inner payload 原樣轉發**：不解構 opcode 語義；僅消費 `payload[0] === 4` 的 keep-alive；未定義 `type` 由接收端 TW
-  v34 依 `sub_675FE5` 靜默丟棄，私服不再額外過濾（e2e 回歸 Phase 27／Phase 95 以 `[0xde 0xad]`／`[9, …]` 作為 opaque payload
+（2026-12-11 覆核；`#118` 補記 per-IP 追蹤表 sweeper）本節為 `#94`／`#97` 歷次引用的 `08 §6.4`
+之正式小節位置（先前僅為 §6 編號第 4 項，無 `### 6.4` 標頭）：
+- **Relay inner payload 原樣轉發**：不解構 opcode 語義；僅消費 `payload[0] === 4` 的 keep-alive；未定義
+  `type` 由接收端 TW
+  v34 依 `sub_675FE5` 靜默丟棄，私服不再額外過濾（e2e 回歸 Phase 27／Phase 95 以 `[0xde 0xad]`／`[9, …]` 作為
+  opaque payload
   驗證通過語義不變）。**這是刻意的不透明中繼設計**，非未實作。
 - **outer frame drain 語義**（`sub_71E440`）：逐幀解碼＋`DecodedMtUdpFrames`（`frames[], consumedBytes`）；
-  `consumedBytes < datagram.length`（尾端 CRC 無效／截斷位元組）計 `bnb_udp_packets_dropped_total`，合法幀照常轉發。
-- **雙重綁定**：src/dst 兩端皆需有效 token＋活躍 TCP session（`WorldState.sessionsByAuthKey` O(1) 索引）且 session IP ==
-  UDP endpoint IP，且同 channel/square 同房間；`dstAuthKey === 0` 或 `=== srcAuthKey` 丟棄；peer 表註冊先於 keep-alive
+  `consumedBytes < datagram.length`（尾端 CRC 無效／截斷位元組）計 `bnb_udp_packets_dropped_total`，
+  合法幀照常轉發。
+- **雙重綁定**：src/dst 兩端皆需有效 token＋活躍 TCP session（`WorldState.sessionsByAuthKey` O(1) 索引）且
+  session IP ==
+  UDP endpoint IP，且同 channel/square 同房間；`dstAuthKey === 0` 或 `=== srcAuthKey` 丟棄；peer 表註冊先於
+  keep-alive
   消費（`dst === src` 的自註冊仍會註冊成功，但不轉發）。
-- **獨立（world-less）模式**：`startUdpRelay(host, port)` 不帶 `world` 時跳過 token／TCP-session／同房間三重勾稽與 per-IP
-  PPS（僅保留 framing＋peer 表＋TTL sweep）——**僅供測試與離線對照，生產一律經 `startBnbServer` 傳入 world**；e2e
+- **獨立（world-less）模式**：`startUdpRelay(host, port)` 不帶 `world` 時跳過 token／TCP-s
+  ession／同房間三重勾稽與 per-IP
+  PPS（僅保留 framing＋peer 表＋TTL sweep）——**僅供測試與離線對照，生產一律經 `startBnbServer` 傳入 world**；
+  e2e
   的反向時鐘自癒測試即以此模式單獨驗證 peer 表 TTL 語意。
 - **TTL／sweep**：`rateLimits.udpRelayPeerTtlMs`（預設 `60_000 ms`）、`udpRelayPeerSweepIntervalMs`（預設
-  `15_000 ms`，timer `unref`）；過期或 token 失效／無活躍 TCP session 的 peer 週期驅逐；peer 容量 `maxUdpRelayPeers`（預設
+  `15_000 ms`，timer `unref`）；過期或 token 失效／無活躍 TCP session 的 peer 週期驅逐；peer 容量
+  `maxUdpRelayPeers`（預設
   `8_192`）；per-authKey `maxUdpPacketsPerSec`（預設 `300`／s，`0`=不限）。
-- **覆蓋率裁定（`#96`；`#118` 重測補記）**：除 `MSG_TRUNC`／`send()` 回傳 `false` 或例外／socket `error` 回呼（kernel／OS 層，
-  loopback 不可觸發，`#96` 當時 29 行）外，probe/relay 全部路徑皆有 e2e 覆蓋（Phase 168；含尾端垃圾計 `udpPacketsDropped`、
-  coalesced 子-9B 內層逐幀遞補丟棄、dst TTL 驅逐、NTP 倒退 dst 自癒）——詳見 `EXHAUSTIVE_INVENTORY` §F-16，未偽造覆蓋。`#118` 以現行
-  lcov 重測：`net/udp.ts` **89.2% line（307/344）／90.9% function（20/22）**；剩餘 37 行＝上列 kernel／OS 防禦臂＋relay
-  per-frame catch／relay sweep catch（world-fault conceal 臂，與 probe sweep catch 同類；probe sweep catch 已以
+- **覆蓋率裁定（`#96`；`#118` 重測補記）**：除 `MSG_TRUNC`／`send()` 回傳 `false` 或例外／socket `error`
+  回呼（kernel／OS 層，
+  loopback 不可觸發，`#96` 當時 29 行）外，probe/relay 全部路徑皆有 e2e 覆蓋（Phase 168；含尾端垃圾計
+  `udpPacketsDropped`、
+  coalesced 子-9B 內層逐幀遞補丟棄、dst TTL 驅逐、NTP 倒退 dst 自癒）——詳見 `docs/inventory/F_CONCERNS_RESOLVED.md` §F-16，
+  未偽造覆蓋。`#118` 以現行
+  lcov 重測：`net/udp.ts` **89.2% line（307/344）／90.9% function（20/22）**；剩餘 37 行＝上列 kernel／OS
+  防禦臂＋relay
+  per-frame catch／relay sweep catch（world-fault conceal 臂，與 probe sweep catch 同類；probe sweep catch
+  已以
   Phase 194 故障注入覆蓋）＋probe sweeper `console.warn` else 分支（無 world 時結構性不可達）。
-- **Login Probe**：只回覆 `op === 5` 且 **payload 恰為 2 bytes（`u16_BE(5)`）** 之幀（`#152`，2026-12-12：此前 op5 但 payload
-  ≠ 2 bytes 之幀會被放大回覆且不計 malformed——依 CA.exe `sub_5CADEE` 只發 `03 00 05 <crc8>`、`sub_71E510` 逐幀處理，TW v34 永不送出此類幀；
-  現與客戶端線路契約完全一致：op5 非 2-byte payload **靜默忽略**，不回覆、不計 `malformed_total`）；coalesced datagram 逐 op-5 幀各回覆一次且各佔
+- **Login Probe**：只回覆 `op === 5` 且 **payload 恰為 2 bytes（`u16_BE(5)`）** 之幀（`#152`，2026-12-12：
+  此前 op5 但 payload
+  ≠ 2 bytes 之幀會被放大回覆且不計 malformed——依 CA.exe `sub_5CADEE` 只發 `03 00 05 <crc8>`、`sub_71E510`
+  逐幀處理，TW v34 永不送出此類幀；
+  現與客戶端線路契約完全一致：op5 非 2-byte payload **靜默忽略**，不回覆、不計 `malformed_total`）；coalesced
+  datagram 逐 op-5 幀各回覆一次且各佔
   per-IP PPS（
-  `rateLimits.maxUdpProbePacketsPerSec`，預設 `60`／s，`0`=不限）；`MAX_PROBE_DATAGRAM_BYTES = 256` 硬上限；畸形／CRC
-  無效／截斷／越界 1:1 計 `bnb_udp_probe_malformed_total`（**不回覆**政策不變；CRC 合法但 payload ≠ `u16_BE(5)` 之幀**靜默忽略**，不回覆、不計數）；
-  per-IP 追蹤表上限 `maxUdpProbeIpTrackers`（預設 `16_384`），滿載先掃過期再退首鍵；`#152` 起 sweeper 間隔外部化為
-  `rateLimits.udpProbeSweepIntervalMs`（預設 `15_000 ms`，timer `unref`，**`0`（僅 `0`）= 停用**——探測 sweep 兼作測試／停用開關；
+  `rateLimits.maxUdpProbePacketsPerSec`，預設 `60`／s，`0`=不限）；`MAX_PROBE_DATAGRAM_BYTES = 256` 硬上限；
+  畸形／CRC
+  無效／截斷／越界 1:1 計 `bnb_udp_probe_malformed_total`（**不回覆**政策不變；CRC 合法但 payload ≠
+  `u16_BE(5)` 之幀**靜默忽略**，不回覆、不計數）；
+  per-IP 追蹤表上限 `maxUdpProbeIpTrackers`（預設 `16_384`），滿載先掃過期再退首鍵；`#152` 起 sweeper
+  間隔外部化為
+  `rateLimits.udpProbeSweepIntervalMs`（預設 `15_000 ms`，timer `unref`，**`0`（僅 `0`）= 停用**——探測 sweep
+  兼作測試／停用開關；
   `sweepIntervalMs` 仍可於測試直接注入，`0`／`maxPpsPerIp=0` 時不建立），定期清除
   `windowStart > now 或 now - windowStart ≥ 1_000` 之過期 1 秒窗項目，修復追蹤表與
-  `bnb_udp_probe_tracked_ips` gauge 只增不減之洩漏（close() 歸零不變）。**`#152` 另加**：啟動期 `login_udp.port_mismatch`
-  advisory——`loginUdpPort !== loginPort + 1`（`loginPort ≥ 65535` 時 wrap 到 `:0`）時於 insecure-defaults 警告之後記 warn（stock TW flag 25 停用
+  `bnb_udp_probe_tracked_ips` gauge 只增不減之洩漏（close() 歸零不變）。**`#152` 另加**：啟動期
+  `login_udp.port_mismatch`
+  advisory——`loginUdpPort !== loginPort + 1`（`loginPort ≥ 65535` 時 wrap 到 `:0`）時於 insecure-defaults
+  警告之後記 warn（stock TW flag 25 停用
   故為 advisory 非 error；`loginPort = 0`（ephemeral 測試）靜默）；`collectLoginUdpPortWarnings` 可單元測試。
 - **/metrics**：counters `bnb_udp_packets_relayed_total`、`bnb_udp_packets_dropped_total`、
   `bnb_udp_probe_replies_total`、`bnb_udp_probe_throttled_total`、`bnb_udp_probe_malformed_total`、
   `bnb_udp_socket_errors_total`；gauges `bnb_udp_relay_peers`、`bnb_udp_probe_tracked_ips`（close() 歸零）。
-- **私服不模擬** P2P 直連打洞（`type=0` 由 relay 原樣轉發）；Relay 為唯一傳輸路徑。**`S→C 127`（移除 UDP Peer）不發送**：peer
-  到期／同房間綁定已可剪枝端點，且 `sub_676292` 僅設 dead 標記而不清除 endpoint、TW v34 未實機驗證跨局 slot 重用語義，故不在拿到實機客戶端前注入新封包（見
-  `EXHAUSTIVE_INVENTORY` §F-14）。
+- **私服不模擬** P2P 直連打洞（`type=0` 由 relay 原樣轉發）；Relay 為唯一傳輸路徑。
+  **`S→C 127`（移除 UDP Peer）不發送**：peer
+  到期／同房間綁定已可剪枝端點，且 `sub_676292` 僅設 dead 標記而不清除 endpoint、TW v34 未實機驗證跨局 slot 重
+  用語義，故不在拿到實機客戶端前注入新封包（見
+  `docs/inventory/F_CONCERNS_RESOLVED.md` §F-14）。

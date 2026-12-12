@@ -9,21 +9,21 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
 |---|---|
 | [Features](#features) | 協定實作、6 個網路服務、目錄與可靠性現況（逐功能對應） |
 | [Quick Start](#quick-start) | 安裝、測試、型別檢查、啟動 |
-| [Verification status](#verification-status-2026-12-12-150) | 現行測試／覆蓋率／DA:0 數值（逐輪歷史見 `../docs/AUDIT_LOG.md`） |
+| [Verification status](#verification-status-2026-12-12-152) | 現行測試／覆蓋率／DA:0 數值（逐輪歷史見 `docs/AUDIT_LOG.md`） |
 | [Generating a Local `multisvr.ssd`](#generating-a-local-multisvrssd) | 多伺服器端點檔再生方式 |
 | [Environment Variables](#environment-variables) | 全部 `BNB_*` 變數與預設值（Docker 覆蓋標注） |
 | [Docker Deployment](#docker-deployment) | 非 root／read-only／cap_drop 部署 |
 | [GM / Admin CLI](#gm--admin-cli-srctoolsadminclits) | 線上 GM 指令與離線 asset 工具（HELP 44＝dispatch 44，`#139` 閉合） |
 | [Known integration boundaries](#known-integration-boundaries-latest-cross-check) | 已知整合邊界（金流、AI battle 獎勵、模擬客戶端限制） |
 | [Real Windows `CA.exe` Launch Prerequisites](#real-windows-caexe-launch-prerequisites) | 實機執行前置條件與冒煙清單 |
-| 文末 Phase 166–175 紀錄 | 歷史缺陷修復紀錄（最新驗證狀態見 [Verification status](#verification-status-2026-12-12-150)） |
+| 文末 Phase 166–175 紀錄 | 歷史缺陷修復紀錄（最新驗證狀態見 [Verification status](#verification-status-2026-12-12-152)） |
 
 相關文件：
 
 - [`../README.md`](../README.md) — repo 總覽
-- [`../docs/AUDIT_LOG.md`](../docs/AUDIT_LOG.md) — 逐輪稽核紀錄彙編（§A／§B／§C）
+- [`docs/AUDIT_LOG.md`](../docs/AUDIT_LOG.md) — 逐輪稽核紀錄彙編（本索引＋`docs/audit/` 分檔，§A／§B／§C／§D）
 - [`../docs/SERVER_AUDIT.md`](../docs/SERVER_AUDIT.md) — 逐項追蹤主體（Phase 166–177）
-- [`../docs/EXHAUSTIVE_INVENTORY.md`](../docs/EXHAUSTIVE_INVENTORY.md) — 盤點總表
+- [`docs/EXHAUSTIVE_INVENTORY.md`](../docs/EXHAUSTIVE_INVENTORY.md) — 盤點總表
 - [`../FINAL_AUDIT_REPORT.md`](../FINAL_AUDIT_REPORT.md) — 總報告（Phase 176／177 主體）
 - [`../PACKET_PROTOCOL.md`](../PACKET_PROTOCOL.md) — 協定總表
 - [`../docs/packets/00_INDEX.md`](../docs/packets/00_INDEX.md) — 協定分冊索引
@@ -122,10 +122,12 @@ bun run start       # Launch all 6 services
 - **452 pass / 0 fail / 2,325,956 expects / 12 files** (`bun test`, freshly re-run;
   tests live in `tests/`, 12 files ≈ 52,323 lines; `#152` added Phase 227 login-UDP hardening guards in
   `tests/e2e_server.test.ts` (op5 exact-payload gate, probe sweep knob, port-adjacency advisory);
-  `#151` was a zero src/test adjudication round; `#150` added Phase 228; `#149` added Phase 227 (defensive_branches.test.ts — same number as this round's e2e Phase 227, different file); `#148` added Phase 226).
+  `#151` was a zero src/test adjudication round; `#150` added Phase 228; `#149` added Phase 227
+  (defensive_branches.test.ts — same number as this round's e2e Phase 227, different file); `#148` added Phase 226).
 - **Coverage** (`bun test --coverage --coverage-reporter=lcov`, fresh `lcov` 2026-12-12):
   **94.43 % line (23,785/25,189) / 97.06 % function (1,355/1,396)**, files = 38.
-  Uncovered lines (lcov `DA:0`) stay at **1,404 lines / 20 files** (all 67 new `#152` src lines are test-covered).
+  Uncovered lines (lcov `DA:0`) stay at **1,404 lines / 20 files** (all 67 new `#152` src lines are test-c
+  overed).
 - **Live smoke** (fresh temporary instance, ports `18850`-`18854` / `18870`-`18874`, 2026-12-12):
   PASS — UDP `030005a6` → `030002b3`; `login_udp.port_mismatch` advisory fires on divergent probe port
   and stays silent on the default `loginPort + 1` binding; clean SIGTERM; temporary DB deleted.
@@ -135,10 +137,11 @@ bun run start       # Launch all 6 services
 - The remaining uncovered lines are the `adminCli.ts` console surface (377),
   pack/subformat binary parsers and handler defensive arms that need real client
   assets or live sockets; see the "逐輪稽核" tables in
-  [`../docs/AUDIT_LOG.md`](../docs/AUDIT_LOG.md) for per-round evidence,
+  [`docs/AUDIT_LOG.md`](../docs/AUDIT_LOG.md) for per-round evidence,
   smoke results and CI runs (full history: `#129` 312/79,094 → `#130` 313/79,097 →
   `#131` 314/79,105 → `#132` 315/79,125 → `#133` 316/79,164 → `#134` 317/79,172 →
-  `#136`–`#146` 318–331 pass … → `#147` 438 pass → `#148` 442 pass → `#149` 445 pass → `#150` 448 pass → `#152` 452 pass).
+  `#136`–`#146` 318–331 pass … → `#147` 438 pass → `#148` 442 pass → `#149` 445 pass → `#150` 448 pass →
+  `#152` 452 pass).
 
 ### Square safety and known interoperability caveat
 

@@ -54,7 +54,7 @@ export function decodeMtUdpFrame(frame: Uint8Array): Uint8Array | null {
   return frame.slice(1, frameLen);
 }
 
-export interface DecodedMtUdpFrames {
+interface DecodedMtUdpFrames {
   /** Payloads of every valid leading MTUDPBase frame, in datagram order. */
   frames: Uint8Array[];
   /** Bytes of `datagram` consumed by valid frames. `consumedBytes < datagram.length` means the tail was truncated/CRC-invalid. */

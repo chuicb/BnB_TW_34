@@ -2248,7 +2248,7 @@ export function handlePickLucciBrick(world: WorldState, session: ClientSession, 
   }
 }
 
-export interface SettleMatchOptions {
+interface SettleMatchOptions {
   /** Allow settling when only 1 active slot remains (e.g. opponent disconnected mid-match). */
   forceSingleSurvivor?: boolean;
   /** Settlement trigger reason (`"timeout"` preserves per-slot `alive` flags while resolving draws). */

@@ -22,7 +22,7 @@ export function isTenSlotChannel(channelType: number): boolean {
 }
 
 /** Returns true for ladder channels 120, 121 (sub_6214E5). */
-export function isLadderChannel(channelType: number): boolean {
+function isLadderChannel(channelType: number): boolean {
   return channelType === 120 || channelType === 121;
 }
 
@@ -105,7 +105,7 @@ export function writeUserSummary(
   }
 }
 
-export interface SlotAccessoryData {
+interface SlotAccessoryData {
   shorts?: Array<{ key: number; value: number }>;
   equips?: Array<{ itemId: number; paramA: number; paramB: number }>;
   flagA?: number;
@@ -379,7 +379,7 @@ export interface PlayerResultEntry {
   captainKillerSlot?: number;
 }
 
-export interface GameResultHeader {
+interface GameResultHeader {
   winTeam: number;
   isDraw: boolean;
   f1?: number;
@@ -627,7 +627,7 @@ export function fromClientGuildGrade(clientGrade: number): number {
 }
 
 /** Strictly ascending point cutoffs for guild tiers 2, 3, 4, and 5 (`GuildGrade0..4`). */
-export type GuildTierThresholds = readonly [number, number, number, number];
+type GuildTierThresholds = readonly [number, number, number, number];
 
 export const DEFAULT_GUILD_TIER_THRESHOLDS: GuildTierThresholds = [2_000, 10_000, 30_000, 100_000];
 

@@ -63,7 +63,7 @@ export async function readSmokeResponseBodyCapped(
   return new TextDecoder().decode(out);
 }
 
-export interface SmokeProbeOptions {
+interface SmokeProbeOptions {
   host: string;
   loginPort: number;
   loginUdpPort: number;
@@ -76,14 +76,14 @@ export interface SmokeProbeOptions {
   timeoutMs: number;
 }
 
-export interface SmokeCheckResult {
+interface SmokeCheckResult {
   name: string;
   ok: boolean;
   ms: number;
   detail: string;
 }
 
-export interface SmokeProbeReport {
+interface SmokeProbeReport {
   ok: boolean;
   checks: SmokeCheckResult[];
 }

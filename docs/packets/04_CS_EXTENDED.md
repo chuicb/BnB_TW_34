@@ -1,7 +1,9 @@
 # 04 — C→S TCP 封包完整規格（擴充系統 `258..394`）
 
-本文件涵蓋 `CA.exe`（TW v34）所有 **Mode 2** 的 C→S TCP 擴充封包（`PKT_GAME`，編號 **`258..394`**，合計 **114 個 Opcode**）
-，涵蓋：購物商場、背包／裝備、禮物盒、轉蛋（Gachapon）、紙條（Memo）、好友／情侶、玩家市集（UserMarket）、公會（Guild）、安全驗證、GM 指令與廣場（Square）。
+本文件涵蓋 `CA.exe`（TW v34）所有 **Mode 2** 的 C→S TCP 擴充封包（`PKT_GAME`，編號 **`258..394`**，合計 **114 個 Opcode**
+）
+，涵蓋：購物商場、背包／裝備、禮物盒、轉蛋（Gachapon）、紙條（Memo）、好友／情侶、玩家市集（UserMarket）、
+公會（Guild）、安全驗證、GM 指令與廣場（Square）。
 
 > 加上 `03_CS_GENERAL_AND_GAME.md` 的 121 個 Opcode 紀錄（120 個活躍），**全客戶端 235 筆 C→S TCP Opcode 紀錄 100%
 > 完整收錄**（**234 個活躍** + `CS 119` 未使用說明，見 `03`）。
@@ -95,7 +97,15 @@
 | `335` | `0x014F` | `5B1317`, `5BCCD0` | `u8 playerIdx`, `u32 guildId` | 請求公會基本資訊（Phase 36：依 `playerIdx` 查詢 1P/2P 最新 DB `myGrade`） |
 | `336` | `0x0150` | `5AA269`, `5AA8F7`（動態 `v24=336`） | `str userName`, `u32 pageOrId`, `u8 tab`, `u8 flag` | 瀏覽／查詢公會清單（`CFindGuildDlg`） |
 | `337` | `0x0151` | `sub_5B5B42` | `u32 guildId`, `u16 page` | 請求公會留言板／公告清單 |
-| `338` | `0x0152` | `5B62E8`, `5B64EA`, `5B8C89`, `5B8E87` | `u8 action`, `u32 guildId` ＋依 `action`：<br>`0`=`str text`（發文）<br>`1`=`u32 postId`（刪文）<br>`2`=`str title, str body`（新增公告）<br>`3`=`u32 postId`（刪公告）<br>`4`=`u32 postId, str title, str body`（編輯公告） | 公會留言板／公告操作（回覆 **`S→C 309`**；`action≤1` 重載留言板、`2..4` 觸發 `C→S 348` 重載公告）<br>（伺服器截斷：留言 **72**／公告標題 **40**／公告內文 **200** CP950 字——TW v34 客戶端欄位寬度，2026-12-12 二進位覆核：`CGuildBBSWnd` `a2[61]`=72／`CGuildNoticeDlg` 標題 `a2[61]`=40／內文 `CCtrlMultiEdit` `a2[62]`=200） |
+
+### `338`（`0x0152`）
+
+- **呼叫點**：`5B62E8`, `5B64EA`, `5B8C89`, `5B8E87`
+- **欄位（opcode 之後）**：`u8 action`, `u32 guildId` ＋依 `action`：<br>`0`=`str text`（發文）<br>`1`=`u32 postId`（刪文）<br>`2`=`str title, str body`（新增公告）<br>`3`=`u32 postId`（刪公告）<br>`4`=`u32 postId, str title, str body`（編輯公告）
+- **說明**：公會留言板／公告操作（回覆 **`S→C 309`**；`action≤1` 重載留言板、`2..4` 觸發 `C→S 348` 重載公告）<br>（伺服器截斷：留言 **72**／公告標題 **40**／公告內文 **200** CP950 字——TW v34 客戶端欄位寬度，2026-12-12 二進位覆核：`CGuildBBSWnd` `a2[61]`=72／`CGuildNoticeDlg` 標題 `a2[61]`=40／內文 `CCtrlMultiEdit` `a2[62]`=200）
+
+| Opcode | Hex | 呼叫點 | 欄位（opcode 之後） | 說明 |
+|---|---|---|---|---|
 | `339` | `0x0153` | `5B24D4/5B5`, `5B4334` | `u8 action`, `u32 guildId` ＋依 `action`：<br>`0`=`u16 cnt, cnt × str name`（核准入會）<br>`1`=`u16 cnt, cnt × str name`（拒絕入會）<br>`2`=`str name, u16 grade`（變更職位，`dword_8C59D8`：`3`=會長轉讓、`2`=副會長、`1`=幹部、`0`=成員）<br>`3`=`str name`（踢出成員） | 公會成員管理（回覆 **`S→C 300`**；核准推播 `S→C 298(1)`、踢出推播 `S→C 316`） |
 | `340` | `0x0154` | `5B882F`, `5C24AA` | `str userName`, `u32 guildId` | **申請加入公會**（`ConfirmGuildJoin` / `AlreadyRequestGuild`；回覆 **`S→C 298`**） |
 | `341` | `0x0155` | `sub_5BA0E0` | `str userName`, `u32 guildId` | **退出／解散公會**（`ConfirmQuit` / `GuildMasterCannotQuit`；回覆 **`S→C 299`**） |

@@ -204,6 +204,14 @@ function isLoginRateLimited(world: WorldState, ip: string, now: number): boolean
   return false;
 }
 
+/** 登入失敗共用尾段：記錄失敗並以 `S→C 14 (u8 2)` 婉拒；呼叫端於呼叫後 `return;`。 */
+function denyLoginWithFailure(world: WorldState, session: ClientSession, clientIp: string, now: number): void {
+  recordLoginFailure(world, clientIp, now);
+  const deny = PacketWriter.withOpcode(14, 3);
+  deny.u8(2);
+  session.send(deny);
+}
+
 function recordLoginFailure(world: WorldState, ip: string, now: number): void {
   const { loginWindowMs } = world.config.rateLimits;
   const prev = world.loginFailuresByIp.get(ip) ?? [];
@@ -913,7 +921,7 @@ export async function handleChangePassword(
 }
 
 /** S->C 10 (sub_65CE39: u8 needUpdate, [if !=0: SmartStream] — NO u32 version!). */
-export function sendServerList(world: WorldState, session: ClientSession, forceUpdate = true): void {
+function sendServerList(world: WorldState, session: ClientSession, forceUpdate = true): void {
   const p10 = PacketWriter.withOpcode(10, 3);
   if (forceUpdate) {
     p10.u8(1);
@@ -1078,10 +1086,7 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
   for (const e of entries) {
     const tok = world.getValidAuthToken(e.authKey, now);
     if (!tok) {
-      recordLoginFailure(world, clientIp, now);
-      const deny = PacketWriter.withOpcode(14, 3);
-      deny.u8(2);
-      session.send(deny);
+      denyLoginWithFailure(world, session, clientIp, now);
       return;
     }
     const cleanUid = foldAsciiLower(e.userId.trim());
@@ -1090,10 +1095,7 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
       cleanUid !== foldAsciiLower(tok.username) &&
       cleanUid !== foldAsciiLower(tok.nickname)
     ) {
-      recordLoginFailure(world, clientIp, now);
-      const deny = PacketWriter.withOpcode(14, 3);
-      deny.u8(2);
-      session.send(deny);
+      denyLoginWithFailure(world, session, clientIp, now);
       return;
     }
     if (seenAccountIds.has(tok.accountId)) {
@@ -1251,7 +1253,7 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
  * Emit the exact initial sync burst expected when entering a Channel server:
  *   S->C 263, 19, 48, 208 (BEFORE 206!), 206, 64, 196, 198, 13 (switches stage!), 78
  */
-export function sendChannelBootstrap(world: WorldState, session: ClientSession): void {
+function sendChannelBootstrap(world: WorldState, session: ClientSession): void {
   const ch = world.getChannel(session.channelId) ?? world.config.channels[0]!;
 
   // 1. S->C 263: mark Shop service ready (*(dword_8D1AC0 + 39) = 1) + fxstock hash
@@ -1333,7 +1335,7 @@ export function sendChannelBootstrap(world: WorldState, session: ClientSession):
 }
 
 /** S->C 64 (sub_61D6AF): direct SmartStream (no preceding u32 version). */
-export function sendItemCatalog(world: WorldState, session: ClientSession): void {
+function sendItemCatalog(world: WorldState, session: ClientSession): void {
   const p64 = PacketWriter.withOpcode(64, 3);
   p64.smartStream(world.itemCatalogStream.encoded);
   session.send(p64);
@@ -1507,10 +1509,7 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
     const authKey = r.u32();
     const tok = world.getValidAuthToken(authKey, now);
     if (!tok) {
-      recordLoginFailure(world, clientIp, now);
-      const deny = PacketWriter.withOpcode(14, 3);
-      deny.u8(2);
-      session.send(deny);
+      denyLoginWithFailure(world, session, clientIp, now);
       return;
     }
     const cleanUid = foldAsciiLower(userId.trim());
@@ -1519,10 +1518,7 @@ export function handleShopMarketAuth(world: WorldState, session: ClientSession, 
       cleanUid !== foldAsciiLower(tok.username) &&
       cleanUid !== foldAsciiLower(tok.nickname)
     ) {
-      recordLoginFailure(world, clientIp, now);
-      const deny = PacketWriter.withOpcode(14, 3);
-      deny.u8(2);
-      session.send(deny);
+      denyLoginWithFailure(world, session, clientIp, now);
       return;
     }
     if (seenAccountIds.has(tok.accountId)) {

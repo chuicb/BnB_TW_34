@@ -19,7 +19,7 @@ import { hasUnencodableCp950 } from "../codec/cp950.ts";
 export const MAX_U32 = 0xffffffff;
 /** Current SQLite schema/migration version recorded in `schema_meta(key='schema_version')`. */
 export const SCHEMA_VERSION = 3;
-export const ARGON2_HASH_OPTIONS = { algorithm: "argon2id", memoryCost: 4096, timeCost: 1 } as const;
+const ARGON2_HASH_OPTIONS = { algorithm: "argon2id", memoryCost: 4096, timeCost: 1 } as const;
 /** Default maximum memos stored per character inbox (`C->S 300` & `adminCli send-memo`). */
 export const MAX_MEMOS_PER_CHAR = 100;
 /** Default maximum active unclaimed gifts per character (`S->C 204` count is `u8`, max 255). */
@@ -100,7 +100,7 @@ export interface InventoryRow {
   flags: number;
 }
 
-export interface MacroRow {
+interface MacroRow {
   char_id: number;
   slot_idx: number;
   item_id: number;
@@ -121,7 +121,7 @@ export interface GiftRow {
   created_at: number;
 }
 
-export interface MemoRow {
+interface MemoRow {
   id: number;
   to_char_id: number;
   from_char_id: number;
@@ -159,7 +159,7 @@ export interface GuildRow {
   created_at: number;
 }
 
-export interface GuildPostRow {
+interface GuildPostRow {
   id: number;
   guild_id: number;
   is_notice: number;
@@ -170,7 +170,7 @@ export interface GuildPostRow {
   created_at: number;
 }
 
-export interface GuildRequestRow {
+interface GuildRequestRow {
   guild_id: number;
   char_id: number;
   nickname: string;
@@ -195,7 +195,7 @@ export interface MarketListingRow {
   created_at: number;
 }
 
-export interface CouponRow {
+interface CouponRow {
   code: string;
   item_id: number;
   quantity: number;
@@ -205,14 +205,14 @@ export interface CouponRow {
   expires_at: number;
 }
 
-export interface CouponRedemptionRow {
+interface CouponRedemptionRow {
   code: string;
   account_id: number;
   username: string | null;
   redeemed_at: number;
 }
 
-export interface GameDatabaseOptions {
+interface GameDatabaseOptions {
   seedWelcomeCoupon?: boolean;
   welcomeCoupon?: {
     code?: string;
@@ -231,7 +231,7 @@ export interface GameDatabaseOptions {
   busyTimeoutMs?: number;
 }
 
-export interface DbIntegrityReport {
+interface DbIntegrityReport {
   ok: boolean;
   integrity: string[];
   foreignKeyViolations: number;
@@ -240,7 +240,7 @@ export interface DbIntegrityReport {
   pageSizeBytes: number;
 }
 
-export interface MaintenanceSummary {
+interface MaintenanceSummary {
   marketReclaimed: number;
   expiredItemsPruned: number;
   expiredGiftsPruned: number;

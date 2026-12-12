@@ -1,12 +1,16 @@
 # 09 — 伺服器重寫架構筆記（TypeScript 7.1 + Bun 1.4.5 + SQLite）
 
-> **逐輪稽核戳記已移至 [`../AUDIT_LOG.md`](../AUDIT_LOG.md) §B**（`#82`–`#152`，按時間倒序）。本頁僅保留：H1 說明、Phase 更正註記與第 1–5 節架構筆記。現行驗證數值見 `../../README.md` 與 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 統計總覽／§H。
+> **逐輪稽核戳記已移至 [`docs/AUDIT_LOG.md`](../audit/PACKET09_STAMPS.md) §B**（`#82`–`#152`，按時間倒序）。本頁僅保留：H1
+> 說明、Phase 更正註記與第 1–5 節架構筆記。現行驗證數值見 `../../README.md` 與 [`docs/EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md)
+> 統計總覽／§H。
 
-> **Phase 173 更正：** 下列歷史紀錄中若把 SC 173／182 寫成 `(allocated ItemAttr ID, incoming box ID)` 或將 CS 134
+> **Phase 173 更正：** 下列歷史紀錄中若把 SC 173／182 寫成 `(allocated ItemAttr ID, incoming box ID)` 或將 CS
+> 134
 > 類型界限定為 250，均已被 client sender/receiver 比對推翻；正確為 `(itemType <116, allocated boxId <250)`，見
 > `../SERVER_AUDIT.md` 第 27–28 項。
 
-> **Phase 169 更正：** 以下歷史稽核紀錄若將 CS 122 接到 SC 184、CS 124 接到 SC 149，或將 CS 129 視為 SC 157 packed-slot，
+> **Phase 169 更正：** 以下歷史稽核紀錄若將 CS 122 接到 SC 184、CS 124 接到 SC 149，或將 CS 129 視為 SC 157
+> packed-slot，
 > 均已被新證據推翻。現況及伺服器端權威競速／地面邊界驗證，請以 `../SERVER_AUDIT.md` 第 21 項及封包文件為準。
 
 本文件原為 **TypeScript 7.1 + Bun 1.4.5 + `bun:sqlite`** 重寫 `BnB TW v34` 伺服器的實作藍圖與防雷手冊。
@@ -445,7 +449,8 @@
 
 ## 1. 服務拓樸與埠口配置
 
-客戶端透過 `multisvr.ssd`（16 個端點）連線登入伺服器，後續透過 `S→C 7` / `S→C 373` 取得目標 IPv4 (`u32`) 與 Port (`u16`) 並建立第二條
+客戶端透過 `multisvr.ssd`（16 個端點）連線登入伺服器，後續透過 `S→C 7` / `S→C 373` 取得目標 IPv4 (`u32`) 與 P
+ort (`u16`) 並建立第二條
 TCP 連線（雙 Socket 熱切換，見 `01` §2）。
 
 在單一 Bun 程序內即可同時啟動多個監聽器：
@@ -459,7 +464,8 @@ TCP 連線（雙 Socket 熱切換，見 `01` §2）。
 | **Square TCP** | TCP | `3842` | 祕密花園廣場（批次移動、水球、骨牌、廣場 PK） |
 | **Game UDP Relay** | UDP | `3850` | 8-byte `[headerA][headerB]` 封裝之 P2P Relay 轉發與 `type=4` keep-alive |
 
-> **本機測試提示**：`multisvr.ssd` 為 `ssi1` zlib 格式，開發階段可另建指向 `127.0.0.1:3838` 的測試版 `multisvr.ssd`（保留原檔備份），並於
+> **本機測試提示**：`multisvr.ssd` 為 `ssi1` zlib 格式，開發階段可另建指向 `127.0.0.1:3838` 的測試版 `multisvr.ssd`
+> （保留原檔備份），並於
 > `S→C 7` 回傳可達 IP（注意確認 `u32` 位元組序與客戶端 `inet_ntoa` 慣例一致）。
 
 ---
@@ -467,39 +473,51 @@ TCP 連線（雙 Socket 熱切換，見 `01` §2）。
 ## 2. 編碼與加密實作要點（必讀防雷）
 
 1. **Mode 0 `Connect` 不加密、無 `u16 opcode`**：
-   - 連線建立後伺服器主動送出 Mode 0 幀（Lead Byte 低位元組指示 Mode 0），首 byte 為 `0x00`，`serverVersion` 必須為 **`34`**。
+   - 連線建立後伺服器主動送出 Mode 0 幀（Lead Byte 低位元組指示 Mode 0），首 byte 為 `0x00`，`serverVersion`
+     必須為 **`34`**。
    - `sessionKey` 以原值寫入，**不可**預先遮罩；設定後 `sendSeq` 與 `recvSeq` 維持既有遞增邏輯。
 2. **收發 Mode 不對稱**：
    - 客戶端 **C→S 全部走 Mode 2**（2-byte length `L ^ 0xA569` + XOR-CBC + 尾 1-byte `CRC8(seq, P)`）。
-   - 伺服器 **S→C 連線後走 Mode 3**（4-byte length `L ^ 0x96CA5395` + XOR-CBC + 尾 1-byte `CRC8(seq, P)`）；收到
-     `Connect` 時 `sub_66163D` 即呼叫 `CPacketSocket::sub_724E70(sock, 3)` 切換至 Mode 3（`sub_626F1D` 於 `S→C 2`
+   - 伺服器 **S→C 連線後走 Mode 3**（4-byte length `L ^ 0x96CA5395` + XOR-CBC + 尾 1-byte `CRC8(seq, P)`）；
+     收到
+     `Connect` 時 `sub_66163D` 即呼叫 `CPacketSocket::sub_724E70(sock, 3)` 切換至 Mode 3（`sub_626F1D` 於
+     `S→C 2`
      與 `S→C 1` 間再次重申）。
 3. **CRC-8 計算對象**：
    - 一律對**解密後的明文 payload `P`**（仍含欄位 XOR-BE 編碼）計算 `CRC8(seq, P)`，多項式 `0x07`（MSB-first）。
-   - 上線前務必以 `01_TRANSPORT_AND_CRYPTO.md` §10 的 **TV1～TV7** 撰寫 `bun test` 單元測試驗證 100% 位元組一致！
+   - 上線前務必以 `01_TRANSPORT_AND_CRYPTO.md` §10 的 **TV1～TV7** 撰寫 `bun test` 單元測試驗證 100%
+     位元組一致！
 4. **字元編碼 CP950（Big5）**：
-   - `CA.exe` TW v34 使用 Windows Code Page 950（`sub_653B88`）。字串長度前綴為 `u16` 位元組數（含/不含 NUL 請嚴格依 `01` §6
+   - `CA.exe` TW v34 使用 Windows Code Page 950（`sub_653B88`）。字串長度前綴為 `u16` 位元組數（含/不含 NUL
+     請嚴格依 `01` §6
      `R_str`/`W_str` 規格）。
    - 建議在 Bun 中使用 `iconv-lite` 或預編譯 Big5/CP950 查表，避免 UTF-8 導致繁體中文亂碼或截斷。
 5. **64-bit `u64` 與 `raw` 規則**：
    - `u64` 採 `XOR 0x71B18589`（詳見 `01` §6，切勿只看 Hex-Rays 忽略 `edx`）。
-   - `SmartStream` 封包（`S→C 1, 2, 10, 51, 61, 64, 65, 66, 192, 201, 206, 207`）需原樣回傳 `u32 len + raw(len)`；
+   - `SmartStream` 封包（`S→C 1, 2, 10, 51, 61, 64, 65, 66, 192, 201, 206, 207`）需原樣回傳
+     `u32 len + raw(len)`；
      若不需更新 `.ssd`，`192 / 2 / 1 / 51` 直接送 `u8 0` 即可。
 6. **TW v34 條件旗標（`CNewConfig`）**：
-   - **啟用 (`true`)**：`HasFlag(8)` 徽章/戰績、`HasFlag(13)` 自訂稱號、`HasFlag(17)` 轉蛋/購物車、`HasFlag(23)` 玩家市集、
-     `HasFlag(30)` 公會系統、`HasFlag(36)` 廣場、`HasFlag(46)` 延伸數值、`HasFlag(64)` 模式16掉寶、`IsNation(8)` 台灣。
-   - **停用 (`false`)**：`HasFlag(5)`、`HasFlag(11)`、`HasFlag(18)`、`HasFlag(25)`、`HasFlag(32)`、`HasFlag(34)`、
-     `HasFlag(37)`（**勿送 S→C `67`！**）、`HasFlag(56)`（中途觀戰）、`HasFlag(58)`、`IsNation(1/2/4)`（KR/JP/CN 欄位一律省略）
+   - **啟用 (`true`)**：`HasFlag(8)` 徽章/戰績、`HasFlag(13)` 自訂稱號、`HasFlag(17)` 轉蛋/購物車、
+     `HasFlag(23)` 玩家市集、
+     `HasFlag(30)` 公會系統、`HasFlag(36)` 廣場、`HasFlag(46)` 延伸數值、`HasFlag(64)` 模式16掉寶、
+     `IsNation(8)` 台灣。
+   - **停用 (`false`)**：`HasFlag(5)`、`HasFlag(11)`、`HasFlag(18)`、`HasFlag(25)`、`HasFlag(32)`、
+     `HasFlag(34)`、
+     `HasFlag(37)`（**勿送 S→C `67`！**）、`HasFlag(56)`（中途觀戰）、`HasFlag(58)`、
+     `IsNation(1/2/4)`（KR/JP/CN 欄位一律省略）
      。
 7. **反作弊與 NMCO**：
-   - `S→C 322` / `C→S 363`（GameGuard）由伺服器主動發起；私有／開發測試伺服器若不主動發送 `S→C 322`，客戶端不會阻塞於挑戰流程。
+   - `S→C 322` / `C→S 363`（GameGuard）由伺服器主動發起；私有／開發測試伺服器若不主動發送 `S→C 322`，
+     客戶端不會阻塞於挑戰流程。
    - `nmco3.dll`（Nexon Messenger）為獨立外部行程通訊，非核心遊戲 TCP 協定必要條件。
 
 ---
 
 ## 3. 分階段實作路線圖（MVP → 完整版）
 
-> 本節為早期實作規劃（Phase 151 之前制定），保留作為流程對照；四個階段的功能已於 2026-12-05 前全部實作並通過測試（見上方「實作狀態同步」區塊；目前狀態以
+> 本節為早期實作規劃（Phase 151 之前制定），保留作為流程對照；四個階段的功能已於 2026-12-05
+> 前全部實作並通過測試（見上方「實作狀態同步」區塊；目前狀態以
 > `docs/EXHAUSTIVE_INVENTORY.md` 與程式碼為準）。
 
 ### Phase 1：可進入選服與大廳（Vertical Slice 1）
@@ -529,32 +547,40 @@ TCP 連線（雙 Socket 熱切換，見 `01` §2）。
 ### Phase 2：大廳聊天、開房與準備室（Vertical Slice 2）
 - 聊天：`C→S 16` → `S→C 20`；密語 → `S→C 22/23`；等待清單 `C→S 79` → `S→C 69`。
 - 開房／進房：`C→S 75/76/77` → `S→C 82/83/84` + 大廳廣播 `S→C 87`（移除 `S→C 88`）。
-- 槽位同步：`S→C 103`（`CSetPlayerOnPreparePacket`）、`S→C 104`（離房）、`S→C 136`（Host；TW v34 `CSessionStage`
-  dispatch `u8 hostSlot` → `sub_62A5B7`，僅 Game/Prepare/Exchange 鏈可達，準備室生效；伺服器亦送 `S→C 105` 切換
+- 槽位同步：`S→C 103`（`CSetPlayerOnPreparePacket`）、`S→C 104`（離房）、`S→C 136`（Host；TW v34
+  `CSessionStage`
+  dispatch `u8 hostSlot` → `sub_62A5B7`，僅 Game/Prepare/Exchange 鏈可達，準備室生效；伺服器亦送 `S→C 105`
+  切換
   `PRE_Bt_Start`）。
 - 準備／換隊／換角／選圖：`C→S 85/87/88/86` → `S→C 107/108/109/111`。
 
 ### Phase 3：核心對戰循環與 UDP Relay（Vertical Slice 3）
-- 開局：`C→S 93` → `S→C 115`（切入 `CGameStage`）→ 等待全員 `C→S 130 (u8 1)` → `S→C 137`（含 `randSeed`、秒數時限與 UDP
+- 開局：`C→S 93` → `S→C 115`（切入 `CGameStage`）→ 等待全員 `C→S 130 (u8 1)` → `S→C 137`（含 `randSeed`、
+  秒數時限與 UDP
   Relay `ip:port` + 10 槽 Peer 清單）。
 - 移動：`MTUDPBase` 8-byte relay 轉發 P2P `CSendPacketUDP` ops `0..4`。
-- 戰鬥：`C→S 107` 放泡 → `S→C 140`；`C→S 109` 引爆 → `S→C 139/141`；`C→S 108` 踢泡 → `S→C 142`；`C→S 110` 推箱 →
+- 戰鬥：`C→S 107` 放泡 → `S→C 140`；`C→S 109` 引爆 → `S→C 139/141`；`C→S 108` 踢泡 → `S→C 142`；`C→S 110`
+  推箱 →
   `S→C 143`；`C→S 111/112` 撿/燒道具 → `S→C 144/145`；`C→S 113` 包泡/救援/死亡 → `S→C 147`。
-- 結算與回歸：判定單隊存活／時間到 → `S→C 151`（`GameResultData`，更新 SQLite EXP/Lucci/戰績）→ `S→C 156`（回 `CPrepareStage`）。
+- 結算與回歸：判定單隊存活／時間到 → `S→C 151`（`GameResultData`，更新 SQLite EXP/Lucci/戰績）→ `S→C 156`（回
+  `CPrepareStage`）。
 
 ### Phase 4：經濟、社交與進階模式
 - **商場與背包**：`C→S 272..286` ↔ `S→C 191, 196, 199, 200, 203, 204, 205, 212, 255`。
-- **MyInfo / 紙條 / 情侶**：`PUserInfoResult` (`S→C 73`)、`Memo` (`300..303` ↔ `242..246`)、`Couple` (`307..309` ↔ `250..254`)。
+- **MyInfo / 紙條 / 情侶**：`PUserInfoResult` (`S→C 73`)、`Memo` (`300..303` ↔ `242..246`)、`Couple` (
+  `307..309` ↔ `250..254`)。
 - **公會系統**：`C→S 335..356` ↔ `S→C 292..316`。
 - **交易室 / 玩家市集**：`CExchangeStage` (`128..132`)、`CUserMarketStage` (`328..333` ↔ `281..291`)。
 - **祕密花園廣場**：`CSquareStage` (`366..394` ↔ `327..355, 375..380`)。
-- **特殊模式元件**：Captain、Survival、StageClear、Bula、RabbitCatch、AIBattle、Timebomb (`S→C 186`)、`CNetSyncMan` (`178..180`)。
+- **特殊模式元件**：Captain、Survival、StageClear、Bula、RabbitCatch、AIBattle、Timebomb (`S→C 186`)、`CNetSyncMan`
+  (`178..180`)。
 
 ---
 
 ## 4. `bun:sqlite` 資料表設計（WAL 模式）
 
-> 本節為實作前的設計草稿（MVP 子集），實際綱要見 `server/src/db/schema.sql`（2026-12-10 共 18 張表 = 17 張領域表 + `schema_meta`）：
+> 本節為實作前的設計草稿（MVP 子集），實際綱要見 `server/src/db/schema.sql`（2026-12-10 共 18 張表 = 17
+> 張領域表 + `schema_meta`）：
 > `accounts`、`characters`、`inventory`、`macros`、`gifts`、`memos`、`couples`、`guilds`、`guild_posts`、
 > `guild_requests`、`market_listings`、`coupons`、`coupon_redemptions`、`quests`、`reports`、`basket_items`、
 > `qmark_daily`（外加 `schema_meta`）。下列僅展示核心表的欄位設計，其餘表之欄位以 `schema.sql` 為準。

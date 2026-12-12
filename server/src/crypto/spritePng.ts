@@ -13,7 +13,7 @@
  */
 import { deflateSync, inflateSync } from "node:zlib";
 
-export type SpriteV2Encoding = "bgr24-rle" | "rgb565-rle" | "empty";
+type SpriteV2Encoding = "bgr24-rle" | "rgb565-rle" | "empty";
 
 export interface SpriteV2Atlas {
   /** 0-based atlas index inside the sprite container. */
@@ -30,7 +30,7 @@ export interface SpriteV2Atlas {
   encoding: SpriteV2Encoding;
 }
 
-export interface SpriteV2Frame {
+interface SpriteV2Frame {
   /** 0-based frame index. */
   index: number;
   /** Anchor / hotspot X offset (`i32[0]`). */
@@ -79,7 +79,7 @@ export interface DecodedRgbaImage {
   rgba: Uint8Array;
 }
 
-export interface ParsedOggVorbisHeader {
+interface ParsedOggVorbisHeader {
   channels: number;
   sampleRate: number;
   bitrateMax: number;
@@ -529,14 +529,14 @@ export function decodeSpriteV2Frame(
   return { width: frame.width, height: frame.height, rgba: out, frame };
 }
 
-export interface SpriteV2SheetOptions {
+interface SpriteV2SheetOptions {
   /** Number of columns in the sprite sheet grid (default: `Math.min(frameCount, 8)`). */
   cols?: number;
   /** Transparent pixel padding between cells (default: `1`, range `0..32`). */
   padding?: number;
 }
 
-export interface DecodedSpriteV2Sheet extends DecodedRgbaImage {
+interface DecodedSpriteV2Sheet extends DecodedRgbaImage {
   cols: number;
   rows: number;
   cellWidth: number;
@@ -698,7 +698,7 @@ export function encodeRgbaToPng(width: number, height: number, rgba: Uint8Array)
   return out;
 }
 
-export interface ApngFrameInput {
+interface ApngFrameInput {
   rgba: Uint8Array;
   /** Frame delay numerator (default: `delayMs` option, e.g. `100`). */
   delayNum?: number;
@@ -706,7 +706,7 @@ export interface ApngFrameInput {
   delayDen?: number;
 }
 
-export interface ApngEncodeOptions {
+interface ApngEncodeOptions {
   /** Default per-frame delay in milliseconds when `frame.delayNum` is omitted. Default `100` (10 fps). */
   delayMs?: number;
   /** Number of animation loops (`0` = infinite loop). Default `0`. */
@@ -1057,7 +1057,7 @@ export function scaleRgbaNearest(img: DecodedRgbaImage, scale: number): DecodedR
  * emote sprites, extracted verbatim from `dbl_8C6D20` (`0x008C6D20`, 3×9 `float64`; used by
  * `CDataI16Character::sub_61EE6C` and `CDataI16Avatar::sub_61E47A`).
  */
-export interface BnbPlayerColor {
+interface BnbPlayerColor {
   readonly index: number;
   readonly name: string;
   readonly aliases: readonly string[];

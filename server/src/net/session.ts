@@ -23,7 +23,7 @@ export interface ExchangeOffer {
   confirmed: boolean;
 }
 
-export interface PendingCoupleProposal {
+interface PendingCoupleProposal {
   fromCharId: number;
   fromPlayerIdx: number;
   fromName: string;
@@ -31,7 +31,7 @@ export interface PendingCoupleProposal {
   ringType: number;
 }
 
-export interface PendingGuildInvite {
+interface PendingGuildInvite {
   guildId: number;
   fromCharId: number;
   fromName: string;

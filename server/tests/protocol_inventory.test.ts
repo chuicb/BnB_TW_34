@@ -136,6 +136,10 @@ test("Phase 187: S->C opcode inventory is complete (331 documented + 54 empty li
     for (const m of text.matchAll(/`(\d{1,3})`（`[0-9A-Za-z]/g)) {
       documented.add(Number(m[1]!));
     }
+    // Heading sections produced from oversized table rows (`### `NN`（`0xXXXX`）`).
+    for (const m of text.matchAll(/^### `(\d{1,3})`/gm)) {
+      documented.add(Number(m[1]!));
+    }
   }
   // Declared empty slots: the single 54-entry comma/range list in 00_INDEX.
   const index = read("docs/packets/00_INDEX.md");
@@ -186,7 +190,8 @@ test("Phase 188: router gating sets ⊆ documented C→S opcodes + service/auth 
   const doc04 = read("docs/packets/04_CS_EXTENDED.md");
   const d3Low = [...doc03.matchAll(/^### `(\d+)`/gm)].map((m) => Number(m[1])).filter((n) => n <= 47).length;
   const d3High = [...doc03.matchAll(/^### `(\d+)`/gm)].map((m) => Number(m[1])).filter((n) => n >= 64 && n <= 159).length;
-  const d4Rows = [...doc04.matchAll(/^\| `(\d+)` \|/gm)].length;
+  const d4Rows =
+    [...doc04.matchAll(/^\| `(\d+)` \|/gm)].length + [...doc04.matchAll(/^### `(\d+)`/gm)].length;
   expect(d3Low).toBe(31);
   expect(d3High).toBe(90); // 89 active + reserved CS 119 (documented as unused)
   expect(d4Rows).toBe(114);
@@ -268,6 +273,7 @@ test("Phase 190: every opcode cross-reference in packets/03..07 points at a docu
   const [d3, d4] = csDocs;
   for (const m of d3!.matchAll(/^### `(\d+)`/gm)) csDocumented.add(Number(m[1]));
   for (const m of d4!.matchAll(/^\|\s*`(\d+)`\s*\|/gm)) csDocumented.add(Number(m[1]));
+  for (const m of d4!.matchAll(/^### `(\d+)`/gm)) csDocumented.add(Number(m[1]));
   const scFiles = ["05_SC_CONNECT_AND_COMMON.md", "06_SC_LOBBY_ROOM_GAME.md", "07_SC_SHOP_TRADE_MARKET_SQUARE.md"];
   const scDocumented = new Set<number>([0]); // Connect
   const expandCell = (cell: string): number[] => {
@@ -288,6 +294,7 @@ test("Phase 190: every opcode cross-reference in packets/03..07 points at a docu
     for (const m of text.matchAll(/^\s*-\s+\*\*`(\d{1,3})`/gm)) scDocumented.add(Number(m[1]!));
     for (const m of text.matchAll(/\|\s*`(\d{1,3})`\s*\|/gm)) scDocumented.add(Number(m[1]!));
     for (const m of text.matchAll(/`(\d{1,3})`（`[0-9A-Za-z]/g)) scDocumented.add(Number(m[1]!));
+    for (const m of text.matchAll(/^### `(\d{1,3})`/gm)) scDocumented.add(Number(m[1]!));
   }
   for (const name of ["03_CS_GENERAL_AND_GAME.md", "04_CS_EXTENDED.md", ...scFiles]) {
     const text = read(`docs/packets/${name}`);

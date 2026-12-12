@@ -1,0 +1,172 @@
+<!-- 拆分自 `docs/EXHAUSTIVE_INVENTORY.md` §F（有疑慮項目逐一回驗）。索引見 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md)。 -->
+
+> 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) §F（有疑慮項目逐一回驗）。本文「本文件」皆指原文（即該索引檔）。
+
+## F. 有疑慮項目（本次逐一回到 `CA.exe.c` 重驗）
+
+### F-1. `C→S 157` — 原文件稱 `u16 mySlot`（未經查證），router 誤標為 FPS/NAT
+- 二進位查驗：`sub_50D681`（實體連續 `0xC`=12 次判定卡住、且卡住逾 `0x2710` ms）送
+  `u16 0, u16 sub_62BECD(dword_8D1814, 0), u16 slotIdx`；`sub_50F769`（立於阻擋磚格逾 `0x2710` ms；`v16={x, y}`
+  寫入有序集合）送 `u16 1, u16 sub_62BECD(dword_8D1814, 0), u16 slotIdx, u16 count, count × (u16 x, u16 y)`。
+- `sub_62BECD(ctx, idx)` = `sub_438F32(ctx + 12*idx + 368)`，`ctx` = `dword_8D1814` = `CFxContext` 單例（
+  `Ctor` 設入，2 個 12-byte 反作弊保護值於 `+368`，三方影子校驗：`P[5] == *this`、`P[6] == *(this+4)`、`u16 checksum`）。**不是
+  mySlot**。
+- `sub_720A60` = `u16/i16` writer（`docs/packets/01 §序列化` 已列）。
+- **處置**：`docs/03 §157` 重寫（含 `0x2710`、`0xC`、`count` 來源 `+88` per-slot 結構、`(u16 x, u16 y)` 磚格座標上下界）；
+  `router.ts` 將 `157` 自 telemetry 群組拆出並註解「客戶端權威、無需對帳」；`SERVER_AUDIT #7` 移出 telemetry 列表並記錄 payload。
+
+### F-2. `docs/packets/04 §304` — KR 專用標注缺漏
+- 二進位查驗：C→S 304 送出點 `CLobbyStage::sub_4EF2D0`（L212387）於 `sub_655101(1) != 0`（`IsNation(KR)`）
+  時送**空
+  payload**；TW（Nation=8）不送。router 以 NO-OP 處理（避免偽造 `S→C 224`）。
+- **處置**：文件列補 `IsNation(1)` KR 專用註記。
+
+### F-3. `docs/packets/06` 元件 dispatch 表 — AIBattle/Practice/Tutorial 列不完整
+- 逐函式重驗 `sub_562BF4`（AIBattle）、`sub_53BCD5`（Practice）、`sub_5748A7`（Tutorial）、`sub_5494BF`
+  （StageClear）、
+  `sub_540F3C`（Survival）、`sub_531A9F`（CBula）、`sub_537D61`（Event2004）、`sub_55E652`（RabbitCatch）：
+  - **AIBattle**：`106/139/140/142/143/144/145/174/272/279` → 各自 handler；**`141` 三元件皆無 handler**（
+    `CGameStage` 本體 `sub_518882` 先處理後廣播）。舊列只列 `106/272/279`，已補全。
+  - **Practice**：`139/140/142/143/144/147/149/162/174/184`；**`141`/`145` 無 handler**（舊
+    FINAL_AUDIT_REPORT 誤列 `145`、漏 `143/144`，本次一併修正）。
+  - **Tutorial**：`139/140/142/143/144/145/174`；**`141` 無 handler**。
+  - 其餘六元件與既有文件完全一致，無誤。
+- `LABEL_81` broadcast 語義重驗：`Block[7]=0; sub_5FD97C(dword_9195CC, Block);` → 元件鏈 complete-object
+  `vt[+36]`（slot 9）→ `CSessionStage::sub_4D9538`；**返回值不抑制其他元件**；`148/151/152/154/156/157/159` 與
+  `161..183`（除 `174/184`）`break` 不廣播；`142..145,149,174,184` 廣播（與 op 列一致）。
+- **處置**：`docs/06` 三列重寫；修復 row 206 多餘結尾 pipe（pipe 審計回到 4 欄）；`FINAL_AUDIT_REPORT` Practice
+  清單更正。
+
+### F-4. `docs/packets/08` L61 — Keep-Alive 列疑似過期
+- 二進位查驗 `CUDPPeerManBase::sub_6760F3`：`*(this + 489) = timeGetTime()`，完全一致；文件非過期。
+- **處置**：無需變更（確認非缺陷並記錄）。
+
+### F-5. `docs/packets/04 §379/§380` 的 `u16 mySlot`
+- 他作：廣場 PK 互動封包（`sub_5EBA2C`/`sub_5EF20B`）；`mySlot/targetSlot` 語義正確。
+- **處置**：無需變更。
+
+### F-6. `tests/protocol_inventory.test.ts` 註解 `// 234 active/documented + unused CS 119`
+- 與 `235 = 234 active + 1 unused（119）` 一致；測試提取邏輯以本次修改後的 docs 重模擬（Python regex 等價）
+  通過：**documented = cases = 235**。
+
+### F-7. `FINAL_AUDIT_REPORT.md` — Practice dispatch 清單
+- 舊列：`139/140/142/145/147/149/162/174/184 …` → 新列：`139/140/142/143/144/147/149/162/174/184（141/145 無 handler）`
+  。已修正。
+
+### F-8. `docs/packets/09` — 「建議目錄結構」與「建議 schema」過期
+- 「建議專案目錄結構」列出不存在的 `net/udpProbe.ts`、`net/udpRelay.ts`、`handlers/login/`、`tests/crypto.test.ts`；
+  **已改寫為
+  2026-12-10 實際配置**（`net/udp.ts`、flat handlers、三個測試檔）。
+- 「建議 bun:sqlite 資料表設計」為 MVP 子集草稿；已加註實際 `schema.sql`（18 張表：17 領域表 + `schema_meta`）清單。
+
+### F-9. `docs/00_INDEX` C→S 覆蓋數 `234`（與 router/docs 不一致）
+- 實測：docs/03 有 121 標題（31 + 90 = 31 + 89 active + `CS 119` 未使用說明），docs/04 114 列 →
+  **235**（protocol_inventory.test.ts 同向斷言）。
+- **處置**：`00_INDEX`、`04_CS_EXTENDED` 引言、`PACKET_PROTOCOL.md` 全改為 235（234 活躍 + `CS 119`；0 缺漏）。
+
+### F-10. `docs/packets/01` §8.1–8.2、op `73`/`152`/`186` 等
+- Phase 177 已二進位重結 + RTTI 覆核；本次 spot check（17 stage complete-object vftable `+184`、component `vt[+36]`
+  清單）與結論一致，無新偏差。
+
+### F-11. 元件 vftable 計數口徑（`14` vs `15`）
+- 二進位查驗（`using guessed type` vftable 符號）：complete-object vftable 共 **14 個** = base `CComponent`（
+  `0x80B4AC`）＋ 13 個派生模式元件（`CBonus` `0x80B524`、`CKart` `0x80C5F4`、`CBula` `0x80B5BC`、`CEvent2004`
+  `0x80BF44`、`CRabbitCatch` `0x81020C`、`CSurvival` `0x80CE64`、`CHedgehog` `0x80C1D4`、`CCaptain`
+  `0x80BA7C`、`CTimebomb` 主要 `0x80D3C4`、`CStageClear` `0x80DE64`、`CPractice` `0x80C994`、`CTutorial`
+  `0x8114EC`、`CAIBattle` `0x81056C`）；外加 `CTimebombComponent` `+12` subobject vftable `0x80D3B0`（RTTI
+  COL `offset=12`）→ **15 個元件 vftable**。與 `FINAL_AUDIT_REPORT.md`（「RTTI enumerates all 15 component
+  vftables」）及 `docs/packets/06` op-152 列一致。
+- **處置**：`docs/packets/06` 引言「14 個 `CComponent` 模式元件」→「13 個 `CComponent` 模式元件（derived：…；連 base
+  `CComponent` 共 14 個 complete-object vftable，加 `CTimebombComponent` `+12` subobject vftable 共 15 個元件
+  vftable）」；`docs/packets/00_INDEX.md` 同項計數 `14 → 13`。
+
+### F-12. `docs/packets/09` 與 `docs/00_INDEX` / `PACKET_PROTOCOL.md` 文件計數陳舊
+- 實測：`router.ts` 共 `235` 個 `case` 標籤（unique）；`withOpcode(N)` 唯一字面量 `189`；`server/` `BNB_*` **runtime
+  讀取**共 `51` 項（與 README env 表逐一對應，`src 而 README 缺` = 空）；`externalConfig.ts` `ALLOWED_SERVER_KEYS` =
+  **33** 項（README 與 09 文件原稱 `32`；`metricsToken` 仍僅限環境變數）。
+- 注意：`BNB_ANIM_TICK_MS` / `BNB_ITEM_ANIM_TICKS` / `BNB_PLAYER_COLORS` 為 `packSubformats.ts` /
+  `spritePng.ts` 匯出之 **TS 常數**（非環境變數，無需列入 env 表）。
+- **處置**：09 文件 `228 case → 235`、`187 withOpcode → 189`、`50 項 BNB_* → 51`、`32 項 → 33 項`；`docs/00_INDEX`
+  與 `PACKET_PROTOCOL.md` 中 doc-09 描述改為「重寫架構筆記（含 Schema 實際清單與目錄結構）」；09 §3 標題加註「歷史規劃，已全數實作」；09 §4
+  `schema.sql` 計數註 `17 張表 → 18 張表 = 17 領域表 + schema_meta`。
+
+### F-13. `sub_518A17`（op `152` 元件分派）返回值恆 `false`
+- 二進位查驗（`L248675`）：`for (result = v5 != v4; v5 != v4; result = v5 != v4)` — 迴圈結束時 `v5 == v4`
+  （哨兵
+  `this+3798`），故 `result` 恆為 `false`；遍歷元件鏈 `i[2]` 對每個元件 `vt[+100] == opcode` 相符者呼叫 `vt[+96]`
+  （slot 25 /
+  24）。
+- 呼叫點 `CGameStage::sub_524A9A` `case 152`（`L258413`）**忽略返回值**（`break` 直接返回）；TW v34 無元件 id==1
+  52 →
+  `vt[96]` 從不觸發；slot `+96` 亦僅三式有實質函式（皆僅讀 3..4 bytes 且三元件 id 皆非 152）。
+- **處置**：op `152` 端對端為徹底 no-op，與文件一致；無需變更。
+
+### F-14. `docs/packets/03` §137 — 「回報本機 UDP 端點／NAT 資訊」標注錯誤（`C→S 137`）
+- 二進位查驗：`sub_5FB44C`（`L446664`；docs 原標 `L446669`，函式起點誤）建 op `137` 封包（`u16 param` + `raw(24)`）。
+  **全 8
+  個呼叫點**（`L273224`／`L273290`／`L276820`／`L276886`＝StageClear 靈魂來源掃描，`param=1/2`；`L307292` Bula
+  `param=9`；`L307317` `CEvent2004Component` `param=14`；`L307682` 通用事件 `param=v27[0]`；`L315463`
+  `CMapActionRabbitCreate` `param=10`）payload 皆為**地圖／事件／物件生成結果**（`LOWORD/HIWORD` 像素座標
+  `40*tile[+39]`、
+  物件 id、隨機生成槽位），**無任何網路端點／NAT 欄位**。S→C `137`（`sub_51DE10`）與 C→S `137` 為獨立方向的同號 o
+  pcode，勿混淆。
+- **處置**：`docs/03 §137` 重寫為「地圖／物件生成回報」；`router.ts` 註解原稱「NAT reports」，同步更正為 spawn
+  /UDP-peer
+  正確分類（**行為不變**：仍為靜默 NO-OP；生成為伺服器權威，client 上報無需消費）；`EXHAUSTIVE_INVENTORY` §A 對應列
+  同步；`SERVER_AUDIT #7`
+  措辭同步。**未驗證**：`param` 完整列舉（僅確認已知呼叫點之值）；S→C `127`（移除 UDP Peer）私服**不發送**——Relay 同
+  房間綁定＋TTL sweep 已能剪枝端點，
+  且 `sub_676292` 僅設 dead 標記、不清 endpoint，是否跨局重用 slot 未實機驗證，不在無實機驗證下注入新封包。
+
+
+### F-15. `normIp` 未處理 IPv4-mapped IPv6 的十六進位雙元組形式（UDP relay 雙綁定受害）
+- 問題：部分 socket API 會以 `::ffff:hhhh:hhhh` 書寫 IPv4-mapped 位址（如 `::ffff:7f00:1` = `127.0.0.1`）；原 `normIp`
+  僅剝去 `::ffff:` 前綴回傳 `7f00:1`，與 TCP `remoteAddress` 之間**形狀永遠不一致**（dotted 或 canonical dotte
+  d-mapped
+  才能命中）→ UDP relay 的「UDP endpoint IP == TCP session IP」
+  勾稽會**靜默丟棄合法玩家的 relay 流量**（該設計用來防 24h authKey
+  隧道）。
+- **處置**：`normIp` 現將 `::ffff:hhhh:hhhh` 展開為 dotted-decimal（`0x7f00:0x0001` → `127.0.0.1`；
+  `dead:beef` →
+  `222.173.190.239`）；`isLoopbackHost("::ffff:7f00:1")` 同步由 `false` → `true`。新增 6 個 `normIp`＋2 個
+  `isLoopbackHost` e2e 斷言 → expects `48,937→48,945`。
+- **覆蓋率**：全檔 **95.70% function / 93.53% line**（`util/net.ts` `100/95.65`、`net/udp.ts` `90.48/81.33`）；
+  `tsc --noEmit` **0 errors**；`bun test` **244 pass / 0 fail / 48,945 expects / 4 檔**。
+
+### F-16. UDP 覆蓋率逐行裁定——剩餘 29 行為 kernel／OS 層防禦分支（`net/udp.ts`，第十八輪）
+- 問題（前輪誠實聲明）：`net/udp.ts` 覆蓋 90.48% function / **81.33% line**，未覆蓋區段未逐行裁定，曾以「多為
+  catch／防禦分支」概述。
+- **裁定（2026-12-11 `#96`）**：新增 **13 項 e2e 對抗測試**（Phase 168），把所有可經 loopback
+  觸發的缺口全數轉為已驗證行為：probe
+  尾端垃圾仍服務合法幀＋anomaly 1:1 計數（`132-135`）、coalesced probe 非-`op5`／sub-2B
+  幀靜默忽略（`137-140`）、
+  `maxUdpProbePacketsPerSec = 0`（不限）、probe per-IP tracker 滿載先掃過期再退首鍵（`151-162`）；relay
+  前導幀 CRC 無效丟棄（
+  `290-293`）、coalesced 子-9B 內層逐幀遞補丟棄（`304-306`）、`srcAuthKey === 0` 丟棄（`312-314`）、peer
+  表滿載先驅逐過期項再收新
+  peer（`353-363`）、滿載全活躍時拒絕新 peer 而不驅逐活躍 peer（`364-366`）、dst TTL
+  過期驅逐＋丟棄（`412-419`）、dst endpoint 與 src
+  完全相同（ip+port）丟棄（`420-422`）、**NTP 倒退一小時 dst peer `lastSeen > now` clamp 自癒**（`412-413`）。
+- **剩餘未覆蓋 29 行，逐一裁定為不可由 loopback 觸發之 kernel／OS 防禦分支（保留原防禦、未偽造覆蓋）**：
+  - `117-118`／`278-279`：probe／relay `flags.truncated`（`MSG_TRUNC`）——kernel
+    僅於核心接收緩衝區過小時才設此旗標。
+  - `170-171`／`444-446`：probe／relay `sock.send()` 回傳 `false`（OS 無法交付，例如無路由）。
+  - `173-174`／`448-450`：`sock.send()` 丟出例外。
+  - `178`、`180-184`／`463`、`465-469`：probe／relay socket `error` 回呼（async transport 錯誤無 loopback
+    注入路徑；
+    `world` 與 `console.warn` 兩個分支皆然）。
+  - `456`、`458-459`：`relayOneFrame` 外層 `catch`——`encodeMtUdpFrame` 對 `payload ≤ 246` 時不可在此丟出
+    `RangeError`，屬純防禦。
+- **處置**：程式**零行為變更**（缺陷為零）；`net/udp.ts` 覆蓋率
+  **81.33→90.82% line / 90.48% function**（`#100` 以現行 lcov
+  重驗：`LF:316 / LH:287`、`DA:<line>,0` 精確 29 行
+  117-118,170-171,173-174,178,180-184,278-279,444-446,448-450,456,458-459,463,465-469；先前文件將行數誤寫為
+  **22**，行號清單本身即為 29 行——已於 `#100` 統一更正）；全檔
+  **93.53→93.07% line / 95.70→96.08% function**（插樁口徑；測試 362
+  行新增）；`bun test` **256 pass / 0 fail / 48,975 expects / 4 檔**（expects `48,945→48,975`）；src LOC
+  **36,275** 不變、test LOC **47,384→47,746**。
+- 延伸裁定：`util/net.ts` 剩餘 `33,72` 行（IPv6 bracket 邊界與萬用位址正規化的 catch 防禦）同類裁定——loopback
+  無法觸發，未虛報覆蓋。
+
+
+---

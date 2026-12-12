@@ -30,8 +30,8 @@ import { deflateSync, inflateSync } from "node:zlib";
 import { adler32 } from "../crypto/crc.ts";
 import { decodeCp950, encodeCp950 } from "./cp950.ts";
 
-export const SMART_STREAM_MAGIC = 0x18;
-export const SSD_MAGIC = new Uint8Array([0x73, 0x73, 0x69, 0x31]); // "ssi1"
+const SMART_STREAM_MAGIC = 0x18;
+const SSD_MAGIC = new Uint8Array([0x73, 0x73, 0x69, 0x31]); // "ssi1"
 
 export interface EncodedSmartStream {
   /** Encoded buffer starting with 0x18 magic (for PacketWriter.smartStream or .ssd body). */

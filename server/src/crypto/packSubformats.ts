@@ -64,7 +64,7 @@ import { readFileCappedSync, MAX_ASSET_FILE_BYTES, MAX_FONT_FILE_BYTES, MAX_PACK
 export const BNB_ANIM_TICK_MS = 30;
 
 /** Canonical ObjectTable index entry path inside each official TW v34 pack archive. */
-export const DEFAULT_OBJECT_TABLE_BY_PACK: Readonly<Record<KnownPackName, string>> = {
+const DEFAULT_OBJECT_TABLE_BY_PACK: Readonly<Record<KnownPackName, string>> = {
   Fx: "ObjectTable/ObjectTable",
   CharTE: "ObjectTable/CharTEObjectTable",
   EmoTE: "ObjectTable/EmoTEObjectTable",
@@ -125,9 +125,9 @@ function unescapeXmlEntities(text: string): string {
 // 1. TileInfo/TileInfoList (52-byte hex struct per tile)
 // ---------------------------------------------------------------------------
 
-export type TileInfoKind = 0 | 1 | 2 | 3;
+type TileInfoKind = 0 | 1 | 2 | 3;
 
-export interface TileInfoEntry {
+interface TileInfoEntry {
   /** ObjectTable path (e.g. `"Tile00_Box/BoxGray"`). */
   name: string;
   /** `dword[0]`: `0` = ground, `1` = static obstacle, `2` = destructible box, `3` = passable/bush. */
@@ -157,7 +157,7 @@ export interface TileInfoEntry {
 }
 
 /** Parse a single 52-byte (`0x34`) `TileInfo` binary record (`sub_64E00E`, `CA.exe.c:523780`). */
-export function decodeTileInfoStruct(name: string, bytes: Uint8Array, rawHex?: string): TileInfoEntry {
+function decodeTileInfoStruct(name: string, bytes: Uint8Array, rawHex?: string): TileInfoEntry {
   if (bytes.length !== 52) {
     throw new Error(`TileInfo struct for "${name}" must be 52 bytes (got ${bytes.length})`);
   }
@@ -229,30 +229,30 @@ export function parseTileInfoList(raw: Uint8Array): TileInfoEntry[] {
 // 2. Full Map/* binary body + <mapscript> summary + destructible tile grid
 // ---------------------------------------------------------------------------
 
-export interface MapExtraRect {
+interface MapExtraRect {
   x0: number;
   y0: number;
   x1: number;
   y1: number;
 }
 
-export interface MapDropOverride {
+interface MapDropOverride {
   name: string;
   weight: number;
 }
 
-export interface MapFixedItem {
+interface MapFixedItem {
   name: string;
   x: number;
   y: number;
   prob: number;
 }
 
-export interface MapPatrolPath {
+interface MapPatrolPath {
   points: { x: number; y: number }[];
 }
 
-export interface MapNpcSpawn {
+interface MapNpcSpawn {
   name: string;
   x: number;
   y: number;
@@ -261,7 +261,7 @@ export interface MapNpcSpawn {
   pathIndex: number;
 }
 
-export interface MapScriptSummary {
+interface MapScriptSummary {
   /** Top-level script block tag names inside `<mapscript>` (e.g. `StageClearScript`, `SquareScript`). */
   blockTypes: string[];
   /** Trigger name counts (`<trigger name="...">` or trigger attributes). */
@@ -270,7 +270,7 @@ export interface MapScriptSummary {
   actionCount: number;
 }
 
-export interface ParsedMapBinary {
+interface ParsedMapBinary {
   header: ParsedMapHeader;
   /** Mode field `hdr[13]` (`0`=std, `1`=Kart, `2`=Bula, `3`=Event, `4`=Rabbit). */
   mode: number;
@@ -792,7 +792,7 @@ export interface TexturedTileSprite {
  * Default tick step (`4` ticks = `120 ms/frame` at `30 ms/tick`) for multi-frame `Fx:Item` sprites
  * (e.g. 8-frame `CoinGold`/`CoinSilver`/`CoinBronze`/`CoinPocket*`, 12-frame `SuperMan`, 6-frame `ItemGoldFlag`).
  */
-export const BNB_ITEM_ANIM_TICKS = 4;
+const BNB_ITEM_ANIM_TICKS = 4;
 
 /**
  * Normalize an `ItemAttr` / `Map` fixed-item or drop-override name identically to `CA.exe` `sub_6094C0`
@@ -807,7 +807,7 @@ export function normalizeItemAttrKey(name: string): string {
 }
 
 /** Build a case-insensitive `sub_6094C0`-compatible lookup map from `Fx:Attr/ItemAttr` records. */
-export function buildItemAttrLookup(
+function buildItemAttrLookup(
   itemAttr: ReturnType<typeof parseItemAttr>,
 ): Map<string, ReturnType<typeof parseItemAttr>["items"][number]> {
   const map = new Map<string, ReturnType<typeof parseItemAttr>["items"][number]>();
@@ -839,14 +839,14 @@ export interface TexturedMapRenderOptions {
   fixedPad?: { left: number; top: number; right: number; bottom: number };
 }
 
-export interface AnimatedMapFrame {
+interface AnimatedMapFrame {
   tick: number;
   delayTicks: number;
   delayMs: number;
   rgba: Uint8Array;
 }
 
-export interface AnimatedMapRenderOptions extends Omit<TexturedMapRenderOptions, "fixedPad" | "fixedItemSprites"> {
+interface AnimatedMapRenderOptions extends Omit<TexturedMapRenderOptions, "fixedPad" | "fixedItemSprites"> {
   /** Milliseconds per `ObjectTable` `delayTicks` tick (`BNB_ANIM_TICK_MS = 30`). */
   tickMs?: number;
   /** Maximum distinct timeline frames to render (`1..120`, default `24`). */
@@ -857,7 +857,7 @@ export interface AnimatedMapRenderOptions extends Omit<TexturedMapRenderOptions,
   maxCycleTicks?: number;
 }
 
-export interface AnimatedMapRenderResult {
+interface AnimatedMapRenderResult {
   width: number;
   height: number;
   tileWidth: number;
@@ -1779,18 +1779,18 @@ export async function loadMapDestructibleGridsFromAssets(
 // 3. ObjectTable leaf animation state machines (4,239/4,239 exact across 3 packs)
 // ---------------------------------------------------------------------------
 
-export interface ObjectTableAnimStep {
+interface ObjectTableAnimStep {
   frameIndex: number;
   delayTicks: number;
 }
 
-export interface ObjectTableAnimState {
+interface ObjectTableAnimState {
   name: string;
   spritePath: string;
   steps: ObjectTableAnimStep[];
 }
 
-export interface ObjectTableLeaf {
+interface ObjectTableLeaf {
   name: string;
   offset: number;
   endOffset: number;
@@ -1798,7 +1798,7 @@ export interface ObjectTableLeaf {
 }
 
 /** Parse one leaf animation state machine record inside a decrypted `ObjectTable` binary. */
-export function parseObjectTableLeaf(
+function parseObjectTableLeaf(
   plain: Uint8Array,
   name: string,
   offset: number,
@@ -1884,7 +1884,7 @@ export function parseAllObjectTableLeaves(
 // 4. ClientData/ClientString, XML/init, Etc/FxLang (ISTF v1), plain CP949/CP950
 // ---------------------------------------------------------------------------
 
-export interface ClientStringEntry {
+interface ClientStringEntry {
   langId: number;
   key: string;
   text: string;
@@ -1908,7 +1908,7 @@ export function parseClientStringXml(raw: Uint8Array): ClientStringEntry[] {
   return out;
 }
 
-export interface ParsedXmlInit {
+interface ParsedXmlInit {
   nation: string;
   flags: Record<string, string>;
 }
@@ -1930,23 +1930,23 @@ export function parseXmlInit(raw: Uint8Array): ParsedXmlInit {
   };
 }
 
-export interface FxLangEntry {
+interface FxLangEntry {
   key: string;
   /** Map from Windows LCID (e.g. `1042` ko-KR, `2052` zh-CN) to decoded UTF-16LE string. */
   strings: Record<number, string>;
 }
 
-export interface FxLangSubgroup {
+interface FxLangSubgroup {
   name: string;
   entries: FxLangEntry[];
 }
 
-export interface FxLangGroup {
+interface FxLangGroup {
   name: string;
   subgroups: FxLangSubgroup[];
 }
 
-export interface ParsedFxLang {
+interface ParsedFxLang {
   version: number;
   flags: number;
   lcids: number[];
@@ -2062,7 +2062,7 @@ export function decodeCreditText(raw: Uint8Array): string {
 // 5. PACK0001 nested archive (`CharTE/IDDX/*`, 12/12 exact-to-EOF, CA.exe.c:543810)
 // ---------------------------------------------------------------------------
 
-export interface ParsedPack0001 {
+interface ParsedPack0001 {
   magic: "PACK0001";
   idxCompressedSize: number;
   idxUncompressedSize: number;
@@ -2144,16 +2144,16 @@ export function readPack0001Entry(pack: ParsedPack0001, entryName: string): Uint
 // 6. CxUni*.fft two-plane bitmap font parser & RGBA8888 text renderer
 // ---------------------------------------------------------------------------
 
-export const UNICODE_FFT_GLYPH_COUNT = 65_535;
-export const UNICODE_FFT_FILL_RECORD_BYTES = 19; // 1B advanceWidth + 18B (12x12 MSB-first 1bpp)
-export const UNICODE_FFT_OUTLINE_RECORD_BYTES = 26; // 1B advanceWidth + 25B (14x14 MSB-first 1bpp)
+const UNICODE_FFT_GLYPH_COUNT = 65_535;
+const UNICODE_FFT_FILL_RECORD_BYTES = 19; // 1B advanceWidth + 18B (12x12 MSB-first 1bpp)
+const UNICODE_FFT_OUTLINE_RECORD_BYTES = 26; // 1B advanceWidth + 25B (14x14 MSB-first 1bpp)
 export const UNICODE_FFT_FILL_PLANE_OFFSET = 32;
 export const UNICODE_FFT_OUTLINE_PLANE_OFFSET =
   UNICODE_FFT_FILL_PLANE_OFFSET + UNICODE_FFT_GLYPH_COUNT * UNICODE_FFT_FILL_RECORD_BYTES; // 1,245,197
-export const UNICODE_FFT_TOTAL_BYTES =
+const UNICODE_FFT_TOTAL_BYTES =
   UNICODE_FFT_OUTLINE_PLANE_OFFSET + UNICODE_FFT_GLYPH_COUNT * UNICODE_FFT_OUTLINE_RECORD_BYTES; // 2,949,107
 
-export interface LegacyFftBlock {
+interface LegacyFftBlock {
   startCodePoint: number;
   endCodePoint: number;
   glyphHeight: number;
@@ -2164,7 +2164,7 @@ export interface LegacyFftBlock {
   dataOffset: number;
 }
 
-export interface ParsedFontFftHeader {
+interface ParsedFontFftHeader {
   kind: "unicode-fft" | "legacy-fft";
   fileSize: number;
   glyphWidth: number;
@@ -2284,7 +2284,7 @@ export function parseFontFftHeader(raw: Uint8Array): ParsedFontFftHeader {
   };
 }
 
-export interface RenderFftTextOptions {
+interface RenderFftTextOptions {
   /** Fill RGBA color (default: opaque white `[255, 255, 255, 255]`). */
   fg?: readonly [number, number, number, number];
   /** 1px outline RGBA color from Plane 1, or `null` to skip outline (default: `[0, 0, 0, 255]`). */
@@ -3270,7 +3270,7 @@ export async function runDeepAssetAudit(
   return out;
 }
 
-export interface ListedPackAsset {
+interface ListedPackAsset {
   pack: KnownPackName;
   name: string;
   size: number;
@@ -3278,7 +3278,7 @@ export interface ListedPackAsset {
   crcHex: string;
 }
 
-export interface ListPackAssetsResult {
+interface ListPackAssetsResult {
   totalMatched: number;
   truncated: boolean;
   entries: ListedPackAsset[];
@@ -3474,7 +3474,7 @@ export async function readQualifiedPackAsset(
   };
 }
 
-export interface ResolvedObjectTableStep {
+interface ResolvedObjectTableStep {
   stepIndex: number;
   frameIndex: number;
   delayTicks: number;
@@ -3483,9 +3483,9 @@ export interface ResolvedObjectTableStep {
   rgba: Uint8Array;
 }
 
-export type ObjectTableLayerMode = "single" | "layered" | "static-only" | "adjust-only";
+type ObjectTableLayerMode = "single" | "layered" | "static-only" | "adjust-only";
 
-export interface ResolvedObjectTableAnimation {
+interface ResolvedObjectTableAnimation {
   pack: KnownPackName;
   objectTableEntry: string;
   leafName: string;
@@ -3911,7 +3911,7 @@ export function composeAlignedFramesToSheet(
   return { width, height, cols, rows, rgba };
 }
 
-export interface ExportedMapCatalogEntry {
+interface ExportedMapCatalogEntry {
   id: number;
   code: number;
   themeType: number;
@@ -3926,7 +3926,7 @@ export interface ExportedMapCatalogEntry {
   fxMapIdx: number;
 }
 
-export interface BuildMapCatalogOptions {
+interface BuildMapCatalogOptions {
   /** Built-in default maps used to preserve canonical IDs/names/themes and filter `--exclude-defaults`. */
   defaultMaps?: readonly ExportedMapCatalogEntry[];
   /** Omit maps whose `fileName` already appears in `defaultMaps` (ideal for `BNB_CONFIG_FILE` `extraMaps`). */
@@ -3935,7 +3935,7 @@ export interface BuildMapCatalogOptions {
   startId?: number;
 }
 
-export interface BuildMapCatalogResult {
+interface BuildMapCatalogResult {
   totalFxMaps: number;
   exportedCount: number;
   defaultMatches: number;

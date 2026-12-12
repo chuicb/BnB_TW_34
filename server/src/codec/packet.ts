@@ -16,10 +16,10 @@ import type { PacketMode } from "../crypto/framing.ts";
 import { xorCbcDecrypt, xorCbcEncrypt } from "../crypto/xorCbc.ts";
 import { decodeCp950, encodeCp950 } from "./cp950.ts";
 
-export const MASK_U8 = 0x5a;
-export const MASK_U16 = 0xa569;
-export const MASK_U32 = 0x96ca5395;
-export const MASK_U64 = 0x0000000071b18589n;
+const MASK_U8 = 0x5a;
+const MASK_U16 = 0xa569;
+const MASK_U32 = 0x96ca5395;
+const MASK_U64 = 0x0000000071b18589n;
 
 /** Convert a JS Date (or unix ms; 0 = permanent/zero) to OLE Automation DATE (days since 1899-12-30 UTC). */
 export function unixMsToOleDate(unixMs: number): number {
@@ -35,7 +35,7 @@ export function oleDateToUnixMs(oleDate: number): number {
 }
 
 /** Transform raw bytes matching sub_6F2900 (write) / sub_6F2AB0 (read) for Mode 1..3. */
-export function transformRawEncode(src: Uint8Array, dst: Uint8Array, dstOffset: number): void {
+function transformRawEncode(src: Uint8Array, dst: Uint8Array, dstOffset: number): void {
   const sv = new DataView(src.buffer, src.byteOffset, src.byteLength);
   const dv = new DataView(dst.buffer, dst.byteOffset, dst.byteLength);
   let i = 0;
@@ -55,7 +55,7 @@ export function transformRawEncode(src: Uint8Array, dst: Uint8Array, dstOffset: 
   }
 }
 
-export function transformRawDecode(src: Uint8Array, srcOffset: number, len: number): Uint8Array {
+function transformRawDecode(src: Uint8Array, srcOffset: number, len: number): Uint8Array {
   const out = new Uint8Array(len);
   const sv = new DataView(src.buffer, src.byteOffset, src.byteLength);
   const ov = new DataView(out.buffer, out.byteOffset, out.byteLength);

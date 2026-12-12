@@ -13,7 +13,7 @@ import { decodeSsdFile, encodeSsdFile, SmartStreamReader, SmartStreamWriter } fr
 import { ipv4ToNetBytes } from "../config.ts";
 import { readFileCappedSync, MAX_SSD_TOOL_BYTES } from "../util/file.ts";
 
-export interface MultiSvrEntry {
+interface MultiSvrEntry {
   host: string;
   port: number;
   groupIdx: number;
@@ -61,7 +61,7 @@ export function parseMultiSvrSsd(bytes: Uint8Array): MultiSvrEntry[] {
   return out;
 }
 
-export interface MakeMultisvrCliAction {
+interface MakeMultisvrCliAction {
   mode: "inspect" | "build";
   inspectPath?: string;
   entries?: MultiSvrEntry[];

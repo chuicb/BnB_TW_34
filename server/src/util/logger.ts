@@ -4,7 +4,7 @@
  */
 
 export type LogFormat = "text" | "json";
-export type LogLevel = "debug" | "info" | "warn" | "error";
+type LogLevel = "debug" | "info" | "warn" | "error";
 
 export interface Logger {
   debug(event: string, fields?: Record<string, unknown>): void;

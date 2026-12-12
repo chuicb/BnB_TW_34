@@ -22,7 +22,7 @@ import {
 import { type ChannelDef, ipv4ToNetBytes } from "../config.ts";
 import { readFileCappedSync } from "../util/file.ts";
 
-export interface ClientSsdAsset {
+interface ClientSsdAsset {
   fileName: string;
   encoded: Uint8Array;
   fileAdler32: number;
@@ -667,7 +667,7 @@ export const SHOP_ITEM_MAP = new Map<number, ShopItemDef>(DEFAULT_SHOP_ITEMS.map
 export function getShopItemIdsByRole(role: ShopItemRole): number[] {
   return DEFAULT_SHOP_ITEMS.filter((i) => i.role === role).map((i) => i.itemId);
 }
-export const SHOP_PACKAGE_MAP = new Map<number, ShopPackageEntry[]>();
+const SHOP_PACKAGE_MAP = new Map<number, ShopPackageEntry[]>();
 for (const entry of DEFAULT_SHOP_PACKAGES) {
   const list = SHOP_PACKAGE_MAP.get(entry.packageItemId) ?? [];
   list.push(entry);
@@ -687,11 +687,11 @@ export interface ResolvedWeightedPool {
 /** Per-entry max weight in `gachaPool` / `eggPool`. */
 export const MAX_WEIGHTED_POOL_WEIGHT = 1_000_000;
 /** Max total pool weight supported by `node:crypto.randomInt` (`2^48 - 1`). */
-export const MAX_WEIGHTED_POOL_TOTAL = 0xffff_ffff_ffff;
+const MAX_WEIGHTED_POOL_TOTAL = 0xffff_ffff_ffff;
 /** Max entries allowed in a single `gachaPool` / `eggPool` (also bounds S->C 259 preview size). */
 export const MAX_WEIGHTED_POOL_ENTRIES = 256;
 
-export interface MergedCatalogs {
+interface MergedCatalogs {
   shopItems: readonly ShopItemDef[];
   shopItemMap: ReadonlyMap<number, ShopItemDef>;
   maps: readonly MapDef[];
@@ -901,7 +901,7 @@ export const MAX_PACKAGE_EXPAND_DEPTH = 16;
 /** Max total leaf inventory rows emitted when expanding a single package purchase or gift claim. */
 export const MAX_PACKAGE_EXPAND_ITEMS = 128;
 
-export interface ExpandedPackageItem {
+interface ExpandedPackageItem {
   itemId: number;
   quantity: number;
   days: number;
@@ -1186,7 +1186,7 @@ export function decodeFilterStrings(encoded: Uint8Array): string[] {
 /** Maximum number of distinct filter phrases retained for matching (authentic filterstr.ssd is tiny). */
 export const MAX_CHAT_FILTER_TERMS = 512;
 /** Maximum aggregate raw character count retained for matching (bound regex construction/scan cost). */
-export const MAX_CHAT_FILTER_TOTAL_CHARS = 32 * 1024;
+const MAX_CHAT_FILTER_TOTAL_CHARS = 32 * 1024;
 
 export function compileChatFilter(patterns: readonly string[]): RegExp | null {
   const unique = new Set<string>();

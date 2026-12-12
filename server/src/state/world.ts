@@ -69,7 +69,7 @@ export function tallyChannelUsers(sessions: Iterable<ChannelUserTallyInput>): Ma
 
 export const AUTH_TOKEN_TTL_MS = 86_400_000; // 24 hours
 /** Hard ceiling on cached auth tokens to prevent unbounded memory growth under login floods. */
-export const MAX_AUTH_TOKENS = 16_384;
+const MAX_AUTH_TOKENS = 16_384;
 /** Hard ceiling on distinct IP keys per sliding-window rate-limit map (bounds memory under IP rotation floods). */
 export const MAX_IP_RATE_TRACKERS = 16_384;
 /** Hard ceiling on distinct account/character keys per rate-limit or cooldown map (bounds memory under churn). */
@@ -115,7 +115,7 @@ export interface WorldMetrics {
   oversizedPacketsDropped: number;
 }
 
-export interface AuthTokenEntry {
+interface AuthTokenEntry {
   authKey: number;
   accountId: number;
   charId: number;
@@ -163,7 +163,7 @@ export interface RoomSlot {
   appearanceFlag: number;
 }
 
-export interface RoomVoteKickState {
+interface RoomVoteKickState {
   targetAuthKey: number;
   targetCharId: number;
   targetNickname: string;
@@ -173,7 +173,7 @@ export interface RoomVoteKickState {
   noVotes: Set<number>;
 }
 
-export interface ResolvedMapStartInfo {
+interface ResolvedMapStartInfo {
   mapDef: MapDef | undefined;
   /** 0-based index into `world.maps` (matches `S->C 206` table read by `sub_5094E2`). */
   catalogIdx: number;
@@ -183,7 +183,7 @@ export interface ResolvedMapStartInfo {
   fileName: string;
 }
 
-export interface RoomBomb {
+interface RoomBomb {
   bombId: number;
   ownerSlot: number;
   x: number;

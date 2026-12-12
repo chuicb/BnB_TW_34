@@ -301,7 +301,7 @@ export function handleSquareReady(world: WorldState, session: ClientSession): vo
  * Emit S->C 343 (sub_5E9DC0 -> CDominoManager::sub_5F5A20) full domino board snapshot.
  * Layout: u16 chainCnt, per chain: u32 id, u8 startX, u8 startY, u16 linkCnt, linkCnt*u8 dir, u8 state [if 2: u32 igniteTick].
  */
-export function sendSquareDominoSnapshot(world: WorldState, session: ClientSession): void {
+function sendSquareDominoSnapshot(world: WorldState, session: ClientSession): void {
   pruneExpiredDominoes(world);
   const fitted: DominoState[] = [];
   let usedBytes = 4; // opcode (2) + chainCnt (2)
@@ -583,7 +583,7 @@ export function handleSquarePickItem(world: WorldState, session: ClientSession, 
   broadcastSquare(world, w);
 }
 
-export interface SquareItemDrop {
+interface SquareItemDrop {
   itemId: number;
   itemObjId: number;
   tileY: number;

@@ -24,7 +24,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { buildClientChannels } from "../codec/channelIdentity.ts";
-import { decodeCp950 } from "../codec/cp950.ts";
+import { decodeCp950, hasUnencodableCp950 } from "../codec/cp950.ts";
 import { TW_TZ_OFFSET_MS } from "../codec/structs.ts";
 import { findShadowedServerConfigKeys, loadConfig } from "../config.ts";
 import {
@@ -79,7 +79,20 @@ import { buildStackableItemIds, DEFAULT_MAPS, mergeServerCatalogs } from "../dat
 import { GameDatabase, MAX_MEMOS_PER_CHAR, MAX_U32, PERMANENT_BAN_SENTINEL_MS } from "../db/database.ts";
 import { readFileCappedSync, MAX_FONT_FILE_BYTES, MAX_PACK_INDEX_BYTES } from "../util/file.ts";
 import { codePointLength, MAX_MEMO_BODY_LEN, MAX_PASSWORD_LEN, TW34_NAME_MAX } from "../util/text.ts";
-import { hasUnencodableCp950 } from "../codec/cp950.ts";
+
+/**
+ * 執行 CLI 子命令：正常結束印出結果；例外時印 stderr、設 `exitCode = 1`；最後一律依 `exitCode` 結束行程。
+ *（取代六處重複的 try/catch + `process.exitCode = 1` + `process.exit(...)` 樣板。）
+ */
+async function runCliSubcommand(run: () => Promise<void> | void): Promise<void> {
+  try {
+    await run();
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+  }
+  process.exit(process.exitCode ?? 0);
+}
 
 const MAX_BAN_HOURS = 876_000; // ~100 years (prevents Date overflow / Invalid time value)
 
@@ -1289,7 +1302,7 @@ export function runRenderFont(
   return `Rendered Font PNG: ${resolved} (${hdr.kind}, ${hdr.glyphCount} glyphs, ${text.length} chars, ${baseImg.width}x${baseImg.height}px${scale > 1 ? ` @${scale}x -> ${scaled.width}x${scaled.height}px` : ""}) -> ${outPath} (${pngBytes.length} bytes)`;
 }
 
-export interface AdminCommandOptions {
+interface AdminCommandOptions {
   /** Optional permanent-consumable stacking set (built from `economy.stackConsumables` + merged shop catalog). */
   stackableItemIds?: ReadonlySet<number>;
   /** Optional recipient memo inbox cap (defaults to `MAX_MEMOS_PER_CHAR` = 100; CLI forwards `economy.maxMemosPerChar`). */
@@ -2117,16 +2130,12 @@ if (import.meta.main) {
   }
   const preCmd = preParsed.positional[0]!;
   if (preCmd === "check-config") {
-    try {
+    await runCliSubcommand(async () => {
       console.log(runCheckConfig(preParsed.positional[1]));
-    } catch (err) {
-      console.error(err instanceof Error ? err.message : String(err));
-      process.exitCode = 1;
-    }
-    process.exit(process.exitCode ?? 0);
+    });
   }
   if (preCmd === "inspect-assets") {
-    try {
+    await runCliSubcommand(async () => {
       const res = await runInspectAssets(preParsed.positional[1], {
         json: preParsed.flags.has("json"),
         configPath: preParsed.flags.get("config"),
@@ -2136,14 +2145,10 @@ if (import.meta.main) {
       });
       console.log(res.output);
       if (!res.ok) process.exitCode = 1;
-    } catch (err) {
-      console.error(err instanceof Error ? err.message : String(err));
-      process.exitCode = 1;
-    }
-    process.exit(process.exitCode ?? 0);
+    });
   }
   if (preCmd === "list-assets") {
-    try {
+    await runCliSubcommand(async () => {
       const limitRaw = preParsed.flags.get("limit");
       const out = await runListAssets(preParsed.positional[1], {
         prefix: preParsed.flags.get("prefix"),
@@ -2153,14 +2158,10 @@ if (import.meta.main) {
         json: preParsed.flags.has("json"),
       });
       console.log(out);
-    } catch (err) {
-      console.error(err instanceof Error ? err.message : String(err));
-      process.exitCode = 1;
-    }
-    process.exit(process.exitCode ?? 0);
+    });
   }
   if (preCmd === "export-asset") {
-    try {
+    await runCliSubcommand(async () => {
       const frameRaw = preParsed.flags.get("frame");
       const colsRaw = preParsed.flags.get("cols");
       const cellSizeRaw = preParsed.flags.get("cell-size");
@@ -2199,14 +2200,10 @@ if (import.meta.main) {
         frame: frameRaw !== undefined ? requireInt(frameRaw, "--frame") : undefined,
       });
       console.log(out);
-    } catch (err) {
-      console.error(err instanceof Error ? err.message : String(err));
-      process.exitCode = 1;
-    }
-    process.exit(process.exitCode ?? 0);
+    });
   }
   if (preCmd === "export-map-catalog") {
-    try {
+    await runCliSubcommand(async () => {
       const startIdRaw = preParsed.flags.get("start-id");
       const out = await runExportMapCatalog({
         outPath: preParsed.flags.get("out"),
@@ -2217,14 +2214,10 @@ if (import.meta.main) {
         json: preParsed.flags.has("json"),
       });
       console.log(out);
-    } catch (err) {
-      console.error(err instanceof Error ? err.message : String(err));
-      process.exitCode = 1;
-    }
-    process.exit(process.exitCode ?? 0);
+    });
   }
   if (preCmd === "render-font") {
-    try {
+    await runCliSubcommand(async () => {
       const scaleRaw = preParsed.flags.get("scale");
       const padRaw = preParsed.flags.get("padding");
       const out = runRenderFont(preParsed.positional[1], preParsed.positional[2], {
@@ -2237,11 +2230,7 @@ if (import.meta.main) {
         padding: padRaw !== undefined ? requireInt(padRaw, "--padding") : undefined,
       });
       console.log(out);
-    } catch (err) {
-      console.error(err instanceof Error ? err.message : String(err));
-      process.exitCode = 1;
-    }
-    process.exit(process.exitCode ?? 0);
+    });
   }
 
   // Preserve documented precedence: --db > BNB_DB_PATH > BNB_CONFIG_FILE server.dbPath > default "data/bnb_tw34.db".

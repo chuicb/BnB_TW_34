@@ -1,0 +1,156 @@
+<!-- 拆分自 `docs/EXHAUSTIVE_INVENTORY.md` 文件維護紀錄（`#147`–`#152`）。索引見 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md)。 -->
+
+> 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 文件維護紀錄（`#147`–`#152`）。本文「本文件」皆指原文（即該索引檔）。
+
+## 文件維護紀錄（2026-12-12 `#147`）
+
+- 各段落長行（>100 字元）依 CJK 句界重排為可讀段落；**內容逐 byte 保留**（以 whitespace 正規化對帳驗證，0
+  字元遺失）。
+- `#146` 之後至 `#147` 的補測：新增 `tests/admin_cli_assets.test.ts`（Phase 215）、
+  `tests/admin_cli_maintenance.test.ts`（Phase 216）、`tests/defensive_branches.test.ts`
+  （Phase 217＋Phase 224 追加）、`tests/sprite_png.test.ts`（Phase 219＋Phase 222 追加）、
+  `tests/smoke_probe.test.ts`（Phase 220＋Phase 223 追加）、`tests/make_multisvr.test.ts`
+  （Phase 221）、`tests/session_guards.test.ts`（Phase 225）；`tests/e2e_server.test.ts`
+  追加 Phase 213（C→S 74／97／106／324）／Phase 214（guild-mark 購買）／
+  Phase 218（shop 公開聊天只回 echo 給發送者）。
+- lcov `DA:0`（未覆蓋執行行）：**1,476 → 1,395 行／20 檔**；`spritePng.ts` 72→10
+  （RLE 幀解碼邊界與 sheet/aligned/APNG/OGG 守衛皆已直測）、`net/session.ts` 8→0
+  （`send` 超限 payload 靜默丟棄／`flushPending` 已關閉／寫入擲錯→close／`socket.end`
+  擲錯 close race 全覆蓋，已自清單移除）、`catalogs.ts` 2→1
+  （`pickWeightedShopItem` corrupt-pool fall-through 已覆蓋）、`smokeProbe.ts` 57→47
+  （cap/timeout/CLI parse/dead-port probe 已覆蓋；剩餘為 TCP 握手協議行與 `import.meta.main` CLI 區）；
+  `makeMultisvr.ts` 36 行全為 `import.meta.main` CLI 區塊（僅子程序可觸及、不計入測試）。
+- `README.md`／`server/README.md` 現況段改寫為
+  **僅留現行值＋連結本文件、`SERVER_AUDIT.md` 與 `AUDIT_LOG.md`**；
+  `FINAL_AUDIT_REPORT.md`／`packets/09` 各戳記依 CJK 句界重排並整體移至 `docs/AUDIT_LOG.md`；
+  新增本閱讀指引與目錄。
+
+## 文件維護紀錄（2026-12-12 `#152`）
+
+- **`#152` Login UDP 窮盡盤點＋實作輪（Phase 227）**：使用者指示盤點「Server 的 Login 的 UDP 部分」——
+  未知／疑慮／硬編碼／缺失未實作——全數徹底弄清並實作完整。① **源碼全量裁定（詳見 §G `#152` row 與 `packets/08` §3.0–3.6／§6.1／§6.4）**
+  ：`HasFlag(25)` 完整溯源（nation←內嵌 `xml/init`，TW case 8 集合無 25；25＝Korea-only；`sub_655DFD`
+  檔案載入器 0 呼叫點；TW 全鏈探測路徑死碼，非外部可翻轉）；Relay 端點由 **S→C 137**（`sub_51DE10`）
+  下發（`u32 relayIpv4_host` wire-BE／雙重 htonl 抵消／`u16 relayPort`／`u8 myPeerId`＋10 slot `hasPeer`）——`dword_8CE300`
+  ／`word_8CE304` 全域零初始化且全 binary 無寫入點（15 處引用全為讀或 `&…` 比對），Relay 與 `loginPort+1`
+  probe 為兩條互不相干路徑；S→C 369（重註冊）Vietnam-only（flag 56）；S→C 322/326 共用 `HasFlag(25)`
+  尾段（`sub_5CAF16`：flag==1 立即註冊並發首個探測）；`sub_653B88`＝nation→
+  codepage（949/932/936/950/1258/1252）；`sub_655057`（raw bitmask）vs `sub_6550AD`（map 查找，UDP HasFlag
+  用此）；`sub_5174ED`＝每次進對戰 `CGameStage` 重複註冊 probe 端點；`myPeerId` 雙重用途（×1000 為 peer keep-
+  alive 門檻／C→S 148 尾欄回送）；`sub_655DFD` 0 呼叫點；LOWORD 65535→0 wrap。② **已修（Phase 227）**：probe
+  op5 現要求 **payload 恰為 `u16_BE(5)`**（此前 op5 長 payload 亦放大回覆）——與 CA.exe `sub_5CADEE`
+  線路契約一致，其餘 op5 幀靜默忽略（不回覆、不計 malformed）；**`PROBE_SWEEP_INTERVAL_MS` 外部化**為 `rateLimits.udpProbeSweepIntervalMs`
+  （0 僅 0＝停用，否則夾 1_000..3_600_000，預設 15_000；JSON 白名單 34→**35** 鍵；`loadConfig`／JSON 雙路徑
+  clamp；`config.example.json`＋1 鍵；adminCli `probeSweep=` 顯示）；**`collectLoginUdpPortWarnings`**
+  （`loginUdpPort !== loginPort+1`，65535 wrap，loginPort=0 靜默）＋`index.ts` `login_udp.port_mismatch`
+  warn（flag 25 停用故 advisory 非 error）。③ **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **452 pass／0 fail／2,325,956 expects／12 檔**
+  （Phase 227 +4 tests）；coverage（lcov 重生）**94.43% line（23,785/25,189）／97.06% function（1,355/1,396）／files＝38**
+  （新增 67 行 src 全數覆蓋——LF 25,152→25,189／LH 23,748→23,785，DA:0 維持 **1,404 行／20 檔**）；src LOC **37,010 → 37,077**
+  （+67）／test LOC **52,195 → 52,323**；e2e **46,867 → 46,993** 行。④ **實機冒煙 PASS**（全新臨時實例 ports `18850`-
+  `18854`／`18870`-`18874`：probe `030005a6`→`030002b3`；`login_udp.port_mismatch` 於發散埠
+  18899`（loginPort=18870）正確 warn、預設 +1 靜默；SIGTERM 乾淨停機；臨時 DB 已刪）。⑤ **`check-config config.example.json`** → `
+  relayPeers=8192(ttl=60000ms,sweep=15000ms,trackers=16384,probeSweep=15000ms)`。
+- **CI**：commit `644fb30`（feat，11 files／+320−25）→ **CI run 48995874835 success**。
+
+## 文件維護紀錄（2026-12-12 `#151`）
+
+- **`#151` 殘留疑慮裁定輪（零 src／零 test 變更）**：13 項逐一源碼佐證，全部「非缺陷／刻意設計／已守衛」——① `PacketWriter.str()/encStr()` >
+  0x7fff → `u16(0)`（e2e Phase 163：`custom_title=稱*16384` 廣播 snapshot 全員 `""`、frame ≤ `MAX_RX_PACKET_LEN`；
+  defensive Phase 217 `encStr("a".repeat(33_000))` → `[0x00,0x00]`；CP950 Phase 208 全碼位 totality）；② `systemTime()`
+  非法年份歸零（fail-closed，writer/reader 對稱）；③ `PacketReader.offset` setter 夾值（呼叫點 `game.ts:1286`
+  ／`login.ts:676`／`shop.ts:1202` 全在界＋`check()` 雙保險）；④ `nextSessionId` 不封頂（僅 log/metrics、2^53
+  不可達）；⑤ `channelType=43`（CA.exe `sub_62136D`：43..71＝10-slot ladder/team；`isTenSlotChannel(43)===true`）；
+  ⑥ `u32(Date.now())`（`common.ts:596`／`square.ts:204`：線協定 u32，2106 wrap 已註記）；⑦ 全庫 51 個 SELECT
+  字面量機械核對（皆 LIMIT／點查／COUNT／天然有界）＋5 處 `setInterval` 全 `unref`；⑧ `externalConfig.ts` 13
+  個白名單 Set 共 **192 鍵**閉合驗證（逐鍵皆有解析；`$schema`/`_comment` 刻意 metadata；反向 0 漏）；⑨
+  catalogs 加權池（CSPRNG `randomInt`、≤1e6/entry、≤2^48−1 total、≤256 項、duplicate 拒絕）／套件展開（cycle
+  偵測＋深度上限＋`maxItems` 上限＋巢狀自我參照載入期即拒）；⑩ UDP relay flood 閉環（token＋源 IP
+  相符＋同房綁定＋per-key PPS＋peer 表上限掃帚＋自指回丟＋keep-alive 消費）；⑪ `adminCli`（`stats`
+  識別子限字面量＋regex；`set-title` 控制字元拒絕；全無拼接 SQL）；⑫ `runMigrations()`
+  冪等正確（`hasColumn`＋identifier regex＋`IF NOT EXISTS`；equip_slot 遷移包 transaction；`releaseSql`
+  非本庫符號）；⑬ `stripControlChars` 呼叫鏈全覆蓋（6 helper 站點＋119+ inline 站點；logger 全消毒）。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test`
+  **448 pass／0 fail／2,325,929 expects／12 檔**（與 `#150` 完全一致）；coverage 不變（94.42% line／97.06% function；DA:0 1
+  ,404／20）；src LOC **37,010**／test LOC **52,195** 不變；e2e **46,867** 不變。
+- **CI**：docs-only commit（本文件不回填自身 run id；以該 commit 之 CI 綠為準）。
+
+## 文件維護紀錄（2026-12-12 `#150`）
+
+- **`#150` 靜默丟包可觀測性**：全庫 `catch { … }` 逐點分類（約 130 處）——凡靜默無聲丟棄真實工作之路徑逐一補
+  metric／log。① **已修**：`ClientSession.send()` 於序列化後 payload > `MAX_RX_PACKET_LEN`（131,070 B；CA.exe RX
+  cap）時，原先 `catch { return; }` **完全靜默**——新增可選 hook `onOversizedPacketDropped(bytes)`
+  （`net/session.ts`，hook 例外皆吞、session 不受影響），`server.ts` 註冊：`world.metrics.oversizedPacketsDropped++`
+  ＋warn log（`net.packet_too_large_dropped`）；`state/world.ts` `WorldMetrics` 新增 `oversizedPacketsDropped`
+  （init 0）＋prom **`bnb_oversized_packets_dropped_total`**（現行 prom 恰 **44** `# TYPE`：11 gauge／33
+  counter）。② **同類缺口複掃 0 命中**（其餘皆 close-race／best-effort rollback／bool 旗標窄化，有界且預期）。
+  ③ **既有超載防線複核（零變更）**：`login.ts sendItemCatalog`（`floor((131,070−256)/players)` bear budget）
+  ／`social.ts` 公會成員列表（`−512`）／公會申請列表（`−256`＋`reqs.length>=200`）
+  ／`handlers/square.ts`（`MAX_SQUARE_PLAYER_SLOTS`）——真正可能巨大的 S→C 路徑本來就不該超載；
+  超載分支自此有計數有日誌。③ 零協定變更、零行為變更（metrics 多一列）。
+- **新增 `tests/defensive_branches.test.ts` Phase 228（+3 例）**：hook 恰收到 `140_000` 位元組且
+  `socket.write` 從不呼叫（payload 140,000 B）／正常 `PacketWriter.withOpcode(3).u8(1)` 小封包不觸發
+  hook／hook 自身 `throw` 不得帶倒 session。e2e／`protocol_inventory.test.ts` prom 斷言同步 **32→33 `_total counter`**
+  、`# TYPE` **43→44**（Phase 102/103/121、Phase 186 parity 44 總／33 counter）。測試總數 **445 → 448**、expects
+  **2,325,920 → 2,325,929**。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**；coverage（lcov 重生）
+  **94.42% line（23,748/25,152）／97.06% function（1,353/1,394）／files＝38**（+6 未覆蓋行皆為 `server.ts` 新增之 hoo
+  k 註冊段，測試環境不可達）；DA:0 **1,398 → 1,404 行／20 檔**；src LOC **36,983 → 37,010**（+27）／test LOC
+  **52,132 → 52,195**；e2e **46,867** 不變。
+- **實機冒煙 7/7 PASS**（全新臨時實例 ports `36000`-`36004`／metrics `36006`，anon `/metrics` **401**、Bearer prom 恰 **44** `# TYPE`
+  （含 `bnb_oversized_packets_dropped_total`）、`/health` 200（36 B）、SIGTERM 乾淨停機、埠全關、臨時 DB `0600`
+  已刪）。
+- **CI**：commit `772668d`（feat，13 files／+201−66）→ **CI run 48991402500 success**。
+
+> **相位編號註記（`#152`／2026-12-12 追加，docs-only）**：本檔凡標示「Phase 227」者，對照表：`tests/defensive_branches.test.ts`
+> 的 Phase 227＝`#149`（TW34 名稱 code point）——即本節；`tests/e2e_server.test.ts` 的 Phase
+> 227＝`#152`（Login UDP）——見本檔 §G `#152` row。二者同號不同檔。§G `#152` row 內文字將「Phase 227」用於 L
+> ogin UDP 輪，不影響 `#149` 本節。
+
+## 文件維護紀錄（2026-12-12 `#149`）
+
+- **`#149` 殘留待辦收尾**：`#148` 紀錄中列為「殘留待辦」之項目逐項源碼級查清並結案——① **已修**：TW34
+  客戶端暱稱／公會名驗證由 UTF-16 code units 改為 **Unicode code point** 計數（新增 `codePointLength`，`util/text.ts`
+  ）並一律加 **CP950 可編碼性拒絕**（`hasUnencodableCp950`）；13 站（`login.ts` auto-register／dup-check／TW B
+  eanfun `n1`、`n2`／register／ext-dup-check／ext-register、`shop.ts handleRenameCharacter`、`database.ts renameCharacter`
+  backstop、`adminCli.ts rename-char`、`social.ts` guild check-name／create）；② **已查證安全、零變更**：`shop.ts`
+  resell `Number(rawPayoutBig)`（`MAX_U32` 預檢在前）、`adminCli.ts requireInt`
+  （regex＋`Number.isSafeInteger`）、`util/net.ts` IPv4 octet `Number()`（≤3 位 regex＋0..255）、`common.ts` `/ban`
+  小時數 `Number()`（`/^\d+$/`＋`Math.min(24*365*10, …)`）、gift／coupon／market `maxInventoryItems`
+  已全數傳入（`claimGift`／`redeemCoupon`／`buyMarketListing`；purchase／coupon／gacha／trade settle
+  同事務或前置計數預檢；give-back 路徑依設計不擋）；③ **inline strip 呼叫點統一與否裁決：維持現狀**（語義與 `stripControlChars`
+  逐 byte 相同、站點皆緊接 trim/slice/filterChat 鏈、全域替換僅引入零行為差異 churn）。
+- **新增 `tests/defensive_branches.test.ts` Phase 227（+3 例）**：`codePointLength`／`TW34_NAME_MAX` code-
+  point 邊界／`hasUnencodableCp950`（CJK・fullwidth 可編碼、emoji・簡體不可編碼）；測試總數 **442 → 445**、exp
+  ects **2,325,908 → 2,325,920**。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **445 pass／0 fail／2,325,920 expects／12 檔**；
+  coverage（lcov 重生）**94.44% line（23,740/25,138）／97.13% function（1,353/1,393）／files＝38**（新增 18
+  行全數覆蓋；DA:0 **1,398 行／20 檔**不變）；src LOC **36,983**（+25）／test LOC **52,132**（+25）；e2e
+  **46,867** 不變。
+- **實機冒煙 7/7 PASS**（全新臨時實例 ports `35990`-`35994`／metrics `35996`，anon `/metrics` **401**、Bearer
+  prom 恰 **43** `# TYPE`、`/health` 200（36 B）、SIGTERM 乾淨停機、埠全關、臨時 DB `0600` 已刪）。
+- **CI**：commit `d2bf7ff`（feat，7 files／+72−22）→ **CI run 48987466653 success**。
+
+## 文件維護紀錄（2026-12-12 `#148`）
+
+- **`#148` 全庫未知／有疑慮／硬編碼／缺失未實作總查＋修正**：逐一機械掃描（119 個裸字串呼叫點／`parseInt`
+  radix／`Number()` 守衛／動態 RegExp／LIKE wildcard／`as any`／`@ts-ignore`／`Math.random`／TODO／硬編碼 IP
+  ／logger 繞過／metrics 暴露面／inventory add-path 上限）並逐檔人工分類；可修項全數實作。
+- **變更摘要**：`world.ts` 新增 `tallyChannelUsers()`（單次 O(sessions) 聚合），
+  `getMetricsSnapshot()`／`countChannelUsers()`／`sendChannelUserCounts()` 改用（原逐頻道 × 全 sessions——1024
+  chan × 2048 sess ≈ 2M 迭代／scrape，現 1 次掃描）；`net/udp.ts`／`config.ts` 裸
+  `console.warn(JSON.stringify…)` 改經 shared `createLogger`（`BNB_LOG_FORMAT` 現讀現用、控制字元消毒）；
+  `server.ts` log event 正規化 snake_case（`map_tile_grids_loaded`）；`room.ts` `tryReadPasswordJoin` 與
+  create 同一正規化（`stripControlChars`＋`MAX_ROOM_PASSWORD_LEN`）；market／guild keyword 去 C0/DEL（
+  `stripControlChars`）；coupon code 含控制字元直接回 `NotFound(6)`（不 strip-then-match）；`util/text.ts` 新增共
+  享 `stripControlChars`／`containsControlChars`。
+- **新增 `tests/defensive_branches.test.ts` Phase 226（+4 例）**：`tallyChannelUsers` 謂詞×
+  2／`stripControlChars`／`containsControlChars`；測試總數 **438 → 442**、expects **2,325,895 → 2,325,908**。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **442 pass／0 fail／2,325,908 expects／12 檔**；
+  coverage（lcov 重生）**94.43% line（23,722/25,120）／97.13% function（1,352/1,392）／files＝38**（LF 25,107→
+  25,120／LH 23,712→23,722；DA:0 **1,395 → 1,398 行／20 檔**——+3 為 `udp.ts` world-less socket-error／sweep 防禦臂）；src LOC
+  **36,958**／test LOC **52,107**；e2e **46,867** 不變。
+- **實機冒煙 7/7 PASS**（全新臨時實例 ports `34990`-`34995`／metrics `34996`，anon `/metrics` **401**、Bearer
+  prom 恰 **43** `# TYPE`、`/health` 200（36 B）、SIGTERM 乾淨停機、埠全關、臨時 DB `0600` 已刪）；audit
+  風險項目見本檔 §G #148 row 與 [`AUDIT_LOG.md`](../AUDIT_LOG.md) §C 第七十輪。
+- **CI**：commit `93b4d43`（feat，11 files／+131−31）→ **CI run 48984353975 success**；docs commit `2abb1b9` →
+  **CI run 48986487294 success**。
