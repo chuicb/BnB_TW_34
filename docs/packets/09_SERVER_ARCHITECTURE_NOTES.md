@@ -1,6 +1,6 @@
 # 09 — 伺服器重寫架構筆記（TypeScript 7.1 + Bun 1.4.5 + SQLite）
 
-> **逐輪稽核戳記已移至 [`../AUDIT_LOG.md`](../AUDIT_LOG.md) §B**（`#82`–`#151`，按時間倒序）。本頁僅保留：H1 說明、Phase 更正註記與第 1–5 節架構筆記。現行驗證數值見 `../../README.md` 與 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 統計總覽／§H。
+> **逐輪稽核戳記已移至 [`../AUDIT_LOG.md`](../AUDIT_LOG.md) §B**（`#82`–`#152`，按時間倒序）。本頁僅保留：H1 說明、Phase 更正註記與第 1–5 節架構筆記。現行驗證數值見 `../../README.md` 與 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 統計總覽／§H。
 
 > **Phase 173 更正：** 下列歷史紀錄中若把 SC 173／182 寫成 `(allocated ItemAttr ID, incoming box ID)` 或將 CS 134
 > 類型界限定為 250，均已被 client sender/receiver 比對推翻；正確為 `(itemType <116, allocated boxId <250)`，見

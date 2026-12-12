@@ -1,6 +1,8 @@
 # BnB TW v34 Server: Final Source Code Audit Report
 
-> **逐輪稽核戳記已整體移至 [`docs/AUDIT_LOG.md`](./docs/AUDIT_LOG.md) §A**（2026-12-10 續 → 2026-12-12 `#151`，最新在該檔最上方）。本檔保留 Phase 176／177 主體與現行結論；現行驗證數值見 `README.md` 現況段與 [`docs/EXHAUSTIVE_INVENTORY.md`](./docs/EXHAUSTIVE_INVENTORY.md) 統計總覽／§H。
+> **逐輪稽核戳記已整體移至 [`docs/AUDIT_LOG.md`](./docs/AUDIT_LOG.md) §A**（2026-12-10 續 → 2026-12-12 `#152`，最新在該檔最上方）。本檔保留 Phase 176／177 主體與現行結論；現行驗證數值見 `README.md` 現況段與 [`docs/EXHAUSTIVE_INVENTORY.md`](./docs/EXHAUSTIVE_INVENTORY.md) 統計總覽／§H。
+
+**#152 覆核（2026-12-12，Login UDP 窮盡盤點＋Phase 227 實作）**：使用者指示盤點「Server 的 Login 的 UDP 部分」——未知／疑慮／硬編碼／缺失未實作——全數徹底弄清並實作完整。源碼全量裁定（`CA.exe.c`）：`HasFlag(25)` TW≡0 客戶端硬保證（`sub_65539A` 呼叫點全在 `sub_6553C1`；korea case 1（43 鍵）含 25、taiwan case 8（35 鍵）無 25；`sub_655DFD` 0 呼叫點）；**Relay 端點僅由 S→C 137 下發**（`dword_8CE300`／`word_8CE304` 全 binary 無寫入點；`relayIpv4_host` 雙重 htonl 抵消）——`loginPort+1`（probe）與 Relay 為兩條互不相干路徑；S→C 369 Vietnam-only；`myPeerId` 雙重用途。已修（Phase 227）：probe op5 **exact-payload `u16_BE(5)` 閘**＋`rateLimits.udpProbeSweepIntervalMs` 外部化（0=停用／1_000..3_600_000／預設 15_000；35 鍵）；缺失已補：`collectLoginUdpPortWarnings`（≠loginPort+1／65535 wrap → `login_udp.port_mismatch` advisory）。**驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **452 pass／0 fail／2,325,956 expects／12 檔**；coverage（lcov 重生）**94.43% line（23,785/25,189）／97.06% function（1,355/1,396）／files＝38**（DA:0 **1,404／20** 不變）；src LOC **37,077**／test LOC **52,323**；**實機冒煙 PASS**（ports `18850`-`18854`／`18870`-`18874`：probe `030005a6`→`030002b3`；advisory 於發散埠正確 warn、預設 +1 靜默；SIGTERM 乾淨停機；臨時 DB 已刪）；**CI** commit `644fb30` → run `48995874835` success。明細見 `docs/AUDIT_LOG.md` §C 第七十四輪、`docs/packets/08_UDP_P2P_AND_SYNC.md` §3.0–3.6／§6.1／§6.4。
 
 **#151 覆核（2026-12-12，零 src／零 test 變更）**：13 項殘留疑慮逐一源碼佐證——全部「非缺陷／刻意設計／已守衛」（`str()/encStr()` >0x7fff 安全網、`systemTime()` 非法年份 fail-closed、`offset` 夾值＋`check()` 雙保險、`nextSessionId` 僅 log/metrics、`channelType=43`＝CA.exe `sub_62136D`、`u32(Date.now())` 線協定、SELECT LIMIT／`setInterval` unref、`externalConfig.ts` 192 鍵閉合、catalogs 加權池／套件展開三重上限、UDP flood 閉環、`adminCli` 無拼接 SQL、`runMigrations()` 冪等、`stripControlChars` 呼叫鏈全覆蓋）。現行值與 `#150` 完全一致；明細見 `docs/AUDIT_LOG.md` §C 第七十三輪。
 
@@ -202,15 +204,15 @@ server never sends it — docs kept (handler exists, wire `u8 code, str msg` cor
 `npx tsc --noEmit` → 0 errors; root (`npx bun test server/tests/`) and `server/` (`npx bun test`)
 both green.
 
-> **2026-12-10/12 現行數據（Phase 174 之後修訂不回頭改寫歷史記錄）**：本文件所有 221 pass / 48,758 expect() / 3 測試檔為當時記錄；現行為 **448
-> pass / 0 fail / 2,325,929 expects / 12 檔**（`#150` 現行值；`#130`–`#149` 之間逐輪值見 `docs/EXHAUSTIVE_INVENTORY.md` §H；另有 `tsc --noEmit` 0 errors）。
+> **2026-12-10/12 現行數據（Phase 174 之後修訂不回頭改寫歷史記錄）**：本文件所有 221 pass / 48,758 expect() / 3 測試檔為當時記錄；現行為 **452
+> pass / 0 fail / 2,325,956 expects / 12 檔**（`#152` 現行值；`#130`–`#151` 之間逐輪值見 `docs/EXHAUSTIVE_INVENTORY.md` §H；另有 `tsc --noEmit` 0 errors）。
 > Docker build 仍為環境限制未實跑。詳見 `README.md`、`docs/EXHAUSTIVE_INVENTORY.md`。
 
 ## 7. Final Status
 All actionable gaps, packet mismatches, and `TODO`/`FIXME` labels have been fully eradicated (38
 tracked audit items; see `docs/SERVER_AUDIT.md`). The codebase utilizes modern TypeScript with Bun
-1.4.5, native SQLite (WAL mode), and passes **448/448 tests (2,325,929 expect() calls)** from both the
-repository root and `server/`, verifying byte-exactness (**現行值，2026-12-12 `#150`**；`tsc --noEmit` 0 錯誤；
-coverage 94.42% line／97.06% function；歷史 224/224 為 2026-12-10 Phase 178 當時記錄，由後續 `#117`…`#149` 逐步演進至本文開頭 `#150` 戳記之現行值).
+1.4.5, native SQLite (WAL mode), and passes **452/452 tests (2,325,956 expect() calls)** from both the
+repository root and `server/`, verifying byte-exactness (**現行值，2026-12-12 `#152`**；`tsc --noEmit` 0 錯誤；
+coverage 94.43% line／97.06% function；歷史 224/224 為 2026-12-10 Phase 178 當時記錄，由後續 `#117`…`#151` 逐步演進至本文開頭 `#152` 戳記之現行值).
 
 **The server logic is complete, verified, and pristine.**

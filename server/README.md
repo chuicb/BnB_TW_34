@@ -70,10 +70,13 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
   - P2P UDP Relay (`:3850`) — 8-byte `[srcAuthKey_be][dstAuthKey_be]` relay (`4096 B` cap, frames
     bounded only by datagram size), endpoint IP-bound to active TCP sessions of the same room; `type=4`
     keep-alive is consumed; operational caps
-    `rateLimits.{maxUdpRelayPeers (8192), udpRelayPeerTtlMs (60s), udpRelayPeerSweepIntervalMs (15s), maxUdpProbeIpTrackers (16384)}`
-    externalized to JSON `rateLimits`; relay peer table & probe tracker sizes exported as
+    `rateLimits.{maxUdpRelayPeers (8192), udpRelayPeerTtlMs (60s), udpRelayPeerSweepIntervalMs (15s), maxUdpProbeIpTrackers (16384), udpProbeSweepIntervalMs (15s)}`
+    externalized to JSON `rateLimits` (`udpProbeSweepIntervalMs = 0` disables the probe-window sweeper);
+    relay peer table & probe tracker sizes exported as
     `bnb_udp_relay_peers` / `bnb_udp_probe_tracked_ips` live gauges (zeroed on socket close); malformed
-    probe datagrams counted in `bnb_udp_probe_malformed_total` (relay parity)
+    probe datagrams counted in `bnb_udp_probe_malformed_total` (relay parity); login probe replies only
+    to exact `u16_BE(5)` payloads (`03 00 05 a6`); `login_udp.port_mismatch` startup advisory fires when
+    `BNB_LOGIN_UDP_PORT != BNB_LOGIN_PORT + 1` (u16 wrap at 65535)
 - **Social, Quests & Moderation (`src/handlers/social.ts`, `src/handlers/common.ts`)**:
   - Public/team/guild chat (`S→C 20/17`), whisper (`S→C 22/23`), speech bubbles (`S→C 25`), megaphone (
     `S→C 80`), `PUserInfoResult` (`S→C 73`), `/find` (`S→C 74`), direct invites (`S→C 76`), `/notice` (
@@ -114,31 +117,28 @@ bun test --coverage # Same suite with coverage instrumentation
 bun run start       # Launch all 6 services
 ```
 
-### Verification status (2026-12-12, `#150`)
+### Verification status (2026-12-12, `#152`)
 
-- **448 pass / 0 fail / 2,325,929 expects / 12 files** (`bun test`, freshly re-run;
-  tests live in `tests/`, 12 files ≈ 52,195 lines; `#150` added Phase 228 observability guard in
-  `tests/defensive_branches.test.ts`; `#149` added Phase 227; `#148` added Phase 226).
+- **452 pass / 0 fail / 2,325,956 expects / 12 files** (`bun test`, freshly re-run;
+  tests live in `tests/`, 12 files ≈ 52,323 lines; `#152` added Phase 227 login-UDP hardening guards in
+  `tests/e2e_server.test.ts` (op5 exact-payload gate, probe sweep knob, port-adjacency advisory);
+  `#151` was a zero src/test adjudication round; `#150` added Phase 228; `#149` added Phase 227 (defensive_branches.test.ts — same number as this round's e2e Phase 227, different file); `#148` added Phase 226).
 - **Coverage** (`bun test --coverage --coverage-reporter=lcov`, fresh `lcov` 2026-12-12):
-  **94.42 % line (23,748/25,152) / 97.06 % function (1,353/1,394)**, files = 38.
-  Uncovered lines (lcov `DA:0`) rose from **1,398 lines / 20 files** (`#149`)
-  to **1,404 lines / 20 files** (`LF` 25,138→25,152 / `LH` 23,740→23,748 —
-  the +6 uncovered lines are the new `server.ts` oversized-packet drop hook registration,
-  reachable only when a real S→C payload exceeds the 131,070-byte framing cap).
-- **Live smoke** (fresh temporary instance, ports `36000`-`36004`, metrics `36006`, 2026-12-12):
-  7/7 PASS — UDP `030002b3`, 4×TCP `ver=34` (`ssdSync=[192,2,1,51]`), channel/shop/square `ver=0/34`,
-  anon `/metrics` **401**, Bearer prom exactly **44** `# TYPE` (incl. new `bnb_oversized_packets_dropped_total`), `/health` 200 (36 B);
-  clean SIGTERM; temporary DB `0600` deleted.
-- src LOC **37,010** (39 files; `#150` changed src — oversized S→C packet drop
-  observability: `session.onOversizedPacketDropped` hook + `bnb_oversized_packets_dropped_total` counter);
-  test LOC **52,195**.
+  **94.43 % line (23,785/25,189) / 97.06 % function (1,355/1,396)**, files = 38.
+  Uncovered lines (lcov `DA:0`) stay at **1,404 lines / 20 files** (all 67 new `#152` src lines are test-covered).
+- **Live smoke** (fresh temporary instance, ports `18850`-`18854` / `18870`-`18874`, 2026-12-12):
+  PASS — UDP `030005a6` → `030002b3`; `login_udp.port_mismatch` advisory fires on divergent probe port
+  and stays silent on the default `loginPort + 1` binding; clean SIGTERM; temporary DB deleted.
+- src LOC **37,077** (39 files; `#152` changed src — login probe exact-payload gate +
+  `rateLimits.udpProbeSweepIntervalMs` externalized + `collectLoginUdpPortWarnings` startup advisory);
+  test LOC **52,323**.
 - The remaining uncovered lines are the `adminCli.ts` console surface (377),
   pack/subformat binary parsers and handler defensive arms that need real client
   assets or live sockets; see the "逐輪稽核" tables in
   [`../docs/AUDIT_LOG.md`](../docs/AUDIT_LOG.md) for per-round evidence,
   smoke results and CI runs (full history: `#129` 312/79,094 → `#130` 313/79,097 →
   `#131` 314/79,105 → `#132` 315/79,125 → `#133` 316/79,164 → `#134` 317/79,172 →
-  `#136`–`#146` 318–331 pass … → `#147` 438 pass → `#148` 442 pass → `#149` 445 pass → `#150` 448 pass).
+  `#136`–`#146` 318–331 pass … → `#147` 438 pass → `#148` 442 pass → `#149` 445 pass → `#150` 448 pass → `#152` 452 pass).
 
 ### Square safety and known interoperability caveat
 
@@ -595,10 +595,10 @@ CPU-DoS floods (incrementing `bnb_auth_rate_limited_total`), `rateLimits.maxUdpP
 directly on `RelayPeer` (incrementing `bnb_udp_packets_dropped_total`),
 `rateLimits.maxUdpProbePacketsPerSec` (default `60` PPS per source IP, `0` = unlimited) throttles
 `03 00 05 a6` login probes, and
-`rateLimits.{maxUdpRelayPeers (8192), udpRelayPeerTtlMs (60s), udpRelayPeerSweepIntervalMs (15s), maxUdpProbeIpTrackers (16384)}`
+`rateLimits.{maxUdpRelayPeers (8192), udpRelayPeerTtlMs (60s), udpRelayPeerSweepIntervalMs (15s), maxUdpProbeIpTrackers (16384), udpProbeSweepIntervalMs (15s, 0 = disable)}`
 externalize the relay peer-table capacity / idle TTL / sweep cadence and the probe per-IP tracker
-capacity (capacity gauges `bnb_udp_relay_peers` / `bnb_udp_probe_tracked_ips`; malformed probe
-datagrams increment `bnb_udp_probe_malformed_total`), `db.getEquippedInventory()` /
+capacity + probe window-sweeper cadence (capacity gauges `bnb_udp_relay_peers` / `bnb_udp_probe_tracked_ips`; malformed probe
+datagrams increment `bnb_udp_probe_malformed_total`; the probe only replies to exactly `u16_BE(5)` payloads), `db.getEquippedInventory()` /
 `db.listUnequippedInventoryByItemId()` / `db.countGuildRequests()` / `db.createGuildNameLookup()`
 avoid full inventory/join-request scans and N+1 guild-name lookups on hot snapshot/exchange paths
 (and `buildSetPlayerOnPreparePacket` is null-safe for deleted mid-room characters — zero
