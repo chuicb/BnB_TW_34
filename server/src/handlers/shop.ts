@@ -59,7 +59,8 @@ import {
   syncSiblingInventory,
   syncSiblingMacros,
 } from "./login.ts";
-import { containsControlChars, MAX_CHAT_TEXT_LEN, MAX_TARGET_NAME_LEN } from "../util/text.ts";
+import { codePointLength, containsControlChars, MAX_CHAT_TEXT_LEN, MAX_TARGET_NAME_LEN, TW34_NAME_MAX } from "../util/text.ts";
+import { hasUnencodableCp950 } from "../codec/cp950.ts";
 
 /** True when a catalog item is a custom user-title ticket (`category === 36` or `role === "title_ticket"`). */
 export function isTitleTicketDef(def: { category: number; role?: string } | undefined): boolean {
@@ -1241,8 +1242,9 @@ export function handleRenameCharacter(world: WorldState, session: ClientSession,
     world.shopItemMap.get(card.item_id)?.role !== "rename_card" ||
     isInventoryEquipped(card) ||
     isInventoryExpired(card, now) ||
-    newName.length < 2 ||
-    newName.length > 24 ||
+    codePointLength(newName) < 2 ||
+    codePointLength(newName) > TW34_NAME_MAX ||
+    hasUnencodableCp950(newName) ||
     /[\x00-\x1f\x7f]/.test(newName) ||
     world.containsFilteredWord(newName)
   ) {

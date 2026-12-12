@@ -54,6 +54,17 @@ export const MAX_ROOM_TITLE_LEN = 40;
 /** Max CP950 characters accepted for private room passwords. */
 export const MAX_ROOM_PASSWORD_LEN = 16;
 
+/**
+ * User-perceived character count (Unicode code points) — the unit TW v34 client name/guild fields actually
+ * constrain. Plain `.length` counts UTF-16 code units, which double-counts non-BMP characters (surrogate
+ * pairs), so a 24-code-unit cap would silently accept shorter-or-longer names than the client UI allows.
+ */
+export function codePointLength(input: string): number {
+  let n = 0;
+  for (const _ of input) n += 1;
+  return n;
+}
+
 /** Shared strip rule for C0 control characters and DEL (same idiom as inline `replace(/[\x00-\x1f\x7f]/g, "")` call sites). */
 export function stripControlChars(input: string): string {
   return input.replace(/[\x00-\x1f\x7f]/g, "");

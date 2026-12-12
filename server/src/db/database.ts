@@ -13,7 +13,8 @@ import {
 } from "../codec/structs.ts";
 import { DEFAULT_STARTER_ITEMS } from "../config.ts";
 import { readFileCappedSync, MAX_TEXT_FILE_BYTES } from "../util/file.ts";
-import { TW34_NAME_MAX } from "../util/text.ts";
+import { codePointLength, TW34_NAME_MAX } from "../util/text.ts";
+import { hasUnencodableCp950 } from "../codec/cp950.ts";
 
 export const MAX_U32 = 0xffffffff;
 /** Current SQLite schema/migration version recorded in `schema_meta(key='schema_version')`. */
@@ -2660,7 +2661,7 @@ export class GameDatabase {
   public renameCharacter(charId: number, newNickname: string): boolean {
     if (!isPosInt(charId)) return false;
     const clean = newNickname.trim();
-    if (clean.length < 2 || clean.length > 24 || /[\x00-\x1f\x7f]/.test(clean)) {
+    if (codePointLength(clean) < 2 || codePointLength(clean) > TW34_NAME_MAX || /[\x00-\x1f\x7f]/.test(clean) || hasUnencodableCp950(clean)) {
       return false;
     }
     return this.db.transaction(() => {

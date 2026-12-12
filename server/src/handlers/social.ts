@@ -55,7 +55,8 @@ import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import type { AuthenticatedPlayer, ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { pushShopLucci } from "./common.ts";
-import { MAX_CHAT_TEXT_LEN, MAX_GUILD_BOARD_POST_LEN, MAX_GUILD_NOTICE_BODY_LEN, MAX_GUILD_NOTICE_TITLE_LEN, MAX_MEMO_BODY_LEN, MAX_TARGET_NAME_LEN, stripControlChars } from "../util/text.ts";
+import { codePointLength, MAX_CHAT_TEXT_LEN, MAX_GUILD_BOARD_POST_LEN, MAX_GUILD_NOTICE_BODY_LEN, MAX_GUILD_NOTICE_TITLE_LEN, MAX_MEMO_BODY_LEN, MAX_TARGET_NAME_LEN, stripControlChars, TW34_NAME_MAX } from "../util/text.ts";
+import { hasUnencodableCp950 } from "../codec/cp950.ts";
 
 /**
  * Resolve the acting local player on a 1P/2P session from a client-supplied nickname.
@@ -583,9 +584,10 @@ export function handleGuildCheckName(world: WorldState, session: ClientSession, 
   if (r.remaining < 2) return;
   const guildName = r.str().trim();
   const taken =
-    guildName.length < 2 ||
-    guildName.length > 24 ||
+    codePointLength(guildName) < 2 ||
+    codePointLength(guildName) > TW34_NAME_MAX ||
     /[\x00-\x1f\x7f]/.test(guildName) ||
+    hasUnencodableCp950(guildName) ||
     world.containsFilteredWord(guildName) ||
     world.db.isGuildNameTaken(guildName);
   const w = PacketWriter.withOpcode(304, 3);
@@ -646,9 +648,10 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
 
   const w = PacketWriter.withOpcode(296, 3);
   if (
-    guildName.length < 2 ||
-    guildName.length > 24 ||
+    codePointLength(guildName) < 2 ||
+    codePointLength(guildName) > TW34_NAME_MAX ||
     /[\x00-\x1f\x7f]/.test(guildName) ||
+    hasUnencodableCp950(guildName) ||
     world.containsFilteredWord(guildName)
   ) {
     w.u8(0);

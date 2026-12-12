@@ -38,7 +38,8 @@ import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import { type InventoryRow, isInventoryEquipped, isInventoryExpired, PERMANENT_BAN_THRESHOLD_MS } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import { foldAsciiLower, tallyChannelUsers, type WorldState } from "../state/world.ts";
-import { MAX_PASSWORD_LEN, MAX_TARGET_NAME_LEN, TW34_NAME_MAX } from "../util/text.ts";
+import { codePointLength, MAX_PASSWORD_LEN, MAX_TARGET_NAME_LEN, TW34_NAME_MAX } from "../util/text.ts";
+import { hasUnencodableCp950 } from "../codec/cp950.ts";
 import { normIp } from "../util/net.ts";
 import { sanitizeTwV34CharId, sendSystemNotice } from "./common.ts";
 import { sendRoomListPage } from "./lobby.ts";
@@ -257,7 +258,8 @@ export async function handleLoginAuth(
   if (world.config.autoRegister) {
     for (const c of creds) {
       if (
-        c.username.length <= TW34_NAME_MAX &&
+        codePointLength(c.username) <= TW34_NAME_MAX &&
+        !hasUnencodableCp950(c.username) &&
         c.password.length >= world.config.minPasswordLength &&
         !world.containsFilteredWord(c.username) &&
         world.db.findAccountByUsername(c.username) === null
@@ -480,7 +482,8 @@ export function handleCheckDuplicate(world: WorldState, session: ClientSession, 
   const taken =
     !allowDupCheckForIp(world, clientIp, Date.now()) ||
     name.length === 0 ||
-    name.length > TW34_NAME_MAX ||
+    codePointLength(name) > TW34_NAME_MAX ||
+    hasUnencodableCp950(name) ||
     /[\x00-\x1f\x7f]/.test(name) ||
     world.containsFilteredWord(name) ||
     world.db.findAccountByUsername(name) !== null ||
@@ -506,14 +509,15 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
         const g1 = r.remaining >= 1 ? r.u8() : 0xff;
         let n2 = "";
         let g2 = 0;
-        let validTw = n1.length > 0 && n1.length <= TW34_NAME_MAX && !/[\x00-\x1f\x7f]/.test(n1) && g1 <= 1;
+        let validTw = n1.length > 0 && codePointLength(n1) <= TW34_NAME_MAX && !/[\x00-\x1f\x7f]/.test(n1) && !hasUnencodableCp950(n1) && g1 <= 1;
         if (validTw && mode === 2) {
           if (r.remaining >= 3) {
             n2 = r.str().trim();
             g2 = r.remaining >= 1 ? r.u8() : 0xff;
             validTw =
               n2.length > 0 &&
-              n2.length <= TW34_NAME_MAX &&
+              codePointLength(n2) <= TW34_NAME_MAX &&
+              !hasUnencodableCp950(n2) &&
               !/[\x00-\x1f\x7f]/.test(n2) &&
               g2 <= 1;
           } else {
@@ -686,9 +690,10 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
   if (
     !id ||
     pwd.length < world.config.minPasswordLength ||
-    id.length > TW34_NAME_MAX ||
+    codePointLength(id) > TW34_NAME_MAX ||
     pwd.length > MAX_PASSWORD_LEN ||
     /[\x00-\x1f\x7f]/.test(id) ||
+    hasUnencodableCp950(id) ||
     world.containsFilteredWord(id) ||
     !allowDupCheckForIp(world, clientIp, nowReg) ||
     world.db.findAccountByUsername(id) !== null ||
@@ -790,8 +795,9 @@ export function handleExtCheckDuplicate(world: WorldState, session: ClientSessio
   const taken =
     !allowDupCheckForIp(world, clientIp, Date.now()) ||
     value.length === 0 ||
-    value.length > TW34_NAME_MAX ||
+    codePointLength(value) > TW34_NAME_MAX ||
     /[\x00-\x1f\x7f]/.test(value) ||
+    hasUnencodableCp950(value) ||
     world.containsFilteredWord(value) ||
     world.db.findAccountByUsername(value) !== null ||
     world.db.isNicknameTaken(value);
@@ -815,9 +821,10 @@ export async function handleExtRegister(world: WorldState, session: ClientSessio
   if (
     !id ||
     pwd.length < world.config.minPasswordLength ||
-    id.length > TW34_NAME_MAX ||
+    codePointLength(id) > TW34_NAME_MAX ||
     pwd.length > MAX_PASSWORD_LEN ||
     /[\x00-\x1f\x7f]/.test(id) ||
+    hasUnencodableCp950(id) ||
     world.containsFilteredWord(id) ||
     !allowDupCheckForIp(world, clientIp, nowExt) ||
     world.db.findAccountByUsername(id) !== null ||
