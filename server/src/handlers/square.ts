@@ -201,7 +201,7 @@ export function sendSquareBootstrap(world: WorldState, session: ClientSession, s
   const p327 = PacketWriter.withOpcode(327, 3);
   p327.str("Square01");
   p327.str("Square");
-  p327.u32((world.squareGlobalState || Date.now()) >>> 0);
+  p327.u32(Date.now() >>> 0); // wall-clock server tick (u32 wraps in 2106)
   session.send(p327);
 
   // UserSummary's ladder tail is selected by the receiving client's current
