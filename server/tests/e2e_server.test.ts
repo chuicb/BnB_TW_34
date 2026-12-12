@@ -46514,3 +46514,100 @@ describe("Phase 183: background-timer failure isolation (orphan reaper & idle sw
     }
   });
 });
+
+describe("UDP login-probe stale-entry sweeper (Phase 194)", () => {
+  test("expired per-IP PPS windows are swept on the probe's sweep timer, zeroing the tracked-ips gauge", async () => {
+    const stub = {
+      metrics: { udpProbeReplies: 0, udpProbeThrottled: 0, udpProbeMalformed: 0, udpSocketErrors: 0 },
+      logger: { warn: () => {}, info: () => {}, error: () => {} },
+      config: { rateLimits: { maxUdpProbeIpTrackers: 32 } },
+      udpProbeTrackedIps: 0,
+    } as unknown as WorldState;
+    // 20 ms sweep cadence (test-only); the production default is 15_000 ms.
+    const probe = await startLoginUdpProbe("127.0.0.1", 0, 60, stub, 20);
+    try {
+      await new Promise<void>((resolve) => {
+        void Bun.udpSocket({
+          hostname: "127.0.0.1",
+          port: 0,
+          socket: { data() { resolve(); } },
+        }).then((s) => {
+          s.send(LOGIN_PROBE_REQUEST, probe.port, "127.0.0.1");
+          setTimeout(() => s.close(), 400);
+        });
+      });
+      const d1 = Date.now() + 1500;
+      while (stub.metrics.udpProbeReplies < 1 && Date.now() < d1) await Bun.sleep(10);
+      expect(stub.metrics.udpProbeReplies).toBe(1);
+      expect(stub.udpProbeTrackedIps).toBe(1);
+      // Wait for the 1-second PPS window to expire plus several 20 ms sweeps.
+      const d2 = Date.now() + 4000;
+      while (stub.udpProbeTrackedIps !== 0 && Date.now() < d2) await Bun.sleep(25);
+      expect(stub.udpProbeTrackedIps).toBe(0);
+    } finally {
+      probe.close();
+    }
+    expect(stub.udpProbeTrackedIps).toBe(0);
+  });
+
+  test("probe sweeper is not created when per-IP tracking is disabled (maxPpsPerIp = 0) and close() stays idempotent", async () => {
+    const stub = {
+      metrics: { udpProbeReplies: 0, udpProbeThrottled: 0, udpProbeMalformed: 0, udpSocketErrors: 0 },
+      logger: { warn: () => {}, info: () => {}, error: () => {} },
+      config: { rateLimits: { maxUdpProbeIpTrackers: 32 } },
+      udpProbeTrackedIps: 0,
+    } as unknown as WorldState;
+    const probe = await startLoginUdpProbe("127.0.0.1", 0, 0, stub); // 0 = unlimited; no sweeper created
+    probe.close();
+    probe.close(); // idempotent
+    expect(stub.udpProbeTrackedIps).toBe(0);
+  });
+
+  test("a throwing metrics write inside the sweep is caught and reported (`udp_probe_sweep_error`) without crashing the probe listener", async () => {
+    const warns: Array<unknown[]> = [];
+    // Gate the injected fault so close() (called afterwards) runs against a healthy stub.
+    let faultActive = true;
+    const stub = {
+      metrics: { udpProbeReplies: 0, udpProbeThrottled: 0, udpProbeMalformed: 0, udpSocketErrors: 0 },
+      logger: {
+        warn: (...args: unknown[]) => { warns.push(args); },
+        info: () => {},
+        error: () => {},
+      },
+      config: { rateLimits: { maxUdpProbeIpTrackers: 32 } },
+    } as Record<string, unknown>;
+    // Fault injection: the gauge write throws on demand (same trusted-world model as the relay's sweep catch).
+    Object.defineProperty(stub, "udpProbeTrackedIps", {
+      configurable: true,
+      get: () => 0,
+      set: () => { if (faultActive) throw new Error("injected gauge fault"); },
+    });
+    // 20 ms sweep cadence; the injected fault must never take the listener down.
+    const probe = await startLoginUdpProbe("127.0.0.1", 0, 60, stub as unknown as WorldState, 20);
+    try {
+      const d = Date.now() + 3000;
+      while (warns.length === 0 && Date.now() < d) await Bun.sleep(20);
+      faultActive = false; // stop injecting; poll-based assertions below run against a healthy stub
+      expect(warns.length).toBeGreaterThanOrEqual(1);
+      expect(warns[0]?.[0]).toBe("udp_probe_sweep_error");
+      // The probe must still answer after the faulty sweep ticks.
+      const reply = await new Promise<boolean>((resolve) => {
+        let settled = false;
+        const timer = setTimeout(() => { if (!settled) { settled = true; resolve(false); } }, 1500);
+        void Bun.udpSocket({
+          hostname: "127.0.0.1",
+          port: 0,
+          socket: {
+            data() { if (!settled) { settled = true; clearTimeout(timer); resolve(true); } },
+          },
+        }).then((s) => {
+          s.send(LOGIN_PROBE_REQUEST, probe.port, "127.0.0.1");
+          setTimeout(() => s.close(), 1600);
+        });
+      });
+      expect(reply).toBe(true);
+    } finally {
+      probe.close();
+    }
+  });
+});

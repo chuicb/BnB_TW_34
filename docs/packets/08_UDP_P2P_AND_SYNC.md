@@ -206,17 +206,25 @@ Relay -> C:
 
 ## 6. 伺服器實作建議（TypeScript / Bun）
 
+### 6.1 登入 UDP 探測埠
+
 1. **登入 UDP 探測埠**：每個登入伺服器 TCP 埠（如 `3838`）旁綁定 `3839`（`port + 1`）；收到合法 `MTUDPBase` 幀 `[0x03, 0x00, 0x05, 0xa6]`（`CRC8(0, [0x03, 0x00, 0x05]) = 0xA6`）後，原 IP:Port 回傳 `[0x03, 0x00, 0x02, CRC8(0, [0x03, 0x00, 0x02])]`（即 **`03 00 02 b3`**）。
+### 6.2 UDP Relay Server
+
 2. **UDP Relay Server**：以 CA.exe 指紋 `[u32_be srcAuthKey][u32_be dstAuthKey]` 封裝外層 `MTUDPBase`（8-byte 路由頭）。**實作**：收到任一玩家 token 後，除 token 仍有效外，還要驗證來源 IP 與該 authKey 的**活躍 TCP session IP 一致**，並依 O(1) `sessionsByAuthKey` 找出同 channel/square 的同房間；僅當目的端 peer 亦已登錄、IP 有效、且同房間才剝除 8-byte 頭轉發。`type=4` keep-alive 僅用於註冊/刷新端點（不轉發），`4096 B` 硬上限（outer frame 數僅受 datagram 大小線性約束，無人為上限），per-authKey `maxUdpPacketsPerSec` 限流並驅逐過期/撤銷節點。
+### 6.3 不依賴 UDP 做勝負判定
+
 3. **不依賴 UDP 做勝負判定**：BnB 關鍵事件（放水球、爆破、撿道具、包泡、戳破、結算）均經由 TCP（如 `C→S 107..113` / `S→C 140..151`）同步，UDP 僅負責高頻座標平滑插值。
 
-4. **本私服已落地的實作（對照 `server/src/net/udp.ts`）**（2026-12-11 覆核）：
-   - **Relay inner payload 原樣轉發**：不解構 opcode 語義；僅消費 `payload[0] === 4` 的 keep-alive；未定義 `type` 由接收端 TW v34 依 `sub_675FE5` 靜默丟棄，私服不再額外過濾（e2e 回歸 Phase 27／Phase 95 以 `[0xde 0xad]`／`[9, …]` 作為 opaque payload 驗證通過語義不變）。**這是刻意的不透明中繼設計**，非未實作。
-   - **outer frame drain 語義**（`sub_71E440`）：逐幀解碼＋`DecodedMtUdpFrames`（`frames[], consumedBytes`）；`consumedBytes < datagram.length`（尾端 CRC 無效／截斷位元組）計 `bnb_udp_packets_dropped_total`，合法幀照常轉發。
-   - **雙重綁定**：src/dst 兩端皆需有效 token＋活躍 TCP session（`WorldState.sessionsByAuthKey` O(1) 索引）且 session IP == UDP endpoint IP，且同 channel/square 同房間；`dstAuthKey === 0` 或 `=== srcAuthKey` 丟棄；peer 表註冊先於 keep-alive 消費（`dst === src` 的自註冊仍會註冊成功，但不轉發）。
-   - **獨立（world-less）模式**：`startUdpRelay(host, port)` 不帶 `world` 時跳過 token／TCP-session／同房間三重勾稽與 per-IP PPS（僅保留 framing＋peer 表＋TTL sweep）——**僅供測試與離線對照，生產一律經 `startBnbServer` 傳入 world**；e2e 的反向時鐘自癒測試即以此模式單獨驗證 peer 表 TTL 語意。
-   - **TTL／sweep**：`rateLimits.udpRelayPeerTtlMs`（預設 `60_000 ms`）、`udpRelayPeerSweepIntervalMs`（預設 `15_000 ms`，timer `unref`）；過期或 token 失效／無活躍 TCP session 的 peer 週期驅逐；peer 容量 `maxUdpRelayPeers`（預設 `8_192`）；per-authKey `maxUdpPacketsPerSec`（預設 `300`／s，`0`=不限）。
-   - **覆蓋率裁定（`#96`）**：除 `MSG_TRUNC`／`send()` 回傳 `false` 或例外／socket `error` 回呼（kernel／OS 層，loopback 不可觸發，**29 行**）外，probe/relay 全部路徑皆有 e2e 覆蓋（Phase 168；含尾端垃圾計 `udpPacketsDropped`、coalesced 子-9B 內層逐幀遞補丟棄、dst TTL 驅逐、NTP 倒退 dst 自癒）——詳見 `EXHAUSTIVE_INVENTORY` §F-16，未偽造覆蓋。
-   - **Login Probe**：只回覆 `op === 5` 幀；coalesced datagram 逐 Op-5 幀各回覆一次且各佔 per-IP PPS（`rateLimits.maxUdpProbePacketsPerSec`，預設 `60`／s，`0`=不限）；`MAX_PROBE_DATAGRAM_BYTES = 256` 硬上限；畸形／CRC 無效／截斷／越界 1:1 計 `bnb_udp_probe_malformed_total`（**不回覆**政策不變；CRC 合法但 payload < 2 bytes 或非 `op=5` 之幀**靜默忽略**，不回覆、不計數）；per-IP 追蹤表上限 `maxUdpProbeIpTrackers`（預設 `16_384`），滿載先掃過期再退首鍵。
-   - **/metrics**：counters `bnb_udp_packets_relayed_total`、`bnb_udp_packets_dropped_total`、`bnb_udp_probe_replies_total`、`bnb_udp_probe_throttled_total`、`bnb_udp_probe_malformed_total`、`bnb_udp_socket_errors_total`；gauges `bnb_udp_relay_peers`、`bnb_udp_probe_tracked_ips`（close() 歸零）。
-   - **私服不模擬** P2P 直連打洞（`type=0` 由 relay 原樣轉發）；Relay 為唯一傳輸路徑。**`S→C 127`（移除 UDP Peer）不發送**：peer 到期／同房間綁定已可剪枝端點，且 `sub_676292` 僅設 dead 標記而不清除 endpoint、TW v34 未實機驗證跨局 slot 重用語義，故不在拿到實機客戶端前注入新封包（見 `EXHAUSTIVE_INVENTORY` §F-14）。
+### 6.4 本私服已落地的實作（對照 `server/src/net/udp.ts`）
+
+（2026-12-11 覆核；`#118` 補記 per-IP 追蹤表 sweeper）本節為 `#94`／`#97` 歷次引用的 `08 §6.4` 之正式小節位置（先前僅為 §6 編號第 4 項，無 `### 6.4` 標頭）：
+- **Relay inner payload 原樣轉發**：不解構 opcode 語義；僅消費 `payload[0] === 4` 的 keep-alive；未定義 `type` 由接收端 TW v34 依 `sub_675FE5` 靜默丟棄，私服不再額外過濾（e2e 回歸 Phase 27／Phase 95 以 `[0xde 0xad]`／`[9, …]` 作為 opaque payload 驗證通過語義不變）。**這是刻意的不透明中繼設計**，非未實作。
+- **outer frame drain 語義**（`sub_71E440`）：逐幀解碼＋`DecodedMtUdpFrames`（`frames[], consumedBytes`）；`consumedBytes < datagram.length`（尾端 CRC 無效／截斷位元組）計 `bnb_udp_packets_dropped_total`，合法幀照常轉發。
+- **雙重綁定**：src/dst 兩端皆需有效 token＋活躍 TCP session（`WorldState.sessionsByAuthKey` O(1) 索引）且 session IP == UDP endpoint IP，且同 channel/square 同房間；`dstAuthKey === 0` 或 `=== srcAuthKey` 丟棄；peer 表註冊先於 keep-alive 消費（`dst === src` 的自註冊仍會註冊成功，但不轉發）。
+- **獨立（world-less）模式**：`startUdpRelay(host, port)` 不帶 `world` 時跳過 token／TCP-session／同房間三重勾稽與 per-IP PPS（僅保留 framing＋peer 表＋TTL sweep）——**僅供測試與離線對照，生產一律經 `startBnbServer` 傳入 world**；e2e 的反向時鐘自癒測試即以此模式單獨驗證 peer 表 TTL 語意。
+- **TTL／sweep**：`rateLimits.udpRelayPeerTtlMs`（預設 `60_000 ms`）、`udpRelayPeerSweepIntervalMs`（預設 `15_000 ms`，timer `unref`）；過期或 token 失效／無活躍 TCP session 的 peer 週期驅逐；peer 容量 `maxUdpRelayPeers`（預設 `8_192`）；per-authKey `maxUdpPacketsPerSec`（預設 `300`／s，`0`=不限）。
+- **覆蓋率裁定（`#96`；`#118` 重測補記）**：除 `MSG_TRUNC`／`send()` 回傳 `false` 或例外／socket `error` 回呼（kernel／OS 層，loopback 不可觸發，`#96` 當時 29 行）外，probe/relay 全部路徑皆有 e2e 覆蓋（Phase 168；含尾端垃圾計 `udpPacketsDropped`、coalesced 子-9B 內層逐幀遞補丟棄、dst TTL 驅逐、NTP 倒退 dst 自癒）——詳見 `EXHAUSTIVE_INVENTORY` §F-16，未偽造覆蓋。`#118` 以現行 lcov 重測：`net/udp.ts` **89.2% line（307/344）／90.9% function（20/22）**；剩餘 37 行＝上列 kernel／OS 防禦臂＋relay per-frame catch／relay sweep catch（world-fault conceal 臂，與 probe sweep catch 同類；probe sweep catch 已以 Phase 194 故障注入覆蓋）＋probe sweeper `console.warn` else 分支（無 world 時結構性不可達）。
+- **Login Probe**：只回覆 `op === 5` 幀；coalesced datagram 逐 Op-5 幀各回覆一次且各佔 per-IP PPS（`rateLimits.maxUdpProbePacketsPerSec`，預設 `60`／s，`0`=不限）；`MAX_PROBE_DATAGRAM_BYTES = 256` 硬上限；畸形／CRC 無效／截斷／越界 1:1 計 `bnb_udp_probe_malformed_total`（**不回覆**政策不變；CRC 合法但 payload < 2 bytes 或非 `op=5` 之幀**靜默忽略**，不回覆、不計數）；per-IP 追蹤表上限 `maxUdpProbeIpTrackers`（預設 `16_384`），滿載先掃過期再退首鍵；`#118` 起另有 `PROBE_SWEEP_INTERVAL_MS`（預設 `15_000 ms`，timer `unref`；`sweepIntervalMs` 可於測試注入，`0`／`maxPpsPerIp=0` 時不建立）定期清除 `windowStart > now 或 now - windowStart ≥ 1_000` 之過期 1 秒窗項目，修復追蹤表與 `bnb_udp_probe_tracked_ips` gauge 只增不減之洩漏（close() 歸零不變）。
+- **/metrics**：counters `bnb_udp_packets_relayed_total`、`bnb_udp_packets_dropped_total`、`bnb_udp_probe_replies_total`、`bnb_udp_probe_throttled_total`、`bnb_udp_probe_malformed_total`、`bnb_udp_socket_errors_total`；gauges `bnb_udp_relay_peers`、`bnb_udp_probe_tracked_ips`（close() 歸零）。
+- **私服不模擬** P2P 直連打洞（`type=0` 由 relay 原樣轉發）；Relay 為唯一傳輸路徑。**`S→C 127`（移除 UDP Peer）不發送**：peer 到期／同房間綁定已可剪枝端點，且 `sub_676292` 僅設 dead 標記而不清除 endpoint、TW v34 未實機驗證跨局 slot 重用語義，故不在拿到實機客戶端前注入新封包（見 `EXHAUSTIVE_INVENTORY` §F-14）。

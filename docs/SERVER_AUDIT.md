@@ -57,7 +57,7 @@
 | 37 | 缺陷：Phase 177 已修（防禦加強） | `catalogs.ts pickWeightedShopItem` 最終 fallback `fallbackShopItems[0]!` 理論上可能回傳 package wrapper（`type === "package"`）；加權池驗證（`validateAndResolveWeightedPool`：range/重複/wrapper/權重 全檢查並於啟動時 throw）使其不可達，現再以 `find(nonPkg) ?? fallbackShopItems[0]!` 雙保險包住，確保任何路徑都不會把 package 包裝商品當成單品發給玩家。 |
 | 38 | 文件／註解缺陷：Phase 177 已修（無行為變更） | `game.ts` Bula 結算分數註解對齊二進位：tiebreak 指標為每隊獨立擁有的 parent-tile 數（`CBulaComponent::sub_53303E` `L272397`：`this[54..61]` 掃描、`sub_50D35D`/`sub_438F32`、`sub_530C10(this+40081, team, 0/1)` 標記），13×15 grid 翻轉 ±1；`this[292+slot]` 加權分數（`sub_531842` `this[292+slot] += cnt1*mult`）僅為結算畫面顯示，客戶端無勝負決策，伺服器無需重現。（玩家 `recordBulaTile`／parent 轉換邏輯不變。）`handleRaceCheckpoint`（CS 129）註解改為「client-reported, untrusted」。`shop.ts` S→C 197 header 註記為 unused TW v34 slot / compat-only ack。 |
 
-> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **302 pass / 0 fail / 78,942 expects / 4 檔**（`#117` 現行值；`#108`–`#116` 為當時值；下文 round 段落的 244 為當輪當時值，保留不改）（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
+> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **305 pass / 0 fail / 78,950 expects / 4 檔**（`#118` 現行值；`#108`–`#117` 為當時值；下文 round 段落的 244 為當輪當時值，保留不改）（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
 ## Phase 177 驗證
 
 - 全 `docs/` + root `.md` 的 `sub_` 引用掃描（887 個唯一引用 → 修正／註記後 0 個不存在的非歷史註記）與 `L<n>` 行號上限（796,228）驗證皆為 0 錯誤。**2026-12-10 重新掃描：934 個唯一 `sub_` 引用，與 `CA.exe.c` 全部 `//----- (XXXXXXXX)` marker（32,625 個）逐一比對，僅 3 個無 marker（皆為 Phase 177 保留之刻意註記：`sub\_542A5B`、`sub\_655101`、`sub\_591ADF`，逸出形式與裸形式皆納入），0 個未註記的缺 marker 引用；`L<n>` 上限複驗 0 違反（373 個 `L<引用>`，最大 715,171；`CA.exe.c:<line>` 引用全數 ≤ 796,228）。**
@@ -66,14 +66,14 @@
 - 完整回歸：**221 pass / 0 fail / 48,758 expect()**（Bun，3 個測試檔）；`npx tsc --noEmit` 無錯誤。
 - docs 與程式碼僅文件／註解與上述三處邏輯（#32/#33/#37）變更；`CA.exe.c`、`Fx.*` 與其他原始客戶端資源不變。
 
-> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **302 pass / 0 fail / 78,942 expects / 4 檔**（`#117` 現行值；`#108`–`#116` 為當時值；下文 round 段落的 244 為當輪當時值，保留不改）（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
+> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **305 pass / 0 fail / 78,950 expects / 4 檔**（`#118` 現行值；`#108`–`#117` 為當時值；下文 round 段落的 244 為當輪當時值，保留不改）（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
 ## Phase 176 驗證
 
 - `login.ts` S→C 4 移除 9 個不在協定中的額外位元組（`u8 extra flag` + `u32` × 2），badgeDefCount 緊接 `globalFlag680`；packet 佈局以合成 client 抓包逐欄比對並與 `sub_652B92` 讀取順序一致。
 - 完整回歸：**221 pass / 0 fail / 48,758 expect()**（Bun 1.4.5、3 個測試檔）；`npx tsc --noEmit` 無錯誤；root（`npx bun test server/tests/`）與 `server/`（`npx bun test`）雙位置全綠。
 - E2E 測試環境路徑全部去除對 cwd 的依賴；`tests_backup/` 與 root 的 `fix_*.patch` 等先前暫存檔當時保留未動（**現已於 #72 依使用者裁定刪除**）。
 
-> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **302 pass / 0 fail / 78,942 expects / 4 檔**（`#117` 現行值；`#108`–`#116` 為當時值；下文 round 段落的 244 為當輪當時值，保留不改）（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
+> **2026-12-10 現行數據**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，保留不改；現行為 **305 pass / 0 fail / 78,950 expects / 4 檔**（`#118` 現行值；`#108`–`#117` 為當時值；下文 round 段落的 244 為當輪當時值，保留不改）（見 `README.md`／`docs/EXHAUSTIVE_INVENTORY.md`；§H 亦有對照註記）。
 ## Phase 174 / 175 驗證
 
 - 完整回歸：**221 pass / 0 fail / 48,758 expect()**（Bun 1.4.5、3 個測試檔）；typecheck、check-config（Fx 地圖／theme **12/12**）、`git diff --check` 通過。
@@ -359,3 +359,14 @@
 - **⑤ 驗證**：`tsc --noEmit` **0 錯誤**；`bun test` **302 pass / 0 fail / 78,942 expects / 4 檔**（+2 tests／+50 expects）；coverage（lcov 重測）**92.91% line / 96.03% function**（23,291/25,068；files=37；functions 1,329/1,384）；src LOC **36,806**（38 檔）／test LOC **49,072**；`git fsck --full` exit **0**；markdown 表格 **1,117 rows / 0 issues**；本地連結 **0 斷鏈**。
 - **⑥ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon 實建、官方營運資料／`filterstr.ssd` 簽章；設計性決策（S→C 127 不發送、C→S 7/8/11 診斷性 no-op、C→S 137 探針、KR·CN-gated opcodes、GameGuard）不變——與 §I 相同。
 - **⑦ CI**：run `48895987712`（commit `ac60527`，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（`build-and-test` 全綠）。
+## 第四十輪全庫複核（2026-12-11 本輪）
+
+- **本輪性質：Login UDP 專項再三交叉盤點＋probe per-IP 追蹤表洩漏修復（使用者第四十度指示同題盤點）。新增 1 個真缺失修復（src）＋Phase 194 ×3 守護測試**。
+- **① 真缺失（已修）**：Login UDP probe（`:3839`，`loginPort+1`）的 per-IP PPS 追蹤表（`ipPps`）只插入、`maxPpsPerIp <= 0` 以外的過期條目恆留——1 秒 PPS 窗過期後 entry 仍佔位（僅當表滿 `maxUdpProbeIpTrackers`＝16,384 且需收新 IP 時「先掃過期再退首鍵」被動回收），`bnb_udp_probe_tracked_ips` gauge 與表本體隨不同來源 IP 單調增長，長期運作下洩漏至上限。**修復**（`server/src/net/udp.ts`）：新增 `PROBE_SWEEP_INTERVAL_MS = 15_000` 的 `unref` 週期 sweeper；`startLoginUdpProbe` 新增可選第 5 參數 `sweepIntervalMs`（預設 `15_000`）；sweep 刪除 `windowStartMs > now` 或 `now - windowStartMs >= 1_000` 之條目並 `noteTrackedIps()`（gauge 歸零）；`maxPpsPerIp <= 0` 或 `sweepIntervalMs` 非有限／`<= 0`（`sweepEnabled` clamp）時不建立 timer；sweep 內部例外隔離（`udp_probe_sweep_error`，world→`logger.warn`／else JSON `console.warn`，listener 永不倒下）；`close()` `clearInterval`，gauge 歸零語義不變。
+- **② 新增 Phase 194 ×3**（`tests/e2e_server.test.ts`）：20ms sweep cadence 下 1s 窗過期後 gauge 1→0；`maxPpsPerIp = 0` 不建 timer 且 `close()` 冪等；故障注入（throwing gauge setter）下 sweeper catch 觸發 `udp_probe_sweep_error` 且 probe 續答（listener 存活）。
+- **③ 文件錨點修復**：`docs/packets/00_INDEX.md` 登入 UDP 探測之 `08 §4`→**`08 §3`**（§4 為遊戲內 P2P）；`docs/packets/08` §6 編號第 4 項升格為**`### 6.4`**（並補 `### 6.1`–`6.3` 標頭）——歷次引用 `08 §6.4`（#94／#97／本文件第十六、十九輪）現可解析；§6.4 增 probe sweeper 補記（登入 UDP 探測口徑）。
+- **④ 裁定**：`decodeMtUdpFrame`／`decodeMtUdpFrames` src 零呼叫（僅測試使用）——保留（canonical decoder／Detailed 變體交叉驗證基準）；`00_INDEX TV7` CRC8（`03 00 05 → A6`、`03 00 02 → B3`）以 `bun -e` 自 `crc.ts` 實測一致，無需修改；「payload < 2 B／非 `op=5` 幀靜默忽略」為設計性（CA.exe 依據：`flag 25` TW 停用探測、回應來源須精確等於 loginIp:port+1）；S→C 127 不送、CS 157/158、KR·CN-gated opcodes——設計性不實作，不變。
+- **⑤ 實機冒煙 7/7 PASS**（全新臨時實例 ports `18730-18735`／metrics `18790`）：UDP `030002b3`；4×TCP ver=34；anon `/health` **36 B**；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`；`bnb_udp_probe_tracked_ips 1`／`bnb_udp_relay_peers 0`／probe replies `1`／malformed `0`；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪；DB `0600`。
+- **⑥ 驗證**：`tsc --noEmit` **0 錯誤**；`bun test` **305 pass / 0 fail / 78,950 expects / 4 檔**（+3 tests／+8 expects）；coverage（lcov 重測）**92.91% line / 96.10% function**（23,311/25,089；files=37；functions 1,331/1,385）；`net/udp.ts` **89.2% line（307/344）／90.9% function（20/22）**；src LOC **36,843**／test LOC **49,169**（e2e 46,613 行）；markdown 表格 **1,118 rows / 0 issues**；本地連結 **0 斷鏈**。
+- **⑦ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon 實建、官方營運資料／`filterstr.ssd` 簽章、GameGuard——與 §I 相同。
+- **⑧ CI**：run id 補記於下方戳記（push 後輪詢確認 success；若前一輪未綠，先修復再補記）。
