@@ -13,7 +13,7 @@ import { PERMANENT_BAN_SENTINEL_MS } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import { foldAsciiLower, type WorldState } from "../state/world.ts";
 import { sendFullInventory } from "./login.ts";
-import { MAX_BROADCAST_TEXT_LEN, MAX_CHAT_TEXT_LEN, MAX_TARGET_NAME_LEN } from "../util/text.ts";
+import { MAX_BROADCAST_TEXT_LEN, MAX_CHAT_TEXT_LEN, MAX_MEGAPHONE_LINE_LEN, MAX_TARGET_NAME_LEN } from "../util/text.ts";
 
 // Cooldown windows are read dynamically from `world.config.rateLimits`.
 
@@ -188,7 +188,7 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
   const lineCount = Math.min(3, r.u8());
   const lines: string[] = [];
   for (let i = 0; i < lineCount && r.remaining >= 2; i++) {
-    const clean = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 160));
+    const clean = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_MEGAPHONE_LINE_LEN));
     if (clean) lines.push(clean);
   }
   if (lines.length === 0) return;

@@ -211,6 +211,7 @@
 
 ### `72` (`0x0048`) — 廣播喇叭／巨型聊天 `PRI` + `SQR`（雙線發送！）
 - `sub_4C2765` (`L173288`): `u8 playerIdx`, `u8 megaphoneType`, `u8 lineCount`, `lineCount × (str line)`
+- TW v34 客戶端欄位寬度（2026-12-12 二進位覆核）：一般喇叭 `CSpeakerDlg` 輸入上限 **64**（`sub_47FE61` 參數區塊 `a2[62]`=64；`CSpeakerDlg::sub_47F418` 送出閘 ∈[1,64]）；巨型聊天 `CSpeakerMultiLineDlg` 三個單行欄位各上限 **46**（`sub_48265C` `a2[61]`=46）。伺服器每行截斷 **64**（兩 UI 共用同一 opcode，`megaType` 為道具子型 0..11 與 UI 無法對應，故採兩者上限之較大值 64；CP950 字）
 
 ### `73` (`0x0049`) — 同步目前選擇角色 ID
 - `sub_4DBD68`, `sub_59601C`: `u8 playerCount`, `playerCount × (u8 charId)`

@@ -46611,3 +46611,77 @@ describe("UDP login-probe stale-entry sweeper (Phase 194)", () => {
     }
   });
 });
+
+describe("TW v34 client text caps (Phase 196)", () => {
+  test("C->S 72 megaphone line caps at 64, C->S 338 board post caps at 72, notice title/body cap at 40/200", async () => {
+    const srv196 = await startBnbServer(
+      loadConfig({
+        bindHost: "127.0.0.1",
+        publicIp: "127.0.0.1",
+        loginPort: 0,
+        loginUdpPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        metricsPort: -1,
+        dbPath: ":memory:",
+        assetsDir: join(import.meta.dir, "..", ".."),
+        autoRegister: false,
+        argon2MemoryKb: 1024,
+        argon2TimeCost: 1,
+        rateLimits: { megaphoneCooldownMs: 0 },
+      }),
+    );
+    try {
+      const a = await srv196.db.createAccount("caps_a", "pass1234", "CapAlpha");
+      srv196.db.adjustLucci(a.character.id, 1_000_000);
+      const g = srv196.db.createGuild(a.character.id, "CapsGuild", "intro", "notice", "CAP")!;
+      const aSess = await loginAndEnterChannel(srv196, "caps_a", "pass1234");
+
+      // 1) Megaphone (C->S 72): 100-char line is truncated to 64 (TW v34 Speaker field width; gate [1,64]).
+      const mega = PacketWriter.withOpcode(72, 2);
+      mega.u8(0);
+      mega.u8(1);
+      mega.u8(1);
+      mega.str("A".repeat(100));
+      aSess.chClient.send(mega);
+      const p80 = await aSess.chClient.waitOpcode(80);
+      expect(p80.reader.u8()).toBe(1); // megaType echo
+      expect(p80.reader.u8()).toBe(1); // lineCount
+      const bcast = p80.reader.str();
+      expect(bcast.endsWith("A".repeat(64))).toBe(true);
+      expect(bcast.includes("A".repeat(65))).toBe(false);
+
+      // 2) Guild board quick post (C->S 338 action 0): body truncates to 72 (TW v34 BBS field width).
+      const post = PacketWriter.withOpcode(338, 2);
+      post.u8(0);
+      post.u32(g.id);
+      post.str("B".repeat(100));
+      aSess.chClient.send(post);
+      const p309b = await aSess.chClient.waitOpcode(309);
+      expect(p309b.reader.u8()).toBe(0);
+      expect(p309b.reader.u8()).toBe(1);
+      const boardPosts = srv196.db.getGuildPosts(g.id, 0, 10).items.filter((row) => row.is_notice === 0);
+      expect(boardPosts[0]!.body).toBe("B".repeat(72));
+
+      // 3) Guild notice (C->S 338 action 2): title truncates to 40, body truncates to 200 (TW v34 notice field widths).
+      const note = PacketWriter.withOpcode(338, 2);
+      note.u8(2);
+      note.u32(g.id);
+      note.str("T".repeat(50));
+      note.str("N".repeat(250));
+      aSess.chClient.send(note);
+      const p309n = await aSess.chClient.waitOpcode(309);
+      expect(p309n.reader.u8()).toBe(2);
+      expect(p309n.reader.u8()).toBe(1);
+      const notices = srv196.db.getGuildNotices(g.id);
+      expect(notices[0]!.title).toBe("T".repeat(40));
+      expect(notices[0]!.body).toBe("N".repeat(200));
+
+      aSess.chClient.close();
+    } finally {
+      srv196.stop();
+    }
+  }, 30000);
+});
