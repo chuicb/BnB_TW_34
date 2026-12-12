@@ -1,6 +1,6 @@
 # BnB TW v34 Server: Final Source Code Audit Report
 
-> **逐輪稽核戳記已整體移至 [`docs/AUDIT_LOG.md`](./docs/AUDIT_LOG.md) §A**（2026-12-10 續 → 2026-12-12 `#148`，最新在該檔最上方）。本檔保留 Phase 176／177 主體與現行結論；現行驗證數值見 `README.md` 現況段與 [`docs/EXHAUSTIVE_INVENTORY.md`](./docs/EXHAUSTIVE_INVENTORY.md) 統計總覽／§H。
+> **逐輪稽核戳記已整體移至 [`docs/AUDIT_LOG.md`](./docs/AUDIT_LOG.md) §A**（2026-12-10 續 → 2026-12-12 `#149`，最新在該檔最上方）。本檔保留 Phase 176／177 主體與現行結論；現行驗證數值見 `README.md` 現況段與 [`docs/EXHAUSTIVE_INVENTORY.md`](./docs/EXHAUSTIVE_INVENTORY.md) 統計總覽／§H。
 
 ## 1. Goal and Verification
 The core mandate was to:
@@ -200,15 +200,15 @@ server never sends it — docs kept (handler exists, wire `u8 code, str msg` cor
 `npx tsc --noEmit` → 0 errors; root (`npx bun test server/tests/`) and `server/` (`npx bun test`)
 both green.
 
-> **2026-12-10/12 現行數據（Phase 174 之後修訂不回頭改寫歷史記錄）**：本文件所有 221 pass / 48,758 expect() / 3 測試檔為當時記錄；現行為 **442
-> pass / 0 fail / 2,325,908 expects / 12 檔**（`#148` 現行值；`#130`–`#147` 之間逐輪值見 `docs/EXHAUSTIVE_INVENTORY.md` §H；另有 `tsc --noEmit` 0 errors）。
+> **2026-12-10/12 現行數據（Phase 174 之後修訂不回頭改寫歷史記錄）**：本文件所有 221 pass / 48,758 expect() / 3 測試檔為當時記錄；現行為 **445
+> pass / 0 fail / 2,325,920 expects / 12 檔**（`#149` 現行值；`#130`–`#148` 之間逐輪值見 `docs/EXHAUSTIVE_INVENTORY.md` §H；另有 `tsc --noEmit` 0 errors）。
 > Docker build 仍為環境限制未實跑。詳見 `README.md`、`docs/EXHAUSTIVE_INVENTORY.md`。
 
 ## 7. Final Status
 All actionable gaps, packet mismatches, and `TODO`/`FIXME` labels have been fully eradicated (38
 tracked audit items; see `docs/SERVER_AUDIT.md`). The codebase utilizes modern TypeScript with Bun
-1.4.5, native SQLite (WAL mode), and passes **442/442 tests (2,325,908 expect() calls)** from both the
-repository root and `server/`, verifying byte-exactness (**現行值，2026-12-12 `#148`**；`tsc --noEmit` 0 錯誤；
-coverage 94.43% line／97.13% function；歷史 224/224 為 2026-12-10 Phase 178 當時記錄，由後續 `#117`…`#147` 逐步演進至本文開頭 `#148` 戳記之現行值).
+1.4.5, native SQLite (WAL mode), and passes **445/445 tests (2,325,920 expect() calls)** from both the
+repository root and `server/`, verifying byte-exactness (**現行值，2026-12-12 `#149`**；`tsc --noEmit` 0 錯誤；
+coverage 94.44% line／97.13% function；歷史 224/224 為 2026-12-10 Phase 178 當時記錄，由後續 `#117`…`#148` 逐步演進至本文開頭 `#149` 戳記之現行值).
 
 **The server logic is complete, verified, and pristine.**
