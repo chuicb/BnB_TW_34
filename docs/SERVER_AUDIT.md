@@ -402,4 +402,4 @@
 - **⑤ 驗證**：`tsc --noEmit` **0 錯誤**；`bun test` **306 pass / 0 fail / 78,953 expects / 4 檔**（連續 3 次全綠；另一次全量重跑出現 1 flaky fail（重型 e2e 時序敏感，§H 已記錄同類現象）後重跑全綠）；coverage（lcov 重生）**92.91% line（23,325/25,104）／96.03% function（1,330/1,385）／files＝38**；src LOC **36,880**（39 檔）／test LOC **49,229**（e2e 46,613）。
 - **⑥ 實機冒煙 7/7 PASS**（全新臨時實例 ports `18900-18905`／metrics `18911`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、4×TCP ver=34、anon `/metrics` **401**、Bearer `/metrics` **200**（prom 1336 B；`?format=prom` 恰 **43** `# TYPE`）、anon `/health` **36 B**、Bearer `/health` **91 B**（含 4 欄位）；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪、DB `0600`；fresh DB `integrity_check=ok`、`fk_check` 空、`schema_version=3`、19 表（含 sqlite_sequence）、**21** `idx_*`。另實測最舊 `reports` 形狀 legacy DB → migrations 正常、`idx_reports_target_char_id` 建、`idx_reports_reporter_id` 正確跳過、20 `idx_*`、`schema_version=3`。
 - **⑦ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon 實建、官方營運資料／`filterstr.ssd` 簽章、GameGuard——與 §I 相同。
-- **⑧ CI**：（本次 push 後填入）
+- **⑧ CI**：run `48914221799`（commit `3efb6ff`，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（`build-and-test` 全綠）。
