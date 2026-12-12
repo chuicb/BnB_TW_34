@@ -226,6 +226,13 @@ CREATE INDEX IF NOT EXISTS idx_market_listings_status_item ON market_listings(st
 -- idx_reports_reporter_id lives in runMigrations() instead: reports.reporter_id did not
 -- exist in the oldest supported legacy reports table, and schema.sql executes before
 -- column migrations.
+-- idx_guilds_master_id (#146): guilds.master_id has no ON DELETE action (NO ACTION,
+-- guarded by deleteAccount's explicit guild-master refusal), so it is not part of the FK
+-- cascade set — but it is the one FK column with no leftmost covering index, and
+-- deleteAccount's pre-check runs `SELECT id, name FROM guilds WHERE master_id = ?` once
+-- per owned character. master_id is an original guilds column, so this is safe on every
+-- boot shape (fresh and legacy).
+CREATE INDEX IF NOT EXISTS idx_guilds_master_id ON guilds(master_id);
 CREATE INDEX IF NOT EXISTS idx_guild_requests_char_id ON guild_requests(char_id);
 CREATE INDEX IF NOT EXISTS idx_coupon_redemptions_account_id ON coupon_redemptions(account_id);
 

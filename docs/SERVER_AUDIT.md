@@ -848,3 +848,17 @@
 - **結論：0 真缺陷、src 零變更、test 零變更**。**未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe E2E／官方 SSO／金流／Docker daemon／官方營運資料／GameGuard——與 §I 相同。**CI**：commit `a25855a`（7 files／+29−10）→ **CI run 48967138997 success**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #145 戳、`EXHAUSTIVE_INVENTORY` #145 row／行 5／§H 測試列。
+
+## 第六十八輪 DB schema↔查詢↔索引覆蓋盤點（`#146`）
+
+**背景**：使用者再次指示同題盤點（「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分；竭盡所能把它們全都徹底弄清楚並仔細實作完整；完畢後再確認是否真的完整且無誤無疑慮並做整理」）。**新角度＝DB 查詢↔索引覆蓋面機械盤點（EXPLAIN QUERY PLAN 實測）**。
+
+- **① 真缺失 1 項（已修）**：`guilds.master_id` — schema 中唯一無 leftmost 覆蓋之 FK 欄（17 FK 中 16 條 CASCADE 由 Phase 195 守衛保證 leftmost 覆蓋；`master_id` 為 NO ACTION 非 CASCADE，`#121` 之「不適用 CASCADE 守衛」裁定**維持**）。`deleteAccount` 預檢 `SELECT id, name FROM guilds WHERE master_id = ? LIMIT 1` 對每個擁有角色各執行一次，實測 `EXPLAIN QUERY PLAN`＝`SCAN guilds`——`schema.sql` 新增 **`idx_guilds_master_id`**（file-level `CREATE INDEX IF NOT EXISTS`；`master_id` 為 guilds 原始欄位，fresh／legacy DB 每次啟動皆建；補應用查詢面，非 CASCADE 守衛面）。修復後 `EXPLAIN`＝`SEARCH guilds USING INDEX idx_guilds_master_id (master_id=?)`。
+- **② EXPLAIN QUERY PLAN 全量覆核（fresh in-memory DB）**：hot path 全走索引——reclaim-expired 掃帚（`status = 0 AND (expires_at <= ? OR item_expire_ms …)`，`id > lastId` 分頁）→`idx_market_listings_status_expires`（status=0 前綴即活躍子集）；market 列表（含 `item_expire_ms` OR 分支、main/sub cat、keyword/itemId 分頁）→同上；seller-active→`idx_market_listings_seller_status`；equipped→`idx_inventory_char_id`（equip_slot／expire_ms 為列內殘差過濾）；unequipped-by-item／item_id IN 掃帚（`json_each(?)` 綁參）→`idx_inventory_char_item`；guild rank→`idx_guilds_points`（covering）；leaderboard→同上 SCAN；member-count→`idx_characters_guild_id` covering；couples→MULTI-INDEX OR（UNIQUE autoindex ×2）；memos／gifts／basket_items／guild_posts／guild_requests／quests／macros／accounts／coupon_redemptions——全 leftmost；`idx_inventory_expire` 供過期維護清掃。market 列表 `USE TEMP B-TREE FOR ORDER BY`（`ORDER BY` 為動態 switch 白名單）屬可接受殘差。
+- **③ FK 17 欄 leftmost 覆蓋 17/17**（16 CASCADE＋本輪補 NO ACTION `master_id`）。
+- **④ 連帶修正**：`tests/protocol_inventory.test.ts` Phase 192 註解改寫＋file-level `CREATE INDEX` 斷言 **19→20**；`tests/e2e_server.test.ts` Phase 46（`verifyLogin` 段註解「14 total」→ 22／`idxNames.size` **21→22**）、Phase 71（legacy fresh-migration `idx_%` **21→22**）；`docs/packets/09_SERVER_ARCHITECTURE_NOTES.md` SQLite 口徑同步（**18 表／20 個 file-level 索引／22 個執行期索引**）。
+- **⑤ 全新實跑**：`tsc --noEmit` **0 錯誤**；`bun test` **331 pass／0 fail／2,325,321 expects／5 檔**（expects 不變）；fresh DB **22** `idx_*`／`integrity_check=ok`／`fk_check` 空／`schema_version=3`；legacy Phase-0 `reports` 形狀 DB 開機正常（**21** `idx_*`：`idx_reports_reporter_id` 正確跳過、`idx_guilds_master_id` 正確建立）；`check-config` 未重跑（無 config 變更）。
+- **⑥ 實機冒煙 7/7 PASS**（全新臨時實例 ports `31990`-`31995`／metrics `32000`；UDP `030002b3`、4×TCP ver=34（login ssdSync `[192,2,1,51]`）、channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、DB `0600`；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪）；audit.py **17 files／1,147 rows／0 broken links**。
+- **結論：1 項真缺失（索引缺口）已修；零 src TS 邏輯變更、零協定變更、零行為變更**（`schema.sql` +1 索引＋test 斷言 3 處更名＋docs）。**未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe E2E／官方 SSO／金流／Docker daemon／官方營運資料／GameGuard——與 §I 相同。**CI**：commit `<push 後回填>`（7 files／+N−M）→ **CI run `<回填>` success**。
+
+**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #146 戳、`EXHAUSTIVE_INVENTORY` #146 row／行 1／行 5／§H 測試列。

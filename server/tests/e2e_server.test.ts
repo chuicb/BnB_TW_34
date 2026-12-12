@@ -11757,7 +11757,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(formatUrlHost("127.0.0.1")).toBe("127.0.0.1");
     expect(formatUrlHost("metrics.local")).toBe("metrics.local");
 
-    // (3) verifyLogin checks password before ban status (no unauthenticated ban enumeration) + reports indexes (14 total)
+    // (3) verifyLogin checks password before ban status (no unauthenticated ban enumeration) + reports indexes (22 total runtime: 20 file-level incl. #146 idx_guilds_master_id + 2 runMigrations)
     const db = new GameDatabase(":memory:");
     try {
       const idxRows = db.db
@@ -11770,7 +11770,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(idxNames.has("idx_guilds_points")).toBe(true);
       expect(idxNames.has("idx_guild_requests_char_id")).toBe(true);
       expect(idxNames.has("idx_reports_reporter_id")).toBe(true);
-      expect(idxNames.size).toBe(21);
+      expect(idxNames.size).toBe(22);
 
       const acc = await db.createAccount("p46_banned", "secret99", "BannedP46");
       const banUntil = Date.now() + 3_600_000;
@@ -19075,7 +19075,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
                 .query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%'")
                 .get() as { c: number }
             ).c;
-            expect(idxCount).toBe(21);
+            expect(idxCount).toBe(22);
           } finally {
             migrated.close();
           }

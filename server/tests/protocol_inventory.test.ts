@@ -373,8 +373,9 @@ test("Phase 192: PACKET_PROTOCOL/00_INDEX headline facts, schema.sql and toolcha
   expect(index).toContain("| **S→C TCP Opcodes** | **332** | **332** | **0** |");
 
   // (4) schema.sql: exactly the documented 18 tables (17 domain + schema_meta) and
-  //     19 file-level CREATE INDEX statements (17 original + #121 guild_requests.char_id /
-  //     coupon_redemptions.account_id FK-cascade support). Two more runtime indexes are created
+  //     20 file-level CREATE INDEX statements (17 original + #121 guild_requests.char_id /
+  //     coupon_redemptions.account_id FK-cascade support + #146 idx_guilds_master_id, covering
+  //     deleteAccount's `WHERE master_id = ?` pre-check). Two more runtime indexes are created
   //     by runMigrations() in database.ts (idx_reports_target_char_id always; idx_reports_reporter_id
   //     guarded by hasColumn because the oldest supported legacy reports table predates the column).
   const schema = read("server/src/db/schema.sql");
@@ -385,7 +386,7 @@ test("Phase 192: PACKET_PROTOCOL/00_INDEX headline facts, schema.sql and toolcha
   ];
   const tables = [...schema.matchAll(/CREATE TABLE IF NOT EXISTS ([a-z_]+)/g)].map((m) => m[1]!);
   expect(tables.slice().sort()).toEqual(expectedTables.slice().sort());
-  expect([...schema.matchAll(/CREATE INDEX IF NOT EXISTS/g)].length).toBe(19);
+  expect([...schema.matchAll(/CREATE INDEX IF NOT EXISTS/g)].length).toBe(20);
   expect(read("server/src/db/database.ts")).toContain("idx_reports_target_char_id");
 
   // (5) Bun 1.4.5 toolchain pinned consistently across package.json / Dockerfile / CI / README.
