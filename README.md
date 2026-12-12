@@ -19,30 +19,30 @@
 ```bash
 cd server
 bun install
-bun test            # 438 pass / 0 fail / 2,325,895 expects / 12 檔（2026-12-12 #147 重驗；#146 為 331 pass / 2,325,321 expects / 5 檔）
+bun test            # 442 pass / 0 fail / 2,325,908 expects / 12 檔（2026-12-12 #148 重驗；#147 為 438 pass / 2,325,895 expects / 12 檔）
 bun run typecheck   # tsc --noEmit（strict）
 bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 ```
 
 完整環境變數、設定白名單、GM 指令、Docker（非 root／read-only／cap_drop ALL）與部署說明：[`server/README.md`](./server/README.md)。
 
-## 現況（2026-12-12，`#147` 後）
+## 現況（2026-12-12，`#148` 後）
 
 - **自動測試**：協定級 E2E（模擬 `CA.exe` 客戶端）全綠——
-  **438 pass / 0 fail / 2,325,895 expects / 12 檔**（`tests/` 12 檔、52,058 行；
-  `#147` 新增 Phase 213–225 補測：`admin_cli_assets`／`admin_cli_maintenance`／
-  `defensive_branches`／`sprite_png`／`smoke_probe`／`make_multisvr`／
-  `session_guards` 7 個新測試檔，e2e 追加 Phase 213/214/218）。
-- **測試覆蓋率**（`bun test --coverage --coverage-reporter=lcov`，2026-12-12 `#147` 實測）：
-  全檔 **94.44% line（23,712/25,107）／97.19% function（1,349/1,388）**，files＝38；
-  lcov `DA:0`（未覆蓋行）自 `#146` 之 **1,476 行／21 檔** 降至 **1,395 行／20 檔**
-  （`spritePng.ts` 72→10、`session.ts` 8→0（已自清單移除）、`catalogs.ts` 2→1、`smokeProbe.ts` 57→47；
-  `makeMultisvr.ts` 36 行全為 `import.meta.main` CLI 區塊，僅子程序可觸及，不計入）。
-- **實機冒煙**（2026-12-12，全新臨時實例 ports `33990`-`33995`／metrics `33996`）：7/7 PASS
+  **442 pass / 0 fail / 2,325,908 expects / 12 檔**（`tests/` 12 檔、52,107 行；
+  `#148` 新增 Phase 226 守衛（`defensive_branches.test.ts`：`tallyChannelUsers` 謂詞×2、
+  `stripControlChars`／`containsControlChars`）；`#147` 新增 Phase 213–225 補測）。
+- **測試覆蓋率**（`bun test --coverage --coverage-reporter=lcov`，2026-12-12 `#148` 實測）：
+  全檔 **94.43% line（23,722/25,120）／97.13% function（1,352/1,392）**，files＝38；
+  lcov `DA:0`（未覆蓋行）自 `#147` 之 **1,395 行／20 檔** 微升至 **1,398 行／20 檔**
+  （`udp.ts` 37→40；`LF` 25,107→25,120／`LH` 23,712→23,722——+3 未覆蓋行為
+  world-less 的 socket-error／sweep 防禦臂，stub-world UDP 測試不觸及）。
+- **實機冒煙**（2026-12-12，全新臨時實例 ports `34990`-`34995`／metrics `34996`）：7/7 PASS
   （UDP `030002b3`、4×TCP ver=34（login ssdSync `[192,2,1,51]`）、channel/shop/square ver=0/34、
   anon `/metrics` 401、Bearer prom 恰 43 `# TYPE`、`/health` 200（36 B）；SIGTERM 乾淨停機；
   臨時 DB `0600` 已刪）。
-- **原始碼**：src LOC **36,907**（39 檔，`#124` 現行值；本輪零 src 變更）；test LOC **52,058**。
+- **原始碼**：src LOC **36,958**（39 檔；`#148` 本輪有 src 變更：metrics／S→C 12 O(C×S)→O(S)、
+  logger 繞過修正、防禦縱深輸入消毒）；test LOC **52,107**。
 - **文件**：逐輪稽核紀錄見 `docs/AUDIT_LOG.md`（§A＝`FINAL_AUDIT_REPORT.md` 戳記／§B＝`packets/09` 現行數值覆核戳記／§C＝`SERVER_AUDIT.md` 再驗段；最新在各節最上）；
   逐項追蹤主體見 `docs/SERVER_AUDIT.md`（`FINAL_AUDIT_REPORT.md` 保留 Phase 176／177 主體）、`docs/EXHAUSTIVE_INVENTORY.md`
   （§A–§I 盤點總表，§G 輪次表、§H 重驗清單）。
@@ -61,6 +61,6 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 
 - `docs/EXHAUSTIVE_INVENTORY.md`：全部未知／有疑慮／硬編碼／缺失項目之盤點與修復紀錄（含 2026-12-10 FK pragma／chmod 0600 修復）。
 - `docs/SERVER_AUDIT.md`：逐項追蹤主體（Phase 166–177，38 項審查清單）。
-- `docs/AUDIT_LOG.md`：逐輪稽核紀錄彙編（`#79`–`#147`，§A／§B／§C 三節，最新在各節最上）。
+- `docs/AUDIT_LOG.md`：逐輪稽核紀錄彙編（`#79`–`#148`，§A／§B／§C 三節，最新在各節最上）。
 - `docs/packets/`：協定規格分冊（`00_INDEX`–`10_PACK_ARCHIVE_AND_ASSETS`），含覆蓋率稽核與型別清單。
 - 歷次逐輪數值（測試數／coverage／冒煙／CI run）以 `docs/EXHAUSTIVE_INVENTORY.md` §H 與 `docs/AUDIT_LOG.md` 各輪紀錄為權威；本 README 僅保留現行值。
