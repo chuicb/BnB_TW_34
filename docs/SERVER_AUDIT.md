@@ -725,3 +725,16 @@
 - **⑫ 結論：router pre-auth／跨服務作用域面 0 缺陷；src 零變更**；**新增 Phase 207 守衛**（`tests/protocol_inventory.test.ts` +103 行：re-derived closure（dead-case／LOGIN_ONLY／SQUARE_ONLY／PRE_AUTH）＋fidelity snippets＋16 個 per-service 語義探針）。**318 pass / 79,284 expects / 4 檔**（＋1 test／＋112 expects）；coverage 不變（**92.91% line／96.03% function／files＝38**）；src LOC **36,907**／test LOC **49,757→49,860**／e2e **46,687**。**實機冒煙 7/7 PASS**（全新臨時實例 ports `21990`-`21995`／metrics `22000`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`）。**CI**：commit `e4e7056`（7 files／+133−5）→ **CI run 48955210314 success**。**未竟項不變**：Windows CA.exe E2E／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM——如實標註**不宣稱完成**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #136 戳、`EXHAUSTIVE_INVENTORY` line 5／新增 #136 row／§H 測試列／§FK 值。
+
+## 第五十九輪 SQLite／CP950 全盤（2026-12-12 本輪；`#137`）
+
+**背景**：使用者再次指示同題盤點。**新角度＝SQLite 寫入路徑機械閉環＋CP950 全字元窮舉**。
+
+- **① SQLite pragmas 全核對**：`busy_timeout`＝`clampInt(100..60_000)`（預設 5000，插值安全——非參數化但型別鎖死為整數）／`foreign_keys = ON`（**bun:sqlite 預設 OFF**；缺則 18 個 REFERENCES 裝飾化、`deleteAccount` 孤兒化）／`journal_mode = WAL`（schema.sql 首行）／`table_info(${table})` 識別子 regex＋RangeError／`wal_checkpoint`／`integrity_check`／`foreign_key_check` 全靜態；`checkpointWal("PASSIVE"|"TRUNCATE")` 供 adminCli 手動截斷 WAL。
+- **② DB 權限**：`chmod 0600` two-pass（開啟前＋schema 套用後）涵蓋主檔＋`-wal`＋`-shm`；Windows umask 0644／外掛檔案系統 chmod 失敗皆 best-effort 不致崩潰。
+- **③ CP950 全字元窮舉（Phase 208 守衛，新增）**：`encodeCp950`× **1,114,112 code point**：0 throw、1..2 bytes/cp；**非替代 round-trip 精確**（`decodeCp950(encodeCp950(c)) === c`）；替代類（`0x3F` 且 cp≠0x3F）界定明確；**任意字串 `bytes ≤ utf16Units×2`**（`u16` 長度前提）；`truncateCp950` 位元組預算＋prefix＋NaN/0 守衛；`hasUnencodableCp950`；**注入式負向控制**（強制全 `0x3F`）→ **FAIL** → 還原 → **PASS**；單一測試涵蓋 **2,241,889 個 expect**。
+- **④ metrics prom cardinality**：值全為純數字模板插值＋**4 個靜態 `service=` label**（login/channel/shop/square）——**無任何使用者控制字串、cardinality 恆定**（43 個 `# TYPE`）。
+- **⑤ `busy_timeout` 雙站 clamp**（server.ts 與 adminCli.ts 皆經 `config.economy.dbBusyTimeoutMs`→`clampInt`）。
+- **結論：SQLite／CP950／metrics 面 0 缺陷；src 零變更**；**新增 Phase 208 守衛**（`tests/crypto_codec.test.ts` +73 行）。**319 pass / 2,321,173 expects**（＋1 test／＋2,241,889 expects）；coverage 不變（**92.91% line／96.03% function／files＝38**）；src LOC **36,907**／test LOC **49,860→49,932**；e2e **46,687**；**實機冒煙 7/7 PASS**（全新臨時實例 ports `22990`-`22995`／metrics `23000`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`）。**CI**（commit 待回填）。**未竟項不變**：Windows CA.exe E2E／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM——**不宣稱完成**。
+
+**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #137 戳、`EXHAUSTIVE_INVENTORY` line 5／#137 row／§H 測試列／§FK 值。
