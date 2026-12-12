@@ -1,6 +1,9 @@
 # 00 — BnB TW v34 封包協定文件總索引
 
-本系列文件由實際客戶端執行檔 **`CA.exe`**（5,244,882 bytes，Unpacked 32-bit VC++ PE with RTTI）與完整 IDA Hex-Rays 反編譯碼 **`CA.exe.c`**（796,228 行、32,625 個 Hex-Rays `//----- (addr)` marker（＝32,615 個有函式本體＋10 個 `#error` call-analysis-failed 樁；marker 口徑與 `SERVER_AUDIT`/`FINAL_AUDIT_REPORT` 一致）），搭配 4 個 `ssi1` zlib 資源檔（`multisvr.ssd`、`csysstr.ssd`、`filterstr.ssd`、`fxdynimginfo.ssd`）逐一逆向提取並以自動化腳本交叉驗證完成。
+本系列文件由實際客戶端執行檔 **`CA.exe`**（5,244,882 bytes，Unpacked 32-bit VC++ PE with RTTI）與完整 IDA Hex-Rays 反編譯碼
+**`CA.exe.c`**（796,228 行、32,625 個 Hex-Rays `//----- (addr)` marker（＝32,615 個有函式本體＋10 個 `#error`
+call-analysis-failed 樁；marker 口徑與 `docs/AUDIT_LOG.md`（§A／§C，原 `SERVER_AUDIT`／`FINAL_AUDIT_REPORT` 戳記）一致）），搭配 4 個 `ssi1` zlib 資源檔（
+`multisvr.ssd`、`csysstr.ssd`、`filterstr.ssd`、`fxdynimginfo.ssd`）逐一逆向提取並以自動化腳本交叉驗證完成。
 
 ---
 
@@ -15,7 +18,17 @@
 | **`.ssd` `SmartStream` 檔** | 4 | 4 | 0 | 全部解壓驗證完畢（含 `multisvr.ssd` 16 組 TW 登入端點） |
 | **`.idx`/`.idd` Pack 資源** | `12,351` | `12,351` | `0` | `Fx` (`5,115`) + `CharTE` (`3,695`) + `EmoTE` (`3,541`)、`570` 地圖 / `570` 縮圖 / `11,452` Sprite v2 / `275` Ogg / `4,239` ObjectTable 葉 / `12` `PACK0001` |
 
-> 註：S→C `1..381` 中共有 54 個未使用空號（`3, 8, 29, 32, 34..38, 46, 49, 52, 54, 62..63, 68, 71, 75, 77, 92..93, 95..99, 101..102, 134, 146, 150, 165..166, 175, 195, 197, 209..210, 216..219, 223, 225, 236, 247, 265, 271, 307..308, 321, 329, 360, 370`），均經全 binary 全部分派器掃描確認無處理分支（Phase 177 覆核以程式化擷取全部分派器比較鏈覆核：`26`/`27` 為 `CChatStage::sub_4D27EA`（`L186877`）→ `sub_4CD76B`/`sub_4C819D`（活動廣播／系統聊天欄訊息），可由 `CGameStage`/`CSessionStage`/`CLobbyStage`/`CSquareStage`/`CChattingStage`/`CPrepareStage`/`CExchangeStage` fallthrough 鏈可達；`136` 為 `CSessionStage::sub_4D9538`（`L192693`）136 分支 → `sub_62A5B7`（`u8 hostSlot` setter），僅 `CGameStage`/`CPrepareStage`/`CExchangeStage` 鏈可達；三者皆**非**空號，Phase 177 初版此三項之「全無 dispatch」結論錯誤，已修正）。`S→C 28` 僅由 `CLobbyStage::sub_4EC102` 處理；`S→C 35/36/37` 及 `197` 列於空號（客戶端無分派），但**伺服器確實送出**四者作為相容 no-op ack（`35` 對 `C→S 34`、`36` 對 `C→S 35`、`37` 對 `C→S 36`、`197` 對市集儲存），文件化於 05／07 並計入逐 opcode 文件 **331** 與實送 **199**；54 空號扣除此四條後之**餘 50 條**（見 `EXHAUSTIVE_INVENTORY §B`）為零客戶端 dispatch、零伺服器送出、零逐列文件規格，`00_INDEX` 不渲染其欄位規格。
+> 註：S→C `1..381` 中共有 54 個未使用空號（
+> `3, 8, 29, 32, 34..38, 46, 49, 52, 54, 62..63, 68, 71, 75, 77, 92..93, 95..99, 101..102, 134, 146, 150, 165..166, 175, 195, 197, 209..210, 216..219, 223, 225, 236, 247, 265, 271, 307..308, 321, 329, 360, 370`
+> ），均經全 binary 全部分派器掃描確認無處理分支（Phase 177 覆核以程式化擷取全部分派器比較鏈覆核：`26`/`27` 為 `CChatStage::sub_4D27EA`（
+> `L186877`）→ `sub_4CD76B`/`sub_4C819D`（活動廣播／系統聊天欄訊息），可由 `CGameStage`/`CSessionStage`/`CLobbyStage`/
+> `CSquareStage`/`CChattingStage`/`CPrepareStage`/`CExchangeStage` fallthrough 鏈可達；`136` 為
+> `CSessionStage::sub_4D9538`（`L192693`）136 分支 → `sub_62A5B7`（`u8 hostSlot` setter），僅 `CGameStage`/
+> `CPrepareStage`/`CExchangeStage` 鏈可達；三者皆**非**空號，Phase 177 初版此三項之「全無 dispatch」結論錯誤，已修正）。`S→C 28` 僅由
+> `CLobbyStage::sub_4EC102` 處理；`S→C 35/36/37` 及 `197` 列於空號（客戶端無分派），但**伺服器確實送出**四者作為相容 no-op ack（`35` 對
+> `C→S 34`、`36` 對 `C→S 35`、`37` 對 `C→S 36`、`197` 對市集儲存），文件化於 05／07 並計入逐 opcode 文件 **331** 與實送 **199**；
+> 54 空號扣除此四條後之**餘 50 條**（見 `EXHAUSTIVE_INVENTORY §B`）為零客戶端 dispatch、零伺服器送出、零逐列文件規格，`00_INDEX`
+> 不渲染其欄位規格。
 
 ---
 

@@ -1,6 +1,7 @@
 # 02 — 共用子結構與二進位型別規格
 
-本文件整理 `CA.exe`（TW v34）在多個 TCP/UDP 封包中重複使用的核心序列化結構、頻道類型判斷函式與 `CTypedPacket` 物件。所有欄位皆遵循 `01_TRANSPORT_AND_CRYPTO.md` §6 的序列化規則（Mode 1/2/3 自動 XOR + Big-Endian）。
+本文件整理 `CA.exe`（TW v34）在多個 TCP/UDP 封包中重複使用的核心序列化結構、頻道類型判斷函式與 `CTypedPacket` 物件。所有欄位皆遵循
+`01_TRANSPORT_AND_CRYPTO.md` §6 的序列化規則（Mode 1/2/3 自動 XOR + Big-Endian）。
 
 ---
 
@@ -22,7 +23,8 @@
 
 ## 2. `UserSummary`（`sub_4C42FB` / `sub_4C4D20`）
 
-用於大廳等待玩家清單（S→C `69, 240, 256`）、`CSetPlayerPacket`（S→C `103`）、對戰開始／回歸（S→C `115, 156, 368`）、廣場玩家資料（S→C `328, 330`）與 S→C `364`。兩函式線路格式**完全一致**：
+用於大廳等待玩家清單（S→C `69, 240, 256`）、`CSetPlayerPacket`（S→C `103`）、對戰開始／回歸（S→C `115, 156, 368`）、廣場玩家資料（S→C
+`328, 330`）與 S→C `364`。兩函式線路格式**完全一致**：
 
 ```text
 UserSummary {
@@ -277,8 +279,10 @@ u8  guildExpOrBonus;
 ### 模式差異（`CComponent` 工廠 `sub_5308FD` `L269891–269974`；`CGameStage` 分派 `L257488–257511`）
 
 > **重要規則**：
-> 1. **`isDraw != 0` 強制回落標準格式**：`L257492` 檢查 `*((DWORD*)sub_442D04(doc) + 2) != 0`（5 位元組檔頭第 3 個 `u8` = `isDraw`）；若非 `0`，**任何模式皆直接呼叫 `sub_444D0B`**，不讀模式附加欄位。
-> 2. **全部固定 8 槽（`0..7`）**：`sub_444D0B` (`L68969`)、`sub_444D64` (`L69007`)、`sub_444E0C` (`L69063`) 與後處理迴圈 (`L257522`) 皆硬編碼 `i < 8`；10 槽天梯頻道的槽 `8..9` 永不寫入 `S→C 151`。
+> 1. **`isDraw != 0` 強制回落標準格式**：`L257492` 檢查 `*((DWORD*)sub_442D04(doc) + 2) != 0`（5 位元組檔頭第 3 個 `u8` =
+> `isDraw`）；若非 `0`，**任何模式皆直接呼叫 `sub_444D0B`**，不讀模式附加欄位。
+> 2. **全部固定 8 槽（`0..7`）**：`sub_444D0B` (`L68969`)、`sub_444D64` (`L69007`)、`sub_444E0C` (`L69063`)
+> 與後處理迴圈 (`L257522`) 皆硬編碼 `i < 8`；10 槽天梯頻道的槽 `8..9` 永不寫入 `S→C 151`。
 
 | 模式（`gameMode` / `CComponent` ID） | 解析函式 | 每槽附加（`slotKind == 1` 時） | 8 槽之後 |
 |---|---|---|---|
@@ -293,7 +297,11 @@ u8  guildExpOrBonus;
 
 ## 11. `CTypedPacket` 物件（經 `CMainWnd::sub_6341F4` → `dword_8D8EC4` 優先分派）
 
-TW v34 全客戶端僅向 S→C 註冊表 `dword_8D8EC4` 註冊 **2 個** `CTypedPacket`（`73` `PUserInfoResult`、`186` `PTimebombServer`；General 註冊表 `dword_92177C` 無任何註冊，恆 miss）；其餘 S→C opcode 皆走 `CMainWnd+180` → stage **完整 vftable** `vtable[+184]` 分派（見 `01` §8）。其數值讀取器 `sub_43732D(this, dst, N)` 呼叫 `R_raw(pkt, dst, N)`，因 `N ∈ {1, 2, 4}`，線路位元組與 `R_u8 / R_u16 / R_u32` 完全相同；字串讀取器 `sub_437311` 呼叫 `R_str`。
+TW v34 全客戶端僅向 S→C 註冊表 `dword_8D8EC4` 註冊 **2 個** `CTypedPacket`（`73` `PUserInfoResult`、`186`
+`PTimebombServer`；General 註冊表 `dword_92177C` 無任何註冊，恆 miss）；其餘 S→C opcode 皆走 `CMainWnd+180` → stage
+**完整 vftable** `vtable[+184]` 分派（見 `01` §8）。其數值讀取器 `sub_43732D(this, dst, N)` 呼叫
+`R_raw(pkt, dst, N)`，因 `N ∈ {1, 2, 4}`，線路位元組與 `R_u8 / R_u16 / R_u32` 完全相同；字串讀取器 `sub_437311` 呼叫
+`R_str`。
 
 ### 11.1 `PUserInfoResult`（S→C `73` / `0x0049`，`0x004374A5`）
 ```text

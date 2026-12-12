@@ -1,6 +1,7 @@
 # Crazy Arcade / 爆爆王 TW v34 (`CA.exe`) 完整網路封包協定規格書
 
-> 基於 `CA.exe`（TW v34, `5,244,882` B）與 IDA Hex-Rays 反編譯碼 `CA.exe.c`（`796,228` 行、`32,625` 個 Hex-Rays `//----- (addr)` marker（＝32,615 個有函式本體＋10 個 `#error` call-analysis-failed 樁））完整逆向分析與自動化交叉稽核。
+> 基於 `CA.exe`（TW v34, `5,244,882` B）與 IDA Hex-Rays 反編譯碼 `CA.exe.c`（`796,228` 行、`32,625` 個 Hex-Rays
+> `//----- (addr)` marker（＝32,615 個有函式本體＋10 個 `#error` call-analysis-failed 樁））完整逆向分析與自動化交叉稽核。
 > 完整分冊文件位於 **`docs/packets/`**，總索引請見 [**`docs/packets/00_INDEX.md`**](./docs/packets/00_INDEX.md)。
 
 ---
@@ -12,15 +13,20 @@
   - `Mode 0`（明文）：僅用於連線首包 `S→C Connect`（`0x00`，下發 `serverVersion=34` 與 `sessionKey`）
   - `Mode 2`（**所有 TCP C→S**）：`[lead][pad][u16_BE(L ^ 0xA569)][XOR-CBC(P, seq)][CRC8(seq, P)]`
   - `Mode 3`（**連線後所有 TCP S→C**）：`[lead][pad][u32_BE(L ^ 0x96CA5395)][XOR-CBC(P, seq)][CRC8(seq, P)]`
-  - 原始型別序列化：Mode 1/2/3 自動套用固定 XOR 遮罩與 Big-Endian（`u16 ^ 0xA569`、`u32 ^ 0x96CA5395`、`u64 ^ 0x71B18589`、`u8 ^ 0x5A`）；CRC-8 多項式 `0x07`（MSB-first）對**明文 `P`** 計算。
+  - 原始型別序列化：Mode 1/2/3 自動套用固定 XOR 遮罩與 Big-Endian（`u16 ^ 0xA569`、`u32 ^ 0x96CA5395`、`u64 ^ 0x71B18589`、
+    `u8 ^ 0x5A`）；CRC-8 多項式 `0x07`（MSB-first）對**明文 `P`** 計算。
   - 雙靜態 S-Box：`0x008CE480`（4 KB）與 `0x008CF480`（4 KB），並附 **TV1～TV7 單元測試向量**。
 - **UDP 協定**（詳見 [`08_UDP_P2P_AND_SYNC.md`](./docs/packets/08_UDP_P2P_AND_SYNC.md)）：
   - `MTUDPBase` 幀格式：`[u8 frameLen (= N+1)][payload (N B)][u8 CRC8(0, frame[0..N])]`
-  - Relay 封裝：外層 `MTUDPBase` 幀包覆 8 bytes 大端序路由標頭 `[u32_be srcAuthKey][u32_be dstAuthKey]` + `[innerPayload]`（`CUDPPeer::sub_675A06` / `sub_71E510`）；Relay 轉發給目標端時剝除 8B 路由標頭並重包 `MTUDPBase` 幀（`sub_675FE5`）
+  - Relay 封裝：外層 `MTUDPBase` 幀包覆 8 bytes 大端序路由標頭 `[u32_be srcAuthKey][u32_be dstAuthKey]` +
+    `[innerPayload]`（`CUDPPeer::sub_675A06` / `sub_71E510`）；Relay 轉發給目標端時剝除 8B 路由標頭並重包 `MTUDPBase` 幀（
+    `sub_675FE5`）
   - 登入 UDP 探測（`tcpPort + 1`）：收到 `03 00 05 a6` → 原址回覆 `03 00 02 b3`
 - **Opcode 100% 完整覆蓋**：
   - **C→S TCP**：**235** 個唯一 opcode（234 活躍＋`CS 119` 未使用說明；0 缺漏）
-  - **S→C TCP**：**332** 個 record（文件口徑：op-0 `Connect` + **331** 個逐 opcode 文件（含 4 條相容 ack `35/36/37/197`））；`1..381` 共 **381** 個 slot 全數覆蓋——`331` 文件化 + `50` 個為 `00_INDEX.md` 列入之未使用空號（零客戶端 dispatch）；原始 slot 列舉口徑為 **382**（Connect + 1..381），非文件計數口徑；`0` 缺漏）
+  - **S→C TCP**：**332** 個 record（文件口徑：op-0 `Connect` + **331** 個逐 opcode 文件（含 4 條相容 ack `35/36/37/197`））
+    ；`1..381` 共 **381** 個 slot 全數覆蓋——`331` 文件化 + `50` 個為 `00_INDEX.md` 列入之未使用空號（零客戶端 dispatch）；原始 slot
+    列舉口徑為 **382**（Connect + 1..381），非文件計數口徑；`0` 缺漏）
   - **UDP**：Login 探測 (`5`/`2`)、`CUDPPeerManBase` (`0`/`1`/`4`)、P2P (`0..4`, flag-56 `7..11`)
 
 ---

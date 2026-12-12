@@ -87,7 +87,9 @@
 - `109` (`4D3975`): `u8 charPacked`
 - `111` (`4D37C3`): `u16 bgOrMap`
 - `117` (`4D39F9`): `u8 slot, u8 cat, u8 act, u8 f, u16 itemId`
-- `123` (`4D533A`): `u8 slot, u16 cnt, cnt × (u32 category, u32 subSlot, u32 itemId)`（展示道具更新，對應 `C→S 99`；`*(v4-1)=category, *v4=subSlot, v4[1]=itemId`；`itemId===0` 卸除時 `cat 10/12` 僅允許 `subSlot 0..8`、`cat 19` 僅允許 `0..11`）
+- `123` (`4D533A`): `u8 slot, u16 cnt, cnt × (u32 category, u32 subSlot, u32 itemId)`（展示道具更新，對應
+  `C→S 99`；`*(v4-1)=category, *v4=subSlot, v4[1]=itemId`；`itemId===0` 卸除時 `cat 10/12` 僅允許
+  `subSlot 0..8`、`cat 19` 僅允許 `0..11`）
 - `187` (`4D4679`): `u8 flag`
 
 ### 4.2 `CExchangeStage`（共用 `7, 20, 33, 103, 104, 116, 118`）
@@ -97,7 +99,11 @@
 - `117` (`5C3072`): `u8 slot, u8 cat, u8 act, u8 f, u16 itemId`
 - `128` (`5C80D9`): `u8 flag` + 同 `129`
 - `129` (`5C6916`): **交易狀態機事件** `u8 code`：
-  - `1`=ExUnlocked (`str`), `2`=PlzInvite, `3`=UnlockWait, `4`=ExConfirm (`str`), `5`=WaitToConfirm, `6`=ExCanceled (`str`), `7`=ExReset (`str`), `8`=ExPressed (`str`), `9`=WaitExchange, **`10`=交易完成（後接 `2 × StockContainer`：slot 0 與 slot 1 收到之清單，觸發 `CExchangeSuccessDlg`）**, `11`=Leaved, `12`=Joined, `13`=ResetOnError, `14`=ExLucciTax (`str name, u32 amount, u32 tax`), `15/16`=AlreadyHave, `17`=IllegalLucci, `18`=BagFull
+  - `1`=ExUnlocked (`str`), `2`=PlzInvite, `3`=UnlockWait, `4`=ExConfirm (`str`), `5`=WaitToConfirm, `6`
+    =ExCanceled (`str`), `7`=ExReset (`str`), `8`=ExPressed (`str`), `9`=WaitExchange, **`10`=交易完成（後接
+    `2 × StockContainer`：slot 0 與 slot 1 收到之清單，觸發 `CExchangeSuccessDlg`）**, `11`=Leaved, `12`=Joined,
+    `13`=ResetOnError, `14`=ExLucciTax (`str name, u32 amount, u32 tax`), `15/16`=AlreadyHave, `17`
+    =IllegalLucci, `18`=BagFull
 - `130` (`5C2D9C`): `u8 side` (`0`/`1`), `StockContainer`（對方／自己上架之 Lucci 與道具清單）
 - `131` (`5C3E04`): `CSlotAccessoryPacket`（角色外觀刷新）
 - `132` (`5C4352`): `u8 ok`（`0`=`SSNMismatched`）
@@ -164,7 +170,10 @@
 | `379` | `0x017B` | `sub_5E8D56` | `u8 a, u8 b` | 廣場互動狀態 |
 | `380` | `0x017C` | `sub_5E88AB` | `u16 cnt, cnt × (u16 slot, u16 state)` | 廣場角色狀態批次同步 |
 
-> 本服將玩家可見槽位保守限制為 `1..209`（客戶端配置 220 項、地圖 NPC 從 210 起）；同一 Square 連線的 1P/2P 共用一個槽位但按兩帳號計容量。多個 `isSquare` 頻道共享廣場，採其最小容量（最多 209）；未配置且頻道表未滿時加入上限 209 的隱含廣場項；若已有 1024 項則拒絕廣場進入。這是靜態分析所得的伺服器限制，尚未以原版 Windows 客戶端驗證。`328` 不可分成多包，因客戶端每包均初始化並發 `C→S 367`；超長舊資料藉 `330` 補齊，但極端資料量對慢連線仍受 4 MiB 傳送佇列上限保護，可能斷線。CP950 字串超過 `0x7fff` bytes 時序列化為空字串。
+> 本服將玩家可見槽位保守限制為 `1..209`（客戶端配置 220 項、地圖 NPC 從 210 起）；同一 Square 連線的 1P/2P 共用一個槽位但按兩帳號計容量。多個 `isSquare`
+> 頻道共享廣場，採其最小容量（最多 209）；未配置且頻道表未滿時加入上限 209 的隱含廣場項；若已有 1024 項則拒絕廣場進入。這是靜態分析所得的伺服器限制，尚未以原版 Windows
+> 客戶端驗證。`328` 不可分成多包，因客戶端每包均初始化並發 `C→S 367`；超長舊資料藉 `330` 補齊，但極端資料量對慢連線仍受 4 MiB 傳送佇列上限保護，可能斷線。CP950
+> 字串超過 `0x7fff` bytes 時序列化為空字串。
 
 ### `SquarePlayer` 結構（`sub_5F08A0` → `sub_5EF80B`）
 ```text

@@ -2,8 +2,12 @@
 
 本文件涵蓋：
 - **`CLobbyStage`**（`0x004EC5C2`）與 5 個 `CLobbyStrategy` 子類
-- **`CPrepareStage`**（`0x005053AF`）、**`CPrepareStagePractice`**（`0x004F79F4`）、`CPrepareStrategyAIBattle`（`0x00507817`）、`CPrepareStrategyTutorial`（`0x00507D2B`）
-- **`CGameStage`**（`0x00524A9A`）、`CNetSyncMan`（`0x005FD97C`）與所有 **13 個 `CComponent` 模式元件**（derived：`CBonus`/`CKart`/`CBula`/`CEvent2004`/`CRabbitCatch`/`CSurvival`/`CHedgehog`/`CCaptain`/`CTimebomb`/`CStageClear`/`CPractice`/`CTutorial`/`CAIBattle`；連 base `CComponent` 共 14 個 complete-object vftable，加 `CTimebombComponent` `+12` subobject vftable 共 15 個元件 vftable）
+- **`CPrepareStage`**（`0x005053AF`）、**`CPrepareStagePractice`**（`0x004F79F4`）、
+  `CPrepareStrategyAIBattle`（`0x00507817`）、`CPrepareStrategyTutorial`（`0x00507D2B`）
+- **`CGameStage`**（`0x00524A9A`）、`CNetSyncMan`（`0x005FD97C`）與所有 **13 個 `CComponent` 模式元件**（derived：
+  `CBonus`/`CKart`/`CBula`/`CEvent2004`/`CRabbitCatch`/`CSurvival`/`CHedgehog`/`CCaptain`/`CTimebomb`/
+  `CStageClear`/`CPractice`/`CTutorial`/`CAIBattle`；連 base `CComponent` 共 14 個 complete-object
+  vftable，加 `CTimebombComponent` `+12` subobject vftable 共 15 個元件 vftable）
 
 ---
 
@@ -33,7 +37,8 @@
 | `366` | `0x016E` | `sub_4E3305` | *(empty)* | 狀態重設（`+1516 = 1`） |
 | `373` | `0x0175` | `sub_4E789C` | `u8 code`：`1`=`u8 selectionGroup, u32 groupOrdinal, u32 ipv4, u16 port`（建立廣場連線；按已公布的 Square 頻道表項映射）；其餘顯示 `SquareErr*` | **進入廣場伺服器位址回覆**（對應 `C→S 388`） |
 
-> 本服廣場轉移前以共用 Square 最小容量與帳號數預檢；容量不足回 `373 code=0`，且不變更 token。最終 `C→S 6` 仍重新檢查，避免轉移期間容量變動。未配置 Square 且頻道表少於 1024 項時，啟動時增補可解析的隱含廣場項目；表已滿則拒絕轉址與直接廣場認證。原版 Windows 客戶端實測仍待完成。
+> 本服廣場轉移前以共用 Square 最小容量與帳號數預檢；容量不足回 `373 code=0`，且不變更 token。最終 `C→S 6` 仍重新檢查，避免轉移期間容量變動。未配置 Square
+> 且頻道表少於 1024 項時，啟動時增補可解析的隱含廣場項目；表已滿則拒絕轉址與直接廣場認證。原版 Windows 客戶端實測仍待完成。
 
 > `CLobbyStage` 在呼叫 `CChatStage` 後亦針對 `64`（刷新人物外觀）、`196`（刷新水球預覽）、`208`（顯示公會申請拒絕等狀態）、`299`（公會解散刷新）做額外 UI 更新。
 
@@ -184,7 +189,8 @@ u8  hasExtraModeData;                 // != 0 時呼叫 sub_650C37(dword_9192AC,
 ### 4.1 `CNetSyncMan::sub_5FD97C`（`dword_9195CC`，同步物件生命週期）
 - **`178` (`0x00B2`) 生成物件**：`u16 objId, u8 ownerSlot, u16 classType, raw(24) initData`（上限 50 個物件）
 - **`179` (`0x00B3`) 銷毀物件**：`u16 objId, u8 reason`
-- **`180` (`0x00B4`) 移除並銷毀同步物件（`sub_5FCBA1`）**：`u16 objId, u32 reason`（僅對應 **`C→S 138`** `L448168`；會呼叫 `sub_5FBDAB` 與 `vtable[+156]` 解構，**不可**用於 `C→S 117/118/120` 活體 NPC／怪物動作！）
+- **`180` (`0x00B4`) 移除並銷毀同步物件（`sub_5FCBA1`）**：`u16 objId, u32 reason`（僅對應 **`C→S 138`** `L448168`；會呼叫
+  `sub_5FBDAB` 與 `vtable[+156]` 解構，**不可**用於 `C→S 117/118/120` 活體 NPC／怪物動作！）
 
 ### 4.2 模式 `CComponent` 子分派器（`vtable[+36]`）
 
@@ -193,7 +199,8 @@ u8  hasExtraModeData;                 // != 0 時呼叫 sub_650C37(dword_9192AC,
 2. 以 linked list（`CGameStage+3798`）逐一取出元件節點 `i[2]`，對每個元件完整物件呼叫 `vtable[+36](comp, Block)`（bytes，slot 9）
 3. `CSessionStage::sub_4D9538(this, Block)` — session-stage 預設鏈
 
-（`case 148`, `151`, `152`, `154`, `156`, `157`, `159` 與 `> 160` 中除 `174`/`184` 等之外多數明確 case 於處理後 `break` 直接**返回**，不會進入 `LABEL_81`；`CLobbyStage`、`CLoginStage` 等非 game stage 不發生元件廣播。）
+（`case 148`, `151`, `152`, `154`, `156`, `157`, `159` 與 `> 160` 中除 `174`/`184` 等之外多數明確 case 於處理後
+`break` 直接**返回**，不會進入 `LABEL_81`；`CLobbyStage`、`CLoginStage` 等非 game stage 不發生元件廣播。）
 下表列出各元件於 `vtable[+36]` 內部以 `sub_722920` 讀 `u16 opcode` 後可處理的專屬 opcode：
 
 | 元件 | 函式 | 額外專屬 Opcode | 欄位（opcode 後） |

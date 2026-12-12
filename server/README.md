@@ -1,6 +1,32 @@
 # BnB TW v34 Server (`TypeScript 7.1 + Bun 1.4.5 + SQLite`)
 
-Clean-room server implementation matching the `CA.exe` (爆爆王 / Crazy Arcade TW v34) wire protocol documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
+Clean-room server implementation matching the `CA.exe` (爆爆王 / Crazy Arcade TW v34) wire protocol
+documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
+
+## 本文件導覽
+
+| 章節 | 內容 |
+|---|---|
+| [Features](#features) | 協定實作、6 個網路服務、目錄與可靠性現況（逐功能對應） |
+| [Quick Start](#quick-start) | 安裝、測試、型別檢查、啟動 |
+| [Verification status](#verification-status-2026-12-12-147) | 現行測試／覆蓋率／DA:0 數值（逐輪歷史見 `../docs/AUDIT_LOG.md`） |
+| [Generating a Local `multisvr.ssd`](#generating-a-local-multisvrssd) | 多伺服器端點檔再生方式 |
+| [Environment Variables](#environment-variables) | 全部 `BNB_*` 變數與預設值（Docker 覆蓋標注） |
+| [Docker Deployment](#docker-deployment) | 非 root／read-only／cap_drop 部署 |
+| [GM / Admin CLI](#gm--admin-cli-srctoolsadminclits) | 線上 GM 指令與離線 asset 工具（HELP 44＝dispatch 44，`#139` 閉合） |
+| [Known integration boundaries](#known-integration-boundaries-latest-cross-check) | 已知整合邊界（金流、AI battle 獎勵、模擬客戶端限制） |
+| [Real Windows `CA.exe` Launch Prerequisites](#real-windows-caexe-launch-prerequisites) | 實機執行前置條件與冒煙清單 |
+| 文末 Phase 166–175 紀錄 | 歷史缺陷修復紀錄（最新驗證狀態見 [Verification status](#verification-status-2026-12-12-147)） |
+
+相關文件：
+
+- [`../README.md`](../README.md) — repo 總覽
+- [`../docs/AUDIT_LOG.md`](../docs/AUDIT_LOG.md) — 逐輪稽核紀錄彙編（§A／§B／§C）
+- [`../docs/SERVER_AUDIT.md`](../docs/SERVER_AUDIT.md) — 逐項追蹤主體（Phase 166–177）
+- [`../docs/EXHAUSTIVE_INVENTORY.md`](../docs/EXHAUSTIVE_INVENTORY.md) — 盤點總表
+- [`../FINAL_AUDIT_REPORT.md`](../FINAL_AUDIT_REPORT.md) — 總報告（Phase 176／177 主體）
+- [`../PACKET_PROTOCOL.md`](../PACKET_PROTOCOL.md) — 協定總表
+- [`../docs/packets/00_INDEX.md`](../docs/packets/00_INDEX.md) — 協定分冊索引
 
 ## Features
 
@@ -8,58 +34,130 @@ Clean-room server implementation matching the `CA.exe` (爆爆王 / Crazy Arcade
   - Plaintext-feedback XOR-CBC (`0x53351d9c` / `0x63caace3`)
   - Exact 4,096 B `S_ENC` / `S_DEC` S-box tables (`0x008CE480` / `0x008CF480`)
   - MSB-first CRC-32 (`0x04C11DB7`), CRC-8 (`0x07`), and Adler-32 (`init=0`)
-  - Lead-byte framing (`SC=102`, `CS=192`, `initSeq=40`, `seqStep=3`, `keySalt=231`, `initKey ∈ 0..15`), Mode 0 `Connect` + Mode 2/3 payloads
+  - Lead-byte framing (`SC=102`, `CS=192`, `initSeq=40`, `seqStep=3`, `keySalt=231`, `initKey ∈ 0..15`),
+    Mode 0 `Connect` + Mode 2/3 payloads
 - **Exact Serialization & `SmartStream` (`src/codec/`)**:
   - Big-Endian integer XOR masks (`0x5A`, `0xA569`, `0x96CA5395`, `0x0000000071B18589n`)
-  - Greedy raw-byte transform (`sub_7203F0`), `encStr` (`0x11223344` / `0x44332211`), CP950/Big5 strings via `iconv-lite`
+  - Greedy raw-byte transform (`sub_7203F0`), `encStr` (`0x11223344` / `0x44332211`), CP950/Big5 strings
+    via `iconv-lite`
   - OLE Automation `DATE` (`float64_LE`) for `InventoryItem` & Windows `SYSTEMTIME` (16 B)
   - `SmartStream` (`0x18` header, zlib-9 auto-compression, `adler32(init=0)` hash) + `ssi1` `.ssd` reader/writer
 - **All 6 Network Services (`src/server.ts`, `src/net/udp.ts`)**:
   - Login TCP (`:3838`) & Login UDP Probe (`:3839`, `03 00 05 a6` → `03 00 02 b3`)
-  - Channel / Lobby / Prepare / Battle TCP (`:3840`) — incl. 1P/2P login (`S→C 4` 20-field layout), `S→C 208`→`206` map hash sync, rooms (`S→C 82/83/84/85/87/88/90/94/104/107..112/115/117/136`), AI slots, practice rooms, chatting & atomic exchange rooms (`S→C 129/130`), bombs/blocks/items/bubble/death (`S→C 140..145,147,149,172,174,180`), Timebomb (`S→C 186`), StageClear/Boss/Monster/RabbitCatch/Paint/AI battle relays (`S→C 148,152..154,157,158,160,167,169,171,173,181..184,270,272,278,279`), authoritative match settlement (`S→C 151`), end-round confirm (`S→C 185`), and return to room (`S→C 156`)
-  - Shop / UserMarket TCP (`:3841`) — session auth (`S→C 64/65/66/201/196/198/199/16`, plus `281/282` for Market; `S→C 202` sent only on explicit `C→S 281`), real non-zero-hash `fxstock.ini` (`S→C 65`) + `packagemap.ini` (`S→C 66` / `C→S 258`) + `stringtable.ini` (`S→C 201` / `C→S 282`), atomic bundle expansion on purchase & gift claim (`S→C 200` `BuyResult`, real `C→S 275` popup accept/reject), extend (`C→S 285` uid/`item_id`), delete (`S→C 203`, TW 8B `C→S 274`), sell-back (`S→C 212`), rename ticket (`S→C 213`), target MyInfo/wardrobe (`C→S 292/296` → `S→C 222`, `C→S 293` → `S→C 221`), MyPage hash sync (`C→S 298/305` → `S→C 224`), surprise egg (`C→S 315..318` → `S→C 257/258/259`), equipment save (`S→C 197`, `0xFF` unequipped), 8 quick-voice macros (`S→C 198`), gifts (`S→C 238/204/214`, expiry support), coupons (`WELCOME2026`, `S→C 205` with TW `sub_588A62` codes), gachapon (`S→C 255` 4-slot + 21-field `ShopItem`), lobby top-3 podium (`C→S 299` → `S→C 240`, max 3 slots) & self summary refresh (`C→S 314` → `S→C 256`), guild mark (`S→C 353`), auction browse/list/cancel/search/buy/claim with optional seller tax & live seller sold push (`S→C 281..291`, signed `i16` `sub_5DFE6D` errors)
-  - Square (Secret Garden) TCP (`:3842`) — enter/snapshot/join/leave (`S→C 327/328/330/331`), batch movement (`S→C 332`), emoticons/state (`S→C 333/334`), bombs/items/interact (`S→C 339..341,347`), Domino minigame (`S→C 343..346`), PK invites & match start (`S→C 350..352`)
-  - P2P UDP Relay (`:3850`) — 8-byte `[srcAuthKey_be][dstAuthKey_be]` relay (`4096 B` cap, frames bounded only by datagram size), endpoint IP-bound to active TCP sessions of the same room; `type=4` keep-alive is consumed; operational caps `rateLimits.{maxUdpRelayPeers (8192), udpRelayPeerTtlMs (60s), udpRelayPeerSweepIntervalMs (15s), maxUdpProbeIpTrackers (16384)}` externalized to JSON `rateLimits`; relay peer table & probe tracker sizes exported as `bnb_udp_relay_peers` / `bnb_udp_probe_tracked_ips` live gauges (zeroed on socket close); malformed probe datagrams counted in `bnb_udp_probe_malformed_total` (relay parity)
+  - Channel / Lobby / Prepare / Battle TCP (`:3840`) — incl. 1P/2P login (`S→C 4` 20-field layout),
+    `S→C 208`→`206` map hash sync, rooms (`S→C 82/83/84/85/87/88/90/94/104/107..112/115/117/136`), AI
+    slots, practice rooms, chatting & atomic exchange rooms (`S→C 129/130`),
+    bombs/blocks/items/bubble/death (`S→C 140..145,147,149,172,174,180`), Timebomb (`S→C 186`),
+    StageClear/Boss/Monster/RabbitCatch/Paint/AI battle relays (
+    `S→C 148,152..154,157,158,160,167,169,171,173,181..184,270,272,278,279`), authoritative match
+    settlement (`S→C 151`), end-round confirm (`S→C 185`), and return to room (`S→C 156`)
+  - Shop / UserMarket TCP (`:3841`) — session auth (`S→C 64/65/66/201/196/198/199/16`, plus `281/282`
+    for Market; `S→C 202` sent only on explicit `C→S 281`), real non-zero-hash `fxstock.ini` (`S→C 65`)
+    + `packagemap.ini` (`S→C 66` / `C→S 258`) + `stringtable.ini` (`S→C 201` / `C→S 282`), atomic bundle
+    expansion on purchase & gift claim (`S→C 200` `BuyResult`, real `C→S 275` popup accept/reject),
+    extend (`C→S 285` uid/`item_id`), delete (`S→C 203`, TW 8B `C→S 274`), sell-back (`S→C 212`), rename
+    ticket (`S→C 213`), target MyInfo/wardrobe (`C→S 292/296` → `S→C 222`, `C→S 293` → `S→C 221`),
+    MyPage hash sync (`C→S 298/305` → `S→C 224`), surprise egg (`C→S 315..318` → `S→C 257/258/259`),
+    equipment save (`S→C 197`, `0xFF` unequipped), 8 quick-voice macros (`S→C 198`), gifts (
+    `S→C 238/204/214`, expiry support), coupons (`WELCOME2026`, `S→C 205` with TW `sub_588A62` codes),
+    gachapon (`S→C 255` 4-slot + 21-field `ShopItem`), lobby top-3 podium (`C→S 299` → `S→C 240`, max 3
+    slots) & self summary refresh (`C→S 314` → `S→C 256`), guild mark (`S→C 353`), auction
+    browse/list/cancel/search/buy/claim with optional seller tax & live seller sold push (`S→C 281..291`
+    , signed `i16` `sub_5DFE6D` errors)
+  - Square (Secret Garden) TCP (`:3842`) — enter/snapshot/join/leave (`S→C 327/328/330/331`), batch
+    movement (`S→C 332`), emoticons/state (`S→C 333/334`), bombs/items/interact (`S→C 339..341,347`),
+    Domino minigame (`S→C 343..346`), PK invites & match start (`S→C 350..352`)
+  - P2P UDP Relay (`:3850`) — 8-byte `[srcAuthKey_be][dstAuthKey_be]` relay (`4096 B` cap, frames
+    bounded only by datagram size), endpoint IP-bound to active TCP sessions of the same room; `type=4`
+    keep-alive is consumed; operational caps
+    `rateLimits.{maxUdpRelayPeers (8192), udpRelayPeerTtlMs (60s), udpRelayPeerSweepIntervalMs (15s), maxUdpProbeIpTrackers (16384)}`
+    externalized to JSON `rateLimits`; relay peer table & probe tracker sizes exported as
+    `bnb_udp_relay_peers` / `bnb_udp_probe_tracked_ips` live gauges (zeroed on socket close); malformed
+    probe datagrams counted in `bnb_udp_probe_malformed_total` (relay parity)
 - **Social, Quests & Moderation (`src/handlers/social.ts`, `src/handlers/common.ts`)**:
-  - Public/team/guild chat (`S→C 20/17`), whisper (`S→C 22/23`), speech bubbles (`S→C 25`), megaphone (`S→C 80`), `PUserInfoResult` (`S→C 73`), `/find` (`S→C 74`), direct invites (`S→C 76`), `/notice` (`S→C 21` type `0`)
+  - Public/team/guild chat (`S→C 20/17`), whisper (`S→C 22/23`), speech bubbles (`S→C 25`), megaphone (
+    `S→C 80`), `PUserInfoResult` (`S→C 73`), `/find` (`S→C 74`), direct invites (`S→C 76`), `/notice` (
+    `S→C 21` type `0`)
   - Quests (`C→S 43/44` → `S→C 248`), player reports (`C→S 105`), password change (`C→S 36` → `S→C 37`)
-  - Memos (`S→C 242..246`), Couple (`S→C 250..254`), Guild (`S→C 292..316` incl. 16-field `295`, direct 12-field `306`, `298/299/301/302/303/304/309/310/311/312/314/315/316`)
+  - Memos (`S→C 242..246`), Couple (`S→C 250..254`), Guild (`S→C 292..316` incl. 16-field `295`, direct
+    12-field `306`, `298/299/301/302/303/304/309/310/311/312/314/315/316`)
 - **Authentic TW v34 Catalog, Reliability & Protocol Coverage**:
-  - **235 C→S TCP opcodes** routed (**100% of active TW v34 ops**; the only 7 literal `CSendPacket` opcodes omitted from `CA.exe` are non-TW/disabled: `264`, `312`, `365`, `378`, `385..387`) and **199 distinct S→C opcodes** emitted & verified against `CA.exe`, backed by **18 SQLite tables** (`bun:sqlite` WAL + Argon2id passwords via `Bun.password`, with secondary indexes and automatic schema migrations)
-  - Per-socket RX buffer cap (`256 KiB`), TX partial-write `drain` backpressure queue (`4 MiB` cap), CSPRNG session keys (`crypto.getRandomValues`), strict FIFO async packet dispatch chain (`256`-packet queue cap), per-service opcode isolation, 24h auth-token TTL + IP-bound UDP relay, and decoupled orphan-room reaper (default 15s; `BNB_ORPHAN_REAP_INTERVAL_MS`, `0` = disabled)
-  - 12 maps across 11 authentic TW v34 map themes & CP950 descriptions extracted from `csysstr.ssd` (`Village`, `Patrit`, `Forest`, `Factory`, `Mine`, `Ice`, `Ocean`, `Desert`, `Camp`, `Cemetery`, `Cookie`) + 19 shop items across `CA.exe` item categories (`1, 9, 10, 11, 13, 15, 17, 20, 34, 36, 37, 39`, incl. starter bundle `8001` mapped in `packagemap.ini`, guild mark `3002`, guild limit `3004`, and egg hammer `4002`)
-  - Dynamic `C→S 0` `.ssd` diff-sync (`S→C 192` `fxdynimginfo.ssd`, `S→C 2` `csysstr.ssd`, `S→C 1` `multisvr.ssd`, `S→C 51` `filterstr.ssd`) when a client reports a mismatched non-zero hash
-  - Local `data/multisvr.local.ssd` (`127.0.0.1:3838`, `25 B`, Adler-32 `0x0a8101b1`) for testing without modifying root `multisvr.ssd` — regenerate any time via `bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.ssd` (now tracked in-repo — 25 B; the Dockerfile additionally generates its own equivalent at build time)
+  - **235 C→S TCP opcodes** routed (**100% of active TW v34 ops**; the only 7 literal `CSendPacket`
+    opcodes omitted from `CA.exe` are non-TW/disabled: `264`, `312`, `365`, `378`, `385..387`) and **199
+    distinct S→C opcodes** emitted & verified against `CA.exe`, backed by **18 SQLite tables** (
+    `bun:sqlite` WAL + Argon2id passwords via `Bun.password`, with secondary indexes and automatic
+    schema migrations)
+  - Per-socket RX buffer cap (`256 KiB`), TX partial-write `drain` backpressure queue (`4 MiB` cap),
+    CSPRNG session keys (`crypto.getRandomValues`), strict FIFO async packet dispatch chain (`256`
+    -packet queue cap), per-service opcode isolation, 24h auth-token TTL + IP-bound UDP relay, and
+    decoupled orphan-room reaper (default 15s; `BNB_ORPHAN_REAP_INTERVAL_MS`, `0` = disabled)
+  - 12 maps across 11 authentic TW v34 map themes & CP950 descriptions extracted from `csysstr.ssd` (
+    `Village`, `Patrit`, `Forest`, `Factory`, `Mine`, `Ice`, `Ocean`, `Desert`, `Camp`, `Cemetery`,
+    `Cookie`) + 19 shop items across `CA.exe` item categories (
+    `1, 9, 10, 11, 13, 15, 17, 20, 34, 36, 37, 39`, incl. starter bundle `8001` mapped in
+    `packagemap.ini`, guild mark `3002`, guild limit `3004`, and egg hammer `4002`)
+  - Dynamic `C→S 0` `.ssd` diff-sync (`S→C 192` `fxdynimginfo.ssd`, `S→C 2` `csysstr.ssd`, `S→C 1`
+    `multisvr.ssd`, `S→C 51` `filterstr.ssd`) when a client reports a mismatched non-zero hash
+  - Local `data/multisvr.local.ssd` (`127.0.0.1:3838`, `25 B`, Adler-32 `0x0a8101b1`) for testing
+    without modifying root `multisvr.ssd` — regenerate any time via
+    `bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.ssd` (now tracked
+    in-repo — 25 B; the Dockerfile additionally generates its own equivalent at build time)
 
 ## Quick Start
 
 ```bash
 cd server
 bun install
-bun run typecheck   # TypeScript 7.1 strict check
-bun test            # Full unit + end-to-end simulated-client suite (331 passing tests, 2,325,321 expect() calls, 5 files, re-verified 2026-12-12 #142 (counts unchanged from #141; 570-map textured render audit); #141 331／2,325,321／5 檔; #140 330／2,323,025／5 檔； #139 329／2,322,941／5 檔； #138 320／2,322,457／4 檔； #129 312／79,094; #128 311／79,079; #127 310／79,071；#126 309／79,058；#125 308／79,054；#124 307／79,018；#123／#122 307／79,018；#121 306／78,953；#108–#120 當時值)
-bun test --coverage # Same suite with coverage instrumentation (92.91% line / 96.03% function; 307 passing, re-verified 2026-12-12 #122; #108–#120 當時值; #122 客戶端欄位寬度證據閉環＋入站有界性裁決（vftable slot 全讀出、222 處 r.str() 全有界、SQL 70 條重比對 0 違例）＋Phase 196（megaphone 64／BBS 72／公告 40／200）補登；src 36,880→36,901 行／39 檔／test 行 49,303（e2e 46,687）；fresh DB 21 idx_*)
-bun test --coverage # #123 第四十五輪 re-verified 2026-12-12 (時間戳單位一致性／關閉流程完整性／PacketWriter.str()>0x7fff 裁決／覆蓋率最低檔 lcov 判讀／CI+Docker 最小權限＋`persist-credentials:false`; src 36,901→36,908 說明註解行; 測試/coverage 不變: 307 pass / 79,018 expects; 92.91% line / 96.03% function (23,325/25,104; 1,330/1,385); files=38; 實機冒煙 7/7 重驗 ports 19410-19415)
-bun test --coverage # #141 第六十三輪 Mode 0 Connect frame contract 2026-12-12 (Phase 212 guard appended to tests/crypto_codec.test.ts: initKey 0..15 RangeError; payload 1..0xffff; frame = 3+len; RAW u16 big-endian length (NO mask, vs Mode 1/2 maskedLen); scSeq!=0 -> first payload byte sboxEnc; scSeq=0 -> verbatim; decoder round-trip (both seq regimes); incremental feed -> null until 3+len; zero length -> FramingError; initKey>15 -> FramingError; sboxEnc<->sboxDec inverse over key{0,1,7,8,15} x 256 bytes; ServerFrameCodec.encodeConnect latch + scSeq+SEQ_STEP + sessionKey swap; injected first-byte sbox short-circuit -> FAIL -> restore -> PASS; 0 real defects, src zero change; smoke 7/7 ports 26990-26995/metrics 27000 (anon /metrics 401, prom 43 # TYPE); 331 pass / 2,325,321 expects / 5 files; coverage (lcov) 93.01% line (23,352/25,107, +2) / 96.03% function, files=38; framing.ts 228/234 = 97.44% line; src 36,907 / test LOC 50,312→50,412)；#142：全庫盤點收尾＋570 地圖 2.5D 全量渲染實測——renderMapTexturedFromAssets(drawItems) 全部 570 張：570/570 ok、0 missingSprites、9,958 sprite 解析、3,852 固定道具全部繪製、0 failures（510.7 s）；inspect-assets --all-maps 0 errors／0 warnings（570/570 CRC/parse OK）；--deep 0 errors／0 warnings（12,351/12,351 CRC、973/973 tile leaves）；README 快速開始殘留 #130 舊值已更正；本輪 0 src／0 test 變更；bun test 新鮮重跑 331 pass／2,325,321 expects／5 檔；實機冒煙 7/7 PASS（ports 27990-27995／metrics 28000；anon /metrics 401；Bearer prom 恰 43 # TYPE；DB 0600）；CI: commit `1b90bb5`（7 files／+29−11）→ CI run 48964436404 success；#143：供應鏈／build／env 閉環機械複核——CI 釘選 SHA 活體複驗（checkout v4 11d5960a…／setup-bun v2.2.0 0c5077e5…）；bun.lock 28/28 sha512；乾淨目錄 frozen-lockfile 安裝成功；bun audit 0 vulnerabilities；.env.example 52/52 全消費；compose 51 keys 全 consumed；Dockerfile ENV ⊆ src；Docker HEALTHCHECK 探針位元組＝LOGIN_PROBE_REQUEST/RESPONSE；敏感檔／憑證／TODO／as any 全 0；git fsck exit 0；本輪 0 src／0 test 變更；tsc 0 錯誤；bun test 新鮮重跑 331 pass／2,325,321 expects／5 檔；實機冒煙 7/7 PASS（ports 28990-28995／metrics 29000；anon /metrics 401；Bearer prom 恰 43 # TYPE；DB 0600）；CI: commit `9baca91`（7 files／+31−10）→ CI run 48965634798 success；#144：倉庫衛生／分支全量對帳／二進位資產完整性閉環——CA.exe.c 796,228 行／32,625 markers；二進位資產大小吻合；makeMultisvr md5 4e1c25676a29b336c8c0bbf9ee9a9d76 與追蹤檔逐位元組一致；git ls-files --eol 0 CRLF；分支累計 127 commits／65 files／+6,890−635；工作樹無散落工件；本輪 0 src／0 test 變更；tsc 0 錯誤；bun test 新鮮重跑 331 pass／2,325,321 expects／5 檔；實機冒煙 7/7 PASS（ports 29990-29995／metrics 30000；anon /metrics 401；Bearer prom 恰 43 # TYPE；DB 0600）；CI: commit `fc8f450`（7 files／+29−10）→ CI run 48966307052 success；#145：README env 表↔src DEFAULT_* 三方核對＋docs § 交叉引用機械對帳——env 表 51/51 與 config.ts／DEFAULT_ECONOMY_CONFIG 預設一致（0 漂移）；.env.example dev 預設 ↔ README 一致；docs § 引用 16/16 可解析；Docker daemon 再確認不存在；本輪 0 src／0 test 變更；tsc 0 錯誤；bun test 新鮮重跑 331 pass／2,325,321 expects／5 檔；實機冒煙 7/7 PASS（ports 30990-30995／metrics 31000；anon /metrics 401；Bearer prom 恰 43 # TYPE；DB 0600）；CI: commit `a25855a`（7 files／+29−10）→ CI run 48967138997 success；#146：DB schema↔查詢↔索引覆蓋盤點——EXPLAIN QUERY PLAN 全量覆核 hot path 全走索引（market reclaim/列表、seller-active、inventory、guild rank/leaderboard、couples 等）；FK 17 欄 leftmost 覆蓋 17/17（新增 `schema.sql` `idx_guilds_master_id`，`deleteAccount` 預檢原 `SCAN guilds` 現走索引；#121 NO ACTION 裁定不變）；file-level CREATE INDEX 19→20、執行期 idx_* 21→22；Phase 192/46/71 斷言連動；tsc 0 錯誤；bun test 新鮮重跑 331 pass／2,325,321 expects／5 檔；實機冒煙 7/7 PASS（ports 31990-31995／metrics 32000；anon /metrics 401；Bearer prom 恰 43 # TYPE；DB 0600）；CI 見 docs/SERVER_AUDIT.md（#146）
-bun test --coverage # #140 第六十二輪 Mode 1 (CRC-32, reserved) framing encoder 2026-12-12 (Phase 211 guard appended to tests/crypto_codec.test.ts: 7 payload sizes 0/1/6/255/256/1024/65535 (u16 boundary); frame = 8+len; lead/pad verbatim; maskedLen big-endian; xorCbcDecrypt byte-exact round-trip; trailing CRC-32 seed=seq big-endian == crc32(seq, plaintext); 0x10000 -> RangeError (mode 1 & 2); cross-mode consistency vs Mode 2 (lead/pad/mask/cipher identical; trailer 4B CRC-32 vs 1B CRC-8); load-bearing CRC-32 (seed=0 differs); injected CRC-32 seed short-circuit (seq->0) -> FAIL -> restore -> PASS; 0 real defects, src zero change; smoke 7/7 ports 25990-25995/metrics 26000 (anon /metrics 401, prom 43 # TYPE); 330 pass / 2,323,025 expects / 5 files; coverage (lcov) 93.00% line (23,350/25,107, +11) / 96.03% function, files=38; framing.ts 226/234 = 96.58% line; src 36,907 / test LOC 50,254→50,312)
-bun test --coverage # #139 第六十一輪 adminCli arity/flags contract 2026-12-12 (Phase 210 guard: HELP 44 = dispatch 45 (-help); COMMAND_MAX_POSITIONAL 43 keys 0 dead (excl. send-memo variadic, help); COMMAND_FLAGS 14 keys all real; VALUE 31 ∩ BOOLEAN 17 = ∅; every allow-list subset of VALUE∪BOOLEAN; HELP == per-command flag allow-lists exactly; in-memory GameDatabase probes (:memory:, seedWelcomeCoupon:false): stats success / "--" still enforces arity / give-lucci 12.5・0x10・huge int -> Invalid integer / send-memo missing body -> Usage: send-memo… / --force=yes -> does not accept a value; injected undocumented --bogusflag into ban allow-list -> 2 sub-checks FAIL -> restore -> PASS (9 pass); honest note: initially bundled Phase 211 (Mode 1 CRC-32 encoder) — reverted same round per one-angle-per-round discipline; 0 real defects, src zero change; smoke 7/7 ports 24990-24995/metrics 25000 (anon /metrics 401, prom 43 # TYPE); 329 pass / 2,322,941 expects / 5 files; coverage (lcov) 92.96% line (23,339/25,107, +2) / 96.03% function, files=38; src 36,907 / test LOC 50,069→50,254)
-bun test --coverage # #138 第六十輪 framing fragmentation 2026-12-12 (Phase 209: exhaustive 2-way split / byte-at-a-time / seam-split decode equality for C->S Mode 2 and S->C Mode 3; CRC-8 load-bearing; RX buffer cap entry-reject; lead-byte bijection; injected C->S CRC bypass -> FAIL -> restore -> PASS; 0 src change; CI run 48957552408 success)
-bun test --coverage # #137 第五十九輪 SQLite/CP950 2026-12-12 (Phase 208: CP950 exhaustive sweep of all 1,114,112 code points; encode never throws, 1-2 B/cp, non-substitution round-trip exact; bytes <= utf16Units x 2; SQLite pragmas closure incl. foreign_keys=ON / journal_mode=WAL / busy_timeout clamp / DB chmod 0600; metrics cardinality static; 0 src change; CI run 48956375491 success)
-bun test --coverage # #136 第五十八輪 cross-service opcode scope 2026-12-12 (router gate closure: 235 cases 0 dead, LOGIN_ONLY ⊆ LOGIN_SERVICE, SQUARE_ONLY ∩ login ∅, PRE_AUTH ⊆ switch; fidelity snippets + injected SQUARE→login leak → FAIL → restore → PASS; Phase 207 guard +103 lines; 0 src change; smoke 7/7 ports 21990-21995/metrics 22000; CI run 48955210314 success)
-bun test --coverage # #135 第五十七輪 confirm-close 2026-12-12 (setTimeout lifecycle / session caps / authTokens bound / dispatch FIFO / metrics surface — 0 new issues; src/test unchanged; fresh smoke 7/7 ports 20990-20995/metrics 21000; anon /metrics 401; CI: 7ccc043 -> run 48954079122 success)
-bun test --coverage # #134 第五十六輪 re-verified 2026-12-12 (CI run 48953783415 success) (新角度＝rate-limit IP tracker 表有界性／TX 回壓／setInterval 生命週期／wiring 錯誤外洩／metrics 洩資訊面／normIp zone-id／regex ReDoS 全量 1,234 支／==／router 重複 case／SQL schema NOCASE／env regex 雙守衛／分頁 OFFSET 界; 0 真缺陷; 新增 Phase 206 守衛（router 無重複 case 且 ≤394; 注入式負向控制紅→綠）; src 淨變更 0（僅測試 +38 行）; test LOC 49,719→49,757; 317 pass / 79,172 expects; coverage 不變 92.91% line（23,328/25,107）/ 96.03% function（1,330/1,385）files=38; 實機冒煙 7/7 ports 19990-19995/metrics 20000)
-bun test --coverage # #133 第五十五輪 re-verified 2026-12-12 (新角度＝CSPRNG／timing side-channel／locale 相依 API／排序比較子／空 catch／async FIFO dispatch／money math 整數截斷／orderBy 白名單／Docker 加固／config.example.json 驗證; 0 真缺陷; 新增 Phase 205 守衛（14 條禁令＋負向控制 ×4 全紅→綠）; src 淨變更 0（僅測試）; test LOC 49,666→49,719; 316 pass / 79,164 expects; coverage 不變 92.91% line（23,328/25,107）/ 96.03% function（1,330/1,385）files=38; 實機冒煙 7/7 ports 19980-19985/metrics 19991)
-bun test --coverage # #132 第五十四輪 re-verified 2026-12-12 (新角度＝位移運算／除法除數有界性／全域解析器紀律; 1 項一致性偏差已修（net.ts 裸 parseInt → Number.parseInt, radix/行為不變）; 新增 Phase 204 守衛（12 條機械禁令＋負向控制 ×4 全紅→綠）; 0 真缺陷; src 淨變更 net.ts ×2; test LOC 49,610→49,666; 315 pass / 79,125 expects; coverage 不變 92.91% line（23,328/25,107）/ 96.03% function（1,330/1,385）files=38; 實機冒煙 7/7 ports 19960-19965/metrics 19971)
-bun test --coverage # #131 第五十三輪 re-verified 2026-12-12 (新角度＝locale 相依 API／cp950 編碼失敗型態／SQL 起始關鍵字插值節律（2 站 allow-list：busy_timeout clamp 100..60_000・table_info identifier regex＋RangeError）＋BigInt 金額界＋空 catch/as-any/eval/全域 isFinite 掃描全 0；新增 Phase 203 守衛（SQL 語句起始關鍵字模板插值機械禁令＋識別子 regex 存在性斷言；負向控制 ×1 全紅→綠）；0 真缺失；src 不變 36,907；test LOC 49,574→49,610；314 pass / 79,105 expects; coverage 不變 92.91% line（23,328/25,107）/ 96.03% function（1,330/1,385）files=38; 實機冒煙 7/7 ports 19940-19945/metrics 19951)
-bun test --coverage # #130 第五十二輪 re-verified 2026-12-12 (新角度＝env→config 載入閉環（externalConfig JSON loader 全 section assertAllowedKeys；prototype pollution 面 0）＋TX 回壓 4 MiB＋framing.ts 全讀＋env-key 文件閉環 Phase 202（負向控制 ×1 全紅→綠）；0 真缺失；src 不變 36,907; test LOC 49,527→49,574; 313 pass / 79,097 expects; coverage 92.91% line（23,328/25,107）/ 96.03% function（1,330/1,385）files=38; 實機冒煙 7/7 ports 19930-19935/metrics 19941) / #129 第五十一輪 re-verified 2026-12-12 (新角度＝exp→S→C 結算鏈（applyMatchReward／addCharacterExp／S→C 151 leveledUp）＋道具與過期鏈＋死碼衛士機械閉環 Phase 201（process.exit／console／Bun.listen·serve·udpSocket allow-list；負向控制 ×3 全紅→綠）＋port 碰撞 loadConfig fail-fast；0 真缺失；src 不變 36,907; test LOC 49,479→49,527; 312 pass / 79,094 expects; coverage 92.92% line（23,329/25,107）/ 96.10% function（1,331/1,385）files=38; 實機冒煙 7/7 ports 19920-19925/metrics 19931) / #128 第五十輪 re-verified 2026-12-12 (新角度＝解壓輸出上限（zip-bomb 面）機械閉環＋argon2id 時序均衡＋metrics HTTP 安全標頭＋/ban 線上驅逐＋cleanupSession 完整性; Phase 200 守衛（inflateSync 必帶 maxOutputLength／streaming inflate 僅准 packArchive.ts; 負向控制 ×2）; 0 真缺失; src 不變; 311 pass / 79,079 expects; coverage 不變 92.91%/96.03%; 實機冒煙 7/7 ports 19900-19904) / #127 第四十九輪 re-verified 2026-12-12 (新角度＝金流/道具原子性（gacha/market/gift/coupon/trade 全 transaction＋CAS）＋Phase 199 守衛（Math.random 禁入 src／LIKE ? 必 ESCAPE／ORDER BY ${} 純字面量；負向控制 ×3）；0 真缺失; src 不變; 310 pass / 79,071 expects; coverage 不變 92.91%/96.03%; 實機冒煙 7/7 ports 19800-19804) / #126 第四十八輪 re-verified 2026-12-12 (新角度＝CP950 byte-length/metrics timingSafeEqual/Math.random 0/45 處 .all() 全有界/prune* 全接線/聊天過濾逸脫/GM is_gm 重查/ban 入口重查/ZIP-pack 解壓界/session dispatch FIFO/normIp/as-any=0/handler 接線 184/184＋新增 Phase 198 守衛（負向控制證非 vacuous）；0 真缺失; src 不變; 309 pass / 79,058 expects; coverage 不變 92.91%/96.03%; 實機冒煙 7/7 ports 19700-19704) / #125 第四十七輪 re-verified 2026-12-12 (新角度＝SQL 插值/PRAGMA/bun:sqlite null 語義/timers/EventEmitter/JSON.parse/CSPRNG/inventory・coupon 交易飽和/payload MAX_RX 預夾＋新增 Phase 197 非字面量 S→C opcode 守衛（負向控制證非 vacuous）；0 真缺失; src 不變 36,907; test LOC 49,362; 308 pass / 79,054 expects; coverage 不變 92.91% line / 96.03% function; files=38; 實機冒煙 7/7 ports 19600-19604) / #124 第四十六輪 re-verified 2026-12-12 (全庫時間戳/算術 u-call 具位稽核＋buildMapDestructibleGrid 像素分配界核查＋死狀態 `squareGlobalState` 消除（初始 0 零 writer，S→C 327 恆用 Date.now()；行為不變）＋C→S 文件↔router 235/235 機械對帳＋env 消費點 0 死鍵＋解析器／敏感面掃描 0 命中; 真變更 2 檔 2 處; src 36,908→36,907; 測試/coverage: 307 pass / 79,018 expects; 92.91% line / 96.03% function (23,328/25,107; 1,330/1,385); files=38; 實機冒煙 7/7 重驗 ports 19500-19504)
+bun run typecheck   # TypeScript 7.1 strict check (tsc --noEmit, 0 errors)
+bun test            # Full unit + end-to-end simulated-client suite
+bun test --coverage # Same suite with coverage instrumentation
 bun run start       # Launch all 6 services
 ```
 
+### Verification status (2026-12-12, `#147`)
+
+- **438 pass / 0 fail / 2,325,895 expects / 12 files** (`bun test`, freshly re-run;
+  tests live in `tests/`, 12 files ≈ 52,058 lines).
+- **Coverage** (`bun test --coverage --coverage-reporter=lcov`, fresh `lcov` 2026-12-12):
+  **94.44 % line (23,712/25,107) / 97.19 % function (1,349/1,388)**, files = 38.
+  Uncovered lines (lcov `DA:0`) dropped from **1,476 lines / 21 files** (`#146`)
+  to **1,395 lines / 20 files** (`#147` new defensive-branch guard tests:
+  `spritePng.ts` 72→10, `session.ts` 8→0 (off the list), `catalogs.ts` 2→1,
+  `smokeProbe.ts` 57→47).
+- **Live smoke** (fresh temporary instance, ports `33990`-`33995`, metrics `33996`, 2026-12-12):
+  7/7 PASS — UDP `030002b3`, 4×TCP `ver=34` (`ssdSync=[192,2,1,51]`), channel/shop/square `ver=0/34`,
+  anon `/metrics` **401**, Bearer prom exactly **43** `# TYPE`, `/health` 200 (36 B);
+  clean SIGTERM; temporary DB `0600` deleted.
+- src LOC **36,907** (39 files); test LOC **52,058**.
+- The remaining uncovered lines are the `adminCli.ts` console surface (377),
+  pack/subformat binary parsers and handler defensive arms that need real client
+  assets or live sockets; see the "逐輪稽核" tables in
+  [`../docs/AUDIT_LOG.md`](../docs/AUDIT_LOG.md) for per-round evidence,
+  smoke results and CI runs (full history: `#129` 312/79,094 → `#130` 313/79,097 →
+  `#131` 314/79,105 → `#132` 315/79,125 → `#133` 316/79,164 → `#134` 317/79,172 →
+  `#136`–`#146` 318–331 pass … → `#147` 438 pass).
+
 ### Square safety and known interoperability caveat
 
-Square uses client-safe visible slots `1..209`; a 2P session occupies one slot but counts two accounts. All configured `isSquare` channels share the strictest configured capacity, capped at 209; direct fallback also has that ceiling. One initial `S→C 328` includes the requester and serialized overflow is sent as `330` entries. Legacy CP950 fields over 32767 bytes serialize as empty. Very large snapshots to slow peers can exceed the 4 MiB queued-TX safety cap and disconnect; the max-size snapshot tests use synthetic entries, not 209 simultaneous client sockets. A departing bomb owner is never replaced by a new occupant as domino winner.
+Square uses client-safe visible slots `1..209`; a 2P session occupies one slot but counts two
+accounts. All configured `isSquare` channels share the strictest configured capacity, capped at 209;
+direct fallback also has that ceiling. One initial `S→C 328` includes the requester and serialized
+overflow is sent as `330` entries. Legacy CP950 fields over 32767 bytes serialize as empty. Very
+large snapshots to slow peers can exceed the 4 MiB queued-TX safety cap and disconnect; the max-size
+snapshot tests use synthetic entries, not 209 simultaneous client sockets. A departing bomb owner is
+never replaced by a new occupant as domino winner.
 
-**Channel wire mapping:** `channelType` is the gameplay type and `serverGroup` is the selection group; `C→S 5`, `S→C 7` and configured `S→C 373` use the group plus its zero-based ordinal, not `ChannelDef.id`. The client normalizes group `18` to `10`. Lists are limited to 1024 entries. Multiple configured Square entries share the plaza while each session retains its selected type; player joins are serialized for the receiver’s type. This changes the wire protocol from earlier server versions. When no Square channel is configured and the list has fewer than 1024 entries, the server advertises an implicit Square entry (type/group 120, capacity 209, ID 99 if free or an unused high ID). `S→C 10`, `12`, selection, redirects and metrics include it. If all 1024 entries are already occupied and none is Square, redirects and direct Square authentication are denied; configure an explicit Square entry or free one slot. `check-config` reports the effective Square entry. Actual Windows client verification remains outstanding.
+**Channel wire mapping:** `channelType` is the gameplay type and `serverGroup` is the selection
+group; `C→S 5`, `S→C 7` and configured `S→C 373` use the group plus its zero-based ordinal, not
+`ChannelDef.id`. The client normalizes group `18` to `10`. Lists are limited to 1024 entries.
+Multiple configured Square entries share the plaza while each session retains its selected type;
+player joins are serialized for the receiver’s type. This changes the wire protocol from earlier
+server versions. When no Square channel is configured and the list has fewer than 1024 entries, the
+server advertises an implicit Square entry (type/group 120, capacity 209, ID 99 if free or an unused
+high ID). `S→C 10`, `12`, selection, redirects and metrics include it. If all 1024 entries are
+already occupied and none is Square, redirects and direct Square authentication are denied;
+configure an explicit Square entry or free one slot. `check-config` reports the effective Square
+entry. Actual Windows client verification remains outstanding.
 
 ## Generating a Local `multisvr.ssd`
 
@@ -83,7 +181,14 @@ bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out data/multisvr.local.
 | `BNB_SQUARE_PORT` | `3842` | Square TCP port |
 | `BNB_UDP_RELAY_PORT` | `3850` | UDP P2P relay port |
 
-> **Port collision fail-fast (2026-12-11)**: `loadConfig()` rejects same-family port overlaps at startup with a `RangeError` instead of a late opaque `EADDRINUSE` — TCP family (`BNB_LOGIN_PORT`/`BNB_CHANNEL_PORT`/`BNB_SHOP_PORT`/`BNB_SQUARE_PORT` and `BNB_METRICS_PORT` when enabled) and UDP family (`BNB_LOGIN_UDP_PORT`/`BNB_UDP_RELAY_PORT`) are checked pairwise. Family-aware hosts: `::` covers every address (dual-stack Linux), `0.0.0.0` covers only non-IPv6, `[::1]` brackets are stripped before comparison, `""`/`"*"` cover everything, `0` (ephemeral) is exempt; different non-wildcard bind hosts may share a numeric port. Startup config errors print a single-line `Configuration error: <msg>` and exit 1 (no stack traces).
+> **Port collision fail-fast (2026-12-11)**: `loadConfig()` rejects same-family port overlaps at
+> startup with a `RangeError` instead of a late opaque `EADDRINUSE` — TCP family (`BNB_LOGIN_PORT`/
+> `BNB_CHANNEL_PORT`/`BNB_SHOP_PORT`/`BNB_SQUARE_PORT` and `BNB_METRICS_PORT` when enabled) and UDP
+> family (`BNB_LOGIN_UDP_PORT`/`BNB_UDP_RELAY_PORT`) are checked pairwise. Family-aware hosts: `::`
+> covers every address (dual-stack Linux), `0.0.0.0` covers only non-IPv6, `[::1]` brackets are
+> stripped before comparison, `""`/`"*"` cover everything, `0` (ephemeral) is exempt; different
+> non-wildcard bind hosts may share a numeric port. Startup config errors print a single-line
+> `Configuration error: <msg>` and exit 1 (no stack traces).
 | `BNB_DB_PATH` | `data/bnb_tw34.db` | SQLite database file path |
 | `BNB_SEED_WELCOME_COUPON` | `true` (`false` in Docker) | Seed default `WELCOME2026` coupon on startup |
 | `BNB_ASSETS_DIR` | `..` | Directory of client `.ssd` / `.idx` files for `C→S 0` hot-sync & validation (empty/whitespace falls back to `..`; point to an empty folder to disable, or pass `assetsDir: ""` programmatically) |
@@ -137,7 +242,14 @@ docker compose up -d --build    # Exposes 3838, 3840-3842 TCP + 3839, 3850 UDP
 docker compose ps               # Built-in UDP probe healthcheck (030005a6 -> 030002b3)
 ```
 
-`docker-compose.yml` mirrors `Dockerfile`'s production-safe defaults (`BNB_AUTO_REGISTER=false`, `BNB_ALLOW_BEANFUN_AUTO_LOGIN=false`, `BNB_SEED_WELCOME_COUPON=false`, `BNB_MIN_PASSWORD_LEN=8`, Argon2id `19456 KiB / 2`, `BNB_MAX_LOGINS_PER_IP_WINDOW=30`, `BNB_IDLE_TIMEOUT_MS=300000`, `BNB_MAINTENANCE_INTERVAL_MS=300000`, `BNB_ORPHAN_REAP_INTERVAL_MS=15000`), leaves the 15 `BNB_CONFIG_FILE`-overridable fields (`BNB_CHARGE_URL`, `BNB_MOTD`, and the 13 numeric economy/round vars) empty unless explicitly set so JSON config values are never clobbered, mounts `./data` for the SQLite WAL database, and read-only binds `../{csysstr,filterstr,fxdynimginfo}.ssd` + `../Fx.idx` into `/assets` for `C→S 0` dynamic hot-sync and offline `check-config` cross-checking.
+`docker-compose.yml` mirrors `Dockerfile`'s production-safe defaults (`BNB_AUTO_REGISTER=false`,
+`BNB_ALLOW_BEANFUN_AUTO_LOGIN=false`, `BNB_SEED_WELCOME_COUPON=false`, `BNB_MIN_PASSWORD_LEN=8`,
+Argon2id `19456 KiB / 2`, `BNB_MAX_LOGINS_PER_IP_WINDOW=30`, `BNB_IDLE_TIMEOUT_MS=300000`,
+`BNB_MAINTENANCE_INTERVAL_MS=300000`, `BNB_ORPHAN_REAP_INTERVAL_MS=15000`), leaves the 15
+`BNB_CONFIG_FILE`-overridable fields (`BNB_CHARGE_URL`, `BNB_MOTD`, and the 13 numeric economy/round
+vars) empty unless explicitly set so JSON config values are never clobbered, mounts `./data` for the
+SQLite WAL database, and read-only binds `../{csysstr,filterstr,fxdynimginfo}.ssd` + `../Fx.idx`
+into `/assets` for `C→S 0` dynamic hot-sync and offline `check-config` cross-checking.
 
 ## GM / Admin CLI (`src/tools/adminCli.ts`)
 
@@ -206,54 +318,502 @@ bun run admin -- export-asset Fx:Map/Village10 --assets-dir .. --json --out /tmp
 bun run admin -- render-font CxUni "爆爆王 TW v34!" --assets-dir .. --scale 3 --out /tmp/banner.png
 ```
 
-Pass `--db /path/to/bnb_tw34.db` (or set `BNB_DB_PATH`) to target a specific database file. `help` / `--help`, `check-config`, `inspect-assets`, `list-assets`, `export-asset`, `render-font`, and `export-map-catalog` all run offline without creating or opening SQLite (`check-config` also cross-checks configured maps/themes when `Fx.idx` is present; `inspect-assets` streams directly from `Fx.idd.zip` when `Fx.idd` has not been extracted, verifies `sub_6F2400` CRC-32 checksums and `ObjectTable` indices, accepts `--maps` / `--all-maps` for single-pass `Map/*` header checks, and `--deep` for full 12,351-file verification of all outer `.idx` CRC-32 checksums (`576` encrypted), `Map/*` bodies & `213` XML map scripts, `_mm` minimaps, `CDataI16` Sprite v2 RLE atlases, `275` Ogg Vorbis streams (`5,514` RFC 3533 page CRCs), `25` JPEG marker chains (`SOF`+`SOS`+`EOI`), `ObjectTable` leaf animations, `BomberAttr` (`16`), `MapGroup` (`3`), `TileInfoList`, `ClientString`, `FxLang`, `3` CP950 text documents, `PACK0001` archives, all 5 companion `Cx*.fft` bitmap font plane/block bounds, all 4 companion `*.ssd` SmartStream files, and all `973/973` unique tile `ObjectTable` leaves referenced across all `570` `Fx:Map/*` maps (`8,488/8,886` live animation states, incl. `2,915` dual-layer `LayerStatic`+`LayerAdjust` states, plus all `46/46` nested `PACK0001` inner files: `36` sprites & `10` inner `ObjectTable` leaves / `20` live states — `12,397` files total, plus `sub_6094C0` `ItemAttr` cross-check of `105/116` sprites, `40/40` unique `fixedItems` [`3,852` placements], and `61/63` unique `dropOverrides`); `list-assets` browses/filters `.idx`, nested `PACK0001`, and `ObjectTable/*` animation leaf entries; `export-asset` supports `outer!inner` nested `PACK0001` (incl. `IDDX/*!ObjectTable/*`), `ObjectTable/*!<leaf>` state-machine animations (`--state <name> [--color 0..8|name] [--tick-ms 30]`, using `CA.exe`'s exact `30 ms` tick & 9-color `dbl_8C6D20` HLS `LayerAdjust` tinting), raw decrypted files, RGBA PNG frames via `--png [--frame N] [--scale N]`, full multi-frame sprite sheets via `--png --sheet [--cols N] [--scale N]`, lossless 32-bit RGBA animated PNGs via `--apng [--fps N | --delay-ms N] [--loop N] [--scale N]` (`hotX`/`hotY`-aligned), color-coded `Fx:Map/* --png [--cell-size N]` collision grid maps, full 2.5D textured static (`--png --textured [--spawns] [--items]`) & event-driven animated (`--apng [--spawns] [--items] [--item-anim-ticks 4] [--max-cycle-ticks 1024] [--max-frames N] [--tick-ms 30]`) TW v34 map renders (incl. painter's-order open coins, translucent box-hidden X-ray pickups, and animated multi-frame item sprites), or structured `--json`; `render-font` renders Traditional Chinese, Korean, Japanese, and ASCII text with authentic TW v34 `CxUni*.fft` two-plane outline or legacy chunked `CxDefault.fft` fonts; `export-map-catalog` streams all `570` `Fx:Map/*` headers (`--exclude-defaults` for the `558` non-default maps, `--wrap-config` for a drop-in `BNB_CONFIG_FILE` `{ "extraMaps": [...] }` file)). Set `BNB_STRICT_MAP_TILE_VALIDATION=true` (or JSON `server.strictMapTileValidation: true`) to enable opt-in authoritative `CA.exe`-axis-verified `Map/*` + `TileInfoList` + `Square01` (49×37) live tile physics across all 29 battle (`24`: `C→S 107/108/109/110/111/112/113:4/113:5/113:8/114/118:6/120:0/121/122/124/126/132/133/134/135/139/140/143/155`, including `ItemAttr` `0..115` bounds on `C→S 111`/`132`/`134`/`140`/`143`/`370`, `CItemBoxMan` `0..249` bounds on `C→S 113:4`/`126`/`135`, `C→S 132` per-packet `liveGrid.width` (`15`) cap matching `sub_52463F`, `1..249` box ID allocation on `S→C 172`/`173`/`182` (not collision-free after wrap), single-axis `9999` keep-pos sentinel on `C→S 113:5`, Mode 2 `26×45` sub-tile paint grid on `C→S 139`, `CGODart` pixel bounds on `C→S 121`, & always-on `CA.exe` crash guards (`sub_50D35D` occupied-slot checks across `C→S 112/113:5/122/126/129/143/159`, `C→S 127` `npcSlot < 8` `sub_51A12A`, and `C→S 140` `13×15` `v22[196]` `sub_531842`)) and plaza (`5`: `C→S 369/370/372/375/376`, incl. `C→S 372` signed `i16` pixel bounds `0..1960 × 0..1480`) paths, exposed via Prometheus `bnb_map_tile_grids_loaded` & `bnb_map_tile_rejected_total`.
+Pass `--db /path/to/bnb_tw34.db` (or set `BNB_DB_PATH`) to target a specific database file. `help` /
+`--help`, `check-config`, `inspect-assets`, `list-assets`, `export-asset`, `render-font`, and
+`export-map-catalog` all run offline without creating or opening SQLite (`check-config` also
+cross-checks configured maps/themes when `Fx.idx` is present; `inspect-assets` streams directly from
+`Fx.idd.zip` when `Fx.idd` has not been extracted, verifies `sub_6F2400` CRC-32 checksums and
+`ObjectTable` indices, accepts `--maps` / `--all-maps` for single-pass `Map/*` header checks, and
+`--deep` for full 12,351-file verification of all outer `.idx` CRC-32 checksums (`576` encrypted),
+`Map/*` bodies & `213` XML map scripts, `_mm` minimaps, `CDataI16` Sprite v2 RLE atlases, `275` Ogg
+Vorbis streams (`5,514` RFC 3533 page CRCs), `25` JPEG marker chains (`SOF`+`SOS`+`EOI`),
+`ObjectTable` leaf animations, `BomberAttr` (`16`), `MapGroup` (`3`), `TileInfoList`, `ClientString`
+, `FxLang`, `3` CP950 text documents, `PACK0001` archives, all 5 companion `Cx*.fft` bitmap font
+plane/block bounds, all 4 companion `*.ssd` SmartStream files, and all `973/973` unique tile
+`ObjectTable` leaves referenced across all `570` `Fx:Map/*` maps (`8,488/8,886` live animation
+states, incl. `2,915` dual-layer `LayerStatic`+`LayerAdjust` states, plus all `46/46` nested
+`PACK0001` inner files: `36` sprites & `10` inner `ObjectTable` leaves / `20` live states — `12,397`
+files total, plus `sub_6094C0` `ItemAttr` cross-check of `105/116` sprites, `40/40` unique
+`fixedItems` [`3,852` placements], and `61/63` unique `dropOverrides`); `list-assets`
+browses/filters `.idx`, nested `PACK0001`, and `ObjectTable/*` animation leaf entries;
+`export-asset` supports `outer!inner` nested `PACK0001` (incl. `IDDX/*!ObjectTable/*`),
+`ObjectTable/*!<leaf>` state-machine animations (`--state <name> [--color 0..8|name] [--tick-ms 30]`
+, using `CA.exe`'s exact `30 ms` tick & 9-color `dbl_8C6D20` HLS `LayerAdjust` tinting), raw
+decrypted files, RGBA PNG frames via `--png [--frame N] [--scale N]`, full multi-frame sprite sheets
+via `--png --sheet [--cols N] [--scale N]`, lossless 32-bit RGBA animated PNGs via
+`--apng [--fps N | --delay-ms N] [--loop N] [--scale N]` (`hotX`/`hotY`-aligned), color-coded
+`Fx:Map/* --png [--cell-size N]` collision grid maps, full 2.5D textured static (
+`--png --textured [--spawns] [--items]`) & event-driven animated (
+`--apng [--spawns] [--items] [--item-anim-ticks 4] [--max-cycle-ticks 1024] [--max-frames N] [--tick-ms 30]`
+) TW v34 map renders (incl. painter's-order open coins, translucent box-hidden X-ray pickups, and
+animated multi-frame item sprites), or structured `--json`; `render-font` renders Traditional
+Chinese, Korean, Japanese, and ASCII text with authentic TW v34 `CxUni*.fft` two-plane outline or
+legacy chunked `CxDefault.fft` fonts; `export-map-catalog` streams all `570` `Fx:Map/*` headers (
+`--exclude-defaults` for the `558` non-default maps, `--wrap-config` for a drop-in `BNB_CONFIG_FILE`
+`{ "extraMaps": [...] }` file)). Set `BNB_STRICT_MAP_TILE_VALIDATION=true` (or JSON
+`server.strictMapTileValidation: true`) to enable opt-in authoritative `CA.exe`-axis-verified
+`Map/*` + `TileInfoList` + `Square01` (49×37) live tile physics across all 29 battle (`24`:
+`C→S 107/108/109/110/111/112/113:4/113:5/113:8/114/118:6/120:0/121/122/124/126/132/133/134/135/139/140/143/155`
+, including `ItemAttr` `0..115` bounds on `C→S 111`/`132`/`134`/`140`/`143`/`370`, `CItemBoxMan`
+`0..249` bounds on `C→S 113:4`/`126`/`135`, `C→S 132` per-packet `liveGrid.width` (`15`) cap
+matching `sub_52463F`, `1..249` box ID allocation on `S→C 172`/`173`/`182` (not collision-free after
+wrap), single-axis `9999` keep-pos sentinel on `C→S 113:5`, Mode 2 `26×45` sub-tile paint grid on
+`C→S 139`, `CGODart` pixel bounds on `C→S 121`, & always-on `CA.exe` crash guards (`sub_50D35D`
+occupied-slot checks across `C→S 112/113:5/122/126/129/143/159`, `C→S 127` `npcSlot < 8`
+`sub_51A12A`, and `C→S 140` `13×15` `v22[196]` `sub_531842`)) and plaza (`5`:
+`C→S 369/370/372/375/376`, incl. `C→S 372` signed `i16` pixel bounds `0..1960 × 0..1480`) paths,
+exposed via Prometheus `bnb_map_tile_grids_loaded` & `bnb_map_tile_rejected_total`.
 
-Uncataloged `C→S 285` extend and `C→S 286` resell fallbacks can be customized via `economy.{uncatalogedExtendPrice,uncatalogedExtendDays,uncatalogedSellLucci}` in `BNB_CONFIG_FILE` or `BNB_UNCATALOGED_EXTEND_PRICE` (`500`, `0` = disallow), `BNB_UNCATALOGED_EXTEND_DAYS` (`30`), and `BNB_UNCATALOGED_SELL_LUCCI` (`100`, `0` = disallow).
+Uncataloged `C→S 285` extend and `C→S 286` resell fallbacks can be customized via
+`economy.{uncatalogedExtendPrice,uncatalogedExtendDays,uncatalogedSellLucci}` in `BNB_CONFIG_FILE`
+or `BNB_UNCATALOGED_EXTEND_PRICE` (`500`, `0` = disallow), `BNB_UNCATALOGED_EXTEND_DAYS` (`30`), and
+`BNB_UNCATALOGED_SELL_LUCCI` (`100`, `0` = disallow).
 
-Inventory row cap and per-account social/chat burst limits can be tuned via `BNB_CONFIG_FILE` (`config.example.json`): `economy.maxInventoryItems` (`1..5000`, default `2000`; enforced atomically across shop/package buy, gift claim, coupon redeem, gachapon, egg break, market buy, and room exchange, while allowing net-zero single-qty ticket/hammer/1-for-1 trades and exempting market cancel/reclaim) and `rateLimits.{chatWindowMs,maxChatPerWindow,socialWindowMs,maxMemosPerWindow,maxInvitesPerWindow}` (`max* = 0` disables that limiter; covers chat/bubbles/emoticons/`C→S 99`/`C→S 156` AI voice, profile/intro/basket saves `C→S 65`/`C→S 295`/`C→S 318`, memos & guild BBS post/notice/settings CRUD, and direct/room/guild/couple/Square-PK invites & guild applications; expired timestamps are pruned by `pruneRateLimitTrackers`). The authenticated UDP P2P relay unconditionally requires active IP-matched TCP sessions in the same room (resolved in O(1) via `WorldState.sessionsByAuthKey` secondary authKey indexing rather than linear `world.sessions` scans) and sweeps disconnected/expired peer endpoints automatically. Square water bombs (`16`/player, `256` global) and domino chains (`8`/player, `64` global, auto-pruned after `10s` post-ignition) prevent single-player plaza starvation, Square PK replies (`C→S 380` → `S→C 351`) normalize out-of-range non-zero codes to `3` (`PlayWithReject`) and clear reciprocal pending challenges on mutual accept, `C→S 5` counts only active Square floor occupants (`squareSlot >= 0`, matching `C→S 388`, `C→S 6` & `countSquarePlayers`) regardless of origin `channelId` and rejects mid-match channel switches, `C→S 12` resets `channelId = 0` (`stage = "select_server"`) across `channel`/`square`/`shop` and sweeps incoming couple proposals plus orphaned outbound pending couple proposals & guild invites (preserving outbound pending when the player remains active on another gameplay socket) (and `C→S 6`/`37` re-auth / duplicate kicks / disconnect cleanup clear stale `pendingGuildInvite`, `pendingPkChallenges`, `invitedRooms`, `prevRoomId`/`prevRoomKey`, plus outbound pending couple proposals & guild invites for any replaced offline characters so cross-account re-auth can never inherit prior private room invitations or rejoin bypass tokens), waiting battle rooms warn and auto-transfer AFK hosts (`S→C 118` `BanChiefWarning` at `30s` + `S→C 136` transfer at `45s` once all remote guests are ready; only state-changing `C→S 83/86/87/88/89/90/91/96` title/map/team/char/bot/slot/kick/AI-level adjustments refresh the timer and broadcast lobby `S→C 85`, while no-op calls still send their room ack without resetting AFK countdown (`C→S 88` skips redundant SQLite writes on unchanged `char_id`, `C→S 91` revokes `invitedRooms` & `prevRoomId`/`prevRoomKey` for kicked sessions, `C→S 94` returns early on empty target nicknames and resolves live slot nicknames from session cache without N+1 DB lookups, `sweepIdleRoomHosts` self-heals future-skewed AFK timestamps on backward NTP clock jumps, and `C→S 96` ignores occupied human slots), `C→S 75/77/80` require a live non-Square channel (`C→S 75` normalizes unknown `gameMode` to `0` via `VALID_GAME_MODES`; `C→S 80` also rejects Exchange channels), `C→S 85/86/97` reject `exchange`/`chatting` rooms (`C→S 97` requires a valid owned slot), room placement masks `charId & 0x3f` and resets slot battle counters (`kills`/`deaths`/`trapped`/`endAcked`) on join/leave/`C→S 89`/`C→S 90` slot toggles, whitespace-only `C→S 16/20` messages do not consume chat burst quota, `C→S 72` enforces `allowChatBurst` before SQLite fee transactions (capping broke-player retries and `megaphoneCooldownMs=0` floods), `C→S 300` validates empty receiver / exact self-memo / empty body before SQLite lookup (eliminating zero-quota nickname enumeration via `11` vs `13`) and `C→S 340` fast-rejects `guildId <= 0` without DB reads, all per-character cooldown limiters (`C→S 72/105/288/390/391`), all per-IP auth/register/dup-check helpers & `setBoundedIpWindow`, all 15 tracker maps in `pruneRateLimitTrackers`, `pruneStaleAuthTokens` / `getValidAuthToken`, `reapOrphanRooms` / `isRoomReservedForOther` / Square reservation joins, `pruneExpiredDominoes`, `idleTimer`, and all UDP relay `lastSeen` checks guard against backward NTP clock jumps (`now >= lastAt` / `ts <= now` / future-skew clamp), no-op self-delegation is ignored and `2P` sibling delegation preserves the countdown; `C→S 89` clamps AI `teamId` to `0..7` & syncs lobby `S→C 85`, and `C→S 90` rejects `exchange` rooms & marks re-opened `practice` AI slots ready), guild disband / officer quit / demotion / kick sweep dangling `pendingGuildInvite` records, `C→S 357` normalizes decline reasons to `1..3` and skips detached `channelId <= 0` inviters, guild BBS posts & notices resolve live author nicknames via `LEFT JOIN characters` (with `COALESCE` fallback for deleted authors), character renames (`C→S 287`) propagate live across `authTokens`, `pendingGuildInvite`, and `pendingProposals`, couple proposals (`C→S 307/308`) enforce one active outgoing proposal per proposer and unlock displaced third-party proposers via `S→C 252(15)` on marriage, all consumable item paths (`C→S 4/286/287/310/315/377/383`) reject equipped inventory rows (`equip_slot !== 0xFF`) without Cash fallback and prefer unequipped copies when duplicate stacks exist, no-op preference/profile/quest/equipment/macro/text/guild updates (`C→S 43/65/71/73/103/277/278/279/295/339/352`) skip redundant SQLite writes (and truncated `C→S 65` / unchanged `C→S 295` / unknown `C→S 318` / empty-target `C→S 70/307/354` / blank `C→S 22/123/371` speech bubbles do not consume burst quota), `C→S 113` rejects dead-slot ghost events across all `subType`s (`0x0..0xE`) for non-hosts, duplicate deaths & dead trap flips (and throttles `subType 0/11/14` battle consumable SQLite transactions via 2P-accurate `allowWriteBurst`), `C→S 130` (`maybeEmitMatchStart`) ignores post-settlement map-load packets so `S→C 137` never fires after `S→C 151`, `maybeFinishMatchReturn` requires `matchSettled === true` while match return (`S→C 156`) clears bombs, captain state & slot battle counters, uniform `gachaPool`/`eggPool` fallbacks (`C→S 310/315`) exclude package wrapper IDs, `C→S 2/31` auto-registration atomically reserves per-IP `maxRegistersPerIp` quota and runs two-pass 2P verification (existing/non-auto-register slots first, pre-insert case-insensitive duplicate check, and exact `created: true` rollback on partial 2P failure so failing 2P logins never orphan newly created 1P accounts, without blocking existing accounts on full IPs) and `C→S 4` Beanfun 2P registration consumes 2 quota slots (pre-auth `C→S 4`/`35` and `C→S 29` secondary-password checks also enforce `allowDupCheckForIp` before username/nickname SQLite lookups or valid-account Argon2id hashing to block unthrottled enumeration & CPU-DoS, while authenticated `C→S 4` rename enforces `allowWriteBurst` and fast-rejects 1P `mode=2` before DB/quota checks; `C→S 2/4/6/31/37` fold ASCII `A-Z` only (`foldAsciiLower`) to match SQLite `COLLATE NOCASE` for fullwidth CP950 accounts, and `C→S 6/37` purge orphaned `authTokens` when an account/character was deleted), `extraQuests` supports optional server-authoritative prerequisites (`requireAdvance`, `minStep`, `minLevel`, `minMatches`, `minWins`) enforced atomically on `C→S 44` while `C→S 43` writes are burst-capped via `allowMemoBurst`, SQLite explicitly sets `PRAGMA synchronous = NORMAL` and exposes atomic `tryAddMemo` (`100`, CLI `--force` override) / `tryAddGift` (`255`) / `countUnclaimedGifts` inbox caps, `index.ts` emits structured `server.insecure_defaults` startup warnings when permissive dev defaults are exposed off-loopback (or `BNB_OPEN_GM_COMMANDS=true`), `docker-compose.yml` enables `read_only`, `no-new-privileges`, `cap_drop: [ALL]`, `/tmp` tmpfs, `pids_limit: 256`, and `mem_limit: 512m`, `C→S 100` orders `S→C 129(10)` received containers by ascending slot index, `C→S 338` strictly separates BBS (`action=1`) and notice (`action=3/4`) rows for all ranks, detached `channelId=0` sessions (`C→S 12`, which also clears `invitedRooms` & `prevRoom*`) are excluded from channel/lobby/room lookups, reject `C→S 70/76/307/354` invites/joins/proposals, ignore `C→S 78/81/82/324` lobby transitions, suppress live `S→C 17` guild chat (`getGuildOnlineSessions`), `S→C 21` GM `/notice` & `broadcastNotice`, `S→C 80` megaphone broadcasts (and skip detached `channel` `channelId <= 0` and detached `square` `squareSlot < 0 && roomId === null` `C→S 16/22/47/72/354` senders via unified `WorldState.isActiveGameplaySession`, without spending quota/Lucci), `C→S 388` / `C→S 5` / Square `C→S 6` `maxUsers` checks count only active floor occupants (`squareSlot >= 0`), `C→S 388`/`389` ignore detached `channelId <= 0` sockets (and `C→S 389` keeps active `channel` sockets pinned to their authorized channel so stale `C→S 5` `previousChannelId` values cannot bypass `C→S 6` `maxUsers`/level ACLs), `C→S 307`/`354` Square-busy rejections require active `squareSlot >= 0`, `C→S 12` unifies detached-socket cleanup across `channel`, `square`, and `shop` (`WorldState.isActiveGameplaySession` excludes `shop` sockets at `stage === "select_server"`, suppressing `C→S 20/66/68`, `S→C 17/21/80/196/199/204/281/282/290` live pushes and detached `C→S 16/20/22/47/70/72/307/354` sends; disconnect `cleanupSession` and `C→S 6`/`37` cross-account re-auth and 2P duplicate-session kicks also check `findActiveGameplay` — `closeDuplicateServiceSessions` unregisters `s` before `s.close()` so a synchronous TCP `close` callback cannot wipe the reconnecting player's own pending proposals/invites before `setSessionPlayers`, while `C→S 6`/`37` also include displaced 2P sibling `dupe.players` so neither a leftover detached socket nor a displaced 2P sibling retains orphaned outbound couple proposals or guild invites), `C→S 100` `CExchangeStage` pairs against the remote session's primary slot (`s.session !== session`) so 2P dual-account participants never pair against their own sibling slot, `C→S 331` / `db.searchMarket` fast-path blank queries without scanning `shopItems` / `json_each(?)` / `LIKE '%%'`, `C→S 277` (`clearInventoryEquipSlot(..., excludeUid)` + `updateInventoryEquip` `AND equip_slot != ?`) skips redundant WAL mutations on unchanged equip slots while still clearing stray duplicates, `C→S 283` empty targets and `C→S 284` blank codes skip unnecessary DB reads/transactions (preserving `17` vs `6` precedence), `C→S 67` room detail, Square `C→S 366` / `S→C 330`, and 10-slot `S→C 115` / `S→C 156` read live session character caches before falling back to DB, `kickDuplicateSessions` (`C→S 2`), framing-error/dispatch-overflow drops, and `idleTimeoutMs` sweeps unregister and call `cleanupSession` / `clearOutboundSocialPending` synchronously while `ClientSession` also invokes a re-entrancy-safe `onClose` hook via `queueMicrotask` so self-closing TX backpressure (`> 4 MiB`) / socket write errors release rooms, Square slots, authKey indexes, and pending outbound invites on the next microtask without waiting for OS TCP FIN or mutating active broadcast loops (and `flushPending()` drains queued chunks with an O(1) amortized `pendingHead` read index instead of `Array.shift()`), `claimPendingGift` (`C→S 275` / `C→S 289`) uses an O(1) primary-key `db.getUnclaimedGiftItemId()` lookup instead of scanning full 512-row `getUnclaimedGifts()` batches (and truncated `C→S 275` headers clamp `count` to `Math.floor(r.remaining / 8)` before charging `allowWriteBurst`), `C→S 128` drops dead non-host `S→C 169` next-stage relays (keeping alive non-host relays and host wave authority intact), `WorldState.syncCharacterCache()` returns the refreshed `CharacterRow | null` to eliminate 6 duplicate post-sync `getCharacterById()` reads (`C→S 72/100/308/332/342`), the UDP relay's on-demand `MAX_UDP_RELAY_PEERS` eviction also reclaims revoked/disconnected peers immediately (matching the 15s timer), `db.searchGuilds` / `db.searchGuildMembers` omit `LIKE '%%'` on blank queries, and idempotent DB `UPDATE`s (`setAccountGm`, `updateCharacterCharId`, `updateCharacterProfile`, `updateCharacterStatusFlag`, `addCharacterExp`, `updateInventoryText`, `setCoupleRingLevel`, `addCouplePoints`, `updateGuildSettings`, `updateGuildMark`) skip redundant WAL writes when values are unchanged, `C→S 366` Square floor snapshot requires active `squareSlot >= 0` (matching `C→S 367`), `resolveSquareTargetChannel` selects only non-Square/non-Exchange battle channels so `C→S 380` PK accepts emit `S→C 351(slot, 1)` and `C→S 390`/`391` exit before charging cooldown instead of creating battle rooms inside Square/Exchange channels, `db.getMemos(charId, limit = 255)` exposes up to the full 255-entry `S→C 243` `u8` inbox window (`db.markMemoRead` adds `AND is_read = 0` to skip already-read WAL writes), `db.findGuildMemberByNickname` & `findGuildRequesterByNickname` provide exact-first guild-scoped ASCII `COLLATE NOCASE` resolution across `approveGuildRequest`, `rejectGuildRequest`, `transferGuildMaster`, `setGuildMemberGrade`, `removeGuildMember`, and live `C→S 339` `action=0..3` (safe on legacy `BINARY` schemas including cross-guild mixed-case collisions while keeping CP950 fullwidth nicknames distinct; `C→S 357` emits live post-rename target nicknames in `S→C 315`), `C→S 338 action=4` checks `allowMemoBurst` before `getGuildPostById` (after empty-edit short-circuit) and skips redundant `UPDATE`s on identical notice edits, `C→S 352` returns `S→C 312(0)` if the guild was concurrently disbanded, `C→S 134` brick & match settlement rewards saturate cleanly at `MAX_U32`, `C→S 70`/`76`/`307` reject detached Square sockets (`C→S 12`/`389`), `C→S 20`/`66`/`68` & guild member lists treat sole detached Square/Shop sockets as offline, `S→C 196` cross-player coupon inventory pushes (`C→S 284`, still pushing to open Shop sockets), `S→C 246` memo notifies and `S→C 298(1)`/`S→C 316` guild approval/kick/disband pushes, route couple pushes (`S→C 252`/`254`), `C→S 357` decline replies (`S→C 315`), guild member online indicators (`S→C 296`/`297`/`302`), and `C→S 66` `/userinfo` through `WorldState.findActiveGameplay` (falling back to open `shop`/`square` sockets, else offline), fast-reject detached `C→S 307` proposals before SQLite/quota, resolve `C→S 354` guild invites by exact `targetChar.id` and prefer exact match before ASCII-only `foldAsciiLower` fallback in `findOnlineByNicknameOnService`/`resolveSessionPlayerByNick`/`handleDelegateHost` (blocking offline/cross-service fullwidth CP950 hijacks on `C→S 20` whisper, `C→S 21` room password-bypass invite, `C→S 70` direct invite, `C→S 94` delegate, and 2P memo/guild lookups), preserve raw case into `searchMarket` (`C→S 331` so SQLite ASCII-only `LOWER()` finds fullwidth uppercase sellers distinctly) and ASCII-only `a-z → A-Z` folding in `adminCli create-coupon`, plus exact equality in `C→S 307`/`354` pre-checks and legacy `C→S 338 action=1` post deletion (preventing distinct-case fullwidth CP950/Unicode & legacy `BINARY` nickname hijacks under SQLite's ASCII-only `COLLATE NOCASE`), fall back `C→S 20` whispers and `C→S 68` `/find` lookups to open Square/Shop sockets (else offline `S→C 23(0)`/`S→C 74(0)`; blank `C→S 66/68` skip SQLite), and defer live `S→C 204` gift pushes to open Shop sockets, legacy `C→S 6` auth on the Shop TCP service sets `stage = "shop"`, coupon lookup/redemption/deletion match case-insensitively (`COLLATE NOCASE`), `C→S 389` restores `session.channelId`/`channelType` before sending the lobby room list, leaving Square detaches in-flight bomb ownership so recycled slots are never falsely throttled, active matches block mid-battle room/Shop/Market/Channel/return transitions (`C→S 5/75/76/77/80/81/319/326`), room & direct invites (`C→S 21`, `C→S 70` `kind ∉ {1,2}` → `S→C 76(8)` `AskExBusy` for both sender and target), non-host `C→S 114/127/155` script/NPC spawns, non-host `C→S 128/131/138` Mode `14` wave/RNG-seed/NPC kill score & reset spoofing, non-host alive/single-life `C→S 145` respawn bubble-escape exploits, dead-player / invalid-slot ghost actions (`C→S 108/109(unknown-bomb)/110/111/116/121/122/124/126/129/135/138/139/140/143/147/154/156/159`), duplicate `C→S 100` exchange confirms (`action=4`), and all post-settlement gameplay relays (`C→S 135/138/159`), Mode `2` (`CBulaComponent`) tracks painted/captured tiles (`C→S 139/140`) for timeout scoring, Mode `4` (`CRabbitCatchComponent`) deduplicates `C→S 120 subType=0` catches/expirations (up to `512`/round, anti-spoof slot ownership), broadcasts byte-exact `S→C 158` (`slotIdx, playerScore, 1, teamId, min(99, teamScore)`), and settles strict team rabbit-catch leaders on timeout, Mode `1` (`CKartComponent`) & Mode `10` (`CSurvivalComponent`) enable non-host respawn (`C→S 145` → `S→C 155` with death count) and timeout kill-lead scoring, Mode `13` (`CTimebombComponent`) tracks the active alive bomb carrier (`C→S 147 subType=3`, cleared on carrier death/reset) so final timeout detonation awards the win when only one opposing team survives without the bomb, Modes `3` (`CEvent2004Component`), `11` (`CHedgehogComponent`), and `16` (`CAIBattleComponent`) settle multi-team timeouts by strict surviving-slot count (tie-broken by strict team kill lead, else draw), optional `welcomeCoupon.{code,itemId,quantity,days,maxUses}` in `BNB_CONFIG_FILE` customizes the startup coupon seeded when `seedWelcomeCoupon=true` (default `WELCOME2026`, `1001×10`, permanent, `10_000` uses), `/metrics` exposes `bnb_udp_packets_relayed_total`, `bnb_udp_packets_dropped_total`, `bnb_query_rate_limited_total`, `bnb_chat_rate_limited_total`, `bnb_memo_rate_limited_total`, `bnb_invite_rate_limited_total`, `bnb_auth_rate_limited_total`, `bnb_coupon_rate_limited_total`, `bnb_qmark_rate_limited_total`, `bnb_megaphone_rate_limited_total`, `bnb_report_rate_limited_total`, `bnb_square_room_rate_limited_total`, `bnb_write_rate_limited_total`, `bnb_square_action_rate_limited_total`, `bnb_room_action_rate_limited_total`, and `bnb_battle_action_rate_limited_total` operational counters (27 counters total), `CExchangeStage` (`C→S 100 action=3` resolves offers via indexed `db.listUnequippedInventoryByItemId()` + PK `getInventoryItem()` instead of 5,000-row full inventory scans, and `action=4`) deletes all offered rows from both participants before stacking received grants so mutual swaps of the same permanent consumable never lose items, `C→S 286` resell computes BigInt-exact proportional payouts across merged permanent consumable stacks (rejecting `>MAX_U32` overflow without deleting items), `S→C 205` (`C→S 284`) and `S→C 255` (`C→S 310`) report exact granted delta quantities on stack merge, `C→S 6(re-auth)/9/10/12(idle)/37(re-auth)/43(lookup)/47(uncached)/64/66/67/68/76(miss,pwd)/77/78(lobby-idle)/79/81(fallback)/82(repeat)/151/258/272/279(empty)/280/281/282/285(empty-maplist)/288(gift-list)/292/293/298/299/300(lookup)/301/305/306/314/316/317/318(list)/319/321/326/327/335/340(lookup)/349/350/353/354(lookup)/356/366/367/388/389/393` client queries/syncs enforce `allowQueryBurst` (62 guarded handler sites total, covering 100% of `sendFullInventory`, `sendRoomListPage`, and `.smartStream` client entry points; `C→S 0` version sync is restricted to once per TCP connection via `session.versionSynced` blocking repeated ~83 KB `.ssd` amplification; `C→S 2/31` and `C→S 29` record `loginFailuresByIp` on banned-account and duplicate 1P==2P rejections after Argon2id verification to stop banned-credential CPU DoS; `C→S 5` short-circuits unauthenticated/invalid requests before session/DB scans; `C→S 9/10` are removed from `PRE_AUTH_OPCODES` and require authentication alongside `C→S 12`, `C→S 285` empty map-list, `C→S 298/305`, and strict-`playerIdx` `C→S 335`; real `C→S 12`/`C→S 78` exits, unpassworded/invited `C→S 76` joins, initial `C→S 6/37` auth, internal post-purchase `S→C 199` pushes, and `C→S 288` QMark roulette remain decoupled), `rateLimits.{writeWindowMs,maxWritesPerWindow}` (default `10_000 ms` / `60`, `0` = unlimited) guards all 42 SQLite-mutating economy/market/shop/guild/couple/profile/exchange/report/battle-item/qmark/slash handler sites (`C→S 4(rename)/44/71/73/88/100/103/105/113(item)/273/274/275/277(dirty)/278/279(dirty)/283/285/286/287/288(qmark)/289/291/302/303/308/309/310/315/329/330/332/333/338/339/341/342/355/364/377/383`) via `allowWriteBurst` (leaving read-only no-ops and empty `C→S 277` shop exits unblocked, incrementing `bnb_write_rate_limited_total`), `economy.{maxActiveMarketListings,maxGuildPosts,maxGuildRequestsPerGuild,maxGuildRequestsPerChar,maxBasketItems}` (defaults `50 / 200 / 200 / 10 / 64`) externalize the per-seller active market listing cap, guild board/request caps, and basket size cap, `rateLimits.maxPasswordChangesPerWindow` (default `5` per `loginWindowMs`, `0` = unlimited) guards format-valid `C→S 36` password changes against Argon2id CPU-DoS floods (incrementing `bnb_auth_rate_limited_total`), `rateLimits.maxUdpPacketsPerSec` (default `300` PPS per `authKey`, `0` = unlimited) caps inbound UDP P2P relay bursts in O(1) directly on `RelayPeer` (incrementing `bnb_udp_packets_dropped_total`), `rateLimits.maxUdpProbePacketsPerSec` (default `60` PPS per source IP, `0` = unlimited) throttles `03 00 05 a6` login probes, and `rateLimits.{maxUdpRelayPeers (8192), udpRelayPeerTtlMs (60s), udpRelayPeerSweepIntervalMs (15s), maxUdpProbeIpTrackers (16384)}` externalize the relay peer-table capacity / idle TTL / sweep cadence and the probe per-IP tracker capacity (capacity gauges `bnb_udp_relay_peers` / `bnb_udp_probe_tracked_ips`; malformed probe datagrams increment `bnb_udp_probe_malformed_total`), `db.getEquippedInventory()` / `db.listUnequippedInventoryByItemId()` / `db.countGuildRequests()` / `db.createGuildNameLookup()` avoid full inventory/join-request scans and N+1 guild-name lookups on hot snapshot/exchange paths (and `buildSetPlayerOnPreparePacket` is null-safe for deleted mid-room characters — zero `world.db.*(...)!` assertions in `server/src/` — sharing `db.createGuildNameLookup()` across room-join & `C→S 151` resync loops), `getClaimableMarketLucci()` / `claimMarketProceeds()` / `getGuildMemberIds()` / `reclaimExpiredMarketListings(..., maxBatches)` use bounded overflow-safe cursor pagination (BigInt chunked `SUM` capped past `MAX_U32` with SQL-side `price = price - ?` subtraction prevents both `INT64_MAX` SQLite overflow and float64 loss; `runMaintenance` and `reclaim-expired-market` drain up to 10×1,000 rows while inline market handlers stay capped at 1×1,000), and `setCouponExpiry()` / `create-coupon` enforce `COLLATE NOCASE` consistency, offline `adminCli` honors `--db > BNB_DB_PATH > BNB_CONFIG_FILE server.dbPath > default` precedence, respects `economy.stackConsumables` (`give-item`, `cancel-market`, `reclaim-expired-market`, `run-maintenance` via `buildStackableItemIds`) and `economy.maxMemosPerChar` (`send-memo`), caches guild names via `db.createGuildNameLookup()` in `list-users`, and searches player reports (`list-reports` / `db.listReports`) with ASCII-only `COLLATE NOCASE` across both live renamed and historical snapshot nicknames (while keeping fullwidth CP950 nicknames distinct), all explicit-`playerIdx` mutating/basket handlers (`C→S 65/72/103/275/278/279/295/315/317/318/332`, plus `C→S 287/307/308/309`) reject out-of-range `playerIdx` instead of falling back to `1P` (charging `target.account.id` burst quota on 2P `C→S 43`/`318`, while preserving normalized `replyIdx = 0` on `C→S 43/44/277`), collision-safe 2P exact-`uid` item resolution covers `C→S 274` delete, `C→S 285` extend (charging the owning account/character), `C→S 286` resell (crediting & announcing `owner.nickname`), and `C→S 329` market list (completing end-to-end 2P UserMarket list/cancel/claim without ever crossing from `1P` onto `2P` on ambiguous catalog `item_id`s or `CA.exe` UI slot indices), `BNB_CONFIG_FILE` also accepts an optional strictly whitelisted `server` object (`34` non-secret runtime/network/policy/timer/observability fields with `overrides > BNB_* env > JSON server.* > defaults` precedence, automatic `channels[].port` / `loginUdpPort` inheritance, strict rejection of `metricsToken` secrets and `configFile` recursion, JSON-formatted invalid-env warnings when `BNB_LOG_FORMAT=json`, and automatic `envShadowed` / `config.server_keys_shadowed` diagnostics whenever non-empty `BNB_*` env vars — such as the production-safe defaults baked into `Dockerfile` / `docker-compose.yml` — override keys in `server.*`), exiting `CShopStageNew` via `C→S 277 (saveMode=1, isShop=1)` emits `S→C 100 (u16 targetStage)` (`12` battle, `16` chatting, `17` exchange, `18` practice, `11` lobby/square) so real `CA.exe` returns cleanly via `C→S 81`, per-IP sliding-window limiters enforce a hard ceiling (`MAX_IP_RATE_TRACKERS = 16,384`) against IP rotation floods, per-account sliding-window limiters and per-character cooldown maps (`lastQmarkByCharId`, `dailyQmarkByCharId`, `lastMegaphoneByCharId`, `lastReportByCharId`, `lastSquareRoomByCharId`, `couponAttemptsByAccount`, `chatAttemptsByAccount`, `memoAttemptsByAccount`, `inviteAttemptsByAccount`, `queryAttemptsByAccount`, `passwordChangeAttemptsByAccount`, `writeAttemptsByAccount`) enforce `MAX_ACCOUNT_RATE_TRACKERS = 16,384`, heavy paginated SQLite list/search endpoints (`C→S 328/331` market browse/search and `C→S 336/337/343/344/345/346/347/348` guild list/search/members/board/notices/requests) are burst-limited via `rateLimits.{queryWindowMs,maxQueriesPerWindow}` (default `10_000 ms` / `120`, `0` disables), `economy.stackConsumables` (default `false` to preserve distinct row `uid`s) enables opt-in stacking of permanent unequipped empty-`custom_text` consumables (`category === 1`, capped at `MAX_U32` per row with exact net-new slot accounting across shop/package buys, gift claims, coupon redemptions, gachapon, egg breaks, market buy/cancel/reclaim/maintenance, and room exchange), `economy.guildInitialMemberLimit` (`1..500`, `<= guildMaxMemberLimit`, default `50`) configures newly created guild capacity, `economy.maxBrickRewardsPerRound` (`0..512`, default `40`) configures per-round `C→S 134` Lucci brick reward caps, `economy.maxRoomsPerChannel` (`1..255`, default `255`), `economy.maxMemosPerChar` (`1..10_000`, default `100`), `economy.maxUnclaimedGiftsPerChar` (`1..255`, default `255`), `economy.gmMaxGrantAmount` (`0..MAX_U32`, default `9_999_999`), and `economy.{hostIdleWarnMs,hostIdleTransferGraceMs}` (default `30_000 ms` / `15_000 ms`; `hostIdleWarnMs = 0` disables AFK host transfer) externalize room/inbox/GM/AFK caps, lazy market expiry reclaims (`browseMarket` / `searchMarket` / `createMarketListing` / `getSellerActiveListingIds`) forward `stackableItemIds` for consistent stacking, 2P Cash item extensions (`C→S 285` by exact `uid`) emit `S→C 199` carrying the owning `2P` account's updated Cash balance instead of `1P`'s, and match settlement records configurable `characters.points` (`settlement.{winPoints,drawPoints,losePoints}`, default `3/1/0`), same-team `couples.points` (`settlement.{coupleWinPoints,coupleDrawPoints,coupleLosePoints}`, default `20/10/5`, with monotonic `ring_level` `1..6` progression governed by strictly ascending `settlement.coupleRingThresholds`, default `[100,300,700,1500,3000]`), Mode `14` StageClear score weights (`settlement.{stageClearKillScore,stageClearNpcScore,stageClearWaveScore}`, default `100/100/500`), live nickname `LEFT JOIN` resolution with historical `COALESCE` snapshot fallback across `gifts.sender_char_id`, `memos.from_char_id`, and `reports.target_char_id` (searchable by either live or snapshot nickname, with idempotent legacy `ALTER TABLE` upgrades), and live cross-service `S→C 199` Cash / `S→C 281` Lucci / `S→C 282` market balance sync across all balance-changing flows, chatting-room display updates (`C→S 99` → `S→C 123`, `CChattingStage::sub_4D533A`) filter OOB `itemId === 0` unequip `subSlot` indices (`category 10/12`: `0..8`, blocking `sub_4B9583` vtable call; `category 19`: `0..11`, blocking `sub_44587A` heap overwrite), `C→S 75/91/93` enforce `allowRoomAction` sliding-window limits alongside all sibling room mutators, `economy.freeRescuesPerRound` governs room placement (`placeSessionIntoRoom`), departure (`leaveCurrentRoom`), and match start (`handleStartGame`), `S→C 256` (`sendLobbySelfInfo`) sanitizes `char_id` via `sanitizeTwV34CharId(..., true, 0)` matching `S→C 19`, `C→S 370` (`handleSquarePickItem`) rejects `itemId >= 116` unconditionally even without `square01` map grid assets, `C→S 288` (`handleListGifts`) enforces `allowQueryBurst` prior to SQLite `countUnclaimedGifts` when `qmarkLucciReward <= 0`, GM `/lucci`, `/cash`, and `/notice` emit usage hints on empty arguments, `S→C 115` (`handleStartGame`, `sub_5015A8`) emits the exact 9-byte active human/AI slot table (`slotIdx, spawnPointIdx % mapSpawnCount, resolvedCharId [Random 12 -> 0..10], teamId & 7, 0, -1`) while omitting empty slots so `CPrepareStage::sub_4F951C` / `CPrepareStagePractice::sub_4F794B` launch cleanly without kicking players back to lobby, `S→C 342` (`broadcastSquareItemDrops`, `sub_5F09D7`) filters `itemId < 116` / `itemObjId < 250` / `square01` tile bounds and caps batches to `sub_527F92(map)` (`49`), fixed TW v34 `CItemAttr` (`< 116`) & `CItemBoxMan` (`< 250`) bounds on battle opcodes (`C→S 111/113:4/126/132/134/135/140/143`) are enforced unconditionally even when `strictMapTileValidation` is off, and `C→S 283` (`S→C 238`) / `C→S 307` (`S→C 253`) cap & sanitize echoed `targetName` strings to `64` chars, Square water-bomb sequence object IDs (`C→S 369` → `S→C 340`/`339`) wrap strictly within `1..0xFFFE` (avoiding `0xFFFF` `-1` sentinel in `sub_50DFBD`/`sub_50D813` and `0`), Square PK (`C→S 380`) & shortcut (`C→S 390`/`391`) room allocation computes `maxPlayers` from configured `economy.squarePkMapId` instead of hardcoded map `1`, Battle (`C→S 111` → `S→C 144`, `sub_519D37`) & Square (`C→S 370` → `S→C 341`, `sub_5E98A9`) item pickups append default `(coinMult=1, bonusFlag=0, bonusVal=0)` for official TW v34 `ItemAttr` type `97`/`99` coin indices (`37..47`, `50..54`) when omitted/zeroed (preventing `CReceivedPacketBase` stream underflow & spurious `CGOXTimes` popups), live `CGameStage` bomber relays (`C→S 111/122/126/129/139/140/143`) enforce `slot < 8` (`sub_50CF08() === 8` even on 10-slot channels, with the actor checks on `C→S 122/124/129` now reflecting their own wire layouts) to prevent unguarded `sub_50D35D` NULL dereferences & `CBulaComponent` score-table OOB, and `S→C 221` (`C→S 293`, `sub_58D3EB`) sanitizes `char_id` via `sanitizeTwV34CharId(..., false, 0)`.
+Inventory row cap and per-account social/chat burst limits can be tuned via `BNB_CONFIG_FILE` (
+`config.example.json`): `economy.maxInventoryItems` (`1..5000`, default `2000`; enforced atomically
+across shop/package buy, gift claim, coupon redeem, gachapon, egg break, market buy, and room
+exchange, while allowing net-zero single-qty ticket/hammer/1-for-1 trades and exempting market
+cancel/reclaim) and
+`rateLimits.{chatWindowMs,maxChatPerWindow,socialWindowMs,maxMemosPerWindow,maxInvitesPerWindow}` (
+`max* = 0` disables that limiter; covers chat/bubbles/emoticons/`C→S 99`/`C→S 156` AI voice,
+profile/intro/basket saves `C→S 65`/`C→S 295`/`C→S 318`, memos & guild BBS post/notice/settings
+CRUD, and direct/room/guild/couple/Square-PK invites & guild applications; expired timestamps are
+pruned by `pruneRateLimitTrackers`). The authenticated UDP P2P relay unconditionally requires active
+IP-matched TCP sessions in the same room (resolved in O(1) via `WorldState.sessionsByAuthKey`
+secondary authKey indexing rather than linear `world.sessions` scans) and sweeps
+disconnected/expired peer endpoints automatically. Square water bombs (`16`/player, `256` global)
+and domino chains (`8`/player, `64` global, auto-pruned after `10s` post-ignition) prevent
+single-player plaza starvation, Square PK replies (`C→S 380` → `S→C 351`) normalize out-of-range
+non-zero codes to `3` (`PlayWithReject`) and clear reciprocal pending challenges on mutual accept,
+`C→S 5` counts only active Square floor occupants (`squareSlot >= 0`, matching `C→S 388`, `C→S 6` &
+`countSquarePlayers`) regardless of origin `channelId` and rejects mid-match channel switches,
+`C→S 12` resets `channelId = 0` (`stage = "select_server"`) across `channel`/`square`/`shop` and
+sweeps incoming couple proposals plus orphaned outbound pending couple proposals & guild invites
+(preserving outbound pending when the player remains active on another gameplay socket) (and `C→S 6`
+/`37` re-auth / duplicate kicks / disconnect cleanup clear stale `pendingGuildInvite`,
+`pendingPkChallenges`, `invitedRooms`, `prevRoomId`/`prevRoomKey`, plus outbound pending couple
+proposals & guild invites for any replaced offline characters so cross-account re-auth can never
+inherit prior private room invitations or rejoin bypass tokens), waiting battle rooms warn and
+auto-transfer AFK hosts (`S→C 118` `BanChiefWarning` at `30s` + `S→C 136` transfer at `45s` once all
+remote guests are ready; only state-changing `C→S 83/86/87/88/89/90/91/96`
+title/map/team/char/bot/slot/kick/AI-level adjustments refresh the timer and broadcast lobby
+`S→C 85`, while no-op calls still send their room ack without resetting AFK countdown (`C→S 88`
+skips redundant SQLite writes on unchanged `char_id`, `C→S 91` revokes `invitedRooms` & `prevRoomId`
+/`prevRoomKey` for kicked sessions, `C→S 94` returns early on empty target nicknames and resolves
+live slot nicknames from session cache without N+1 DB lookups, `sweepIdleRoomHosts` self-heals
+future-skewed AFK timestamps on backward NTP clock jumps, and `C→S 96` ignores occupied human
+slots), `C→S 75/77/80` require a live non-Square channel (`C→S 75` normalizes unknown `gameMode` to
+`0` via `VALID_GAME_MODES`; `C→S 80` also rejects Exchange channels), `C→S 85/86/97` reject
+`exchange`/`chatting` rooms (`C→S 97` requires a valid owned slot), room placement masks
+`charId & 0x3f` and resets slot battle counters (`kills`/`deaths`/`trapped`/`endAcked`) on
+join/leave/`C→S 89`/`C→S 90` slot toggles, whitespace-only `C→S 16/20` messages do not consume chat
+burst quota, `C→S 72` enforces `allowChatBurst` before SQLite fee transactions (capping broke-player
+retries and `megaphoneCooldownMs=0` floods), `C→S 300` validates empty receiver / exact self-memo /
+empty body before SQLite lookup (eliminating zero-quota nickname enumeration via `11` vs `13`) and
+`C→S 340` fast-rejects `guildId <= 0` without DB reads, all per-character cooldown limiters (
+`C→S 72/105/288/390/391`), all per-IP auth/register/dup-check helpers & `setBoundedIpWindow`, all 15
+tracker maps in `pruneRateLimitTrackers`, `pruneStaleAuthTokens` / `getValidAuthToken`,
+`reapOrphanRooms` / `isRoomReservedForOther` / Square reservation joins, `pruneExpiredDominoes`,
+`idleTimer`, and all UDP relay `lastSeen` checks guard against backward NTP clock jumps (
+`now >= lastAt` / `ts <= now` / future-skew clamp), no-op self-delegation is ignored and `2P`
+sibling delegation preserves the countdown; `C→S 89` clamps AI `teamId` to `0..7` & syncs lobby
+`S→C 85`, and `C→S 90` rejects `exchange` rooms & marks re-opened `practice` AI slots ready), guild
+disband / officer quit / demotion / kick sweep dangling `pendingGuildInvite` records, `C→S 357`
+normalizes decline reasons to `1..3` and skips detached `channelId <= 0` inviters, guild BBS posts &
+notices resolve live author nicknames via `LEFT JOIN characters` (with `COALESCE` fallback for
+deleted authors), character renames (`C→S 287`) propagate live across `authTokens`,
+`pendingGuildInvite`, and `pendingProposals`, couple proposals (`C→S 307/308`) enforce one active
+outgoing proposal per proposer and unlock displaced third-party proposers via `S→C 252(15)` on
+marriage, all consumable item paths (`C→S 4/286/287/310/315/377/383`) reject equipped inventory rows
+(`equip_slot !== 0xFF`) without Cash fallback and prefer unequipped copies when duplicate stacks
+exist, no-op preference/profile/quest/equipment/macro/text/guild updates (
+`C→S 43/65/71/73/103/277/278/279/295/339/352`) skip redundant SQLite writes (and truncated `C→S 65`
+/ unchanged `C→S 295` / unknown `C→S 318` / empty-target `C→S 70/307/354` / blank `C→S 22/123/371`
+speech bubbles do not consume burst quota), `C→S 113` rejects dead-slot ghost events across all
+`subType`s (`0x0..0xE`) for non-hosts, duplicate deaths & dead trap flips (and throttles
+`subType 0/11/14` battle consumable SQLite transactions via 2P-accurate `allowWriteBurst`),
+`C→S 130` (`maybeEmitMatchStart`) ignores post-settlement map-load packets so `S→C 137` never fires
+after `S→C 151`, `maybeFinishMatchReturn` requires `matchSettled === true` while match return (
+`S→C 156`) clears bombs, captain state & slot battle counters, uniform `gachaPool`/`eggPool`
+fallbacks (`C→S 310/315`) exclude package wrapper IDs, `C→S 2/31` auto-registration atomically
+reserves per-IP `maxRegistersPerIp` quota and runs two-pass 2P verification
+(existing/non-auto-register slots first, pre-insert case-insensitive duplicate check, and exact
+`created: true` rollback on partial 2P failure so failing 2P logins never orphan newly created 1P
+accounts, without blocking existing accounts on full IPs) and `C→S 4` Beanfun 2P registration
+consumes 2 quota slots (pre-auth `C→S 4`/`35` and `C→S 29` secondary-password checks also enforce
+`allowDupCheckForIp` before username/nickname SQLite lookups or valid-account Argon2id hashing to
+block unthrottled enumeration & CPU-DoS, while authenticated `C→S 4` rename enforces
+`allowWriteBurst` and fast-rejects 1P `mode=2` before DB/quota checks; `C→S 2/4/6/31/37` fold ASCII
+`A-Z` only (`foldAsciiLower`) to match SQLite `COLLATE NOCASE` for fullwidth CP950 accounts, and
+`C→S 6/37` purge orphaned `authTokens` when an account/character was deleted), `extraQuests`
+supports optional server-authoritative prerequisites (`requireAdvance`, `minStep`, `minLevel`,
+`minMatches`, `minWins`) enforced atomically on `C→S 44` while `C→S 43` writes are burst-capped via
+`allowMemoBurst`, SQLite explicitly sets `PRAGMA synchronous = NORMAL` and exposes atomic
+`tryAddMemo` (`100`, CLI `--force` override) / `tryAddGift` (`255`) / `countUnclaimedGifts` inbox
+caps, `index.ts` emits structured `server.insecure_defaults` startup warnings when permissive dev
+defaults are exposed off-loopback (or `BNB_OPEN_GM_COMMANDS=true`), `docker-compose.yml` enables
+`read_only`, `no-new-privileges`, `cap_drop: [ALL]`, `/tmp` tmpfs, `pids_limit: 256`, and
+`mem_limit: 512m`, `C→S 100` orders `S→C 129(10)` received containers by ascending slot index,
+`C→S 338` strictly separates BBS (`action=1`) and notice (`action=3/4`) rows for all ranks, detached
+`channelId=0` sessions (`C→S 12`, which also clears `invitedRooms` & `prevRoom*`) are excluded from
+channel/lobby/room lookups, reject `C→S 70/76/307/354` invites/joins/proposals, ignore
+`C→S 78/81/82/324` lobby transitions, suppress live `S→C 17` guild chat (`getGuildOnlineSessions`),
+`S→C 21` GM `/notice` & `broadcastNotice`, `S→C 80` megaphone broadcasts (and skip detached
+`channel` `channelId <= 0` and detached `square` `squareSlot < 0 && roomId === null`
+`C→S 16/22/47/72/354` senders via unified `WorldState.isActiveGameplaySession`, without spending
+quota/Lucci), `C→S 388` / `C→S 5` / Square `C→S 6` `maxUsers` checks count only active floor
+occupants (`squareSlot >= 0`), `C→S 388`/`389` ignore detached `channelId <= 0` sockets (and
+`C→S 389` keeps active `channel` sockets pinned to their authorized channel so stale `C→S 5`
+`previousChannelId` values cannot bypass `C→S 6` `maxUsers`/level ACLs), `C→S 307`/`354` Square-busy
+rejections require active `squareSlot >= 0`, `C→S 12` unifies detached-socket cleanup across
+`channel`, `square`, and `shop` (`WorldState.isActiveGameplaySession` excludes `shop` sockets at
+`stage === "select_server"`, suppressing `C→S 20/66/68`, `S→C 17/21/80/196/199/204/281/282/290` live
+pushes and detached `C→S 16/20/22/47/70/72/307/354` sends; disconnect `cleanupSession` and `C→S 6`/
+`37` cross-account re-auth and 2P duplicate-session kicks also check `findActiveGameplay` —
+`closeDuplicateServiceSessions` unregisters `s` before `s.close()` so a synchronous TCP `close`
+callback cannot wipe the reconnecting player's own pending proposals/invites before
+`setSessionPlayers`, while `C→S 6`/`37` also include displaced 2P sibling `dupe.players` so neither
+a leftover detached socket nor a displaced 2P sibling retains orphaned outbound couple proposals or
+guild invites), `C→S 100` `CExchangeStage` pairs against the remote session's primary slot (
+`s.session !== session`) so 2P dual-account participants never pair against their own sibling slot,
+`C→S 331` / `db.searchMarket` fast-path blank queries without scanning `shopItems` / `json_each(?)`
+/ `LIKE '%%'`, `C→S 277` (`clearInventoryEquipSlot(..., excludeUid)` + `updateInventoryEquip`
+`AND equip_slot != ?`) skips redundant WAL mutations on unchanged equip slots while still clearing
+stray duplicates, `C→S 283` empty targets and `C→S 284` blank codes skip unnecessary DB
+reads/transactions (preserving `17` vs `6` precedence), `C→S 67` room detail, Square `C→S 366` /
+`S→C 330`, and 10-slot `S→C 115` / `S→C 156` read live session character caches before falling back
+to DB, `kickDuplicateSessions` (`C→S 2`), framing-error/dispatch-overflow drops, and `idleTimeoutMs`
+sweeps unregister and call `cleanupSession` / `clearOutboundSocialPending` synchronously while
+`ClientSession` also invokes a re-entrancy-safe `onClose` hook via `queueMicrotask` so self-closing
+TX backpressure (`> 4 MiB`) / socket write errors release rooms, Square slots, authKey indexes, and
+pending outbound invites on the next microtask without waiting for OS TCP FIN or mutating active
+broadcast loops (and `flushPending()` drains queued chunks with an O(1) amortized `pendingHead` read
+index instead of `Array.shift()`), `claimPendingGift` (`C→S 275` / `C→S 289`) uses an O(1)
+primary-key `db.getUnclaimedGiftItemId()` lookup instead of scanning full 512-row
+`getUnclaimedGifts()` batches (and truncated `C→S 275` headers clamp `count` to
+`Math.floor(r.remaining / 8)` before charging `allowWriteBurst`), `C→S 128` drops dead non-host
+`S→C 169` next-stage relays (keeping alive non-host relays and host wave authority intact),
+`WorldState.syncCharacterCache()` returns the refreshed `CharacterRow | null` to eliminate 6
+duplicate post-sync `getCharacterById()` reads (`C→S 72/100/308/332/342`), the UDP relay's on-demand
+`MAX_UDP_RELAY_PEERS` eviction also reclaims revoked/disconnected peers immediately (matching the
+15s timer), `db.searchGuilds` / `db.searchGuildMembers` omit `LIKE '%%'` on blank queries, and
+idempotent DB `UPDATE`s (`setAccountGm`, `updateCharacterCharId`, `updateCharacterProfile`,
+`updateCharacterStatusFlag`, `addCharacterExp`, `updateInventoryText`, `setCoupleRingLevel`,
+`addCouplePoints`, `updateGuildSettings`, `updateGuildMark`) skip redundant WAL writes when values
+are unchanged, `C→S 366` Square floor snapshot requires active `squareSlot >= 0` (matching `C→S 367`
+), `resolveSquareTargetChannel` selects only non-Square/non-Exchange battle channels so `C→S 380` PK
+accepts emit `S→C 351(slot, 1)` and `C→S 390`/`391` exit before charging cooldown instead of
+creating battle rooms inside Square/Exchange channels, `db.getMemos(charId, limit = 255)` exposes up
+to the full 255-entry `S→C 243` `u8` inbox window (`db.markMemoRead` adds `AND is_read = 0` to skip
+already-read WAL writes), `db.findGuildMemberByNickname` & `findGuildRequesterByNickname` provide
+exact-first guild-scoped ASCII `COLLATE NOCASE` resolution across `approveGuildRequest`,
+`rejectGuildRequest`, `transferGuildMaster`, `setGuildMemberGrade`, `removeGuildMember`, and live
+`C→S 339` `action=0..3` (safe on legacy `BINARY` schemas including cross-guild mixed-case collisions
+while keeping CP950 fullwidth nicknames distinct; `C→S 357` emits live post-rename target nicknames
+in `S→C 315`), `C→S 338 action=4` checks `allowMemoBurst` before `getGuildPostById` (after
+empty-edit short-circuit) and skips redundant `UPDATE`s on identical notice edits, `C→S 352` returns
+`S→C 312(0)` if the guild was concurrently disbanded, `C→S 134` brick & match settlement rewards
+saturate cleanly at `MAX_U32`, `C→S 70`/`76`/`307` reject detached Square sockets (`C→S 12`/`389`),
+`C→S 20`/`66`/`68` & guild member lists treat sole detached Square/Shop sockets as offline,
+`S→C 196` cross-player coupon inventory pushes (`C→S 284`, still pushing to open Shop sockets),
+`S→C 246` memo notifies and `S→C 298(1)`/`S→C 316` guild approval/kick/disband pushes, route couple
+pushes (`S→C 252`/`254`), `C→S 357` decline replies (`S→C 315`), guild member online indicators (
+`S→C 296`/`297`/`302`), and `C→S 66` `/userinfo` through `WorldState.findActiveGameplay` (falling
+back to open `shop`/`square` sockets, else offline), fast-reject detached `C→S 307` proposals before
+SQLite/quota, resolve `C→S 354` guild invites by exact `targetChar.id` and prefer exact match before
+ASCII-only `foldAsciiLower` fallback in `findOnlineByNicknameOnService`/`resolveSessionPlayerByNick`
+/`handleDelegateHost` (blocking offline/cross-service fullwidth CP950 hijacks on `C→S 20` whisper,
+`C→S 21` room password-bypass invite, `C→S 70` direct invite, `C→S 94` delegate, and 2P memo/guild
+lookups), preserve raw case into `searchMarket` (`C→S 331` so SQLite ASCII-only `LOWER()` finds
+fullwidth uppercase sellers distinctly) and ASCII-only `a-z → A-Z` folding in
+`adminCli create-coupon`, plus exact equality in `C→S 307`/`354` pre-checks and legacy
+`C→S 338 action=1` post deletion (preventing distinct-case fullwidth CP950/Unicode & legacy `BINARY`
+nickname hijacks under SQLite's ASCII-only `COLLATE NOCASE`), fall back `C→S 20` whispers and
+`C→S 68` `/find` lookups to open Square/Shop sockets (else offline `S→C 23(0)`/`S→C 74(0)`; blank
+`C→S 66/68` skip SQLite), and defer live `S→C 204` gift pushes to open Shop sockets, legacy `C→S 6`
+auth on the Shop TCP service sets `stage = "shop"`, coupon lookup/redemption/deletion match
+case-insensitively (`COLLATE NOCASE`), `C→S 389` restores `session.channelId`/`channelType` before
+sending the lobby room list, leaving Square detaches in-flight bomb ownership so recycled slots are
+never falsely throttled, active matches block mid-battle room/Shop/Market/Channel/return transitions
+(`C→S 5/75/76/77/80/81/319/326`), room & direct invites (`C→S 21`, `C→S 70` `kind ∉ {1,2}` →
+`S→C 76(8)` `AskExBusy` for both sender and target), non-host `C→S 114/127/155` script/NPC spawns,
+non-host `C→S 128/131/138` Mode `14` wave/RNG-seed/NPC kill score & reset spoofing, non-host
+alive/single-life `C→S 145` respawn bubble-escape exploits, dead-player / invalid-slot ghost actions
+(`C→S 108/109(unknown-bomb)/110/111/116/121/122/124/126/129/135/138/139/140/143/147/154/156/159`),
+duplicate `C→S 100` exchange confirms (`action=4`), and all post-settlement gameplay relays (
+`C→S 135/138/159`), Mode `2` (`CBulaComponent`) tracks painted/captured tiles (`C→S 139/140`) for
+timeout scoring, Mode `4` (`CRabbitCatchComponent`) deduplicates `C→S 120 subType=0`
+catches/expirations (up to `512`/round, anti-spoof slot ownership), broadcasts byte-exact `S→C 158`
+(`slotIdx, playerScore, 1, teamId, min(99, teamScore)`), and settles strict team rabbit-catch
+leaders on timeout, Mode `1` (`CKartComponent`) & Mode `10` (`CSurvivalComponent`) enable non-host
+respawn (`C→S 145` → `S→C 155` with death count) and timeout kill-lead scoring, Mode `13` (
+`CTimebombComponent`) tracks the active alive bomb carrier (`C→S 147 subType=3`, cleared on carrier
+death/reset) so final timeout detonation awards the win when only one opposing team survives without
+the bomb, Modes `3` (`CEvent2004Component`), `11` (`CHedgehogComponent`), and `16` (
+`CAIBattleComponent`) settle multi-team timeouts by strict surviving-slot count (tie-broken by
+strict team kill lead, else draw), optional `welcomeCoupon.{code,itemId,quantity,days,maxUses}` in
+`BNB_CONFIG_FILE` customizes the startup coupon seeded when `seedWelcomeCoupon=true` (default
+`WELCOME2026`, `1001×10`, permanent, `10_000` uses), `/metrics` exposes
+`bnb_udp_packets_relayed_total`, `bnb_udp_packets_dropped_total`, `bnb_query_rate_limited_total`,
+`bnb_chat_rate_limited_total`, `bnb_memo_rate_limited_total`, `bnb_invite_rate_limited_total`,
+`bnb_auth_rate_limited_total`, `bnb_coupon_rate_limited_total`, `bnb_qmark_rate_limited_total`,
+`bnb_megaphone_rate_limited_total`, `bnb_report_rate_limited_total`,
+`bnb_square_room_rate_limited_total`, `bnb_write_rate_limited_total`,
+`bnb_square_action_rate_limited_total`, `bnb_room_action_rate_limited_total`, and
+`bnb_battle_action_rate_limited_total` operational counters (27 counters total), `CExchangeStage` (
+`C→S 100 action=3` resolves offers via indexed `db.listUnequippedInventoryByItemId()` + PK
+`getInventoryItem()` instead of 5,000-row full inventory scans, and `action=4`) deletes all offered
+rows from both participants before stacking received grants so mutual swaps of the same permanent
+consumable never lose items, `C→S 286` resell computes BigInt-exact proportional payouts across
+merged permanent consumable stacks (rejecting `>MAX_U32` overflow without deleting items), `S→C 205`
+(`C→S 284`) and `S→C 255` (`C→S 310`) report exact granted delta quantities on stack merge,
+`C→S 6(re-auth)/9/10/12(idle)/37(re-auth)/43(lookup)/47(uncached)/64/66/67/68/76(miss,pwd)/77/78(lobby-idle)/79/81(fallback)/82(repeat)/151/258/272/279(empty)/280/281/282/285(empty-maplist)/288(gift-list)/292/293/298/299/300(lookup)/301/305/306/314/316/317/318(list)/319/321/326/327/335/340(lookup)/349/350/353/354(lookup)/356/366/367/388/389/393`
+client queries/syncs enforce `allowQueryBurst` (62 guarded handler sites total, covering 100% of
+`sendFullInventory`, `sendRoomListPage`, and `.smartStream` client entry points; `C→S 0` version
+sync is restricted to once per TCP connection via `session.versionSynced` blocking repeated ~83 KB
+`.ssd` amplification; `C→S 2/31` and `C→S 29` record `loginFailuresByIp` on banned-account and
+duplicate 1P==2P rejections after Argon2id verification to stop banned-credential CPU DoS; `C→S 5`
+short-circuits unauthenticated/invalid requests before session/DB scans; `C→S 9/10` are removed from
+`PRE_AUTH_OPCODES` and require authentication alongside `C→S 12`, `C→S 285` empty map-list,
+`C→S 298/305`, and strict-`playerIdx` `C→S 335`; real `C→S 12`/`C→S 78` exits, unpassworded/invited
+`C→S 76` joins, initial `C→S 6/37` auth, internal post-purchase `S→C 199` pushes, and `C→S 288`
+QMark roulette remain decoupled), `rateLimits.{writeWindowMs,maxWritesPerWindow}` (default
+`10_000 ms` / `60`, `0` = unlimited) guards all 42 SQLite-mutating
+economy/market/shop/guild/couple/profile/exchange/report/battle-item/qmark/slash handler sites (
+`C→S 4(rename)/44/71/73/88/100/103/105/113(item)/273/274/275/277(dirty)/278/279(dirty)/283/285/286/287/288(qmark)/289/291/302/303/308/309/310/315/329/330/332/333/338/339/341/342/355/364/377/383`
+) via `allowWriteBurst` (leaving read-only no-ops and empty `C→S 277` shop exits unblocked,
+incrementing `bnb_write_rate_limited_total`),
+`economy.{maxActiveMarketListings,maxGuildPosts,maxGuildRequestsPerGuild,maxGuildRequestsPerChar,maxBasketItems}`
+(defaults `50 / 200 / 200 / 10 / 64`) externalize the per-seller active market listing cap, guild
+board/request caps, and basket size cap, `rateLimits.maxPasswordChangesPerWindow` (default `5` per
+`loginWindowMs`, `0` = unlimited) guards format-valid `C→S 36` password changes against Argon2id
+CPU-DoS floods (incrementing `bnb_auth_rate_limited_total`), `rateLimits.maxUdpPacketsPerSec`
+(default `300` PPS per `authKey`, `0` = unlimited) caps inbound UDP P2P relay bursts in O(1)
+directly on `RelayPeer` (incrementing `bnb_udp_packets_dropped_total`),
+`rateLimits.maxUdpProbePacketsPerSec` (default `60` PPS per source IP, `0` = unlimited) throttles
+`03 00 05 a6` login probes, and
+`rateLimits.{maxUdpRelayPeers (8192), udpRelayPeerTtlMs (60s), udpRelayPeerSweepIntervalMs (15s), maxUdpProbeIpTrackers (16384)}`
+externalize the relay peer-table capacity / idle TTL / sweep cadence and the probe per-IP tracker
+capacity (capacity gauges `bnb_udp_relay_peers` / `bnb_udp_probe_tracked_ips`; malformed probe
+datagrams increment `bnb_udp_probe_malformed_total`), `db.getEquippedInventory()` /
+`db.listUnequippedInventoryByItemId()` / `db.countGuildRequests()` / `db.createGuildNameLookup()`
+avoid full inventory/join-request scans and N+1 guild-name lookups on hot snapshot/exchange paths
+(and `buildSetPlayerOnPreparePacket` is null-safe for deleted mid-room characters — zero
+`world.db.*(...)!` assertions in `server/src/` — sharing `db.createGuildNameLookup()` across
+room-join & `C→S 151` resync loops), `getClaimableMarketLucci()` / `claimMarketProceeds()` /
+`getGuildMemberIds()` / `reclaimExpiredMarketListings(..., maxBatches)` use bounded overflow-safe
+cursor pagination (BigInt chunked `SUM` capped past `MAX_U32` with SQL-side `price = price - ?`
+subtraction prevents both `INT64_MAX` SQLite overflow and float64 loss; `runMaintenance` and
+`reclaim-expired-market` drain up to 10×1,000 rows while inline market handlers stay capped at
+1×1,000), and `setCouponExpiry()` / `create-coupon` enforce `COLLATE NOCASE` consistency, offline
+`adminCli` honors `--db > BNB_DB_PATH > BNB_CONFIG_FILE server.dbPath > default` precedence,
+respects `economy.stackConsumables` (`give-item`, `cancel-market`, `reclaim-expired-market`,
+`run-maintenance` via `buildStackableItemIds`) and `economy.maxMemosPerChar` (`send-memo`), caches
+guild names via `db.createGuildNameLookup()` in `list-users`, and searches player reports (
+`list-reports` / `db.listReports`) with ASCII-only `COLLATE NOCASE` across both live renamed and
+historical snapshot nicknames (while keeping fullwidth CP950 nicknames distinct), all explicit-
+`playerIdx` mutating/basket handlers (`C→S 65/72/103/275/278/279/295/315/317/318/332`, plus
+`C→S 287/307/308/309`) reject out-of-range `playerIdx` instead of falling back to `1P` (charging
+`target.account.id` burst quota on 2P `C→S 43`/`318`, while preserving normalized `replyIdx = 0` on
+`C→S 43/44/277`), collision-safe 2P exact-`uid` item resolution covers `C→S 274` delete, `C→S 285`
+extend (charging the owning account/character), `C→S 286` resell (crediting & announcing
+`owner.nickname`), and `C→S 329` market list (completing end-to-end 2P UserMarket list/cancel/claim
+without ever crossing from `1P` onto `2P` on ambiguous catalog `item_id`s or `CA.exe` UI slot
+indices), `BNB_CONFIG_FILE` also accepts an optional strictly whitelisted `server` object (`34` non-secret runtime/network/policy/timer/
+observability fields with
+`overrides > BNB_* env > JSON server.* > defaults` precedence, automatic `channels[].port` /
+`loginUdpPort` inheritance, strict rejection of `metricsToken` secrets and `configFile` recursion,
+JSON-formatted invalid-env warnings when `BNB_LOG_FORMAT=json`, and automatic `envShadowed` /
+`config.server_keys_shadowed` diagnostics whenever non-empty `BNB_*` env vars — such as the
+production-safe defaults baked into `Dockerfile` / `docker-compose.yml` — override keys in
+`server.*`), exiting `CShopStageNew` via `C→S 277 (saveMode=1, isShop=1)` emits
+`S→C 100 (u16 targetStage)` (`12` battle, `16` chatting, `17` exchange, `18` practice, `11`
+lobby/square) so real `CA.exe` returns cleanly via `C→S 81`, per-IP sliding-window limiters enforce
+a hard ceiling (`MAX_IP_RATE_TRACKERS = 16,384`) against IP rotation floods, per-account
+sliding-window limiters and per-character cooldown maps (`lastQmarkByCharId`, `dailyQmarkByCharId`,
+`lastMegaphoneByCharId`, `lastReportByCharId`, `lastSquareRoomByCharId`, `couponAttemptsByAccount`,
+`chatAttemptsByAccount`, `memoAttemptsByAccount`, `inviteAttemptsByAccount`,
+`queryAttemptsByAccount`, `passwordChangeAttemptsByAccount`, `writeAttemptsByAccount`) enforce
+`MAX_ACCOUNT_RATE_TRACKERS = 16,384`, heavy paginated SQLite list/search endpoints (`C→S 328/331`
+market browse/search and `C→S 336/337/343/344/345/346/347/348` guild
+list/search/members/board/notices/requests) are burst-limited via
+`rateLimits.{queryWindowMs,maxQueriesPerWindow}` (default `10_000 ms` / `120`, `0` disables),
+`economy.stackConsumables` (default `false` to preserve distinct row `uid`s) enables opt-in stacking
+of permanent unequipped empty-`custom_text` consumables (`category === 1`, capped at `MAX_U32` per
+row with exact net-new slot accounting across shop/package buys, gift claims, coupon redemptions,
+gachapon, egg breaks, market buy/cancel/reclaim/maintenance, and room exchange),
+`economy.guildInitialMemberLimit` (`1..500`, `<= guildMaxMemberLimit`, default `50`) configures
+newly created guild capacity, `economy.maxBrickRewardsPerRound` (`0..512`, default `40`) configures
+per-round `C→S 134` Lucci brick reward caps, `economy.maxRoomsPerChannel` (`1..255`, default `255`),
+`economy.maxMemosPerChar` (`1..10_000`, default `100`), `economy.maxUnclaimedGiftsPerChar` (`1..255`
+, default `255`), `economy.gmMaxGrantAmount` (`0..MAX_U32`, default `9_999_999`), and
+`economy.{hostIdleWarnMs,hostIdleTransferGraceMs}` (default `30_000 ms` / `15_000 ms`;
+`hostIdleWarnMs = 0` disables AFK host transfer) externalize room/inbox/GM/AFK caps, lazy market
+expiry reclaims (`browseMarket` / `searchMarket` / `createMarketListing` /
+`getSellerActiveListingIds`) forward `stackableItemIds` for consistent stacking, 2P Cash item
+extensions (`C→S 285` by exact `uid`) emit `S→C 199` carrying the owning `2P` account's updated Cash
+balance instead of `1P`'s, and match settlement records configurable `characters.points` (
+`settlement.{winPoints,drawPoints,losePoints}`, default `3/1/0`), same-team `couples.points` (
+`settlement.{coupleWinPoints,coupleDrawPoints,coupleLosePoints}`, default `20/10/5`, with monotonic
+`ring_level` `1..6` progression governed by strictly ascending `settlement.coupleRingThresholds`,
+default `[100,300,700,1500,3000]`), Mode `14` StageClear score weights (
+`settlement.{stageClearKillScore,stageClearNpcScore,stageClearWaveScore}`, default `100/100/500`),
+live nickname `LEFT JOIN` resolution with historical `COALESCE` snapshot fallback across
+`gifts.sender_char_id`, `memos.from_char_id`, and `reports.target_char_id` (searchable by either
+live or snapshot nickname, with idempotent legacy `ALTER TABLE` upgrades), and live cross-service
+`S→C 199` Cash / `S→C 281` Lucci / `S→C 282` market balance sync across all balance-changing flows,
+chatting-room display updates (`C→S 99` → `S→C 123`, `CChattingStage::sub_4D533A`) filter OOB
+`itemId === 0` unequip `subSlot` indices (`category 10/12`: `0..8`, blocking `sub_4B9583` vtable
+call; `category 19`: `0..11`, blocking `sub_44587A` heap overwrite), `C→S 75/91/93` enforce
+`allowRoomAction` sliding-window limits alongside all sibling room mutators,
+`economy.freeRescuesPerRound` governs room placement (`placeSessionIntoRoom`), departure (
+`leaveCurrentRoom`), and match start (`handleStartGame`), `S→C 256` (`sendLobbySelfInfo`) sanitizes
+`char_id` via `sanitizeTwV34CharId(..., true, 0)` matching `S→C 19`, `C→S 370` (
+`handleSquarePickItem`) rejects `itemId >= 116` unconditionally even without `square01` map grid
+assets, `C→S 288` (`handleListGifts`) enforces `allowQueryBurst` prior to SQLite
+`countUnclaimedGifts` when `qmarkLucciReward <= 0`, GM `/lucci`, `/cash`, and `/notice` emit usage
+hints on empty arguments, `S→C 115` (`handleStartGame`, `sub_5015A8`) emits the exact 9-byte active
+human/AI slot table (
+`slotIdx, spawnPointIdx % mapSpawnCount, resolvedCharId [Random 12 -> 0..10], teamId & 7, 0, -1`)
+while omitting empty slots so `CPrepareStage::sub_4F951C` / `CPrepareStagePractice::sub_4F794B`
+launch cleanly without kicking players back to lobby, `S→C 342` (`broadcastSquareItemDrops`,
+`sub_5F09D7`) filters `itemId < 116` / `itemObjId < 250` / `square01` tile bounds and caps batches
+to `sub_527F92(map)` (`49`), fixed TW v34 `CItemAttr` (`< 116`) & `CItemBoxMan` (`< 250`) bounds on
+battle opcodes (`C→S 111/113:4/126/132/134/135/140/143`) are enforced unconditionally even when
+`strictMapTileValidation` is off, and `C→S 283` (`S→C 238`) / `C→S 307` (`S→C 253`) cap & sanitize
+echoed `targetName` strings to `64` chars, Square water-bomb sequence object IDs (`C→S 369` →
+`S→C 340`/`339`) wrap strictly within `1..0xFFFE` (avoiding `0xFFFF` `-1` sentinel in `sub_50DFBD`/
+`sub_50D813` and `0`), Square PK (`C→S 380`) & shortcut (`C→S 390`/`391`) room allocation computes
+`maxPlayers` from configured `economy.squarePkMapId` instead of hardcoded map `1`, Battle (`C→S 111`
+→ `S→C 144`, `sub_519D37`) & Square (`C→S 370` → `S→C 341`, `sub_5E98A9`) item pickups append
+default `(coinMult=1, bonusFlag=0, bonusVal=0)` for official TW v34 `ItemAttr` type `97`/`99` coin
+indices (`37..47`, `50..54`) when omitted/zeroed (preventing `CReceivedPacketBase` stream underflow
+& spurious `CGOXTimes` popups), live `CGameStage` bomber relays (`C→S 111/122/126/129/139/140/143`)
+enforce `slot < 8` (`sub_50CF08() === 8` even on 10-slot channels, with the actor checks on
+`C→S 122/124/129` now reflecting their own wire layouts) to prevent unguarded `sub_50D35D` NULL
+dereferences & `CBulaComponent` score-table OOB, and `S→C 221` (`C→S 293`, `sub_58D3EB`) sanitizes
+`char_id` via `sanitizeTwV34CharId(..., false, 0)`.
 
 ## Known integration boundaries (latest cross-check)
 
-See [the Phase 166–168 audit inventory](../docs/SERVER_AUDIT.md) for 21 tracked review groups, evidence, fixed defects, protocol constants and remaining integration/trust boundaries. Opcode dispatch coverage does not imply full feature implementation.
+See [the Phase 166–168 audit inventory](../docs/SERVER_AUDIT.md) for 21 tracked review groups,
+evidence, fixed defects, protocol constants and remaining integration/trust boundaries. Opcode
+dispatch coverage does not imply full feature implementation.
 
-Phase 166 fixes Crash Dump uploads (`C→S 8`) incorrectly revoking handoff tokens, rejects truncated flagged battle throws (`C→S 107`) before creating objects, and rate-limits gift COUNT/list queries even with QMark enabled (`C→S 288`) without blocking QMark's independent reward quotas.
+Phase 166 fixes Crash Dump uploads (`C→S 8`) incorrectly revoking handoff tokens, rejects truncated
+flagged battle throws (`C→S 107`) before creating objects, and rate-limits gift COUNT/list queries
+even with QMark enabled (`C→S 288`) without blocking QMark's independent reward quotas.
 
-The latest ID-lifecycle audit also keeps live battle bomb `serverBombId`s unique across the `1..0xFFFE` wrap (`C→S 107 → S→C 140`), and skips Square `u32` bomb IDs whose derived `u16 seqObjId` is still live (`C→S 369 → S→C 340/339`). Square's maximum 256 concurrent bombs bounds this collision scan; expired bombs release their IDs for reuse.
+The latest ID-lifecycle audit also keeps live battle bomb `serverBombId`s unique across the
+`1..0xFFFE` wrap (`C→S 107 → S→C 140`), and skips Square `u32` bomb IDs whose derived `u16 seqObjId`
+is still live (`C→S 369 → S→C 340/339`). Square's maximum 256 concurrent bombs bounds this collision
+scan; expired bombs release their IDs for reuse.
 
-- `C→S 281 → S→C 202` is a **zero-status billing probe**, not an integrated cash-payment processor. `BNB_CHARGE_URL` only advertises a URL to the client; it does not process payments or grant Cash. Integrating a payment gateway requires provider credentials, a verified callback contract and a reconciliation policy; do not interpret a successful network reply as a successful charge.
-- `C→S 159 → S→C 279` relays the AI-battle special-item notification for a valid instantiated bomber but currently supplies zero item ID/quantity/duration and an empty name. This is **not an awarded inventory item**. A real reward requires a defined prize source plus an atomic inventory transaction; client-supplied reward fields must not be trusted. Slots `8..9` on ten-slot channels are rejected for both this relay and `C→S 156 → S→C 272`, because `CGameStage` has only eight instantiated bomber pointers (`sub_50D35D`).
-- The test suite exercises a byte-accurate **simulated client**, not the original Windows binary. An end-to-end live `CA.exe` launch still depends on the proprietary client resources and startup checks listed below and has not been verified here. The existing disabled/non-TW diagnostic opcodes intentionally remain silent; a simulated packet test cannot establish support for disabled client features.
+- `C→S 281 → S→C 202` is a **zero-status billing probe**, not an integrated cash-payment processor.
+  `BNB_CHARGE_URL` only advertises a URL to the client; it does not process payments or grant Cash.
+  Integrating a payment gateway requires provider credentials, a verified callback contract and a
+  reconciliation policy; do not interpret a successful network reply as a successful charge.
+- `C→S 159 → S→C 279` relays the AI-battle special-item notification for a valid instantiated bomber
+  but currently supplies zero item ID/quantity/duration and an empty name. This is **not an awarded
+  inventory item**. A real reward requires a defined prize source plus an atomic inventory
+  transaction; client-supplied reward fields must not be trusted. Slots `8..9` on ten-slot channels
+  are rejected for both this relay and `C→S 156 → S→C 272`, because `CGameStage` has only eight
+  instantiated bomber pointers (`sub_50D35D`).
+- The test suite exercises a byte-accurate **simulated client**, not the original Windows binary. An
+  end-to-end live `CA.exe` launch still depends on the proprietary client resources and startup checks
+  listed below and has not been verified here. The existing disabled/non-TW diagnostic opcodes
+  intentionally remain silent; a simulated packet test cannot establish support for disabled client
+  features.
 
-Phase 167 additionally validates the acting bomber and motion kind on `C→S 108` kick/throw (including 2P and host-controlled AI), rejects partial Square throw tails (`C→S 369`) before allocating IDs/timers, and enforces the stock 15-column battle item-drop batch limit (`S→C 172`) even without optional collision grids. Phase 167 regression: **211 pass / 0 fail / 47,447 assertions** on Bun 1.4.5; this is not original Windows-client validation.
+Phase 167 additionally validates the acting bomber and motion kind on `C→S 108` kick/throw
+(including 2P and host-controlled AI), rejects partial Square throw tails (`C→S 369`) before
+allocating IDs/timers, and enforces the stock 15-column battle item-drop batch limit (`S→C 172`)
+even without optional collision grids. Phase 167 regression: **211 pass / 0 fail / 47,447
+assertions** on Bun 1.4.5; this is not original Windows-client validation.
 
-Phase 168 makes the four-direction limit unconditional on `C→S 121` darts and validates local actor ownership/aliveness plus direction `0..3` on `C→S 135` sliding objects. Both are client vector-table bounds, not optional collision policy. Phase 168 regression: **213 pass / 0 fail / 47,688 assertions** on Bun 1.4.5. Phase 169 corrects ground effects `C→S 122 → S→C 149` and tile kicks `C→S 124 → S→C 157`, and stops mapping race checkpoint reports `C→S 129` to tile kicks. Phase 169 regression: **214 pass / 0 fail / 47,833 assertions**. Authoritative race progress and ground-state validation remain unimplemented; simulated tests are not real Windows client validation.
+Phase 168 makes the four-direction limit unconditional on `C→S 121` darts and validates local actor
+ownership/aliveness plus direction `0..3` on `C→S 135` sliding objects. Both are client vector-table
+bounds, not optional collision policy. Phase 168 regression: **213 pass / 0 fail / 47,688
+assertions** on Bun 1.4.5. Phase 169 corrects ground effects `C→S 122 → S→C 149` and tile kicks
+`C→S 124 → S→C 157`, and stops mapping race checkpoint reports `C→S 129` to tile kicks. Phase 169
+regression: **214 pass / 0 fail / 47,833 assertions**. Authoritative race progress and ground-state
+validation remain unimplemented; simulated tests are not real Windows client validation.
 
 ## Real Windows `CA.exe` Launch Prerequisites
 
-Before launching the original TW v34 `CA.exe` against this server on Windows (keeping original repo files untouched — copy the client directory or run in an isolated folder):
+Before launching the original TW v34 `CA.exe` against this server on Windows (keeping original repo
+files untouched — copy the client directory or run in an isolated folder):
 
-1. **Extract `Fx.idd.zip`**: `Fx.idd` (`113,797,734` B) is archived inside `Fx.idd.zip` and must be unzipped beside `Fx.idx` / `CA.exe` so maps (`Map/*`), themes (`Theme/*`), and audio (`MP3/*`) load.
-2. **Server endpoint (`multisvr.ssd`)**: Replace the client copy's `multisvr.ssd` with one pointing at your server — generate it via `bun run make-multisvr -- --host <ip> --port <port> --out data/multisvr.local.ssd`, then copy the output to the client folder (the file is tracked in-repo — 25 B; the Docker image additionally generates its own equivalent at build time).
-3. **Anti-cheat / launcher binaries**: `CA.exe` probes `HackShield\EhSvc.dll` (`CFxApp::sub_62A364`), `GameGuard.des`, and `NMCOSrv.exe` / `nmco3.dll` during startup; this repository does not include a `HackShield/` folder, so launching unmodified `CA.exe` outside its original Beanfun/Nexon TW environment requires addressing those client-side startup checks separately.
-4. **GM commands**: Privileged slash commands (`/lucci`, `/cash`, `/notice`, `/kick`, `/ban`, `/unban`, `/give`, `/who`, `/help` via `C→S 364`) are locked to accounts with `is_gm = 1` by default — run `bun run admin -- set-gm <username> 1` (or set `BNB_OPEN_GM_COMMANDS=true` in local dev only).
-5. **Docker `./data` permissions**: The container runs as non-root `bun` (UID 1000). When mounting `./data:/app/data`, ensure the host directory is writable by UID 1000 (`mkdir -p data && chown 1000:1000 data`). The server additionally tightens the SQLite file and its `-wal`/`-shm` sidecars to owner-only (`0600`) at open time (`chmod` is best-effort; Windows only maps the read-only bit).
+1. **Extract `Fx.idd.zip`**: `Fx.idd` (`113,797,734` B) is archived inside `Fx.idd.zip` and must be
+   unzipped beside `Fx.idx` / `CA.exe` so maps (`Map/*`), themes (`Theme/*`), and audio (`MP3/*`) load.
+2. **Server endpoint (`multisvr.ssd`)**: Replace the client copy's `multisvr.ssd` with one pointing at
+   your server — generate it via
+   `bun run make-multisvr -- --host <ip> --port <port> --out data/multisvr.local.ssd`, then copy the
+   output to the client folder (the file is tracked in-repo — 25 B; the Docker image additionally
+   generates its own equivalent at build time).
+3. **Anti-cheat / launcher binaries**: `CA.exe` probes `HackShield\EhSvc.dll` (`CFxApp::sub_62A364`),
+   `GameGuard.des`, and `NMCOSrv.exe` / `nmco3.dll` during startup; this repository does not include a
+   `HackShield/` folder, so launching unmodified `CA.exe` outside its original Beanfun/Nexon TW
+   environment requires addressing those client-side startup checks separately.
+4. **GM commands**: Privileged slash commands (`/lucci`, `/cash`, `/notice`, `/kick`, `/ban`, `/unban`,
+   `/give`, `/who`, `/help` via `C→S 364`) are locked to accounts with `is_gm = 1` by default — run
+   `bun run admin -- set-gm <username> 1` (or set `BNB_OPEN_GM_COMMANDS=true` in local dev only).
+5. **Docker `./data` permissions**: The container runs as non-root `bun` (UID 1000). When mounting
+   `./data:/app/data`, ensure the host directory is writable by UID 1000 (
+   `mkdir -p data && chown 1000:1000 data`). The server additionally tightens the SQLite file and its
+   `-wal`/`-shm` sidecars to owner-only (`0600`) at open time (`chmod` is best-effort; Windows only
+   maps the read-only bit).
 
 ### Live-Connect Smoke Checklist (Windows `CA.exe`)
 
-1. **Pre-flight config check**: `bun run admin -- check-config config.example.json` (or your `BNB_CONFIG_FILE`) exits `0` with zero validation errors; confirm `BNB_PUBLIC_IP` equals the LAN/loopback IP visible from the Windows host.
-2. **Ports open & live smoke probe**: Ensure TCP `3838` (Login), `3840` (Channel), `3841` (Shop), `3842` (Square) — or your customized `.env` ports — plus UDP `3839` (login probe, `loginPort + 1`) and `3850` (P2P relay) are open, then run `bun run smoke -- --host <server-ip>` (supports `--metrics-port`, `--metrics-token`, `--timeout-ms`; note `--metrics-token` is visible in the process list/shell history, so prefer the `BNB_METRICS_TOKEN` env var on shared/production hosts) to verify the UDP probe, Mode-0 `ver=34` Connect handshakes across all 4 TCP services, `C→S 0` `.ssd` hot-sync (`[192,2,1,51]`), and optional `/health` + `/metrics`.
-3. **Login → Channel → Lobby**: Register or sign in (`C→S 2`), pick a channel, confirm top-3 podium (`C→S 299` → `S→C 240`, `<=3` cards), self card refresh (`C→S 314` → `S→C 256`), and memo list.
-4. **Room & Match settlement**: Create a room, verify 2-player start (`S→C 115` → `S→C 137`), bomb/UDP relay sync, settlement (`S→C 151` — Standard plus Survival `10`, Captain `12`, StageClear `14`, and draw fallback), and automatic return to waiting room (`S→C 185` → `C→S 146` → `S→C 156`).
-5. **Shop, 1P/2P Gifts & Market**: Open Shop (`C→S 319` → `S→C 261`), verify catalog (`S→C 64`) & balance (`S→C 199`), open MyPage (`C→S 298/305` → `S→C 224` with sanitized `chargeUrl`), send `>=3` gifts to 1P and 1 online gift to 2P (`S→C 204` nested `localPlayerCnt` `1|2` → `C→S 275`), spin gachapon / basket (`C→S 315..318`), and list/buy on UserMarket (`C→S 328..333`).
-6. **Square & Guild**: Enter Square (`C→S 388` → `S→C 373`), confirm movement/chat and return (`C→S 389`); verify guild create/join/mark (`C→S 377` → `S→C 353`).
-7. **Toolchain note**: `server/package.json` uses `typescript 7.1.1-rc` (checked `npm view typescript dist-tags`: `latest` is `7.0.2`, `rc` is `7.1.1-rc`; no newer stable `7.1.x` exists yet).
+1. **Pre-flight config check**: `bun run admin -- check-config config.example.json` (or your
+   `BNB_CONFIG_FILE`) exits `0` with zero validation errors; confirm `BNB_PUBLIC_IP` equals the
+   LAN/loopback IP visible from the Windows host.
+2. **Ports open & live smoke probe**: Ensure TCP `3838` (Login), `3840` (Channel), `3841` (Shop),
+   `3842` (Square) — or your customized `.env` ports — plus UDP `3839` (login probe, `loginPort + 1`)
+   and `3850` (P2P relay) are open, then run `bun run smoke -- --host <server-ip>` (supports
+   `--metrics-port`, `--metrics-token`, `--timeout-ms`; note `--metrics-token` is visible in the
+   process list/shell history, so prefer the `BNB_METRICS_TOKEN` env var on shared/production hosts) to
+   verify the UDP probe, Mode-0 `ver=34` Connect handshakes across all 4 TCP services, `C→S 0` `.ssd`
+   hot-sync (`[192,2,1,51]`), and optional `/health` + `/metrics`.
+3. **Login → Channel → Lobby**: Register or sign in (`C→S 2`), pick a channel, confirm top-3 podium (
+   `C→S 299` → `S→C 240`, `<=3` cards), self card refresh (`C→S 314` → `S→C 256`), and memo list.
+4. **Room & Match settlement**: Create a room, verify 2-player start (`S→C 115` → `S→C 137`), bomb/UDP
+   relay sync, settlement (`S→C 151` — Standard plus Survival `10`, Captain `12`, StageClear `14`, and
+   draw fallback), and automatic return to waiting room (`S→C 185` → `C→S 146` → `S→C 156`).
+5. **Shop, 1P/2P Gifts & Market**: Open Shop (`C→S 319` → `S→C 261`), verify catalog (`S→C 64`) &
+   balance (`S→C 199`), open MyPage (`C→S 298/305` → `S→C 224` with sanitized `chargeUrl`), send `>=3`
+   gifts to 1P and 1 online gift to 2P (`S→C 204` nested `localPlayerCnt` `1|2` → `C→S 275`), spin
+   gachapon / basket (`C→S 315..318`), and list/buy on UserMarket (`C→S 328..333`).
+6. **Square & Guild**: Enter Square (`C→S 388` → `S→C 373`), confirm movement/chat and return (
+   `C→S 389`); verify guild create/join/mark (`C→S 377` → `S→C 353`).
+7. **Toolchain note**: `server/package.json` uses `typescript 7.1.1-rc` (checked
+   `npm view typescript dist-tags`: `latest` is `7.0.2`, `rc` is `7.1.1-rc`; no newer stable `7.1.x`
+   exists yet).
 
 
 
-Phase 170 applies the same Bula sub-tile-to-parent conversion with or without map assets, using stock `26×45` sub-tile bounds when no grid is available. This fixes inconsistent relay and scoring coordinates. **Timeout settlement is exact**, not an approximation: the server per-team parent-tile counts are precisely the client's `this[54+team]` quantities (each painted parent tile is recorded once per team, flips overwrite), and the strict-leader check matches the client's `sub_53303E` leader election (ties → draw); the per-slot weighted score (`this[292+slot]`) and the CAreaIndicator elimination flags are client-local render-only values with no wire or win/loss decision (audit item 23; `docs/packets/03 §140`). Custom maps without assets use the stock conservative fallback.
+Phase 170 applies the same Bula sub-tile-to-parent conversion with or without map assets, using
+stock `26×45` sub-tile bounds when no grid is available. This fixes inconsistent relay and scoring
+coordinates. **Timeout settlement is exact**, not an approximation: the server per-team parent-tile
+counts are precisely the client's `this[54+team]` quantities (each painted parent tile is recorded
+once per team, flips overwrite), and the strict-leader check matches the client's `sub_53303E`
+leader election (ties → draw); the per-slot weighted score (`this[292+slot]`) and the CAreaIndicator
+elimination flags are client-local render-only values with no wire or win/loss decision (audit item
+23; `docs/packets/03 §140`). Custom maps without assets use the stock conservative fallback.
 
-Phase 171 rejects incomplete `C→S 134` fixed headers and odd coordinate tails without inventing a brick or reward. It also validates declared paint/capture counts and the complete `C→S 140` object section before changing Bula state or emitting packets. This does not implement authoritative brick provenance or full Bula scoring.
+Phase 171 rejects incomplete `C→S 134` fixed headers and odd coordinate tails without inventing a
+brick or reward. It also validates declared paint/capture counts and the complete `C→S 140` object
+section before changing Bula state or emitting packets. This does not implement authoritative brick
+provenance or full Bula scoring.
 
-Phases 172–173 bound capture-item and brick coordinates even without collision assets and correct `S→C 173/182` item-type/box-ID order. Box IDs wrap within `1..249` and **`activeItemBoxIds` live-ID tracking prevents reuse while an item is on the ground** (Phase 175; same mechanism for Lucci brick pickups). Full server-authoritative collision/replay validation — i.e. server-side simulation of the host-authoritative position physics — remains out of scope by architecture (audit items 26–28), not for lack of bounds checks.
+Phases 172–173 bound capture-item and brick coordinates even without collision assets and correct
+`S→C 173/182` item-type/box-ID order. Box IDs wrap within `1..249` and **`activeItemBoxIds` live-ID
+tracking prevents reuse while an item is on the ground** (Phase 175; same mechanism for Lucci brick
+pickups). Full server-authoritative collision/replay validation — i.e. server-side simulation of the
+host-authoritative position physics — remains out of scope by architecture (audit items 26–28), not
+for lack of bounds checks.
 
-Phase 174 validates throw direction `0..3` on battle `C→S 107` and the optional Square `C→S 369` extension before any bomb ID or timer allocation; both paths feed the client’s unchecked bomb direction table. The stock Square sender does not emit the extension.
+Phase 174 validates throw direction `0..3` on battle `C→S 107` and the optional Square `C→S 369`
+extension before any bomb ID or timer allocation; both paths feed the client’s unchecked bomb
+direction table. The stock Square sender does not emit the extension.
