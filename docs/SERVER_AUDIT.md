@@ -571,4 +571,4 @@
 - **⑫ 驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **313 pass / 0 fail / 79,097 expects / 4 檔**（+1 test／+3 expects）；`--coverage --coverage-reporter=lcov` 重生 **92.91% line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**；src LOC **36,907**／test LOC **49,527→49,574**（e2e **46,687**）。
 - **⑬ 實機冒煙 7/7 PASS**（全新臨時實例 ports `19930`-`19935`／metrics `19941`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、4×TCP ver=34（`ssdSync=[192,2,1,51]`）、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、anon `/health` **36 B**；SIGTERM 乾淨停機（`server.stopping signal=SIGTERM`）、埠全關閉、臨時 DB `0600` 已刪。
 - **⑭ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
-- **⑮ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 202 守衛（非缺陷修補），已以負向控制 ×1 證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。**CI**：run `待回填`（commit `待回填`，branch `arena/4d7fcb9c-bnb-tw-34`）success（push 後回填）。
+- **⑮ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 202 守衛（非缺陷修補），已以負向控制 ×1 證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。**CI**：run `48946191585`（commit `b6e1556`，branch `arena/4d7fcb9c-bnb-tw-34`）success。
