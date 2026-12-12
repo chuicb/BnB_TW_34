@@ -61,6 +61,6 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 
 - `docs/EXHAUSTIVE_INVENTORY.md`：全部未知／有疑慮／硬編碼／缺失項目之盤點與修復紀錄（含 2026-12-10 FK pragma／chmod 0600 修復）。
 - `docs/SERVER_AUDIT.md`：逐項追蹤主體（Phase 166–177，38 項審查清單）。
-- `docs/AUDIT_LOG.md`：逐輪稽核紀錄彙編（`#79`–`#150`，§A／§B／§C 三節，最新在各節最上）。
+- `docs/AUDIT_LOG.md`：逐輪稽核紀錄彙編（`#79`–`#151`，§A／§B／§C 三節，最新在各節最上）。
 - `docs/packets/`：協定規格分冊（`00_INDEX`–`10_PACK_ARCHIVE_AND_ASSETS`），含覆蓋率稽核與型別清單。
 - 歷次逐輪數值（測試數／coverage／冒煙／CI run）以 `docs/EXHAUSTIVE_INVENTORY.md` §H 與 `docs/AUDIT_LOG.md` 各輪紀錄為權威；本 README 僅保留現行值。
