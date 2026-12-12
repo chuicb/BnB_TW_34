@@ -78,7 +78,8 @@ import {
 import { buildStackableItemIds, DEFAULT_MAPS, mergeServerCatalogs } from "../data/catalogs.ts";
 import { GameDatabase, MAX_MEMOS_PER_CHAR, MAX_U32, PERMANENT_BAN_SENTINEL_MS } from "../db/database.ts";
 import { readFileCappedSync, MAX_FONT_FILE_BYTES, MAX_PACK_INDEX_BYTES } from "../util/file.ts";
-import { MAX_MEMO_BODY_LEN, MAX_PASSWORD_LEN } from "../util/text.ts";
+import { codePointLength, MAX_MEMO_BODY_LEN, MAX_PASSWORD_LEN, TW34_NAME_MAX } from "../util/text.ts";
+import { hasUnencodableCp950 } from "../codec/cp950.ts";
 
 const MAX_BAN_HOURS = 876_000; // ~100 years (prevents Date overflow / Invalid time value)
 
@@ -1680,8 +1681,8 @@ export async function runAdminCommand(
       }
       const ch = db.getCharacterByNickname(oldNick);
       if (!ch) throw new Error(`Character not found: ${oldNick}`);
-      if (newNick.length < 2 || newNick.length > 24 || /[\x00-\x1f\x7f]/.test(newNick)) {
-        throw new Error("Invalid newNickname (must be 2..24 printable characters)");
+      if (codePointLength(newNick) < 2 || codePointLength(newNick) > TW34_NAME_MAX || /[\x00-\x1f\x7f]/.test(newNick) || hasUnencodableCp950(newNick)) {
+        throw new Error("Invalid newNickname (must be 2..24 CP950 printable characters)");
       }
       if (!db.renameCharacter(ch.id, newNick)) {
         throw new Error(`Nickname already in use or invalid: ${newNick}`);

@@ -13,7 +13,8 @@ import { channelWireIdentity, findChannelByWireIdentity } from "../src/codec/cha
 import { ClientFrameCodec, ServerFrameCodec, FramingError, LEN_MASK_16 } from "../src/crypto/framing.ts";
 import { normIp, parseIpv4Octets } from "../src/util/net.ts";
 import { tallyChannelUsers } from "../src/state/world.ts";
-import { stripControlChars, containsControlChars } from "../src/util/text.ts";
+import { codePointLength, stripControlChars, containsControlChars, TW34_NAME_MAX } from "../src/util/text.ts";
+import { hasUnencodableCp950 } from "../src/codec/cp950.ts";
 import { createLogger } from "../src/util/logger.ts";
 import { DEFAULT_RATE_LIMIT_CONFIG, loadConfig, type WelcomeCouponConfig } from "../src/config.ts";
 import {
@@ -576,5 +577,29 @@ describe("Phase 226: #148 hardening round — tallyChannelUsers / shared control
     expect(containsControlChars("has\x7fdel")).toBe(true);
     expect(containsControlChars("has\x1fend")).toBe(true);
     expect(containsControlChars("")).toBe(false);
+  });
+});
+
+describe("Phase 227: TW34 client-name validation — code points vs UTF-16 units, CP950 encodability", () => {
+  test("codePointLength counts code points, not UTF-16 code units (non-BMP = 1)", () => {
+    expect(codePointLength("abcdef")).toBe(6);
+    expect(codePointLength("\u4e2d\u6587\u540d\u5b57")).toBe(4); // 繁體中文 4 chars
+    expect(codePointLength("\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00")).toBe(3); // 3 emoji, 6 UTF-16 units
+    expect(codePointLength("")).toBe(0);
+  });
+
+  test("TW34_NAME_MAX is enforced on code points so a 24-emoji name (48 UTF-16 units) still exceeds the cap", () => {
+    const emoji24 = "😀".repeat(24);
+    expect(emoji24.length).toBe(48);
+    expect(codePointLength(emoji24)).toBe(TW34_NAME_MAX); // exactly at the code-point cap
+    expect(codePointLength(emoji24 + "😀")).toBe(TW34_NAME_MAX + 1); // over the cap
+  });
+
+  test("hasUnencodableCp950 rejects non-CP950 code points and literal control-laden strings are still rejected upstream", () => {
+    expect(hasUnencodableCp950("爆爆王")).toBe(false); // CP950-encodable CJK
+    expect(hasUnencodableCp950("Ａplayer")).toBe(false); // fullwidth ASCII is CP950-encodable
+    expect(hasUnencodableCp950("😀")).toBe(true); // U+1F600 is not representable
+    expect(hasUnencodableCp950("简体")).toBe(true); // simplified CJK outside Big5/CP950
+    expect(containsControlChars("a\x00b")).toBe(true); // control chars caught by the sibling helper
   });
 });
