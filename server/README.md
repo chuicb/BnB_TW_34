@@ -143,6 +143,27 @@ bun run start       # Launch all 6 services
   `#136`–`#146` 318–331 pass … → `#147` 438 pass → `#148` 442 pass → `#149` 445 pass → `#150` 448 pass →
   `#152` 452 pass).
 
+### Verification status (2026-12-12, server 可讀性整理 `a038389`＋`47d3063`)
+
+> `#152` 戳記（上節）保留不動；本節為零行為變更整理後的實測現值——只更新數值，不改寫歷史戳記。
+
+- **Server 可讀性整理**（詳見各 commit）：
+  - `a038389`：新增 `src/util/error.ts`（`errorMessage`，收斂全庫 59 處行內
+    `err instanceof Error ? err.message : String(err)`，12 檔）；`stripControlChars`
+    統一（50 處行內 `replace(/[\x00-\x1f\x7f]/g, "")` → helper；同 regex、同順序、逐位元組等價；
+    `adminCli.ts` 語義不同的 `replace(…, " ")` 版本保留不動）；補齊 `util/file.ts`／`codec/channelIdentity.ts`
+    模組標頭；`util/text.ts` 模組文件同步。注意：`SERVER_AUDIT_REVALIDATION.md` 原裁決「inline strip
+    統一維持現狀」已由本輪整理依其自述的 codemod＋全套測試＋coverage 對帳程序執行，裁決原文未改動。
+  - `47d3063`：`startBnbServer` 的 TCP `open()` 三段重複連線拒絕樣板收斂為
+    `connectionRejected()` 述詞＋`rejectConnection()`；「close race 可忽略」樣板收斂為
+    `ignoreCloseRace()`（7 處）；metric／log／關閉順序完全不變。
+- **452 pass / 0 fail / 2,325,956 expects / 12 files**（零行為變更：兩輪皆重跑全綠）。
+- **Coverage**（`bun test --coverage --coverage-reporter=lcov` 於 `47d3063` 重生）：
+  **94.54 % line (23,797/25,172) / 96.54 % function (1,366/1,415)**, files = 39（新增 `util/error.ts`）。
+  Uncovered lines (lcov `DA:0`)：**1,375 lines / 20 files**。
+- **src LOC 37,075**（`#152` 為 37,077 → 兩輪整理 −2 行淨變化；零測試檔變更，test LOC 52,323 不變）。
+- `tsc --noEmit` 0 錯誤；兩個 server commit 的 CI 皆 success（`49041295970`、`49041498318`）。
+
 ### Square safety and known interoperability caveat
 
 Square uses client-safe visible slots `1..209`; a 2P session occupies one slot but counts two
