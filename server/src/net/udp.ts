@@ -83,18 +83,28 @@ const MAX_UDP_DATAGRAM_BYTES = 4096;
 const PROBE_MAX_PPS_PER_IP = 60;
 // A single probe is exactly 4 bytes; allow coalesced datagrams (a few concatenated frames) but bound CRC work.
 const MAX_PROBE_DATAGRAM_BYTES = 256;
+/**
+ * Cadence of the unref'd stale-entry sweeper for the per-IP PPS tracker table. The 1-second
+ * PPS windows expire constantly, but entries were previously only evicted under insertion
+ * pressure at capacity — so the `bnb_udp_probe_tracked_ips` gauge and the table itself
+ * accumulated stale source IPs forever. Mirrors the relay's default sweep cadence.
+ */
+const PROBE_SWEEP_INTERVAL_MS = 15_000;
 
 /**
  * Start Login UDP Probe responder on loginPort + 1 (default 3839).
  * Replies `03 00 02 b3` whenever a valid `03 00 05 a6` probe arrives. Datagrams may carry coalesced
  * MTUDPBase frames; every valid probe frame is served once, each charging the bounded per-IP PPS budget
  * (`60/s` default) to prevent UDP reflection/amplification floods.
+ * A periodic sweeper (`PROBE_SWEEP_INTERVAL_MS`, unref'd) drops expired 1-second windows so the
+ * tracker table and the `bnb_udp_probe_tracked_ips` gauge reflect live source IPs.
  */
 export async function startLoginUdpProbe(
   hostname: string,
   port: number,
   maxPpsPerIp = PROBE_MAX_PPS_PER_IP,
   world: WorldState | null = null,
+  sweepIntervalMs = PROBE_SWEEP_INTERVAL_MS,
 ): Promise<UdpHandle> {
   const ipPps = new Map<string, { windowStartMs: number; count: number }>();
   // Bounded per-IP tracker table; capacity is externalized (`rateLimits.maxUdpProbeIpTrackers`, default 16_384).
@@ -187,12 +197,39 @@ export async function startLoginUdpProbe(
     },
   });
 
+  // Sweep expired 1-second PPS windows so the tracker table (and its gauge) stays
+  // live. Created only when per-IP tracking is enabled; unref'd so it never holds the
+  // event loop. A failed sweep must never take the probe listener down.
+  // sweepIntervalMs <= 0 or non-finite opts out (mirrors the `0 = disabled` convention used by rateLimits).
+  const sweepEnabled = maxPpsPerIp > 0 && Number.isFinite(sweepIntervalMs) && sweepIntervalMs > 0;
+  const sweepTimer =
+    sweepEnabled
+      ? setInterval(() => {
+          try {
+            const sweepNow = Date.now();
+            for (const [k, v] of ipPps) {
+              if (v.windowStartMs > sweepNow || sweepNow - v.windowStartMs >= 1_000) ipPps.delete(k);
+            }
+            noteTrackedIps();
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            if (world) {
+              world.logger.warn("udp_probe_sweep_error", { error: message });
+            } else {
+              console.warn(JSON.stringify({ ts: new Date().toISOString(), level: "warn", event: "udp_probe_sweep_error", message }));
+            }
+          }
+        }, sweepIntervalMs)
+      : null;
+  sweepTimer?.unref();
+
   let closed = false;
   return {
     port: socket.port,
     close() {
       if (closed) return;
       closed = true;
+      if (sweepTimer) clearInterval(sweepTimer);
       ipPps.clear();
       noteTrackedIps();
       socket.close();
