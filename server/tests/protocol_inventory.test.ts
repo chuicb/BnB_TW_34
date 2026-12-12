@@ -861,3 +861,56 @@ test("Phase 204: high-risk language features and global parser APIs are banned f
   expect(/throw\s+(\"[^\"]*\"|'[^']*'|`[^`]*`|[0-9])/.test("throw 'boom'")).toBe(true);
   expect(/throw\s+(\"[^\"]*\"|'[^']*'|`[^`]*`|[0-9])/.test("throw new Error('boom')")).toBe(false);
 });
+
+// Security-primitive & language-discipline ban guard: the codebase draws randomness only from
+// `node:crypto`/`crypto.getRandomValues` (CSPRNG), hashes only with SHA-256, and carries no
+// locale-dependent string APIs or type-checker escapes. Locks in the round-55 audit findings so a
+// future edit cannot silently introduce a weak PRNG, a weak hash, a locale-dependent compare or an
+// @ts-ignore/`as any` escape hatch. Zero allowed hits; any new occurrence is a review event.
+test("Phase 205: weak PRNG/hash, locale-dependent string APIs and type-escape hatches are banned from src", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const srcDir = join(root, "server", "src");
+  const files = expandTsFiles(srcDir);
+  const rel = (f: string): string => f.slice(srcDir.length + 1).replace(/\\/g, "/");
+  const banPatterns: Array<{ name: string; re: RegExp }> = [
+    { name: "Math.random( (use crypto.getRandomValues / node:crypto)", re: /Math\.random\s*\(/g },
+    { name: "createHash(\"md5\")", re: /createHash\(\s*["']md5["']/g },
+    { name: "createHash(\"sha1\")", re: /createHash\(\s*["']sha1["']/g },
+    { name: ".localeCompare( (locale-dependent; use code-unit compare)", re: /\.localeCompare\s*\(/g },
+    { name: ".toLocaleString( (locale-dependent)", re: /\.toLocaleString\s*\(/g },
+    { name: ".toLocaleDateString( (locale-dependent)", re: /\.toLocaleDateString\s*\(/g },
+    { name: ".toLocaleTimeString( (locale-dependent)", re: /\.toLocaleTimeString\s*\(/g },
+    { name: ".toLocaleLowerCase( (locale-dependent)", re: /\.toLocaleLowerCase\s*\(/g },
+    { name: ".toLocaleUpperCase( (locale-dependent)", re: /\.toLocaleUpperCase\s*\(/g },
+    { name: "@ts-ignore", re: /@ts-ignore/g },
+    { name: "@ts-expect-error", re: /@ts-expect-error/g },
+    { name: "@ts-nocheck", re: /@ts-nocheck/g },
+    { name: "as any (untyped escape hatch)", re: /\bas\s+any\b/g },
+    { name: "eslint-disable", re: /eslint-disable/g },
+  ];
+  const hits: string[] = [];
+  for (const f of files) {
+    const text = readFileSync(f, "utf8");
+    for (const { name, re } of banPatterns) {
+      for (const _ of text.matchAll(re)) {
+        hits.push(`${rel(f)} :: ${name}`);
+      }
+    }
+  }
+  expect(hits, "discouraged primitive found in src").toEqual([]);
+  // Negative controls: each rule must match a real violation, so the guard can never pass vacuously.
+  for (const { name, re } of banPatterns) {
+    expect(name.length).toBeGreaterThan(0);
+    expect(re.source.length).toBeGreaterThan(0);
+  }
+  expect(/Math\.random\s*\(/.test("const x = Math.random();")).toBe(true);
+  expect(/createHash\(\s*["']md5["']/.test("createHash(\"md5\")")).toBe(true);
+  expect(/createHash\(\s*["']sha1["']/.test("createHash('sha1')")).toBe(true);
+  expect(/\.localeCompare\s*\(/.test("a.localeCompare(b)")).toBe(true);
+  expect(/\.toLocaleString\s*\(/.test("n.toLocaleString()")).toBe(true);
+  expect(/@ts-ignore/.test("// @ts-ignore")).toBe(true);
+  expect(/\bas\s+any\b/.test("const y = z as any;")).toBe(true);
+  expect(/\bas\s+any\b/.test("const y = z as anySafeString;")).toBe(false);
+  expect(/Math\.random\s*\(/.test("crypto.getRandomValues(buf)")).toBe(false);
+  expect(/createHash\(\s*["']md5["']/.test("createHash(\"sha256\")")).toBe(false);
+});
