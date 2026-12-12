@@ -55,7 +55,7 @@ import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import type { AuthenticatedPlayer, ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { pushShopLucci } from "./common.ts";
-import { MAX_CHAT_TEXT_LEN, MAX_MEMO_BODY_LEN, MAX_TARGET_NAME_LEN } from "../util/text.ts";
+import { MAX_CHAT_TEXT_LEN, MAX_GUILD_BOARD_POST_LEN, MAX_GUILD_NOTICE_BODY_LEN, MAX_GUILD_NOTICE_TITLE_LEN, MAX_MEMO_BODY_LEN, MAX_TARGET_NAME_LEN } from "../util/text.ts";
 
 /**
  * Resolve the acting local player on a 1P/2P session from a client-supplied nickname.
@@ -941,7 +941,7 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
       sendReply(false);
       return;
     }
-    cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_MEMO_BODY_LEN));
+    cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_GUILD_BOARD_POST_LEN));
     if (cleanBody.length === 0) {
       sendReply(false);
       return;
@@ -957,12 +957,12 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
       sendReply(false);
       return;
     }
-    cleanTitle = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60));
+    cleanTitle = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_GUILD_NOTICE_TITLE_LEN));
     if (r.remaining < 2) {
       sendReply(false);
       return;
     }
-    cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 400));
+    cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_GUILD_NOTICE_BODY_LEN));
     if (cleanTitle.length === 0 && cleanBody.length === 0) {
       sendReply(false);
       return;
@@ -973,12 +973,12 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
       return;
     }
     postId = r.u32();
-    cleanTitle = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60));
+    cleanTitle = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_GUILD_NOTICE_TITLE_LEN));
     if (r.remaining < 2) {
       sendReply(false);
       return;
     }
-    cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 400));
+    cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_GUILD_NOTICE_BODY_LEN));
     if (cleanTitle.length === 0 && cleanBody.length === 0) {
       sendReply(false);
       return;
