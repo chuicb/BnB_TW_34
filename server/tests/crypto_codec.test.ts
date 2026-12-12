@@ -10,7 +10,7 @@ import { buildConnectPayload, writeGameResultForMode } from "../src/codec/struct
 import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER } from "../src/config.ts";
 import { loadExternalConfigFile } from "../src/data/externalConfig.ts";
 import { adler32, crc8, crc32 } from "../src/crypto/crc.ts";
-import { ClientFrameCodec, ServerFrameCodec, FramingError, computeLeadByte, deriveInitialKeyFromLead, MAX_RX_BUFFER_BYTES, SC_LEAD_BASE, CS_LEAD_BASE, INITIAL_SEQ, LEN_MASK_16, encodeGeneralFrame } from "../src/crypto/framing.ts";
+import { ClientFrameCodec, ServerFrameCodec, FramingError, computeLeadByte, deriveInitialKeyFromLead, MAX_RX_BUFFER_BYTES, SC_LEAD_BASE, CS_LEAD_BASE, INITIAL_SEQ, LEN_MASK_16, encodeGeneralFrame, encodeConnectFrame, tryDecodeConnectFrame, SEQ_STEP } from "../src/crypto/framing.ts";
 import {
   adjustHlsBnb,
   applyBnbHlsTintRgba,
@@ -2300,4 +2300,104 @@ test("Phase 211: Mode 1 (reserved, CRC-32) frame encoder emits exact wire layout
   expect(m1[2]).toBe(m2[2]); // masked length high byte
   expect(m1[3]).toBe(m2[3]); // masked length low byte
   expect(Buffer.from(m1.subarray(4, 4 + body.length)).equals(Buffer.from(m2.subarray(4, 4 + body.length)))).toBe(true);
+});
+// Phase 212: Mode 0 Connect frame contract — the first frame every client receives.
+// Wire format (no length mask, RAW u16 big-endian, unlike Mode 1/2): [lead, lenHi, lenLo, ...payload]
+// with the FIRST payload byte passed through sboxEnc(initKey, ...) when scSeq !== 0.
+// The server never validates/emits Connect except through encodeConnectFrame/ServerFrameCodec.encodeConnect.
+test("Phase 212: Mode 0 Connect frame contract (encode + decode + codec state machine)", () => {
+  const payloads = [
+    new Uint8Array([0x00]), // minimal: 1 byte
+    new Uint8Array([0xc1, 0x22, 0x33, 0x44, 0x55]),
+    Uint8Array.from({ length: 300 }, (_, i) => (i * 17 + 5) & 0xff),
+  ];
+
+  // (a) encoder input validation: initKey must be an integer in 0..15; payload length 1..0xffff
+  for (const badKey of [-1, 16, 1.5, Number.NaN]) {
+    expect(() => encodeConnectFrame(new Uint8Array([1]), badKey, INITIAL_SEQ)).toThrow(RangeError);
+  }
+  expect(() => encodeConnectFrame(new Uint8Array(0), 3, INITIAL_SEQ)).toThrow(RangeError);
+  expect(() => encodeConnectFrame(new Uint8Array(0x10000), 3, INITIAL_SEQ)).toThrow(RangeError);
+  expect(encodeConnectFrame(new Uint8Array(1), 15, INITIAL_SEQ).length).toBe(4);
+  const maxFrame = encodeConnectFrame(new Uint8Array(0xffff), 0, INITIAL_SEQ);
+  expect(maxFrame.length).toBe(3 + 0xffff);
+
+  // (b) wire layout for every (payload x key) pair at scSeq=INITIAL_SEQ (sbox active)
+  for (const payload of payloads) {
+    for (const key of [0, 7, 15]) {
+      const frame = encodeConnectFrame(payload, key, INITIAL_SEQ);
+      expect(frame.length).toBe(3 + payload.length);
+      expect(frame[0]).toBe(computeLeadByte(SC_LEAD_BASE, INITIAL_SEQ, key));
+      expect(frame[1]).toBe((payload.length >>> 8) & 0xff); // RAW big-endian, NO mask
+      expect(frame[2]).toBe(payload.length & 0xff);
+      expect(frame[3]).toBe(sboxEnc(key, payload[0]!)); // first byte sbox'ed
+      for (let i = 4; i < 3 + payload.length; i++) {
+        expect(frame[i]).toBe(payload[i - 3]!); // rest verbatim
+      }
+    }
+  }
+
+  // (c) scSeq === 0 special case: NO sbox applied anywhere (payload verbatim)
+  const sc0 = new Uint8Array([0xde, 0xad, 0xbe, 0xef, 0x42]);
+  const frame0 = encodeConnectFrame(sc0, 9, 0);
+  expect(frame0[0]).toBe(computeLeadByte(SC_LEAD_BASE, 0, 9));
+  for (let i = 0; i < sc0.length; i++) {
+    expect(frame0[3 + i]).toBe(sc0[i]!);
+  }
+
+  // (d) decoder round-trip for both seq regimes; consumed === 3 + len
+  for (const scSeq of [INITIAL_SEQ, 0]) {
+    for (const payload of payloads) {
+      const decoded = tryDecodeConnectFrame(encodeConnectFrame(payload, 11, scSeq), scSeq);
+      expect(decoded).not.toBeNull();
+      expect(decoded!.initKey).toBe(11);
+      expect(decoded!.consumed).toBe(3 + payload.length);
+      expect(Buffer.from(decoded!.payload).equals(Buffer.from(payload))).toBe(true);
+    }
+  }
+
+  // (e) decoder incremental feed: returns null until ALL 3+len bytes are buffered, never premature
+  const big = new Uint8Array([10, 20, 30, 40, 50, 60, 70, 80]);
+  const bigFrame = encodeConnectFrame(big, 5, INITIAL_SEQ);
+  expect(tryDecodeConnectFrame(bigFrame.subarray(0, 2), INITIAL_SEQ)).toBeNull(); // < 3 bytes
+  for (let n = 3; n < bigFrame.length; n++) {
+    expect(tryDecodeConnectFrame(bigFrame.subarray(0, n), INITIAL_SEQ), `n=${n} must be null`).toBeNull();
+  }
+  const complete = tryDecodeConnectFrame(bigFrame, INITIAL_SEQ);
+  expect(complete).not.toBeNull();
+  expect(Buffer.from(complete!.payload).equals(Buffer.from(big))).toBe(true);
+
+  // (f) decoder rejections: zero length -> FramingError; invalid lead (initKey > 15) -> FramingError
+  expect(() => tryDecodeConnectFrame(new Uint8Array([computeLeadByte(SC_LEAD_BASE, INITIAL_SEQ, 0), 0, 0]), INITIAL_SEQ)).toThrow(FramingError);
+  // lead=0x00: derived initKey = ((0 ^ ((102+40) & 0xff)) - 231) & 0xff = 167 > 15
+  expect(() => tryDecodeConnectFrame(new Uint8Array([0x00, 0, 1, 0xaa]), INITIAL_SEQ)).toThrow(FramingError);
+
+  // (g) sbox tables are inverse of each other for the whole 4-bit key space x all 256 byte values
+  for (const key of [0, 1, 7, 8, 15]) {
+    for (let b = 0; b < 256; b++) {
+      expect(sboxDec(key, sboxEnc(key, b))).toBe(b);
+    }
+  }
+  expect(() => sboxEnc(16, 0)).toThrow(RangeError);
+  expect(() => sboxDec(16, 0)).toThrow(RangeError);
+  expect(() => sboxEnc(1.5, 0)).toThrow(RangeError);
+
+  // (h) Mode 0 length field is RAW — never confused with Mode 1/2 masked length
+  const m0 = encodeConnectFrame(new Uint8Array([1, 2, 3]), 2, INITIAL_SEQ);
+  const m2 = encodeGeneralFrame(new Uint8Array([1, 2, 3]), 2, CS_LEAD_BASE, INITIAL_SEQ, 2);
+  expect(m0[1]).toBe(0);
+  expect(m0[2]).toBe(3); // RAW 3, not 3 ^ LEN_MASK_16 (which would put 0xa5/0x6a here)
+  expect(m2[2]).toBe(((3 ^ LEN_MASK_16) >>> 8) & 0xff);
+  expect(m2[3]).toBe((3 ^ LEN_MASK_16) & 0xff);
+
+  // (i) ServerFrameCodec.encodeConnect: latches connect, advances scSeq by SEQ_STEP, switches key
+  const codec = new ServerFrameCodec(4);
+  const hello = new Uint8Array([0x01, 0x02, 0x03]);
+  const frame = codec.encodeConnect(hello, 77);
+  expect(frame.length).toBe(3 + hello.length);
+  expect(frame[0]).toBe(computeLeadByte(SC_LEAD_BASE, INITIAL_SEQ, 4));
+  expect(() => codec.encodeConnect(hello, 88)).toThrow(/already encoded/);
+  // next S->C Mode 3 packet uses the NEW key and scSeq advanced by exactly SEQ_STEP
+  const m3 = codec.encodeServerPacket(new Uint8Array([0xaa]));
+  expect(m3[0]).toBe(computeLeadByte(SC_LEAD_BASE, (INITIAL_SEQ + SEQ_STEP) >>> 0, 77));
 });

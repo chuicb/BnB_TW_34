@@ -778,3 +778,17 @@
 - **結論：0 真缺陷、src 零變更**；**新增 Phase 211 守衛**（`tests/crypto_codec.test.ts` +58 net 行，檔案現 2,303 行）。**330 pass / 2,323,025 expects**（＋1 test／＋84 expects）；coverage（lcov 重生）**93.00% line（23,350/25,107，＋11 行）／96.03% function（1,330/1,385）／files＝38**（`framing.ts` **226/234＝96.58% line**）；src LOC **36,907**／test LOC **50,254→50,312**；e2e **46,687**（不變）；**實機冒煙 7/7 PASS**（全新臨時實例 ports `25990`-`25995`／metrics `26000`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`；DB `0600`、埠全關、臨時目錄已刪）。**CI**：commit `5c2ea53`（7 files／+82−6）→ **CI run 48961098669 success**。**未竟項不變**：Windows CA.exe E2E／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM——**不宣稱完成**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #140 戳、`EXHAUSTIVE_INVENTORY` line 5／#140 row／§H 測試列。
+## 第六十三輪 Mode 0 Connect frame 契約閉環（2026-12-12 本輪；`#141`）
+
+**背景**：使用者再次指示同題盤點。**新角度＝Mode 0 Connect frame（`encodeConnectFrame`／`tryDecodeConnectFrame`，handshake 首封包）逐 byte 契約機械窮舉**——完成 framing 家族全模式釘死（Mode 0 #141／Mode 1 #140／Mode 2/3 RX #138）。Wire format（**無 length mask，RAW u16 big-endian**，與 Mode 1/2 對照）：`[lead, lenHi, lenLo, ...payload]`，scSeq≠0 時**首 payload byte 經 `sboxEnc(initKey, ·)`**。
+
+- **① encoder 輸入驗證**：initKey −1／16／1.5／NaN → `RangeError`；payload 0／0x10000 → `RangeError`；1／0xffff OK（frame 4 B／65,538 B）。
+- **② wire layout**（payload {1,5,300 B} × key {0,7,15} @ scSeq=40）：`frame.length === 3+len`；byte 0＝`computeLeadByte(SC_LEAD_BASE, seq, key)`；byte 1..2＝RAW big-endian len（**無 mask**——與 Mode 1/2 maskedLen 明確對照）；byte 3＝`sboxEnc(key, payload[0])`；其餘 byte 全文原樣。
+- **③ scSeq=0 特例**：全文無 sbox（`sboxEnc`/`sboxDec` 皆不觸發）。
+- **④ decoder**：round-trip（兩 seq regime；`consumed === 3+len`）；byte-at-a-time／n < 3+len 皆回 `null`（**不 premature 回傳**）；零長度 → **FramingError**；lead=0x00 → initKey 167>15 → **FramingError**。
+- **⑤ sbox 互逆**：key{0,1,7,8,15} × b∈0..255 `sboxDec(k, sboxEnc(k, b)) === b`（1,280 案例）；key 16／1.5 → `RangeError`。
+- **⑥ `ServerFrameCodec.encodeConnect`**：latch（二次呼叫 → `/already encoded/`）；scSeq += `SEQ_STEP`（3）；sessionKey 換新（下一 S→C Mode 3 lead 以新 key、scSeq+3 導出——已測）。
+- **⑦ 注入式負向控制**：首 byte sbox 短路（`out[3] = payload[0]!`）→ Phase 212 **FAIL** → 還原 → **PASS**（331 pass）。
+- **結論：0 真缺陷、src 零變更**；**新增 Phase 212 守衛**（`tests/crypto_codec.test.ts` +100 net 行）。**331 pass / 2,325,321 expects**（＋1 test／＋2,296 expects）；coverage（lcov 重生）**93.01% line（23,352/25,107，＋2 行）／96.03% function（1,330/1,385）／files＝38**（`framing.ts` **228/234＝97.44% line**）；src LOC **36,907**／test LOC **50,312→50,412**；e2e **46,687**（不變）；**實機冒煙 7/7 PASS**（全新臨時實例 ports `26990`-`26995`／metrics `27000`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`；DB `0600`、埠全關、臨時目錄已刪）。**CI**：commit（本輪）→ **CI run 待回填**。**未竟項不變**：Windows CA.exe E2E／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM——**不宣稱完成**。
+
+**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #141 戳、`EXHAUSTIVE_INVENTORY` line 5／#141 row／§H 測試列。
