@@ -769,3 +769,39 @@ test("Phase 202: every BNB_* env knob referenced in src is documented in the doc
   const missing = [...srcKeys].filter((k) => !docText.includes(k));
   expect(missing, "src BNB_ env knobs missing from docs corpus").toEqual([]);
 });
+
+// SQL interpolation confinement guard: no template-literal interpolation may reach a SQL statement
+// start keyword in src except the two allow-listed, defense-in-depth sites (both in db/database.ts):
+//   1. `PRAGMA busy_timeout = ${busyTimeoutMs}` — the value is a config number clamped to an integer
+//      in 100..60_000 before it reaches the statement.
+//   2. `PRAGMA table_info(${table})` — every caller passes a literal; `table` is validated against
+//      /^[A-Za-z_][A-Za-z0-9_]*$/ with a RangeError otherwise (validator must stay present).
+test("Phase 203: SQL statement interpolation is confined to allow-listed integer/identifier sites", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const srcDir = join(root, "server", "src");
+  const files = expandTsFiles(srcDir);
+  const rel = (f: string): string => f.slice(srcDir.length + 1).replace(/\\/g, "/");
+  const re = /(?:PRAGMA|ALTER\s+TABLE|CREATE\s+(?:UNIQUE\s+)?INDEX|CREATE\s+TABLE|DROP\s+(?:TABLE|INDEX)|INSERT\s+INTO\s+[A-Za-z_][A-Za-z0-9_]*|UPDATE\s+[A-Za-z_][A-Za-z0-9_]*\s+SET)[^`]{0,200}?\$\{/g;
+  const hits: string[] = [];
+  for (const f of files) {
+    const text = readFileSync(f, "utf8");
+    for (const m of text.matchAll(re)) {
+      hits.push(`${rel(f)} :: ${m[0]!.trim()}`);
+    }
+  }
+  expect(hits.length, "expected the two allow-listed interpolation sites (anti-vacuous)").toBe(2);
+  expect(hits, "SQL keyword interpolation outside the allow-list").toEqual([
+    "db/database.ts :: PRAGMA busy_timeout = ${",
+    "db/database.ts :: PRAGMA table_info(${",
+  ]);
+  // The identifier route must keep its regex validator present in the file.
+  const db = readFileSync(join(srcDir, "db", "database.ts"), "utf8");
+  expect(db).toContain("/^[A-Za-z_][A-Za-z0-9_]*$/");
+  expect(db).toContain("unsafe table identifier");
+  // Negative controls: the scan must match real payloads and must not match value-bound queries.
+  const payload = /(?:PRAGMA|ALTER\s+TABLE|CREATE\s+(?:UNIQUE\s+)?INDEX|CREATE\s+TABLE|DROP\s+(?:TABLE|INDEX)|INSERT\s+INTO\s+[A-Za-z_][A-Za-z0-9_]*|UPDATE\s+[A-Za-z_][A-Za-z0-9_]*\s+SET)[^`]{0,200}?\$\{/;
+  expect(payload.test("PRAGMA foreign_keys = ${flag}")).toBe(true);
+  expect(payload.test("ALTER TABLE accounts ADD COLUMN x ${col} TEXT")).toBe(true);
+  expect(payload.test("DROP TABLE ${name}")).toBe(true);
+  expect(payload.test("SELECT * FROM accounts WHERE id = ?")).toBe(false);
+});
