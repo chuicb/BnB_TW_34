@@ -738,3 +738,20 @@
 - **結論：SQLite／CP950／metrics 面 0 缺陷；src 零變更**；**新增 Phase 208 守衛**（`tests/crypto_codec.test.ts` +73 行）。**319 pass / 2,321,173 expects**（＋1 test／＋2,241,889 expects）；coverage 不變（**92.91% line／96.03% function／files＝38**）；src LOC **36,907**／test LOC **49,860→49,932**；e2e **46,687**；**實機冒煙 7/7 PASS**（全新臨時實例 ports `22990`-`22995`／metrics `23000`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`）。**CI**：commit `db020a5`（7 files／+97−6）→ **CI run 48956375491 success**。**未竟項不變**：Windows CA.exe E2E／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM——**不宣稱完成**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #137 戳、`EXHAUSTIVE_INVENTORY` line 5／#137 row／§H 測試列／§FK 值。
+
+## 第六十輪 framing 分片窮舉（2026-12-12 本輪；`#138`）
+
+**背景**：使用者再次指示同題盤點。**新角度＝TCP framing 分片完整性機械窮舉**（server C→S Mode 2／client S→C Mode 3，`src/crypto/framing.ts`）。
+
+- **① 實作核對**：mode 0 Connect（key 0..15 驗證、`encodeConnectFrame` lead 3+L 前綴、scSeq `>>>0` 回繞）／mode 1/2/3 general frames（兩位元組 pad 前綴／`LEN_MASK_16`/`LEN_MASK_32` XOR／CRC-8 over 解密明文 seed=seq）／`MAX_RX_PACKET_LEN`＝131,070／`MAX_RX_BUFFER_BYTES`＝262,144／`SetSessionKey` 不重置 seq（CA.exe 一致）／pad byte 接收忽略（CA.exe 未初始化記憶體對策）。
+- **② 2-way split 全窮舉**（payload 2/5/64/300 B；每個 i=1..frameLen−1）：首 feed 回 0 包、次 feed 恰 1 包、payload 逐 byte 相同。
+- **③ byte-at-a-time 餵入**：恰解碼一次且一致。
+- **④ seam-split 全窮舉**（2 包拼接；每個 i=1..total−1）：跨兩 feed 恆恰 **2 包**、順序正確、逐 byte 相同（含 i=9 正好分界：首 feed 已 flush 第 1 包）。
+- **⑤ RX buffer 上限入口即拒**：fresh codec `pushClientBytes(262,145 B)` → **FramingError**（解析前拋）。
+- **⑥ CRC-8 load-bearing（新增負載子測試）**：wire CRC byte 翻轉 → **FramingError**；payload 單 bit 翻轉 → **FramingError**。
+- **⑦ lead-byte 雙射**：k=0..15 `deriveInitialKeyFromLead(computeLeadByte(102, 40, k), 102, 40) === k`。
+- **⑧ garbage → FramingError**（server 與 client 兩側；永不 TypeError/RangeError/靜默接受）。
+- **⑨ 注入式負向控制**：C→S CRC 檢查短路（`&& false`）→ Phase 209 **FAIL** → 還原 → **PASS**。**誠實註記**：payload 15-bit mask（`& 0x7fff`）注入在小 payload 不可觀測（bit15 恆 0）——未作負向控制、如實記錄。
+- **結論：TCP framing 面 0 缺陷；src 零變更**；**新增 Phase 209 守衛**（`tests/crypto_codec.test.ts` +137 行）。**320 pass / 2,322,457 expects**（＋1 test／＋1,284 expects）；coverage **92.95% line（23,337/25,107，＋9 行）／96.03% function（1,330/1,385）／files＝38**；src LOC **36,907**／test LOC **49,932→50,069**；e2e **46,687**（不變）；**實機冒煙 7/7 PASS**（全新臨時實例 ports `23990`-`23995`／metrics `24000`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`）。**CI**（commit 待回填）。**未竟項不變**：Windows CA.exe E2E／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM——**不宣稱完成**。
+
+**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #138 戳、`EXHAUSTIVE_INVENTORY` line 5／#138 row／§H 測試列／§FK 值。

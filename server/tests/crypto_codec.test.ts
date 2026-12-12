@@ -10,7 +10,7 @@ import { buildConnectPayload, writeGameResultForMode } from "../src/codec/struct
 import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER } from "../src/config.ts";
 import { loadExternalConfigFile } from "../src/data/externalConfig.ts";
 import { adler32, crc8, crc32 } from "../src/crypto/crc.ts";
-import { ClientFrameCodec, ServerFrameCodec } from "../src/crypto/framing.ts";
+import { ClientFrameCodec, ServerFrameCodec, FramingError, computeLeadByte, deriveInitialKeyFromLead, MAX_RX_BUFFER_BYTES, SC_LEAD_BASE, INITIAL_SEQ } from "../src/crypto/framing.ts";
 import {
   adjustHlsBnb,
   applyBnbHlsTintRgba,
@@ -2105,4 +2105,141 @@ test("Phase 208: CP950 encode is total, bounded and round-trip consistent across
   expect(hasUnencodableCp950("中文😀")).toBe(true);
   expect(hasUnencodableCp950("?")).toBe(false);
   expect(hasUnencodableCp950("")).toBe(false);
+});
+
+// Phase 209: TCP framing fragmentation exhaustiveness — every possible split point, byte-at-a-time
+// feeds, pipelined frames, and the RX buffer cap, for both the server (C->S Mode 2) and client
+// (S->C Mode 3) codecs. The wire listener calls pushClientBytes on arbitrary TCP chunk boundaries;
+// a misparsed split would corrupt every decrypted payload downstream. Deterministic, no randomness.
+test("Phase 209: framing codecs decode identically under every chunk split (exhaustive)", () => {
+  const payloads = [
+    new Uint8Array([0xde, 0xad]),                              // minimal (2 bytes)
+    new Uint8Array([1, 2, 3, 4, 5]),                           // small
+    new Uint8Array(Array.from({ length: 64 }, (_, i) => (i * 7 + 3) & 0xff)), // 64B pattern
+    new Uint8Array(Array.from({ length: 300 }, (_, i) => (i * 31 + 11) & 0xff)), // 300B pattern
+  ];
+
+  // --- Server side (C->S Mode 2) ---
+  for (const payload of payloads) {
+    // Produce the wire bytes with a mirror client codec (seq 40, key 7).
+    const mirror = new ClientFrameCodec();
+    mirror.setSessionKey(7);
+    const frame = mirror.encodeClientPacket(payload);
+
+    // (a) whole-frame decode
+    const whole = new ServerFrameCodec(7).pushClientBytes(frame);
+    expect(whole.length).toBe(1);
+    expect(Buffer.from(whole[0]!).equals(Buffer.from(payload))).toBe(true);
+
+    // (b) every 2-way split point yields exactly one identical packet
+    for (let i = 1; i < frame.length; i++) {
+      const srv = new ServerFrameCodec(7);
+      expect(srv.pushClientBytes(frame.subarray(0, i)).length, `split ${i} first feed`).toBe(0);
+      const rest = srv.pushClientBytes(frame.subarray(i));
+      expect(rest.length, `split ${i} second feed`).toBe(1);
+      expect(Buffer.from(rest[0]!).equals(Buffer.from(payload))).toBe(true);
+    }
+
+    // (c) byte-at-a-time feed decodes exactly once, identical payload
+    const bytewise = new ServerFrameCodec(7);
+    let decodedCount = 0;
+    let decoded: Uint8Array | null = null;
+    for (const byte of frame) {
+      const out = bytewise.pushClientBytes(new Uint8Array([byte]));
+      decodedCount += out.length;
+      if (out.length > 0) decoded = out[0]!;
+    }
+    expect(decodedCount).toBe(1);
+    expect(decoded).not.toBeNull();
+    expect(Buffer.from(decoded!).equals(Buffer.from(payload))).toBe(true);
+  }
+
+  // (d) pipelined frames: two packets in one chunk, plus every split point across the seam
+  const mirror = new ClientFrameCodec();
+  mirror.setSessionKey(7);
+  const pA = new Uint8Array([9, 8, 7, 6]);
+  const pB = new Uint8Array([1, 1, 2, 3, 5, 8]);
+  const frameA = mirror.encodeClientPacket(pA);
+  const frameB = mirror.encodeClientPacket(pB);
+  const joined = new Uint8Array(frameA.length + frameB.length);
+  joined.set(frameA, 0);
+  joined.set(frameB, frameA.length);
+  const whole = new ServerFrameCodec(7).pushClientBytes(joined);
+  expect(whole.length).toBe(2);
+  expect(Buffer.from(whole[0]!).equals(Buffer.from(pA))).toBe(true);
+  expect(Buffer.from(whole[1]!).equals(Buffer.from(pB))).toBe(true);
+  for (let i = 1; i < joined.length; i++) {
+    const srv = new ServerFrameCodec(7);
+    const first = srv.pushClientBytes(joined.subarray(0, i));
+    const rest = srv.pushClientBytes(joined.subarray(i));
+    // invariant: across the two feeds exactly two packets decode, in order, byte-identical
+    const seq = [...first, ...rest];
+    expect(seq.length, `seam-split ${i}`).toBe(2);
+    expect(Buffer.from(seq[0]!).equals(Buffer.from(pA))).toBe(true);
+    expect(Buffer.from(seq[1]!).equals(Buffer.from(pB))).toBe(true);
+  }
+
+  // (e) RX buffer cap is enforced on entry (throws before any parsing)
+  const capped = new ServerFrameCodec(7);
+  expect(() => capped.pushClientBytes(new Uint8Array(MAX_RX_BUFFER_BYTES + 1))).toThrow(FramingError);
+  expect(capped.pushClientBytes(new Uint8Array(0))).toEqual([]);
+
+  // --- Client side (S->C Mode 3), after the Connect handshake ---
+  const server = new ServerFrameCodec(9); // initialKey must be 0..15
+  const connect = server.encodeConnect(new Uint8Array([192, 2, 1, 51]), 1234);
+  const mode3pA = new Uint8Array([0xaa, 0xbb]);
+  const mode3pB = new Uint8Array([0x42, 0x43, 0x44, 0x45]);
+  const frameA3 = server.encodeServerPacket(mode3pA);
+  const frameB3 = server.encodeServerPacket(mode3pB);
+
+  const client = new ClientFrameCodec();
+  const evConnect = client.pushServerBytes(connect);
+  expect(evConnect.length).toBe(1);
+  expect(evConnect[0]!.isConnect).toBe(true);
+  client.setSessionKey(1234);
+
+  // every split of a mode-3 frame decodes identically
+  for (let i = 1; i < frameA3.length; i++) {
+    const c = new ClientFrameCodec();
+    c.pushServerBytes(connect);
+    c.setSessionKey(1234);
+    c.pushServerBytes(frameA3.subarray(0, i));
+    const out = c.pushServerBytes(frameA3.subarray(i));
+    expect(out.length, `mode3 split ${i}`).toBe(1);
+    expect(Buffer.from(out[0]!.payload).equals(Buffer.from(mode3pA))).toBe(true);
+  }
+  // pipelined mode-3 frames
+  const joined3 = new Uint8Array(frameA3.length + frameB3.length);
+  joined3.set(frameA3, 0);
+  joined3.set(frameB3, frameA3.length);
+  const out3 = client.pushServerBytes(joined3);
+  expect(out3.length).toBe(2);
+  expect(Buffer.from(out3[0]!.payload).equals(Buffer.from(mode3pA))).toBe(true);
+  expect(Buffer.from(out3[1]!.payload).equals(Buffer.from(mode3pB))).toBe(true);
+
+  // (f) lead-byte derivation is a bijection over the 4-bit init key space
+  for (let k = 0; k <= 15; k++) {
+    const lead = computeLeadByte(SC_LEAD_BASE, INITIAL_SEQ, k);
+    expect(deriveInitialKeyFromLead(lead, SC_LEAD_BASE, INITIAL_SEQ)).toBe(k);
+  }
+
+  // (h) CRC-8 is load-bearing: flipping the wire CRC byte must raise FramingError (never silently accept)
+  const crcMirror = new ClientFrameCodec();
+  crcMirror.setSessionKey(7);
+  const crcPayload = new Uint8Array([0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca]);
+  const crcFrame = crcMirror.encodeClientPacket(crcPayload);
+  const badCrc = new Uint8Array(crcFrame);
+  const crcLast = badCrc[badCrc.length - 1]!;
+  badCrc[badCrc.length - 1] = (crcLast ^ 0x01) & 0xff;
+  expect(() => new ServerFrameCodec(7).pushClientBytes(badCrc)).toThrow(FramingError);
+  // ...and a single payload bit flip is caught via CRC too (decrypt succeeds but CRC mismatches)
+  const badBody = new Uint8Array(crcFrame);
+  badBody[6] = (badBody[6]! ^ 0x40) & 0xff;
+  expect(() => new ServerFrameCodec(7).pushClientBytes(badBody)).toThrow(FramingError);
+
+  // (g) garbage input throws FramingError (never a TypeError/RangeError or silent corruption)
+  const garbageSrv = new ServerFrameCodec(7);
+  expect(() => garbageSrv.pushClientBytes(new Uint8Array([0xde, 0xad, 0xbe, 0xef, 0x42]))).toThrow(FramingError);
+  const garbageClient = new ClientFrameCodec();
+  expect(() => garbageClient.pushServerBytes(new Uint8Array([0xff, 0x00, 0xde, 0xad, 0xde, 0xad, 0xde]))).toThrow(FramingError);
 });
