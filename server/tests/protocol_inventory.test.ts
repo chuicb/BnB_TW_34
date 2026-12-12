@@ -722,3 +722,50 @@ test("Phase 201: process.exit / console / network listeners are confined to thei
   expect(consoleRe.test("this.logger.warn(x)")).toBe(false);
   expect(listenerRe.test("Bun.listenForThings({})")).toBe(false);
 });
+
+// Env-key documentation closure guard: every `BNB_*` knob referenced anywhere in `server/src`
+// must appear somewhere in the human-facing corpus (all tracked markdown docs, env templates,
+// compose/Dockerfile and the example config). A config knob that ships without documentation
+// is indistinguishable from dead code to an operator.
+test("Phase 202: every BNB_* env knob referenced in src is documented in the docs corpus", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const srcKeys = new Set<string>();
+  const envRe = /BNB_[A-Z0-9_]+/g;
+  for (const f of expandTsFiles(join(root, "server", "src"))) {
+    const text = readFileSync(f, "utf8");
+    for (const m of text.matchAll(envRe)) srcKeys.add(m[0]);
+  }
+  expect(srcKeys.size, "expected at least 50 src BNB_ knobs (anti-vacuous)").toBeGreaterThanOrEqual(50);
+
+  // Collect every tracked markdown file (excluding heavy vendor trees if any).
+  const docFiles: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "coverage") continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && entry.name.endsWith(".md")) docFiles.push(full);
+    }
+  };
+  walk(root);
+  expect(docFiles.length, "expected docs corpus to be non-trivial (anti-vacuous)").toBeGreaterThanOrEqual(10);
+
+  let docText = "";
+  for (const f of docFiles) docText += readFileSync(f, "utf8") + "\n";
+  for (const extra of [
+    "server/.env.example",
+    "server/config.example.json",
+    "docker-compose.yml",
+    "Dockerfile",
+    "README.md",
+    "server/README.md",
+  ]) {
+    try {
+      docText += readFileSync(join(root, extra), "utf8") + "\n";
+    } catch {
+      // Optional extra file; its absence is not a failure — the markdown corpus alone must suffice.
+    }
+  }
+  const missing = [...srcKeys].filter((k) => !docText.includes(k));
+  expect(missing, "src BNB_ env knobs missing from docs corpus").toEqual([]);
+});

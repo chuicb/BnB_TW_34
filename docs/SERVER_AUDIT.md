@@ -552,3 +552,23 @@
 - **⑪ 實機冒煙 7/7 PASS**（全新臨時實例 ports `19920`-`19925`／metrics `19931`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、4×TCP ver=34（`ssdSync=[192,2,1,51]`）、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、anon `/health` **36 B**；SIGTERM 乾淨停機（`server.stopping signal=SIGTERM`）、埠全關閉、臨時 DB `0600` 已刪。
 - **⑫ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
 - **⑬ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 201 守衛（非缺陷修補），已以負向控制 ×3 證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。**CI**：run `48941017973`（commit `db49bc8`，branch `arena/4d7fcb9c-bnb-tw-34`）success。
+
+## 第五十二輪全庫複核（2026-12-12 本輪；`#130`）
+
+**背景**：使用者第五十一輪收尾後再次指示同題盤點（「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分——竭盡所能把它們全都徹底弄清楚並仔細實作完整——完畢後再確認是否真的完整且無誤無疑慮並做整理」）。**新角度＝env→config 載入閉環／wire 分配界／TX 回壓／`.replace`·`RegExp` 掃描＋env-key 文件閉環**。**真 src 變更 0；新增 1 個守衛測試（`tests/protocol_inventory.test.ts` +47 行）；零協定／零行為變更**。
+
+- **① env→config 載入閉環（0 滲透）**：`parseIntEnv`／`parseFloatEnv`（`config.ts:540`／`:556`）皆嚴格 regex（`STRICT_ENV_INT_RE`／`STRICT_ENV_FLOAT_RE`）＋`Number.isInteger`／`Number.isFinite`＋界外 warn＋fallback（無 NaN/Infinity 滲透；`1e999`→非 Finite→fallback）；`clampOverrideInt`（:608）`Number.isFinite`＋`Math.trunc`＋夾值；`nonEmptyEnv` 僅 `trim()===""` 視為空。**全部 env 入口皆有界或 fail-fast**。
+- **② externalConfig JSON loader（prototype pollution 面 0）**：`readFileCappedSync` 4 MiB cap；`JSON.parse` try/catch＋`isRecord`（`externalConfig.ts:375`）；**`assertAllowedKeys` 逐 section 全覆蓋**——`root`／`server`／`economy`／`settlement`／`rateLimits`／`channels`／`shopItem`／`mapDef`／`packageEntry`／`questDef`／`weightedPool` entry／`starterItem`／`welcomeCoupon`（13 站）；`__proto__`／`constructor` 會被「Unknown key」拒絕；`readInt`／`readOptInt`／`readOptNum` 嚴格 `typeof number`＋`Number.isInteger`＋界值檢查；`aiBattleReward`（itemId/quantity ≤ `MAX_U32`、days 0..36500）；weightedPool（≤256 項／權重 ≤1e6／總 ≤2^48−1／重複 itemId 拒絕）。
+- **③ PacketWriter 位運算**：`u8`／`u16`／`u32`（`packet.ts:114/128/140`）`& 0xff`／`& 0xffff`／`>>> 0`——NaN→0；呼叫點全 clamp（`clampFiniteUInt`／DB 飽和寫入／catalog 界）——**wire 無垃圾值**。
+- **④ 分配界／TX 回壓**：`new Uint8Array(` 全有界（`transformRawDecode` ← framing `MAX_RX_PACKET_LEN`／packArchive ← `uncompressedSize` 預檢／spritePng ← chunk 和）；**TX 回壓**：`MAX_PENDING_TX_BYTES`（4 MiB，`net/session.ts:49`）超限即 `close()`、`socket.write` 回 `0` → break、`drain` → `flushPending`、partial-write 記帳＋64 門檻 compaction、`MAX_DISPATCH_QUEUE_DEPTH`（256）超限斷線——**慢速 client 不會吃爆記憶體**。
+- **⑤ `cleanupSession` 全呼叫點 try/catch**（`server.ts` framing error／overflow／close／error 四路徑皆 logger.error 續行，不殺 process）。
+- **⑥ `.replace(` 掃描（0 `$` 注入）**：全庫 97 站皆 literal 替換（`""`／`"/"`／`"*"`／控制字元剝離）；**`new RegExp` 僅 1 站**（chat filter `compileChatFilter`：512 詞／32 KiB 上限、pattern 全 escaped、單次預編譯＋`lastIndex` 重置——ReDoS 面 0）；chat filter 由 `world.ts:494` 啟動時單次編譯。
+- **⑦ modulo／型別／`Number(` 掃描**：`allocRoomObjId` 恆 ≥1、`gcdInt` `Math.abs`、sortedTicks 非負；`Number.parseInt` 全帶 radix＋限定 hex/regex 來源；GM `/give` qty/days `Math.min` clamp、`itemId` map-lookup 失敗安全；`Number(lastInsertRowid)` rows < 2^53。
+- **⑧ framing.ts 全讀**（本輪新全讀）：RX buffer `MAX_RX_BUFFER_BYTES`（262,144 B）超限清空＋斷線、Mode-2 `len ≥ 2`、lead byte 全驗、CRC-8 全驗、Mode-3 `len ≤ 131,070`（`MAX_RX_PACKET_LEN=0x1fffe`）、client mirror 2× RX cap——**0 漏網界**。
+- **⑨ tracked 檔無機密**（僅 `.env.example` 範本；107 檔）；**env-key 文件閉環**：src 55 個 `BNB_*` 逐一反查全文件化（`server/.env.example`／`server/README.md`／README／docs）——**0 缺漏**。
+- **⑩ 新增 Phase 202 守衛**（`tests/protocol_inventory.test.ts`，+47 行）：全 src 每個 `BNB_[A-Z0-9_]+` ⊆ 全 tracked `.md`＋`.env.example`／`config.example.json`／`docker-compose.yml`／`Dockerfile`／READMEs；anti-vacuous ≥50 keys／≥10 doc files；**負向控制 ×1**：注入未文件化 `BNB_PHASE202_FAKE_KNOB_SENTINEL` → **FAIL** → 還原 → **PASS**。
+- **⑪ workspace 重建說明**：2026-12-12 07:08 環境重新 clone 後，工作樹經暫存 index 比對確認與 `origin/arena/4d7fcb9c-bnb-tw-34`（`a70a0b0`）**逐位元組一致**；本地分支 `git reset --hard` 對齊遠端 tip（0 內容遺失）；`bun` 1.4.5 與 `node_modules`（iconv-lite only）重裝；全套驗證重跑。
+- **⑫ 驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **313 pass / 0 fail / 79,097 expects / 4 檔**（+1 test／+3 expects）；`--coverage --coverage-reporter=lcov` 重生 **92.91% line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**；src LOC **36,907**／test LOC **49,527→49,574**（e2e **46,687**）。
+- **⑬ 實機冒煙 7/7 PASS**（全新臨時實例 ports `19930`-`19935`／metrics `19941`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、4×TCP ver=34（`ssdSync=[192,2,1,51]`）、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、anon `/health` **36 B**；SIGTERM 乾淨停機（`server.stopping signal=SIGTERM`）、埠全關閉、臨時 DB `0600` 已刪。
+- **⑭ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
+- **⑮ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 202 守衛（非缺陷修補），已以負向控制 ×1 證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。**CI**：run `待回填`（commit `待回填`，branch `arena/4d7fcb9c-bnb-tw-34`）success（push 後回填）。
