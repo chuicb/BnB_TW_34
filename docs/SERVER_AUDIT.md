@@ -390,4 +390,4 @@
 - **④ 實機冒煙 7/7 PASS**（全新臨時實例 ports `18780-18790`／metrics `18811`）：UDP `030002b3`；4×TCP ver=34；anon `/metrics` **401**、Bearer `/metrics` **200**（body 1,335 B）；prom 恰 **43** `# TYPE`；anon `/health` **36 B**、Bearer `/health` **91 B**；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪、DB `0600`。
 - **⑤ 驗證**：`tsc --noEmit` **0 錯誤**；`bun test` **305 pass / 0 fail / 78,949 expects / 4 檔**；coverage（lcov 重生）**92.91% line（23,323/25,102）／96.03% function（1,330/1,385）／files＝38**；`util/text.ts` 100/100；src LOC **36,874**（**39** 檔）／test LOC **49,167**（e2e 46,611）；markdown 表格 **1,120 rows / 0 unclosed**；本地連結 **0 斷鏈**。
 - **⑥ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon 實建、官方營運資料／`filterstr.ssd` 簽章、GameGuard——與 §I 相同。
-- **⑦ CI**：run（回填 `#120` CI run id）（commit，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（`build-and-test` 全綠）。
+- **⑦ CI**：run `48908860966`（commit `cc1a580`，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（`build-and-test` 全綠）。
