@@ -914,3 +914,41 @@ test("Phase 205: weak PRNG/hash, locale-dependent string APIs and type-escape ha
   expect(/Math\.random\s*\(/.test("crypto.getRandomValues(buf)")).toBe(false);
   expect(/createHash\(\s*["']md5["']/.test("createHash(\"sha256\")")).toBe(false);
 });
+
+// Router dispatcher integrity guard: `src/handlers/router.ts` is the single C->S dispatch table.
+// A duplicated `case N:` would mean one opcode silently bound to the earlier/later branch forever
+// (shadowed branch = unreachable handler), an ambiguity no compiler flag can see. Locks in uniqueness
+// plus the documented opcode ceiling. Pure predicate on source text; anti-vacuous inline controls cover it.
+test("Phase 206: router switch has no duplicate case labels and no out-of-range opcodes", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const srcDir = join(root, "server", "src");
+  const routerPath = join(srcDir, "handlers", "router.ts");
+  const source = readFileSync(routerPath, "utf8");
+  const extractCases = (text: string): number[] => {
+    const out: number[] = [];
+    for (const m of text.matchAll(/^\s*case\s+(\d+)\s*:/gm)) {
+      out.push(Number(m[1]!));
+    }
+    return out;
+  };
+  const duplicates = (cases: readonly number[]): number[] => {
+    const seen = new Set<number>();
+    const dup = new Set<number>();
+    for (const c of cases) {
+      if (seen.has(c)) dup.add(c);
+      seen.add(c);
+    }
+    return [...dup].sort((a, b) => a - b);
+  };
+  const MAX_C2S_OPCODE = 394;
+  const cases = extractCases(source);
+  expect(cases.length, "router must declare numeric case labels").toBeGreaterThan(200);
+  expect(duplicates(cases), "duplicate case label in router switch").toEqual([]);
+  expect(Math.max(...cases), "opcode beyond documented C->S ceiling").toBeLessThanOrEqual(MAX_C2S_OPCODE);
+  expect(Math.min(...cases)).toBeGreaterThanOrEqual(0);
+  // Negative controls: the predicate must flag a duplicated label and must ignore non-numeric cases.
+  expect(duplicates(extractCases("switch (x) {\n  case 7: return;\n  case 7: return;\n}"))).toEqual([7]);
+  expect(duplicates(extractCases("switch (x) {\n  case 7: return;\n  case 8: return;\n}"))).toEqual([]);
+  expect(extractCases("switch (x) {\n  case \"a\": return;\n  case 9: return;\n  default: return;\n}")).toEqual([9]);
+  expect(Math.max(...extractCases("case 0: return;\ncase 394: return;"))).toBe(394);
+});

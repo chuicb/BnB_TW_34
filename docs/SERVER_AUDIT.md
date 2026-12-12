@@ -663,3 +663,27 @@
 - **㉑ 結論：0 真缺陷、0 檔案變更（src 未動）；新增 Phase 205 守衛；剩餘未知全為環境性/設計性，非缺失**。**CI**（commit a3391cb；run 48952426515）success。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #133 戳、`docs/EXHAUSTIVE_INVENTORY.md` #133 row／line 5／§H 測試列。
+
+## 第五十六輪全庫複核（2026-12-12 本輪；`#134`）
+
+**背景**：使用者第五十五輪收尾後再次指示同題盤點。**新角度＝meta 級側面：rate-limit IP tracker 表有界性／TX 回壓／setInterval 生命週期／wiring 內部錯誤外洩面／metrics 洩資訊面／normIp IPv6 zone-id／regex ReDoS 全量機械掃描／`==` 鬆散相等／router switch 重複 case／SQL schema NOCASE／env regex 雙守衛／分頁 OFFSET 界**。
+
+- **① rate-limit IP tracker 表全有界**：`setBoundedIpWindow` 兩段式驅逐（TTL filter → `MAX_IP_RATE_TRACKERS` 上界 → 仍滿則強制淘汰最老）；`isLoginRateLimited` 空窗自動 `.delete(ip)`——**多 IP 洪泛記憶體增長面 0**。
+- **② TX 回壓有界**：`MAX_PENDING_TX_BYTES`＝4 MiB；`enqueueTx` 超限即 `session.close()`——client 不 drain 即斷線，**不可無界緩衝**。
+- **③ setInterval 生命週期**：udp sweep／orphan-reap／idle／maintenance 四個 interval 全 `unref()`＋gracefulStop 路徑全 `clearInterval`；每個 callback 皆 try/catch（失敗記 `*.failed`／`warn` log，不影響後續 tick）——**定時器漏洞／卡死面 0**。
+- **④ wiring 無內部錯誤外洩**：`w.str(err…)`／`sendSystemNotice(err.message)`／`Notice(err)` 全庫 **0 站**——內部路徑／表名／stack 不進 S→C payload。
+- **⑤ metrics 洩資訊面**：全部計數器/gauge；`bnb_auth_tokens`＝活躍 token 數（**非 token 值**）；無 path／file／secret／password 類 label；空 token＝刻意「無驗證」（loopback 預設＋`!isLoopbackHost(metricsHost) && !metricsToken` operator 啟動警告——**非 fail-open，operator-visible**）。
+- **⑥ `normIp` IPv6 zone-id**：不剝除 `%zone`——kernel 端隨介面一致指派、TCP↔UDP 同 zone 即一致；最壞 fail-closed（丟包）非 fail-open；裁定不修（無安全增益；避免誤傷 link-local 比對）。
+- **⑦ regex ReDoS 全量掃描**：機械掃描 **1,234 支** regex literal（含註解/字串外註釋噪音過濾），**巢狀量詞／交替下量詞 0 命中**。
+- **⑧ `==`/`!=` 鬆散相等**：排除 `== null` idiom 後**全庫 0 處真比較**（全為 SQL 字串、二進位證據註解、base64 常值）。
+- **⑨ router switch 重複 case**：`grep -oP '^\s*case \d+:'` 排序去重——**235 unique case（max=394），0 重複**；switch 結構 `default:` 註記（unhandled→debug log `packet.unhandled`＋`return`）閉合。
+- **⑩ SQL schema**：`UNIQUE COLLATE NOCASE`（username／nickname／guild name——**大小寫變體重複面 0**）；FK `ON DELETE CASCADE`（`PRAGMA foreign_keys = ON`）；**21 索引**（`inventory(char_id)`／`(char_id,item_id)`／`(expire_ms)`、market `(status, expires_at)`／`(seller_id,status)`／`(status,item_id,price)`、`gifts`／`memos`／`guild_posts`／`reports` 全熱路徑）。`UNIQUE(account_id, slot_index)`。
+- **⑪ env regex 雙守衛**：`STRICT_ENV_INT_RE = /^[+-]?\d+$/`、`STRICT_ENV_FLOAT_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/`——hex/NaN/Infinity/千分位皆無法通過；`1e999`→`Infinity` 被 `Number.isFinite` 再攔；範圍外→fallback＋`warnConfig`——**無靜默夾齊**。
+- **⑫ 分頁 OFFSET 界**：page ≤ 10⁶ × size ≤ 500 → max OFFSET 5×10⁸；icount/unsafe OFFSET 面 0。
+- **⑬ 新增 Phase 206 守衛**（`tests/protocol_inventory.test.ts` +38 行）：router dispatcher 完整性——`src/handlers/router.ts` 全 `case N:` **無重複標籤且 ≤ 394**；純謂詞 `extractCases`／`duplicates`＋內聯反向控制（duplicate→`[7]`、max→394）；**檔案級注入負向控制**：向 router.ts 追加重複 `case 13:` probe → Phase 206 **FAIL** → 還原 → **PASS**；`git diff --stat` 還原後僅測試檔（+38）。
+- **⑭ 驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **317 pass / 0 fail / 79,172 expects / 4 檔**（＋1 test／＋8 expects）；coverage（lcov 重生）**92.91% line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**；src LOC **36,907**（不變）／test LOC **49,719→49,757**（e2e **46,687**）。
+- **⑮ 實機冒煙 7/7 PASS**（全新臨時實例 ports `19990`-`19995`／metrics `20000`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、TCP login ver=34（`ssdSync=[192,2,1,51]`）、channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、anon `/health` **200（36 B）**；SIGTERM 乾淨停機＋子進程補 TERM、埠全關閉、臨時 DB `0600` 已刪。
+- **⑯ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
+- **⑰ 結論：0 真缺陷（src 未動）；新增 Phase 206 守衛；唯一變更＝測試 1 檔（+38 行）；剩餘未知全為環境性／設計性，非缺失**。**CI**（commit 待回填）。
+
+**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #134 戳、`docs/EXHAUSTIVE_INVENTORY.md` #134 row／line 5／§H 測試列／§FK 值。
