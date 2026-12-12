@@ -752,6 +752,6 @@
 - **⑦ lead-byte 雙射**：k=0..15 `deriveInitialKeyFromLead(computeLeadByte(102, 40, k), 102, 40) === k`。
 - **⑧ garbage → FramingError**（server 與 client 兩側；永不 TypeError/RangeError/靜默接受）。
 - **⑨ 注入式負向控制**：C→S CRC 檢查短路（`&& false`）→ Phase 209 **FAIL** → 還原 → **PASS**。**誠實註記**：payload 15-bit mask（`& 0x7fff`）注入在小 payload 不可觀測（bit15 恆 0）——未作負向控制、如實記錄。
-- **結論：TCP framing 面 0 缺陷；src 零變更**；**新增 Phase 209 守衛**（`tests/crypto_codec.test.ts` +137 行）。**320 pass / 2,322,457 expects**（＋1 test／＋1,284 expects）；coverage **92.95% line（23,337/25,107，＋9 行）／96.03% function（1,330/1,385）／files＝38**；src LOC **36,907**／test LOC **49,932→50,069**；e2e **46,687**（不變）；**實機冒煙 7/7 PASS**（全新臨時實例 ports `23990`-`23995`／metrics `24000`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`）。**CI**（commit 待回填）。**未竟項不變**：Windows CA.exe E2E／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM——**不宣稱完成**。
+- **結論：TCP framing 面 0 缺陷；src 零變更**；**新增 Phase 209 守衛**（`tests/crypto_codec.test.ts` +137 行）。**320 pass / 2,322,457 expects**（＋1 test／＋1,284 expects）；coverage **92.95% line（23,337/25,107，＋9 行）／96.03% function（1,330/1,385）／files＝38**；src LOC **36,907**／test LOC **49,932→50,069**；e2e **46,687**（不變）；**實機冒煙 7/7 PASS**（全新臨時實例 ports `23990`-`23995`／metrics `24000`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`）。**CI**：commit `a10eeea`（7 files／+166−6）→ **CI run 48957552408 success**。**未竟項不變**：Windows CA.exe E2E／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM——**不宣稱完成**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #138 戳、`EXHAUSTIVE_INVENTORY` line 5／#138 row／§H 測試列／§FK 值。
