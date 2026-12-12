@@ -312,6 +312,8 @@ export interface RateLimitConfig {
   udpRelayPeerSweepIntervalMs: number;
   /** Max tracked source IPs in the login-UDP probe per-IP PPS table (16..10_000_000; default 16_384). */
   maxUdpProbeIpTrackers: number;
+  /** Sweep interval in ms for expiring stale per-IP PPS windows in the login-UDP probe tracker table (0 = disabled; 0..3_600_000; default 15_000). */
+  udpProbeSweepIntervalMs: number;
   /** Sliding window in ms for per-account mutating SQLite write handlers (1_000..3_600_000; default 10_000). */
   writeWindowMs: number;
   /** Max mutating SQLite write requests per account within `writeWindowMs` (0 = unlimited; 0..10_000; default 60). */
@@ -357,6 +359,7 @@ export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
   udpRelayPeerTtlMs: 60_000,
   udpRelayPeerSweepIntervalMs: 15_000,
   maxUdpProbeIpTrackers: 16_384,
+  udpProbeSweepIntervalMs: 15_000,
   writeWindowMs: 10_000,
   maxWritesPerWindow: 60,
   squareActionWindowMs: 10_000,
@@ -1250,6 +1253,18 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
         ? Math.max(16, Math.min(10_000_000, Math.trunc(raw)))
         : DEFAULT_RATE_LIMIT_CONFIG.maxUdpProbeIpTrackers;
     })(),
+    udpProbeSweepIntervalMs: (() => {
+      const raw =
+        overrides.rateLimits?.udpProbeSweepIntervalMs ??
+        extRl.udpProbeSweepIntervalMs ??
+        DEFAULT_RATE_LIMIT_CONFIG.udpProbeSweepIntervalMs;
+      // Unlike the relay sweep (>= 1_000 floor), the probe sweep doubles as a test/disable switch:
+      // 0 (and only 0) disables the sweeper entirely; any other value clamps to 1_000..3_600_000.
+      if (Number.isFinite(raw) && Math.trunc(raw) === 0) return 0;
+      return Number.isFinite(raw)
+        ? Math.max(1_000, Math.min(3_600_000, Math.trunc(raw)))
+        : DEFAULT_RATE_LIMIT_CONFIG.udpProbeSweepIntervalMs;
+    })(),
     writeWindowMs: (() => {
       const raw =
         overrides.rateLimits?.writeWindowMs ??
@@ -1618,6 +1633,37 @@ export function collectInsecureConfigWarnings(config: ServerConfig): string[] {
     }
   }
   return warnings;
+}
+
+/**
+ * Login UDP probe port adjacency check. The TW v34 client (only in builds where `HasFlag(25)`
+ * holds — never in stock TW) derives the probe target as `loginPort + 1`:
+ * `LOWORD(*(u16*)(dword_8D2760 + 28)) + 1` (CA.exe `sub_5CADEE`). An operator who moves the probe
+ * listener elsewhere (`BNB_LOGIN_UDP_PORT` / `server.loginUdpPort`) leaves that derived port
+ * permanently silent. Flag 25 is disabled in stock TW v34 (nation-keyed flag map, embedded
+ * `xml/init` has `taiwan`), so this is a startup advisory — not an error. Deliberately silent
+ * while `loginPort === 0` (ephemeral test binding, where the advertised port is meaningless).
+ */
+export function collectLoginUdpPortWarnings(config: ServerConfig): string[] {
+  if (config.loginPort === 0) return [];
+  if (config.loginPort >= 65535) {
+    return [
+      `Login TCP runs on :${config.loginPort}; a client deriving loginPort + 1 computes :0 (u16 wrap) which is not a usable probe target — ` +
+        `the login UDP probe is unreachable at any advertised port. Pin BNB_LOGIN_PORT below 65535 (or a dedicated BNB_LOGIN_UDP_PORT) if you rely on the probe. ` +
+        `Advisory only (stock TW v34 disables the probe via flag 25).`,
+    ];
+  }
+  const expected = config.loginPort + 1;
+  if (config.loginUdpPort === expected) return [];
+  const listening =
+    config.loginUdpPort === 0
+      ? "disabled/ephemeral (BNB_LOGIN_UDP_PORT=0)"
+      : `:${config.loginUdpPort}`;
+  return [
+    `Login UDP probe listens ${listening}, but clients probing loginPort + 1 (:${expected}) get silence — ` +
+      `bind BNB_LOGIN_UDP_PORT=${expected} (or leave it unset) to serve the documented probe contract. ` +
+      `Advisory only (stock TW v34 disables the probe via flag 25).`,
+  ];
 }
 
 export interface ShadowedServerConfigKey {

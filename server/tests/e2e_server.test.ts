@@ -35,6 +35,7 @@ import {
 } from "../src/codec/structs.ts";
 import {
   collectInsecureConfigWarnings,
+  collectLoginUdpPortWarnings,
   DEFAULT_SETTLEMENT_CONFIG,
   ENC_STR_KEY_PASS,
   ENC_STR_KEY_USER,
@@ -28133,7 +28134,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
   });
 
   test("118) Phase 102: final CS 280/298/305/319/389 allowQueryBurst + auth guard, indexed CS 100 offer lookup, overflow-safe >INT64_MAX market SUM, reconnect-safe CS 390 cooldown, 23 Prometheus counters & config.example.json parity", async () => {
-    // 1) config.example.json 100% parity for economy(40), settlement(19), rateLimits(34) & check-config summary
+    // 1) config.example.json 100% parity for economy(40), settlement(19), rateLimits(35) & check-config summary
     const defCfg = loadConfig({ dbPath: ":memory:" });
     const exRaw = JSON.parse(readFileSync(join(import.meta.dir, "..", "config.example.json"), "utf8")) as {
       economy: Record<string, unknown>;
@@ -28142,7 +28143,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     };
     expect(Object.keys(exRaw.economy).length).toBe(40);
     expect(Object.keys(exRaw.settlement).length).toBe(19);
-    expect(Object.keys(exRaw.rateLimits).length).toBe(34);
+    expect(Object.keys(exRaw.rateLimits).length).toBe(35);
     expect(defCfg.rateLimits.maxUdpProbePacketsPerSec).toBe(60);
     const chk = runCheckConfig(join(import.meta.dir, "..", "config.example.json"));
     expect(chk).toContain("query=120/10000ms pwd=5 udp=300/s probe=60/s");
@@ -46864,4 +46865,129 @@ describe("TW v34 client text caps (Phase 196)", () => {
       a.chClient.close();
     }
   }, 30000);
+});
+
+describe("Phase 227: Login UDP hardening — probe exact-payload gate, port-adjacency advisory, sweep knob (2026-12-12)", () => {
+  const makeProbeStub = () =>
+    ({
+      metrics: { udpProbeReplies: 0, udpProbeThrottled: 0, udpProbeMalformed: 0, udpSocketErrors: 0 },
+      logger: { warn: () => {}, info: () => {}, error: () => {} },
+      config: { rateLimits: { maxUdpProbeIpTrackers: 32 } },
+      udpRelayPeers: 0,
+      udpProbeTrackedIps: 0,
+    }) as unknown as WorldState;
+  test("op=5 frame with payload longer than u16_BE(5) is NOT a probe: silently ignored (no reply, no malformed)", async () => {
+    const stub = makeProbeStub();
+    const probe = await startLoginUdpProbe("127.0.0.1", 0, 60, stub);
+    let replies = 0;
+    const rx = await Bun.udpSocket({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: { data() { replies++; } },
+    });
+    try {
+      // Well-formed CRC, op=5 prefix, but 4 payload bytes — never produced by CA.exe sub_5CADEE.
+      rx.send(encodeMtUdpFrame(new Uint8Array([0x00, 0x05, 0xaa, 0xbb])), probe.port, "127.0.0.1");
+      // Well-formed CRC, op=5 prefix, 3 payload bytes.
+      rx.send(encodeMtUdpFrame(new Uint8Array([0x00, 0x05, 0xcc])), probe.port, "127.0.0.1");
+      await Bun.sleep(250);
+      expect(replies).toBe(0);
+      expect(stub.metrics.udpProbeReplies).toBe(0);
+      expect(stub.metrics.udpProbeMalformed).toBe(0); // not malformed either — just not a probe
+      // Listener is alive: a canonical probe in the same shape is still answered exactly once.
+      rx.send(LOGIN_PROBE_REQUEST, probe.port, "127.0.0.1");
+      const deadline = Date.now() + 1500;
+      while (replies < 1 && Date.now() < deadline) await Bun.sleep(10);
+      expect(replies).toBe(1);
+      expect(stub.metrics.udpProbeReplies).toBe(1);
+    } finally {
+      rx.close();
+      probe.close();
+    }
+  });
+
+  test("coalesced datagram: long-payload op=5 frame is skipped, canonical probe frame is still served", async () => {
+    const stub = makeProbeStub();
+    const probe = await startLoginUdpProbe("127.0.0.1", 0, 60, stub);
+    let replies = 0;
+    const rx = await Bun.udpSocket({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: { data() { replies++; } },
+    });
+    try {
+      const bogus = encodeMtUdpFrame(new Uint8Array([0x00, 0x05, 0xde, 0xad])); // op=5 but not u16_BE(5)
+      const good = LOGIN_PROBE_REQUEST;
+      const datagram = new Uint8Array(bogus.length + good.length);
+      datagram.set(bogus, 0);
+      datagram.set(good, bogus.length);
+      rx.send(datagram, probe.port, "127.0.0.1");
+      const deadline = Date.now() + 1500;
+      while (replies < 1 && Date.now() < deadline) await Bun.sleep(10);
+      expect(replies).toBe(1); // only the canonical frame answered
+      expect(stub.metrics.udpProbeReplies).toBe(1);
+      expect(stub.metrics.udpProbeMalformed).toBe(0);
+    } finally {
+      rx.close();
+      probe.close();
+    }
+  });
+
+  test("rateLimits.udpProbeSweepIntervalMs: default 15000; 0 disables; non-zero clamps to >= 1000; huge clamps to 3_600_000", () => {
+    const defCfg = loadConfig({ dbPath: ":memory:" });
+    expect(defCfg.rateLimits.udpProbeSweepIntervalMs).toBe(15_000);
+
+    const off = loadConfig({ dbPath: ":memory:", rateLimits: { udpProbeSweepIntervalMs: 0 } });
+    expect(off.rateLimits.udpProbeSweepIntervalMs).toBe(0);
+
+    const low = loadConfig({ dbPath: ":memory:", rateLimits: { udpProbeSweepIntervalMs: 500 } });
+    expect(low.rateLimits.udpProbeSweepIntervalMs).toBe(1_000);
+
+    const high = loadConfig({ dbPath: ":memory:", rateLimits: { udpProbeSweepIntervalMs: 99_999_999 } });
+    expect(high.rateLimits.udpProbeSweepIntervalMs).toBe(3_600_000);
+
+    // 0 = disabled works end-to-end: no sweeper is created (probe still answers).
+    // (construction-level check: sweepEnabled = maxPpsPerIp > 0 && isFinite && > 0)
+    const parsed = parseExternalConfigJson(
+      JSON.stringify({ rateLimits: { udpProbeSweepIntervalMs: 0 } }),
+      3840,
+      3842,
+    );
+    expect(parsed.rateLimits?.udpProbeSweepIntervalMs).toBe(0);
+    const parsedCustom = parseExternalConfigJson(
+      JSON.stringify({ rateLimits: { udpProbeSweepIntervalMs: 25000 } }),
+      3840,
+      3842,
+    );
+    expect(parsedCustom.rateLimits?.udpProbeSweepIntervalMs).toBe(25000);
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ rateLimits: { udpProbeSweepIntervalMs: 3_700_000 } }), 3840, 3842),
+    ).toThrow(/udpProbeSweepIntervalMs/);
+    expect(() =>
+      parseExternalConfigJson(JSON.stringify({ rateLimits: { udpProbeSweepIntervalMs: -1 } }), 3840, 3842),
+    ).toThrow(/udpProbeSweepIntervalMs/);
+  });
+
+  test("collectLoginUdpPortWarnings: silent on defaults & ephemeral login, warns on any divergence from loginPort + 1", () => {
+    // Stock defaults (3838 -> 3839): no advisory.
+    expect(collectLoginUdpPortWarnings(loadConfig({ dbPath: ":memory:" }))).toEqual([]);
+    // Ephemeral test binding (loginPort = 0): no advisory (advertised port is meaningless).
+    expect(collectLoginUdpPortWarnings(loadConfig({ dbPath: ":memory:", loginPort: 0, loginUdpPort: 0 }))).toEqual([]);
+    // Explicit matching custom pair: no advisory.
+    expect(
+      collectLoginUdpPortWarnings(loadConfig({ dbPath: ":memory:", loginPort: 4000, loginUdpPort: 4001 })),
+    ).toEqual([]);
+    // Divergent custom probe port: advisory fires with both ports named.
+    const diverged = collectLoginUdpPortWarnings(loadConfig({ dbPath: ":memory:", loginPort: 4000, loginUdpPort: 4999 }));
+    expect(diverged.length).toBe(1);
+    expect(diverged[0]).toContain(":4999");
+    expect(diverged[0]).toContain(":4001");
+    // loginPort = 65535 wraps loginUdpPort to 0: advisory fires (probe unreachable at advertised port).
+    const wrapped = collectLoginUdpPortWarnings(loadConfig({ dbPath: ":memory:", loginPort: 65535 }));
+    expect(wrapped.length).toBe(1);
+    expect(wrapped[0]).toContain(":0");
+    // loginPort > 0 with probe explicitly ephemeral (0): advisory fires.
+    const ephemeralUdp = collectLoginUdpPortWarnings(loadConfig({ dbPath: ":memory:", loginPort: 4000, loginUdpPort: 0 }));
+    expect(ephemeralUdp.length).toBe(1);
+  });
 });

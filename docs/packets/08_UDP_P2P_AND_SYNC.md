@@ -77,20 +77,113 @@ Relay -> C:
 
 透過全域 `dword_91F490`（`MTUDPBase`）直接發送與接收：
 
-### 3.1 Opcode `5` — 登入階段 UDP 連通性探測（`CCheckLadderRestrict::sub_5CADEE`）
+### 3.0 `HasFlag(25)` 的完整溯源（`#152` 源碼裁定，2026-12-12）
 
+登入 UDP 探測在客戶端全鏈路皆以 `sub_6550AD(25)` 把關（`CStage::sub_4DB353` 重送節流、`CStage::sub_4DB7C8` 的 S→C op5 計數、
+`sub_4DB48D` 的 C→S 365 發送、`sub_4DB7C8`／`sub_4DB7F1` 等），本節補齊其判定來源（本輪逐行核對 `CA.exe.c`）：
+
+1. `sub_6550AD(a1)`（`L530877`）→ `sub_654FE8(dword_921760, a1)`（`L530839`）：在 `dword_921760+7` 的 **std::map\<int,int\>** 中查找鍵
+   `a1`，命中回傳值（皆為 `1`），未命中回傳 `0`（`sub_46832D` 查找）。
+2. 該 map 僅由 `sub_65539A(this, N)`（`L531026`）填入 `N → 1`，而 `sub_65539A` 的**全部呼叫點都在 `sub_6553C1`（`L531041`）**
+   ——依 *nation id* 決定寫入哪組鍵：`case 1`（Korea）含 **25**（另有 32/34/37/62/64/65/66/28/29/26…）、`case 8`（**Taiwan**：
+   `2,1,0,6,8,9,15,16,13,12,24,26,27,17,28,38,29,23,35,42,30,41,10,46,47,48,51,52,62,55,66,36,61,59,64`）**不含 25**；
+   Japan（2）、China（4）、English（16）亦不含 25；Thailand（32）落入 `default` 且 `*this != 64` → **完全不寫入任何旗標**；
+   Vietnam（64）落入 `default` 且 `*this == 64` → 寫入 25 **不含**的另一組。
+3. nation id 來自 **embedded `xml/init` 資源**：啟動路徑為 `CFxApp` init（`L489635` 起）`sub_655B05` → `sub_6560AA`（`L531540`）
+   → `sub_655CCB`（`L531387`）→ `CData::sub_6FC6F0(dword_974118, "xml/init")`——讀取 PE 內嵌資源的 `<init><nation name="...">`，
+   `sub_655B40`（`L531313`）以 `_mbsicmp` 對 `korea`/`china`/`japan`/`taiwan`/`english`/`thiland`/`vietnam` 映射為
+   `*this ∈ {1,4,2,8,16,32,64}`（`sub_654DBB` `L530679`），再呼叫 `sub_6553C1`。
+4. **檔案版 init.xml 載入器 `sub_655DFD`（`L531447`）全庫 0 呼叫點**（檔案參數／`init.xml` 後備分支皆不可達）；換言之 TW v34 旗標
+   完全由 binary 內嵌 nation 決定，**不可由外部設定翻轉**——`HasFlag(25) ≡ 0` 為客戶端硬保證（非伺服器／非 init.xml 可協商）。
+
+> 結論：TW v34 客戶端**永不發送** op5 探測、永不發送 C→S 365、永不因 op5 S→C 計數；官方是否在 KR 服務端實作過 `loginPort+1`
+> 回應者無法從 TW binary 證實。本私服的 probe responder 為**私有／相容用途的自設實作**（滿足文件化的 3839/udp 契約、供
+> smokeProbe/Docker HEALTHCHECK 做 UDP 存活檢查、或非官方改裝 client），並非宣稱官方行為。
+
+### 3.1 Opcode `5` — 登入階段 UDP 連通性探測（`CCheckLadderRestrict::sub_5CADEE`）
 - **方向**：C → S（目標：`loginIp`, `loginPort + 1`，即 TW 預設 `3839` 或 `3849`）
 - **Payload（2 bytes）**：`u16_BE(5)`（`00 05`）
-- **MTUDPBase 完整線路（4 bytes）**：`03 00 05 <crc8>`
+- **MTUDPBase 完整線路（4 bytes）**：`03 00 05 <crc8>`（`CRC8(0, [03 00 05]) = 0xA6`）
+- **客戶端重送節流**（`CStage::sub_4DB353` `L194683`／`CCheckLadderRestrict`，欄位 `this+2..6`：state／首次探測時間／
+  上次發送／attempts／responses）：`state == 2` 且 `timeGetTime() - 首次探測 > 5000 ms` → `responses >= 3 ? state = 0（完成）:
+  state = 3（停止探測）`；`attempts < 3` 且距上次發送 > **1000 ms** → `sub_5CADEE` 重送（`attempts+1`、更新上次發送時間、首發時
+  記錄首次探測時間）。收到 S→C op5 且 `HasFlag(25)` 時 `CStage::sub_4DB7C8` 呼叫 `sub_5CAD3E`：**responses += 1**，
+  `responses >= 3 → state = 0`。收到帶 `u8 flag` 的 TCP 封包時進入共用的 `HasFlag(25)` 尾段（`sub_5CAF16`）：該尾段由
+  **S→C `322`**（GameGuard 反作弊挑戰，客戶端會先自動回 `C→S 363`）與 **S→C `326`**（天梯限制旗標，`05_SC_CONNECT_AND_COMMON.md` §326）
+  的分派分支共同到達；`flag==2 → state=1`；`flag==1 → state=2` 且清零 responses／attempts、經 `sub_675F79` 將
+  loginIp:loginPort+1 註冊進 `dword_8D8EA8`（CUDPPeerMan）、立即發送首個探測；`flag==0 → state=0`。
 - **對應 S→C（`CStage::sub_4DB7C8`）**：收到 `u16_BE(5)` 時，僅在 **`HasFlag(25)`（TW = 停用）** 下呼叫 `sub_5CAD3E(dword_8D8EC0)`。
 
 ### 3.2 Opcode `2` — 登入伺服器 UDP 探測回應（`CLoginStage::sub_5D230F` / `CLoginStageChina::sub_5CD778`）
 
 - **方向**：S → C（來源必須精確符合 `loginIp` 且 `srcPort == loginPort + 1`）
 - **Payload（2 bytes）**：`u16_BE(2)`（`00 02`）
-- **行為**：關閉探測計時器（`sub_71E860(dword_91F490)`），若 `*(stage + 1712) != 0` 則通知 UI 解除等待（`sub_48946F`）。
+- **行為**：關閉探測計時器（`sub_71E860(dword_91F490)`）——**注意 `sub_71E860` 會銷毀 `MTUDPBase`（`dword_91F490`）主機表中
+  全部已註冊 host 並解構之**（逐個送出 destroy 再清空整表）；因觸發時表中僅有 `sub_675F79` 於 flag==1 時註冊的
+  loginIp:loginPort+1 探測端點，效果等同「取消探測端點註冊」。若 `*(stage + 1712) != 0`（China 版 `stage+1627`）則通知 UI
+  解除等待（`sub_48946F`）。
 
 ---
+
+### 3.3 Relay 端點下發：S→C `137`（遊戲開始）／`369`（重入），非內建常數（`#152` 源碼裁定，2026-12-12）
+
+`dword_8CE300`／`word_8CE304`（MTUDPPeer 的 "relay 全域預設端點"，`06` 文件舊稱 `relayIp/relayPort` 全域）**在整個 TW v34 binary 中從未被寫入**
+（15 處引用全是讀取或 `&dword_8CE300` 傳給 `sub_6758FE` 的 `is-relay?` 比對；`.data` 段落原始位元組全 `00`）→ 若客戶端僅靠此全域值，
+Relay 路徑完全惰性（`sub_71EF60` 於 `ip==0||port==0` 直接回傳 0）。**官方 TW 客戶端從不用它；Relay 端點一律由伺服器於遊戲開始封包下發**：
+
+- **S→C `137`**（`0x0089`，`sub_51DE10`，`CGameStage` S→C 分派 `v11 = v3 - 137 == 0`）：`u32 randSeed, u32 roundId, u32 timeLimitSec,
+  u32 suddenDeathSec, u8 isSuddenDeath, u32 relayIpv4_host, u16 relayPort, u8 myPeerId` + `10 × (u8 hasPeer, [if !=0: 3 × (u32 ip, u16 port)])`。
+  `relayIpv4_host` 以 **wire big-endian** 寫入（與一切 SmartStream u32 相同）；客戶端 BE 讀取後於 `sub_51DE10` 內 `htonl()` 一次存入
+  `this+1936`，發送 Relay 封包時 `sub_71E510` 又 `htonl()` 一次寫入 `sin_addr` → **雙重 htonl 抵消**，實務上伺服器寫 `ipv4ToHostU32(ip)`
+  （`a<<24|b<<16|c<<8|d`）BE 即正確（`relayPort` 同理：BE 讀入→`htons` 寫入 `sin_port`，雙次轉換抵消）。`myPeerId` →
+  `sub_67630E` 寫入 byte `1948`（該 u16 於 `sub_676434` 建 slot 時 `sub_6756E7(peer+128, byte1948)` ×1000 → `CUDPPeerClient+136`，
+  語義為 **peer keep-alive 間隔 ms**——TW 實機未驗證其是否即 `1..10 s`；同一 byte `1948` 亦於 `sub_51DE10` 由 `sub_67630E` 寫入）。
+  若 `relayIpv4_host == 0` 則**完全不註冊**（client 直接走純直連路徑）；否則 `sub_675FC3(dword_8D8EA8, htonl(relayIpv4_host), relayPort)`
+  註冊進 `CUDPPeerManBase` 的 Relay 表（`this+8` 的 `MTUDPPeer` 表，`sub_71EF60` 建 host），並於 `sub_676434` 建 slot 時對每個對手
+  呼叫 `sub_6756C6(slot + 128, this+1936, this+1940, srcAuthKey, dstAuthKey)`（此處 `slot+128`＝`CUDPPeerClient`）。
+- **S→C `137` 的 direct-punch 語義**（`10 × (u8 hasPeer, 3 × (u32 ip, u16 port))`）：`hasPeer==1` 表示該槽位有玩家且其 **direct** 端點
+  可能透過 NAT 穿透互連——客戶端對每個非零 direct 端點呼叫 `sub_71EF60`（建直連 host）；全 0 端點則跳過 → 該對手走 Relay。
+  私服（`server/src/handlers/game.ts maybeEmitMatchStart`）一律送 `hasPeer=1, 3 × u32(0)/u16(0)`：強制所有對手走 **Relay**，
+  不嘗試直連打洞（LAN/公網皆可用，且不需要 peer 端內網位址揭露）。
+- **S→C `369`**（`0x0171`，`sub_52110A`，Vietnam-only flag 56）：先 `sub_675F33(dword_8D8EA8)`（銷毀全部 12 個
+  `CUDPPeerClient` slot、銷毀 `this+1808` 的 `CUDPPeerServer`、清零 byte 1956）再重跑 `sub_51DE10`——用於遊戲重入時清空重建 Relay 狀態。
+  TW v34 flag 56 = 0（case 1/2/4/8/0x10 皆無 56；僅 Vietnam（default 分支且 `*this == 64`）集合含 56）→ TW 死碼。
+- **S→C `369` 與 `137` 攜帶的 Relay 端點為同一組欄位**；私服僅實作 `137`（文件化 `06_SC_LOBBY_ROOM_GAME.md` §137），未送 `369`
+  （TW 不可達，同 F-14 裁定紋理：不在拿到實機客戶端前注入新封包）。
+- **`myPeerId`（u8）的語義提醒**：私服送 `member.slotIdx`（0-9）。該 byte（peerman byte `1948`）在 TW v34 中**雙重用途**——
+  ① `sub_676434` 於建 slot 時 `sub_6756E7(peer+128, byte1948)`：`peer+136 := 1000 × byte1948`（`CUDPPeerClient` 的 keep-alive 門檻 ms，
+  `CUDPPeerClient::sub_6756FB` 以 `Time - lastSeen <= 門檻` 閘控 keep-alive 簿記）；② **C→S `148` builder**（`L450247`）：`sub_720A40(v5,
+  *(u8*)(this+1948))` 將其回送作為尾欄 u8（供伺服器辨識回報者）。**TW 官方伺服器實際下發值未知**（slotIdx 會使槽位 0 的門檻為 0 ms；
+  常數則失去回報者辨識）——私服選 slotIdx 以滿足 ② 的辨識語義；send `slotIdx` 與 `C→S 148` 回送一致。TW 實機未驗證 ① 的確切效果。
+
+> 結論：`publicIp:udpRelayPort`（預設 `3850`）經 S→C 137 下發，客戶端自行註冊並路由 in-game UDP 同步 → **`loginPort+1`（probe，flag 25，
+> TW 死）與 `3850`（in-game Relay）是兩條互不相干的 UDP 路徑**，無任何衝突；客戶端從不自行決定 relay 埠，完全由 `S→C 137` 攜帶。
+
+### 3.4 `sub_5174ED`（`CGameStage` 開場時的重複註冊）與 `sub_653B88`（`sub_654DBB` 尾呼）
+
+- `sub_5174ED`（`L247393`，呼叫點 `CGameStage::sub_51E591`，即進入對戰 `CGameStage` 建 `CNetSyncMan` 的開場流程）：`memset(this+10500, 0, 0x28)`
+  後再次 `sub_675F79(dword_8D8EA8, loginIp, loginPort+1)`——即**每次進入對戰都會再註冊一次 probe 端點**（重複註冊同一 host，
+  `sub_71EF60` 內部以 `sub_675366` 查找後重建 `cHost`，無功能差異）；`this+10500..10539` 為 per-slot sync-object 生存旗標區，於開場刷新。
+- `sub_653B88`（`L529070`）：`sub_654DBB`（nation 字串 → nation id）結尾尾呼——`switch(nation) { case 1: sub_6F08B0(949); case 2: (932);
+  case 4: (936); case 8: (950); case 0x40: (1258); default: (1252); }`，即 **依 nation 設定系統碼頁**（KR 949／JP 932／CN 936／TW 950／VN 1258／其餘 1252）。
+  與 `HasFlag` 無關（`sub_6F08B0` 僅設定 codepage）。
+
+### 3.5 `sub_655057` vs `sub_6550AD`（兩個同名風格不同的旗標 API，勿混用）
+
+- `sub_6550AD(a1)`（`L530903`）：`sub_654FE8(dword_921760, a1)`——**map\<int,int\> 成員查找**（`sub_46832D`），回傳 `1`／`0`。**TW v34 的
+  `HasFlag(25)`／`HasFlag(56)`／`HasFlag(34)`～`HasFlag(66)` 皆走此路徑**（nation → `sub_65539A` 寫入的旗標鍵集合）。
+- `sub_655057(a1)`（`L530886`）：`(a1 & *(_DWORD *)dword_921760) != 0`——**raw bitmask 測試**（`*dword_921760` 為 32-bit mask），全檔約
+  100+ 呼叫點，用於 `4/8/19/64/91` 等與 nation 旗標**不同的** bit 測試（疑為 `info` 區段 `attr0` 位元集合，由 `sub_655B40` 解析
+  `<init><info name=".." attr0="..">` 寫入 `*(dword_921760)`——`sub_655B40` 以 `j__atol` 解析 attr0 成字串後 `sub_54B4C1(this+1, ..)` 存入
+  `this+4` 指向的字串 map，bitmask 來源不在 `sub_655B40`；`*(dword_921760)` 的實際寫入點在本二進位中**不可見**——可能為
+  `CNewConfig` ctor（`sub_655116` 寫 `this+80..88` = `sub_6885D0` 讀 `dword_8C9E6C`／`dword_8C9E80` 常數對照表）或 STL 內部，無法靜態定案；
+  但**與 UDP 路徑無關**，列為未解疑點）。
+
+### 3.6 LOWORD 截斷／loginPort 16-bit 語義
+
+- `sub_5CADEE`：`LOWORD(v5) = *(_WORD *)(dword_8D2760 + 28) + 1`——login TCP port 於 `dword_8D2760+28` 以 **u16** 儲存；`+1` 不進位
+  （65535 → 0，u16 環繞，TW 未實機觀察）。私服 probe 綁定埠由 `BNB_LOGIN_UDP_PORT`／`loginPort + 1`（`config.ts`，
+  `loginPort >= 65535 → wrap 0`）一律以 u16 與客戶端對齊；`#152` 啟動 advisory（`collectLoginUdpPortWarnings`）於發散或 wrap 時警告。
 
 ## 4. 遊戲內 P2P UDP 封包（`CGameStage::sub_51BDDD`，`vtable[+228]`）
 
@@ -254,13 +347,19 @@ Relay -> C:
   lcov 重測：`net/udp.ts` **89.2% line（307/344）／90.9% function（20/22）**；剩餘 37 行＝上列 kernel／OS 防禦臂＋relay
   per-frame catch／relay sweep catch（world-fault conceal 臂，與 probe sweep catch 同類；probe sweep catch 已以
   Phase 194 故障注入覆蓋）＋probe sweeper `console.warn` else 分支（無 world 時結構性不可達）。
-- **Login Probe**：只回覆 `op === 5` 幀；coalesced datagram 逐 Op-5 幀各回覆一次且各佔 per-IP PPS（
+- **Login Probe**：只回覆 `op === 5` 且 **payload 恰為 2 bytes（`u16_BE(5)`）** 之幀（`#152`，2026-12-12：此前 op5 但 payload
+  ≠ 2 bytes 之幀會被放大回覆且不計 malformed——依 CA.exe `sub_5CADEE` 只發 `03 00 05 <crc8>`、`sub_71E510` 逐幀處理，TW v34 永不送出此類幀；
+  現與客戶端線路契約完全一致：op5 非 2-byte payload **靜默忽略**，不回覆、不計 `malformed_total`）；coalesced datagram 逐 op-5 幀各回覆一次且各佔
+  per-IP PPS（
   `rateLimits.maxUdpProbePacketsPerSec`，預設 `60`／s，`0`=不限）；`MAX_PROBE_DATAGRAM_BYTES = 256` 硬上限；畸形／CRC
-  無效／截斷／越界 1:1 計 `bnb_udp_probe_malformed_total`（**不回覆**政策不變；CRC 合法但 payload < 2 bytes 或非 `op=5`
-  之幀**靜默忽略**，不回覆、不計數）；per-IP 追蹤表上限 `maxUdpProbeIpTrackers`（預設 `16_384`），滿載先掃過期再退首鍵；`#118` 起另有
-  `PROBE_SWEEP_INTERVAL_MS`（預設 `15_000 ms`，timer `unref`；`sweepIntervalMs` 可於測試注入，`0`／`maxPpsPerIp=0`
-  時不建立）定期清除 `windowStart > now 或 now - windowStart ≥ 1_000` 之過期 1 秒窗項目，修復追蹤表與
-  `bnb_udp_probe_tracked_ips` gauge 只增不減之洩漏（close() 歸零不變）。
+  無效／截斷／越界 1:1 計 `bnb_udp_probe_malformed_total`（**不回覆**政策不變；CRC 合法但 payload ≠ `u16_BE(5)` 之幀**靜默忽略**，不回覆、不計數）；
+  per-IP 追蹤表上限 `maxUdpProbeIpTrackers`（預設 `16_384`），滿載先掃過期再退首鍵；`#152` 起 sweeper 間隔外部化為
+  `rateLimits.udpProbeSweepIntervalMs`（預設 `15_000 ms`，timer `unref`，**`0`（僅 `0`）= 停用**——探測 sweep 兼作測試／停用開關；
+  `sweepIntervalMs` 仍可於測試直接注入，`0`／`maxPpsPerIp=0` 時不建立），定期清除
+  `windowStart > now 或 now - windowStart ≥ 1_000` 之過期 1 秒窗項目，修復追蹤表與
+  `bnb_udp_probe_tracked_ips` gauge 只增不減之洩漏（close() 歸零不變）。**`#152` 另加**：啟動期 `login_udp.port_mismatch`
+  advisory——`loginUdpPort !== loginPort + 1`（`loginPort ≥ 65535` 時 wrap 到 `:0`）時於 insecure-defaults 警告之後記 warn（stock TW flag 25 停用
+  故為 advisory 非 error；`loginPort = 0`（ephemeral 測試）靜默）；`collectLoginUdpPortWarnings` 可單元測試。
 - **/metrics**：counters `bnb_udp_packets_relayed_total`、`bnb_udp_packets_dropped_total`、
   `bnb_udp_probe_replies_total`、`bnb_udp_probe_throttled_total`、`bnb_udp_probe_malformed_total`、
   `bnb_udp_socket_errors_total`；gauges `bnb_udp_relay_peers`、`bnb_udp_probe_tracked_ips`（close() 歸零）。

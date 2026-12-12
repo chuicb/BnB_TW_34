@@ -205,6 +205,7 @@ const ALLOWED_RATE_LIMIT_KEYS = new Set([
   "udpRelayPeerTtlMs",
   "udpRelayPeerSweepIntervalMs",
   "maxUdpProbeIpTrackers",
+  "udpProbeSweepIntervalMs",
   "writeWindowMs",
   "maxWritesPerWindow",
   "squareActionWindowMs",
@@ -945,6 +946,7 @@ export function parseExternalConfigJson(
     const urpt = readOptInt(root.rateLimits, "udpRelayPeerTtlMs", 1_000, 86_400_000, "rateLimits");
     const urps = readOptInt(root.rateLimits, "udpRelayPeerSweepIntervalMs", 1_000, 3_600_000, "rateLimits");
     const mupTrack = readOptInt(root.rateLimits, "maxUdpProbeIpTrackers", 16, 10_000_000, "rateLimits");
+    const ups = readOptInt(root.rateLimits, "udpProbeSweepIntervalMs", 0, 3_600_000, "rateLimits");
     const wwm = readOptInt(root.rateLimits, "writeWindowMs", 1_000, 3_600_000, "rateLimits");
     const mww = readOptInt(root.rateLimits, "maxWritesPerWindow", 0, 10_000, "rateLimits");
     const saw = readOptInt(root.rateLimits, "squareActionWindowMs", 1_000, 3_600_000, "rateLimits");
@@ -979,6 +981,7 @@ export function parseExternalConfigJson(
     if (urpt !== undefined) rl.udpRelayPeerTtlMs = urpt;
     if (urps !== undefined) rl.udpRelayPeerSweepIntervalMs = urps;
     if (mupTrack !== undefined) rl.maxUdpProbeIpTrackers = mupTrack;
+    if (ups !== undefined) rl.udpProbeSweepIntervalMs = ups;
     if (wwm !== undefined) rl.writeWindowMs = wwm;
     if (mww !== undefined) rl.maxWritesPerWindow = mww;
     if (saw !== undefined) rl.squareActionWindowMs = saw;
