@@ -447,7 +447,6 @@ export class WorldState {
     string,
     { channelId: number; allowedCharIds: Set<number>; createdAt: number }
   >();
-  public squareGlobalState = 0;
   public squareNextDominoId = 1;
   public squareNextItemSeq = 1;
   public squareNextBombId = 1;

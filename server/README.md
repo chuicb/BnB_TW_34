@@ -37,9 +37,10 @@ Clean-room server implementation matching the `CA.exe` (爆爆王 / Crazy Arcade
 cd server
 bun install
 bun run typecheck   # TypeScript 7.1 strict check
-bun test            # Full unit + end-to-end simulated-client suite (307 passing tests, 79,018 expect() calls, 4 files, re-verified 2026-12-12 #122; #121 306／78,953；#108–#120 當時值)
+bun test            # Full unit + end-to-end simulated-client suite (307 passing tests, 79,018 expect() calls, 4 files, re-verified 2026-12-12 #124; #123／#122 307／79,018；#121 306／78,953；#108–#120 當時值)
 bun test --coverage # Same suite with coverage instrumentation (92.91% line / 96.03% function; 307 passing, re-verified 2026-12-12 #122; #108–#120 當時值; #122 客戶端欄位寬度證據閉環＋入站有界性裁決（vftable slot 全讀出、222 處 r.str() 全有界、SQL 70 條重比對 0 違例）＋Phase 196（megaphone 64／BBS 72／公告 40／200）補登；src 36,880→36,901 行／39 檔／test 行 49,303（e2e 46,687）；fresh DB 21 idx_*)
 bun test --coverage # #123 第四十五輪 re-verified 2026-12-12 (時間戳單位一致性／關閉流程完整性／PacketWriter.str()>0x7fff 裁決／覆蓋率最低檔 lcov 判讀／CI+Docker 最小權限＋`persist-credentials:false`; src 36,901→36,908 說明註解行; 測試/coverage 不變: 307 pass / 79,018 expects; 92.91% line / 96.03% function (23,325/25,104; 1,330/1,385); files=38; 實機冒煙 7/7 重驗 ports 19410-19415)
+bun test --coverage # #124 第四十六輪 re-verified 2026-12-12 (全庫時間戳/算術 u-call 具位稽核＋buildMapDestructibleGrid 像素分配界核查＋死狀態 `squareGlobalState` 消除（初始 0 零 writer，S→C 327 恆用 Date.now()；行為不變）＋C→S 文件↔router 235/235 機械對帳＋env 消費點 0 死鍵＋解析器／敏感面掃描 0 命中; 真變更 2 檔 2 處; src 36,908→36,907; 測試/coverage: 307 pass / 79,018 expects; 92.91% line / 96.03% function (23,328/25,107; 1,330/1,385); files=38; 實機冒煙 7/7 重驗 ports 19500-19504)
 bun run start       # Launch all 6 services
 ```
 
