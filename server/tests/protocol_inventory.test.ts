@@ -498,3 +498,62 @@ test("Phase 195: every ON DELETE CASCADE FK column is leftmost in some index, PK
   }
   expect(uncovered).toEqual([]);
 });
+
+// Non-literal S->C writer parity guard (completes Phase 185, which only scans
+// `withOpcode(NN)` / `sendEmpty(NN)` literals). The remaining emitters pass opcodes
+// through compile-time-enumerated unions or single call sites; those sets were
+// verified by hand but never machine-checked. Pin them so wiring an undocumented
+// opcode into any of these sites fails the suite.
+test("Phase 197: non-literal S->C opcode unions & call sites stay within documented packets/05..07", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const docs = ["05_SC_CONNECT_AND_COMMON.md", "06_SC_LOBBY_ROOM_GAME.md", "07_SC_SHOP_TRADE_MARKET_SQUARE.md"]
+    .map((name) => readFileSync(join(root, "docs/packets", name), "utf8"))
+    .join("\n");
+  const documented = (n: number) => docs.includes(`\`${n}\``) && n >= 1 && n <= 381;
+  const src = (rel: string) => readFileSync(join(root, "server", "src", rel), "utf8");
+
+  const unions: Array<[string, RegExp, number[]]> = [
+    // login.ts: syncTable parameter union — S->C 192 (fxdynimginfo) / 2 (csysstr) / 1 (multisvr) / 51 (filterstr).
+    ["handlers/login.ts", /const syncTable = \(\s*op:\s*([\d\s|]+),/, [192, 2, 1, 51]],
+    // social.ts: sendGuildInviteResult parameter union — S->C 301 (invite accepted) / 302 (declined).
+    ["handlers/social.ts", /replyOpcode:\s*([\d\s|]+)\s*=\s*301/, [301, 302]],
+    // square.ts: sendDominoError parameter union — S->C 344 (start error) / 345 (extend error).
+    ["handlers/square.ts", /function sendDominoError\(session: ClientSession, opcode:\s*([\d\s|]+),/, [344, 345]],
+  ];
+  for (const [rel, re, expected] of unions) {
+    const m = re.exec(src(rel));
+    expect(m, `${rel}: opcode union parameter not found`).not.toBeNull();
+    const found = m![1]!.split("|").map((t) => Number(t.trim()));
+    expect(found, `${rel}: union changed; if intentional, update this guard and the docs`).toEqual(expected);
+    for (const n of found) {
+      expect(documented(n), `S->C ${n} (${rel}) must be backtick-documented in packets/05..07`).toBe(true);
+    }
+  }
+
+  // Single call sites carrying a literal argument into a variable-opcode writer.
+  // square.ts: buildSquarePlayerPacket(world, 330, ...) — S->C 330 (Square player joined).
+  {
+    const found = [...src("handlers/square.ts").matchAll(/buildSquarePlayerPacket\(world,\s*(\d+)/g)]
+      .map((m) => Number(m[1]));
+    expect(found.length, "square.ts: buildSquarePlayerPacket call site not found").toBeGreaterThan(0);
+    for (const n of found) {
+      expect(n, "square.ts: unexpected opcode at buildSquarePlayerPacket call site").toBe(330);
+      expect(documented(n), "S->C 330 must be backtick-documented").toBe(true);
+    }
+  }
+
+  // sendDominoError / syncTable / replyOpcode arguments at every call site must stay inside the unions above.
+  const argSets: Array<[string, RegExp, number[]]> = [
+    ["handlers/login.ts", /syncTable\((\d+)/g, [192, 2, 1, 51]],
+    ["handlers/router.ts", /handleGuildMembers\(world, session, r,\s*(\d+)\)/g, [301, 302]],
+    ["handlers/square.ts", /sendDominoError\(session,\s*(\d+)/g, [344, 345]],
+  ];
+  for (const [rel, re, allowed] of argSets) {
+    const text = src(rel);
+    const found = [...text.matchAll(re)].map((m) => Number(m[1]));
+    expect(found.length, `${rel}: expected call sites not found`).toBeGreaterThan(0);
+    for (const n of found) {
+      expect(allowed, `${rel}: call-site opcode ${n} outside union ${allowed.join("|")}`).toContain(n);
+    }
+  }
+});
