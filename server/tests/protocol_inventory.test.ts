@@ -674,3 +674,51 @@ test("Phase 200: every inflate output in src is bounded (maxOutputLength / packA
   expect(/maxOutputLength/.test(unboundedStmt.slice(unboundedStmt.indexOf("inflateSync(")))).toBe(false);
   expect(/createInflateRaw\(|createUnzip\(|createGunzip\(/.test("import { text } from 'node:path'")).toBe(false);
 });
+
+// Process/console/listener confinement guard: pins three operational invariants that were
+// audited by hand and are cheap to regress silently.
+//   (f) `process.exit(` may only appear in `src/index.ts` (fatal lifecycle) and `src/tools/**` (CLI);
+//   (g) `console.{log,warn,error,info,debug}(` may only appear in the pre-logger/deliberate sites
+//       (`util/logger.ts` emitter, `index.ts` startup banner & fatal handlers, `config.ts` pre-logger
+//       warnings, `net/udp.ts` socket-error warnings, `tools/**` CLI) — never inside handlers;
+//   (h) `Bun.listen(`/`Bun.udpSocket(`/`Bun.serve(` may only appear in `server.ts` (TCP/HTTP) and
+//       `net/udp.ts` (UDP probe/relay) — handlers must not punch side listeners.
+test("Phase 201: process.exit / console / network listeners are confined to their allow-lists", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const srcDir = join(root, "server", "src");
+  const files = expandTsFiles(srcDir);
+  const rel = (f: string): string => f.slice(srcDir.length + 1).replace(/\\/g, "/");
+  const inAllow = (f: string, prefixes: string[]): boolean =>
+    prefixes.some((p) => rel(f) === p || rel(f).startsWith(p));
+  const count = (re: RegExp): number => files.reduce((n, f) => n + (re.test(readFileSync(f, "utf8")) ? 1 : 0), 0);
+
+  // (f) process.exit confinement
+  const procExitRe = /process\.exit\s*\(/;
+  expect(count(procExitRe), "expected at least one process.exit site (anti-vacuous)").toBeGreaterThan(0);
+  const procExitBad = files.filter((f) => procExitRe.test(readFileSync(f, "utf8")) && !inAllow(f, ["index.ts", "tools/"]));
+  expect(procExitBad, "process.exit outside src/index.ts and src/tools/**").toEqual([]);
+
+  // (g) console.* confinement
+  const consoleRe = /console\.(log|warn|error|info|debug)\s*\(/;
+  expect(count(consoleRe), "expected at least one console site (anti-vacuous)").toBeGreaterThan(0);
+  const consoleBad = files.filter((f) => consoleRe.test(readFileSync(f, "utf8")) && !inAllow(f, ["util/logger.ts", "index.ts", "config.ts", "net/udp.ts", "tools/"]));
+  expect(consoleBad, "console.* outside the pre-logger/deliberate allow-list").toEqual([]);
+
+  // (h) network listener confinement
+  const listenerRe = /Bun\.(listen|udpSocket|serve)\s*\(/;
+  expect(count(listenerRe), "expected at least one Bun listener site (anti-vacuous)").toBeGreaterThan(0);
+  const listenerBad = files.filter((f) => listenerRe.test(readFileSync(f, "utf8")) && !inAllow(f, ["server.ts", "net/udp.ts"]));
+  expect(listenerBad, "Bun network listener outside server.ts / net/udp.ts").toEqual([]);
+
+  // Negative controls: the confinement regexes must match real payloads (unanchored forms).
+  expect(procExitRe.test("process.exit(1)")).toBe(true);
+  expect(consoleRe.test('console.log("debug")')).toBe(true);
+  expect(consoleRe.test("console.warn(x)")).toBe(true);
+  expect(listenerRe.test("Bun.listen({})")).toBe(true);
+  expect(listenerRe.test("Bun.udpSocket({})")).toBe(true);
+  expect(listenerRe.test("Bun.serve({})")).toBe(true);
+  // …and must not match look-alikes.
+  expect(procExitRe.test("process.exitCode = 1")).toBe(false);
+  expect(consoleRe.test("this.logger.warn(x)")).toBe(false);
+  expect(listenerRe.test("Bun.listenForThings({})")).toBe(false);
+});
