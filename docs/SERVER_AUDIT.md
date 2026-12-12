@@ -618,3 +618,20 @@
 - **⑮ 結論**：本輪 **1 項一致性偏差已修（net.ts bare parseInt → Number.parseInt；radix／行為不變）＋新增 Phase 204 守衛（12 條機械禁令，負向控制 ×4 全紅→綠）；0 真缺陷；剩餘未知全為環境性／設計性，非缺失**。**CI**（commit 7d21c9e；run 48950398291）＋ commit 96c198e；run 48950616920）success。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #132 戳、`docs/EXHAUSTIVE_INVENTORY.md` #132 row／line 5／§H 測試列。
+
+## 第五十四輪收尾複核（續，2026-12-12）
+
+**範圍**：第五十四輪盤點結束後的收尾面複核（前述「帶入待察」2 項結案＋新增 8 組專項掃描）。**0 真缺陷、0 檔案修改**。
+
+- **① `catalogs.ts:1206` `new RegExp(escaped.join("|"), "gi")`（聊天過濾器）**：escape 採 MDN 標準字元類 `[.*+?^${}()|[\]\\] → \\$&`——JS regex 特定字元全覆蓋（含 `-` 不需跳脫；`[` 內寫法正確）；分支全為 flat literal **無量詞分支**（ReDoS/回溯災難面 **0**）；前置固化：`compileChatFilter` 先把 `patterns` 去重＋**最長優先排序**＋`MAX_CHAT_FILTER_TERMS=512`／`MAX_CHAT_FILTER_TOTAL_CHARS=32 KiB` 雙上界裁切；`applyCompiledChatFilter`／`containsChatFilterMatch` 每次 `lastIndex = 0` 重置——**逃逸面／DoS 面皆結案（安全）**。
+- **② `packSubformats.ts:2365` `rowBits & (1 << col)`**：`bitsW = bytesPerRow===1 ? 8 : Math.min(16, b.glyphHeight)` → `col < bitsW ≤ 16` → `1 << col ≤ 0x8000`（ROL/位元運算安全）；`rowBits` 為 u8（LSB-first）或 u16 LE（`DataView.getUint16`）；`col < 16` 時 `1 << col` 在 32-bit signed 內無溢位。**結案（安全）**。另：legacy `CxDefault.fft` 解析器在 `parseLegacyFontFftBlocks` 內逐塊檢查 glyphHeight `1..32`、body 不溢位 EOF——**解析期即拒絕越界，渲染路徑 `dv.getUint16` 不會越界**。
+- **③ allocation 尺寸界**：wire 路徑全有界——framing `MAX_RX_PACKET_LEN=131,070`（S→C len 驗證 `len<2||len>cap` 拒絕）／`MAX_RX_BUFFER_BYTES=256 KiB`（超限→緩衝清空＋`FramingError` 斷線）；C→S Mode 2 len 為 16-bit（≤65,535）＋ `len<2` 拒絕；UDP `MAX_PROBE_DATAGRAM_BYTES`／`MAX_UDP_DATAGRAM_BYTES` ＋ MT-UDP 編碼 payload ≤254 B、解碼逐帧 CRC-8；`PacketReader.check(n)` underflow → `RangeError`；`PacketWriter.ensure` 倍增（`Math.max(16, cap*2)`），`zeros()` **0 個呼叫點**；資產載入路徑全走 `readFileCappedSync(MAX_*_BYTES)`（啟動/CLI/worker 初始化）；`decodeStaticFrame` 前置驗證 FX frame crop ≤ atlas（否則 RangeError）——**無配置爆炸面**。
+- **④ 遞迴深度**：`walk`（package DAG 展開）有 `active` Set 環偵測＋`MAX_PACKAGE_EXPAND_DEPTH`／`maxItems` 雙上界，超限即丟 Error；`dfsCycle`（環偵測）以 `visitState 1|2` 去重、崩潰於裝載期（operator config）；`expandBounds`／`expandAll`／`sampleFrameAt`／`allocRoomObjId`／`evictRoomSlot`／`decodeStaticFrame` 皆**迭代或直接呼叫，非遞迴**；`stringifyWithReplacer` 為 `JSON.stringify` replacer（引擎內實作、WeakSet 防循環）——**0 無界遞迴**。
+- **⑤ sync I/O**：`Sync(` 呼叫全數位於啟動/資源裝載/CLI/工具（`readFileCappedSync` 啟動預讀、`adminCli`／`makeMultisvr`／`smokeProbe` 缺寫輸出、`database.ts` `mkdirSync`/`chmodSync` 初始化）——無 per-packet 熱路徑同步 I/O；`deflateSync`/`inflateSync` 帶 `maxOutputLength` 上界。
+- **⑥ SQL 注入面（全量）**：`.query(` 共 **208 站**，除 2 站外全部 `?` 參數化；2 站插值皆為**識別字**且有白名單正則守衛（`hasColumn` 與 adminCli `stats`，`^[A-Za-z_][A-Za-z0-9_]*$`，否則 throw）；`PRAGMA busy_timeout = ${busyTimeoutMs}` 之 `busyTimeoutMs = clampInt(..., 5000, 100, 60_000)`（整數有界）——**注入面 0**。`schema.sql` 僅啟動時 `exec`（常數檔案）。
+- **⑦ 死碼/未引用 export**：以 `export function/const/class/interface/type/enum`＋`export {…}` 雙規則掃 **704 個具名 export**，跨 src＋tests 出現次數 ≤ 定義數（僅自身模組出現）者 **0**——**無未使用 export**。
+- **⑧ Phase 編號連續性**：測試引用 `Phase 100..204` 全數連續（count=103；`161`/`162` 從未指派、`1..99` 為歷史階段非測試 Phase 編制）；`192..204` 連續；max＝**204**。
+- **⑨ e2e TODO/泛化標記對照**：`TODO|FIXME|XXX|HACK` word-boundary（-i）於 src/tests **1 命中**＝`e2e_server.test.ts:5648` 測試 payload 字串 `"hack"`（非標記）；`test/it/describe.skip/only/todo` **0 站**；`.skip(` 誤配（正則 `xit\(` 命中 `Exit(`）已於複掃排除——**無暫置測試、無已知未竟標記**。
+- **⑩ Bun API allow-list 面**：`Bun.password`（argon2id，6 站）／`Bun.udpSocket`（3）／`Bun.serve`（2）／`Bun.listen`（2）／`Bun.connect`（tools/smokeProbe.ts client，1）／`Bun.version`（2，警示日誌）／`Bun.Socket`（型別，session.ts）——allow-list（Phase 201）或工具路徑全覆蓋；`node:` builtins 僅 fs/path/zlib/crypto/net/dgram。**tsconfig**：`noUnusedLocals`／`noUnusedParameters`／`noUncheckedIndexedAccess` 全開。
+- **⑪ coverage 行為**：lcov 覆蓋 **38/39** src 檔——缺檔＝`src/index.ts`（入口 side-effect，任何 import 即 `loadConfig()`＋可能 `process.exit`；由實機冒煙驗證入口路徑，不由單元測試 import）——非缺失。
+- **⑫ 結論**：收尾複核 12 組專項**全數通過、0 真缺陷、0 檔案變更**；盤點範圍內**無剩餘未知/有疑慮項**；唯一剩餘為不可驗證之環境性限制（Windows CA.exe E2E／官方 SSO／金流／Docker daemon／GameGuard／GM `C→S 325`）。
