@@ -10,7 +10,7 @@ import { buildConnectPayload, writeGameResultForMode } from "../src/codec/struct
 import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER } from "../src/config.ts";
 import { loadExternalConfigFile } from "../src/data/externalConfig.ts";
 import { adler32, crc8, crc32 } from "../src/crypto/crc.ts";
-import { ClientFrameCodec, ServerFrameCodec, FramingError, computeLeadByte, deriveInitialKeyFromLead, MAX_RX_BUFFER_BYTES, SC_LEAD_BASE, INITIAL_SEQ } from "../src/crypto/framing.ts";
+import { ClientFrameCodec, ServerFrameCodec, FramingError, computeLeadByte, deriveInitialKeyFromLead, MAX_RX_BUFFER_BYTES, SC_LEAD_BASE, CS_LEAD_BASE, INITIAL_SEQ, LEN_MASK_16, encodeGeneralFrame } from "../src/crypto/framing.ts";
 import {
   adjustHlsBnb,
   applyBnbHlsTintRgba,
@@ -2242,4 +2242,62 @@ test("Phase 209: framing codecs decode identically under every chunk split (exha
   expect(() => garbageSrv.pushClientBytes(new Uint8Array([0xde, 0xad, 0xbe, 0xef, 0x42]))).toThrow(FramingError);
   const garbageClient = new ClientFrameCodec();
   expect(() => garbageClient.pushServerBytes(new Uint8Array([0xff, 0x00, 0xde, 0xad, 0xde, 0xad, 0xde]))).toThrow(FramingError);
+});
+// Phase 211: Mode 1 (reserved, CRC-32) general-frame encoder contract — CA.exe compatibility surface.
+// The server never emits Mode 1 (server TX = Mode 3, client TX = Mode 2), but the encoder is retained
+// for wire compatibility; this locks its exact byte layout so silent drift breaks CI.
+test("Phase 211: Mode 1 (reserved, CRC-32) frame encoder emits exact wire layout for every boundary size", () => {
+  const payloads: Uint8Array[] = [
+    new Uint8Array(0),
+    new Uint8Array([0x01]),
+    new Uint8Array([0x7f, 0x00, 0xff, 0x42, 0xaa, 0x55]),
+    Uint8Array.from({ length: 255 }, (_, i) => (i + 1) & 0xff),
+    Uint8Array.from({ length: 256 }, (_, i) => (i * 7 + 3) & 0xff),
+    Uint8Array.from({ length: 1024 }, (_, i) => (i * 13 + 7) & 0xff),
+    Uint8Array.from({ length: 0xffff }, (_, i) => (i * 31 + 11) & 0xff), // exactly the u16 boundary
+  ];
+  const seq = 43;
+  const sessionKey = 9;
+  for (const payload of payloads) {
+    const frame = encodeGeneralFrame(payload, 1, CS_LEAD_BASE, seq, sessionKey);
+    expect(frame.length, `frame length at payload ${payload.length}`).toBe(8 + payload.length);
+    expect(frame[0]).toBe(computeLeadByte(CS_LEAD_BASE, seq, sessionKey));
+    expect(frame[1], "pad byte echoes caller argument (default 0)").toBe(0);
+    // pad byte is transmitted verbatim (non-zero), truncated to the low byte
+    const withPad = encodeGeneralFrame(payload, 1, CS_LEAD_BASE, seq, sessionKey, 0xee);
+    expect(withPad[1]).toBe(0xee);
+    expect(Buffer.from(withPad.subarray(2)).equals(Buffer.from(frame.subarray(2)))).toBe(true);
+    // masked length = payload.length ^ LEN_MASK_16, big-endian
+    const maskedLen = (payload.length ^ LEN_MASK_16) & 0xffff;
+    expect(frame[2]).toBe((maskedLen >>> 8) & 0xff);
+    expect(frame[3]).toBe(maskedLen & 0xff);
+    // body decrypts back to the payload, byte-exact
+    const cipher = frame.subarray(4, 4 + payload.length);
+    const plain = xorCbcDecrypt(cipher, seq);
+    expect(Buffer.from(plain).equals(Buffer.from(payload))).toBe(true);
+    // trailing CRC-32 (big-endian) over the DECRYPTED plaintext, seed = full seq
+    const dv = new DataView(frame.buffer, frame.byteOffset + 4 + payload.length, 4);
+    expect(dv.getUint32(0, false)).toBe(crc32(seq, payload) >>> 0);
+    // CRC-32 is load-bearing, not vacuous: seed=0 would differ
+    expect(crc32(seq, payload) >>> 0).not.toBe(crc32(0, payload) >>> 0);
+    // single-bit payload corruption is visible in the CRC-32 (local negative control)
+    if (payload.length > 0) {
+      const tampered = new Uint8Array(payload);
+      tampered[0] = tampered[0]! ^ 0x01;
+      expect(crc32(seq, tampered) >>> 0).not.toBe(crc32(seq, payload) >>> 0);
+    }
+  }
+  // Mode 1 payload cap is the u16 length field: 0xffff ok, 0x10000 throws RangeError (before emit)
+  expect(() => encodeGeneralFrame(new Uint8Array(0x10000), 1, CS_LEAD_BASE, seq, sessionKey)).toThrow(RangeError);
+  expect(() => encodeGeneralFrame(new Uint8Array(0x10000), 2, CS_LEAD_BASE, seq, sessionKey)).toThrow(RangeError);
+  // cross-mode consistency: Mode 1 and Mode 2 share lead/pad/mask/cipher; only the trailer differs
+  const body = new Uint8Array([0xde, 0xad, 0xbe, 0xef]);
+  const m1 = encodeGeneralFrame(body, 1, CS_LEAD_BASE, seq, sessionKey);
+  const m2 = encodeGeneralFrame(body, 2, CS_LEAD_BASE, seq, sessionKey);
+  expect(m2.length).toBe(5 + body.length);
+  expect(m1[0]).toBe(m2[0]); // lead byte
+  expect(m1[1]).toBe(m2[1]); // pad byte
+  expect(m1[2]).toBe(m2[2]); // masked length high byte
+  expect(m1[3]).toBe(m2[3]); // masked length low byte
+  expect(Buffer.from(m1.subarray(4, 4 + body.length)).equals(Buffer.from(m2.subarray(4, 4 + body.length)))).toBe(true);
 });

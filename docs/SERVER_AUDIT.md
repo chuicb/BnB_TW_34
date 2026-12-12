@@ -766,3 +766,15 @@
 - **結論：0 真缺陷、src 零變更**；**新增 Phase 210 守衛**（測試 1 檔，+185 行）。**329 pass / 2,322,941 expects**（＋1 test file／＋9 tests／＋484 expects）；coverage（lcov 重生）**92.96% line（23,339/25,107，＋2 行）／96.03% function（1,330/1,385）／files＝38**（`adminCli.ts` 1,184/1,695＝**69.85% line**，Phase 210 行為探針未觸及互動式 CLI 主流程——維持 #123 裁決）；src LOC **36,907**／test LOC **50,069→50,254**；e2e **46,687**（不變）；**實機冒煙 7/7 PASS**（全新臨時實例 ports `24990`-`24995`／metrics `25000`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`；DB `0600`、埠全關、臨時目錄已刪）。**CI**：commit `4cbf7ec`（7 files／+207−5）→ **CI run 48959505695 success**。**未竟項不變**：Windows CA.exe E2E／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM——**不宣稱完成**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #139 戳、`EXHAUSTIVE_INVENTORY` line 5／#139 row／§H 測試列。
+## 第六十二輪 Mode 1（CRC-32，reserved）framing encoder 契約閉環（2026-12-12 本輪；`#140`）
+
+**背景**：使用者再次指示同題盤點。**新角度＝Mode 1 general frame encoder（`src/crypto/framing.ts` `encodeGeneralFrame` mode=1；reserved/legacy，CA.exe 相容面）**——server 本身不送 Mode 1（server TX＝Mode 3；client TX＝Mode 2），encoder 保留但先前零直接驗證（Phase 211 原為 #139 初稿誤列、當時依紀律回退，本輪正式落地）。
+
+- **① wire layout 全釘死**（7 種 payload 尺寸：**0／1／6／255／256／1024／65,535**＝u16 邊界；seq=43、sessionKey=9）：`frame.length === 8 + len`；byte 0＝`computeLeadByte(CS_LEAD_BASE, seq, sessionKey)`；byte 1＝pad byte 原樣回填（default 0 與非零 `0xee` 皆驗）；byte 2..3＝`(len ^ LEN_MASK_16) & 0xffff` big-endian；cipher＝`xorCbcDecrypt` 逐 byte 還原 payload；trailing 4 B CRC-32 **big-endian**＝`crc32(seq, payload) >>> 0`。
+- **② boundary**：0xffff OK；**0x10000 → RangeError**（mode 1 與 mode 2 同一 u16 邊界；encoder 先加密後檢查——65,536 B 仍一次性 XOR 後才拋，成本可忽略、非缺陷）。
+- **③ cross-mode consistency**（Mode 1↔Mode 2）：lead／pad／maskedLen／cipher **全同**，僅 trailer 不同（Mode 1：4 B CRC-32 seed=seq；Mode 2：1 B CRC-8 seed=seq&0xff）。
+- **④ load-bearing CRC-32**：`crc32(seq, payload) !== crc32(0, payload)`（非 vacuous）；單 bit payload 翻轉可被 CRC-32 偵測。
+- **⑤ 注入式負向控制**：`dv.setUint32(4 + len, crc32(seq, payload), false)` → `crc32(0, payload)`（Mode 1 trailer seed 短路）→ Phase 211 **FAIL**（1 fail）→ 還原 → **PASS**（330 pass）。
+- **結論：0 真缺陷、src 零變更**；**新增 Phase 211 守衛**（`tests/crypto_codec.test.ts` +58 net 行，檔案現 2,303 行）。**330 pass / 2,323,025 expects**（＋1 test／＋84 expects）；coverage（lcov 重生）**93.00% line（23,350/25,107，＋11 行）／96.03% function（1,330/1,385）／files＝38**（`framing.ts` **226/234＝96.58% line**）；src LOC **36,907**／test LOC **50,254→50,312**；e2e **46,687**（不變）；**實機冒煙 7/7 PASS**（全新臨時實例 ports `25990`-`25995`／metrics `26000`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`；DB `0600`、埠全關、臨時目錄已刪）。**CI**：commit（本輪）→ **CI run 待回填**。**未竟項不變**：Windows CA.exe E2E／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM——**不宣稱完成**。
+
+**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #140 戳、`EXHAUSTIVE_INVENTORY` line 5／#140 row／§H 測試列。
