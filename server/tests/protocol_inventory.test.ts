@@ -585,3 +585,50 @@ test("Phase 198: every exported handle* handler is invoked in router.ts", () => 
   // Negative control: the call-site matcher must not be trivially true.
   expect(new RegExp(`\\bhandleDefinitelyNotWiredAnywhere12345\\s*\\(`).test(router)).toBe(false);
 });
+
+// Injection-hygiene & RNG-provenance guard: pins three invariants that were audited by hand
+// and are cheap to regress silently.
+//   (a) `Math.random(` must never appear in src — reward/security randomness must come from
+//       node:crypto (getRandomValues/randomInt/randomBytes) or be test-injected.
+//   (b) every `LIKE ?` in src must carry an `ESCAPE` clause (wildcard injection via
+//       unescaped `%`/`_`/`\` in user keywords).
+//   (c) dynamic `ORDER BY ${…}` must only interpolate the output of `marketOrderClause`,
+//       and every branch of that switch must return a single-quoted plain literal.
+test("Phase 199: src keeps CSPRNG-only RNG, LIKE…ESCAPE, and literal-only ORDER BY interpolation", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const srcDir = join(root, "server", "src");
+  const files = expandTsFiles(srcDir);
+  // (a) no Math.random anywhere in src
+  const mathRandom = files.filter((f) => /Math\.random\s*\(/.test(readFileSync(f, "utf8")));
+  expect(mathRandom, "Math.random found in src — use node:crypto CSPRNG instead").toEqual([]);
+  // (b) LIKE ? always paired with ESCAPE
+  for (const f of files) {
+    const lines = readFileSync(f, "utf8").split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      if (/LIKE\s*\?/.test(lines[i]!)) {
+        expect(/ESCAPE/.test(lines[i]!), `${f}:${i + 1}: LIKE ? without ESCAPE`).toBe(true);
+      }
+    }
+  }
+  // (c) ORDER BY ${orderBy} interpolations must reference the clamped literal helper and
+  // every returned branch must be a single-quoted plain literal without template markers.
+  const dbText = readFileSync(join(srcDir, "db", "database.ts"), "utf8");
+  const interp = [...dbText.matchAll(/ORDER BY\s*\$\{(\w+)\}/g)].map((m) => m[1]!);
+  expect(interp.length, "expected at least one ORDER BY interpolation site").toBeGreaterThan(0);
+  expect(new Set(interp)).toEqual(new Set(["orderBy"]));
+  const helperMatch = /private static marketOrderClause\(sortType: number\): string \{([\s\S]*?)\n  \}/.exec(dbText);
+  expect(helperMatch, "marketOrderClause helper not found").not.toBeNull();
+  // Line-based: every `return` line must be EXACTLY a single-quoted plain literal —
+  // no concatenation, no template markers — so `return "…" + anything` fails here.
+  const returnLines = helperMatch![1]!.split("\n").filter((l) => /\breturn\b/.test(l));
+  expect(returnLines.length, "expected ORDER BY branch return lines").toBeGreaterThanOrEqual(3);
+  for (const line of returnLines) {
+    expect(
+      /^\s*return\s+"[a-zA-Z0-9_.,\s]+"\s*;?\s*$/.test(line),
+      `ORDER BY branch must be exactly one plain string literal: ${line.trim()}`,
+    ).toBe(true);
+  }
+  // Negative controls: the (c) line validator must reject concatenation and template markers.
+  expect(/^\s*return\s+"[a-zA-Z0-9_.,\s]+"\s*;?\s*$/.test('return "m.id DESC, " + Date.now();')).toBe(false);
+  expect(/^\s*return\s+"[a-zA-Z0-9_.,\s]+"\s*;?\s*$/.test('return `m.id DESC ${Date.now()}`;')).toBe(false);
+});
