@@ -1,7 +1,6 @@
 /**
  * Shared in-memory runtime world state across Login, Channel/Game, Shop/Market, and Square services.
  */
-
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { buildClientChannels } from "../codec/channelIdentity.ts";
@@ -43,6 +42,30 @@ import type { ClientSession, ExchangeOffer } from "../net/session.ts";
 import { type Logger, createLogger } from "../util/logger.ts";
 import { readFileCappedSync, MAX_PACK_INDEX_BYTES } from "../util/file.ts";
 import { MAX_ROOM_PASSWORD_LEN, MAX_ROOM_TITLE_LEN } from "../util/text.ts";
+
+export interface ChannelUserTallyInput {
+  closed: boolean;
+  service: string;
+  isAuthenticated: boolean;
+  channelId: number;
+  players: { length: number };
+}
+
+/**
+ * Single O(sessions) tally of authenticated channel-lobby players per advertised channel.
+ * `getMetricsSnapshot()` previously called `countChannelUsers()` per advertised channel —
+ * O(channels × sessions) per request (unauthenticated clients included), i.e. up to
+ * ~2M iterations per /health scrape with 1024 channels × 2048 sessions. One pass is enough:
+ * the per-channel count is a pure reduction over the same predicate.
+ */
+export function tallyChannelUsers(sessions: Iterable<ChannelUserTallyInput>): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const s of sessions) {
+    if (s.closed || s.service !== "channel" || !s.isAuthenticated || s.channelId <= 0) continue;
+    out.set(s.channelId, (out.get(s.channelId) ?? 0) + s.players.length);
+  }
+  return out;
+}
 
 export const AUTH_TOKEN_TTL_MS = 86_400_000; // 24 hours
 /** Hard ceiling on cached auth tokens to prevent unbounded memory growth under login floods. */
@@ -555,10 +578,11 @@ export class WorldState {
       }
     }
     const activeSquarePlayers = this.countSquarePlayers();
+    const channelUserTally = tallyChannelUsers(this.sessions);
     const channels = this.clientChannels.map((ch) => ({
       id: ch.id,
       name: ch.name,
-      users: ch.isSquare ? activeSquarePlayers : this.countChannelUsers(ch.id),
+      users: ch.isSquare ? activeSquarePlayers : channelUserTally.get(ch.id) ?? 0,
       maxUsers: ch.isSquare ? this.getSquareCapacity() : ch.maxUsers,
       isSquare: Boolean(ch.isSquare),
     }));
@@ -1390,13 +1414,7 @@ export class WorldState {
 
   public countChannelUsers(channelId: number): number {
     if (channelId <= 0) return 0;
-    let count = 0;
-    for (const s of this.sessions) {
-      if (!s.closed && s.service === "channel" && s.isAuthenticated && s.channelId === channelId) {
-        count += s.players.length;
-      }
-    }
-    return count;
+    return tallyChannelUsers(this.sessions).get(channelId) ?? 0;
   }
 
   public getLobbySessions(channelId: number): ClientSession[] {

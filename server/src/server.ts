@@ -71,7 +71,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
     if (config.strictMapTileValidation && config.assetsDir) {
       try {
         const count = await world.loadMapDestructibleGrids(config.assetsDir);
-        world.logger.info("Loaded authoritative map tile grids", {
+        world.logger.info("map_tile_grids_loaded", {
           count,
           assetsDir: config.assetsDir,
         });

@@ -55,7 +55,7 @@ import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import type { AuthenticatedPlayer, ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { pushShopLucci } from "./common.ts";
-import { MAX_CHAT_TEXT_LEN, MAX_GUILD_BOARD_POST_LEN, MAX_GUILD_NOTICE_BODY_LEN, MAX_GUILD_NOTICE_TITLE_LEN, MAX_MEMO_BODY_LEN, MAX_TARGET_NAME_LEN } from "../util/text.ts";
+import { MAX_CHAT_TEXT_LEN, MAX_GUILD_BOARD_POST_LEN, MAX_GUILD_NOTICE_BODY_LEN, MAX_GUILD_NOTICE_TITLE_LEN, MAX_MEMO_BODY_LEN, MAX_TARGET_NAME_LEN, stripControlChars } from "../util/text.ts";
 
 /**
  * Resolve the acting local player on a 1P/2P session from a client-supplied nickname.
@@ -821,7 +821,7 @@ export function handleGuildSearch(world: WorldState, session: ClientSession, r: 
   if (!session.isAuthenticated || !session.primary || r.remaining < 2) return;
   if (!world.allowQueryBurst(session.primary.account.id)) return;
   const first = r.str();
-  const keyword = (r.remaining >= 2 ? r.str() : first).trim().slice(0, 64);
+  const keyword = stripControlChars(r.remaining >= 2 ? r.str() : first).trim().slice(0, 64);
   const items = world.db.searchGuilds(keyword);
   const ranks = world.db.getGuildRanks(items.map((g) => g.id));
   const w = PacketWriter.withOpcode(293, 3);
@@ -867,7 +867,7 @@ export function handleGuildSearchMembers(world: WorldState, session: ClientSessi
   if (!session.primary || r.remaining < 6) return;
   if (!world.allowQueryBurst(session.primary.account.id)) return;
   const guildId = r.u32();
-  const keyword = r.str().trim().slice(0, 64);
+  const keyword = stripControlChars(r.str()).trim().slice(0, 64);
   const w = PacketWriter.withOpcode(297, 3);
   if (guildId <= 0) {
     w.u16(0);

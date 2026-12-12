@@ -24,7 +24,7 @@ import {
   type ServerRuntimeConfigOverrides,
   validateChargeUrl,
 } from "./data/externalConfig.ts";
-import type { LogFormat } from "./util/logger.ts";
+import { createLogger, type LogFormat } from "./util/logger.ts";
 
 export const PROTOCOL_VERSION = 34; // TW v34 (verified in CA.exe sub_62EE5B)
 
@@ -512,12 +512,15 @@ function nonEmptyEnv(name: string, env: NodeJS.ProcessEnv = process.env): string
   return raw;
 }
 
+/**
+ * Config-time warnings fire before the WorldState logger exists; route them through the shared
+ * logger implementation (single serializer, control-char sanitization, BNB_LOG_FORMAT support)
+ * instead of a hand-rolled JSON.stringify. BNB_LOG_FORMAT is read fresh on every call (warnings
+ * are rare) so tests and long-running processes always honor the current env value.
+ */
 function warnConfig(event: string, fields: Record<string, unknown>, textMsg: string): void {
-  if ((process.env.BNB_LOG_FORMAT ?? "").trim().toLowerCase() === "json") {
-    console.warn(JSON.stringify({ ts: new Date().toISOString(), level: "warn", event, ...fields }));
-    return;
-  }
-  console.warn(textMsg);
+  const format: LogFormat = (process.env.BNB_LOG_FORMAT ?? "").trim().toLowerCase() === "json" ? "json" : "text";
+  createLogger({ format, verbose: false }).warn(event, { ...fields, message: textMsg });
 }
 
 function parseBoolEnv(name: string, fallback: boolean): boolean {

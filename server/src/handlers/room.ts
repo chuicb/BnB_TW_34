@@ -58,7 +58,7 @@ import { sendRoomListPage } from "./lobby.ts";
 import { syncSiblingInventory } from "./login.ts";
 import { isTitleTicketDef, syncCharacterCustomTitle } from "./shop.ts";
 import { leaveSquare } from "./square.ts";
-import { MAX_ROOM_PASSWORD_LEN, MAX_ROOM_TITLE_LEN } from "../util/text.ts";
+import { MAX_ROOM_PASSWORD_LEN, MAX_ROOM_TITLE_LEN, stripControlChars } from "../util/text.ts";
 
 type EnterReplyKind = "create" | "join" | "quick" | "practice";
 
@@ -583,7 +583,10 @@ export function handleJoinRoom(world: WorldState, session: ClientSession, r: Pac
 
 function tryReadPasswordJoin(r: PacketReader): { password: string; charIds: number[] } | null {
   try {
-    const password = r.str();
+    // Normalize EXACTLY like handleCreateRoom normalizes the stored password (control chars stripped,
+    // MAX_ROOM_PASSWORD_LEN slice) so both paths agree on the byte sequence. Control chars can never
+    // survive create-time normalization, so an unstripped join password containing them could never match.
+    const password = stripControlChars(r.str()).slice(0, MAX_ROOM_PASSWORD_LEN);
     const pCnt = r.u8();
     if (pCnt < 1 || pCnt > 2 || r.remaining !== pCnt) return null;
     const charIds: number[] = [];

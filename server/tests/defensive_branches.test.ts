@@ -12,6 +12,8 @@ import { writeSetPlayer, writeSlotAccessory } from "../src/codec/structs.ts";
 import { channelWireIdentity, findChannelByWireIdentity } from "../src/codec/channelIdentity.ts";
 import { ClientFrameCodec, ServerFrameCodec, FramingError, LEN_MASK_16 } from "../src/crypto/framing.ts";
 import { normIp, parseIpv4Octets } from "../src/util/net.ts";
+import { tallyChannelUsers } from "../src/state/world.ts";
+import { stripControlChars, containsControlChars } from "../src/util/text.ts";
 import { createLogger } from "../src/util/logger.ts";
 import { DEFAULT_RATE_LIMIT_CONFIG, loadConfig, type WelcomeCouponConfig } from "../src/config.ts";
 import {
@@ -527,5 +529,52 @@ describe("Phase 224: pickWeightedShopItem corrupt-pool fall-through", () => {
     const fakeItem = { ...DEFAULT_SHOP_ITEMS[0]!, itemId: 1001 };
     const pool = { entries: [{ item: fakeItem, weight: 1 }], totalWeight: 5 };
     expect(pickWeightedShopItem(pool, DEFAULT_SHOP_ITEMS, () => 4).itemId).toBe(1001);
+  });
+});
+
+describe("Phase 226: #148 hardening round — tallyChannelUsers / shared control-char helpers", () => {
+  test("tallyChannelUsers counts authenticated channel players once per pass, skipping closed/login/shop/square/unauthenticated/detached sessions", () => {
+    const mk = (over: Partial<import("../src/state/world.ts").ChannelUserTallyInput>): import("../src/state/world.ts").ChannelUserTallyInput => ({
+      closed: false,
+      service: "channel",
+      isAuthenticated: true,
+      channelId: 1,
+      players: { length: 1 },
+      ...over,
+    });
+    const out = tallyChannelUsers([
+      mk({}),                                   // ch1 +1
+      mk({ players: { length: 2 }, channelId: 1 }), // ch1 +2 (2P)
+      mk({ service: "login", channelId: 1 }),   // ignored: login service
+      mk({ service: "shop", channelId: 1 }),    // ignored: shop service
+      mk({ service: "square", channelId: 1 }),  // ignored: square service
+      mk({ closed: true, channelId: 1 }),       // ignored: closed socket
+      mk({ isAuthenticated: false, channelId: 1 }), // ignored: pre-auth
+      mk({ channelId: 0 }),                     // ignored: detached/zero channel
+      mk({ channelId: 2, players: { length: 2 } }), // ch2 +2
+      mk({ channelId: 2, players: { length: 1 } }), // ch2 +1
+    ]);
+    expect(out.get(1)).toBe(3);
+    expect(out.get(2)).toBe(3);
+    expect(out.get(3)).toBeUndefined();
+  });
+
+  test("tallyChannelUsers returns an empty map for an empty session set", () => {
+    expect(tallyChannelUsers([]).size).toBe(0);
+  });
+
+  test("stripControlChars removes C0 + DEL and preserves every other byte", () => {
+    expect(stripControlChars("a\x00b\x07c\x1fd\x7fe")).toBe("abcde");
+    expect(stripControlChars("\x1f\x7fplain")).toBe("plain");
+    expect(stripControlChars("\u4e2d\u6587\u540d\u5b57")).toBe("\u4e2d\u6587\u540d\u5b57"); // CJK untouched
+    expect(stripControlChars("")).toBe("");
+  });
+
+  test("containsControlChars detects C0 + DEL and accepts clean control-free strings", () => {
+    expect(containsControlChars("ok_CODE-123")).toBe(false);
+    expect(containsControlChars("has\x00nul")).toBe(true);
+    expect(containsControlChars("has\x7fdel")).toBe(true);
+    expect(containsControlChars("has\x1fend")).toBe(true);
+    expect(containsControlChars("")).toBe(false);
   });
 });

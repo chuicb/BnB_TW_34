@@ -23,6 +23,7 @@ import type { WorldState } from "../state/world.ts";
 import { pushShopLucci } from "./common.ts";
 import { sendFullInventory, syncSiblingInventory } from "./login.ts";
 import { isTitleTicketDef, syncCharacterCustomTitle, syncOnlineCharacterInventory } from "./shop.ts";
+import { stripControlChars } from "../util/text.ts";
 
 /**
  * Reclaim expired UserMarket listings across ALL sellers and push live `S->C 196` inventory
@@ -209,7 +210,7 @@ export function handleMarketSearch(world: WorldState, session: ClientSession, r:
   if (!world.allowQueryBurst(p.account.id)) return;
   // Preserve raw case for SQLite searchMarket (ASCII-only LOWER() matches CP950 fullwidth `Ａ`/`ａ`
   // distinctly instead of folding uppercase fullwidth seller nicknames to zero results / wrong seller).
-  const rawKeyword = r.str().trim().slice(0, 64);
+  const rawKeyword = stripControlChars(r.str()).trim().slice(0, 64);
   const page = r.remaining >= 2 ? r.u16() : 0;
   const sortType = r.remaining >= 1 ? r.u8() : 0;
   const matchingItemIds =
