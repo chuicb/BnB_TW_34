@@ -632,3 +632,45 @@ test("Phase 199: src keeps CSPRNG-only RNG, LIKE…ESCAPE, and literal-only ORDE
   expect(/^\s*return\s+"[a-zA-Z0-9_.,\s]+"\s*;?\s*$/.test('return "m.id DESC, " + Date.now();')).toBe(false);
   expect(/^\s*return\s+"[a-zA-Z0-9_.,\s]+"\s*;?\s*$/.test('return `m.id DESC ${Date.now()}`;')).toBe(false);
 });
+
+// Decompression-output bound guard: pins two invariants that were audited by hand and are
+// cheap to regress silently.
+//   (d) every `inflateSync(` in src must carry a `maxOutputLength` option (bounded output);
+//   (e) the streaming `createInflateRaw(` extractor may only live in `crypto/packArchive.ts`,
+//       where every emitted byte is accounted against the declared `uncompressedSize`
+//       (`chunkEnd > meta.uncompressedSize` -> abort) before it reaches the caller.
+test("Phase 200: every inflate output in src is bounded (maxOutputLength / packArchive allow-list)", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const srcDir = join(root, "server", "src");
+  const files = expandTsFiles(srcDir);
+  // (d) inflateSync must always be same-statement bounded by maxOutputLength.
+  const unbounded: string[] = [];
+  let inflateSyncCount = 0;
+  for (const f of files) {
+    const text = readFileSync(f, "utf8");
+    const re = /inflateSync\(/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      inflateSyncCount++;
+      const stmt = text.slice(m.index, text.indexOf(";", m.index));
+      if (!/maxOutputLength/.test(stmt)) unbounded.push(`${f}: ${stmt.slice(0, 120)}`);
+    }
+  }
+  expect(inflateSyncCount, "expected at least one inflateSync site in src").toBeGreaterThan(0);
+  expect(unbounded, "inflateSync without maxOutputLength (zip-bomb regression)").toEqual([]);
+  // (e) createInflateRaw/createUnzip may only exist in the bounded packArchive extractor.
+  const allowedStreaming = join(srcDir, "crypto", "packArchive.ts");
+  const streamingSites = files.filter((f) => /createInflateRaw\(|createUnzip\(|createGunzip\(/.test(readFileSync(f, "utf8")));
+  expect(streamingSites.length, "expected at least one streaming inflate site").toBeGreaterThan(0);
+  expect(streamingSites).toEqual([allowedStreaming]);
+  // Required invariants inside the allow-listed streaming extractor: the declared-size
+  // accounting check must stay in place (byte overflow aborts before caller sees data).
+  const extractor = readFileSync(allowedStreaming, "utf8");
+  expect(/chunkEnd\s*>\s*meta\.uncompressedSize/.test(extractor)).toBe(true);
+  expect(extractor.includes("MAX_ASSET_FILE_BYTES")).toBe(true);
+  // Negative controls: the (d) statement scanner must reject an unbounded call, and the
+  // (e) allow-list filter must not match an unrelated file.
+  const unboundedStmt = "const z = inflateSync(raw.subarray(0, 8));";
+  expect(/maxOutputLength/.test(unboundedStmt.slice(unboundedStmt.indexOf("inflateSync(")))).toBe(false);
+  expect(/createInflateRaw\(|createUnzip\(|createGunzip\(/.test("import { text } from 'node:path'")).toBe(false);
+});
