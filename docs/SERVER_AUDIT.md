@@ -432,4 +432,4 @@
 - **⑥ 驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **307 pass / 0 fail / 79,018 expects / 4 檔**；`--coverage` lcov 重算 **92.91% line（23,325/25,104）／96.03% function（1,330/1,385）／files＝38**（與 #122 完全一致）；src LOC **36,901→36,908**（+7＝`packet.ts` 說明註解）／test LOC **49,303**（e2e **46,687**）不變。
 - **⑦ 實機冒煙 7/7 PASS**（全新臨時實例 ports `19410-19415`／metrics `19421`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、4×TCP ver=34、`ssdSync=[192,2,1,51]`、anon `/metrics` **401**、Bearer **200**（1,335 B）、Bearer prom 恰 **43** `# TYPE`、anon `/health` **36 B**、Bearer `/health` **91 B**；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪（另以第二實例 metrics `-1` 驗證）；fresh DB `integrity_check=ok`／`fk_check` 空／`schema_meta schema_version=3`（含 `equip_slot_v2=1`）／**21** `idx_*`／19 表。
 - **⑧ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
-- **⑨ 結論**：剩餘未知全為環境性／設計性，非缺失；本輪 0 缺陷、2 檔衛生改進。**CI**：run `CI_RUN_PENDING`（commit `CI_SHA_PENDING`，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（push 後回填）。
+- **⑨ 結論**：剩餘未知全為環境性／設計性，非缺失；本輪 0 缺陷、2 檔衛生改進。**CI**：run `48926526179`（commit `4444301`，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（push 後回填）。
