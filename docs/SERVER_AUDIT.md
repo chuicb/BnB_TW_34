@@ -380,4 +380,4 @@
 - **⑤ 機械核驗全綠**：`process.env` 直讀僅 `config.ts`(7)／`tools/`(3)；WorldMetrics **33** 欄無死計數器；env parity **52=52**（55−3＝52 ↔ `.env.example` 52）；live prom 恰 **43** `# TYPE`；markdown 表格（fence 排除法）**1,118 rows / 0 unclosed**；本地連結（剝 code span/fence）**0 斷鏈**；`.skip`／`.only`／vacuous expect／`Math.random`／`as any`／TODO＝**0**；`tsc --noEmit` **0 錯誤**；`bun test` **305 pass / 0 fail / 78,950 expects / 4 檔**（連續 3 次全綠，數值不變）。
 - **⑥ 實機冒煙 7/7 PASS**（全新臨時實例 ports `18760-18770`／metrics `18791`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`；4×TCP ver=34；anon `/metrics` **401**；Bearer `/metrics` **200**；anon `/health` **36 B**、Bearer `/health` **91 B**；Bearer prom 恰 **43** `# TYPE`；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪、DB `0600`。（另記：未設 token 之 localhost 實測 anon `/metrics` **200**——loopback＋無 token 為設計性開放，README env 表已載。）
 - **⑦ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon 實建、官方營運資料／`filterstr.ssd` 簽章、GameGuard——與 §I 相同。
-- **⑧ CI**：run 於 push 後補記（commit `第四十一輪`，branch `arena/4d7fcb9c-bnb-tw-34`）。
+- **⑧ CI**：run `48905402479`（commit `7c3717c`，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（`build-and-test` 全綠）。
