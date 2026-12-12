@@ -572,3 +572,26 @@
 - **⑬ 實機冒煙 7/7 PASS**（全新臨時實例 ports `19930`-`19935`／metrics `19941`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、4×TCP ver=34（`ssdSync=[192,2,1,51]`）、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、anon `/health` **36 B**；SIGTERM 乾淨停機（`server.stopping signal=SIGTERM`）、埠全關閉、臨時 DB `0600` 已刪。
 - **⑭ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
 - **⑮ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 202 守衛（非缺陷修補），已以負向控制 ×1 證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。**CI**：run `48946191585`（commit `b6e1556`，branch `arena/4d7fcb9c-bnb-tw-34`）success。
+
+## 第五十三輪全庫複核（2026-12-12 本輪；`#131`）
+
+**背景**：使用者第五十二輪收尾後再次指示同題盤點（「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分並全部實作完，完畢後再確認是否真的完整且無誤無疑慮並做整理」）。
+**新角度＝locale 相依 API／時間偏移字面／cp950 編碼失敗型態／SQL 起始關鍵字插值節律／BigInt 金額界**。**真 src 變更 0；新增 1 個守衛測試（`tests/protocol_inventory.test.ts` +36 行）；零協定／零行為變更**。
+
+- **① 0 缺陷確認（全新角度，全綠）**。
+- **② locale 相依 API 全庫 0 站**：`toLocaleLowerCase`／`toLocaleUpperCase`／`localeCompare`／`String.prototype.normalize` src **0** 站；`TW_TZ_OFFSET_MS = 8 * 3_600_000` 固定 +8 h（台灣無 DST，無需 tz database）；`toLowerCase()`／`toUpperCase()` 108 站皆 Unicode simple case mapping、與 process locale 無關（非 `toLocale*`）；`getDay()`／`getMonth()`／`toLocaleString()` 等 locale/tz 相依 API **0** 站。
+- **③ cp950 編碼失敗型態**：iconv-lite 對孤立代理（lone surrogates）、非 BMP、`U+FFFF` 一律輸出單位元組 `0x3F`（`?`）（實測 `bun -e`）；`hasUnencodableCp950` 預檢、`truncateCp950` 不割半 surrogate pair、DB 端存 UTF-8／解碼失敗位元 U+FFFD——有界且可接受（#126 已記載，本輪以實測再確認）。
+- **④ SQL 起始關鍵字模板插值僅 2 站**：`PRAGMA busy_timeout = ${busyTimeoutMs}`（`clampOverrideInt(..., 100, 60_000)` 整數界，`config.ts` 寫入前；`database.ts:293`）與 `PRAGMA table_info(${table})`（`hasColumn` 入口，`/^[A-Za-z_][A-Za-z0-9_]*$/`＋RangeError，`database.ts:330`）——其餘 SQL 皆 `?` 綁定參數或 `marketOrderClause` 靜態 switch 字面量（#127 已閉環）；機械化為 **Phase 203 守衛**。
+- **⑤ 0 命中掃描**：`as any`／`@ts-ignore`／`@ts-nocheck`／`eslint-disable`／TODO／FIXME／XXX／HACK／`eval(`／`new Function`／`require(`／global `isFinite(`／`isNaN(`／`parseFloat(`／`Infinity`／`NaN` 字面／無 radix `parseInt`／空 catch／ReDoS 巢狀量詞正則／src `Math.random`／`allocUnsafe`——全 **0**。
+- **⑥ `JSON.parse` 2 站皆 try/catch**（`externalConfig.ts:731` 包裝為 `Invalid JSON in external config file: …`；`smokeProbe.ts:299` 捕獲後回報）。`externalConfig.ts` 之 `readFileCappedSync` 4 MiB 上限、`isRecord`＋`assertAllowedKeys` 逐 section 白名單。
+- **⑦ markets 金額界全安全**：BigInt payout（`handleSellItem`：`BigInt(basePayout) * BigInt(effectiveQty) / BigInt(baseUnitQty)`，`rawPayoutBig > MAX_U32` → ResellItemFail；`ch.lucci + payout > MAX_U32` 拒絕）；市場稅 `Math.floor(l.price * clampedBps / 10_000)`（price ≤ 4,294,967,295、bps ≤ 5,000 ⇒ 乘積 ≤ 2.147e13 < 2^53，無精度損失）；`netProceeds = Math.max(0, price - tax)`；`buyMarketListing` 單 transaction＋CAS（`WHERE status = 0`）。
+- **⑧ `.sort()` 無比較器全為字串陣列**（`packSubformats.ts`）——`Array.prototype.sort()` 字串 UTF-16 code unit 預設序正確；`BigInt(` 7 站全 `isPosInt`／MAX_U32 界。
+- **⑨ `setInterval` 建立點全 `unref()`＋gracefulStop `clearInterval`**（orphanReap/idle/maintenance/probe sweep/tx sweep）。
+- **⑩ `process.env` 直讀僅 tools**（`adminCli.ts` ×2 config-file 選擇、`smokeProbe.ts` ×1 env 注入）——src 路徑全經 `loadConfig`／`parse*Env`；**tools 無 `child_process`**；tracked 檔機密掃描 **0**；`.github/workflows/ci.yml` 未改。
+- **⑪ 新增 Phase 203 守衛**（`tests/protocol_inventory.test.ts` +36 行）：以單一 regex 掃描全 src 所有 SQL 起始關鍵字（`PRAGMA`／`ALTER TABLE`／`CREATE [UNIQUE] INDEX`／`CREATE TABLE`／`DROP TABLE|INDEX`／`INSERT INTO <ident>`／`UPDATE <ident> SET`）後直到反引號前之 `${…}`——**恰 2 站命中**（`db/database.ts`）；識別子路由 `/^[A-Za-z_][A-Za-z0-9_]*$/`＋`unsafe table identifier` 字樣存在性斷言；anti-vacuous（命中陣列長度恰 2）；內建 negative control（`SELECT … WHERE id = ?` 不命中）；**負向控制 ×1**：`src/util/text.ts` 注入 `PRAGMA foreign_keys = ${flag}` → Phase 203 **FAIL** → 還原（`git diff` 僅預期 1 檔）→ **PASS**。
+- **⑫ 驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **314 pass / 0 fail / 79,105 expects / 4 檔**（＋1 test／＋8 expects）；`--coverage --coverage-reporter=lcov` 重生 **92.91% line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**（src 不變、DA 不變）；src LOC **36,907**（不變）／test LOC **49,574→49,610**（e2e **46,687**）。
+- **⑬ 實機冒煙 7/7 PASS**（全新臨時實例 ports `19940`-`19945`／metrics `19951`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、TCP login ver=34（`ssdSync=[192,2,1,51]`）、channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、anon `/health` **36 B**；SIGTERM 乾淨停機（父進程 `bun run` 退出後對子進程 `bun run src/index.ts` 補送 SIGTERM——同 #130 教訓）、埠全關閉、臨時 DB `0600` 已刪。
+- **⑭ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
+- **⑮ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 203 守衛（非缺陷修補），已以負向控制 ×1 證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。**CI**（commit 待回填）。
+
+**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #131 戳、`docs/EXHAUSTIVE_INVENTORY.md` #131 row／line 5／§H 測試列。
