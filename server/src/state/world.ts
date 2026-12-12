@@ -111,6 +111,8 @@ export interface WorldMetrics {
   roomActionRateLimited: number;
   battleActionRateLimited: number;
   mapTileRejected: number;
+  /** Count of S->C packets dropped at send() time because the serialized payload exceeded MAX_RX_PACKET_LEN (131,070 B). */
+  oversizedPacketsDropped: number;
 }
 
 export interface AuthTokenEntry {
@@ -464,6 +466,7 @@ export class WorldState {
     roomActionRateLimited: 0,
     battleActionRateLimited: 0,
     mapTileRejected: 0,
+    oversizedPacketsDropped: 0,
   };
   /** Square PK / shortcut room reservations: "roomId:roomKey" -> { channelId, allowedCharIds (empty = open) }. */
   public readonly squareReservedRooms = new Map<
@@ -696,6 +699,8 @@ export class WorldState {
       `bnb_map_tile_grids_loaded ${this.mapDestructibleGrids.size}`,
       `# TYPE bnb_map_tile_rejected_total counter`,
       `bnb_map_tile_rejected_total ${snap.counters.mapTileRejected}`,
+      `# TYPE bnb_oversized_packets_dropped_total counter`,
+      `bnb_oversized_packets_dropped_total ${snap.counters.oversizedPacketsDropped}`,
     ];
     return `${lines.join("\n")}\n`;
   }

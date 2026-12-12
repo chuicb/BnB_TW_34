@@ -1,19 +1,20 @@
 # 逐輪稽核紀錄總表（AUDIT LOG）
 
-> **本文件由三處歷代逐輪稽核內容彙編而成**（2026-12-12 `#147` 整理）：
+> **本文件由三處歷代逐輪稽核內容彙編而成**（2026-12-12 `#150` 整理）：
 >
-> - **A. `FINAL_AUDIT_REPORT.md`**：開頭歷輪戳記（2026-12-10 續、2026-12-11 `#79`–`#147`）。
-> - **B. `docs/packets/09_SERVER_ARCHITECTURE_NOTES.md`**：歷輪現行數值覆核戳記（`#82`–`#147`）。
-> - **C. `docs/SERVER_AUDIT.md`**：逐輪「同題再驗」完整段落（第九輪 → 第六十九輪，2026-12-11 → 2026-12-12 `#147`）。
+> - **A. `FINAL_AUDIT_REPORT.md`**：開頭歷輪戳記（2026-12-10 續、2026-12-11 `#79`–`#150`）。
+> - **B. `docs/packets/09_SERVER_ARCHITECTURE_NOTES.md`**：歷輪現行數值覆核戳記（`#82`–`#150`）。
+> - **C. `docs/SERVER_AUDIT.md`**：逐輪「同題再驗」完整段落（第九輪 → 第七十二輪，2026-12-11 → 2026-12-12 `#150`）。
 >
 > 遷移時僅做下列機械調整：① 段落原樣搬入並依層級降一級標題（`##`→`###`、`###`→`####`）；② 指代「再驗／逐輪／戳記」內容之路徑改寫為本檔（`docs/SERVER_AUDIT.md` → `docs/AUDIT_LOG.md`）——指向 `SERVER_AUDIT.md` **逐項追蹤主體**與 `docs/EXHAUSTIVE_INVENTORY.md` 之引用則維持原指向；③ 每段加索引標頭（`### #NNN（日期）`）與目錄錨點。**除此之外，戳記與再驗內文一字未動。** 內文中的「本文件」「本報告」「上段」等指代語，皆指遷出前的原檔語境（即遷出前之 `FINAL_AUDIT_REPORT.md`／`packets/09`／`SERVER_AUDIT.md`）。
 >
-> 現行值速覽：`bun test` **445 pass／0 fail／2,325,920 expects／12 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）**94.44% line（23,740/25,138）／97.13% function（1,353/1,393）／files＝38**（DA:0 1,398／20 不變）。權威總覽見 [`docs/EXHAUSTIVE_INVENTORY.md`](./EXHAUSTIVE_INVENTORY.md) 統計總覽與 §H；盤點主體 §A–§I 同頁；#149 修正明細見該檔 §G 末列、`README.md` 現況段與 [`docs/SERVER_AUDIT.md`](./SERVER_AUDIT.md) 逐項追蹤。
+> 現行值速覽：`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）**94.42% line（23,748/25,152）／97.06% function（1,353/1,394）／files＝38**（DA:0 **1,404**／20，+6＝`server.ts` 新增之超載封包丟包 hook 註冊段，測試環境不可達）。權威總覽見 [`docs/EXHAUSTIVE_INVENTORY.md`](./EXHAUSTIVE_INVENTORY.md) 統計總覽與 §H；盤點主體 §A–§I 同頁；#150 修正明細見該檔 §G 末列、`README.md` 現況段與 [`docs/SERVER_AUDIT.md`](./SERVER_AUDIT.md) 逐項追蹤。
 
 ## 目錄
 
 ### A. `FINAL_AUDIT_REPORT.md` 戳記（新→舊）
 
+- [#150（2026-12-12）](#1502026-12-12)
 - [#149（2026-12-12）](#1492026-12-12)
 - [#148（2026-12-12）](#1482026-12-12)
 - [#147（2026-12-12）](#1472026-12-12)
@@ -82,6 +83,7 @@
 
 ### B. `docs/packets/09_SERVER_ARCHITECTURE_NOTES.md` 戳記（新→舊）
 
+- [#150（2026-12-12）](#1502026-12-12-1)
 - [#149（2026-12-12）](#1492026-12-12-1)
 - [#148（2026-12-12）](#1482026-12-12-1)
 - [#147（2026-12-12）](#1472026-12-12-1)
@@ -219,10 +221,15 @@
 - [第六十九輪 DA:0 行枚舉分類＋覆蓋率補測＋docs 重組（`#147`）](#第六十九輪-da0-行枚舉分類覆蓋率補測docs-重組147)
 - [第七十輪 全庫未知／疑慮／硬編碼／缺失未實作總查（`#148`）](#第七十輪-全庫未知疑慮硬編碼缺失未實作總查148)
 - [第七十一輪 殘留待辦收尾：TW34 客戶端名稱 code point＋CP950 可編碼性（`#149`）](#第七十一輪-殘留待辦收尾tw34-客戶端名稱-code-pointcp950-可編碼性149)
+- [第七十二輪 靜默丟包可觀測性：S→C 超載封包 hook＋bnb_oversized_packets_dropped_total（`#150`）](#第七十二輪-靜默丟包可觀測性s→c-超載封包-hookbnb_oversized_packets_dropped_total150)
 
 ---
 
 ## A. `FINAL_AUDIT_REPORT.md` 戳記
+
+### #150（2026-12-12）
+
+> **2026-12-12 第七十二輪 靜默丟包可觀測性（`#150`，超越下文各歷史戳記）：** **背景**：使用者再次指示同題盤點（「未知／疑慮／硬編碼／缺失未實作」全量清點＋竭盡實作＋完工後覆核」）。**新角度＝全庫 `catch { … }` 靜默吞錯逐點掃描＋同類缺口閉環**。處理：① **缺口已修（S→C 超載封包靜默丟棄）**：`ClientSession.send()`（`net/session.ts`）於序列化後 payload > `MAX_RX_PACKET_LEN`（131,070 B）時，原先 `catch { return; }` **完全靜默**——無 metric、無 log、session 照常活著、client 端連斷線都不知，形成可診斷性真空。已新增可選 hook `onOversizedPacketDropped(bytes)`（`net/session.ts`），`server.ts` 於建立 session 時註冊：`world.metrics.oversizedPacketsDropped++`＋warn log（`net.packet_too_large_dropped`，含 service／sessionId／bytes）；**`WorldMetrics` 新增 `oversizedPacketsDropped` 計數器**，prom 新增 **`bnb_oversized_packets_dropped_total`**（現行恰 **44** `# TYPE`：11 gauge／33 counter）；若 hook 自身丟錯（異常 hook）則吞掉、session 不受影響——封包照丟、永不拖累連線。② **同類缺口複掃 0 命中**：全庫 `catch` 逐點分類（約 130 處）——其餘皆為 close-race／best-effort rollback／bool 旗標窄化等有界預期路徑（詳見 `docs/EXHAUSTIVE_INVENTORY.md` §G #150 row）。③ **新增測試 Phase 228**（`tests/defensive_branches.test.ts` +3 例）：hook 恰收到序列化位元組數且 `socket.write` 從不呼叫、正常小封包不觸發 hook、hook 丟錯不得帶倒 session。④ **e2e／protocol_inventory 斷言更新**：prom counter `# TYPE` 32→**33**、總計 43→**44**（Phase 102/103/121 之 32→33、Phase 186 parity 32/44/33）。⑤ **超載防線複核（零變更）**：`login.ts sendItemCatalog`／`social.ts` 公會成員表／guild requests 均已以 `MAX_RX_PACKET_LEN` 預算逐筆上限；`session.send` 的丟棄分支自此有計數有日誌——真過大封包自此可於 metrics 告警。**驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**；coverage（lcov 重生）**94.42% line（23,748/25,152）／97.06% function（1,353/1,394）／files＝38**（+6 未覆蓋行皆為 `server.ts` 新增之 hook 註冊段，測試環境不可達）；DA:0 **1,398 → 1,404 行／20 檔**；src LOC **36,983 → 37,010**（+27；6 files／+98−8，見 `git show --stat`）／test LOC **52,132 → 52,195**；e2e **46,867** 不變。**實機冒煙 7/7 PASS**（全新臨時實例 ports `36000`-`36004`／metrics `36006`：UDP `030002b3`、4×TCP ver=34（login ssdSync `[192,2,1,51]`）、channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer prom 恰 **44** `# TYPE`（含 `bnb_oversized_packets_dropped_total`）、`/health` 200（36 B）；SIGTERM 乾淨停機、埠全關、臨時 DB `0600` 已刪）。**未完成：與 §I 相同（Windows 實機 CA.exe／官方 SSO／金流／Docker daemon——不宣稱）。** **CI**：commit `<pending>`（feat）→ **CI run `<pending>`**。**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #150 戳、本文件 #150 段／§A／§B／§C／現行值速覽、`EXHAUSTIVE_INVENTORY` #150 row／§H 測試列／文件維護紀錄／§I-2 e2e 行數、prom 43→**44** 全量同步。
 
 ### #149（2026-12-12）
 
@@ -1535,6 +1542,10 @@
 ---
 
 ## B. `docs/packets/09_SERVER_ARCHITECTURE_NOTES.md` 戳記
+
+### #150（2026-12-12）
+
+> **2026-12-12 第七十二輪 `#150`（超越下文各歷史戳記）：** 靜默丟包可觀測性——① `ClientSession.send()` 於序列化後 payload > `MAX_RX_PACKET_LEN`（131,070 B）時，新增可選 hook `onOversizedPacketDropped(bytes)` 取代純靜默 `catch`；`server.ts` 建立 session 時註冊：`metrics.oversizedPacketsDropped++`（新增 **`bnb_oversized_packets_dropped_total`**，prom 44 `# TYPE`：11 gauge／33 counter）＋warn log（`net.packet_too_large_dropped`）。若 hook 自身丟錯則吞掉、session 不受影響。② 同類缺口全庫複掃 **0 命中**（約 130 個 `catch` 逐點覆核——其餘皆 close-race／best-effort rollback／bool 旗標窄化，有界且預期）。③ 新增 Phase 228 守衛（`defensive_branches.test.ts` +3 例；e2e／protocol_inventory prom 斷言 32→33／43→44 同步）。**驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**；coverage（lcov 重生）**94.42% line（23,748/25,152）／97.06% function（1,353/1,394）／files＝38**；DA:0 **1,398 → 1,404 行／20 檔**（+6 為 `server.ts` hook 註冊段，測試不可達）；src LOC **36,983→37,010**／test LOC **52,132→52,195**。SQLite 口徑不變：**18 表／20 個 file-level `CREATE INDEX`／22 個執行期 `idx_*`**。**實機冒煙 7/7 PASS**（全新臨時實例 ports `36000`-`36004`／metrics `36006`，2026-12-12；anon `/metrics` **401**、Bearer prom 恰 **44** `# TYPE`）。
 
 ### #149（2026-12-12）
 
@@ -4634,3 +4645,27 @@ FINAL_AUDIT_REPORT／`packets/09` 新增 #147 戳、`EXHAUSTIVE_INVENTORY`
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #149 戳、
 本文件 #149 段（§A／§B／§C／現行值速覽／目錄）、`EXHAUSTIVE_INVENTORY` #149 row／§H 測試列／§I-2 e2e 行數／文件維護紀錄。
+
+---
+### 第七十二輪 靜默丟包可觀測性：S→C 超載封包 hook＋`bnb_oversized_packets_dropped_total`（`#150`）
+
+**背景**：使用者要求接續盤點「未知／有疑慮／硬編碼／缺失未實作」之項目，逐項徹底查清並竭盡實作，完畢後再確認是否真的完整且無誤無疑慮並做整理。**新角度＝全庫 `catch { … }` 靜默吞錯逐點分類（約 130 處）＋同類缺口閉環——凡曾靜默無聲丟棄真實工作的路徑，逐一補上 metric／log。**
+
+- **① 已修：`ClientSession.send()` S→C 超載封包靜默丟棄（`net/session.ts`）**：序列化後 payload > `MAX_RX_PACKET_LEN`（131,070 B；CA.exe RX cap；Mode-3 17-bit framing 上限）時，`encodeServerPacket()` 擲 `FramingError`；原先 `catch { return; }`—**無 metric、無 log、session 照常活著、client 端連斷線都不會、完全無法從營運側發現「這個封包從未送達」**。修復：
+  - `net/session.ts` 新增可選 hook `onOversizedPacketDropped(bytes: number): void`；`send()` 的 `catch` 分支改為 **hook 先行**（恰傳入序列化位元組數）、hook 內例外皆吞掉（hook 丟錯不得拖垮 session——封包照丟但 session 活著，hook 永不成為新的 DoS）；
+  - `server.ts` TCP connect 建立 session 時註冊：`world.metrics.oversizedPacketsDropped++` ＋ `world.logger.warn("net.packet_too_large_dropped", { service, sessionId, bytes })`；
+  - `state/world.ts` `WorldMetrics` 新增 `oversizedPacketsDropped: number`（init `0`）；prom 新增 **`# TYPE bnb_oversized_packets_dropped_total counter`** ＋ **`bnb_oversized_packets_dropped_total ${snap.counters.oversizedPacketsDropped}`** → 現行 prom 恰 **44** `# TYPE`（11 gauge／33 counter）；
+  - a. 既有超載防線複核（**零變更**）：`login.ts sendItemCatalog` 以 `perPlayerBudget = floor((MAX_RX_PACKET_LEN − 256) / players)` 逐筆夾取；`social.ts` 公會成員列表（`MAX_RX_PACKET_LEN − 512`）／公會申請列表（`− 256`＋`reqs.length >= 200`）；`handlers/square.ts` 以 `MAX_SQUARE_PLAYER_SLOTS` 天然有界——這些真正可能巨大的 S→C 路徑本來就不該超載；超載分支自此有計數有日誌，僅作最後防線時可被告警發現。
+- **② 同類缺口複掃（約 130 個 `catch` 逐點分類）——0 真缺陷**：全部為 close-race（socket `end()` 擲錯→close 忽略）、best-effort rollback（1P Beanfun 2P 建立失敗之 1P 自動回收）、bool 旗標窄化（`ok = false`／`parsed = false`／`renameOk = false`，呼叫點隨即判斷）、close teardown secondary failure、shutdown path `ignore close race` 等**有界且預期**之路徑——無任何其他「靜默丟棄真實工作」之缺口。`index.ts` startup console.error、`tools/*` 診斷工具之 `errors.push(...)` 累加、`packArchive`/`packSubformats` diagnostics 皆非封包靜默丟棄路徑。
+- **③ 新增 Phase 228 守衛**（`tests/defensive_branches.test.ts` +3 例）：
+  1. `send()` 於 140,000 B payload 觸發 hook 恰收到 `140_000` 且 `socket.write` 從不呼叫（封包被丟棄、session 不受影響）；
+  2. `send()` 於正常小封包（`PacketWriter.withOpcode(3).u8(1)`）不觸發 hook、`socket.write` 確實被呼叫；
+  3. hook 自身丟錯（`throw new Error("hook exploded")`）不得帶倒 `session.send()`（no-throw、session 活著）。
+  另同步更新既有斷言：**e2e** Phase 102／103／121 之 prom counter `# TYPE` 32→**33**；Phase 186（`protocol_inventory.test.ts`）1:1 parity 32→33 counter fields／44 總 `# TYPE`／33 `_total counter`。**零協定變更、零行為變更**（唯一可觀測差異＝metrics 新增一列、超載時才會出現 warn log——實務上不會發生，僅為營運可見性）。
+- **④ 驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**；coverage（lcov 重生）**94.42% line（23,748/25,152）／97.06% function（1,353/1,394）／files＝38**（+6 未覆蓋行皆為 `server.ts` 新增之 hook 註冊段——僅真超過 131,070 B 之 S→C 封包可觸發，測試環境不可達）；DA:0 **1,398 → 1,404 行／20 檔**；`server.ts` 74→80；src LOC **36,983→37,010**（+27）／test LOC **52,132→52,195**（+63）；e2e **46,867** 不變。
+- **⑤ 實機冒煙 7/7 PASS**（全新臨時實例 ports `36000`-`36004`／metrics `36006`，2026-12-12）：UDP `030002b3`、4×TCP ver=34（login ssdSync `[192,2,1,51]`）、channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer prom 恰 **44** `# TYPE`（含 `bnb_oversized_packets_dropped_total`，值 0）、`/health` 200（36 B）；SIGTERM 乾淨停機、埠全關、臨時 DB `0600` 已刪。未驗證 Windows 實機 CA.exe、官方 SSO／金流、Docker daemon——與 §I 相同，不宣稱。
+
+**結論：1 項靜默丟包缺口已修（S→C 超載封包自此可觀測，metric＋warn log，hook 自我防護）；同類缺口複掃 0；0 協定變更、0 行為變更（除 metrics 多一列）；prom 恰 44 `# TYPE`。** **CI**：commit `<pending>`（feat，6 files／+98−8）→ **CI run `<pending>`**（`#150`）。
+
+**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #150 戳、
+本文件 #150 段（§A／§B／§C／現行值速覽／目錄）、`EXHAUSTIVE_INVENTORY` #150 row／§H 測試列／文件維護紀錄／§I-2 e2e 行數／prom 43→44 全量同步。

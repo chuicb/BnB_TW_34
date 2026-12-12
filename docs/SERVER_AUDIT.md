@@ -1,11 +1,11 @@
 # TW v34 伺服器缺口與硬編碼盤點（Phase 166–177）
 
-> **本文件怎麼讀**（2026-12-12 `#149` 整理）
+> **本文件怎麼讀**（2026-12-12 `#150` 整理）
 >
-> - 本文件為 Phase 166–177「缺口與硬編碼盤點」**主體**（§範圍與結論、§逐項追蹤 38 項審查清單、§Phase 166–177 驗證、§後續完成條件）。逐輪「同題再驗」歷史紀錄（第九輪 2026-12-11 → 第七十一輪 `#149`）已整體移至 [`AUDIT_LOG.md`](./AUDIT_LOG.md) §C（最新一輪在該檔最底）。
-> - **現行狀態先看這裡**（`#149`，2026-12-12）：`bun test` **445 pass／0 fail／2,325,920 expects／12 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）**94.44% line（23,740/25,138）／97.13% function（1,353/1,393）／files＝38**；lcov `DA:0` **1,398 行／20 檔**（不變）；src **36,983 行／39 檔**；test LOC **52,132**。
+> - 本文件為 Phase 166–177「缺口與硬編碼盤點」**主體**（§範圍與結論、§逐項追蹤 38 項審查清單、§Phase 166–177 驗證、§後續完成條件）。逐輪「同題再驗」歷史紀錄（第九輪 2026-12-11 → 第七十二輪 `#150`）已整體移至 [`AUDIT_LOG.md`](./AUDIT_LOG.md) §C（最新一輪在該檔最底）。
+> - **現行狀態先看這裡**（`#150`，2026-12-12）：`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）**94.42% line（23,748/25,152）／97.06% function（1,353/1,394）／files＝38**；lcov `DA:0` **1,404 行／20 檔**（+6＝`server.ts` 新增之超載封包 hook 註冊段，測試環境不可達）；src **37,010 行／39 檔**；test LOC **52,195**；prom 現行 **44** `# TYPE`（11 gauge／33 counter，新增 `bnb_oversized_packets_dropped_total`）。
 > - 現行值總覽見 `docs/EXHAUSTIVE_INVENTORY.md` 統計總覽／§H；歷輪數值（測試數／coverage／冒煙埠／CI run）以 `AUDIT_LOG.md` 各輪段落內紀錄為準（歷史值）。
-> - 本輪（`#149`）另發「殘留待辦收尾」輪：① **TW34 客戶端名稱驗證全面改以 Unicode code point 計數＋CP950 可編碼性拒絕**——`shop.ts` rename（`newName`）、`database.ts renameCharacter` backstop（handler／adminCli 共用）、`login.ts` auto-register／dup-check／TW Beanfun 建立 ×2／標準 register／extended dup-check／extended register、`social.ts` guild check-name／create、`adminCli.ts rename-char`（13 站）；新增 `codePointLength`（`util/text.ts`）；② 全數安全項目已查證（`shop.ts` resell `Number(rawPayoutBig)` 前有 `MAX_U32` 預檢、`requireInt`／IPv4 octets／`/ban` 小時數皆 regex＋isSafeInteger／0..255／clamp 守衛、gift／coupon／market `maxInventoryItems` 已全數傳入），無需變更；③ inline strip 呼叫點維持現狀（見 `docs/AUDIT_LOG.md` §C 第七十一輪裁決）；④ 新增 Phase 227 守衛（`defensive_branches.test.ts` +3 例）——實機冒煙 7/7 PASS（ports `35990`-`35994`／metrics `35996`）。
+> - 本輪（`#150`）另發「靜默丟包可觀測性」輪：**新角度＝全庫 `catch { … return; }` 靜默吞錯掃描＋類缺口閉環**。① **缺口已修**：`ClientSession.send()` 於序列化後 payload > `MAX_RX_PACKET_LEN`（131,070 B）時原先**靜默丟棄且無任何 metric／log**——已新增可選 hook `session.onOversizedPacketDropped(bytes)`（`net/session.ts`），`server.ts` 建立連線時接到 `world.metrics.oversizedPacketsDropped++`＋warn log（`net.packet_too_large_dropped`），新增 **`bnb_oversized_packets_dropped_total`** 指標（prom 恰 **44** `# TYPE`：11 gauge／33 counter）；同類缺口全庫再掃 **0 命中**（其餘靜默吞錯皆為 close-race／best-effort 回滾／bool 旗標等有界且預期之窄化路徑，已逐一人工覆核）。② **新增 Phase 228 守衛**（`defensive_branches.test.ts` +3 例：hook 恰收到 140,000 序列化位元組且 `socket.write` 從不呼叫、正常小封包不觸發 hook、hook 自身丟錯不得帶倒 session）。**實機冒煙 7/7 PASS**（ports `36000`-`36004`／metrics `36006`）。
 
 ## 範圍與結論
 
@@ -162,9 +162,9 @@
 3. AI 特殊獎勵與原版目錄需先確定可信內容／得獎規則；不以任意發幣或假商品填補空缺。
 4. 若要求公開多人營運等級反作弊與可用性，另行設計權威戰鬥、負載／復原測試，不把事件轉送層誤標為完整模擬器。
 
-## 逐輪再驗紀錄（#108–#149）
+## 逐輪再驗紀錄（#108–#150）
 
-歷次逐輪再驗完整段落（第九輪 2026-12-11 → 第七十一輪 2026-12-12 `#149`）已整體移至
-[`AUDIT_LOG.md`](./AUDIT_LOG.md) §C；最新一輪為 `#149` 第七十一輪（2026-12-12）。
+歷次逐輪再驗完整段落（第九輪 2026-12-11 → 第七十二輪 2026-12-12 `#150`）已整體移至
+[`AUDIT_LOG.md`](./AUDIT_LOG.md) §C；最新一輪為 `#150` 第七十二輪（2026-12-12）。
 現行驗證數值見 [`README.md`](../README.md) 現況段與
 [`docs/EXHAUSTIVE_INVENTORY.md`](./EXHAUSTIVE_INVENTORY.md) 統計總覽／§H。

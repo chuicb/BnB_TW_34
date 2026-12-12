@@ -28413,7 +28413,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(prom).toContain("bnb_udp_probe_replies_total 0");
       expect(prom).toContain("bnb_udp_probe_throttled_total 0");
       expect(prom).toContain("bnb_udp_socket_errors_total 0");
-      expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(32);
+      expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(33);
 
       // pruneRateLimitTrackers clears expired lastSquareRoomByCharId
       srv102.world.pruneRateLimitTrackers(Date.now() + 120_000);
@@ -28648,7 +28648,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       // Prometheus exposes bnb_write_rate_limited_total (24 total counters) & pruneRateLimitTrackers clears map
       const prom = srv103.world.formatPrometheusMetrics();
       expect(prom).toContain("bnb_write_rate_limited_total 6");
-      expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(32);
+      expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(33);
       expect(srv103.world.writeAttemptsByAccount.size).toBe(2);
       srv103.world.pruneRateLimitTrackers(Date.now() + 120_000);
       expect(srv103.world.writeAttemptsByAccount.size).toBe(0);
@@ -45282,10 +45282,10 @@ describe("UDP operational caps, capacity gauges & probe malformed counter (Phase
     expect(prom).toContain("# TYPE bnb_udp_relay_peers gauge");
     expect(prom).toContain("# TYPE bnb_udp_probe_tracked_ips gauge");
     expect(prom).toContain("# TYPE bnb_udp_probe_malformed_total counter");
-    // 32 counters (# TYPE bnb_*_total) and 11 gauges overall
-    expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(32);
+    // 33 counters (# TYPE bnb_*_total) and 11 gauges overall
+    expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(33);
     expect((prom.match(/# TYPE bnb_[a-z0-9_]+ gauge/g) ?? []).length).toBe(11);
-    expect((prom.match(/# TYPE bnb_[a-z0-9_]+/g) ?? []).length).toBe(43);
+    expect((prom.match(/# TYPE bnb_[a-z0-9_]+/g) ?? []).length).toBe(44);
   });
 });
 

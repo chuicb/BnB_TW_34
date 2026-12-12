@@ -13,6 +13,7 @@ import { channelWireIdentity, findChannelByWireIdentity } from "../src/codec/cha
 import { ClientFrameCodec, ServerFrameCodec, FramingError, LEN_MASK_16 } from "../src/crypto/framing.ts";
 import { normIp, parseIpv4Octets } from "../src/util/net.ts";
 import { tallyChannelUsers } from "../src/state/world.ts";
+import { ClientSession } from "../src/net/session.ts";
 import { codePointLength, stripControlChars, containsControlChars, TW34_NAME_MAX } from "../src/util/text.ts";
 import { hasUnencodableCp950 } from "../src/codec/cp950.ts";
 import { createLogger } from "../src/util/logger.ts";
@@ -601,5 +602,67 @@ describe("Phase 227: TW34 client-name validation — code points vs UTF-16 units
     expect(hasUnencodableCp950("😀")).toBe(true); // U+1F600 is not representable
     expect(hasUnencodableCp950("简体")).toBe(true); // simplified CJK outside Big5/CP950
     expect(containsControlChars("a\x00b")).toBe(true); // control chars caught by the sibling helper
+  });
+});
+
+describe("Phase 228: oversized S->C packets are dropped loudly, never silently", () => {
+  test("send() fires onOversizedPacketDropped exactly once with the serialized length and never throws nor writes", () => {
+    const writes: number[] = [];
+    const fakeSocket = {
+      remoteAddress: "127.0.0.1:1",
+      write(bytes: Uint8Array): number {
+        writes.push(bytes.length);
+        return bytes.length;
+      },
+      end(): void {},
+    } as unknown as ConstructorParameters<typeof ClientSession>[1];
+    const session = new ClientSession("channel", fakeSocket, 0);
+    const seen: number[] = [];
+    session.onOversizedPacketDropped = (bytes) => {
+      seen.push(bytes);
+    };
+    const w = new PacketWriter(3);
+    w.raw(new Uint8Array(140_000)); // plain 140 KB payload — exceeds MAX_RX_PACKET_LEN (131,070 B)
+    expect(() => session.send(w)).not.toThrow();
+    expect(seen).toEqual([140_000]); // exact serialized length reported to the hook
+    expect(writes).toEqual([]); // socket.write never called for the oversized frame
+    expect(session.closed).toBe(false); // session stays alive; only the packet is dropped
+  });
+
+  test("send() encodes undersized payloads normally and never fires the oversized hook", () => {
+    const writes: number[] = [];
+    const fakeSocket = {
+      remoteAddress: "127.0.0.1:1",
+      write(bytes: Uint8Array): number {
+        writes.push(bytes.length);
+        return bytes.length;
+      },
+      end(): void {},
+    } as unknown as ConstructorParameters<typeof ClientSession>[1];
+    const session = new ClientSession("login", fakeSocket, 0);
+    const seen: number[] = [];
+    session.onOversizedPacketDropped = (bytes) => {
+      seen.push(bytes);
+    };
+    session.send(PacketWriter.withOpcode(3, 3).u8(1)); // tiny CSeq payload
+    expect(seen).toEqual([]);
+    expect(writes.length).toBe(1); // frame was transmitted
+  });
+
+  test("send() swallows a throwing oversized-packet hook instead of taking the session down", () => {
+    const fakeSocket = {
+      remoteAddress: "127.0.0.1:1",
+      write(_bytes: Uint8Array): number {
+        return 0; // never reached: the frame fails the size check first
+      },
+      end(): void {},
+    } as unknown as ConstructorParameters<typeof ClientSession>[1];
+    const session = new ClientSession("square", fakeSocket, 0);
+    session.onOversizedPacketDropped = () => {
+      throw new Error("hook exploded");
+    };
+    const w = new PacketWriter(3);
+    w.raw(new Uint8Array(140_000));
+    expect(() => session.send(w)).not.toThrow();
   });
 });

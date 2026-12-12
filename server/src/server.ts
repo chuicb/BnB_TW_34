@@ -181,6 +181,14 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
               }
             });
           });
+          session.onOversizedPacketDropped = (bytes) => {
+            world.metrics.oversizedPacketsDropped++;
+            world.logger.warn("net.packet_too_large_dropped", {
+              service,
+              sessionId: session.id,
+              bytes,
+            });
+          };
           socket.data = { session };
           world.sessions.add(session);
           session.sendConnect(newSessionKey, service === "login" ? config.motd : "");
