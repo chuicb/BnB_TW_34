@@ -706,3 +706,22 @@
 - **authTokens 順手驗證**：`revokeAuthTokensForAccount`／`closeDuplicateServiceSessions` 皆先 `removeSession` 再 `socket.end()`（teardown 順序正確，杜絕 self-closing 競態）。
 
 **結論：0 新問題／0 src／0 test 變更**。**驗證**：本文档＋`EXHAUSTIVE_INVENTORY`#135 row＋`md` 審計 17 files／1,134＋rows／**0 broken links**；**實機冒煙 7/7 PASS**（全新臨時實例 ports `20990`-`20995`／metrics `21000`；token 下 anon `/metrics` **401**；anon `/health` **200**（36 B）；Bearer prom 恰 **43** `# TYPE`；SIGTERM 乾淨停機＋子進程補 TERM；埠全關、臨時 DB `0600` 已刪）。**CI**：`aff54ba` → run **48953783415 success**；backfill `7ccc043` → run **48954079122 success**（backfill 本身即終端態，不再回填——終止遞迴）。**未竟項（環境限制，不宣稱完成）**：Windows 實機 CA.exe 端對端／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM `C→S 325`。
+
+## 第五十八輪跨服務 opcode 作用域（2026-12-12 本輪；`#136`）
+
+**背景**：使用者再次指示同題盤點。**新角度＝cross-service opcode scope 完整性（router gate 機械閉環）**——逐一手工核對並將結論固化為機械守衛。
+
+- **① `isOpcodeAllowedForService` 全語義重導**（`src/handlers/router.ts:37-52`）：login 白名單（30 個 opcode、`continue`-式 default-deny）；`LOGIN_ONLY_OPCODES`（2/3/4/31/34/35）在任何非 login 服務**直接拒絕**；channel＝`opcode !== 37 && !SQUARE_ONLY_OPCODES`（default-allow 而排除 shop 交接 37 與方塊服務）；shop＝hq（排除 388/389 與 `74..199` 全部——`105/106` 除外）；square＝hq（排除 `37/388` 與 `74..199`——`76`（PK 房間）與 `105/106` 除外）。
+- **② 235 unique case 逐一核對：0 dead case**（每個 switch 分支在 ≥1 socket 可達；實測腳本重導四個 Set＋case 清單遍歷四服務）。
+- **③ `LOGIN_ONLY ⊆ LOGIN_SERVICE`** ✓（login socket 自己接受這些 opcode，其餘服務全擋）。
+- **④ `SQUARE_ONLY_OPCODES ∩ LOGIN_SERVICE_OPCODES ＝ ∅`** ✓（交接職權分離）。
+- **⑤ PRE_AUTH_OPCODES（27 個）全有 switch 分支**（7/11/32/33/39/45/46/264/312/358/359/363/365/378/384/385/386/387/394 皆 no-op 遙測，附 TW/KR/CN 區域與 HasFlag 註解、零狀態變更）。
+- **⑥ LOGIN_ONLY 憑證 opcode 不可達**（channel/shop/square 皆 `return false` 早於 switch）。
+- **⑦ 實作忠實度斷言（Phase 207 核心）**：router.ts **9 個 gate snippet 原站位存在**斷言——**直接注入** `return LOGIN_SERVICE_OPCODES.has(opcode) || SQUARE_ONLY_OPCODES.has(opcode)`（SQUARE→login 洩漏）→ Phase 207 **FAIL** → 還原 → **PASS**。
+- **⑧ 預認證安全性核對**：**C→S 37 shop 交接**＝login-issued 31-bit CSPRNG authKey＋`getValidAuthToken`（TTL 24h）＋`ban_until` 重查＋duplicate-token session 清理＋**all-or-nothing**（未達門檻全拒，無半殘寫入）；**C→S 6 session re-auth** 同型安全；**C→S 0/13/29/394** 安全（ping／crash-dump discard／secondary-auth（login-only pre-auth，channel/shop/square 皆拒））。
+- **⑨ 預認證 handler 全速率限制**：`allowDupCheckForIp`／`allowRegisterForIp`／`isLoginRateLimited`／`recordLoginFailure`（皆 IP 滑動窗＋`setBoundedIpWindow` 有界＋`MAX_IP_RATE_TRACKERS` 淘汰＋`authRateLimited` metric）——**帳號枚舉/撞庫/註冊洪水面有界**。
+- **⑩ UDP relay 核對**：MSG_TRUNC 偵測＋`11..MAX_UDP_DATAGRAM_BYTES`＋MTUDP frame decode＋**雙端 authToken 校驗**＋TCP session IP 匹配（`getActiveSessionsByAuthKey`＋`normIp`）＋**同房間約束**（`findRoomForSessionIp`）＋`peersByAuthKey` TTL sweep（`udpRelayPeerTtlMs`／`udpRelayPeerSweepIntervalMs` 外部化）——**中繼濫用面有界**。
+- **⑪ Argon2id dummy-hash 時序均衡**（前輪已驗，re-verified）：無論帳號存在與否皆計算一次 argon2id，`401`/錯誤回應路徑恆定。
+- **⑫ 結論：router pre-auth／跨服務作用域面 0 缺陷；src 零變更**；**新增 Phase 207 守衛**（`tests/protocol_inventory.test.ts` +103 行：re-derived closure（dead-case／LOGIN_ONLY／SQUARE_ONLY／PRE_AUTH）＋fidelity snippets＋16 個 per-service 語義探針）。**318 pass / 79,284 expects / 4 檔**（＋1 test／＋112 expects）；coverage 不變（**92.91% line／96.03% function／files＝38**）；src LOC **36,907**／test LOC **49,757→49,860**／e2e **46,687**。**實機冒煙 7/7 PASS**（全新臨時實例 ports `21990`-`21995`／metrics `22000`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`）。**CI**（commit 待回填）。**未竟項不變**：Windows CA.exe E2E／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM——如實標註**不宣稱完成**。
+
+**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #136 戳、`EXHAUSTIVE_INVENTORY` line 5／新增 #136 row／§H 測試列／§FK 值。
