@@ -13,6 +13,7 @@ import { PERMANENT_BAN_SENTINEL_MS } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import { foldAsciiLower, type WorldState } from "../state/world.ts";
 import { sendFullInventory } from "./login.ts";
+import { MAX_BROADCAST_TEXT_LEN, MAX_CHAT_TEXT_LEN, MAX_TARGET_NAME_LEN } from "../util/text.ts";
 
 // Cooldown windows are read dynamically from `world.config.rateLimits`.
 
@@ -35,7 +36,7 @@ export function handlePublicChat(world: WorldState, session: ClientSession, r: P
   const lineCount = Math.min(4, Math.max(0, r.u8()));
   const lines: string[] = [];
   for (let i = 0; i < lineCount && r.remaining >= 2; i++) {
-    const trimmed = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200)).trim();
+    const trimmed = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, MAX_CHAT_TEXT_LEN)).trim();
     if (trimmed) lines.push(trimmed);
   }
   if (lines.length === 0) return;
@@ -59,7 +60,7 @@ export function handleTeamChat(world: WorldState, session: ClientSession, r: Pac
   if (!room || room.kind === "exchange" || room.kind === "chatting") return;
   const mySlot = room.slots[session.slotIdx];
   if (!mySlot || mySlot.state !== "player" || mySlot.session !== session) return;
-  const msg = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
+  const msg = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_CHAT_TEXT_LEN));
   if (!msg) return;
   if (!world.allowChatBurst(p.account.id)) return;
 
@@ -80,9 +81,9 @@ export function handleTeamChat(world: WorldState, session: ClientSession, r: Pac
 export function handleWhisper(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || !world.isActiveGameplaySession(session) || r.remaining < 4) return;
-  const targetName = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32);
+  const targetName = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_TARGET_NAME_LEN);
   if (r.remaining < 2) return;
-  const message = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200)).trim();
+  const message = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, MAX_CHAT_TEXT_LEN)).trim();
   if (!targetName || !message) return;
   if (!world.allowChatBurst(p.account.id)) return;
 
@@ -137,7 +138,7 @@ export function handleGuildChat(world: WorldState, session: ClientSession, r: Pa
   const lineCount = r.remaining >= 1 ? r.u8() : 0;
   const lines: string[] = [];
   for (let i = 0; i < Math.min(4, lineCount) && r.remaining >= 2; i++) {
-    const clean = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
+    const clean = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_CHAT_TEXT_LEN));
     if (clean) lines.push(clean);
   }
   if (lines.length === 0) return;
@@ -345,13 +346,13 @@ export function handleSaveProfile(world: WorldState, session: ClientSession, r: 
   if (r.remaining < 1) return;
   const gender = r.u8() === 1 ? 1 : 0;
   if (r.remaining < 2) return;
-  const region = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32));
+  const region = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_TARGET_NAME_LEN));
   if (r.remaining < 1) return;
   r.u8(); // flag
   if (r.remaining < 2) return;
   const email = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64);
   if (r.remaining < 2) return;
-  const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
+  const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_CHAT_TEXT_LEN));
   if (!world.allowMemoBurst(p.account.id)) return;
   const cur = p.character;
   if (cur.gender !== gender || cur.region !== region || cur.email !== email || cur.intro !== intro) {
@@ -566,7 +567,7 @@ export function handleReportPlayer(world: WorldState, session: ClientSession, r:
     return;
   }
   if (!world.allowWriteBurst(p.account.id)) return;
-  const targetName = r.remaining >= 2 ? r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32) : "";
+  const targetName = r.remaining >= 2 ? r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_TARGET_NAME_LEN) : "";
   const reasonCode = r.remaining >= 2 ? r.u16() : r.remaining >= 1 ? r.u8() : 0;
   const subCode = r.remaining >= 1 ? r.u8() : 0;
   const description = r.remaining >= 2 ? r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 400) : "";
@@ -681,7 +682,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
       sendSystemNotice(session, "用法：/cash <正整數>");
     }
   } else if (cmd === "/notice") {
-    const cleanNotice = args.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 240);
+    const cleanNotice = args.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_BROADCAST_TEXT_LEN);
     if (cleanNotice) {
       let recipients = 0;
       for (const s of world.sessions) {

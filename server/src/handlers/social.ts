@@ -55,6 +55,7 @@ import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import type { AuthenticatedPlayer, ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
 import { pushShopLucci } from "./common.ts";
+import { MAX_CHAT_TEXT_LEN, MAX_MEMO_BODY_LEN, MAX_TARGET_NAME_LEN } from "../util/text.ts";
 
 /**
  * Resolve the acting local player on a 1P/2P session from a client-supplied nickname.
@@ -140,9 +141,9 @@ export function handleSendMemo(world: WorldState, session: ClientSession, r: Pac
   const resolved = resolveSessionPlayerByNick(session, senderNick);
   if (!resolved || r.remaining < 4) return;
   const p = resolved.player;
-  const receiverName = r.str().trim().slice(0, 32);
+  const receiverName = r.str().trim().slice(0, MAX_TARGET_NAME_LEN);
   if (r.remaining < 2) return;
-  const body = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 300));
+  const body = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_MEMO_BODY_LEN));
 
   const w = PacketWriter.withOpcode(242, 3);
   // sub_49C1ED L61: codes start at 10 (10=MessageSuccess, 11=WrongIDForSMS, 12=CannotSendMsgMySelf, 13=WrongLengthSMS, 14=BoxFull, 17=NoLucci)
@@ -636,9 +637,9 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
   if (!world.allowWriteBurst(p.account.id)) return;
   const guildName = r.str().trim();
   if (r.remaining < 4) return;
-  const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
+  const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_CHAT_TEXT_LEN));
   if (r.remaining < 2) return;
-  const notice = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
+  const notice = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_CHAT_TEXT_LEN));
   const tag =
     r.remaining >= 2 ? world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 12)) : "";
   const optMark = r.remaining >= 4 ? r.u32() : 0;
@@ -940,7 +941,7 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
       sendReply(false);
       return;
     }
-    cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 300));
+    cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_MEMO_BODY_LEN));
     if (cleanBody.length === 0) {
       sendReply(false);
       return;
@@ -1387,13 +1388,13 @@ export function handleGuildUpdateSettings(world: WorldState, session: ClientSess
     return;
   }
   const joinMode = Math.min(2, r.u8());
-  const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
+  const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_CHAT_TEXT_LEN));
   if (r.remaining < 6) {
     sendFail();
     return;
   }
   const minLevel = Math.min(999, r.u32());
-  const notice = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
+  const notice = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_CHAT_TEXT_LEN));
 
   const cached = findCachedSessionPlayerByGuild(session, guildId, true);
   const cachedOfficer =

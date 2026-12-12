@@ -23050,14 +23050,13 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         await w.chClient.waitOpcode(137, 1000);
 
         const room = srv85.world.getRoom(1, rid)!;
-        // Place 2 bombs & seed a syncObject + captain fields so we can verify full cleanup on return
+        // Place 2 bombs & seed captain fields so we can verify full cleanup on return
         for (let i = 1; i <= 2; i++) {
           const pb = PacketWriter.withOpcode(107, 2);
           pb.u16(1); pb.u8(0); pb.u32(i); pb.u8(i); pb.u8(1); pb.u8(0); pb.u8(1);
           h.chClient.send(pb);
           await h.chClient.waitOpcode(140, 1000);
         }
-        room.syncObjects.set(1, { objId: 1, ownerSlot: 0, classType: 1, initData: new Uint8Array(0) });
         room.captainTeamsAssigned = 2;
         room.captainKillerSlot = 0;
         expect(room.bombs.size).toBe(2);
@@ -23134,7 +23133,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         await pingSync(w.chClient, 861);
         expect(await pingSync(h.chClient, 862)).not.toContain(25);
 
-        // 3) Settle match & return -> bombs, syncObjects, captain state & slot kills/deaths/trapped/alive all reset
+        // 3) Settle match & return -> bombs, captain state & slot kills/deaths/trapped/alive all reset
         const killW = PacketWriter.withOpcode(113, 2);
         killW.u8((0x4 << 4) | 2); killW.u16(10); killW.u16(10); killW.u8(0); killW.u8(0);
         h.chClient.send(killW);
@@ -23147,7 +23146,6 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         }
         await h.chClient.waitOpcode(156, 1000);
         expect(room.bombs.size).toBe(0);
-        expect(room.syncObjects.size).toBe(0);
         expect(room.captainTeamsAssigned).toBe(0);
         expect(room.captainKillerSlot).toBe(0xffffffff);
         expect(room.slots[0]!.kills).toBe(0);

@@ -13,6 +13,7 @@ import {
 } from "../codec/structs.ts";
 import { DEFAULT_STARTER_ITEMS } from "../config.ts";
 import { readFileCappedSync, MAX_TEXT_FILE_BYTES } from "../util/file.ts";
+import { TW34_NAME_MAX } from "../util/text.ts";
 
 export const MAX_U32 = 0xffffffff;
 /** Current SQLite schema/migration version recorded in `schema_meta(key='schema_version')`. */
@@ -529,7 +530,7 @@ export class GameDatabase {
   }
 
   private allocateUniqueNickname(base: string, accountId: number): string {
-    const clean = base.trim().slice(0, 24) || `user${accountId}`;
+    const clean = base.trim().slice(0, TW34_NAME_MAX) || `user${accountId}`;
     if (!this.isNicknameTaken(clean)) return clean;
     for (let attempt = 0; attempt < 32; attempt++) {
       const suffix = attempt === 0 ? `_${accountId}` : `_${accountId}_${attempt}`;
@@ -541,7 +542,7 @@ export class GameDatabase {
     // Now draw bounded random candidates (CSPRNG, no clock dependence) and verify each one.
     for (let attempt = 0; attempt < 16; attempt++) {
       const rand = crypto.getRandomValues(new Uint32Array(1))[0]!.toString(36).padStart(7, "0").slice(-7);
-      const cand = `u${accountId}_${rand}`.slice(0, 24);
+      const cand = `u${accountId}_${rand}`.slice(0, TW34_NAME_MAX);
       if (!this.isNicknameTaken(cand)) return cand;
     }
     throw new Error(`Unable to allocate a unique nickname for account #${accountId}`);

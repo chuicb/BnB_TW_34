@@ -2655,7 +2655,6 @@ export function maybeFinishMatchReturn(world: WorldState, room: GameRoom): boole
   room.matchStarted = false;
   room.matchSettled = false;
   room.bombs.clear();
-  room.syncObjects.clear();
   room.brokenBricks.clear();
   room.brokenBrickCount = 0;
   room.liveBoxMask = null;

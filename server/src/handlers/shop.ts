@@ -59,6 +59,7 @@ import {
   syncSiblingInventory,
   syncSiblingMacros,
 } from "./login.ts";
+import { MAX_CHAT_TEXT_LEN, MAX_TARGET_NAME_LEN } from "../util/text.ts";
 
 /** True when a catalog item is a custom user-title ticket (`category === 36` or `role === "title_ticket"`). */
 export function isTitleTicketDef(def: { category: number; role?: string } | undefined): boolean {
@@ -132,10 +133,10 @@ export function syncCharacterCustomTitle(
   let nextTitle = "";
   let nextStyle = 0;
   if (bestEquipped) {
-    nextTitle = bestEquipped.row.custom_text.trim().slice(0, 32);
+    nextTitle = bestEquipped.row.custom_text.trim().slice(0, MAX_TARGET_NAME_LEN);
     nextStyle = bestEquipped.style;
   } else if (opts?.preferTitle && opts.preferTitle.trim().length > 0) {
-    nextTitle = opts.preferTitle.trim().slice(0, 32);
+    nextTitle = opts.preferTitle.trim().slice(0, MAX_TARGET_NAME_LEN);
     nextStyle = Math.max(1, (opts.preferStyle ?? 1) & 0xff);
   } else if (opts?.onlyIfNoMatchingTicket) {
     if (ch.custom_title.length === 0 || hasMatchingUnexpired) return false;
@@ -279,7 +280,7 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
   let customTitle = "";
   let guildMark = 0;
   if (isTitleTicketDef(def) && r.remaining >= 2) {
-    customTitle = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 32));
+    customTitle = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_TARGET_NAME_LEN));
   } else if (def.category === 38 && r.remaining >= 4) {
     r.u32();
   } else if (def.category === 39 && r.remaining >= 4) {
@@ -928,7 +929,7 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
     return;
   }
   const code = r.str().trim().slice(0, 64);
-  const targetName = r.remaining >= 2 ? r.str().trim().slice(0, 32) : "";
+  const targetName = r.remaining >= 2 ? r.str().trim().slice(0, MAX_TARGET_NAME_LEN) : "";
   const target = targetName ? world.db.getCharacterByNickname(targetName) : p.character;
   const w = PacketWriter.withOpcode(205, 3);
   if (!target) {
@@ -1453,7 +1454,7 @@ export function handleQueryTargetWardrobe(world: WorldState, session: ClientSess
 export function handleUpdateIntro(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 3) return;
   const playerIdx = r.u8();
-  const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200));
+  const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_CHAT_TEXT_LEN));
   const p = session.players[playerIdx];
   if (!p || p.character.intro === intro) return;
   if (!world.allowMemoBurst(p.account.id)) return;

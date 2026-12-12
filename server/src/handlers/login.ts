@@ -38,6 +38,7 @@ import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import { type InventoryRow, isInventoryEquipped, isInventoryExpired, PERMANENT_BAN_THRESHOLD_MS } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import { foldAsciiLower, type WorldState } from "../state/world.ts";
+import { MAX_PASSWORD_LEN, MAX_TARGET_NAME_LEN, TW34_NAME_MAX } from "../util/text.ts";
 import { normIp } from "../util/net.ts";
 import { sanitizeTwV34CharId, sendSystemNotice } from "./common.ts";
 import { sendRoomListPage } from "./lobby.ts";
@@ -241,10 +242,9 @@ export async function handleLoginAuth(
 
   // Verify ALL credentials first before kicking duplicate sessions or issuing authTokens,
   // so a failed 2P Player-2 login never leaks Player-1's token or kicks Player-1's live session.
-  const MAX_PASSWORD_LEN = 128;
   // Validate syntax for all credentials up front so a malformed 2P entry never auto-registers 1P first.
   for (const c of creds) {
-    if (!c.username || c.username.length > 32 || /[\x00-\x1f\x7f]/.test(c.username) || c.password.length > MAX_PASSWORD_LEN) {
+    if (!c.username || c.username.length > MAX_TARGET_NAME_LEN || /[\x00-\x1f\x7f]/.test(c.username) || c.password.length > MAX_PASSWORD_LEN) {
       recordLoginFailure(world, clientIp, Date.now());
       sendLoginFail(session, 1); // ErrLoginNotRegistered
       return;
@@ -257,7 +257,7 @@ export async function handleLoginAuth(
   if (world.config.autoRegister) {
     for (const c of creds) {
       if (
-        c.username.length <= 24 &&
+        c.username.length <= TW34_NAME_MAX &&
         c.password.length >= world.config.minPasswordLength &&
         !world.containsFilteredWord(c.username) &&
         world.db.findAccountByUsername(c.username) === null
@@ -480,7 +480,7 @@ export function handleCheckDuplicate(world: WorldState, session: ClientSession, 
   const taken =
     !allowDupCheckForIp(world, clientIp, Date.now()) ||
     name.length === 0 ||
-    name.length > 24 ||
+    name.length > TW34_NAME_MAX ||
     /[\x00-\x1f\x7f]/.test(name) ||
     world.containsFilteredWord(name) ||
     world.db.findAccountByUsername(name) !== null ||
@@ -506,14 +506,14 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
         const g1 = r.remaining >= 1 ? r.u8() : 0xff;
         let n2 = "";
         let g2 = 0;
-        let validTw = n1.length > 0 && n1.length <= 24 && !/[\x00-\x1f\x7f]/.test(n1) && g1 <= 1;
+        let validTw = n1.length > 0 && n1.length <= TW34_NAME_MAX && !/[\x00-\x1f\x7f]/.test(n1) && g1 <= 1;
         if (validTw && mode === 2) {
           if (r.remaining >= 3) {
             n2 = r.str().trim();
             g2 = r.remaining >= 1 ? r.u8() : 0xff;
             validTw =
               n2.length > 0 &&
-              n2.length <= 24 &&
+              n2.length <= TW34_NAME_MAX &&
               !/[\x00-\x1f\x7f]/.test(n2) &&
               g2 <= 1;
           } else {
@@ -686,8 +686,8 @@ export async function handleRegister(world: WorldState, session: ClientSession, 
   if (
     !id ||
     pwd.length < world.config.minPasswordLength ||
-    id.length > 24 ||
-    pwd.length > 128 ||
+    id.length > TW34_NAME_MAX ||
+    pwd.length > MAX_PASSWORD_LEN ||
     /[\x00-\x1f\x7f]/.test(id) ||
     world.containsFilteredWord(id) ||
     !allowDupCheckForIp(world, clientIp, nowReg) ||
@@ -754,9 +754,9 @@ export async function handleSecondaryAuth(
   if (
     !username ||
     !password ||
-    username.length > 32 ||
+    username.length > MAX_TARGET_NAME_LEN ||
     /[\x00-\x1f\x7f]/.test(username) ||
-    password.length > 128
+    password.length > MAX_PASSWORD_LEN
   ) {
     sendCode(7); // NCFailed
     return;
@@ -790,7 +790,7 @@ export function handleExtCheckDuplicate(world: WorldState, session: ClientSessio
   const taken =
     !allowDupCheckForIp(world, clientIp, Date.now()) ||
     value.length === 0 ||
-    value.length > 24 ||
+    value.length > TW34_NAME_MAX ||
     /[\x00-\x1f\x7f]/.test(value) ||
     world.containsFilteredWord(value) ||
     world.db.findAccountByUsername(value) !== null ||
@@ -815,8 +815,8 @@ export async function handleExtRegister(world: WorldState, session: ClientSessio
   if (
     !id ||
     pwd.length < world.config.minPasswordLength ||
-    id.length > 24 ||
-    pwd.length > 128 ||
+    id.length > TW34_NAME_MAX ||
+    pwd.length > MAX_PASSWORD_LEN ||
     /[\x00-\x1f\x7f]/.test(id) ||
     world.containsFilteredWord(id) ||
     !allowDupCheckForIp(world, clientIp, nowExt) ||
@@ -866,7 +866,7 @@ export async function handleChangePassword(
     return;
   }
   const formatOk =
-    newPwd.length >= world.config.minPasswordLength && newPwd.length <= 128 && oldPwd.length <= 128;
+    newPwd.length >= world.config.minPasswordLength && newPwd.length <= MAX_PASSWORD_LEN && oldPwd.length <= MAX_PASSWORD_LEN;
   if (!formatOk) {
     if (!world.allowQueryBurst(p.account.id, now)) return;
     const w = PacketWriter.withOpcode(37, 3);
