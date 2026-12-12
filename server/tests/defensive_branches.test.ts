@@ -307,6 +307,7 @@ describe("Phase 217: config & catalog validation branches", () => {
         udpRelayPeerTtlMs: Number.NaN,
         udpRelayPeerSweepIntervalMs: Number.NaN,
         maxUdpProbeIpTrackers: Number.NaN,
+        udpProbeSweepIntervalMs: Number.NaN,
       },
     });
     expect(cfg.rateLimits.maxUdpProbePacketsPerSec).toBe(DEFAULT_RATE_LIMIT_CONFIG.maxUdpProbePacketsPerSec);
@@ -314,6 +315,7 @@ describe("Phase 217: config & catalog validation branches", () => {
     expect(cfg.rateLimits.udpRelayPeerTtlMs).toBe(DEFAULT_RATE_LIMIT_CONFIG.udpRelayPeerTtlMs);
     expect(cfg.rateLimits.udpRelayPeerSweepIntervalMs).toBe(DEFAULT_RATE_LIMIT_CONFIG.udpRelayPeerSweepIntervalMs);
     expect(cfg.rateLimits.maxUdpProbeIpTrackers).toBe(DEFAULT_RATE_LIMIT_CONFIG.maxUdpProbeIpTrackers);
+    expect(cfg.rateLimits.udpProbeSweepIntervalMs).toBe(DEFAULT_RATE_LIMIT_CONFIG.udpProbeSweepIntervalMs);
   });
 
   test("getShopItemIdsByRole returns the guild-mark shop ticket ids", () => {

@@ -4,6 +4,9 @@
  * Verified directly against CA.exe TW v34 (see docs/packets/08_UDP_P2P_AND_SYNC.md):
  *   Frame layout:      [u8 frameLen (= N + 1)][payload (N bytes)][u8 CRC8(0, frame[0..N])]
  *   Login probe:       C->S  03 00 05 a6   ->   S->C  03 00 02 b3
+ *                      (a well-formed probe is exactly u16_BE(5) = 2 payload bytes; the client
+ *                      sends exactly that — sub_5CADEE via sub_6F2620 — so longer op=5 prefixes
+ *                      are ignored, not answered)
  *   Relay C->Relay:    MTUDPBase frame wrapping [u32_be srcAuthKey][u32_be dstAuthKey][innerPayload]
  *                      (CUDPPeer::sub_675A06 via sub_6F2630 big-endian + sub_71E510 outer MTUDPBase)
  *   Relay Relay->C:    MTUDPBase frame wrapping [innerPayload] (8-byte routing header stripped,
@@ -95,21 +98,18 @@ const MAX_UDP_DATAGRAM_BYTES = 4096;
 const PROBE_MAX_PPS_PER_IP = 60;
 // A single probe is exactly 4 bytes; allow coalesced datagrams (a few concatenated frames) but bound CRC work.
 const MAX_PROBE_DATAGRAM_BYTES = 256;
-/**
- * Cadence of the unref'd stale-entry sweeper for the per-IP PPS tracker table. The 1-second
- * PPS windows expire constantly, but entries were previously only evicted under insertion
- * pressure at capacity — so the `bnb_udp_probe_tracked_ips` gauge and the table itself
- * accumulated stale source IPs forever. Mirrors the relay's default sweep cadence.
- */
+// Fallback sweep cadence for the standalone (world-less) path. Production wires
+// `rateLimits.udpProbeSweepIntervalMs` through (server.ts); 0 disables the sweeper entirely.
 const PROBE_SWEEP_INTERVAL_MS = 15_000;
 
 /**
  * Start Login UDP Probe responder on loginPort + 1 (default 3839).
  * Replies `03 00 02 b3` whenever a valid `03 00 05 a6` probe arrives. Datagrams may carry coalesced
  * MTUDPBase frames; every valid probe frame is served once, each charging the bounded per-IP PPS budget
- * (`60/s` default) to prevent UDP reflection/amplification floods.
- * A periodic sweeper (`PROBE_SWEEP_INTERVAL_MS`, unref'd) drops expired 1-second windows so the
- * tracker table and the `bnb_udp_probe_tracked_ips` gauge reflect live source IPs.
+ * (`60/s` default) to prevent UDP reflection/amplification floods. A well-formed probe is exactly
+ * `u16_BE(5)`; `op === 5` frames with any other payload length are ignored (never amplified).
+ * A periodic sweeper (default `rateLimits.udpProbeSweepIntervalMs` = 15 s, unref'd; `0` disables) drops
+ * expired 1-second windows so the tracker table and the `bnb_udp_probe_tracked_ips` gauge reflect live source IPs.
  */
 export async function startLoginUdpProbe(
   hostname: string,
@@ -156,7 +156,10 @@ export async function startLoginUdpProbe(
           countMalformed();
         }
         for (const payload of decoded.frames) {
-          if (payload.length < 2) continue;
+          // A well-formed login probe is exactly u16_BE(5) = 2 payload bytes (sub_5CADEE sends
+          // nothing else). An op=5 prefix with any other payload length is not a probe:
+          // silently ignore it (never reply to unverifiable junk, never count as malformed).
+          if (payload.length !== 2) continue;
           const op = (payload[0]! << 8) | payload[1]!;
           if (op !== 5) continue;
           if (maxPpsPerIp > 0) {

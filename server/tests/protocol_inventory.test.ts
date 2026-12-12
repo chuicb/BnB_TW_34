@@ -229,7 +229,7 @@ test("Phase 189: config.example.json is fully inside the ALLOWED_* whitelists", 
   expect(parseSet("ALLOWED_SERVER_KEYS").size).toBe(34);
   expect(parseSet("ALLOWED_ECONOMY_KEYS").size).toBe(40);
   expect(parseSet("ALLOWED_SETTLEMENT_KEYS").size).toBe(19);
-  expect(parseSet("ALLOWED_RATE_LIMIT_KEYS").size).toBe(34);
+  expect(parseSet("ALLOWED_RATE_LIMIT_KEYS").size).toBe(35);
   expect(rootKeys.size).toBe(18);
   // Nested collection entries in the example must also be whitelist-clean.
   const entrySets: Array<[string, string]> = [

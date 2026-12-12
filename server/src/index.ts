@@ -2,7 +2,7 @@
  * CLI entrypoint for the Crazy Arcade (爆爆王) TW v34 Server Suite.
  */
 
-import { collectInsecureConfigWarnings, findShadowedServerConfigKeys, loadConfig, PROTOCOL_VERSION, type ServerConfig } from "./config.ts";
+import { collectInsecureConfigWarnings, collectLoginUdpPortWarnings, findShadowedServerConfigKeys, loadConfig, PROTOCOL_VERSION, type ServerConfig } from "./config.ts";
 import { startBnbServer } from "./server.ts";
 import { formatUrlHost, isLoopbackHost } from "./util/net.ts";
 
@@ -71,6 +71,15 @@ if (insecureWarnings.length > 0) {
     bindHost: config.bindHost,
     publicIp: config.publicIp,
     warnings: insecureWarnings,
+  });
+}
+
+const loginUdpWarnings = collectLoginUdpPortWarnings(config);
+if (loginUdpWarnings.length > 0) {
+  running.world.logger.warn("login_udp.port_mismatch", {
+    loginPort: config.loginPort,
+    loginUdpPort: config.loginUdpPort,
+    warnings: loginUdpWarnings,
   });
 }
 
