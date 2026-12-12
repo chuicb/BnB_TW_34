@@ -4547,7 +4547,7 @@ server，完畢後再確認是否真的完整且無誤無疑慮並做整理」�
 
 **結論：0 src 變更、0 協定變更、0 行為變更；覆蓋率量化提升
 （DA:0 −81 行／−1 檔；line +1.53pp、function +1.16pp）；docs 全面可讀化重組且內容
-逐 byte 保留；實機冒煙 7/7。** **CI**：commit `待回填` → **CI run 待回填**。
+逐 byte 保留；實機冒煙 7/7。** **CI**：commit `bbb3a84`＋`7e3191a` → **CI run 48979481094 success**（`#147`，head `7e3191a`）。
 
 **文件同步**：README／`server/README.md` 現況段改寫（僅現行值＋連結）、
 FINAL_AUDIT_REPORT／`packets/09` 新增 #147 戳、`EXHAUSTIVE_INVENTORY`
