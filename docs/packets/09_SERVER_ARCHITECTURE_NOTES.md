@@ -1,6 +1,6 @@
 # 09 — 伺服器重寫架構筆記（TypeScript 7.1 + Bun 1.4.5 + SQLite）
 
-> **逐輪稽核戳記已移至 [`../AUDIT_LOG.md`](../AUDIT_LOG.md) §B**（`#82`–`#149`，按時間倒序）。本頁僅保留：H1 說明、Phase 更正註記與第 1–5 節架構筆記。現行驗證數值見 `../../README.md` 與 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 統計總覽／§H。
+> **逐輪稽核戳記已移至 [`../AUDIT_LOG.md`](../AUDIT_LOG.md) §B**（`#82`–`#150`，按時間倒序）。本頁僅保留：H1 說明、Phase 更正註記與第 1–5 節架構筆記。現行驗證數值見 `../../README.md` 與 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 統計總覽／§H。
 
 > **Phase 173 更正：** 下列歷史紀錄中若把 SC 173／182 寫成 `(allocated ItemAttr ID, incoming box ID)` 或將 CS 134
 > 類型界限定為 250，均已被 client sender/receiver 比對推翻；正確為 `(itemType <116, allocated boxId <250)`，見
@@ -755,6 +755,6 @@ server/
       smokeProbe.ts           # 登入/轉服冒煙探測
   tests/
     crypto_codec.test.ts      # 加密/編解碼測試向量
-    e2e_server.test.ts        # E2E（46,611 行，登入→大廳→房間→對戰→商場→拍賣場→廣場；`#120` 現行值）
+    e2e_server.test.ts        # E2E（46,867 行，登入→大廳→房間→對戰→商場→拍賣場→廣場；`#150` 現行值）
     protocol_inventory.test.ts # opcode 盤點對照測試
 ```

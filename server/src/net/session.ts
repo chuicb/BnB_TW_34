@@ -100,6 +100,14 @@ export class ClientSession {
 
   /** Comma-joined unclaimed gift IDs last pushed on C->S 288 -> S->C 204 so a subsequent C->S 288 runs QMark instead of starving it. */
   public lastDeliveredGiftSignature = "";
+  /**
+   * Optional observability hook invoked once per `send()` whose serialized payload exceeded
+   * the S->C Mode-3 17-bit framing cap (MAX_RX_PACKET_LEN = 131,070 B). The packet is dropped
+   * (never transmitted, session stays alive); the hook keeps the drop from being silent.
+   * Wired up by `server.ts` to count `world.metrics.oversizedPacketsDropped` and warn-log.
+   * Tests inject their own hook. The hook must not throw; a throwing hook is swallowed.
+   */
+  public onOversizedPacketDropped: ((serializedBytes: number) => void) | null = null;
 
   /** Client stage tracker for server-side routing hints. */
   public stage:
@@ -167,6 +175,12 @@ export class ClientSession {
       frame = this.codec.encodeServerPacket(writer.toBytes());
     } catch {
       // Guard against oversized payloads (> MAX_RX_PACKET_LEN = 131,070 B) throwing out of broadcasts.
+      // Never drop silently: notify the observability hook (best-effort; a throwing hook is swallowed).
+      try {
+        this.onOversizedPacketDropped?.(writer.length);
+      } catch {
+        // The hook itself failed — the packet is still dropped, and this must never take the session down.
+      }
       return;
     }
     this.writeRaw(frame);
