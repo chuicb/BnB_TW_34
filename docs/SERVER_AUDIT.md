@@ -533,4 +533,4 @@
 - **⑩ 驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **311 pass / 0 fail / 79,079 expects / 4 檔**（+1 test／+8 expects）；`--coverage --coverage-reporter=lcov` 重生 **92.91% line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**（純測試變更，DA 不變）；src LOC **36,907**／test LOC **49,437→49,479**（e2e **46,687**）。
 - **⑪ 實機冒煙 7/7 PASS**（全新臨時實例 ports `19900`-`19904`／metrics `19911`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、4×TCP ver=34（`ssdSync=[192,2,1,51]`）、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`（1,334 B）、anon `/health` **36 B**；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪；fresh DB `integrity_check=ok`／`fk_check` 空／`schema_version=3`（含 `equip_slot_v2=1`）／**21** `idx_*`／19 表。
 - **⑫ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
-- **⑬ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 200 守衛，已以負向控制 ×2 證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。**CI**：run `CI3_RUN_PENDING`（commit `CI3_SHA_PENDING`，branch `arena/4d7fcb9c-bnb-tw-34`）success（push 後回填）。
+- **⑬ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 200 守衛，已以負向控制 ×2 證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。**CI**：run `48938634399`（commit `1af27da`，branch `arena/4d7fcb9c-bnb-tw-34`）success（push 後回填）。
