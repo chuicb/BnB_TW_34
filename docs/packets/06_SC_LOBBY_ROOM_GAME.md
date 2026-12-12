@@ -23,7 +23,11 @@
 ### `82`（`0x0052`）
 
 - **處理函式**：`sub_4E52D1`
-- **欄位（opcode 後）**：`u8 resultCode`：<br>`0`=成功，依 `CLobbyStrategy::vtable[+16]` 接：<br>· **Normal** (`4F2EA6`): `u16 roomId, u32 roomKey, u8 roomOption (62B5CA), u8 gameMode (62A785), u8 hostSlot (62A5B7)` → stage 12<br>· **Ladder/Mission/Special** (`4F15CF/4F2233/4F3ED2`): `u16 roomId, u32 roomKey, u8 roomOption` → stage 12<br>· **Exchange** (`4F0C5D`, `ch==128`): `u8 isChatting` (`1`=stage 16 聊天室, `0`=stage 17 交易室), `u16 roomId, u32 roomKey`<br>失敗碼：`1`=SameRoomExist, `2`=NoEmptySlot, `3`=CantCreateRoom, `4`=NoAuthority, `5`=InvalidGradeCreate, `6`=InvalidLucciCreate, `7/8`=DontHaveTMItemCreate, `9`=UserRejectCreateSession, `10/11`=TournamentAlreadyStarted
+- **欄位（opcode 後）**：`u8 resultCode`：<br>`0`=成功，依 `CLobbyStrategy::vtable[+16]` 接：<br>· **Normal**
+   (`4F2EA6`): `u16 roomId, u32 roomKey, u8 roomOption (62B5CA), u8 gameMode (62A785), u8 hostSlot (62A5B7)` →
+   stage 12<br>· **Ladder/Mission/Special** (`4F15CF/4F2233/4F3ED2`): `u16 roomId, u32 roomKey, u8 roomOption` →
+   stage 12<br>· **Exchange** (`4F0C5D`, `ch==128`): `u8 isChatting` (`1`=stage 16 聊天室, `0`=stage 17
+   交易室), `u16 roomId, u32 roomKey`<br>失敗碼：`1`=SameRoomExist, `2`=NoEmptySlot, `3`=CantCreateRoom, `4`=NoAuthority, `5`=InvalidGradeCreate, `6`=InvalidLucciCreate, `7/8`=DontHaveTMItemCreate, `9`=UserRejectCreateSession, `10/11`=TournamentAlreadyStarted
 - **說明**：**建立房間回覆**（對應 `C→S 75`）
 
 | Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
@@ -32,7 +36,11 @@
 ### `83`（`0x0053`）
 
 - **處理函式**：`sub_4E5BAD`
-- **欄位（opcode 後）**：`u8 resultCode`：<br>`0`=成功，依 `CLobbyStrategy::vtable[+24]` 接 **`sub_4E3FD9`** (`u16 roomId, u8 gameMode, u8 roomOption`)：<br>· **Normal/Mission** (`4F2C4B/4F220B`): `u8 hostSlot (62A5B7), u16 roomId, u8 gameMode, u8 roomOption` → stage 12<br>· **Ladder/Special** (`4F15BF/4F3EC2`): *(無 `hostSlot`)* `u16 roomId, u8 gameMode, u8 roomOption` → stage 12<br>· **Exchange** (`4F0B66`, `ch==128`): `u8 isChatting (1=16, 0=17), u16 roomId, u8 gameMode, u8 roomOption`<br>`1`=WrongPassword, `2`=CantJoinRoom, `3`=InvalidGrade, `4/5/6`=DontHaveTMItemJoin, `7`=UserRejectJoinSession
+- **欄位（opcode 後）**：`u8 resultCode`：<br>`0`=成功，依 `CLobbyStrategy::vtable[+24]` 接 **`sub_4E3FD9`**
+   (`u16 roomId, u8 gameMode, u8 roomOption`)：<br>· **Normal/Mission**
+   (`4F2C4B/4F220B`): `u8 hostSlot (62A5B7), u16 roomId, u8 gameMode, u8 roomOption` → stage 12<br>· **Ladder/Special**
+   (`4F15BF/4F3EC2`): *(無 `hostSlot`)* `u16 roomId, u8 gameMode, u8 roomOption` → stage 12<br>· **Exchange**
+   (`4F0B66`, `ch==128`): `u8 isChatting (1=16, 0=17), u16 roomId, u8 gameMode, u8 roomOption`<br>`1`=WrongPassword, `2`=CantJoinRoom, `3`=InvalidGrade, `4/5/6`=DontHaveTMItemJoin, `7`=UserRejectJoinSession
 - **說明**：**加入房間回覆**（對應 `C→S 76`）
 
 | Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
@@ -91,9 +99,15 @@
 
 ### `136`（`0x0088`）
 
-- **處理函式**：Session（僅 `CGameStage`/`CPrepareStage`/`CExchangeStage` 鏈可達）→ `CSessionStage::sub_4D9538`（`L192693`）之 `v8 == 0` 分支（opcode `136`）：讀 `u8 hostSlot` → `sub_62A5B7(dword_8D1814, hostSlot)`（setter，寫入 `*(dword_8D1814 + 356*4)`；getter 為 `sub_62A5C4`）
+- **處理函式**：Session（僅 `CGameStage`/`CPrepareStage`/`CExchangeStage` 鏈可達）→ `CSessionStage::sub_4D9538`（`L192693`）之 `v8 == 0`
+   分支（opcode `136`）：讀 `u8 hostSlot` → `sub_62A5B7(dword_8D1814, hostSlot)`（setter，寫入 `*(dword_8D1814 + 356*4)`；getter
+   為 `sub_62A5C4`）
 - **欄位（opcode 後）**：`u8 hostSlot`
-- **說明**：**指定房間新房主**（準備室／遊戲內生效）。TW v34 **確有 handler**，但**僅上述三鏈可達**（`CGameStage::sub_524A9A` → `CSessionStage`、`CPrepareStage::sub_5053AF` → `CSessionStage`、`CExchangeStage::sub_5C80FF` → `CSessionStage`；`CSessionStage` dispatch 先於其 fallthrough）。`CLobbyStage`/`CSquareStage`/`CChattingStage` 鏈 fallthrough 的是 `CChatStage` 而**非** `CSessionStage`，136 在該等 stage 與 Login/SelectServer/Shop/UserMarket/Credit（直跳 `CStage` → `LABEL_152`）皆被靜默丟棄。Phase 177 曾誤判為「無 handler／真實客戶端忽略」，Phase 177 覆核已逐鏈核驗更正；舊版所列 `sub\_5027DE` 在 `CA.exe` 中**不存在**。私服送出 `u8 hostSlot`（`room.ts`）並同步送 `S→C 105` 以切換 `PRE_Bt_Start`
+- **說明**：**指定房間新房主**（準備室／遊戲內生效）。TW v34 **確有 handler**，但**僅上述三鏈可達**（`CGameStage::sub_524A9A`
+   → `CSessionStage`、`CPrepareStage::sub_5053AF` → `CSessionStage`、`CExchangeStage::sub_5C80FF` → `CSessionStage`；`CSessionStage`
+   dispatch 先於其 fallthrough）。`CLobbyStage`/`CSquareStage`/`CChattingStage` 鏈 fallthrough 的是 `CChatStage` 而**非** `CSessionStage`，136
+   在該等 stage 與 Login/SelectServer/Shop/UserMarket/Credit（直跳 `CStage` → `LABEL_152`）皆被靜默丟棄。Phase 177 曾誤判為「無 handler／真實客戶端忽略」，
+  Phase 177 覆核已逐鏈核驗更正；舊版所列 `sub\_5027DE` 在 `CA.exe` 中**不存在**。私服送出 `u8 hostSlot`（`room.ts`）並同步送 `S→C 105` 以切換 `PRE_Bt_Start`
 
 | Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
 |---|---|---|---|---|
@@ -166,8 +180,11 @@ u8  hasExtraModeData;                 // != 0 時呼叫 sub_650C37(dword_9192AC,
 ### `140`（`0x008C`）
 
 - **處理函式**：**`sub_5186CA`**
-- **欄位（opcode 後）**：`u16 mapSeq` *(須符當前)*, `u8 ownerSlot, u32 clientBombId [*(bomb+316)], u32 v15, u32 v16` *(傳入 `CBombOwner::vtable[+68]=00438AFE` 空函式 `ret 8`)*, **`u8 tileY, u8 tileX`**, `u8 style, u8 flags` *(bit `0x20` → **`u8 dstY, u8 dstX, u8 dir`**)*, `u16 serverBombId [*(bomb+144), 1..0xFFFE], u16 w2, u8 extType` *(`1`或`2` → `u8`)*
-- **說明**：**廣播放置水球確認**（對應 `C→S 107`；`sub_4482AB` `L71707` 轉像素 `(40*tileX, 40*tileY+39)`；查無 `clientBombId` 時回報 `C→S 149`；伺服器 ID 迴繞時跳過 `room.bombs` 中仍在使用的 ID，避免覆蓋別人的活水球）
+- **欄位（opcode 後）**：`u16 mapSeq` *(須符當前)*, `u8 ownerSlot, u32 clientBombId [*(bomb+316)], u32 v15, u32 v16` *(傳入 `CBombOwner::vtable[+68]=00438AFE`
+   空函式 `ret 8`)*, **`u8 tileY, u8 tileX`**, `u8 style, u8 flags` *(bit `0x20`
+   → **`u8 dstY, u8 dstX, u8 dir`**)*, `u16 serverBombId [*(bomb+144), 1..0xFFFE], u16 w2, u8 extType` *(`1`或`2` → `u8`)*
+- **說明**：**廣播放置水球確認**（對應 `C→S 107`；`sub_4482AB` `L71707` 轉像素 `(40*tileX, 40*tileY+39)`；查無 `clientBombId` 時回報 `C→S 149`；伺服器 ID
+   迴繞時跳過 `room.bombs` 中仍在使用的 ID，避免覆蓋別人的活水球）
 
 | Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
 |---|---|---|---|---|
@@ -180,7 +197,9 @@ u8  hasExtraModeData;                 // != 0 時呼叫 sub_650C37(dword_9192AC,
 ### `147`（`0x0093`）
 
 - **處理函式**：**`sub_51F086`**
-- **欄位（opcode 後）**：`u8 packed` (`(subType<<4)|slot`), `u16 x, u16 y` ＋依 `subType`：<br>· `0`: `u8, u8, u8`（用道具）<br>· `1,2,6,7,9,10,12`: 無（下馬／包泡／無敵等）<br>· `3`: `u8 rescuer`（救援／自救）<br>· `4`: `u8 killer, u8 dropCnt, dropCnt×(u8 tileY, u8 tileX, u8 itemId)` + *`[if HasFlag(64) TW=啟 && mode==16: u8 n, n×(u8 itemType, u16 tileY, u16 tileX)]`*（**死亡＋掉寶**，`sub_5299F2` / `sub_52677D` 步幅 `51`）<br>· `5`: `u8 n, n×(u8 targetSlot, u16 px, u16 py)`（`9999,9999`=保留原位，`sub_50D35D` `L254059`）<br>· `8`: **`u8 tileY, u8 tileX, u8 packed`**（`(kind<<4)|dir`，`sub_44AA3C` `L74328`）<br>· `11`: `u8 partnerSlot` + *`[if local: u32 itemId]`*（情侶針，`L254132 → LABEL_65`）<br>· `13`: `u8, u8`<br>· `14`: *`[if local: u8 hasUid, [if !=0: u32 uid]]`*
+- **欄位（opcode 後）**：`u8 packed` (`(subType<<4)|slot`), `u16 x, u16 y`
+   ＋依 `subType`：<br>· `0`: `u8, u8, u8`（用道具）<br>· `1,2,6,7,9,10,12`:
+   無（下馬／包泡／無敵等）<br>· `3`: `u8 rescuer`（救援／自救）<br>· `4`: `u8 killer, u8 dropCnt, dropCnt×(u8 tileY, u8 tileX, u8 itemId)` + *`[if HasFlag(64) TW=啟 && mode==16: u8 n, n×(u8 itemType, u16 tileY, u16 tileX)]`*（**死亡＋掉寶**，`sub_5299F2` / `sub_52677D` 步幅 `51`）<br>· `5`: `u8 n, n×(u8 targetSlot, u16 px, u16 py)`（`9999,9999`=保留原位，`sub_50D35D` `L254059`）<br>· `8`: **`u8 tileY, u8 tileX, u8 packed`**（`(kind<<4)|dir`，`sub_44AA3C` `L74328`）<br>· `11`: `u8 partnerSlot` + *`[if local: u32 itemId]`*（情侶針，`L254132 → LABEL_65`）<br>· `13`: `u8, u8`<br>· `14`: *`[if local: u8 hasUid, [if !=0: u32 uid]]`*
 - **說明**：**廣播玩家對戰狀態事件**（對應 `C→S 113`）
 
 | Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
@@ -195,7 +214,20 @@ u8  hasExtraModeData;                 // != 0 時呼叫 sub_650C37(dword_9192AC,
 ### `152`（`0x0098`）
 
 - **處理函式**：**TW v34 實質無 handler**（`CGameStage` 分派後恆靜默丟棄；無其他 stage 處理）
-- **欄位（opcode 後）**：`u16 compId, ...`。僅 `CGameStage::sub_524A9A`（`L258124`）之 `case 152:`（`L258412`）→ `sub_518A17`（`L248674`）：遍歷 `this+3798` 元件鏈（節點 `i[2]`＝元件），對每個元件 `v7` 以 `vt[+100](v7) == opcode(152)`（`sub_722920`）比對，相符才 `vt[+96](v7, a2)`。`vt[+100]`：RTTI 全 15 個元件 vftable 中，base `CComponent` 及其餘 13 個類別（`CBonus` 0、`CKart` 1、`CBula` 2、`CEvent2004` 3、`CRabbitCatch` 4、`CSurvival` 10、`CHedgehog` 11、`CCaptain` 12、`CTimebomb` 13（完整物件 vftable `0x80D3C4`）、`CStageClear` 14、`CPractice` 15、`CTutorial` 15、`CAIBattle` 16）皆為 `0x530830`（`L269824`，`mov eax,[ecx+8]`，回傳 `*(v7+2)`＝元件 id）— **無 id==152**；唯 `CTimebombComponent` **`+12` subobject vftable `0x80D3B0`**（RTTI COL `offset=12`）slot `+100` = 裸 `c3` `0x542A5B`（無 decompiler marker），亦非 152。**TW v34 無任何元件 id==152 → `case 152` 恆不匹配 → 封包靜默丟棄**（slot `+25` 是元件 id，不是事件代號）。`vt[+96]`：僅三式有實質函式 — `CRabbitCatchComponent::sub_55E5D3`（`L312879`，讀 `u16`）、`CStageClearComponent::sub_548734`（`L291771`，讀 `u16`＋`u8`）、`CTimebombComponent` **`+12` subobject vftable `0x80D3B0`** slot `+96` = `0x542630`＝`CTimebombComponent::sub_542630`（`L285389`）`L285391`；`sub_542D28(component+32, a2)`（`component+32` 即 `CTimebombRoulette` 顯示物件，component dword `+8`）；再 `state->vt[+28](state, a2)`（slot 7；`component+36`＝dword `+9`＝當前 phase state，ctor 為 `0`）。其餘 12 個 vftable slot `+96` = 裸 `ret 4` `0x53082D`（base `CComponent`＋10 個元件類別＋`CTimebombComponent` 完整物件 vftable `0x80D3C4` 皆繼承此 stub）→ 靜默 no-op。`0x542630` 僅存在於 `+12` subobject vftable，無任何直接 caller，且 op `152` 恆不匹配 timebomb（id=13）→ **TW v34 實質不可達**（完整物件 vftable `0x80D3C4` slot `+96` = `0x53082D`）
+- **欄位（opcode 後）**：`u16 compId, ...`。僅 `CGameStage::sub_524A9A`（`L258124`）之 `case 152:`（`L258412`）→ `sub_518A17`（`L248674`）：
+  遍歷 `this+3798` 元件鏈（節點 `i[2]`＝元件），對每個元件 `v7` 以 `vt[+100](v7) == opcode(152)`（`sub_722920`）比對，相符才 `vt[+96](v7, a2)`。`vt[+100]`：RTTI
+   全 15 個元件 vftable 中，base `CComponent` 及其餘 13
+   個類別（`CBonus` 0、`CKart` 1、`CBula` 2、`CEvent2004` 3、`CRabbitCatch` 4、`CSurvival` 10、`CHedgehog` 11、`CCaptain` 12、`CTimebomb` 13（完整物件
+   vftable `0x80D3C4`）、`CStageClear` 14、`CPractice` 15、`CTutorial` 15、`CAIBattle` 16）皆為 `0x530830`（`L269824`，`mov eax,[ecx+8]`，
+  回傳 `*(v7+2)`＝元件 id）— **無 id==152**；唯 `CTimebombComponent` **`+12` subobject vftable `0x80D3B0`**（RTTI COL `offset=12`）
+  slot `+100` = 裸 `c3` `0x542A5B`（無 decompiler marker），亦非 152。**TW v34 無任何元件 id==152 → `case 152` 恆不匹配 → 封包靜默丟棄**（slot `+25` 是元件 id，
+  不是事件代號）。`vt[+96]`：僅三式有實質函式 — `CRabbitCatchComponent::sub_55E5D3`（`L312879`，讀 `u16`）、`CStageClearComponent::sub_548734`（`L291771`，
+  讀 `u16`＋`u8`）、`CTimebombComponent` **`+12` subobject vftable `0x80D3B0`**
+   slot `+96` = `0x542630`＝`CTimebombComponent::sub_542630`（`L285389`）`L285391`；`sub_542D28(component+32, a2)`（`component+32`
+   即 `CTimebombRoulette` 顯示物件，component dword `+8`）；再 `state->vt[+28](state, a2)`（slot 7；`component+36`＝dword `+9`＝當前 phase state，
+  ctor 為 `0`）。其餘 12 個 vftable slot `+96` = 裸 `ret 4` `0x53082D`（base `CComponent`＋10 個元件類別＋`CTimebombComponent` 完整物件
+   vftable `0x80D3C4` 皆繼承此 stub）→ 靜默 no-op。`0x542630` 僅存在於 `+12` subobject vftable，無任何直接 caller，且 op `152` 恆不匹配 timebomb（id=13）
+  → **TW v34 實質不可達**（完整物件 vftable `0x80D3C4` slot `+96` = `0x53082D`）
 - **說明**：遊戲模式元件事件（伺服器 `handleNpcAttack` 相容包；TW v34 客戶端實際丟棄）
 
 | Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
@@ -226,9 +258,30 @@ u8  hasExtraModeData;                 // != 0 時呼叫 sub_650C37(dword_9192AC,
 
 ### `186`（`0x00BA`）
 
-- **處理函式**：**S→C registry（`dword_8D8EC4`）** — 不經 stage opcode switch；thunk `sub_542762`（`L285473`）→ `CTimebombComponent` 之 `CGameServerPacketHandler<PTimebombServer>` subobject（`component+12`）→ `vt[+12]` = `CTimebombComponent::sub_542657`（`L285402`）。**final vftable = `0x80D3B0`**（RTTI COL `offset=12`，`CTimebombComponent`）：建構 `CGameServerPacketHandler<PTimebombServer>` 時暫存 vftable `0x80D438`（COL `offset=0`，slot `+12` = `0x006B1E63`），隨後 `CTimebombComponent` ctor 重寫 `+12` 為 `0x80D3B0`（slot `+12` = `0x542657`）→ 有效 handler 即 `sub_542657`
+- **處理函式**：**S→C registry（`dword_8D8EC4`）** — 不經 stage opcode switch；thunk `sub_542762`（`L285473`）→ `CTimebombComponent`
+   之 `CGameServerPacketHandler<PTimebombServer>` subobject（`component+12`）→ `vt[+12]` = `CTimebombComponent::sub_542657`（`L285402`）
+  。**final vftable = `0x80D3B0`**（RTTI COL `offset=12`，`CTimebombComponent`）：建構 `CGameServerPacketHandler<PTimebombServer>` 時暫存
+   vftable `0x80D438`（COL `offset=0`，slot `+12` = `0x006B1E63`），隨後 `CTimebombComponent` ctor 重寫 `+12`
+   為 `0x80D3B0`（slot `+12` = `0x542657`）→ 有效 handler 即 `sub_542657`
 - **欄位（opcode 後）**：`CTypedPacket` (`PTimebombServer`)
-- **說明**：Timebomb 元件封包（對應 `C→S 147`）。TW v34 **確有 handler**，走全域 S→C 註冊表而非任何 stage dispatcher：`CServerPacketHandler<PTimebombServer, enGameServerPacket>::possible_ctor_or_dtor/_0`（`sub_54299C` 區段 `L285611`／`L285686`，shared ctor，`sub_4DD184`→`sub_4E0C46` remove-then-insert）註冊 `186`→`sub_542762`；`CMainWnd::sub_6341F4`（`L500305`）收到封包先查 `dword_92177C`（TW v34 **無任何註冊**，恆 miss）、再查 `dword_8D8EC4`（`sub_634190`→`sub_6340D2` broadcast，`L500275`），皆未命中才 fallthrough active stage（`CMainWnd+180` 指针 → stage **完整 vftable** slot `+184`（bytes）；各 stage 分派函式見 `01` §8.2）—— registry 命中時 stage S→C switch 不會看到 `186`。`sub_542657` 將 `packet.subType`（`u32 @+28`，見 `02` §11.2）寫入 `component+80`（dword `+20`），整包 forward 給當前 state 物件（`component+36`，dword `+9`；ctor 時為 `0`；`sub_5426E6`（`L285438`）依 phase 切換 `CTimebombNondetermined`（dword `+10`）/`CTimebombDetermining`（dword `+11`）/`CTimebombRouletteStopping`（dword `+12`）/`CTimebombDetermined`（dword `+13`），舊 state 呼叫 `vt[+16]`、新 state 呼叫 `vt[+12]`）之 `vtable[+20]`：`CTimebombState::sub_544D11`（`L287798`，base：`subType==1` → 前進至 Determining）；`CTimebombNondetermined::sub_544B14` 僅接受 base 分支（非 1 → `sub_6EFF50` 格式化錯誤 log，經 `sub_542714` 以 opcode `147` 帶出）；`CTimebombDetermining::sub_544968`（`L287536`：`subType==2` → `component+28`（bytes 28，dword `+7`）＝`packet.param` 並轉 `CTimebombRouletteStopping`）；`CTimebombRouletteStopping::sub_544CA1` 僅接受 base 分支；`CTimebombDetermined::sub_544781`（`L287402`：`subType==3` → `component+32`（`CTimebombRoulette`，dword `+8`）之 `+8` bytes 處 ＝`packet.param`，再 `sub_5445A2(state, param)`、`*(state+3)=0`，並呼叫 `sub_4C34FF(dword_8D1818, 159, (char*)1, 0)`）。`subType 2/3` 時續讀 `u32 param @+32`。`sub_542630`（op `152` 路徑元件端，見上列）非 op `186` handler；`+12` subobject vftable `0x80D3B0` slot `+36`（bytes）= `0x542770`（`L285479`；`sub_5426E6(this, 0)`，state reset）但無呼叫端；`LABEL_81` 廣播呼叫的是**完整**物件 vftable `0x80D3C4` slot `+36` = `0x542A57`（`ret 4` 空函式）
+- **說明**：Timebomb 元件封包（對應 `C→S 147`）。TW v34 **確有 handler**，走全域 S→C 註冊表而非任何 stage
+   dispatcher：`CServerPacketHandler<PTimebombServer, enGameServerPacket>::possible_ctor_or_dtor/_0`（`sub_54299C`
+   區段 `L285611`／`L285686`，shared ctor，`sub_4DD184`→`sub_4E0C46` remove-then-insert）
+  註冊 `186`→`sub_542762`；`CMainWnd::sub_6341F4`（`L500305`）收到封包先查 `dword_92177C`（TW v34 **無任何註冊**，恆 miss）、
+  再查 `dword_8D8EC4`（`sub_634190`→`sub_6340D2` broadcast，`L500275`），皆未命中才 fallthrough active stage（`CMainWnd+180` 指针 → stage **完整
+   vftable** slot `+184`（bytes）；各 stage 分派函式見 `01` §8.2）—— registry 命中時 stage S→C switch 不會看到 `186`。`sub_542657`
+   將 `packet.subType`（`u32 @+28`，見 `02` §11.2）寫入 `component+80`（dword `+20`），整包 forward 給當前 state 物件（`component+36`，dword `+9`；ctor
+   時為 `0`；`sub_5426E6`（`L285438`）依 phase 切換 `CTimebombNondetermined`（dword `+10`）/`CTimebombDetermining`（dword `+11`）
+  /`CTimebombRouletteStopping`（dword `+12`）/`CTimebombDetermined`（dword `+13`），舊 state 呼叫 `vt[+16]`、新 state 呼叫 `vt[+12]`）
+  之 `vtable[+20]`：`CTimebombState::sub_544D11`（`L287798`，base：`subType==1` → 前進至 Determining）；`CTimebombNondetermined::sub_544B14`
+   僅接受 base 分支（非 1 → `sub_6EFF50` 格式化錯誤 log，經 `sub_542714` 以 opcode `147` 帶出）
+  ；`CTimebombDetermining::sub_544968`（`L287536`：`subType==2` → `component+28`（bytes 28，dword `+7`）＝`packet.param`
+   並轉 `CTimebombRouletteStopping`）；`CTimebombRouletteStopping::sub_544CA1` 僅接受 base
+   分支；`CTimebombDetermined::sub_544781`（`L287402`：`subType==3` → `component+32`（`CTimebombRoulette`，dword `+8`）之 `+8` bytes 處
+   ＝`packet.param`，再 `sub_5445A2(state, param)`、`*(state+3)=0`，並呼叫 `sub_4C34FF(dword_8D1818, 159, (char*)1, 0)`）。`subType 2/3`
+   時續讀 `u32 param @+32`。`sub_542630`（op `152` 路徑元件端，見上列）非 op `186` handler；`+12` subobject vftable `0x80D3B0`
+   slot `+36`（bytes）= `0x542770`（`L285479`；`sub_5426E6(this, 0)`，state reset）但無呼叫端；`LABEL_81` 廣播呼叫的是**完整**物件 vftable `0x80D3C4`
+   slot `+36` = `0x542A57`（`ret 4` 空函式）
 
 | Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
 |---|---|---|---|---|
@@ -280,7 +333,8 @@ u8  hasExtraModeData;                 // != 0 時呼叫 sub_650C37(dword_9192AC,
 
 - **函式**：`53BCD5` / `5748A7`
 - **額外專屬 Opcode**：`CPracticeComponent`：<br>`139`（`53BBB3`）<br>`140`（`53B3A2`）<br>`142`（`53B458`）<br>`143`（`53B4A8`）<br>`144`（`53B50E`）<br>`147`（`53BACE`）<br>`149`（`53B362`）<br>`162`（`53B565`）<br>`174`（`53BA20`）<br>`184`（`53B994`）<br>（`141`／`145` 無 handler）<br>`CTutorialComponent`：<br>`139`（`5746EC`）<br>`140`（`5745FF`）<br>`142`（`573E6C`）<br>`143`（`573E09`）<br>`144`（`573DC5`）<br>`145`（`573EDE`）<br>`174`（`5741C3`）<br>（`141` 無 handler）
-- **欄位（opcode 後）**：`CPracticeComponent` 另處理 `162` (`u8, u8, u32`，見 `162` 列)；`141` 由 `CGameStage` 本體 `sub_518882` 取消本地水球後於 broadcast 觸達元件（三元件皆無 `141` handler）
+- **欄位（opcode 後）**：`CPracticeComponent` 另處理 `162` (`u8, u8, u32`，見 `162` 列)；`141` 由 `CGameStage` 本體 `sub_518882` 取消本地水球後於 broadcast
+   觸達元件（三元件皆無 `141` handler）
 
 | 元件 | 函式 | 額外專屬 Opcode | 欄位（opcode 後） |
 |---|---|---|---|
@@ -288,5 +342,12 @@ u8  hasExtraModeData;                 // != 0 時呼叫 sub_650C37(dword_9192AC,
 ### `CTimebombComponent`
 
 - **函式**：無註冊進 broadcast（完整物件 vftable `0x80D3C4` slot `+36` = `0x542A57`，`ret 4`；`CGameStage` `LABEL_81` 廣播對 Timebomb 為 no-op）
-- **額外專屬 Opcode**：無（`vt[+36]` 無動作；`186` 走 S→C registry → `sub_542762` → `+12` base-subobject `CServerPacketHandler<PTimebombServer>` vt[+12] `sub_542657`，見上方 `186` 節）
-- **欄位（opcode 後）**：op `186`（`CTypedPacket` ／ `PTimebombServer`）不經 `vt[+36]` — 走 `dword_8D8EC4` 註冊表（`L285611` 反註冊／`L285686` 註冊）；`sub_542657`（`L285402`）寫 `subobject+0x44`（＝`component+80`，dword `+20`）＝`packet.subType`（`u32 @+28`），並以 `vt[+20]` 轉呼叫 current phase state（`component+36`，dword `+9`）。註：`+12` subobject vftable `0x80D3B0` slot `+36` = `0x542770`（`L285479`，`sub_5426E6(this, 0)`，重置回 `CTimebombNondetermined`）**無任何呼叫端**；`0x80D3B0` slot `+96` = `0x542630`（`L285389`，`CTimebombComponent::sub_542630`，`L285391`）為 op `152` 元件端（TW v34 無 compId==152 → 不可達）；完整物件 slot `+96` = `0x53082D`（`ret 4`），slot `+100` = `0x530830`（回傳元件 id `*(this+2)`＝13）；`+12` subobject slot `+100` = `0x542A5B`（裸 `c3`）
+- **額外專屬 Opcode**：無（`vt[+36]` 無動作；`186` 走 S→C registry → `sub_542762` → `+12` base-subobject `CServerPacketHandler<PTimebombServer>`
+   vt[+12] `sub_542657`，見上方 `186` 節）
+- **欄位（opcode 後）**：op `186`（`CTypedPacket` ／ `PTimebombServer`）不經 `vt[+36]` — 走 `dword_8D8EC4` 註冊表（`L285611` 反註冊／`L285686` 註冊）
+  ；`sub_542657`（`L285402`）寫 `subobject+0x44`（＝`component+80`，dword `+20`）＝`packet.subType`（`u32 @+28`），並以 `vt[+20]` 轉呼叫 current
+   phase state（`component+36`，dword `+9`）。註：`+12` subobject vftable `0x80D3B0`
+   slot `+36` = `0x542770`（`L285479`，`sub_5426E6(this, 0)`，重置回 `CTimebombNondetermined`）**無任何呼叫端**；`0x80D3B0`
+   slot `+96` = `0x542630`（`L285389`，`CTimebombComponent::sub_542630`，`L285391`）為 op `152` 元件端（TW v34 無 compId==152 → 不可達）；完整物件
+   slot `+96` = `0x53082D`（`ret 4`），slot `+100` = `0x530830`（回傳元件 id `*(this+2)`＝13）；`+12` subobject
+   slot `+100` = `0x542A5B`（裸 `c3`）

@@ -113,7 +113,8 @@ write／daily 配額，也不清除未查詢的 gift signature。新增 #190，�
 router 的 telemetry／FPS／UDP peer／spawn／sync 及非 TW／停用旗標 case 保持靜默，例如 7、8、11、136/137、148..
 150、158、264、312、365、378、385..387（157 另列，見下）。這不是完整的 Crash 收集服務、反作弊驗證或跨區功能。
 保存 dump 涉及隱私與容量政策；恢復其他區域功能前必須先核對對應 client flag。157
-為客戶端防卡死回報（sub_50D681/sub_50F769：實體卡住超過 0x2710 ms 後回報，payload `u16 type(0|1), u16 sub_62BECD(dword_8D1814, 0)（反作弊保護值，非使用者 id）, u16 slotIdx [, u16 count, count × (u16 x, u16 y)]`
+為客戶端防卡死回報（sub_50D681/sub_50F769：實體卡住超過 0x2710 ms 後回報，
+payload `u16 type(0|1), u16 sub_62BECD(dword_8D1814, 0)（反作弊保護值，非使用者 id）, u16 slotIdx [, u16 count, count × (u16 x, u16 y)]`
 ），位置狀態採客戶端權威、伺服器無需對帳，故靜默丟棄，非 telemetry。（2026-12-11 覆核：`136`=FPS 遙測、`137`=**地圖／事件生成回報**
 （`sub_5FB44C` 全 8 呼叫點，非 NAT；見 `docs/03 §137`、`docs/inventory/F_CONCERNS_RESOLVED.md §F-14`）、`148..150`=UDP peer
 超時／斷線回報。）
@@ -218,7 +219,8 @@ actor 必須為發起 session 所控制的存活、已佔用 `<8` 玩家／host 
 `sub_531842`（`L270826`）完整語義已逆向：中立池 `this[62]`／累計 `this[63]`、`this[54..61]` per-team 擁有數、`this[slot+281]`
 per-slot 計數、`this[slot+292] += tileCnt × scorePerTile`（per-slot 加權顯示分數，TW v34
 客戶端無以此決勝負的路徑）、`sub_532B40` 逐格水球全滅檢查＋換狀態 2、出口 `sub_53303E`（`L272397`）活躍隊
-bitmask 取 leader 並對 `this[62]+this[team+54] < leader` 之隊於 `this+40081` CAreaIndicator 設出局旗標（純渲染，無封包、無勝負分支）。伺服器 `room.bulaTiles`（`Map<key, teamId>`
+bitmask 取 leader 並對 `this[62]+this[team+54] < leader` 之隊於 `this+40081` CAreaIndicator 設出局旗標（純渲染，無封包、無勝負分支）。
+伺服器 `room.bulaTiles`（`Map<key, teamId>`
 逐格覆寫）per-team 統計與 `this[54+team]` **精確等價**；timeout 嚴格領先比較與 leader 選舉一致，平手 →
 draw（設計決定）。結論：客戶端勝負、計分、抗作弊相關邏輯均無伺服器未實作路徑；顯示分數與出局旗標為純本地渲染、
 無網路效果，亦無 wire 決策依賴。**不再標記為近似**。
@@ -294,7 +296,11 @@ root 後再還原。
 
 ### #32 — 缺陷：Phase 177 已修
 
-`codec/structs.ts buildConnectPayload` 與 `CA.exe.c` `CNetworkFacade::sub_66163D`（`L541502`）逐欄對齊：TW v34 `HasFlag(4)==0`，客戶端**不**讀取 3×u8 區塊（`+372/+376/+380`）與尾隨 u16（`+514`），login Connect 的尾欄為無條件的 `u8 patchFlag`（`*v15 = (v12 != 0)`，`L541575`）。非 login Connect 僅 `[u8 isLoginServer]`。伺服器 Connect（TV1）現固定為 23 B（`00 | i16 ver1 | i16 ver2=34 | u32 sessionKey | str serverMsg | u8 isLoginServer [+ u8 0 | str url | u32 dynImgVer | u8 patchFlag]`），與 `sub_722C50/sub_722CC0/sub_723760` 的讀取順序及 `sub_66163D` 的分支完全一致。
+`codec/structs.ts buildConnectPayload` 與 `CA.exe.c` `CNetworkFacade::sub_66163D`（`L541502`）逐欄對齊：TW v34 `HasFlag(4)==0`，
+客戶端**不**讀取 3×u8 區塊（`+372/+376/+380`）與尾隨 u16（`+514`），login Connect 的尾欄為無條件的 `u8 patchFlag`（`*v15 = (v12 != 0)`，`L541575`）。非 login
+ Connect 僅 `[u8 isLoginServer]`。伺服器 Connect（TV1）現固定為 23
+ B（`00 | i16 ver1 | i16 ver2=34 | u32 sessionKey | str serverMsg | u8 isLoginServer [+ u8 0 | str url | u32 dynImgVer | u8 patchFlag]`）
+，與 `sub_722C50/sub_722CC0/sub_723760` 的讀取順序及 `sub_66163D` 的分支完全一致。
 
 ### #33 — 缺陷：Phase 177 已修
 
@@ -314,7 +320,8 @@ handler）、`sub\_5027DE`（docs 06 S→C 136，捏造之 host 指定 handler�
 （docs 06 S→C 152：確認為 `CTimebombComponent` **`+12` subobject vftable `0x80D3B0`** slot `+100` 的裸 `c3`
 stub（RTTI COL `offset=12`；完整物件 vftable `0x80D3C4` slot `+100` 為 shared `0x530830`，回傳元件 id），無
 decompiler marker，已改為明確註記；`sub\_542630` 為該 subobject vftable slot `+96` 之真實函式，op 152
-恆不匹配（全 15 個元件 id 皆 ≠152）→ 靜默丟棄；並更正 S→C 186 全列為 global S→C registry 路徑（`sub_542762`→`CGameServerPacketHandler<PTimebombServer>::sub_542657`
+恆不匹配（全 15 個元件 id 皆 ≠152）→ 靜默丟棄；並更正 S→C 186 全列為 global S→C registry
+ 路徑（`sub_542762`→`CGameServerPacketHandler<PTimebombServer>::sub_542657`
 ；`L285686` 註冊／`L285611` 反註冊；`CMainWnd::sub_6341F4` 先查 `dword_92177C`（TW v34 空）再查 `dword_8D8EC4`，
 雙 miss 才 active-stage `vtable[+184]` fallback）與 §4.2 Timebomb 元件列（主 vftable `0x80D3C4`））、`sub\_655101`
 （docs 01：`CA.exe.c L56049` guessed-type `jmp 0x655057` thunk，已註明）、`sub\_591ADF`（docs 07 S→C 197：

@@ -2,8 +2,10 @@
 
 > **本文件由四處歷代逐輪稽核內容彙編而成**（2026-12-12 `#152` 整理；2026-12-12 拆分為本索引＋ `docs/audit/` 四個分檔）：
 >
-> - **A. `FINAL_AUDIT_REPORT.md`**：開頭歷輪戳記（2026-12-10 續、2026-12-11 `#79`–`#152`）→ [`audit/FINAL_AUDIT_REPORT_STAMPS.md`](./audit/FINAL_AUDIT_REPORT_STAMPS.md)
-> - **B. `docs/packets/09_SERVER_ARCHITECTURE_NOTES.md`**：歷輪現行數值覆核戳記（`#82`–`#152`）→ [`audit/PACKET09_STAMPS.md`](./audit/PACKET09_STAMPS.md)
+> - **A. `FINAL_AUDIT_REPORT.md`**：開頭歷輪戳記（2026-12-10 續、2026-12-11 `#79`–`#152`）
+>   → [`audit/FINAL_AUDIT_REPORT_STAMPS.md`](./audit/FINAL_AUDIT_REPORT_STAMPS.md)
+> - **B. `docs/packets/09_SERVER_ARCHITECTURE_NOTES.md`**：歷輪現行數值覆核戳記（`#82`–`#152`）
+>   → [`audit/PACKET09_STAMPS.md`](./audit/PACKET09_STAMPS.md)
 > - **C. `docs/SERVER_AUDIT.md`**：逐輪「同題再驗」完整段落（第九輪 → 第七十四輪，2026-12-11 → 2026-12-12
 >   `#152`）→ [`audit/SERVER_AUDIT_REVALIDATION.md`](./audit/SERVER_AUDIT_REVALIDATION.md)
 >
@@ -20,7 +22,8 @@
 > coverage（lcov 重生）**94.43% line（23,785/25,189）／97.06% function（1,355/1,396）／files＝38**（DA:0
 > **1,404**／20——`#152` 新增之 67 行 src 全數測試覆蓋，DA:0 不變；LF 25,152→25,189／LH 23,748→23,785）。
 > 權威總覽見 [`docs/EXHAUSTIVE_INVENTORY.md`](./EXHAUSTIVE_INVENTORY.md) 統計總覽與 §H；盤點主體 §A–§I 同頁；
-> `#152` 明細見 [`inventory/G_PHASE178_CHANGES.md`](./inventory/G_PHASE178_CHANGES.md)「變更 152」段、`README.md` 現況段與 [`docs/SERVER_AUDIT.md`](./SERVER_AUDIT.md) 逐項追蹤（
+> `#152` 明細見 [`inventory/G_PHASE178_CHANGES.md`](./inventory/G_PHASE178_CHANGES.md)「變更 152」段、`README.md`
+>  現況段與 [`docs/SERVER_AUDIT.md`](./SERVER_AUDIT.md) 逐項追蹤（
 > `#152` 為 Login UDP 窮盡盤點＋Phase 227 實作輪，明細見 [`audit/SERVER_AUDIT_REVALIDATION.md`](./audit/SERVER_AUDIT_REVALIDATION.md) 第七十四輪）。
 
 ## 目錄
@@ -227,18 +230,26 @@
 - [第五十八輪跨服務 opcode 作用域（2026-12-12 本輪；`#136`）](./audit/SERVER_AUDIT_REVALIDATION.md#第五十八輪跨服務-opcode-作用域2026-12-12-本輪136)
 - [第五十九輪 SQLite／CP950 全盤（2026-12-12 本輪；`#137`）](./audit/SERVER_AUDIT_REVALIDATION.md#第五十九輪-sqlitecp950-全盤2026-12-12-本輪137)
 - [第六十輪 framing 分片窮舉（2026-12-12 本輪；`#138`）](./audit/SERVER_AUDIT_REVALIDATION.md#第六十輪-framing-分片窮舉2026-12-12-本輪138)
-- [第六十一輪 adminCli GM console arity／flags 契約閉環（2026-12-12 本輪；`#139`）](./audit/SERVER_AUDIT_REVALIDATION.md#第六十一輪-admincli-gm-console-arityflags-契約閉環2026-12-12-本輪139)
-- [第六十二輪 Mode 1（CRC-32，reserved）framing encoder 契約閉環（2026-12-12 本輪；`#140`）](./audit/SERVER_AUDIT_REVALIDATION.md#第六十二輪-mode-1crc-32reservedframing-encoder-契約閉環2026-12-12-本輪140)
-- [第六十三輪 Mode 0 Connect frame 契約閉環（2026-12-12 本輪；`#141`）](./audit/SERVER_AUDIT_REVALIDATION.md#第六十三輪-mode-0-connect-frame-契約閉環2026-12-12-本輪141)
-- [第六十四輪 全庫盤點收尾＋570 地圖 2.5D 全量渲染實測（2026-12-12 本輪；`#142`）](./audit/SERVER_AUDIT_REVALIDATION.md#第六十四輪-全庫盤點收尾570-地圖-25d-全量渲染實測2026-12-12-本輪142)
+- [第六十一輪 adminCli GM console arity／flags 契約閉環（2026-12-12 本輪；`#139`）
+  ](./audit/SERVER_AUDIT_REVALIDATION.md#第六十一輪-admincli-gm-console-arityflags-契約閉環2026-12-12-本輪139)
+- [第六十二輪 Mode 1（CRC-32，reserved）framing encoder 契約閉環（2026-12-12 本輪；`#140`）
+  ](./audit/SERVER_AUDIT_REVALIDATION.md#第六十二輪-mode-1crc-32reservedframing-encoder-契約閉環2026-12-12-本輪140)
+- [第六十三輪 Mode 0 Connect frame 契約閉環（2026-12-12 本輪；`#141`）
+  ](./audit/SERVER_AUDIT_REVALIDATION.md#第六十三輪-mode-0-connect-frame-契約閉環2026-12-12-本輪141)
+- [第六十四輪 全庫盤點收尾＋570 地圖 2.5D 全量渲染實測（2026-12-12 本輪；`#142`）
+  ](./audit/SERVER_AUDIT_REVALIDATION.md#第六十四輪-全庫盤點收尾570-地圖-25d-全量渲染實測2026-12-12-本輪142)
 - [第六十五輪 供應鏈／build／env 閉環機械複核（2026-12-12 本輪；`#143`）](./audit/SERVER_AUDIT_REVALIDATION.md#第六十五輪-供應鏈buildenv-閉環機械複核2026-12-12-本輪143)
-- [第六十六輪 倉庫衛生／分支全量對帳／二進位資產完整性閉環（2026-12-12 本輪；`#144`）](./audit/SERVER_AUDIT_REVALIDATION.md#第六十六輪-倉庫衛生分支全量對帳二進位資產完整性閉環2026-12-12-本輪144)
-- [第六十七輪 README env 表↔src DEFAULT_* 三方核對＋docs § 交叉引用機械對帳（2026-12-12 本輪；`#145`）](./audit/SERVER_AUDIT_REVALIDATION.md#第六十七輪-readme-env-表src-default_-三方核對docs--交叉引用機械對帳2026-12-12-本輪145)
+- [第六十六輪 倉庫衛生／分支全量對帳／二進位資產完整性閉環（2026-12-12 本輪；`#144`）
+  ](./audit/SERVER_AUDIT_REVALIDATION.md#第六十六輪-倉庫衛生分支全量對帳二進位資產完整性閉環2026-12-12-本輪144)
+- [第六十七輪 README env 表↔src DEFAULT_* 三方核對＋docs § 交叉引用機械對帳（2026-12-12 本輪；`#145`）
+  ](./audit/SERVER_AUDIT_REVALIDATION.md#第六十七輪-readme-env-表src-default_-三方核對docs--交叉引用機械對帳2026-12-12-本輪145)
 - [第六十八輪 DB schema↔查詢↔索引覆蓋盤點（`#146`）](./audit/SERVER_AUDIT_REVALIDATION.md#第六十八輪-db-schema查詢索引覆蓋盤點146)
 - [第六十九輪 DA:0 行枚舉分類＋覆蓋率補測＋docs 重組（`#147`）](./audit/SERVER_AUDIT_REVALIDATION.md#第六十九輪-da0-行枚舉分類覆蓋率補測docs-重組147)
 - [第七十輪 全庫未知／疑慮／硬編碼／缺失未實作總查（`#148`）](./audit/SERVER_AUDIT_REVALIDATION.md#第七十輪-全庫未知疑慮硬編碼缺失未實作總查148)
-- [第七十一輪 殘留待辦收尾：TW34 客戶端名稱 code point＋CP950 可編碼性（`#149`）](./audit/SERVER_AUDIT_REVALIDATION.md#第七十一輪-殘留待辦收尾tw34-客戶端名稱-code-pointcp950-可編碼性149)
-- [第七十二輪 靜默丟包可觀測性：S→C 超載封包 hook＋bnb_oversized_packets_dropped_total（`#150`）](./audit/SERVER_AUDIT_REVALIDATION.md#第七十二輪-靜默丟包可觀測性sc-超載封包-hookbnb_oversized_packets_dropped_total150)
+- [第七十一輪 殘留待辦收尾：TW34 客戶端名稱 code point＋CP950 可編碼性（`#149`）
+  ](./audit/SERVER_AUDIT_REVALIDATION.md#第七十一輪-殘留待辦收尾tw34-客戶端名稱-code-pointcp950-可編碼性149)
+- [第七十二輪 靜默丟包可觀測性：S→C 超載封包 hook＋bnb_oversized_packets_dropped_total（`#150`）
+  ](./audit/SERVER_AUDIT_REVALIDATION.md#第七十二輪-靜默丟包可觀測性sc-超載封包-hookbnb_oversized_packets_dropped_total150)
 - [第七十三輪 殘留疑慮裁定：13 項逐一源碼佐證、零變更（`#151`）](./audit/SERVER_AUDIT_REVALIDATION.md#第七十三輪-殘留疑慮裁定13-項逐一源碼佐證零變更151)
 - [第七十四輪 Login UDP 窮盡盤點＋Phase 227 實作（`#152`）](./audit/SERVER_AUDIT_REVALIDATION.md#第七十四輪-login-udp-窮盡盤點phase-227-實作152)
 

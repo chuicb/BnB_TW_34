@@ -601,7 +601,8 @@ directly on `RelayPeer` (incrementing `bnb_udp_packets_dropped_total`),
 `rateLimits.{maxUdpRelayPeers (8192), udpRelayPeerTtlMs (60s), udpRelayPeerSweepIntervalMs (15s), maxUdpProbeIpTrackers (16384), udpProbeSweepIntervalMs (15s, 0 = disable)}`
 externalize the relay peer-table capacity / idle TTL / sweep cadence and the probe per-IP tracker
 capacity + probe window-sweeper cadence (capacity gauges `bnb_udp_relay_peers` / `bnb_udp_probe_tracked_ips`; malformed probe
-datagrams increment `bnb_udp_probe_malformed_total`; the probe only replies to exactly `u16_BE(5)` payloads), `db.getEquippedInventory()` /
+datagrams increment `bnb_udp_probe_malformed_total`; the probe only replies to exactly `u16_BE(5)`
+ payloads), `db.getEquippedInventory()` /
 `db.listUnequippedInventoryByItemId()` / `db.countGuildRequests()` / `db.createGuildNameLookup()`
 avoid full inventory/join-request scans and N+1 guild-name lookups on hot snapshot/exchange paths
 (and `buildSetPlayerOnPreparePacket` is null-safe for deleted mid-room characters — zero
@@ -625,7 +626,8 @@ historical snapshot nicknames (while keeping fullwidth CP950 nicknames distinct)
 extend (charging the owning account/character), `C→S 286` resell (crediting & announcing
 `owner.nickname`), and `C→S 329` market list (completing end-to-end 2P UserMarket list/cancel/claim
 without ever crossing from `1P` onto `2P` on ambiguous catalog `item_id`s or `CA.exe` UI slot
-indices), `BNB_CONFIG_FILE` also accepts an optional strictly whitelisted `server` object (`34` non-secret runtime/network/policy/timer/
+indices), `BNB_CONFIG_FILE` also accepts an optional strictly whitelisted `server` object (`34` non-secret
+ runtime/network/policy/timer/
 observability fields with
 `overrides > BNB_* env > JSON server.* > defaults` precedence, automatic `channels[].port` /
 `loginUdpPort` inheritance, strict rejection of `metricsToken` secrets and `configFile` recursion,

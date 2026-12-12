@@ -142,7 +142,8 @@ TV1～TV7 全部以獨立 Python（重建 CRC 表、XOR-CBC、lead-byte 計算�
 
 ### 變更 29 — `.gitignore`
 
-新增 `server/config.json`（本機 `publicIp=127.0.0.1`）與 `server/data/multisvr.local.ssd`（本地定位檔，`bun run make-multisvr -- --out data/multisvr.local.ssd`
+新增 `server/config.json`（本機 `publicIp=127.0.0.1`）
+與 `server/data/multisvr.local.ssd`（本地定位檔，`bun run make-multisvr -- --out data/multisvr.local.ssd`
 可重建），避免 `git add -A` 誤入庫；後續 `multisvr.local.ssd` 已於 #67 merge 納入追蹤、#73 由 `.gitignore`
 移除該 ignore 行
 
@@ -193,7 +194,8 @@ slot `this[292+]` 顯示分數、`this+40081` CAreaIndicator 出局旗標；伺�
 ### 變更 37 — 靜態再掃描（本輪終掃）
 
 `.skip(`/`.todo(`/`test.failing`/`describe.skip` = **0**；`console.log` 僅 `index.ts`
-／`tools/*`／`logger.ts`；裸 `: any` = **0**；`@ts-ignore`/`@ts-expect-error`/`eslint-disable` = **0**；`JSON.parse` 2 處皆有 try/catch 保護；註解碼掃描 1 處為合法註解；程式碼外 `process.env` 讀取僅 `index.ts`／`tools/*`
+／`tools/*`／`logger.ts`；裸 `: any` = **0**；`@ts-ignore`/`@ts-expect-error`/`eslint-disable` = **0**；`JSON.parse` 2 處皆有 try/catch 保護；
+註解碼掃描 1 處為合法註解；程式碼外 `process.env` 讀取僅 `index.ts`／`tools/*`
 （其餘皆經 `config.ts`）；`node_modules` 曾被沙箱回收，已以 npm（`registry.npmjs.org`）重裝後 **221 pass / 0 fail / 48,759 expects**
 ，tsc exit 0
 
@@ -397,7 +399,8 @@ docs/README/CI/compose/Dockerfile 之 `TODO|FIXME|XXX|HACK` 字面命中皆為�
 
 ### 變更 56 — 第十二輪資料庫 Schema 全文＋環境變數一致性＋鬆散比較終局掃描（2026-12-10 本輪第九續）
 
-① **`schema.sql` 全文精讀（221 行）**：`journal_mode=WAL`／`synchronous=NORMAL`／`foreign_keys=ON`；**18 個 REFERENCES、17 個 ON DELETE CASCADE**
+① **`schema.sql` 全文精讀（221 行）**：`journal_mode=WAL`／`synchronous=NORMAL`／`foreign_keys=ON`；**18 個 REFERENCES、17 個 ON DELETE
+ CASCADE**
 （與 FK pragma 回歸測試口徑一致）；`characters UNIQUE(account_id, slot_index)`、`macros CHECK(slot_idx 0..7)+PK(char_id, slot_idx)`
 、`qmark_daily PK(char_id)`；所有唯一文字鍵 `COLLATE NOCASE`；**17 個 INDEX** 覆蓋熱查詢路徑（exp/wins 排行、
 guild points 排行、FK join 欄、expire 清掃、market status/cat）——schema 與 `database.ts` 遷移路徑、FK
@@ -470,7 +473,8 @@ exit **1**（`ENOENT` 訊息）。③ **JSON 合法性**：`server/config.exampl
 
 ### 變更 62 — 第十八輪 Docker 建置期產物＋HEALTHCHECK 腳本實驗證（2026-12-10 本輪第十五續）
 
-Docker daemon 不可用，改以沙箱直接驗證等價路徑：① **Dockerfile build-time 步驟**：`bun run make-multisvr --host 127.0.0.1 --port 3838 --out /tmp/ms_verify.ssd`
+Docker daemon 不可用，改以沙箱直接驗證等價路徑：① **Dockerfile build-time
+ 步驟**：`bun run make-multisvr --host 127.0.0.1 --port 3838 --out /tmp/ms_verify.ssd`
 → **25 B、md5 `4e1c25676a29b336c8c0bbf9ee9a9d76`**（與 #28 記載及本地檔一致）。② **Dockerfile HEALTHCHECK 腳本實測**：
 於臨時實例（1834x 段、metrics 9098）以該腳本原樣（僅埠替換）執行 → **exit 0**（TCP connect ✓、UDP probe 回應
 hex `030002b3` ✓、`/health` HTTP 200 ✓）；**負測試**（關閉埠、metrics 停用）→ **exit 1** ✓。③ `docker-compose.yml`
@@ -481,7 +485,8 @@ iB/2、`MIN_PASSWORD_LEN=8`、`IDLE/MAINTENANCE_INTERVAL_MS=300000`、`read_only
 
 ### 變更 63 — 第十九輪 BomberAttr 上限專屬回歸測試＋現行數值口徑全同步（2026-12-10 本輪第十六續）
 
-① **新增 3 個專屬測試**（`tests/crypto_codec.test.ts`）：(a) 32 筆恰好解析且全欄位正確、(b) 33 筆第 33 筆即拋 `BomberAttr exceeds fixed 32-entry CBomberAttr table`
+① **新增 3 個專屬測試**（`tests/crypto_codec.test.ts`）：(a) 32 筆恰好解析且全欄位正確、(b) 33 筆第 33
+ 筆即拋 `BomberAttr exceeds fixed 32-entry CBomberAttr table`
 、(c) 截斷尾筆仍拋截斷錯誤 → 本輪新實作之 #58 上限現有**正向＋反向＋截斷**三面覆蓋；suite 由 224 → **227 pass**
 ／48,773 expects。② **現行數值口徑全同步**（227 pass / 48,773 expects / 4 檔／覆蓋率 **96.05% line / 93.69% function**
 ／`packArchive.ts` line 86.00→function 85.70）：`README.md`、`server/README.md`、`FINAL_AUDIT_REPORT.md`、`docs/SERVER_AUDIT.md`
@@ -548,12 +553,16 @@ commit）、所有檔案退回 untracked 狀態；惟**工作樹內容與遠端 
 、`multisvr.local.ssd` 全 IDENTICAL），且遠端（GitHub）完整保有 `c845463`。**處置**：`git fetch` 重建遠端追蹤
 ref → `git diff c845463` 確認無遺失 → `git reset --hard c845463`（HEAD 回歸 `c845463`，23 個 untracked
 暫存檔保留不動）→ `npm install -g bun@1.4.5`（bun 二進位再遺失）
-＋`rm -rf node_modules`＋`bun install --frozen-lockfile`（8 packages）→ `tsc --noEmit` 0 錯誤 → `bun test` **227 pass / 0 fail / 48,773 expects**
+＋`rm -rf node_modules`＋`bun install --frozen-lockfile`（8 packages）→ `tsc --noEmit` 0 錯誤 → `bun test` **227 pass / 0 fail / 48,773
+ expects**
 。**無資料遺失**；遠端/CI 記錄不受影響
 
 ### 變更 70 — 第二十四輪 GitHub 全新 clone 重現驗證（2026-12-10 本輪第二十一續）
 
-`git clone --depth 1 --branch arena/4d7fcb9c-bnb-tw-34 https://github.com/chuicb/BnB_TW_34.git /tmp/bnb_clone_verify` → HEAD=`4a1d674`（與本地一致）→ `bun install --frozen-lockfile`（8 packages）→ `tsc --noEmit` 0 錯誤 → `bun test` **227 pass / 0 fail / 48,773 expects**（76 s）——**遠端可獨立重現的乾淨鏈證明**（與 GitHub CI 四次 success 互相印證）。`smokeProbe` 對無伺服器實例如實回報 FAILED（0/5；非缺陷——探針需對運行中實例，見 #60/#62 之 live 驗證）。clone 已清理（`/tmp/bnb_clone_verify` 已刪）
+`git clone --depth 1 --branch arena/4d7fcb9c-bnb-tw-34 https://github.com/chuicb/BnB_TW_34.git /tmp/bnb_clone_verify` →
+ HEAD=`4a1d674`（與本地一致）→ `bun install --frozen-lockfile`（8 packages）→ `tsc --noEmit` 0 錯誤 → `bun test` **227 pass / 0 fail / 48,773
+ expects**（76 s）——**遠端可獨立重現的乾淨鏈證明**（與 GitHub CI 四次 success 互相印證）。`smokeProbe` 對無伺服器實例如實回報 FAILED（0/5；非缺陷——探針需對運行中實例，見 #60/#62 之
+ live 驗證）。clone 已清理（`/tmp/bnb_clone_verify` 已刪）
 
 ### 變更 71 — 第二十五輪分支掃描收尾（2026-12-10 本輪第二十二續）
 
@@ -579,7 +588,8 @@ ssd（同上）＋`tests_backup/` 6（.ssd×4≡tracked-root、`config.example.j
 ### 變更 73 — 第二十七輪整理（tidy）（2026-12-10 本輪第二十四續）
 
 ① **stale 註記掃描並更新**：`server/README.md` 兩處（#32 Quick Start／#220 部署步驟）`multisvr.local.ssd`
-已於 merge 併入追蹤（25 B、self-pointing）——README 改述「now tracked in-repo」（原「untracked」過時）。② **`.gitignore` 移除 `server/data/multisvr.local.ssd` 行**
+已於 merge 併入追蹤（25 B、self-pointing）——README 改述「now tracked in-repo」（原「untracked」過時）。② **`.gitignore`
+ 移除 `server/data/multisvr.local.ssd` 行**
 （已追蹤檔案的 ignore 行為純誤導；保留追蹤）。③ **過時「待使用者裁定」註記加註完成現況**（§E row 4、§I 之
 5／5c、及 `docs/SERVER_AUDIT.md` 尾註）——皆指向 **#72 已裁定刪除**（不擅改歷史段落原貌，僅加註）。④ 全倉複掃 `multisvr.local.ssd`
 ／`untracked` 殘留：`server/README.md:57` 為再產生指令（正確），無其他過時引用。⑤ 重驗：`bun install --frozen-lockfile`
@@ -608,7 +618,9 @@ itHub 無 open PR（`gh pr list`＝`[]`）；CI **11/11 全綠**（含本輪 pus
 ### 變更 76 — 第三十輪終局完整性掃尾（2026-12-10 本輪第二十七續）
 
 ① HEAD=`88705b2`（本輪開始時未回滾）worktree 潔淨（0）。② **全倉 symlink 掃描**：僅 `node_modules/.bin/tsc`
-（gitignored 建置產物），**追蹤檔 0 symlink**。③ **全倉 markdown 表格終局審計**：所有 `*.md`（排除 node_modules/.git）每一列以 `|` 起者皆以 `|` 收——**0 未閉合表格列**。④ **tracked text NUL-byte 掃描**：0 命中。⑤ **TODO/FIXME/XXX/HACK/WIP 全倉掃描**：命中全為二進位檔巧合位元組或「本文件記載 0 缺失」之自指陳述，**0 可行動項目**。⑥ 非常規副檔名之追蹤檔全為原始客戶端二進位（CA.exe／
+（gitignored 建置產物），**追蹤檔 0 symlink**。③ **全倉 markdown 表格終局審計**：所有 `*.md`（排除 node_modules/.git）每一列以 `|` 起者皆以 `|` 收——**0 未閉合表格列**。
+④ **tracked text NUL-byte 掃描**：0 命中。⑤ **TODO/FIXME/XXX/HACK/WIP 全倉掃描**：命中全為二進位檔巧合位元組或「本文件記載 0 缺失」之自指陳述，**0 可行動項目**。⑥
+ 非常規副檔名之追蹤檔全為原始客戶端二進位（CA.exe／
 *.idd／*.ssd／*.exe 等，刻意保留）。⑦ 重驗：`bun test` **227 pass / 0 fail / 48,773 expects**（80.55 s）
 
 ### 變更 77 — 第三十一輪行尾衛生終局（2026-12-10 本輪第二十八續）
@@ -626,7 +638,8 @@ itHub 無 open PR（`gh pr list`＝`[]`）；CI **11/11 全綠**（含本輪 pus
 但 `ALLOWED_ECONOMY_KEYS` 白名單漏列 `aiBattleReward` → `assertAllowedKeys` 一律拋 `Unknown key economy.aiBattleReward`
 （本輪首次寫入 test 時實測 15 fail 暴露）——**已補入白名單**。② **`game.ts handleAiBattleSpecialItem` 非同步獎勵同步**
 原以無 `.catch()` 之 `import("../handlers/shop.ts").then(...)` 實作（無未接住拒絕、排序不定之浮動 promise）→
-改為**頂層靜態 import** `syncOnlineCharacterInventory` 並同步呼叫；修正 `const paramB` 行錯縮排。③ **`server/config.example.json` 缺 `aiBattleReward` 範例**
+改為**頂層靜態 import** `syncOnlineCharacterInventory` 並同步呼叫；修正 `const paramB` 行錯縮排。③ **`server/config.example.json` 缺 `aiBattleReward`
+ 範例**
 → 補入（itemId=9001 活動限量氣球 / quantity=1 / days=30），`Phase 102` parity 測試改為 `economy` **40 鍵**
 （`settlement` 19 鍵、`rateLimits` 29 鍵不變），`Phase 94` 新增 **aiBattleReward 正例**（exact 等值斷言）
 ＋**反例**（`itemId=0` 拒絕、`quantity` 字串拒絕）。④ **遠端併入之 `fix_docs.ts`／`fix_externalConfig.ts`／`fix_game.ts`（3 個一次性遷移腳本）已刪除**
@@ -699,7 +712,8 @@ Phase 102 parity 測試同步（keys=30、`maxUdpProbePacketsPerSec===60`、`pro
 probe/relay 改為檢查布林值：`sent=true` 才計 `replies/relayed`，`sent=false` 計 `bnb_udp_socket_errors_total`
 且（relay）計 `udpPacketsDropped`＋catch 分支同計。② **`SocketHandler` 支援 `error?(socket, error)` 非同步錯誤回呼而我們從未註冊**
 （probe/relay 雙 socket；非同步傳輸錯誤=不可見或被吞）→ 雙 socket 皆註冊 `error`，計數＋結構化 `console.warn`
-（`udp_probe_socket_error`／`udp_relay_socket_error`），永不炸 listener。③ **`data` 回呼第 5 參數 `flags: ReceiveFlags` 含 `truncated: boolean`（kernel MSG_TRUNC）**
+（`udp_probe_socket_error`／`udp_relay_socket_error`），永不炸 listener。③ **`data` 回呼第 5 參數 `flags: ReceiveFlags`
+ 含 `truncated: boolean`（kernel MSG_TRUNC）**
 （舊碼把被截斷的 datagram 當完整幀處理；雖 CRC-8 通常可兜住，但屬對外部不可驗真的盲信）→ 兩 handler 皆先 `if (flags?.truncated)`
 直接丟棄／計數。**測試同步**：prom counter 斷言 30→**31**（2 處）；Phase 102 補 `bnb_udp_socket_errors_total 0`
 斷言；expects 48,786→**48,787**。**實機驗證**：臨時實例（127.0.0.1、埠段 18498-18503、metrics 18159）→ `/metrics?format=prom`
@@ -723,7 +737,18 @@ probe/relay 改為檢查布林值：`sent=true` 才計 `replies/relayed`，`sent
 全部收掉）。**已新增 `assertNoPortCollisions`**（`config.ts` export）：TCP
 族（login/channel/shop/square/metricsHttp≥0）與 UDP 族（loginUdp/udpRelay）兩兩比對，port 0（ephemeral）跳過、
 host
-重疊判定含萬用位址（`0.0.0.0`/`::`/空/`*` 涵蓋一切），重疊即載入期拋 `RangeError` 並列出雙方標籤與埠位；已實機驗（`BNB_LOGIN_UDP_PORT=BNB_UDP_RELAY_PORT=3839 bun -e loadConfig()` → `RangeError: Port collision (UDP)…`）。② **Login Probe 僅服務首幀**——文件 §08 明定同一 Datagram 可串接（coalesce）多個 MTUDPBase 幀（`sub_71E440` drain loop 無上限），relay 早已逐幀處理，probe 卻以單幀 `decodeMtUdpFrame` 解碼、其後幀靜默丟棄。**已改為 `decodeMtUdpFramesDetailed` 逐幀迭代**：每個 `op===5` 幀各查 per-IP PPS 預算並各回覆一次（非 5 幀跳過；預算不在 Datagram 層扣）。③ **Datagram 尾端 CRC 無效/截斷位元組靜默忽略**——relay 遇「首幀合法＋尾部垃圾」時會轉發合法幀但尾部不計數。**已新增 `decodeMtUdpFramesDetailed`（回傳 `{frames, consumedBytes}`；`decodeMtUdpFrames` 改為薄封裝保留相容）**：relay 轉發前若 `consumedBytes < datagram.length` 計 `udpPacketsDropped`（不波及合法幀轉發）；煙霧實測（stub world）：dst 成功收到 `encodeMtUdpFrame([1,0xaa,0xbb])`＋`dropped=1`／`relayed=1`／`socketErrors=0`。④ **`decodeMtUdpFramesDetailed` 公開匯出＋單元測試**：新增 `MTUDPBase framing edge cases` 2 例（partial/full/leading-invalid/frameLen=0/truncated；合併雙 probe 幀→兩次回覆）與 `Config port-collision validation` 5 例（UDP 雙生埠／TCP 雙生埠／metricsHttp 碰撞／port 0 豁免／異 host 豁免／預設值）。**同輪複驗（確認為非缺陷）**：`Bun.listen` 於 EADDRINUSE **同步拋出**（`Failed to listen at 127.0.0.1`）→ `server.ts` catch→`stopAll()` 清理 TCP/UDP/DB；`Bun.udpSocket` bind 失敗**拒絕 promise**（實測 `bind EADDRINUSE 0.0.0.0`）→ 同路徑救援，無半綁定洩漏；`::` IPv6 bind 正常（Bun 依 hostname 自動選族，無需手動 `udp4`/`udp6` 分支）；externalConfig `server.*`
+重疊判定含萬用位址（`0.0.0.0`/`::`/空/`*` 涵蓋一切），重疊即載入期拋 `RangeError` 並列出雙方標籤與埠位；
+已實機驗（`BNB_LOGIN_UDP_PORT=BNB_UDP_RELAY_PORT=3839 bun -e loadConfig()` → `RangeError: Port collision (UDP)…`）。② **Login Probe
+ 僅服務首幀**——文件 §08 明定同一 Datagram 可串接（coalesce）多個 MTUDPBase 幀（`sub_71E440` drain loop 無上限），relay 早已逐幀處理，probe 卻以單幀 `decodeMtUdpFrame`
+ 解碼、其後幀靜默丟棄。**已改為 `decodeMtUdpFramesDetailed` 逐幀迭代**：每個 `op===5` 幀各查 per-IP PPS 預算並各回覆一次（非 5 幀跳過；預算不在 Datagram 層扣）。③ **Datagram 尾端
+ CRC 無效/截斷位元組靜默忽略**——relay 遇「首幀合法＋尾部垃圾」時會轉發合法幀但尾部不計數。**已新增 `decodeMtUdpFramesDetailed`（回傳 `{frames, consumedBytes}`；`decodeMtUdpFrames`
+ 改為薄封裝保留相容）**：relay 轉發前若 `consumedBytes < datagram.length` 計 `udpPacketsDropped`（不波及合法幀轉發）；煙霧實測（stub world）：dst
+ 成功收到 `encodeMtUdpFrame([1,0xaa,0xbb])`＋`dropped=1`／`relayed=1`／`socketErrors=0`。④ **`decodeMtUdpFramesDetailed` 公開匯出＋單元測試**：
+新增 `MTUDPBase framing edge cases` 2 例（partial/full/leading-invalid/frameLen=0/truncated；合併雙 probe 幀→兩次回覆）
+與 `Config port-collision validation` 5 例（UDP 雙生埠／TCP 雙生埠／metricsHttp 碰撞／port 0 豁免／異 host 豁免／預設值）。**同輪複驗（確認為非缺陷）**：`Bun.listen` 於
+ EADDRINUSE **同步拋出**（`Failed to listen at 127.0.0.1`）→ `server.ts` catch→`stopAll()` 清理 TCP/UDP/DB；`Bun.udpSocket` bind 失敗**拒絕
+ promise**（實測 `bind EADDRINUSE 0.0.0.0`）→ 同路徑救援，無半綁定洩漏；`::` IPv6 bind 正常（Bun 依 hostname 自動選族，無需手動 `udp4`/`udp6` 分支）；
+externalConfig `server.*`
 埠位**皆已** `readOptInt(..., 0, 65535)` 邊界檢查（非未驗證）；`MAX_PROBE_IP_TRACKERS`
 滿載時先掃過期再退首個鍵（有界）；relay 同 authKey 多房間選取為**確定性先匹配**（同一帳號自有房間，
 無跨帳號越權；屬刻意限制，已註記不重設計）；`decodeMtUdpFramesDetailed` consumedBytes 線性 4096 B 上限。**測試同步**：
@@ -743,15 +768,18 @@ v6 位址 → `bindHost=0.0.0.0`＋`metricsHost=::1` 同埠被誤判碰撞（假
 /`"*"` 涵蓋全體；新增 `Config port-collision validation` 1 例（`::`→IPv4-specific 覆核＋bracket 正規化 2
 斷言；`::1` vs `[::1]` 同埠拋碰撞；`0.0.0.0` vs `[::1]` 同埠放行）。② **`src/index.ts` 載入期例外直接 uncaught**——
 `loadConfig()` 拋錯（埠位碰撞 `RangeError`／非 IPv4 `publicIp`／壞 JSON）以 stack trace 噴出；**改為 `Configuration error: <msg>` 單行＋exit 1**
-；`startBnbServer` 失敗同理印 `Startup failed:`（其內部已 `stopAll()` 清理部分綁定）。實機驗：`BNB_LOGIN_UDP_PORT=3839 BNB_UDP_RELAY_PORT=3839 bun src/index.ts`
-→ `Configuration error: Port collision (UDP): …` exit 1；`BNB_PUBLIC_IP=example.com` → `Configuration error: Invalid IPv4 address: example.com`
+；`startBnbServer` 失敗同理印 `Startup failed:`（其內部已 `stopAll()` 清理部分綁定）。
+實機驗：`BNB_LOGIN_UDP_PORT=3839 BNB_UDP_RELAY_PORT=3839 bun src/index.ts`
+→ `Configuration error: Port collision (UDP): …` exit 1；`BNB_PUBLIC_IP=example.com`
+ → `Configuration error: Invalid IPv4 address: example.com`
 exit 1。③ **probe/relay 非同步 socket 錯誤走手寫 `JSON.stringify` console.warn**——繞過 `world.logger`（不受 `BNB_LOG_FORMAT`
 控制、無控制字元剝除）；**改為 `world.logger.warn("udp_probe_socket_error"|"udp_relay_socket_error", …)`**
 （無 world 時退回 console.warn 後備；`Error` 由 logger 序列化為 `{name,message}` 且剝除控制字元）。④ **relay trailing-garbage 路徑僅手動 stub 實證、無提交化回歸斷言**
 → e2e relay 測試補：恰一個合法幀＋3 位元組垃圾尾 → dst 仍收到第 2 幀且 `udpPacketsDropped` 恰增 1。**同輪複驗（非缺陷）**
 ：authKey 以 `crypto.getRandomValues` CSPRNG 配置（31-bit＋唯一性檢查＋64 次重試）——relay 路由鍵不可預測；`smokeProbe` UDP
 探針 wire-exact（`[3,0,5,0xa6]`→`030002b3`、udp4/udp6 族選擇＋`resolveProbeHost` 萬用位址導向 loopback）；D
-ockerfile `HEALTHCHECK`、`docker-compose.yml`（`3839/udp`、`3850/udp`）、`.env.example` 埠一致；`bun run admin -- check-config config.example.json`
+ockerfile `HEALTHCHECK`、`docker-compose.yml`（`3839/udp`、`3850/udp`）、`.env.example`
+ 埠一致；`bun run admin -- check-config config.example.json`
 實跑 OK（probe=60/s）；**probe 靜默丟棄所有畸形 datagram 為一致設計**（僅計 PPS 限流，不計 CRC/截斷垃圾——fuzz
 命中率與實用性權衡後維持，已註記）；relay 多房間同 authKey 確定性先匹配維持（同帳號自有房間，無跨帳號越權）。**測試同步**
 ：234→**235 pass / 0 fail / 48,817 expects / 4 檔**；coverage **95.68% line / 93.47% function**（config.ts
@@ -797,7 +825,8 @@ alive 語義」三個全新角度重新審計 UDP 全面。**發現與實作 8 �
 (8,192)／`PEER_TTL_MS`(60s)／`PEER_SWEEP_INTERVAL_MS`(15s)／`MAX_PROBE_IP_TRACKERS`(16,384) 現皆讀自 `rateLimits` JSON
 （JSON-only，對齊 `maxUdpPacketsPerSec` 慣例；`readOptInt` 邊界 1..1,000,000／1,000..86,400,000／1,000..3,600,
 000／16..10,000,000；`loadConfig` programmatic overrides 同步 clamp；`ALLOWED_RATE_LIMIT_KEYS` 30→**34**；`config.example.json`
-同步 30→34 鍵且 parity 斷言 30→34）；`bun run admin -- check-config config.example.json` 實跑輸出 `rateLimits … relayPeers=8192(ttl=60000ms,sweep=15000ms,trackers=16384)`
+同步 30→34 鍵且 parity 斷言 30→34）；`bun run admin -- check-config config.example.json`
+ 實跑輸出 `rateLimits … relayPeers=8192(ttl=60000ms,sweep=15000ms,trackers=16384)`
 。② **probe 畸形 datagram 零可觀測**（relay 早有 `udpPacketsDropped`、probe 完全靜默）→ 新增 `bnb_udp_probe_malformed_total`
 counter（MSG_TRUNC／長度越界／CRC 無效／尾端垃圾 1:1 計數；**不回覆政策不變**——僅補可見性，更正 `#83`「probe
 靜默丟棄一致設計」之敘述：靜默指「不回覆」，非「不計數」）。③ relay peer 表／probe per-IP PPS 追蹤表 size **零暴露** →
@@ -812,7 +841,8 @@ exit 1）。⑥ **二進位證據覆核 type=4 keep-alive 消費正確**：`CUDP
 （config.ts 100/99.39、externalConfig.ts 100/98.29、util/net.ts 100/97.37、udp.ts 90.48/81.33、world.ts 99.
 05/98.54）。⑧ **實機冒煙**（18600-18605、metrics 18200）：probe `030002b3`／`/health`
 ok／**43 個 `# TYPE`**／2 筆垃圾 datagram → `bnb_udp_probe_malformed_total 2`
-／`bnb_udp_probe_tracked_ips 1`／`bnb_udp_relay_peers 0`／SIGTERM 乾淨停機／臨時 DB 已刪。**測試同步**：235→**241 pass / 0 fail / 48,908 expects / 4 檔**
+／`bnb_udp_probe_tracked_ips 1`／`bnb_udp_relay_peers 0`／SIGTERM 乾淨停機／臨時 DB 已刪。**測試同步**：235→**241 pass / 0 fail / 48,908 expects / 4
+ 檔**
 （新增 `UDP operational caps…(Phase 121)` 3 例＋`UDP capacity gauges with stub world…(Phase 122)` 3 例；兩處 `# TYPE …_total counter`
 斷言 31→32；`config.example.json` parity 30→34）。**文件同步**：README
 ／`server/README.md`／`FINAL_AUDIT_REPORT.md`／`docs/SERVER_AUDIT.md`／`docs/packets/09`（新增 `#85` 覆核段）
@@ -831,7 +861,28 @@ src（TODO/FIXME/HACK/placeholder grep＝**0**；`as any`/`eval`/`Math.random`�
 清理點逐一對應（server.ts 的 orphanReap/idle/maintenance 3×Interval＋gracefulDrain setTimeout、game.ts 3×room
 match timers、room.ts matchLoadTimer、square.ts fuseTimer（`unref`＋world.close 清 `squareBombTimers`）、game.
 ts matchTimeoutTimer、udp.ts cleanupTimer、smokeProbe 3×watchdog timer；全數有對應 clearTimeout/clearInterval
-或 `unref`）；鬆散 `==`/`!=`＝0；JSON.parse 全 try/catch）＋tests＋config（51 個 runtime `BNB_*` ↔ `.env.example` 1:1 對帳實測仍成立；僅 3 個 `BNB_ANIM_TICK_MS`／`BNB_ITEM_ANIM_TICKS`／`BNB_PLAYER_COLORS` 為 TS 常數）＋Docker（Dockerfile HEALTHCHECK／compose／非 root／read-only 複查通過）＋CI（`ci.yml` 僅 typecheck+test；action tag 未釘定 → 已修）＋docs 計數對帳（packets/09／README／FINAL_AUDIT_REPORT／SERVER_AUDIT 全部現行值一致，`#82`-`#84` 段之 line/function 標籤對調已由 #85 更正且本輪維持）。**發現與實作 4 項**：① **`orphanReapTimer` 15s magic number 外部化**——本輪唯一未文件化・未外部化的排程器（sibling `idleTimer`（由 `idleTimeoutMs` 派生）與 `maintenanceTimer`（`BNB_MAINTENANCE_INTERVAL_MS`）皆已外部化/派生）→ 新增 `server.orphanReapIntervalMs`＋`BNB_ORPHAN_REAP_INTERVAL_MS`（預設 **15,000**、`0`=停用（同時觸發 `collectInsecureConfigWarnings` 新增一條 `BNB_ORPHAN_REAP_INTERVAL_MS=0 disables periodic orphaned room/reservation/auth-token/rate-limit reaping`，預設不觸發）、`readOptInt`/loadConfig 夾取 0..86,400,000、排程下限 `Math.max(1_000, …)`；`ALLOWED_SERVER_KEYS` 33→**34**、`SERVER_KEY_TO_ENV`、`ServerRuntimeConfigOverrides`、`parseServerRuntime` 同步；`check-config` `guards` 行補列 `orphanReap=…`；Dockerfile／docker-compose／`.env.example`／`server/README.md`／`config.example.json` `_comment`（`34 non-secret…`）全同步；env 對帳 **51→52**。② **匿名 `/health` 營運細節脫敏**：`BNB_METRICS_TOKEN` 已設定時未認證 `/health`／`/healthz` 僅回 `{status, protocolVersion}`（drain 時仍 `503`＋`{status:"draining",protocolVersion}`）；`uptimeSec`/`sessions`/`rooms`/`activeMatches` 需同 `/metrics` 的 Bearer 才回（未設 token 時行為不變，與 `/metrics` 的 loopback 信任姿態一致）；Docker HEALTHCHECK／smokeProbe 探針語意不受影響（只讀 `status`/`protocolVersion`）。③ **CI 供應鏈硬化**：`actions/checkout@v4`→`@11d5960a326750d5838078e36cf38b85af677262`、`oven-sh/setup-bun@v2`→`@0c5077e51419868618aeaa5fe8019c62421857d6`（`gh api` 實查 tag→commit；行尾註記 tag 便於對照升級）。④ **Phase 123 測試**（+3 例／+29 expects）：`orphanReapIntervalMs` 預設/夾取/JSON 驗證/`parseExternalConfigJson` 越界拒收/insecure-warning 正反例、token-gated `/health` 匿名最小 body vs Bearer 完整 body（未設 token 時匿名完整 body 亦覆蓋）、Dockerfile/.env.example/compose/ci.yml SHA parity。**覆核**：`bun run typecheck` 0 錯誤；`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**（`--coverage` 同；coverage 全檔 **93.57% line / 95.60% function**，`% Funcs | % Lines`）。**實機冒煙**（18610-18615、metrics 18300、token 已設）：probe `030002b3`／匿名 `/health` **36 B**（`{"status":"ok","protocolVersion":34}`）／Bearer `/health` 含 4 個營運欄位／匿名 `/metrics` **401**／`# TYPE` **43**／smokeProbe **7/7 PASS**／`server.stopping signal=SIGTERM` 乾淨停機／臨時 DB 已刪（`/tmp/bnb_smoke123.db*`
+或 `unref`）；鬆散 `==`/`!=`＝0；JSON.parse 全 try/catch）＋tests＋config（51 個 runtime `BNB_*` ↔ `.env.example` 1:1 對帳實測仍成立；僅 3
+ 個 `BNB_ANIM_TICK_MS`／`BNB_ITEM_ANIM_TICKS`／`BNB_PLAYER_COLORS` 為 TS 常數）＋Docker（Dockerfile HEALTHCHECK／compose／非 root／read-only
+ 複查通過）＋CI（`ci.yml` 僅 typecheck+test；action tag 未釘定 → 已修）＋docs 計數對帳（packets/09／README／FINAL_AUDIT_REPORT／SERVER_AUDIT
+ 全部現行值一致，`#82`-`#84` 段之 line/function 標籤對調已由 #85 更正且本輪維持）。**發現與實作 4 項**：① **`orphanReapTimer` 15s magic number
+ 外部化**——本輪唯一未文件化・未外部化的排程器（sibling `idleTimer`（由 `idleTimeoutMs` 派生）與 `maintenanceTimer`（`BNB_MAINTENANCE_INTERVAL_MS`）皆已外部化/派生）→
+ 新增 `server.orphanReapIntervalMs`＋`BNB_ORPHAN_REAP_INTERVAL_MS`（預設 **15,000**、`0`=停用（同時觸發 `collectInsecureConfigWarnings`
+ 新增一條 `BNB_ORPHAN_REAP_INTERVAL_MS=0 disables periodic orphaned room/reservation/auth-token/rate-limit reaping`，預設不觸發）
+、`readOptInt`/loadConfig 夾取 0..86,400,000、
+排程下限 `Math.max(1_000, …)`；`ALLOWED_SERVER_KEYS` 33→**34**、`SERVER_KEY_TO_ENV`、`ServerRuntimeConfigOverrides`、`parseServerRuntime`
+ 同步；`check-config` `guards` 行補列 `orphanReap=…`；
+Dockerfile／docker-compose／`.env.example`／`server/README.md`／`config.example.json` `_comment`（`34 non-secret…`）全同步；env
+ 對帳 **51→52**。② **匿名 `/health` 營運細節脫敏**：`BNB_METRICS_TOKEN` 已設定時未認證 `/health`／`/healthz` 僅回 `{status, protocolVersion}`（drain
+ 時仍 `503`＋`{status:"draining",protocolVersion}`）；`uptimeSec`/`sessions`/`rooms`/`activeMatches` 需同 `/metrics` 的 Bearer 才回（未設 token
+ 時行為不變，與 `/metrics` 的 loopback 信任姿態一致）；Docker HEALTHCHECK／smokeProbe 探針語意不受影響（只讀 `status`/`protocolVersion`）。③ **CI
+ 供應鏈硬化**：`actions/checkout@v4`→`@11d5960a326750d5838078e36cf38b85af677262`、`oven-sh/setup-bun@v2`→`@0c5077e51419868618aeaa5fe8019c62421857d6`（`gh api`
+ 實查 tag→commit；行尾註記 tag 便於對照升級）。④ **Phase 123 測試**（+3 例／+29 expects）：`orphanReapIntervalMs` 預設/夾取/JSON
+ 驗證/`parseExternalConfigJson` 越界拒收/insecure-warning 正反例、token-gated `/health` 匿名最小 body vs Bearer 完整 body（未設 token 時匿名完整 body 亦覆蓋）
+、Dockerfile/.env.example/compose/ci.yml SHA parity。**覆核**：`bun run typecheck` 0 錯誤；`bun test` **244 pass / 0 fail / 48,937 expects
+ / 4 檔**（`--coverage` 同；coverage 全檔 **93.57% line / 95.60% function**，`% Funcs | % Lines`）。**實機冒煙**（18610-18615、metrics 18300、
+token 已設）：probe `030002b3`／匿名 `/health` **36 B**（`{"status":"ok","protocolVersion":34}`）／Bearer `/health` 含 4
+ 個營運欄位／匿名 `/metrics` **401**／`# TYPE` **43**／smokeProbe **7/7 PASS**／`server.stopping signal=SIGTERM` 乾淨停機／臨時 DB
+ 已刪（`/tmp/bnb_smoke123.db*`
 ）。**評估後採納為「文件化常數・不外部化」**：`MAX_PENDING_TX_BYTES`（4 MiB TX backpressure 硬上限）、`MAX_DISPATCH_QUEUE_DEPTH`
 （256）、`MAX_RX_BUFFER_BYTES`（256 KiB/client 512 KiB）、`MAX_{AUTH_TOKENS,IP,ACCOUNT}_RATE_TRACKERS`（16,
 384）、`AUTH_TOKEN_TTL_MS`（24h）、`SQUARE_RESERVATION_TTL_MS`（60s）、廣播 notice 240 字上限、`gracefulStop`
@@ -853,7 +904,16 @@ token 閘）；metrics 預設 `−1` 停用。**未完成（環境限制，無�
 ① **死匯出機械掃描**（全 src+tests 匯出符號×全樹引用計數）：命中 **5 個零引用匯出**——`NATION_TW`（config.ts）、
 `QUEST_MAP`／`MAP_DEF_MAP`／`applyChatFilter`（catalogs.ts）、`broadcastRoomListDeltaOrFull`（room.ts）——文件 `#18`-
 `#20` 自早期即宣稱「已移除死代碼」，但 #67 merge 再次帶入且從未實際移除；**本輪真正刪除**（docs 自此屬實；`buildMergedCatalogs`
-一律用合併後的 `mapDefMap`／`questMap`／compiled-regex 路徑，無行為影響）。② **文件口徑全量複驗**：env `BNB_*` src 讀取 55 token − 3 TS 常數（ANIM_TICK/ITEM_ANIM_TICKS/PLAYER_COLORS）= **52** ↔ `.env.example` 52（含註解之 `BNB_PUBLIC_HOST` 別名 1 個）＝ README env 表 51 列（`BNB_PUBLIC_IP` 列兼記別名）一致；禁用語彙（TODO/FIXME/HACK/XXX）＝ **0**（5 筆命中皆為 `overflow`/`wipe`/`domino`/`skipped` 字串子字串假陽性）；鬆散 `==`/`!=`＝**0**；`eval(`/`as any`/`@ts-ignore`/`eslint-disable`/`Math.random`＝**0**；13 個定時器建立點 ↔ clearTimeout/clearInterval/`unref` 逐一對應（`world.ts` `clearAllTimers` 清 Square fuse timers）。③ **Markdown 表格審計（code-span/`|` 感知版）**：全 docs+README 表格列管線數對齊；修正 `#82`/`#83`/`#84` 三列缺少尾端 `|`（渲染一致性，語義不變）——**ALL TABLES OK**。④ **幻影指令 `makeMultisvr --write`**：全倉 5 處誤寫（實為 `bun run make-multisvr -- --out data/multisvr.local.ssd`，無 `--write` flag、非 `adminCli` 子指令；4 處為文件、1 處為本檔 §E/§H）→ 全數修正；#86 之根 README `assets/` 列再度修正（原寫「adminCli makeMultisvr --write」，雙重錯誤）。⑤ **§I-7「交付未 commit／未 push」**：**已過時**（#66 起 docs/CI/server 全數入庫並推送）→ 改寫為現狀；**§E-5 `assets/`**：重複目錄早於 #72 刪除 → 改寫；**§I-2 `e2e_server.test.ts` 45,018 → 45,481 行**。⑥ **CLI 負面路徑實測**：`check-config` 對壞 JSON／未知 `root.*`
+一律用合併後的 `mapDefMap`／`questMap`／compiled-regex 路徑，無行為影響）。② **文件口徑全量複驗**：env `BNB_*` src 讀取 55 token − 3 TS
+ 常數（ANIM_TICK/ITEM_ANIM_TICKS/PLAYER_COLORS）= **52** ↔ `.env.example` 52（含註解之 `BNB_PUBLIC_HOST` 別名 1 個）＝ README env 表 51
+ 列（`BNB_PUBLIC_IP` 列兼記別名）一致；禁用語彙（TODO/FIXME/HACK/XXX）＝ **0**（5 筆命中皆為 `overflow`/`wipe`/`domino`/`skipped` 字串子字串假陽性）；
+鬆散 `==`/`!=`＝**0**；`eval(`/`as any`/`@ts-ignore`/`eslint-disable`/`Math.random`＝**0**；13 個定時器建立點 ↔
+ clearTimeout/clearInterval/`unref` 逐一對應（`world.ts` `clearAllTimers` 清 Square fuse timers）。③ **Markdown 表格審計（code-span/`|` 感知版）**：
+全 docs+README 表格列管線數對齊；修正 `#82`/`#83`/`#84` 三列缺少尾端 `|`（渲染一致性，語義不變）——**ALL TABLES OK**。④ **幻影指令 `makeMultisvr --write`**：全倉 5
+ 處誤寫（實為 `bun run make-multisvr -- --out data/multisvr.local.ssd`，無 `--write` flag、非 `adminCli` 子指令；4 處為文件、1 處為本檔 §E/§H）→ 全數修正；#86
+ 之根 README `assets/` 列再度修正（原寫「adminCli makeMultisvr --write」，雙重錯誤）。⑤ **§I-7「交付未 commit／未 push」**：**已過時**（#66 起 docs/CI/server
+ 全數入庫並推送）→ 改寫為現狀；**§E-5 `assets/`**：重複目錄早於 #72 刪除 → 改寫；**§I-2 `e2e_server.test.ts` 45,018 → 45,481 行**。⑥ **CLI
+ 負面路徑實測**：`check-config` 對壞 JSON／未知 `root.*`
 ／未知 `server.*`／不存在路徑 **exit 1** 且訊息明確；`export-map-catalog` 實跑 **570/570** maps；`make-multisvr`
 產生→inspect 往返正確；`db-check`（臨時 DB）`integrity_check=ok`、`foreign_key_check=0 violations`；`admin -- help`
 44 指令。⑦ **重驗**：`tsc --noEmit` **0 errors**、`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**（5
@@ -917,7 +977,8 @@ channel／tcp-shop／tcp-square／http-health 36 B／http-metrics 200）；anon 
 src 55 token −3 TS 常數（**52**）↔ README env 表 **51 列**（`BNB_PUBLIC_HOST` 別名併列）一致；tracked binary
 全為客戶端二進位（NUL 掃描命中皆刻意入庫之原始資產）；CRLF 掃描 **0**；`bun install --frozen-lockfile` **8 installs 無變更**
 ；`admin --help` **44**；`iconv-lite`／`@types/bun`／`typescript` 皆實際使用（無未用相依）；
-compose/Dockerfile **0 憑證**（全 `${VAR:-default}`）。④ **重驗**：`tsc --noEmit` **0 錯誤**、`bun test` **244 pass / 0 fail / 48,937 expects / 4 檔**
+compose/Dockerfile **0 憑證**（全 `${VAR:-default}`）。④ **重驗**：`tsc --noEmit` **0 錯誤**、`bun test` **244 pass / 0 fail / 48,937 expects
+ / 4 檔**
 、`--coverage` **93.58% line / 95.70% function**（雙跑一致）；**本輪無 src 行為變更**（LOC 36,256／37 檔）。**未完成（環境限制，無法宣稱）**
 ：Windows 實機 CA.exe E2E、官方 SSO/金流、Docker daemon 實跑——與 §I 相同。**文件同步**：FINAL_AUDIT_REPORT
 （#90 覆核戳）、SERVER_AUDIT（新增第十二輪節）、packets/09（新增 `#90` 覆核段）、本文件 #90 row
@@ -951,7 +1012,8 @@ indows 實機 CA.exe E2E、官方 SSO/金流、Docker daemon 實跑——與 §I
 （`CA.exe.c` 檔頭自述；其餘 9 處皆為 Hex-Rays）→ 已改寫；`docs/inventory/I_ENV_LIMITS.md` §I-7「現行 `a43fe47`」
 為 #66 當時 HEAD 值（其後每輪皆入庫推送）→ 標註為當時值。② **文件↔程式碼路徑引用對帳**：docs＋README 全掃 **654**
 個 path-like code-span token；「missing」全數可歸類為**已追蹤**／**刻意未入庫**（`server/config.json`、`package-lock.json`
-、`node_modules/*`、本機 `coverage/`）／**client 資源字串**（`fxdynmapinfo.ssd`＝DYNAMICMAP_CACHE_FILE、`csysqstr.ssd`——皆已於 `CA.exe.c` 字串上下文確認存在）／**文件對歷史誤稿的刻意引用**（`fix_*.ts`
+、`node_modules/*`、本機 `coverage/`）／**client 資源字串**（`fxdynmapinfo.ssd`＝DYNAMICMAP_CACHE_FILE、`csysqstr.ssd`——皆已於 `CA.exe.c`
+ 字串上下文確認存在）／**文件對歷史誤稿的刻意引用**（`fix_*.ts`
 、`net/udpProbe.ts`、`net/udpRelay.ts`、`tests/crypto.test.ts`，皆標「已刪除」或「已改寫」）——**0 個未解釋缺失引用**。
 ③ **S→C 實送 opcode 重計＝199**（188 個靜態字面值 − smokeProbe 之 C→S `0` ＋ 11 個變數 opcode 呼叫點：`login.ts`
 syncTable `192/2/1/51`、`social.ts` `301/302`、`square.ts` `344/345`、`session.ts` sendEmpty `48/70/316`）——
@@ -989,7 +1051,8 @@ test` **244 pass / 0 fail / 48,937 expects / 4 檔**；**本輪無 src 變更**�
 
 **背景**：使用者第十六度指示同題盤點，本輪聚焦 **UDP 全面交叉盤點＋`C→S 137` 二進位糾正**。**發現與實作**：① **`C→S 137` 文件標注錯誤更正**
 ——原「回報本機 UDP 端點／NAT 資訊」與 `router.ts`「NAT reports」註解；二進位證據（`sub_5FB44C` L446664，全 8
-呼叫點：`L273224/L273290/L276820/L276886`＝StageClear 靈魂掃描 `param=1/2`；`L307292` Bula `param=9`；`L307317` `CEvent2004Component` `param=14`
+呼叫點：`L273224/L273290/L276820/L276886`＝StageClear 靈魂掃描 `param=1/2`；`L307292`
+ Bula `param=9`；`L307317` `CEvent2004Component` `param=14`
 ；`L307682` 通用事件 `param=v27[0]`；`L315463` `CMapActionRabbitCreate::sub_560FA6` `param=10`）payload
 皆為**地圖／事件／物件生成結果**（`LOWORD/HIWORD` 像素座標 `40*tile[+39]`、物件 id），無任何網路端點／NAT
 欄位；`docs/03 §137` 重寫、`router.ts` 註解更正、`§A` 對應列更正、`SERVER_AUDIT #7` 措辭同步，新增 **§F-14**
@@ -1065,7 +1128,11 @@ example／`config.example.json` 的 6 個 UDP rateLimits 鍵（`300`/`60`/`8192`
 ### 變更 98 — 第二十輪全庫複核（2026-12-11 本輪）
 
 **背景**：使用者第二十度指示同題盤點（去掉 UDP 限定詞之全庫面），
-新角度＝**env 逐 token 對帳＋SQL 樣板插值全倉重掃＋部署鏈靜態複核**。**發現與實作**：① **env 對帳**：`BNB_*` src 讀取 − 3 TS 常數（`BNB_ANIM_TICK_MS`／`BNB_ITEM_ANIM_TICKS`／`BNB_PLAYER_COLORS`，`export const` 誤命中）= **52** ↔ `.env.example` **52**（含 `BNB_PUBLIC_HOST` 別名）一致；Dockerfile 僅缺 JSON 覆寫型鍵（註解載明 by design）。② **SQL 樣板插值全倉重掃命中 3 處（前輪「0 命中」記述過窄，如實更正）**：`PRAGMA busy_timeout = ${busyTimeoutMs}`（`clampInt` 夾取 100..60,000，安全）、`PRAGMA table_info(${table})`（`hasColumn`；全部呼叫點傳硬編碼字面值）、`adminCli` `stats` `COUNT(*) ... ${table}`
+新角度＝**env 逐 token 對帳＋SQL 樣板插值全倉重掃＋部署鏈靜態複核**。**發現與實作**：① **env 對帳**：`BNB_*` src 讀取 − 3 TS
+ 常數（`BNB_ANIM_TICK_MS`／`BNB_ITEM_ANIM_TICKS`／`BNB_PLAYER_COLORS`，`export const` 誤命中）= **52**
+ ↔ `.env.example` **52**（含 `BNB_PUBLIC_HOST` 別名）一致；Dockerfile 僅缺 JSON 覆寫型鍵（註解載明 by design）。② **SQL 樣板插值全倉重掃命中 3 處（前輪「0 命中」記述過窄，
+如實更正）**：`PRAGMA busy_timeout = ${busyTimeoutMs}`（`clampInt` 夾取 100..60,000，安全）、`PRAGMA table_info(${table})`（`hasColumn`；
+全部呼叫點傳硬編碼字面值）、`adminCli` `stats` `COUNT(*) ... ${table}`
 （同理）——皆既存安全，已加 `^[A-Za-z_][A-Za-z0-9_]*$` 識別符白名單防禦層（`hasColumn`／`stats count()`；
 違反時 `RangeError`；**行為不變**）。③ **部署鏈**：`bun install --frozen-lockfile` 重跑 exit 0（29 套件，與 CI
 相同路徑）；Dockerfile（multi-stage、`USER bun`、HEALTHCHECK TCP+UDP+metrics 探針）
@@ -1200,7 +1267,8 @@ index/tools/logger）；`git ls-files` **106** 檔無敏感檔名。⑤ `#104` p
 新角度＝**外部 JSON catalog 陣列長度＋渲染器/upscaler 輸出像素預算（in-function 上限）再審**。**發現與實作**：
 ① `BNB_CONFIG_FILE` 的 `extraShopItems`／`extraMaps`／`extraPackages`／`extraQuests`
 先前**只有 4 MiB `MAX_TEXT_FILE_BYTES` 整檔包絡、無 per-catalog 條目上限**——生成式/自動化配置可塞入數萬條目，
-startup 驗證、`Set` 去重、catalog merge 與跨包交叉驗證成本隨之膨脹；新增 **`MAX_EXTRA_SHOP_ITEMS = 4096`／`MAX_EXTRA_MAPS = 2048`／`MAX_EXTRA_PACKAGES = 4096`／`MAX_EXTRA_QUESTS = 4096`**
+startup 驗證、`Set` 去重、catalog merge 與跨包交叉驗證成本隨之膨脹；
+新增 **`MAX_EXTRA_SHOP_ITEMS = 4096`／`MAX_EXTRA_MAPS = 2048`／`MAX_EXTRA_PACKAGES = 4096`／`MAX_EXTRA_QUESTS = 4096`**
 （`parseExternalConfigJson` 於逐項解析前 fail-fast，語義與既有 `root.channels exceeds client limit` 一致；
 真品 TW v34 ≤570 地圖／商品目錄皆遠小於此）。② **渲染器配置**：`renderMapCollisionGridToRgba`
 （`grid × cellSize ≤64` 最壞 ≈268 M px ≈ 1 GB）與 `compositeTexturedMapToRgba`
@@ -1232,7 +1300,8 @@ Windows 實機 CA.exe E2E、官方 SSO/金流、Docker daemon 實跑——與 §
 ② FX tile 兩個 inline frame-crop 路徑（`packSubformats.ts` `decodeStaticFrame`／`getTileFrame`）先前直接配置 `frame.width × frame.height × 4`
 而**未驗證 crop 是否越界 atlas**（`decodeSpriteV2Frame` 有同檢查、inline 缺失）→ 補同款 `RangeError`
 預檢（`FX frame #N crop [..] exceeds atlas WxH`）。③ `composeAlignedFramesToSheet`（ObjectTable sheet 匯出）
-先前無 cell/grid 驗證（CLI `--cols` 有 1..256 綁，函式本身無防禦線）→ 新增 **cell 整數且 ≥1／cell 面積 ≤`MAX_SCALED_PIXELS`／sheet 總面積 ≤`MAX_SCALED_PIXELS`／`colsOpt` 整數且 ≥1**
+先前無 cell/grid 驗證（CLI `--cols` 有 1..256 綁，函式本身無防禦線）→ 新增 **cell 整數且 ≥1／cell 面積 ≤`MAX_SCALED_PIXELS`／sheet 總面積
+ ≤`MAX_SCALED_PIXELS`／`colsOpt` 整數且 ≥1**
 四道 `RangeError`。④ `allocItemBoxObjId` 探測迴圈原每次迭代呼叫 `allocRoomObjId`（消耗共享 bomb/object
 計數器，最壞 249 次/次分配）→ 改為**局部輪轉**（`(id % cap) + 1`；終止性不變——failsafe 後 `activeItemBoxIds.size < cap`
 恆有自由 ID）。⑤ **已核對無缺口（無變更）**：`parseSpriteV2` header/table
@@ -1260,9 +1329,14 @@ Windows 實機 CA.exe E2E、官方 SSO/金流、Docker daemon 實跑——與 §
 不翻轉、guard timer 只觸發一次、server 續健）。③ **TCP socket 回呼路徑全面補齊異常隔離**（`server.ts`）：`open`
 後的 `queueMicrotask(cleanupSession)` 加 `try/catch`＋最後手段 teardown（`removeSession` 本身拋錯時再以 inner `try/catch`
 吞下）；`close`／`error` 回呼內 `cleanupSession` 加 `try/catch`
-＋`tcp.*_cleanup_error` 結構化日誌；framing-error 清理與 `enqueued=false` 強制清理兩路徑同樣加 `try/catch`；`stopAll()` 逐 session 迴圈改為 per-session `try/catch`＋`stop_cleanup_error`（`removeSession` 再拋錯時 inner `try/catch` 吞下，保證 `clearAllTimers`／listeners stop／`db.close()` 全部執行）；idle sweep 逐 session `try/catch`（`idle_sweep.session_error`）；orphan reaper tick 整體 `try/catch`（`orphan_reap.failed`，對照 `maintenanceTimer` 既有 `maintenance.failed` 模式）；metrics `/health`／`/metrics`（JSON）／`/metrics?format=prom` 三處 `getMetricsSnapshot`／`formatPrometheusMetrics` 呼叫點加 `try/catch`→ HTTP 500（`metrics.*_failed`
+＋`tcp.*_cleanup_error` 結構化日誌；framing-error 清理與 `enqueued=false` 強制清理兩路徑同樣加 `try/catch`；`stopAll()` 逐 session 迴圈改為
+ per-session `try/catch`＋`stop_cleanup_error`（`removeSession` 再拋錯時 inner `try/catch` 吞下，保證 `clearAllTimers`／listeners
+ stop／`db.close()` 全部執行）；idle sweep 逐 session `try/catch`（`idle_sweep.session_error`）；orphan reaper tick
+ 整體 `try/catch`（`orphan_reap.failed`，對照 `maintenanceTimer` 既有 `maintenance.failed` 模式）；metrics `/health`／`/metrics`（JSON）
+／`/metrics?format=prom` 三處 `getMetricsSnapshot`／`formatPrometheusMetrics` 呼叫點加 `try/catch`→ HTTP 500（`metrics.*_failed`
 日誌，Phase 181 實測 500 而非崩潰）。④ **UDP relay peer sweep**（`net/udp.ts`）加 `try/catch`
-（`udp_relay_sweep_error`，無 world 時退回 JSON `console.warn`）。⑤ **`matchTimeoutTimer`／`matchReturnTimer` probe／`matchForceReturnTimer`／`room.ts` `matchLoadTimer`／`square.ts` bomb fuse timer**
+（`udp_relay_sweep_error`，無 world 時退回 JSON `console.warn`）。⑤ **`matchTimeoutTimer`／`matchReturnTimer`
+ probe／`matchForceReturnTimer`／`room.ts` `matchLoadTimer`／`square.ts` bomb fuse timer**
 全部加 `try/catch`
 ＋`world.logger.warn`（`match_timeout_settle_failed`／`match_return_probe_failed`／`match_force_return_failed`
 ／`match_load_guard_failed`／`square_bomb_detonate_failed`）；return-probe 廣播失敗時 force-return timer
@@ -1307,7 +1381,8 @@ reward——全 `db.transaction`＋再驗證；`adjustLucci` SQL 內 `MIN(MAX_U3
 console.log 僅 index.ts／tools／logger）⑨ 文件機械審計（markdown 表格 code-span 感知 1,108 列 **0 問題**、
 相對連結 **0 斷鏈**）⑩ **驗證（HEAD `8427932` 全新實跑）**：`tsc` **0 錯誤**；`bun test` **293 pass / 0 fail / 78,313 expects / 4 檔**
 ；coverage **92.86% line / 96.03% function**（23,279/25,068；files=37；functions 1,329/1,384）；src LOC **36,806**
-／test LOC **48,651**。**結論：伺服器側可實施之修復面已達本環境可達上限；剩餘未知全數為環境性（Windows 實機／官方 SSO·金流／Docker daemon／官方營運資料）或設計性（S→C 127 不發送／C→S 7/8/11 診斷性 no-op／C→S 137 地圖事件探針（#94 二進位對照）／GameGuard／KR·CN-gated opcodes），非缺失。**
+／test LOC **48,651**。**結論：伺服器側可實施之修復面已達本環境可達上限；剩餘未知全數為環境性（Windows 實機／官方 SSO·金流／Docker daemon／官方營運資料）或設計性（S→C 127 不發送／C→S 7/8/11
+ 診斷性 no-op／C→S 137 地圖事件探針（#94 二進位對照）／GameGuard／KR·CN-gated opcodes），非缺失。**
 
 ### 變更 110 — 第三十二輪全庫複核（2026-12-11 本輪）
 
@@ -1319,20 +1394,26 @@ console.log 僅 index.ts／tools／logger）⑨ 文件機械審計（markdown �
 實際呼叫點 48/70/316 逐一核實，static scan 不回歸）。③ **全新機械核驗（非引用前輪）**：router C→S 235 case ↔
 docs 03/04 **雙向差集皆 ∅**；WorldMetrics 33 欄 32 counter **0 死計數器**；prom `# TYPE` 恰 43（32+11）、`service=`
 4 label 全靜態；metrics 授權 SHA-256 digest＋`timingSafeEqual`；count→loop **16 處逐一重測夾取**
-（`login.ts:1484` `count = Math.min(2, …)` 確認；`game.ts:1848` `r.remaining < cnt*2` guard 確認）；timer 10 建立點全 `unref`（game 3＋room 1＋square fuse 1＋udp interval 1＋server 3 interval＋gracefulDrain）；schema 18 表／17 索引（schema.sql）＋1 個新索引（`idx_reports_target_char_id`，`runMigrations` 另 3 個 `CREATE INDEX` 與 schema.sql 完全一致＝冪等 no-op）／`SCHEMA_VERSION=3`；`.env.example` ↔ src **55 個 `BNB_*` 1:1**
+（`login.ts:1484` `count = Math.min(2, …)` 確認；`game.ts:1848` `r.remaining < cnt*2` guard 確認）；timer 10
+ 建立點全 `unref`（game 3＋room 1＋square fuse 1＋udp interval 1＋server 3 interval＋gracefulDrain）；schema 18 表／17 索引（schema.sql）＋1
+ 個新索引（`idx_reports_target_char_id`，`runMigrations` 另 3 個 `CREATE INDEX` 與 schema.sql 完全一致＝冪等 no-op）
+／`SCHEMA_VERSION=3`；`.env.example` ↔ src **55 個 `BNB_*` 1:1**
 （3 個假陽性 `BNB_ANIM_TICK_MS`／`BNB_ITEM_ANIM_TICKS`／`BNB_PLAYER_COLORS` 為 TS 常數）；`multisvr.local.ssd`
 與 `makeMultisvr` 新產 **byte-for-byte 相同**（25 B）；`admin check-config config.example.json` **exit 0**
 （FX 資產 12/12）；`bun install --frozen-lockfile --dry-run` 通過；追蹤檔 **0 CRLF**、`Math.random` **0**、TODO **0**
 。④ **驗證（HEAD 全新實跑）**：`tsc` **0 錯誤**；`bun test` **294 pass / 0 fail / 78,315 expects / 4 檔**（+1
 test／+2 expects＝Phase 185）；coverage（lcov 重測）**92.86% line / 96.03% function**（23,279/25,068；
 files=37；functions 1,329/1,384——src 不變，數值不變）；src LOC **36,806**／test LOC **48,688**。⑤ **未完成（環境限制，無法宣稱）**
-：Windows 實機 CA.exe 端對端、官方 SSO/金流、Docker daemon 實跑——與 §I 相同。**結論：伺服器側可實施之修復面已達本環境可達上限；本輪唯一可實施項（S→C 協定文件 parity 守護測試）已實作；剩餘未知全數為環境性或設計性，非缺失。**
+：Windows 實機 CA.exe 端對端、官方 SSO/金流、Docker daemon 實跑——與 §I 相同。**結論：伺服器側可實施之修復面已達本環境可達上限；本輪唯一可實施項（S→C 協定文件 parity 守護測試）已實作；
+剩餘未知全數為環境性或設計性，非缺失。**
 
 ### 變更 111 — 第三十三輪全庫複核（2026-12-11 本輪）
 
 **背景**：使用者三十三度指示同題盤點。**新角度＝config 死鍵全量反查＋git 物件健康＋branch diff 憑證掃描＋WorldMetrics↔prom parity 守護實作**
 。**發現**：① **config 鍵全量反查 0 死鍵**——economy 39 鍵＋`aiBattleReward`、rateLimits 34 鍵、settlement 19
-鍵**逐鍵反查 src 消費點（排除 `config.ts` 自身）→ 0 未接線／0 硬編碼殘留**；`DEFAULT_*_CONFIG` 全數外部化且外部檔案（`BNB_CONFIG_FILE`）經 `assertAllowedKeys` 白名單。② **git 物件健康**：`git fsck --full` exit **0**（dangling blob 為歷史文件迭代殘留，無憑證）。③ **branch diff（`master...arena/4d7fcb9c-bnb-tw-34`）憑證掃描**：`BEGIN PRIVATE KEY`／`AKIA`／`ghp_`／`xox*`
+鍵**逐鍵反查 src 消費點（排除 `config.ts` 自身）→ 0 未接線／0 硬編碼殘留**；`DEFAULT_*_CONFIG` 全數外部化且外部檔案（`BNB_CONFIG_FILE`）經 `assertAllowedKeys` 白名單。
+② **git 物件健康**：`git fsck --full` exit **0**（dangling blob 為歷史文件迭代殘留，無憑證）。③ **branch diff（`master...arena/4d7fcb9c-bnb-tw-34`）
+憑證掃描**：`BEGIN PRIVATE KEY`／`AKIA`／`ghp_`／`xox*`
 ／`password:=` 樣式僅 2 筆假命中（測試 fixture 控制字元密碼 `pw\x07\x7f1`；#88 文件自指陳述）→ **0 真憑證**；`.gitattributes`
 /`.editorconfig` 為二進位資產與 LF 治理，無異常。④ **新增 `tests/protocol_inventory.test.ts` Phase 186**：`WorldMetrics`
 33 欄（32 counter＋`startedAt`）↔ prom emitter 1:1 parity（每 counter 欄恰被 `counters.<field>` 引用一次；
@@ -1340,7 +1421,8 @@ files=37；functions 1,329/1,384——src 不變，數值不變）；src LOC **3
 錯誤（`tests/` 首次以嚴格模式夾錯即修）。⑤ **驗證（HEAD 全新實跑）**：`tsc` **0 錯誤**；`bun test` **295 pass / 0 fail / 78,385 expects / 4 檔**
 （+1 test／+70 expects＝Phase 186）；coverage（lcov 重測）**92.86% line / 96.03% function**（23,279/25,068；
 files=37；functions 1,329/1,384——src 不變）；src LOC **36,806**／test LOC **48,714**。⑥ **未完成（環境限制，無法宣稱）**
-：Windows 實機 CA.exe 端對端、官方 SSO/金流、Docker daemon 實跑——與 §I 相同。**結論：伺服器側可實施之修復面已達本環境可達上限；本輪可實施項（metrics parity 守護＋tsc 夾錯）已實作；剩餘未知全數為環境性或設計性，非缺失。**
+：Windows 實機 CA.exe 端對端、官方 SSO/金流、Docker daemon 實跑——與 §I 相同。**結論：伺服器側可實施之修復面已達本環境可達上限；本輪可實施項（metrics parity 守護＋tsc 夾錯）已實作；
+剩餘未知全數為環境性或設計性，非缺失。**
 
 ### 變更 112 — 第三十四輪全庫複核（2026-12-11 本輪）
 
@@ -1375,7 +1457,8 @@ success）。⑧ **git 物件健康覆核**：`git fsck --full` exit **0**，列
 ＋設計不變量（`LOGIN_ONLY ⊂ LOGIN_SERVICE`；`SQUARE_ONLY ∩ LOGIN_SERVICE = ∅`；`SQUARE_ONLY ∩ LOGIN_ONLY = ∅`）
 ＋並釘死 03/04 文件宣稱數值（31／90／121／114／235）——防止本輪修正之口徑再漂移。③ **env 複驗 1:1**：`BNB_*`
 src token **55** − 3 TS 常數（`BNB_ANIM_TICK_MS`／`BNB_ITEM_ANIM_TICKS`／`BNB_PLAYER_COLORS`）= **52** ↔ `.env.example` **50 active**
-＋2 commented 別名（`BNB_CONFIG_FILE`、`BNB_PUBLIC_HOST`，皆 README env 表有列）——0 缺失 0 多餘；`admin -- check-config config.example.json` **exit 0**
+＋2 commented 別名（`BNB_CONFIG_FILE`、`BNB_PUBLIC_HOST`，皆 README env 表有列）——0 缺失 0
+ 多餘；`admin -- check-config config.example.json` **exit 0**
 （fxAssets 12/12）。④ **實機冒煙 7/7 PASS**（全新臨時實例 ports 38920–38925／metrics 38910；anon `/health` **36 B**、
 anon `/metrics` **401**、Bearer `/health` 含 4 欄位、Bearer prom 恰 **43** `# TYPE`；UDP `030002b3`；SIGTERM
 乾淨停機；DB `0600`／`integrity_check=ok`／`fk_check` 空／`schema_meta schema_version=3`、18 表；臨時 DB
@@ -1407,12 +1490,14 @@ exit **0**。② **沙箱工具鏈遺失並重建**：`/usr/local/bin/bun` 消�
 （+1 test／+182 expects＝Phase 189）；coverage **92.86% line / 96.03% function**（src 不變）；src LOC **36,806**
 ／test LOC **48,888**；`git fsck --full` exit **0**；markdown 表格 **1,113 rows / 0 issues**、本地連結 **0 斷鏈**。
 ⑥ **未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO/金流、Docker daemon 實跑——與 §I
-相同。⑦ **CI `48884848171` success**（2026-12-11 push `9ea2a47`）。**結論：伺服器側可實施之修復面已達本環境可達上限；本輪可實施項（git 損毀修復＋config↔白名單守護）已實作；剩餘未知全數為環境性或設計性，非缺失。**
+相同。⑦ **CI `48884848171` success**（2026-12-11 push `9ea2a47`）。**結論：伺服器側可實施之修復面已達本環境可達上限；本輪可實施項（git 損毀修復＋config↔白名單守護）已實作；
+剩餘未知全數為環境性或設計性，非缺失。**
 
 ### 變更 115 — 第三十七輪全庫複核（2026-12-11 本輪）
 
 **背景**：使用者三十七度指示同題盤點。**新角度＝封包文件交叉引用完整性機器化＋Phase 引用一致性＋安全面覆核**。**發現與實作**
-：① **兩項新機械審計**：A. 全 docs 抽出 `C→S <n>`／`S→C <n>` 引用 → **`packets/03..07` 內全部引用皆指向已文件化 opcode（0 dangling；9 處 `C→S 235` 全為計數口徑非 opcode 引用，假陽性已排除）**
+：① **兩項新機械審計**：A. 全 docs 抽出 `C→S <n>`／`S→C <n>` 引用 → **`packets/03..07` 內全部引用皆指向已文件化 opcode（0 dangling；9 處 `C→S 235` 全為計數口徑非
+ opcode 引用，假陽性已排除）**
 ；B. 全 docs 之 `Phase NNN` 引用 ↔ src/tests 實作對照 → **0 缺漏**。② **安全面覆核**：密碼路徑 `Bun.password.hash`
 （Argon2id）＋missing-user dummy-hash 延遲均攤＋auto-register TOCTOU 以 `INSERT` 競態收斂；無 `subprocess`
 ／`eval`／`allocUnsafe`／`parseFloat`／無界 `new Array()`／path-with-client-var；`db.exec` 之唯一插值 `PRAGMA busy_timeout`
@@ -1440,7 +1525,8 @@ gachapon/weighted pool 以 `node:crypto.randomInt`（CSPRNG）抽獎、池上限
 2^48−1 均有界。② **Admin CLI 三重註冊閉合審計並實作守護**：HELP_TEXT **44** 指令 = `COMMAND_MAX_POSITIONAL`
 43 keys＋`send-memo` 特例 = main switch 38 cases＋6 pre-SQLite
 離線處理器（`check-config`/`inspect-assets`/`list-assets`/`export-asset`/`export-map-catalog`/`render-font`）——
-dispatch↔known↔help 三集合**完全相等**、`bun admin -- help` 實跑恰 **44** 指令 ✓ README 宣稱屬實。③ **新增 `tests/protocol_inventory.test.ts` Phase 191**
+dispatch↔known↔help 三集合**完全相等**、`bun admin -- help` 實跑恰 **44** 指令 ✓ README 宣稱屬實。③ **新增 `tests/protocol_inventory.test.ts`
+ Phase 191**
 ：上述 parity 釘死（44/43/38/6 結構性不變量＋三集合相等斷言）。④ **實機冒煙 7/7 PASS**（全新臨時實例 ports
 38950–38955／metrics 38916；UDP `030002b3`、Login `ssdSync=[192,2,1,51]`、anon `/health` **36 B**、anon `/metrics` **401**
 、Bearer prom 恰 **43** `# TYPE`；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪；DB `0600`
@@ -1456,10 +1542,12 @@ exit **0**；markdown 表格 **1,116 rows / 0 issues**、本地連結 **0 斷鏈
 **背景**：使用者三十九度指示同題盤點。**新角度＝機械掃描回歸＋repo-integrity 守護實作＋makeMultisvr 殘餘分支補覆蓋**。
 **發現與處理**：① **機械掃描回歸（全新角度）**：544 個匯出函式/常數/類別跨 src＋tests 引用計數→**0 真死匯出**
 （子行程測試路徑不可歸因覆蓋辨識）；空 catch **4** 處全數刻意（config IPv4 驗證、euc-kr TextDecoder 能力偵測、
-missingSprites 累計 ×2，皆有註解與續行邏輯）；`console.*` 僅 index/tools/logger＋3 處刻意 fallback（config warnConfig、udp socket error ×2）；機密樣式（私鑰/AKIA/ghp_/xox*
+missingSprites 累計 ×2，皆有註解與續行邏輯）；`console.*` 僅 index/tools/logger＋3 處刻意 fallback（config warnConfig、udp socket error ×2）；
+機密樣式（私鑰/AKIA/ghp_/xox*
 /AIza*）tracked 檔 **0 真憑證**；`.env*` 僅 `.env.example`（官方範本，無真值）；`.gitignore` 涵蓋 `.env`
 /`config.json`/`*.db*`/`coverage/`；compose／Dockerfile／CI 一致（非 root、read-only、cap_drop ALL、no-new-
-privileges、pids_limit、SHA 釘選）；`docker-compose.yml` 環境變數白名單與 README 對齊。② **新增 `tests/protocol_inventory.test.ts` Phase 192（repo-integrity 守護）**
+privileges、pids_limit、SHA 釘選）；`docker-compose.yml` 環境變數白名單與 README 對齊。② **新增 `tests/protocol_inventory.test.ts`
+ Phase 192（repo-integrity 守護）**
 ：CA.exe `5,244,882` B、`CA.exe.c` `796,228` 行（0x0A 實測）、Hex-Rays `//----- (addr)` marker **32,625**
 （實測斷言）；PACKET_PROTOCOL headline 數值（`5,244,882`/`796,228`/`32,625`/`235`/`332`/`331`/`381`/`382`）；
 11 個 packets/ 文件存在性；00_INDEX 覆蓋率表 `C→S **235**`／`S→C **332**` 首格；schema.sql **18 表（17 領域＋schema_meta）／17 `CREATE INDEX`**
@@ -1474,14 +1562,16 @@ makeMultisvr.ts line 覆蓋率 **65.0%→73.7%**。④ **注意事項**：runtim
 192/193）；coverage（lcov 重測）**92.91% line / 96.03% function**（23,291/25,068；files=37；functions 1,329/1,
 384）；src LOC **36,806**／test LOC **49,072**；`git fsck --full` exit **0**；markdown 表格 **1,117 rows / 0 issues**
 、本地連結 **0 斷鏈**；CI run `48895987712`（`ac60527`）**success**。⑥ **未完成（環境限制，無法宣稱）**：W
-indows 實機 CA.exe 端對端、官方 SSO/金流、Docker daemon 實跑——與 §I 相同。**結論：伺服器側可實施之修復面已達本環境可達上限；本輪可實施項（repo-integrity 守護＋makeMultisvr 殘餘覆蓋）已實作；剩餘未知全數為環境性或設計性，非缺失。**
+indows 實機 CA.exe 端對端、官方 SSO/金流、Docker daemon 實跑——與 §I 相同。**結論：伺服器側可實施之修復面已達本環境可達上限；本輪可實施項（repo-integrity 守護＋makeMultisvr 殘餘覆蓋）已實作；
+剩餘未知全數為環境性或設計性，非缺失。**
 
 ### 變更 118 — 第四十輪 Login UDP 專項複核（2026-12-11 本輪）
 
 **背景**：使用者第四十度指示「再三交叉確認盤點 Log in 的 UDP 及其相關」。**發現與處理**：① **真缺失（已修）**：
 Login UDP probe 的 per-IP PPS 追蹤表只插入、過期條目恆留（1s 窗過期後 entry 仍佔位直到表滿才被動退場），`bnb_udp_probe_tracked_ips`
 gauge 與表本體隨時間單調增長、洩漏至 `maxUdpProbeIpTrackers`（16,384）上限才停——**修復**：`net/udp.ts` 新增 `PROBE_SWEEP_INTERVAL_MS = 15_000`
-的 `unref` 週期 sweeper（`startLoginUdpProbe` 第 5 參數 `sweepIntervalMs`，預設 `15_000`；`maxPpsPerIp <= 0` 或 `sweepIntervalMs` 非有限／`<= 0` 時不建立；sweep 刪除 `windowStartMs > now`
+的 `unref` 週期 sweeper（`startLoginUdpProbe` 第 5 參數 `sweepIntervalMs`，預設 `15_000`；`maxPpsPerIp <= 0` 或 `sweepIntervalMs`
+ 非有限／`<= 0` 時不建立；sweep 刪除 `windowStartMs > now`
 或 `now - windowStartMs >= 1_000` 之條目後 `noteTrackedIps()` 使 gauge 歸零；sweep
 內部例外隔離（`udp_probe_sweep_error`，world→logger.warn／else JSON `console.warn`，listener 永不倒下）；`close()` `clearInterval`
 ）。**新增 Phase 194 ×3 案例**（`tests/e2e_server.test.ts`）：20ms cadence 下 1s 窗過期後 gauge 1→0；`maxPpsPerIp=0`
@@ -1493,7 +1583,8 @@ gauge 與表本體隨時間單調增長、洩漏至 `maxUdpProbeIpTrackers`（16
 之交叉驗證基準）；`00_INDEX TV7` CRC8 值（`03 00 05 → A6`／`03 00 02 → B3`）以 `bun -e`
 實測一致（`crc8(0, [03 00 05]) = 0xA6`、`crc8(0, [03 00 02]) = 0xB3`，無需修改）。④ **驗證**：`tsc --noEmit` **0 錯誤**
 ；`bun test` **305 pass / 0 fail / 78,950 expects / 4 檔**（+3 tests／+8 expects，Phase 194 ×3）；
-coverage（lcov 重測）**92.91% line / 96.10% function**（23,311/25,089；files=37；functions 1,331/1,385）；`net/udp.ts` **89.2% line（307/344）／90.9% function（20/22）**
+coverage（lcov 重測）**92.91% line / 96.10% function**（23,311/25,089；files=37；functions 1,331/1,385）；`net/udp.ts` **89.2%
+ line（307/344）／90.9% function（20/22）**
 ，剩餘 37 行＝kernel/OS 防禦臂（MSG_TRUNC／send-false／send-throw／socket `error` callbacks）＋relay per-
 frame catch／relay sweep catch（world-fault conceal 臂，與 probe sweep catch 同類；probe sweep catch
 已以故障注入覆蓋，relay 臂維持 #96 裁定）＋probe sweeper `console.warn` else 分支（無 world 時 sweep
@@ -1508,7 +1599,8 @@ expects／92.91%）、FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 `#
 
 **背景**：使用者第四十一度指示同題盤點——
 「仔細再三交叉確認盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分；
-竭盡所能把它們全都徹底弄清楚並仔細實作完整；完畢後再確認是否真的完整且無誤無疑慮並做整理」。**新角度＝全新面機械核驗「Map/Set 有界性總表」——先前輪次覆核 world 級 tracker，本輪覆核 `handlers`／`tools`／`data`／`db` 四層所有 `new Map`／`new Set` 建立點**
+竭盡所能把它們全都徹底弄清楚並仔細實作完整；完畢後再確認是否真的完整且無誤無疑慮並做整理」。**新角度＝全新面機械核驗「Map/Set 有界性總表」——先前輪次覆核 world 級 tracker，
+本輪覆核 `handlers`／`tools`／`data`／`db` 四層所有 `new Map`／`new Set` 建立點**
 。**發現與處理**：① **handlers 層 25 處 `new Map`／`new Set` 全為區域常數或文件化 readonly 常數**（game.ts 4× `new Set(...)`
 區域隊伍集合；room.ts 9（區域；`VALID_GAME_MODES` readonly（0..16））；login.ts
 4（`activeKeys`／`selfAccountIds`／`newCharIds` 區域）；lobby.ts 1；router.ts 4 gating
@@ -1517,7 +1609,8 @@ sets（`PRE_AUTH_OPCODES` 26 op／`LOGIN_SERVICE_OPCODES` 24 op／`LOGIN_ONLY_OP
 ＝64、`MAX_DOMINO_CHAINS_PER_PLAYER`＝8、`DEFAULT_SQUARE_MAX_DROPS_PER_PACKET`＝49、`SQUARE_BOMB_FUSE_MS`＝2,
 500；lobby `ROOMS_PER_PAGE`＝8／`USERS_PER_PAGE`＝11）——**0 處無界狀態**。② **tools 層**：`adminCli.ts` **18**
 處皆靜態 flag
-白名單（`BOOLEAN_FLAGS`／`VALUE_FLAGS`／`COMMAND_*`）或區域 `tiMap` cache；`makeMultisvr.ts`（`MULTISVR_FLAGS` readonly）、`smokeProbe.ts`（`VALUE_FLAGS` readonly）各 1 處。③ **data 層**：`externalConfig.ts` **13**＝`ALLOWED_*`
+白名單（`BOOLEAN_FLAGS`／`VALUE_FLAGS`／`COMMAND_*`）或區域 `tiMap` cache；`makeMultisvr.ts`（`MULTISVR_FLAGS` readonly）
+、`smokeProbe.ts`（`VALUE_FLAGS` readonly）各 1 處。③ **data 層**：`externalConfig.ts` **13**＝`ALLOWED_*`
 白名單 readonly Set＋`SERVER_KEY_TO_ENV`（readonly Record，實測 **34 keys ↔ `ServerRuntimeConfigOverrides` 型別欄位 1:1**
 ）；`packSubformats.ts` **33** 個 Map/Set 全為解析期區域暫存（`decodedMapCache`／`tilesByObjIdx`／`blockSet`
 等，隨函式返回釋放）；`packArchive.ts` 區域（`decodedMapCache` 等）；`catalogs.ts` 模組級 readonly
@@ -1548,7 +1641,9 @@ token 為設計性開放，README env 表已載。）⑨ **本輪 0 src／0 test
 本輪未發現可實施之真缺失。**⑩ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO/金流、D
 ocker daemon 實跑、官方營運資料／`filterstr.ssd` 簽章、GameGuard——與 §I 相同。**文件同步**：FINAL_AUDIT_REPORT
 ／SERVER_AUDIT／`packets/09` 新增 `#119` 戳、README／`server/README` 現行值覆核（305／78,950／92.91 不變）、
-本文件 #119 row。**CI run `48905402479`（commit `7c3717c`，branch `arena/4d7fcb9c-bnb-tw-34`）success**。**結論：伺服器側可實施之修復面已達本環境可達上限；剩餘未知全數為環境性（Windows 實機／官方 SSO·金流／Docker daemon／官方營運資料）或設計性（S→C 127 不發送／C→S 7/8/11 no-op／C→S 137 探針／KR·CN-gated opcodes／GameGuard），非缺失。**
+本文件 #119 row。**CI run `48905402479`（commit `7c3717c`，branch `arena/4d7fcb9c-bnb-tw-34`）success**。**結論：伺服器側可實施之修復面已達本環境可達上限；
+剩餘未知全數為環境性（Windows 實機／官方 SSO·金流／Docker daemon／官方營運資料）或設計性（S→C 127 不發送／C→S 7/8/11 no-op／C→S 137 探針／KR·CN-gated opcodes／GameGuard），
+非缺失。**
 
 ### 變更 120 — 第四十二輪全庫複核（2026-12-12 本輪）
 
@@ -1591,8 +1686,10 @@ ver=34、anon `/metrics` **401**、Bearer `/metrics` **200**（body 1,335 B）�
 localhost anon `/metrics`＝**200**——設計性開放。）**⑦ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe
 端對端、官方 SSO/金流、Docker daemon 實跑、官方營運資料／`filterstr.ssd` 簽章、GameGuard——與 §I 相同。**文件同步**：
 FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 `#120` 戳、README／`server/README` 現行值覆核（305／78,
-949／92.91 line／96.03 func／39 檔／36,874 行）、本文件 #120 row。**CI run `48908860966`（commit `cc1a580`，branch `arena/4d7fcb9c-bnb-tw-34`）success**
-。**結論：本輪發現之 4 項真缺失（死狀態／memo 靜默截斷／room 標題與密碼 backstop 不一致）已全部實作修復並重驗；其餘未知全數為環境性（Windows 實機／官方 SSO·金流／Docker daemon／官方營運資料）、設計性（race checkpoint 不採信／S→C 127／C→S 7/8/11 no-op／KR·CN-gated opcodes／GameGuard）或文件化有界常數，非缺失。**
+949／92.91 line／96.03 func／39 檔／36,874 行）、本文件 #120 row。**CI run `48908860966`（commit `cc1a580`，branch `arena/4d7fcb9c-bnb-tw-34`）
+success**
+。**結論：本輪發現之 4 項真缺失（死狀態／memo 靜默截斷／room 標題與密碼 backstop 不一致）已全部實作修復並重驗；其餘未知全數為環境性（Windows 實機／官方 SSO·金流／Docker daemon／官方營運資料）、設計性（race
+ checkpoint 不採信／S→C 127／C→S 7/8/11 no-op／KR·CN-gated opcodes／GameGuard）或文件化有界常數，非缺失。**
 
 ### 變更 121 — 第四十三輪全庫複核（2026-12-12 本輪）
 
@@ -1600,14 +1697,28 @@ FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 `#120` 戳、README／`s
 ① **真缺失 2 項已修**：`guild_requests.char_id`／`coupon_redemptions.account_id` 皆為 PK
 非左端（`PK(guild_id, char_id)`／`PK(code, account_id)`），且 `reports.reporter_id` 同類缺口——三者皆非
 leftmost 受索引覆蓋；`foreign_keys=ON` 連線級強制下，`deleteAccount`（帳號刪除 → characters/quests/… 級聯）與
-guild 刪除 → `guild_requests` 級聯，皆退化為全表掃描。**`schema.sql` 新增 `idx_guild_requests_char_id`／`idx_coupon_redemptions_account_id`（file-level `CREATE INDEX` 17 → 19）**
+guild 刪除 → `guild_requests` 級聯，皆退化為全表掃描。**`schema.sql`
+ 新增 `idx_guild_requests_char_id`／`idx_coupon_redemptions_account_id`（file-level `CREATE INDEX` 17 → 19）**
 ；`reports.reporter_id` 因最舊支援之 legacy `reports`（Phase-0：`reporter_char_id`
 ／`target_name`／`reason`／`created_at`）無此欄、且 `schema.sql` 先於欄位 migration 執行，故 **`idx_reports_reporter_id` 建於 `runMigrations()`**
-（`hasColumn("reports","reporter_id")` 防護；fresh/current DB 每次啟動皆建；legacy 舊表正確跳過——實測 20 個 `idx_*`、無錯誤、`schema_version=3`）。② **新增 `tests/protocol_inventory.test.ts` Phase 195**：解析全部 `CREATE TABLE` body／`CREATE INDEX`／table-level `PRIMARY KEY`／`UNIQUE` 與 inline 單欄 PK/UNIQUE shorthand（如 `qmark_daily.char_id`），斷言每個 `ON DELETE CASCADE` FK 欄皆為某 index/PK/UNIQUE 之左端；暫刪 3 索引之負向控制 → Phase 192＋195 如預期紅、還原 → 全綠（解析器初版漏 inline PK shorthand 致假紅，修正後全綠，佐證非 vacuous）。③ **連帶修正**：e2e 兩處 `idx_%` 計數斷言 18→21（Phase 142 in-memory DB、Phase 71 fresh-migration DB；兩者 reports 皆為 fresh 形狀，21 正確）；protocol_inventory Phase 192 file-level 計數 17→19＋註解改寫；`docs/packets/09` SQLite 索引口徑同步（17→19 檔案級／18→21 執行期）。④ **裁定（維持）**：`guilds.master_id` 無 `ON DELETE` action（`deleteAccount` 預檢保護），非 CASCADE，不適用本守衛。⑤ **驗證**：`tsc --noEmit` **0 錯誤**；`bun test` **306 pass / 0 fail / 78,953 expects / 4 檔**（連續 3 次全綠；另一次全量重跑出現 1 flaky fail（重型 e2e 時序敏感，§H 已記錄同類現象）後重跑全綠）；coverage（lcov 重生）**92.91% line（23,325/25,104）／96.03% function（1,330/1,385）／files＝38**；src LOC **36,880**（39 檔）／test LOC **49,229**（e2e 46,613）；markdown 表格（fence 排除法）**1,121 rows / 0 unclosed**；本地連結 **0 斷鏈**。⑥ **實機冒煙 7/7 PASS**（全新臨時實例 ports `18900-18905`／metrics `18911`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、4×TCP ver=34、anon `/metrics` **401**、Bearer **200**（prom 1336 B；`?format=prom` 恰 **43** `# TYPE`）、anon `/health` **36 B**、Bearer `/health` **91 B**；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪、DB `0600`；fresh DB `integrity_check=ok`、`fk_check` 空、`schema_version=3`、19 表（含 sqlite_sequence）、**21** `idx_*`
+（`hasColumn("reports","reporter_id")` 防護；fresh/current DB 每次啟動皆建；legacy 舊表正確跳過——實測 20 個 `idx_*`、無錯誤、`schema_version=3`）。
+② **新增 `tests/protocol_inventory.test.ts` Phase 195**：解析全部 `CREATE TABLE` body／`CREATE INDEX`／table-level `PRIMARY KEY`／`UNIQUE` 與
+ inline 單欄 PK/UNIQUE shorthand（如 `qmark_daily.char_id`），斷言每個 `ON DELETE CASCADE` FK 欄皆為某 index/PK/UNIQUE 之左端；暫刪 3 索引之負向控制 →
+ Phase 192＋195 如預期紅、還原 → 全綠（解析器初版漏 inline PK shorthand 致假紅，修正後全綠，佐證非 vacuous）。③ **連帶修正**：e2e 兩處 `idx_%` 計數斷言 18→21（Phase 142
+ in-memory DB、Phase 71 fresh-migration DB；兩者 reports 皆為 fresh 形狀，21 正確）；protocol_inventory Phase 192 file-level
+ 計數 17→19＋註解改寫；`docs/packets/09` SQLite 索引口徑同步（17→19 檔案級／18→21 執行期）。④ **裁定（維持）**：`guilds.master_id` 無 `ON DELETE`
+ action（`deleteAccount` 預檢保護），非 CASCADE，不適用本守衛。⑤ **驗證**：`tsc --noEmit` **0 錯誤**；`bun test` **306 pass / 0 fail / 78,953 expects
+ / 4 檔**（連續 3 次全綠；另一次全量重跑出現 1 flaky fail（重型 e2e 時序敏感，§H 已記錄同類現象）後重跑全綠）；coverage（lcov 重生）**92.91% line（23,325/25,104）／96.03%
+ function（1,330/1,385）／files＝38**；src LOC **36,880**（39 檔）／test LOC **49,229**（e2e 46,613）；markdown 表格（fence 排除法）**1,121 rows / 0
+ unclosed**；本地連結 **0 斷鏈**。⑥ **實機冒煙 7/7 PASS**（全新臨時實例 ports `18900-18905`／metrics `18911`，`BNB_METRICS_TOKEN` 配置下）：
+UDP `030002b3`、4×TCP ver=34、anon `/metrics` **401**、Bearer **200**（prom 1336 B；`?format=prom` 恰 **43** `# TYPE`）、
+anon `/health` **36 B**、Bearer `/health` **91 B**；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪、DB `0600`；fresh DB `integrity_check=ok`、`fk_check`
+ 空、`schema_version=3`、19 表（含 sqlite_sequence）、**21** `idx_*`
 ；另實測最舊 `reports` 形狀 legacy DB → migrations 正常、`idx_reports_target_char_id` 建、`idx_reports_reporter_id`
 正確跳過、20 `idx_*`、`schema_version=3`。**未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO
 /金流、Docker daemon 實跑——與 §I 相同。**文件同步**：FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 `#121`
-戳、README／`server/README` 現行值覆核（306／78,953／92.91／96.03／36,880 行）、本文件 #121 row／§H 現行值。**CI run `48914221799`（commit `3efb6ff`，branch `arena/4d7fcb9c-bnb-tw-34`）success**
+戳、README／`server/README` 現行值覆核（306／78,953／92.91／96.03／36,880 行）、本文件 #121 row／§H 現行值。**CI run `48914221799`（commit `3efb6ff`，
+branch `arena/4d7fcb9c-bnb-tw-34`）success**
 。**結論：本輪發現並修復 2 項真缺失（FK-cascade 支援索引 ×3，其中 reports 路徑受 legacy 相容約束改建於 migrations）＋永久守衛 Phase 195；其餘未知全數為環境性或設計性，非缺失。**
 
 ### 變更 122 — 第四十四輪全庫複核（2026-12-12 本輪）
@@ -1629,7 +1740,8 @@ guild 刪除 → `guild_requests` 級聯，皆退化為全表掃描。**`schema.
 ＝byte 3292；`CSimpleModifyRoomInfoDlg::sub_4A1E4C`@004A1E4C）全 **≥1 且 ≤22**；副欄 **≥0 且 ≤8**；N
 exonClub（`sub_477821`@00477821）／CShopNexonPassCheckDlg（`sub_4A825C`@004A825C）**≥4 且 ≤20**（密碼類）；
 伺服器寬鬆超集（24／128／40）**維持**。③ **stack 描述子族再確認**：`CCoupleProposeDlg::sub_641358`
-（`@00641358`）`v2[61]=40`（標題/暱稱 edit，this+184）／`v2[62]=120`（propose 訊息 edit）——**propose 訊息客戶端上限 ≈120，與伺服器 `handleCouplePropose` `slice(0, 120)` 一致**
+（`@00641358`）`v2[61]=40`（標題/暱稱 edit，this+184）／`v2[62]=120`（propose 訊息 edit）——**propose 訊息客戶端上限 ≈120，
+與伺服器 `handleCouplePropose` `slice(0, 120)` 一致**
 （對應關係為推論，與 `7c19ee7` 裁決法一致，非新增伺服器語義）；`CShopUserTitleDlg::possible_ctor_or_dtor_0`
 （`@004A8B5A`）`v14[61]=[62]=14`（伺服器 `MAX_TARGET_NAME_LEN=32` 寬鬆超集）；`CMyInfoWnd` else
 分支（`@0059C624` 區）`v14[61]=30`／`v14[62]=90`（原始值入冊，語義未解，**不得引用**）；`CRegisterItemDlg::sub_5E21C4`
@@ -1662,13 +1774,16 @@ ver=34、anon `/metrics` **401**、Bearer **200**（1,335 B）、Bearer prom 恰
 Bearer `/health`（uptimeSec/sessions/rooms/activeMatches）；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪；fresh DB `integrity_check=ok`
 ／`fk_check` 空／`schema_version=3`／**21** `idx_*`。⑩ **文件同步**：README／`server/README.md`（現行 307／79,
 018／92.91／96.03／36,901 行／test 49,303）、FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 `#122` 戳、
-本文件 `#122` row／§H 測試列→**79,018**／§H 外鍵列→**307／79,018**／§I-2 e2e→**46,687**。**CI `48922913741`（commit `b1245e9`，branch `arena/4d7fcb9c-bnb-tw-34`）success**
+本文件 `#122` row／§H 測試列→**79,018**／§H 外鍵列→**307／79,018**／§I-2 e2e→**46,687**。**CI `48922913741`（commit `b1245e9`，
+branch `arena/4d7fcb9c-bnb-tw-34`）success**
 。**未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO/金流、Docker daemon 實跑——與 §I
-相同。**結論：剩餘未知全為環境性／設計性，非缺失；所有先前「未解」之二進位問題（vftable slot、`[61]/[62]` 描述子家族、入站字串有界性、SQL↔schema 全量、BBS/公告對等）皆已閉環或裁決為設計差異；本輪零 src／零 test 變更。**
+相同。**結論：剩餘未知全為環境性／設計性，非缺失；所有先前「未解」之二進位問題（vftable slot、`[61]/[62]` 描述子家族、入站字串有界性、SQL↔schema 全量、BBS/公告對等）皆已閉環或裁決為設計差異；本輪零 src／零 test
+ 變更。**
 
 ### 變更 123 — 第四十五輪全庫複核（2026-12-12 本輪）
 
-**背景**：使用者第四十五度指示同題盤點。**新角度＝created_at 時間戳單位一致性（秒 vs 毫秒）＋伺服器關閉流程完整性＋「PacketWriter.str() >0x7fff 靜默空字串路徑」＋覆蓋率最低檔風險判讀＋CI/Docker 最小權限複核**
+**背景**：使用者第四十五度指示同題盤點。**新角度＝created_at 時間戳單位一致性（秒 vs 毫秒）＋伺服器關閉流程完整性＋「PacketWriter.str() >0x7fff 靜默空字串路徑」＋覆蓋率最低檔風險判讀＋CI/Docker
+ 最小權限複核**
 。**真變更 2 檔（`server/src/codec/packet.ts` 說明註解＋`.github/workflows/ci.yml` `persist-credentials:false`）；零 src 邏輯／零 test／零協定變更**
 。**發現與處理**：① **時間戳單位一致性（0 缺陷）**：schema.sql 全部 `created_at`／`expires_at`／`expire_at`
 皆 `INTEGER NOT NULL`（`accounts` L12 起、`idx_reports_created_at` L219；`expires_at` L141/152；`expire_at` L
@@ -1703,15 +1818,23 @@ root `bun`／`read_only`／`cap_drop: ALL`／`no-new-privileges`／`pids_limit=2
 env parity 實測 **52=52**（0 缺 0 多；`BNB_ANIM_TICK_MS`／`BNB_ITEM_ANIM_TICKS`／`BNB_PLAYER_COLORS`
 為模組常數非 env）；`config.example.json` 以 loader 實測 `check-config` **Config OK**
 （economy/settlement/rateLimits/guild/prizePools 全綠、fxAssets **12/12**）；`git ls-files` 無 .
-env／*.db／憑證（107 追蹤檔）。⑥ **驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **307 pass / 0 fail / 79,018 expects / 4 檔**；`--coverage` lcov 重算 **92.91% line（23,325/25,104）／96.03% function（1,330/1,385）／files＝38**（與 #122 完全一致；註解無 DA 記錄）；src LOC **36,901→36,908**（+7＝`packet.ts` 說明註解）／test LOC **49,303**（e2e **46,687**）不變。⑦ **實機冒煙 7/7 PASS**（兩個全新臨時實例：A ports `19410-19415`／metrics `19421`，`BNB_METRICS_TOKEN` 配置；B metrics `-1`）：UDP `030002b3`、4×TCP ver=34、`ssdSync=[192,2,1,51]`、anon `/metrics` **401**、Bearer **200**（1,335 B）、Bearer prom 恰 **43** `# TYPE`、anon `/health` **36 B**、Bearer `/health` **91 B**；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪；fresh DB `integrity_check=ok`／`fk_check` 空／`schema_meta schema_version=3`（含 `equip_slot_v2=1`）／**21** `idx_*`
+env／*.db／憑證（107 追蹤檔）。⑥ **驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **307 pass / 0 fail / 79,018 expects / 4
+ 檔**；`--coverage` lcov 重算 **92.91% line（23,325/25,104）／96.03% function（1,330/1,385）／files＝38**（與 #122 完全一致；註解無 DA 記錄）；src
+ LOC **36,901→36,908**（+7＝`packet.ts` 說明註解）／test LOC **49,303**（e2e **46,687**）不變。⑦ **實機冒煙 7/7 PASS**（兩個全新臨時實例：A
+ ports `19410-19415`／metrics `19421`，`BNB_METRICS_TOKEN` 配置；B metrics `-1`）：UDP `030002b3`、4×TCP ver=34、`ssdSync=[192,2,1,51]`、
+anon `/metrics` **401**、Bearer **200**（1,335 B）、Bearer prom 恰 **43** `# TYPE`、anon `/health` **36 B**、Bearer `/health` **91 B**；
+SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪；fresh DB `integrity_check=ok`／`fk_check` 空／`schema_meta schema_version=3`（含 `equip_slot_v2=1`）
+／**21** `idx_*`
 ／19 表。⑧ **未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO/金流、Docker daemon 實建——
-與 §I 相同。⑨ **結論：剩餘未知全為環境性／設計性，非缺失；本輪 0 缺陷、2 檔衛生改進**。**CI run `48926526179`（commit `4444301`，branch `arena/4d7fcb9c-bnb-tw-34`）success**
+與 §I 相同。⑨ **結論：剩餘未知全為環境性／設計性，非缺失；本輪 0 缺陷、2 檔衛生改進**。**CI run `48926526179`（commit `4444301`，branch `arena/4d7fcb9c-bnb-tw-34`）
+success**
 （push 後回填）。**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09`
 新增 #123 戳、本文件 #123 row／line 5。**結論（續）**：∥ 本輪 scratchpad `/tmp/bnb45` 已刪。**
 
 ### 變更 124 — 第四十六輪全庫複核（2026-12-12 本輪）
 
-**背景**：使用者第四十六度指示同題盤點。**新角度＝全庫時間戳/算術 `u8/u16/u32` 具位稽核＋`buildMapDestructibleGrid` 像素分配界核查＋死狀態 `squareGlobalState` 消除＋C→S 文件↔router 機械對帳＋env 鍵消費點全量反查＋敏感日誌／解析器面掃描**
+**背景**：使用者第四十六度指示同題盤點。**新角度＝全庫時間戳/算術 `u8/u16/u32` 具位稽核＋`buildMapDestructibleGrid` 像素分配界核查＋死狀態 `squareGlobalState` 消除＋C→S 文件↔router
+ 機械對帳＋env 鍵消費點全量反查＋敏感日誌／解析器面掃描**
 。**真變更 2 檔 2 處（`server/src/state/world.ts` 刪除死欄位＋`server/src/handlers/square.ts` S→C 327 構造行）；零 test／零協定／零行為變更**
 。**發現與處理**：① **1 項真缺失已修**：`WorldState.squareGlobalState` — 公開欄位初始 `0`、全庫零
 writer（`git log -S` → 僅 `ca2ce29` 初始重寫引入；零 test／零文件引用），使 `(world.squareGlobalState || Date.now()) >>> 0`
@@ -1723,7 +1846,16 @@ writer（`git log -S` → 僅 `ca2ce29` 初始重寫引入；零 test／零文�
 截斷——**安全**。日期算式 u16 3 站（`packet.ts:255`／`login.ts:297`／`social.ts:249` `getUTCMonth() + 1`）
 安全；`market.ts:196`／`248`（`-21 & 0xffff`／`-32 & 0xffff`）刻意無號包裝，非缺陷。③ **`buildMapDestructibleGrid` 像素分配界（疑慮解消）**
 ：`parseMapHeader`（`packArchive.ts:610`）`width===0 || width>256 || height===0 || height>256` → **throw**；
-`parseMapBinary` 另有 `pos + cellCount * 8 > plain.length` 截斷預檢——grid 三個 `Uint8Array(width*height)` 分配 ≤ 65,536 B；**疑慮排除，非缺失**；render 路徑 `MAX_MAP_RENDER_PIXELS`（L955-968）／`MAX_SCALED_PIXELS`（L3896）預算維持不變。④ **`game.ts:101`**（S→C 137 sudden-death 閾值 `Math.max(30, room.timeLimitSec - 60)`→`.u32`）：`matchTimeLimitSec` 經 `parseIntEnv(…, 30, 3600)` clamp（`config.ts:824-831`），30..3600 非負且 ≪ 2^32 — **安全**；連帶 `w.u32(room.timeLimitSec)`（L100）同理。⑤ **`structs.ts:423/429` rank u8**：呼叫點僅傳 `1|2`（`game.ts:2419`／`2473`）；`s.rank ?? i + 1` 退化 ≤ 8；`PacketWriter.u8` 以 `& 0xff` 截斷 — **安全**。⑥ **`shop.ts:1588` `w.u32(it.param_a)`**：basket INSERT 硬編 `param_a=1, param_b=0`（`database.ts:2896`）、無 UPDATE 路徑、`listBasket` LIMIT 128、`basket_items` schema 無 CHECK 但無其他寫入者；`PacketWriter.u32` `>>> 0` 截斷 — **安全（非缺陷）**。⑦ **C→S 文件↔router 機械對帳（新機器驗證）**：router `case \d+:` 抽取＝**235 唯一**（單一 switch、`default` 僅 `logger.debug`）；`packets/03` `### ` 標題 **121**（含 `CS 119` 未使用說明）＋`packets/04` `|` 表格列 **114**＝**235 筆全覆蓋**；`routed − doc = ∅`、`doc − routed = ∅`；`CS 119`＝文件「未使用」／router `case 119:` 明文 return、零副作用 — **一致**。⑧ **env 鍵消費點全量反查（0 死鍵）**：`config.ts` 50 個 `BNB_*`
+`parseMapBinary` 另有 `pos + cellCount * 8 > plain.length` 截斷預檢——grid 三個 `Uint8Array(width*height)` 分配 ≤ 65,536 B；**疑慮排除，非缺失**；
+render 路徑 `MAX_MAP_RENDER_PIXELS`（L955-968）／`MAX_SCALED_PIXELS`（L3896）預算維持不變。④ **`game.ts:101`**（S→C 137 sudden-death
+ 閾值 `Math.max(30, room.timeLimitSec - 60)`→`.u32`）：`matchTimeLimitSec` 經 `parseIntEnv(…, 30, 3600)` clamp（`config.ts:824-831`）
+，30..3600 非負且 ≪ 2^32 — **安全**；連帶 `w.u32(room.timeLimitSec)`（L100）同理。⑤ **`structs.ts:423/429` rank u8**：
+呼叫點僅傳 `1|2`（`game.ts:2419`／`2473`）；`s.rank ?? i + 1` 退化 ≤ 8；`PacketWriter.u8` 以 `& 0xff` 截斷 — **安全**。
+⑥ **`shop.ts:1588` `w.u32(it.param_a)`**：basket INSERT 硬編 `param_a=1, param_b=0`（`database.ts:2896`）、無 UPDATE 路徑、`listBasket`
+ LIMIT 128、`basket_items` schema 無 CHECK 但無其他寫入者；`PacketWriter.u32` `>>> 0` 截斷 — **安全（非缺陷）**。⑦ **C→S 文件↔router 機械對帳（新機器驗證）**：
+router `case \d+:` 抽取＝**235 唯一**（單一 switch、`default` 僅 `logger.debug`）；`packets/03` `### ` 標題 **121**（含 `CS 119` 未使用說明）
+＋`packets/04` `|` 表格列 **114**＝**235 筆全覆蓋**；`routed − doc = ∅`、`doc − routed = ∅`；`CS 119`＝文件「未使用」／router `case 119:` 明文 return、
+零副作用 — **一致**。⑧ **env 鍵消費點全量反查（0 死鍵）**：`config.ts` 50 個 `BNB_*`
 token 中 14 個僅見於 config.ts 屬預期（economy/externalConfig 欄位流通）；逐一反查消費點：`chargeUrl` 13
 用／`expPerLevel` 10 用／`expRate` 5 用／`gachaCashPrice` 5 用／`giftExpireDays` 6 用／`lucciBrickReward` 5
 用／`lucciRate` 6 用／`marketListingDays` 5 用／`marketTaxBps` 5 用／`matchTimeLimitSec` 6
@@ -1735,7 +1867,8 @@ password|token|secret|coupon|hash|salt|credential|ssn 之 logger 0；無 radix `
 stderr；`.only/.skip/xtest/xit` 0；`bun audit` **28 packages 0 漏洞**；可疑追蹤檔（coverage/.db/.log/.orig/.
 rej/.bak）0；`git fsck --full` exit **0**（10 個 benign dangling blobs，逐一 cat-file 檢視過往輪次已裁定）。⑩ **DB 飽和加法（再確認正確）**
 ：`adjustCash` L678／`adjustLucci` L790（`clampInt` ±MAX_U32 ＋ SQL `MIN(?, MAX(0, x + ?))` 飽和）；`characters.points` L
-843-858／`couples.points` L1650-1665 同式飽和。⑪ **驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **307 pass / 0 fail / 79,018 expects / 4 檔**
+843-858／`couples.points` L1650-1665 同式飽和。⑪ **驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **307 pass / 0 fail / 79,018
+ expects / 4 檔**
 ；`--coverage --coverage-reporter=lcov` 重生 **92.91% line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**
 （adminCli 69.73%／makeMultisvr 73.72%／smokeProbe 84.47% 最低檔，維持裁決）；src LOC **36,908→36,907**
 （−1＝刪除死欄位）／test LOC **49,303**（e2e **46,687**）不變。⑫ **實機冒煙 7/7 PASS**（全新臨時實例 ports `19500`-
@@ -1750,7 +1883,8 @@ row／line 5／§H 測試列。**結論（續）**：∥ 本輪 scratchpad `/tmp
 
 ### 變更 125 — 第四十七輪全庫複核（2026-12-12 本輪）
 
-**背景**：使用者第四十六輪後「繼續」。**新角度＝SQL 模板插值／`PRAGMA` 界／bun:sqlite `.get()` null 語義實測／timers／EventEmitter／`JSON.parse`／CSPRNG authKey／inventory・coupon 交易飽和／payload MAX_RX 預夾＋非字面量 S→C opcode 機器守衛（Phase 197）**
+**背景**：使用者第四十六輪後「繼續」。**新角度＝SQL 模板插值／`PRAGMA` 界／bun:sqlite `.get()` null 語義實測／timers／EventEmitter／`JSON.parse`／CSPRNG
+ authKey／inventory・coupon 交易飽和／payload MAX_RX 預夾＋非字面量 S→C opcode 機器守衛（Phase 197）**
 。**真 src 變更 0；新增 1 個守衛測試（`tests/protocol_inventory.test.ts` +59 行）；零協定／零行為變更**。**發現與處理**
 ：① **0 缺陷確認（全新角度，全綠）**：全庫 SQL 模板插值僅 3 站且全受控——`database.ts:332` `PRAGMA table_info(${table})`
 （`hasColumn()` 內建 `^[A-Za-z_][A-Za-z0-9_]*$` 白名單，全呼叫點皆硬編碼字面量）、`adminCli.ts:1470` `SELECT COUNT(*) AS c FROM ${table}`
@@ -1768,7 +1902,8 @@ stream（data/end/error 各一次註冊即釋放）；`index.ts` 4 個 process h
 ，root 白名單 `assertAllowedKeys` 隨後強制）、`smokeProbe.ts:299`（失敗 → `/health` 檢查回 `ok:false`
 而非崩潰）。⑥ **authKey CSPRNG**：`allocateAuthKey()`（world.ts:688）`crypto.getRandomValues`、排除 0、跨 `authTokens`
 ／active sessions 唯一性檢查（64 次重試上限＋拋錯）——**無預測性 authKey**；Map lookup 比對無 timing side
-channel。⑦ **inventory／coupon 交易飽和**：`consumeInventoryQuantity`（`database.ts:1130`）transaction 內 `row.quantity <= 0 → 0`、`Math.min(row.quantity, count)`、扣到 0 即 DELETE——**不會出現負數庫存**；coupon `redeemCoupon`（L1421-1474）transaction 內先查 `used_count >= max_uses`
+channel。⑦ **inventory／coupon 交易飽和**：`consumeInventoryQuantity`（`database.ts:1130`）transaction
+ 內 `row.quantity <= 0 → 0`、`Math.min(row.quantity, count)`、扣到 0 即 DELETE——**不會出現負數庫存**；coupon `redeemCoupon`（L1421-1474）transaction 內先查 `used_count >= max_uses`
 ／`expires_at`／`coupon_redemptions` 去重 → INSERT 後 `UPDATE … used_count = MIN(?, used_count + 1)` 飽和——**不會超用**
 ；market buy 條件式 UPDATE 原子 closure（#116 裁決維持）。⑧ **payload MAX_RX 預夾**：memo
 list（`social.ts:234`）、guild requests（`social.ts:1360`）、inventory sync（`login.ts:1343` `perPlayerBudget`）、
@@ -1793,7 +1928,9 @@ row／line 5／§H 測試列。**結論（續）**：∥ 本輪 scratchpad `/tmp
 
 ### 變更 126 — 第四十八輪全庫複核（2026-12-12 本輪）
 
-**背景**：使用者第四十七輪後「繼續」。**新角度＝CP950 byte-length／iconv decode 安全／metrics timing-safe 比較／`Math.random` 0 命中／45 處 `.all()` 全有界／prune* 全接線／聊天過濾逸脫／GM fresh `is_gm` 重查／ban 服務入口重查／ZIP・pack 解壓界／session dispatch FIFO／normIp IPv4-mapped／`as any`＝0／handler 接線 184/184 機械閉環**
+**背景**：使用者第四十七輪後「繼續」。**新角度＝CP950 byte-length／iconv decode 安全／metrics timing-safe 比較／`Math.random` 0 命中／45 處 `.all()` 全有界／prune*
+ 全接線／聊天過濾逸脫／GM fresh `is_gm` 重查／ban 服務入口重查／ZIP・pack 解壓界／session dispatch FIFO／normIp IPv4-mapped／`as any`＝0／handler 接線 184/184
+ 機械閉環**
 。**真 src 變更 0；新增 1 個守衛測試（`tests/protocol_inventory.test.ts` +28 行）；零協定／零行為變更**。**發現與處理**
 ：① **0 缺陷確認（全新角度，全綠）**：② **CP950**：`str()` u16
 前綴用**編碼位元組長度**（`encodeCp950(text).length`），非 UTF-16 code units——CJK 名稱封包結構正確；`decodeCp950`
@@ -1802,7 +1939,15 @@ SHA-256 digest＋`timingSafeEqual`（server.ts:402-416）——無時間側通�
 ；`as any`／`: any`／`as unknown as` 全庫 **0**。⑤ **45 處 `.all()` 全有界**（LIMIT 常數／安全夾取／固定筆數；`pruneExpiredInventoryDetailed`
 無界掃描為刪除前判讀、本就隨前次 DELETE 縮減，by design）。⑥ **prune* 全接線**：`pruneExpiredInventoryDetailed`
 ／`pruneExpiredGifts`／`pruneStaleQmarkDaily` 經 maintenance timer（`runMaintenanceWithAffected`）；`pruneOldReports`
-／`pruneOldReadMemos` 為 adminCli operator 工具（刻意，adminCli `prune-*` 指令）。⑦ **聊天過濾**：`compileChatFilter` 全逸脫＋`MAX_CHAT_FILTER_TERMS`／`MAX_CHAT_FILTER_TOTAL_CHARS=32 KiB` 上限——無 ReDoS；`[\x00-\x1f\x7f]` 剝離 72 站；暱稱/guild/房間/公告/memo 入庫前皆同式剝離。⑧ **GM 指令**（`/lucci` `/cash` `/notice` `/kick` `/ban` `/unban` `/give` `/who` `/help`）：先查 `freshAcc` 並要求 `is_gm===1` 否則拒絕（`enableOpenGmCommands` 預設 false）；記錄 denial log。⑨ **ban 重查**：login auth（`database.ts:630`）／secondary（`login.ts:771`）／channel/shop 服務入口（`login.ts:1098`／`1527`）皆以 `ban_until > Date.now()` 拒絕並撤銷 token。⑩ **ZIP/pack 解壓界**：中央目錄 ≤ 16 MiB、member 解壓 ≤ `MAX_ASSET_FILE_BYTES`、切片/總入口 ≤ 上限——先界後配。⑪ **session dispatch**：`enqueueDispatch` `MAX_DISPATCH_QUEUE_DEPTH=256` 超限 `close()`＋`.then(run,run)`＋`.catch(()=>undefined)`——鏈永不 reject；interval callback 全同步＋外層 try/catch（maintenance／orphanReap／idle）；`syncOnlineCharacterInventory`／`syncCharacterCustomTitle` 同步無浮動 promise。⑫ **normIp**：`::ffff:a.b.c.d`（dotted／hex 對形式）統一展開＋小寫＋括號剝除——rate-limit key 一致。⑬ **handler 接線機械閉環**：184 個 `export (async )?function handle*`
+／`pruneOldReadMemos` 為 adminCli operator 工具（刻意，adminCli `prune-*` 指令）。⑦ **聊天過濾**：`compileChatFilter`
+ 全逸脫＋`MAX_CHAT_FILTER_TERMS`／`MAX_CHAT_FILTER_TOTAL_CHARS=32 KiB` 上限——無 ReDoS；`[\x00-\x1f\x7f]` 剝離 72 站；暱稱/guild/房間/公告/memo
+ 入庫前皆同式剝離。⑧ **GM 指令**（`/lucci` `/cash` `/notice` `/kick` `/ban` `/unban` `/give` `/who` `/help`）：先查 `freshAcc` 並要求 `is_gm===1`
+ 否則拒絕（`enableOpenGmCommands` 預設 false）；記錄 denial log。⑨ **ban 重查**：login auth（`database.ts:630`）／secondary（`login.ts:771`）
+／channel/shop 服務入口（`login.ts:1098`／`1527`）皆以 `ban_until > Date.now()` 拒絕並撤銷 token。⑩ **ZIP/pack 解壓界**：中央目錄 ≤ 16 MiB、member 解壓
+ ≤ `MAX_ASSET_FILE_BYTES`、切片/總入口 ≤ 上限——先界後配。⑪ **session dispatch**：`enqueueDispatch` `MAX_DISPATCH_QUEUE_DEPTH=256`
+ 超限 `close()`＋`.then(run,run)`＋`.catch(()=>undefined)`——鏈永不 reject；interval callback 全同步＋外層 try/catch（maintenance／orphanReap／idle）
+；`syncOnlineCharacterInventory`／`syncCharacterCustomTitle` 同步無浮動 promise。⑫ **normIp**：`::ffff:a.b.c.d`（dotted／hex 對形式）
+統一展開＋小寫＋括號剝除——rate-limit key 一致。⑬ **handler 接線機械閉環**：184 個 `export (async )?function handle*`
 （src/handlers 除 router.ts）**全部**於 router.ts 被呼叫（正則 `\bNAME\s*\(`）；新增 **Phase 198 守衛**（anti-
 vacuous >150＋名稱唯一性斷言＋負向控制：router 呼叫改寫 → Phase 198 **FAIL** → `git checkout -- router.ts`
 還原 → **PASS**）。⑭ **驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **309 pass / 0 fail / 79,058 expects / 4 檔**
@@ -1812,14 +1957,16 @@ vacuous >150＋名稱唯一性斷言＋負向控制：router 呼叫改寫 → Ph
 、4×TCP ver=34（`ssdSync=[192,2,1,51]`）、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、anon `/health` **36 B**
 、Bearer `/health`（uptimeSec/sessions/rooms/activeMatches）；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪；fresh DB `integrity_check=ok`
 ／`fk_check` 空／`schema_meta schema_version=3`（含 `equip_slot_v2=1`）／**21** `idx_*`／19 表。⑯ **未完成（環境限制，無法宣稱）**
-：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建 — 與 §I 相同。⑰ **結論：本輪 0 真缺失（全新角度全綠）；唯一交付為 Phase 198 守衛，已以負向控制證非 vacuous；剩餘未知全為環境性／設計性**
+：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建 — 與 §I 相同。⑰ **結論：本輪 0 真缺失（全新角度全綠）；唯一交付為 Phase 198 守衛，已以負向控制證非 vacuous；
+剩餘未知全為環境性／設計性**
 。**CI run `48934818305`（commit `513f966`，branch `arena/4d7fcb9c-bnb-tw-34`）success**（push 後回填）。**文件同步**
 ：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #126 戳、本文件 #126
 row／line 5／§H 測試列。**結論（續）**：∥ 本輪 scratchpad `/tmp/bnb48` 已刪。**
 
 ### 變更 127 — 第四十九輪全庫複核（2026-12-12 本輪）
 
-**背景**：使用者第四十八輪後「繼續」。**新角度＝金流/道具原子性（gacha／market list/buy／gift send+claim／coupon redeem／trade settle 全 transaction）／gacha・CSPRNG 驗證／`ORDER BY ${orderBy}` 來源閉環／`LIKE ?` wildcard 逸脫／logger 掃描／channel config 交叉驗證**
+**背景**：使用者第四十八輪後「繼續」。**新角度＝金流/道具原子性（gacha／market list/buy／gift send+claim／coupon redeem／trade settle 全 transaction）／gacha・CSPRNG
+ 驗證／`ORDER BY ${orderBy}` 來源閉環／`LIKE ?` wildcard 逸脫／logger 掃描／channel config 交叉驗證**
 。**真 src 變更 0；新增 1 個守衛測試（`tests/protocol_inventory.test.ts` +47 行）；零協定／零行為變更**。**發現與處理**
 ：① **0 缺陷確認（全新角度，全綠）**。② **gacha RNG**：`pickWeightedShopItem` 預設 `randomInt`（`node:crypto` CSPRNG）
 、權重 1..1,000,000／總量 ≤ 2^48−1／項目 ≤ 256／duplicate itemId 拒絕／package wrapper 拒絕；機率表即時 `totalWeight`
@@ -1843,13 +1990,15 @@ throw）、`maxUsers` ≤ Square 槽位界、economy `guildMaxMemberLimit ≥ gu
 還原 → PASS；② `g.name LIKE ?` 去 `ESCAPE` → FAIL → 還原 → PASS；③ `return "m.id DESC, " + Date.now()` → FAIL →
 還原 → PASS（初版單引號字串擷取會被串接字面量誤導，已改為逐行 `^return "[a-zA-Z0-9_.,\s]+"\s*;?$`
 並再次以（c）紅→綠驗證）。⑫ **驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **310 pass / 0 fail / 79,071 expects / 4 檔**
-（+1 test／+13 expects）；`--coverage --coverage-reporter=lcov` 重生 **92.91% line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**
+（+1 test／+13 expects）；`--coverage --coverage-reporter=lcov` 重生 **92.91% line（23,328/25,107）／96.03% function（1,330/1,385）
+／files＝38**
 （連續兩次實跑一致；一次 transient 23,329/1,331 為 coverage 排程噪音，不採計）；src LOC **36,907**（39 檔）
 ／test LOC **49,390→49,437**（+47）／e2e **46,687** 不變。⑬ **實機冒煙 7/7 PASS**（全新臨時實例 ports `19800`-`19804`
 ／metrics `19811`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、4×TCP ver=34（`ssdSync=[192,2,1,51]`）、anon `/metrics` **401**
 、Bearer prom 恰 **43** `# TYPE`、anon `/health` **36 B**；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪；fresh DB `integrity_check=ok`
 ／`fk_check` 空／`schema_version=3`（含 `equip_slot_v2=1`）／**21** `idx_*`／19 表。⑭ **未完成（環境限制，無法宣稱）**
-：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建 — 與 §I 相同。⑮ **結論：本輪 0 真缺失；唯一交付為 Phase 199 守衛，已以負向控制 ×3 證非 vacuous；剩餘未知全為環境性／設計性**
+：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建 — 與 §I 相同。⑮ **結論：本輪 0 真缺失；唯一交付為 Phase 199 守衛，已以負向控制 ×3 證非 vacuous；
+剩餘未知全為環境性／設計性**
 。**CI run `48936990601`（commit `1a0d264`，branch `arena/4d7fcb9c-bnb-tw-34`）success**（push 後回填）。**文件同步**
 ：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #127 戳、本文件 #127
 row／line 5／§H 測試列。**結論（續）**：∥ **收尾復查（本輪續）**：#127 候選三項（`handleMarketClaim` BigInt
@@ -1863,7 +2012,8 @@ null uniform fallback／SmartStream 16 MiB 預檢＋`maxOutputLength` 綁定）�
 
 ### 變更 128 — 第五十輪全庫複核（2026-12-12 本輪）
 
-**背景**：使用者第四十九輪收尾後再次指示同題盤點。**新角度＝解壓輸出上限（zip-bomb 面）機械閉環／argon2id 密碼雜湊全鏈／metrics HTTP 安全面／`/ban`・`/kick` 線上 session 驅逐／framing 界／`cleanupSession` 全路徑完整性／全新面機械掃描**
+**背景**：使用者第四十九輪收尾後再次指示同題盤點。**新角度＝解壓輸出上限（zip-bomb 面）機械閉環／argon2id 密碼雜湊全鏈／metrics HTTP 安全面／`/ban`・`/kick` 線上 session 驅逐／framing
+ 界／`cleanupSession` 全路徑完整性／全新面機械掃描**
 。**真 src 變更 0；新增 1 個守衛測試（`tests/protocol_inventory.test.ts` +42 行）；零協定／零行為變更**。**發現與處理**
 ：① **0 缺陷確認（全新角度，全綠）**。② **解壓界（本輪主面，全綠）**：4 個 `inflateSync`
 呼叫點（`smartStream.ts:104`／`packSubformats.ts:2100/2115`／`spritePng.ts:151`）**全部**帶 `maxOutputLength`
@@ -1896,7 +2046,8 @@ method 白名單 GET/HEAD（其餘 405＋`allow: GET, HEAD`）；`/metrics` 401 
 ver=34（`ssdSync=[192,2,1,51]`）、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、anon `/health` **36 B**；
 SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪；fresh DB `integrity_check=ok`／`fk_check`
 空／`schema_version=3`（含 `equip_slot_v2=1`）／**21** `idx_*`／19 表。⑭ **未完成（環境限制，無法宣稱）**：W
-indows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建 — 與 §I 相同。⑮ **結論：本輪 0 真缺失；唯一交付為 Phase 200 守衛，已以負向控制 ×2 證非 vacuous；剩餘未知全為環境性／設計性，非缺失**
+indows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建 — 與 §I 相同。⑮ **結論：本輪 0 真缺失；唯一交付為 Phase 200 守衛，已以負向控制 ×2 證非 vacuous；剩餘未知全為環境性／設計性，
+非缺失**
 。**CI run `48938634399`（commit `1af27da`，branch `arena/4d7fcb9c-bnb-tw-34`）success**（push 後回填）。**文件同步**
 ：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #128 戳、本文件 #128
 row／line 5／§H 測試列。**結論（續）**：∥ 本輪 scratchpad `/tmp/bnb50` 已刪。**
@@ -1908,7 +2059,16 @@ row／line 5／§H 測試列。**結論（續）**：∥ 本輪 scratchpad `/tmp
 ：① **0 缺陷確認（全新角度，全綠）**。② **exp→S→C 結算鏈（全有界）**：`applyMatchReward`（`database.ts:821`）
 exp/lucci/points/kills/wins/losses/draws 皆 `MIN(MAX_U32, …)` 飽和、level
 不降級（`Math.max(cur.level, computedLevel)`）、`leveledUp` 旗標——非未實作；`addCharacterExp`（:807）同基礎；`settleMatch`
-（`game.ts:2400+`）整 session 於單一 `db.transaction` 內結算——`isSoloSuicide` 全額歸零、`gainedExp/gainedLucci` `Math.min(0xffffffff, Math.max(0, Math.round(base*expRate/lucciRate)))`、couple ring（`coupleRingThresholds`）單調 ring_level 1..6 自動升級、`settledLucciByChar`→`pushShopLucci` 同步；`leveledUp` 隨 **S→C 151**（`writeGameResultForMode`／`structs.ts:432` `w.bool(s.leveledUp)`）攜帶至 client、`exp/lucci` u32、`gainedLucci` u16、`guildBonus` u8 saturate。③ **quest reward**（`common.ts:523`）：`addCharacterExp` 於同 transaction、前置條件檢查在位（minLevel/minWins/minMatches/prereq）、未滿足不建立紀錄——**無 partial ladder**。④ **道具/過期鏈（全有界）**：`writeSlotAccessory`／`writeSlotAppearanceCompact` shorts/equips/accessories/itemIds `slice(0,255)`／`slice(0,0xffff)`＋u8/u16 長度前綴；`handleExtendItem` transaction（`maxExpireMs = now + 36_500 * 86_400_000` oleDate cap、cash/lucci 雙幣別 CAS＋扣款、uncataloged price 閘）；`pruneExpiredInventoryDetailed`／`pruneExpiredGifts`／`pruneStaleQmarkDaily` 經 server.ts maintenance timer 與 adminCli `prune-old-*`
+（`game.ts:2400+`）整 session 於單一 `db.transaction` 內結算——`isSoloSuicide`
+ 全額歸零、`gainedExp/gainedLucci` `Math.min(0xffffffff, Math.max(0, Math.round(base*expRate/lucciRate)))`、couple
+ ring（`coupleRingThresholds`）單調 ring_level 1..6 自動升級、`settledLucciByChar`→`pushShopLucci` 同步；`leveledUp`
+ 隨 **S→C 151**（`writeGameResultForMode`／`structs.ts:432` `w.bool(s.leveledUp)`）攜帶至 client、`exp/lucci` u32、`gainedLucci`
+ u16、`guildBonus` u8 saturate。③ **quest reward**（`common.ts:523`）：`addCharacterExp` 於同 transaction、
+前置條件檢查在位（minLevel/minWins/minMatches/prereq）、未滿足不建立紀錄——**無 partial ladder**。
+④ **道具/過期鏈（全有界）**：`writeSlotAccessory`／`writeSlotAppearanceCompact`
+ shorts/equips/accessories/itemIds `slice(0,255)`／`slice(0,0xffff)`＋u8/u16 長度前綴；`handleExtendItem`
+ transaction（`maxExpireMs = now + 36_500 * 86_400_000` oleDate cap、cash/lucci 雙幣別 CAS＋扣款、uncataloged price 閘）
+；`pruneExpiredInventoryDetailed`／`pruneExpiredGifts`／`pruneStaleQmarkDaily` 經 server.ts maintenance timer 與 adminCli `prune-old-*`
 接線、square `pruneExpiredDominoes` 建立/驗證/離開多點回收——**無無上限過期殘留**。⑤ **config 全 throw・clamp 有界**：
 `gachaCashPrice`(50)、`expPerLevel`(100..1e6)、`matchTimeLimitSec`(30..3600)、`marketListingDays`(1..365)、`maxInventoryItems`
 (2000，夾 1..5000)、`maxUnclaimedGiftsPerChar`(255)、`maxActiveMarketListings`(50，1..500)、`maxBrickRewardsPerRound`
@@ -1924,17 +2084,20 @@ wildcard／`0.0.0.0`／`::`／方括號剝離；port 0 ephemeral 跳過）——
 tests 衛士（Phase 63/67）——**保留**，非缺陷；`err.message` 全出現於 packArchive/packSubformats 診斷工具鏈、
 未送達 client；`TODO`/`FIXME`/`HACK` 全庫僅 1 處假陽性（`deltaToDominoDir` 逆序含 `ToDo`）——0 真 TODO。⑨ **新增 Phase 201 守衛**
 （`tests/protocol_inventory.test.ts`，+48 行）：三不變量——(f) `process.exit(` 僅 `src/index.ts`
-＋`src/tools/**`；(g) `console.(log|warn|error|info|debug)(` 僅 allow-list（`util/logger.ts`／`index.ts`／`config.ts`／`net/udp.ts`／`tools/**`
+＋`src/tools/**`；(g) `console.(log|warn|error|info|debug)(` 僅
+ allow-list（`util/logger.ts`／`index.ts`／`config.ts`／`net/udp.ts`／`tools/**`
 ）；(h) `Bun.(listen|udpSocket|serve)(` 僅 `server.ts`（TCP/HTTP）＋`net/udp.ts`（UDP probe/relay）；anti-
 vacuous >0 site 斷言；**負向控制 ×3**：① `util/text.ts` 注入 `console.log("ctrl")` → FAIL → 還原 → PASS；②
 注入 `process.exit(1);` → FAIL → 還原 → PASS；③ 注入真實 `Bun.serve({})`（含 `export default`）→ FAIL → 還原 → PASS。
 ⑩ **驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **312 pass / 0 fail / 79,094 expects / 4 檔**
-（+1 test／+15 expects）；`--coverage --coverage-reporter=lcov` 重生 **92.92% line（23,329/25,107）／96.10% function（1,331/1,385）／files＝38**
+（+1 test／+15 expects）；`--coverage --coverage-reporter=lcov` 重生 **92.92% line（23,329/25,107）／96.10% function（1,331/1,385）
+／files＝38**
 ；src LOC **36,907**（不變）／test LOC **49,479→49,527**／e2e **46,687**（不變）。⑪ **實機冒煙 7/7 PASS**
 （全新臨時實例 ports `19920`-`19925`／metrics `19931`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、4×TCP
 ver=34（`ssdSync=[192,2,1,51]`）、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、anon `/health` **36 B**；
 SIGTERM 乾淨停機（`server.stopping signal=SIGTERM`）、埠全關閉、臨時 DB `0600` 已刪。⑫ **未完成（環境限制，無法宣稱）**
-：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。⑬ **結論：本輪 0 真缺失；唯一交付為 Phase 201 守衛（非缺陷修補），已以負向控制 ×3 證非 vacuous；剩餘未知全為環境性／設計性，非缺失**
+：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。⑬ **結論：本輪 0 真缺失；唯一交付為 Phase 201 守衛（非缺陷修補），已以負向控制 ×3 證非 vacuous；
+剩餘未知全為環境性／設計性，非缺失**
 。**CI run `48941017973`（commit `db49bc8`，branch `arena/4d7fcb9c-bnb-tw-34`）success**。**文件同步**：README
 ／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #129 戳、本文件 #129 row／line
 5／§H 測試列。**
@@ -1960,7 +2123,11 @@ break、`drain` → `flushPending`、partial-write 記帳＋64 門檻 compaction
 256 超限斷線——**慢速 client 不會吃爆記憶體**。⑥ **`cleanupSession` 全呼叫點 try/catch**（framing
 error／overflow／close／error 四路徑皆 logger.error 續行）——DB 失敗不殺 process。⑦ **`.replace(` 掃描**：全庫
 97 站皆 literal
-替換（`""`／`"/"`／`"*".repeat`／控制字元剝離）——replacement-string `$` 注入面 0；**`new RegExp` 僅 1 站**（chat filter `compileChatFilter`：512 詞／32 KiB 上限、pattern 全 escaped、單次預編譯＋`lastIndex` 重置——**ReDoS 面 0**）。⑧ **modulo 全非負**（`allocRoomObjId` 恆 ≥1、`gcdInt` abs、sortedTicks 非負）；`Number.parseInt`/`Number(` 呼叫點全型別/regex/界守衛（GM `/give` qty/days `Math.min` clamp、itemId map-lookup 失敗安全）。⑨ **framing.ts 全讀**：RX buffer `MAX_RX_BUFFER_BYTES`（262,144 B）超限清空＋斷線、Mode-2 `len ≥ 2`、lead byte 全驗、CRC-8 全驗、S→C mirror 2× RX cap——**無漏網界**。⑩ **tracked 檔無機密**（僅 `.env.example` 範本；107 檔；CA.exe/.c/.idd/.zip 為素材）。⑪ **env-key 文件閉環（本輪新面）**：src 55 個 `BNB_*`
+替換（`""`／`"/"`／`"*".repeat`／控制字元剝離）——replacement-string `$` 注入面 0；**`new RegExp` 僅 1 站**（chat filter `compileChatFilter`：512 詞／32
+ KiB 上限、pattern 全 escaped、單次預編譯＋`lastIndex` 重置——**ReDoS 面 0**）。⑧ **modulo 全非負**（`allocRoomObjId` 恆 ≥1、`gcdInt` abs、sortedTicks 非負）
+；`Number.parseInt`/`Number(` 呼叫點全型別/regex/界守衛（GM `/give` qty/days `Math.min` clamp、itemId map-lookup 失敗安全）。⑨ **framing.ts 全讀**：RX
+ buffer `MAX_RX_BUFFER_BYTES`（262,144 B）超限清空＋斷線、Mode-2 `len ≥ 2`、lead byte 全驗、CRC-8 全驗、S→C mirror 2× RX cap——**無漏網界**。⑩ **tracked
+ 檔無機密**（僅 `.env.example` 範本；107 檔；CA.exe/.c/.idd/.zip 為素材）。⑪ **env-key 文件閉環（本輪新面）**：src 55 個 `BNB_*`
 逐一反查全文件化（`server/.env.example`／`server/README.md`／README／docs）——**0 缺漏**；機械化為 Phase 202。
 ② **新增 Phase 202 守衛**（`tests/protocol_inventory.test.ts`，+47 行）：全 src 每個 `BNB_[A-Z0-9_]+` ⊆ 全
 tracked `.md`＋`server/.env.example`／`config.example.json`／`docker-compose.yml`／`Dockerfile`／README 雙份；
@@ -1968,13 +2135,15 @@ anti-vacuous ≥50 keys／docs ≥10 files；**負向控制 ×1**：`util/text.t
 Phase 202 **FAIL** → 還原 → **PASS**。⑫ **workspace 重建說明**：2026-12-12 07:08 環境重新 clone 後，
 工作樹經暫存 index 比對確認與 `origin/arena/4d7fcb9c-bnb-tw-34`（a70a0b0）**逐位元組一致**，本地分支已 `git reset --hard`
 對齊遠端 tip（0 內容遺失）；`bun` 1.4.5 與 `node_modules`（iconv-lite only）重裝；全套驗證重跑。⑬ **驗證（HEAD 全新實跑）**
-：`tsc --noEmit` **0 錯誤**；`bun test` **313 pass / 0 fail / 79,097 expects / 4 檔**（+1 test／+3 expects）；`--coverage --coverage-reporter=lcov`
+：`tsc --noEmit` **0 錯誤**；`bun test` **313 pass / 0 fail / 79,097 expects / 4 檔**（+1 test／+3 expects）
+；`--coverage --coverage-reporter=lcov`
 重生 **92.91% line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**；src LOC **36,907**（不變）
 ／test LOC **49,527→49,574**／e2e **46,687**（不變）。⑭ **實機冒煙 7/7 PASS**（全新臨時實例 ports `19930`-`19935`
 ／metrics `19941`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、4×TCP ver=34（`ssdSync=[192,2,1,51]`）、anon `/metrics` **401**
 、Bearer prom 恰 **43** `# TYPE`、anon `/health` **36 B**；SIGTERM
 乾淨停機（`server.stopping signal=SIGTERM`）、埠全關閉、臨時 DB `0600` 已刪。⑮ **未完成（環境限制，無法宣稱）**：
-Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。⑯ **結論：本輪 0 真缺失；唯一交付為 Phase 202 守衛（非缺陷修補），已以負向控制 ×1 證非 vacuous；剩餘未知全為環境性／設計性，非缺失**
+Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。⑯ **結論：本輪 0 真缺失；唯一交付為 Phase 202 守衛（非缺陷修補），已以負向控制 ×1 證非 vacuous；
+剩餘未知全為環境性／設計性，非缺失**
 。**CI run `48946191585`（commit `b6e1556`，branch `arena/4d7fcb9c-bnb-tw-34`）success**。**文件同步**：README
 ／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #130 戳、本文件 #130 row／line
 5／§H 測試列。**
@@ -1989,7 +2158,9 @@ Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建—�
 locale 無關（非 `toLocale*`）。③ **cp950 編碼失敗型態**：iconv-lite 對孤立代理、非 BMP（Big5 僅匹配 BMP）、`U+FFFF`
 一律輸出單位元組 `0x3F`（`?`）；`hasUnencodableCp950` 預檢、`truncateCp950` 不割半 surrogate pair、DB 存 UTF-
 8／解碼失敗成 U+FFFD——**有界且可接受，文件化非缺陷**。④ **SQL 起始關鍵字模板插值僅 2 站**：`PRAGMA busy_timeout = ${busyTimeoutMs}`
-（`clampOverrideInt(..., 100, 60_000)` 整數界）與 `PRAGMA table_info(${table})`（`hasColumn` 入口，`/^[A-Za-z_][A-Za-z0-9_]*$/`＋RangeError，`database.ts:330`）——其餘 SQL 皆 `?` 綁定參數或 `marketOrderClause` 靜態 switch 字面量（#127 已閉環）；機械化為 **Phase 203 守衛**。⑤ **0 命中掃描**：`as any`／`@ts-ignore`／`@ts-nocheck`／`eslint-disable`／TODO／FIXME／XXX／HACK／placeholder／stub／`eval(`／`new Function`／`require(`／global `isFinite(`／`isNaN(`／`parseFloat(`／`Infinity`／`NaN` 字面／無 radix `parseInt`／空 catch／ReDoS 巢狀量詞正則／src `Math.random`／`allocUnsafe`——全 **0**。⑥ **`JSON.parse` 2 站皆 try/catch**（`externalConfig.ts:731` 包裝為 `Invalid JSON in external config file: …`；`smokeProbe.ts:299` 捕獲後回報）。⑦ **markets 金額界全安全**：BigInt payout（`handleSellItem`：`BigInt(basePayout) * BigInt(effectiveQty) / BigInt(baseUnitQty)`，`rawPayoutBig > MAX_U32` → ResellItemFail；`ch.lucci + payout > MAX_U32` 拒絕）；市場稅 `Math.floor(l.price * clampedBps / 10_000)`（price ≤ 4,294,967,295、bps ≤ 5,000 ⇒ 乘積 ≤ 2.147e13 < 2^53——無精度損失）；`netProceeds = Math.max(0, price - tax)`；`buyMarketListing` 單 transaction＋CAS 更新。⑧ **`.sort()` 無比較器全為字串陣列**（`packSubformats.ts`）——`Array.prototype.sort()` 字串預設序正確；`BigInt(` 7 站全 `isPosInt`／MAX_U32 界；**`setInterval` 建立點全 `unref()`＋gracefulStop `clearInterval`**（orphanReap/idle/maintenance/probe sweep/tx sweep）。⑨ **`process.env` 直讀僅 tools**（`adminCli.ts` ×2 config-file 選擇、`smokeProbe.ts` ×1 env 注入）——src 路徑全經 `loadConfig`／`parse*Env`；**tools 無 `child_process`**；tracked 檔機密掃描 **0**。⑩ **新增 Phase 203 守衛**（`tests/protocol_inventory.test.ts` +36 行）：以單一 regex 掃描全 src 所有 SQL 起始關鍵字（`PRAGMA`／`ALTER TABLE`／`CREATE [UNIQUE] INDEX`／`CREATE TABLE`／`DROP TABLE|INDEX`／`INSERT INTO <ident>`
+（`clampOverrideInt(..., 100, 60_000)` 整數界）與 `PRAGMA table_info(${table})`（`hasColumn`
+ 入口，`/^[A-Za-z_][A-Za-z0-9_]*$/`＋RangeError，`database.ts:330`）——其餘 SQL 皆 `?` 綁定參數或 `marketOrderClause` 靜態 switch 字面量（#127 已閉環）；
+機械化為 **Phase 203 守衛**。⑤ **0 命中掃描**：`as any`／`@ts-ignore`／`@ts-nocheck`／`eslint-disable`／TODO／FIXME／XXX／HACK／placeholder／stub／`eval(`／`new Function`／`require(`／global `isFinite(`／`isNaN(`／`parseFloat(`／`Infinity`／`NaN` 字面／無 radix `parseInt`／空 catch／ReDoS 巢狀量詞正則／src `Math.random`／`allocUnsafe`——全 **0**。⑥ **`JSON.parse` 2 站皆 try/catch**（`externalConfig.ts:731` 包裝為 `Invalid JSON in external config file: …`；`smokeProbe.ts:299` 捕獲後回報）。⑦ **markets 金額界全安全**：BigInt payout（`handleSellItem`：`BigInt(basePayout) * BigInt(effectiveQty) / BigInt(baseUnitQty)`，`rawPayoutBig > MAX_U32` → ResellItemFail；`ch.lucci + payout > MAX_U32` 拒絕）；市場稅 `Math.floor(l.price * clampedBps / 10_000)`（price ≤ 4,294,967,295、bps ≤ 5,000 ⇒ 乘積 ≤ 2.147e13 < 2^53——無精度損失）；`netProceeds = Math.max(0, price - tax)`；`buyMarketListing` 單 transaction＋CAS 更新。⑧ **`.sort()` 無比較器全為字串陣列**（`packSubformats.ts`）——`Array.prototype.sort()` 字串預設序正確；`BigInt(` 7 站全 `isPosInt`／MAX_U32 界；**`setInterval` 建立點全 `unref()`＋gracefulStop `clearInterval`**（orphanReap/idle/maintenance/probe sweep/tx sweep）。⑨ **`process.env` 直讀僅 tools**（`adminCli.ts` ×2 config-file 選擇、`smokeProbe.ts` ×1 env 注入）——src 路徑全經 `loadConfig`／`parse*Env`；**tools 無 `child_process`**；tracked 檔機密掃描 **0**。⑩ **新增 Phase 203 守衛**（`tests/protocol_inventory.test.ts` +36 行）：以單一 regex 掃描全 src 所有 SQL 起始關鍵字（`PRAGMA`／`ALTER TABLE`／`CREATE [UNIQUE] INDEX`／`CREATE TABLE`／`DROP TABLE|INDEX`／`INSERT INTO <ident>`
 ／`UPDATE <ident> SET`）後直到反引號前之 `${…}`——**恰 2 站命中**（`db/database.ts`）；識別子路由 `/^[A-Za-z_][A-Za-z0-9_]*$/`
 ＋`unsafe table identifier` 字樣存在性斷言；anti-vacuous（命中陣列長度恰 2）；內建 negative
 control（`SELECT … WHERE id = ?` 不命中）；**負向控制 ×1**：`src/util/text.ts` 尾端注入 `PRAGMA foreign_keys = ${flag}`
@@ -2010,18 +2181,56 @@ ver=34（`ssdSync=[192,2,1,51]`）、channel/shop/square ver=0/34、anon `/metri
 
 **背景**：使用者第五十三輪收尾後再次指示同題盤點。**新角度＝位移運算／除法除數有界性／`||` 數字 fallback 誤判面／`Math.hypot`·`pow`·`**`
 ／晦澀語言特性（structuredClone／for...in／debugger／console.assert／throw 字面量）／全域解析器紀律（bare
-parseInt/parseFloat/isFinite/isNaN）／log injection／動態鍵寫入原型污染**。**真變更 src 2 站 2 檔（util/net.ts）＋新增 1 個守衛測試（`tests/protocol_inventory.test.ts` +56 行）；零協定／零行為變更**
+parseInt/parseFloat/isFinite/isNaN）／log injection／動態鍵寫入原型污染**。**真變更 src 2 站 2 檔（util/net.ts）＋新增 1
+ 個守衛測試（`tests/protocol_inventory.test.ts` +56 行）；零協定／零行為變更**
 。**發現與處理**：① **1 項一致性偏差已修**：`src/util/net.ts:29-30` 兩處 **bare `parseInt(m[1]!, 16)`／`parseInt(m[2]!, 16)`**
 （normIp IPv4-mapped hex→dotted 展開）→ 改 `Number.parseInt(…, 16)`（radix 16 不變；結果相同；Phase 204
 機械禁令排除此類 bare 呼叫）。② **位移運算 165 站全安全**：`<<24`/`<<16`/`>>>16`/`>>>8` 皆 `>>> 0` guard
 或最終 `>>> 0` 歸位（`config.ts:502` ipToHostU32／`crc.ts:10` CRC 表／`packSubformats.ts:2569` OGG CRC 表——
-中間值負數 OK，最終 `>>> 0`）；`1 << col` ≤16 bits（字型 glyph 位元圖 u8/u16）；`(1 << (bsByte & 0x0f))` ≤ 2^15。③ **除法/模除法除數全有界或 prechecked 非零**：`cols` 1..256（`composeAlignedFramesToSheet`／`decodeSpriteV2Sheet`）／`effectiveCols`≥1（`Math.min(cols, frameCount)` 且 `frameCount ≥ 1` 前置 throw）／`scale` 整數 1..16 且 `scale===1` 早退／`itemAnimTicks` 整數 1..60／`tl.periodTicks` ≥1／`list.length` 前置 `=== 0` 跳過／`gcdInt` `return x || 1`（0,0→1）／`lcmCapped` `a>=cap||b>=cap`
+中間值負數 OK，最終 `>>> 0`）；`1 << col` ≤16 bits（字型 glyph 位元圖 u8/u16）
+；`(1 << (bsByte & 0x0f))` ≤ 2^15。③ **除法/模除法除數全有界或 prechecked 非零**：`cols` 1..256（`composeAlignedFramesToSheet`／`decodeSpriteV2Sheet`）／`effectiveCols`≥1（`Math.min(cols, frameCount)` 且 `frameCount ≥ 1` 前置 throw）／`scale` 整數 1..16 且 `scale===1` 早退／`itemAnimTicks` 整數 1..60／`tl.periodTicks` ≥1／`list.length` 前置 `=== 0` 跳過／`gcdInt` `return x || 1`（0,0→1）／`lcmCapped` `a>=cap||b>=cap`
 早退／`outA > 0` guard（兩處 alpha blend）／`510 - sum`（`max≠min` 時 d≥1 保證
-sum<510）／`spawnPoolSize` `Math.max(1,…)`／`cap`=249 常數／`(activeIdx % spawnPoolSize)` ✓——**除零 0**。④ **`||` 後接數字字面量 12 站逐一判讀**：`x || 1`（gcdInt）／`mapId || 1`（mapId=0 非有效地圖鍵）／`aiDifficulty || 1`／`attr1 || 1`／`rawRing || 1`／`title_style || 1`／`levelOrAction || 1`／`(rnd & 0x7fffffff) || 1`／`spawnPoolSize`——全為「0 非有效值 → fallback 1」刻意設計（aiDifficulty/titleStyle/attr1/ring 皆從 1 起），**非 0 誤判缺陷**。⑤ **`Math.round` 11 站**：`oleDateToUnixMs` 有 `Number.isFinite(ms)` 檢查（非有限 → 0）；`game.ts:2193/2434/2437` 皆 `Math.max(0, …)` 或 `Math.min(0xffffffff, …)` 飽和；`packSubformats.ts`／`spritePng.ts` 全非負像素值。⑥ **晦澀語言特性全 0 站**：`Math.hypot`／`Math.pow`／`**`／`structuredClone`／`for...in`／`for await`／generator／`console.assert`／`debugger`／`Object.assign`／global `isFinite`／`isNaN`／`parseFloat`／`Infinity`／`NaN` 字面——全 **0**。⑦ **logger**：text 格式 string 值與 event 名剝除 C0/DEL 控制字元（`\x00-\x1f\x7f → " "`）；json 格式 NDJSON `JSON.stringify` 自動轉義＋迴圈引用 WeakSet 偵測＋BigInt/Error replacer＋外層 try/catch——**log injection／NDJSON 破列 0**。⑧ **動態鍵寫入 3 類**：typed-array 索引（`CRC32_TABLE`／`rgba`／`groundIdx`）／`versions[vk]`/`dimensions[dk]`（`packArchive.ts:1563/1565`，`vk = String(number)`、`dk` 為數字模板——**不可能為 `__proto__`**）／`strings[lcid]`（數字鍵）——**原型污染 0**。⑨ **JSON.stringify 呼叫點**：全有限物件（env 原始字串／number 陣列／DB 列／logger 受控）——循環引用僅 logger 內（WeakSet 防護）。⑩ **`Bun.password`（argon2id）／`Bun.udpSocket`／`Bun.serve`／`Bun.listen`／`Bun.connect`（tools）／`Bun.Socket`（型別）**：全 allow-list（Phase 201）或工具客戶端；`node:` builtins 僅 fs/path/zlib/crypto/net/dgram。⑪ **tsconfig**：`noUnusedLocals`／`noUnusedParameters`／`noUncheckedIndexedAccess`／`exactOptionalPropertyTypes: false`（設計選擇，非缺陷）全開。⑫ **Phase 編號連續**：測試引用 Phase 192..204 全數存在（`grep -rhoP 'Phase \d+'` 排序去重）。⑬ **新增 Phase 204 守衛**（`tests/protocol_inventory.test.ts` +56 行）：12 條 banPattern（global `parseInt(`／global `parseFloat(`／global `isFinite(`／global `isNaN(`／`Number.parseInt` 無 radix（`Number.parseInt(<無逗號參數>)` 正則）／`eval(`／`new Function(`／`structuredClone(`／`for...in`（`const|let|var … in`）／`debugger`／`console.assert(`／throw 字面量（`throw "…"`／`'…'`／`\`…\``／數字））——src 全掃 **0 命中**（anti-vacuous：net.ts 修復後 2 站裸呼叫已不存在）；內建 negative controls（`Number.parseInt('10', 16)` 不匹配 `(?<![\w.])parseInt\(`；`throw new Error('boom')` 不匹配 throw-literal）；**負向控制 ×4**：注入 `eval("1")`／`throw "boom"`／bare `parseInt("10")`／`Number.parseInt("10")`（無 radix）→ Phase 204 **FAIL** → 還原（`git diff` 僅預期 2 檔）→ **PASS**。⑭ **驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **315 pass / 0 fail / 79,125 expects / 4 檔**（＋1 test／＋20 expects）；`--coverage --coverage-reporter=lcov` 重生 **92.91% line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**（src net.ts 僅符號替換、DA 不變）；src LOC **36,907**（不變）／test LOC **49,610→49,666**／e2e **46,687**（不變）。⑮ **實機冒煙 7/7 PASS**（全新臨時實例 ports `19960`-`19965`／metrics `19971`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、TCP login ver=34（`ssdSync=[192,2,1,51]`）、channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、anon `/health` **36 B**；SIGTERM 乾淨停機（父進程 `bun run` 退出後對子進程補送 SIGTERM——同 #130/#131 教訓）、埠全關閉、臨時 DB `0600` 已刪。⑯ **未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。⑰ **結論：本輪 1 項一致性偏差已修（bare parseInt → Number.parseInt）＋新增 Phase 204 守衛（12 條禁令）；0 真缺陷（行為不變）；唯一 src 變更＝net.ts 2 站符號替換；剩餘未知全為環境性／設計性，非缺失**。**CI**（commit 7d21c9e（run 48950398291）＋ 96c198e（48950616920）＋ 814c15e（48950767396）＋ 55d66db（48951073077）＋ e706087（48951200250）＋ a3391cb（48952426515）全 success。⑨ **收尾複核（續，2026-12-12）**：「帶入待察」2 項結案——`catalogs.ts:1206` RegExp 逃逸全覆蓋（MDN 字元類）＋無量詞分支＝ReDoS 面 **0**（512 詞／32 KiB 雙上界＋最長優先）；`packSubformats.ts:2365` `1 << col`（col<bitsW≤16）**安全**（legacy FFT 解析期 glyphHeight 1..32＋body EOF 檢查）；**allocation 全有界**（framing 256 KiB／131,070 B／UDP datagram／`PacketReader.check` RangeError）；**0 無界遞迴**（`walk`／`dfsCycle` 環偵測＋depth/items 雙上界）；sync I/O 僅啟動/CLI/工具；**SQL 208 `.query` 全參數化**（2 站插值識別字白名單）；**704 export 全被引用**；**Phase `100..204` 連續**（max 204）；e2e TODO/skip/only **0 標記**；lcov **38/39**（缺 `src/index.ts` 入口 side-effect，由冒煙驗證）。**0 真缺陷、0 檔案變更**。**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #132 戳、本文件 #132 row／line 5／§H 測試列。**
+sum<510）／`spawnPoolSize` `Math.max(1,…)`／`cap`=249 常數／`(activeIdx % spawnPoolSize)` ✓——**除零 0**。④ **`||` 後接數字字面量 12
+ 站逐一判讀**：`x || 1`（gcdInt）／`mapId || 1`（mapId=0 非有效地圖鍵）
+／`aiDifficulty || 1`／`attr1 || 1`／`rawRing || 1`／`title_style || 1`／`levelOrAction || 1`／`(rnd & 0x7fffffff) || 1`／`spawnPoolSize`——全為「0
+ 非有效值 → fallback 1」刻意設計（aiDifficulty/titleStyle/attr1/ring 皆從 1 起），**非 0 誤判缺陷**。⑤ **`Math.round` 11 站**：`oleDateToUnixMs`
+ 有 `Number.isFinite(ms)` 檢查（非有限 → 0）；`game.ts:2193/2434/2437` 皆 `Math.max(0, …)` 或 `Math.min(0xffffffff, …)`
+ 飽和；`packSubformats.ts`／`spritePng.ts` 全非負像素值。⑥ **晦澀語言特性全 0
+ 站**：`Math.hypot`／`Math.pow`／`**`／`structuredClone`／`for...in`／`for await`／generator／`console.assert`／`debugger`／`Object.assign`／global `isFinite`／`isNaN`／`parseFloat`／`Infinity`／`NaN`
+ 字面——全 **0**。⑦ **logger**：text 格式 string 值與 event 名剝除 C0/DEL 控制字元（`\x00-\x1f\x7f → " "`）；json 格式 NDJSON `JSON.stringify` 自動轉義＋迴圈引用
+ WeakSet 偵測＋BigInt/Error replacer＋外層 try/catch——**log injection／NDJSON 破列 0**。⑧ **動態鍵寫入 3 類**：typed-array
+ 索引（`CRC32_TABLE`／`rgba`／`groundIdx`）／`versions[vk]`/`dimensions[dk]`（`packArchive.ts:1563/1565`，`vk = String(number)`、`dk`
+ 為數字模板——**不可能為 `__proto__`**）／`strings[lcid]`（數字鍵）——**原型污染 0**。⑨ **JSON.stringify 呼叫點**：全有限物件（env 原始字串／number 陣列／DB 列／logger 受控）
+——循環引用僅 logger 內（WeakSet 防護）。⑩ **`Bun.password`（argon2id）／`Bun.udpSocket`／`Bun.serve`／`Bun.listen`／`Bun.connect`（tools）
+／`Bun.Socket`（型別）**：全 allow-list（Phase 201）或工具客戶端；`node:` builtins 僅 fs/path/zlib/crypto/net/dgram。
+⑪ **tsconfig**：`noUnusedLocals`／`noUnusedParameters`／`noUncheckedIndexedAccess`／`exactOptionalPropertyTypes: false`（設計選擇，非缺陷）全開。
+⑫ **Phase 編號連續**：測試引用 Phase 192..204 全數存在（`grep -rhoP 'Phase \d+'` 排序去重）。⑬ **新增 Phase 204
+ 守衛**（`tests/protocol_inventory.test.ts` +56 行）：12 條
+ banPattern（global `parseInt(`／global `parseFloat(`／global `isFinite(`／global `isNaN(`／`Number.parseInt` 無
+ radix（`Number.parseInt(<無逗號參數>)` 正則）／`eval(`／`new Function(`／`structuredClone(`／`for...in`（`const|let|var … in`）
+／`debugger`／`console.assert(`／throw 字面量（`throw "…"`／`'…'`／`\`…\``／數字））——src 全掃 **0 命中**（anti-vacuous：net.ts 修復後 2 站裸呼叫已不存在）；內建
+ negative controls（`Number.parseInt('10', 16)` 不匹配 `(?<![\w.])parseInt\(`；`throw new Error('boom')` 不匹配 throw-literal）；**負向控制
+ ×4**：注入 `eval("1")`／`throw "boom"`／bare `parseInt("10")`／`Number.parseInt("10")`（無 radix）→ Phase 204 **FAIL** → 還原（`git diff`
+ 僅預期 2 檔）→ **PASS**。⑭ **驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **315 pass / 0 fail / 79,125 expects / 4 檔**（＋1
+ test／＋20 expects）；`--coverage --coverage-reporter=lcov` 重生 **92.91% line（23,328/25,107）／96.03% function（1,330/1,385）
+／files＝38**（src net.ts 僅符號替換、DA 不變）；src LOC **36,907**（不變）／test LOC **49,610→49,666**／e2e **46,687**（不變）。⑮ **實機冒煙 7/7
+ PASS**（全新臨時實例 ports `19960`-`19965`／metrics `19971`，`BNB_METRICS_TOKEN` 配置下）：UDP `030002b3`、TCP login
+ ver=34（`ssdSync=[192,2,1,51]`）、channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、
+anon `/health` **36 B**；SIGTERM 乾淨停機（父進程 `bun run` 退出後對子進程補送 SIGTERM——同 #130/#131 教訓）、埠全關閉、臨時 DB `0600` 已刪。⑯ **未完成（環境限制，無法宣稱）**：
+Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。⑰ **結論：本輪 1 項一致性偏差已修（bare parseInt → Number.parseInt）＋新增 Phase 204 守衛（12
+ 條禁令）；0 真缺陷（行為不變）；唯一 src 變更＝net.ts 2 站符號替換；剩餘未知全為環境性／設計性，非缺失**。**CI**（commit 7d21c9e（run 48950398291）＋ 96c198e（48950616920）
+＋ 814c15e（48950767396）＋ 55d66db（48951073077）＋ e706087（48951200250）＋ a3391cb（48952426515）全 success。⑨ **收尾複核（續，2026-12-12）**：「帶入待察」2
+ 項結案——`catalogs.ts:1206` RegExp 逃逸全覆蓋（MDN 字元類）＋無量詞分支＝ReDoS 面 **0**（512 詞／32 KiB 雙上界＋最長優先）
+；`packSubformats.ts:2365` `1 << col`（col<bitsW≤16）**安全**（legacy FFT 解析期 glyphHeight 1..32＋body EOF 檢查）；**allocation
+ 全有界**（framing 256 KiB／131,070 B／UDP datagram／`PacketReader.check` RangeError）；**0 無界遞迴**（`walk`／`dfsCycle` 環偵測＋depth/items 雙上界）；
+sync I/O 僅啟動/CLI/工具；**SQL 208 `.query` 全參數化**（2 站插值識別字白名單）；**704 export 全被引用**；**Phase `100..204` 連續**（max 204）；e2e
+ TODO/skip/only **0 標記**；lcov **38/39**（缺 `src/index.ts` 入口 side-effect，由冒煙驗證）。**0 真缺陷、0 檔案變更**。**文件同步**：
+README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #132 戳、本文件 #132 row／line 5／§H 測試列。**
 
 ### 變更 133 — 第五十五輪全庫複核（2026-12-12 本輪）
 
-**背景**：使用者第五十四輪收尾後再次指示同題盤點。**新角度＝安全隨機/CSPRNG 面／timing side-channel／locale 相依字串 API／排序比較子正確性／空 catch 分診／async FIFO dispatch 鏈／money math 整數截斷／SQL 排序白名單／router switch 重複 case／TS 跳脫面／Docker 加固對照／秘密掃描／依賴面**
+**背景**：使用者第五十四輪收尾後再次指示同題盤點。**新角度＝安全隨機/CSPRNG 面／timing side-channel／locale 相依字串 API／排序比較子正確性／空 catch 分診／async FIFO dispatch 鏈／money
+ math 整數截斷／SQL 排序白名單／router switch 重複 case／TS 跳脫面／Docker 加固對照／秘密掃描／依賴面**
 。**真變更＝0 檔（src 未動）；新增 1 個守衛測試（`tests/protocol_inventory.test.ts` +53 行）；零協定／零行為變更**。
 **發現與處理**：① **CSPRNG 全覆蓋**：`Math.random` **0 站**；RNG 全來自 crypto——`crypto.getRandomValues`
 （`allocateAuthKey` 31-bit＋唯一性檢查）／`node:crypto randomInt`（加權轉蛋池）／`crypto.randomUUID`（帳號 ID）
@@ -2030,7 +2239,8 @@ sum<510）／`spawnPoolSize` `Math.max(1,…)`／`cap`=249 常數／`(activeIdx 
 （`localeCompare`／`toLocale*`）。④ **排序比較子**：全庫 `.sort()` comparator 全數減法型＋**0 布林回傳型**。⑤ **空 catch 26 站全註釋標明 best-effort/close-race**
 （無吞真 bug 之空 catch）。⑥ **async FIFO dispatch 鏈健壯**：`dispatchChain.then(run, run)`＋尾端 `.catch`
 ＋`MAX_DISPATCH_QUEUE_DEPTH` flood 斷線；`onError` 本身擲出亦吞（不 poison 鏈）——懸空鏈 **0**。⑦ **money math 全整數**
-：`applyMatchReward` clampInt Math.trunc；settlement `Math.round(base*rate)`＋0xffffffff 飽和；`market tax = Math.floor((price*bps)/10_000)`
+：`applyMatchReward` clampInt Math.trunc；settlement `Math.round(base*rate)`＋0xffffffff
+ 飽和；`market tax = Math.floor((price*bps)/10_000)`
 （乘積 ≤ 2.1e13 ≪ 2^53）——浮點漂移 **0**。⑧ **wire writer NaN silent-coerce 已裁定**：上游 clampInt（Math.
 trunc＋isFinite）全覆蓋，非缺陷。⑨ **SQL 排序白名單**：`marketOrderClause(sortType)` switch 字面值；`json_each(?)`
 單綁參數——**排序/插值面 0 注入**（`.query` 全參數化 208 站；2 站插值＝識別字白名單）。⑩ **router switch 0 重複 case**
@@ -2039,7 +2249,8 @@ trunc＋isFinite）全覆蓋，非缺陷。⑨ **SQL 排序白名單**：`market
 雙探針、compose `:ro` 掛載＋注記；`Dockerfile ENV`
 全生產安全預設（`AUTO_REGISTER=false`／`MIN_PASSWORD_LEN=8`／argon2id 19456/2）。⑬ **`config.example.json` 全量通過 `parseExternalConfigJson`**
 （economy 46 key 全白名單＋型別/範圍驗證）。⑭ **秘密掃描 0**（`git ls-files` 無 env/憑證檔；`.env`
-／`config.json`／`*.db` 皆 gitignore）；**唯一 production dep ＝ iconv-lite@0.7.3**（bun.lock 鎖定；devDeps＝@types/bun＋typescript）。⑮ **Bun API allow-list 覆核通過**（`Bun.*`
+／`config.json`／`*.db` 皆 gitignore）；**唯一 production dep ＝ iconv-lite@0.7.3**（bun.lock 鎖定；devDeps＝@types/bun＋typescript）。⑮ **Bun API
+ allow-list 覆核通過**（`Bun.*`
 全工具/allow-list；`node:` builtins 僅 fs/path/zlib/crypto/net/dgram）。⑯ **Phase 連續 `100..205`**
 （count=104；max＝**205**）。⑰ **新增 Phase 205 守衛**（+53 行）：14
 條禁令（`Math.random(`／`createHash("md5"/"sha1")`／`localeCompare(`／`toLocaleString`／`toLocaleDateString`／`toLocaleTimeString`
@@ -2056,7 +2267,8 @@ coverage（lcov 重生）**92.91% line（23,328/25,107）／96.03% function（1,
 
 ### 變更 134 — 第五十六輪全庫複核（2026-12-12 本輪）
 
-**背景**：使用者第五十五輪收尾後再次指示同題盤點。**新角度＝meta 級側面：rate-limit IP tracker 表有界性／TX 回壓／setInterval 生命週期／wiring 內部錯誤外洩面／metrics 面洩資訊面／normIp IPv6 zone-id／regex ReDoS 全量 1,234 支／`==` 鬆散相等／router switch 重複 case／SQL schema UNIQUE NOCASE／env regex 雙守衛／分頁 OFFSET 界**
+**背景**：使用者第五十五輪收尾後再次指示同題盤點。**新角度＝meta 級側面：rate-limit IP tracker 表有界性／TX 回壓／setInterval 生命週期／wiring 內部錯誤外洩面／metrics 面洩資訊面／normIp
+ IPv6 zone-id／regex ReDoS 全量 1,234 支／`==` 鬆散相等／router switch 重複 case／SQL schema UNIQUE NOCASE／env regex 雙守衛／分頁 OFFSET 界**
 。**真變更＝0 src 檔；新增 1 個守衛測試（`tests/protocol_inventory.test.ts` +38 行）；零協定／零行為變更**。**發現與處理**
 ：① **rate-limit IP tracker 表全有界**：`setBoundedIpWindow` 兩段式驅逐（TTL filter→`MAX_IP_RATE_TRACKERS`
 上界→仍滿則強制淘汰）；`isLoginRateLimited` 空窗自動 delete——**多 IP 洪泛記憶體增長面 0**。② **TX 回壓有界**：`MAX_PENDING_TX_BYTES`
@@ -2075,7 +2287,8 @@ token＝刻意「無驗證」（loopback 預設＋`(非 loopback 且無 token)` 
 ：page ≤ 10⁶、size ≤ 500 → max OFFSET 5×10⁸（SQLite 安全）。⑬ **新增 Phase 206 守衛**（+38 行）：router
 dispatcher 完整性——`src/handlers/router.ts` 全 `case N:` **無重複標籤且 ≤ 394**；單元內聯反向控制（duplicate→`[7]`）
 ＋**檔案級注入負向控制**（追加重複 `case 13:` probe → **FAIL** → 還原 → **PASS**）。⑭ **驗證（全新實跑）**：`tsc` **0 錯誤**
-；`bun test` **317 pass / 0 fail / 79,172 expects / 4 檔**（＋1 test／＋8 expects）；coverage（lcov 重生）**92.91% line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**
+；`bun test` **317 pass / 0 fail / 79,172 expects / 4 檔**（＋1 test／＋8 expects）；coverage（lcov 重生）**92.91% line（23,328/25,107）／96.03%
+ function（1,330/1,385）／files＝38**
 ；src LOC **36,907**（不變）／test LOC **49,719→49,757**／e2e 46,687。⑮ **實機冒煙 7/7 PASS**（ports `19990`-`19995`
 ／metrics `20000`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`；SIGTERM 乾淨停機＋子進程補 TERM；
 埠全關、臨時 DB `0600` 已刪）。⑯ 剩餘未知全為環境性／設計性，非缺失。**結論：0 真缺陷（src 未動）；新增 Phase 206 守衛；唯一變更＝測試 1 檔（+38 行）**
@@ -2148,7 +2361,8 @@ umask 0644）；③ **WAL checkpoint** 供 adminCli 手動 `checkpointWal("TRUNC
 （`tests/crypto_codec.test.ts` +73 行）；**319 pass / 2,321,173 expects**（＋1 test／＋2,241,889 expects——CP
 950 窮舉）；coverage 不變（**92.91% line／96.03% function／files＝38**）；src LOC **36,907**／test LOC **49,860→49,932**
 ；e2e **46,687**（不變）；**實機冒煙 7/7 PASS**（ports `22990`-`22995`／metrics `23000`；anon `/metrics` **401**；
-Bearer prom 恰 **43** `# TYPE`）。**CI**：commit `db020a5`（7 files／+97−6）→ **CI run 48956375491 success**。**結論：SQLite／CP950／metrics 面 0 缺陷；唯一變更＝新增守衛測試 1 檔**
+Bearer prom 恰 **43** `# TYPE`）。**CI**：commit `db020a5`（7 files／+97−6）→ **CI run 48956375491 success**。**結論：SQLite／CP950／metrics
+ 面 0 缺陷；唯一變更＝新增守衛測試 1 檔**
 。
 
 ### 變更 138 — 第六十輪 framing 分片窮舉（2026-12-12 本輪）
@@ -2177,7 +2391,8 @@ files／+166−6）→ **CI run 48957552408 success**。**結論：TCP framing �
 （−`help`）；`COMMAND_MAX_POSITIONAL` **43 keys** 全數對映 dispatch target（排除 `send-memo` variadic join、`help`）、
 **0 死鍵／0 未派發**；`COMMAND_FLAGS` **14** 個命令 keys 全為真命令；VALUE（31）∩BOOLEAN（17）＝**∅**；
 允許旗標 ⊆ VALUE∪BOOLEAN；每個 VALUE/BOOLEAN flag（唯一例外：通用 BOOLEAN `--help`）至少被一命令使用；**HELP 文件與 allow-list 精確一致**
-。② **新增 Phase 210 守衛**（`tests/admin_cli_contract.test.ts`，+185 行）：文本萃取式契約斷言＋in-memory `GameDatabase(":memory:", { seedWelcomeCoupon: false })`
+。② **新增 Phase 210 守衛**（`tests/admin_cli_contract.test.ts`，+185 行）：
+文本萃取式契約斷言＋in-memory `GameDatabase(":memory:", { seedWelcomeCoupon: false })`
 行為探針（`stats` 成功路徑；`--` 分隔後 arity 仍強制；`give-lucci` `12.5`／`0x10`／超大整數 → deterministic `Invalid integer`
 ；`send-memo` 缺 body → `Usage: send-memo…`；`--force=yes` → `does not accept a value`）。③ **注入式負向控制**：
 `ban` allow-list 注入未文件化 `--bogusflag` → **2 個子檢核 FAIL**（「COMMAND_FLAGS keys are real commands;
@@ -2185,7 +2400,8 @@ flags exist in VALUE/BOOLEAN sets; sets are disjoint」＋「HELP documentation 
 allow-lists exactly」）→ 還原 → **PASS**（9 pass）。④ **誠實註記**：本輪初稿曾誤把 Mode 1（CRC-32，reserved）
 framing encoder 契約併入同輪（Phase 211，append `tests/crypto_codec.test.ts`）——依「一輪至多一個新角度」
 之紀律已**整體回退**（`git checkout -- server/tests/crypto_codec.test.ts`）；Mode 1 encoder 面留待下一輪。⑤ **結論：0 真缺陷、src 零變更**
-；**329 pass / 2,322,941 expects / 5 檔**（＋1 test file／＋9 tests／＋484 expects）；coverage（lcov 重生）**92.96% line（23,339/25,107，＋2 行）／96.03% function（1,330/1,385）／files＝38**
+；**329 pass / 2,322,941 expects / 5 檔**（＋1 test file／＋9 tests／＋484 expects）；coverage（lcov 重生）**92.96% line（23,339/25,107，＋2 行）
+／96.03% function（1,330/1,385）／files＝38**
 （`adminCli.ts` 1,184/1,695＝**69.85% line**，Phase 210 行為探針未觸及互動式 CLI 主流程，維持裁決）；src LOC **36,907**
 ／test LOC **50,069→50,254**；e2e **46,687**（不變）；**實機冒煙 7/7 PASS**（全新臨時實例 ports `24990`-`24995`
 ／metrics `25000`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`；DB `0600`、埠全關、臨時目錄已刪）。
@@ -2195,7 +2411,8 @@ framing encoder 契約併入同輪（Phase 211，append `tests/crypto_codec.test
 
 ### 變更 140 — 第六十二輪 Mode 1（CRC-32，reserved）framing encoder 契約閉環（2026-12-12 本輪）
 
-**背景**：使用者再次指示同題盤點（承 #139 誠實註記之下一輪排定）。**新角度＝Mode 1 general frame encoder（`src/crypto/framing.ts` `encodeGeneralFrame` mode=1；reserved/legacy，CA.exe 相容面）機械窮舉**
+**背景**：使用者再次指示同題盤點（承 #139 誠實註記之下一輪排定）。**新角度＝Mode 1 general frame encoder（`src/crypto/framing.ts` `encodeGeneralFrame` mode=1；
+reserved/legacy，CA.exe 相容面）機械窮舉**
 ——server 本身不送 Mode 1（server TX＝Mode 3；client TX＝Mode 2），encoder 保留但先前零直接驗證。① **wire layout 全釘死**
 （7 種 payload 尺寸：**0／1／6／255／256／1024／65,535**＝u16 邊界；seq=43、key=9）：`frame.length === 8 + len`；
 byte 0＝`computeLeadByte(CS_LEAD_BASE, seq, key)`；byte 1＝pad byte 原樣回填（default 0 與非零 `0xee` 皆驗）；
@@ -2242,7 +2459,18 @@ Bearer prom 恰 **43** `# TYPE`；DB `0600`、埠全關、臨時目錄已刪）�
 
 **背景**：
 使用者再次指示同題盤點（「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分；
-竭盡所能把它們全都徹底弄清楚並仔細實作完整；完畢後再確認是否真的完整且無誤無疑慮並做整理」）。**新角度＝真正關閉 §C-14／§E-7／§I-3 所列「官方 570 地圖完整渲染未重做」缺口——前輪僅驗證 pack/表結構與 3 張代表圖，本輪對全部 `Fx:Map/*` 逐一 2.5D 實渲**。**結果（0 失敗、0 缺失）**：以 `renderMapTexturedFromAssets(assetsDir, `Map/${fileName}`, { drawItems: true })` 遍歷 `export-map-catalog` 570 筆清單——**570/570 渲染成功、`missingSprites` 全空、9,958 次 tile sprite 解析、3,852 固定道具全部繪製**（與 `mapTotalFixedItems=3,852` 精確一致；含 40/40 唯一固定道具；1,601 空地＋2,251 箱內隱藏）、總耗時 **510.7 s**；`inspect-assets --all-maps` 重跑 **0 errors／0 warnings**（`allMapsSummary`：570 total／570 crcOk／0 crcFailed／0 parseFailed／versions `1000`×570／dimensions `15x13`×569＋`49x37`×1（`Square01`）／minSpawns 1／maxSpawns 8）、12 張 `DEFAULT_MAPS` binary checks 全數 crcOk；`inspect-assets --deep` 重跑 **0 errors／0 warnings**——**12,351/12,351** outer CRC（576/576 加密）、mapsFullOk **570**／mapScripts **213/213**／minimaps **570/570**／spritesOk **11,452**（125,857 frames／94,521 atlases）／Ogg **275/275**（5,514/5,514 頁）／JPEG **25/25**／ObjectTable leaves **4,239/4,239**／live states **8,488/8,886**（2,915 雙層）／`mapTileLeavesOk` **973/973**／`itemAttrSpritesOk` **105**／固定道具 **40/40**（0 fail）／dropOverrides **61/63**（2 筆原版拼字 → `mapDropOverridesUnknown`：`Map/Factory90:IItem/ItemBomb`、`Map/mine98:BoxFixedItem`，文件化 DeepQuirks）／PACK0001 **12/12**（46/46 CRC、36/36 sprite、10/10 ObjectTable、20/20 雙層可播）／5/5 Cx*
+竭盡所能把它們全都徹底弄清楚並仔細實作完整；完畢後再確認是否真的完整且無誤無疑慮並做整理」）。**新角度＝真正關閉 §C-14／§E-7／§I-3 所列「官方 570 地圖完整渲染未重做」缺口——前輪僅驗證 pack/表結構與 3 張代表圖，
+本輪對全部 `Fx:Map/*` 逐一 2.5D 實渲**。**結果（0 失敗、0 缺失）**：以 `renderMapTexturedFromAssets(assetsDir, `Map/${fileName}`, { drawItems: true })`
+ 遍歷 `export-map-catalog` 570 筆清單——**570/570 渲染成功、`missingSprites` 全空、9,958 次 tile sprite 解析、3,852
+ 固定道具全部繪製**（與 `mapTotalFixedItems=3,852` 精確一致；含 40/40 唯一固定道具；1,601 空地＋2,251 箱內隱藏）、總耗時 **510.7 s**；`inspect-assets --all-maps`
+ 重跑 **0 errors／0 warnings**（`allMapsSummary`：570 total／570 crcOk／0 crcFailed／0
+ parseFailed／versions `1000`×570／dimensions `15x13`×569＋`49x37`×1（`Square01`）／minSpawns 1／maxSpawns 8）、12 張 `DEFAULT_MAPS` binary
+ checks 全數 crcOk；`inspect-assets --deep` 重跑 **0 errors／0 warnings**——**12,351/12,351** outer CRC（576/576 加密）、
+mapsFullOk **570**／mapScripts **213/213**／minimaps **570/570**／spritesOk **11,452**（125,857 frames／94,521 atlases）
+／Ogg **275/275**（5,514/5,514 頁）／JPEG **25/25**／ObjectTable leaves **4,239/4,239**／live states **8,488/8,886**（2,915 雙層）
+／`mapTileLeavesOk` **973/973**／`itemAttrSpritesOk` **105**／固定道具 **40/40**（0 fail）／dropOverrides **61/63**（2 筆原版拼字
+ → `mapDropOverridesUnknown`：`Map/Factory90:IItem/ItemBomb`、`Map/mine98:BoxFixedItem`，文件化 DeepQuirks）／PACK0001 **12/12**（46/46
+ CRC、36/36 sprite、10/10 ObjectTable、20/20 雙層可播）／5/5 Cx*
 .fft／4/4 .ssd／TEXT docs **3/3**
 ／`xmlInitNation=taiwan`／`fxLangKeys=579`／`clientStringCount=4,920`／`tileInfoCount=1,589`；`crossPackCollisions=1`
 （`icon/set_defaulticon`，Fx↔EmoTE 刻意共存）
@@ -2251,7 +2479,8 @@ Bearer prom 恰 **43** `# TYPE`；DB `0600`、埠全關、臨時目錄已刪）�
 ③ audit.py **17 files／1,143 rows／0 <3-pipe rows／30 local links／0 broken**；④ tracked 檔憑證/TODO/`as any`
 複掃維持 **0**；⑤ 實機冒煙 **7/7 PASS**（全新臨時實例 ports `27990`-`27995`／metrics `28000`；UDP `030002b3`、
 4×TCP ver=34、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、`/health` 200；SIGTERM 乾淨停機、DB `0600`、
-臨時 DB 已刪）；⑥ `export-map-catalog` **570/570**；⑦ README 快速開始殘留 `#130` 舊值（313 pass）**已更正為 #142/#141 現行口徑（331 pass／2,325,321 expects／5 檔）**
+臨時 DB 已刪）；⑥ `export-map-catalog` **570/570**；⑦ README 快速開始殘留 `#130` 舊值（313 pass）**已更正為 #142/#141 現行口徑（331 pass／2,325,321 expects／5
+ 檔）**
 。**本輪 0 src／0 test 變更**——§C-14 缺口實測關閉；剩餘未完成項全數為環境性或設計性（見 §C/§I）。**未完成（環境限制，無法宣稱）**
 ：Windows 實機 CA.exe E2E、官方 SSO／金流、Docker daemon（`which docker` → command not found）、
 官方營運資料／`.ssd` 簽章、GameGuard——與 §I 相同。**文件同步**：README
@@ -2263,7 +2492,8 @@ bullet 補 #142 實測、本文件 #142 row／§C-14／§E-7／§I-3／行 5／�
 **背景**：使用者再次指示同題盤點。**新角度＝供應鏈與 build/env 閉環的全機械複核**（前輪皆聚焦
 crypto/asset/opcode/framing，本輪轉向「誰能進 build、lock 是否可重現、env 是否全消費、文件是否全對應」）。**結果（0 缺陷）**
 ：① **CI 釘選 SHA 活體複驗**：`gh api repos/actions/checkout/commits/11d5960a326750d5838078e36cf38b85af677262` →
-上游真實 commit（`backport fixes to releases-v4 (#2524)`，2026-07-16，v4 線）；`gh api repos/oven-sh/setup-bun/commits/0c5077e51419868618aeaa5fe8019c62421857d6`
+上游真實 commit（`backport fixes to releases-v4 (#2524)`，2026-07-16，v4 線）
+；`gh api repos/oven-sh/setup-bun/commits/0c5077e51419868618aeaa5fe8019c62421857d6`
 → `release: v2.2.0 (#177)`（2026-03-14）——皆存在且與 ci.yml 一致（含 `persist-credentials: false`
 ／`permissions: contents: read`／SHA+tag 註解雙軌）。② **lock 可重現性**：`bun.lock` **28/28** packages 全帶
 sha512 integrity、0 非本預期 registry 字串；乾淨目錄（僅 package.json＋bun.lock）`bun install --frozen-lockfile`
@@ -2296,10 +2526,12 @@ exe E2E／官方 SSO／金流／Docker daemon（`which docker` → command not f
 本輪轉向「樹內有什麼、二進位資產是否完整、分支累計變了什麼、.git 是否健康」）。**結果（0 缺陷）**：① **CA.exe.c 機械複核**
 ：**796,228 行**（wc -l）／**32,625** 個 `//----- (` marker（grep -c）——與 `00_INDEX`／FINAL_AUDIT_REPORT
 口徑完全一致；`CA.exe` **5,244,882 B**、`EmoTE.idd` **86,922,520 B**、`CharTE.idd` 58,602,212 B、`Fx.idd.zip`
-55,842,724 B、`CxUni*.fft` 2,949,107 B×4、`d3dx9_30.dll` 2,388,176 B——全部吻合文件。② **可重現 build 實測**：`bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out /tmp/../multisvr.test.ssd`
+55,842,724 B、`CxUni*.fft` 2,949,107 B×4、`d3dx9_30.dll` 2,388,176 B——全部吻合文件。② **可重現 build
+ 實測**：`bun run make-multisvr -- --host 127.0.0.1 --port 3838 --out /tmp/../multisvr.test.ssd`
 → 25 B、md5 **`4e1c25676a29b336c8c0bbf9ee9a9d76`**——與追蹤檔 `server/data/multisvr.local.ssd` **逐位元組一致**
 （Dockerfile 建置期同指令同預期）。③ **行尾／編碼衛生**：`git ls-files --eol` — 75 text files 全 `i/lf w/lf`、
-33 binary `i/-text w/-text`、**0 CRLF**；`.gitattributes` 二進位資產＋LF 雙軌治理完整。④ **分支累計**：`master...HEAD` **127 commits／65 files／+6,890−635**
+33 binary `i/-text w/-text`、**0 CRLF**；`.gitattributes` 二進位資產＋LF 雙軌治理完整。④ **分支累計**：`master...HEAD` **127 commits／65
+ files／+6,890−635**
 ；副檔名分佈 37 ts／17 md／2 yml／1 sql／Dockerfile／bun.lock／config.example.json；**0 二進位／PNG／DB 工件入庫**。
 ⑤ **.git 健康**：106 MB（pack 92.19 MiB）；`git count-objects` garbage 0；dangling
 blobs＝歷史文件迭代殘留（#111/#88 已記錄，無憑證）。⑥ **工作樹無散落工件**：`git status --ignored` 僅 `server/coverage/`
@@ -2320,7 +2552,13 @@ exe E2E／官方 SSO／金流／Docker daemon／官方營運資料／GameGuard�
 ① **README env 表逐值核對**：`server/README.md` env 表 **51 rows**（`BNB_PUBLIC_IP` 列兼記 `BNB_PUBLIC_HOST`
 legacy alias＝52 keys，與 `.env.example` 52 keys 一致）——每 row 預設值與 `src/config.ts`
 ／`DEFAULT_ECONOMY_CONFIG` 實際預設**51/51 一致，0 漂移**（38 條可正則抽取者機械核對：PORT／IDLE_TIMEOUT_MS `0`
-／MATCH_*／MAX_CONNECTIONS `2048`／ARGON2 `4096`/`1`／ECONOMY 全欄（`expRate 1`／`lucciRate 1`／`expPerLevel 1_000`／`matchTimeLimitSec 180`／`gachaCashPrice 50`／`qmarkLucciReward 500`／`lucciBrickReward 10`／`marketListingDays 3`／`marketTaxBps 0`／`giftExpireDays 0`／uncataloged 三欄 `500/30/100`）等；13 條難抽者逐一人工對源碼行確認：`BNB_BIND_HOST` `"0.0.0.0"`（L1322）／`BNB_PUBLIC_IP` `"127.0.0.1"`（L703-708）／`BNB_LOGIN_UDP_PORT`＝`loginPort+1`（L1326）／`BNB_CHANNEL_PORT` `3840`（L687）／`BNB_SQUARE_PORT` `3842`（L694）／`BNB_DB_PATH` `data/bnb_tw34.db`（L1366）／`BNB_ASSETS_DIR` `..`（L1367）／`BNB_CONFIG_FILE`／`BNB_CHARGE_URL`／`BNB_METRICS_TOKEN` 皆 `""`（L670／L1516／L1500）／`BNB_LOG_FORMAT` `"text"`（L463/516）／`BNB_METRICS_PORT` `-1`（L1336）／`BNB_METRICS_HOST` `127.0.0.1`（L1340）／`BNB_MOTD` 歡迎字串（L1519）。② **`.env.example` ↔ README**：dev 預設全一致（含 `BNB_MIN_PASSWORD_LEN=1`／`BNB_ARGON2_*=4096/1`
+／MATCH_*／MAX_CONNECTIONS `2048`／ARGON2 `4096`/`1`／ECONOMY
+ 全欄（`expRate 1`／`lucciRate 1`／`expPerLevel 1_000`／`matchTimeLimitSec 180`／`gachaCashPrice 50`／`qmarkLucciReward 500`／`lucciBrickReward 10`／`marketListingDays 3`／`marketTaxBps 0`／`giftExpireDays 0`／uncataloged
+ 三欄 `500/30/100`）等；13 條難抽者逐一人工對源碼行確認：`BNB_BIND_HOST` `"0.0.0.0"`（L1322）／`BNB_PUBLIC_IP` `"127.0.0.1"`（L703-708）
+／`BNB_LOGIN_UDP_PORT`＝`loginPort+1`（L1326）／`BNB_CHANNEL_PORT` `3840`（L687）／`BNB_SQUARE_PORT` `3842`（L694）
+／`BNB_DB_PATH` `data/bnb_tw34.db`（L1366）／`BNB_ASSETS_DIR` `..`（L1367）／`BNB_CONFIG_FILE`／`BNB_CHARGE_URL`／`BNB_METRICS_TOKEN`
+ 皆 `""`（L670／L1516／L1500）／`BNB_LOG_FORMAT` `"text"`（L463/516）／`BNB_METRICS_PORT` `-1`（L1336）／`BNB_METRICS_HOST` `127.0.0.1`（L1340）
+／`BNB_MOTD` 歡迎字串（L1519）。② **`.env.example` ↔ README**：dev 預設全一致（含 `BNB_MIN_PASSWORD_LEN=1`／`BNB_ARGON2_*=4096/1`
 ／`BNB_IDLE_TIMEOUT_MS=0`／`BNB_MAINTENANCE_INTERVAL_MS=0`）；**Dockerfile 之 production 覆蓋全部為文件化刻意覆蓋**
 （README 以 `(false in Docker)`／`(8 in Docker)` 等逐 row 標注，compose `BNB_MIN_PASSWORD_LEN: ${…:-8}` 對齊）。
 ③ **docs 內部 § 交叉引用全掃**：16
@@ -2345,7 +2583,8 @@ exe E2E／官方 SSO／金流／Docker daemon／官方營運資料／GameGuard�
 之「不適用 CASCADE 守衛」裁定**維持**）；`deleteAccount` 預檢 `SELECT id, name FROM guilds WHERE master_id = ? LIMIT 1`
 對每個擁有角色各執行一次，實測 `EXPLAIN QUERY PLAN`＝`SCAN guilds`（全表掃描）——`schema.sql` 新增 **`idx_guilds_master_id`**
 （file-level `CREATE INDEX IF NOT EXISTS`；`master_id` 為 guilds 原始欄位，fresh／legacy DB 每次啟動皆建；非 CASCADE
-守衛面，補應用查詢面）。修復後 `EXPLAIN`＝`SEARCH guilds USING INDEX idx_guilds_master_id (master_id=?)`。② **EXPLAIN QUERY PLAN 全量覆核（fresh in-memory DB）**
+守衛面，補應用查詢面）。修復後 `EXPLAIN`＝`SEARCH guilds USING INDEX idx_guilds_master_id (master_id=?)`。② **EXPLAIN QUERY PLAN 全量覆核（fresh
+ in-memory DB）**
 ：hot path 全走索引——reclaim-expired
 掃帚（`status = 0 AND (expires_at <= ? OR item_expire_ms …)`，`id > lastId` 分頁）→`idx_market_listings_status_expires`
 （status=0 前綴即活躍子集，TEMP B-TREE ORDER BY 可接受）；market 列表（含 `item_expire_ms` OR 分支、main/sub
@@ -2361,11 +2600,13 @@ hase 192 註解改寫＋file-level `CREATE INDEX` 斷言 19→**20**；`tests/e2
 46（`verifyLogin` 段註解「14 total」→ 22／`idxNames.size` 21→**22**）、Phase 71（legacy fresh-migration `idx_%`
 21→**22**）；`docs/packets/09_SERVER_ARCHITECTURE_NOTES.md` SQLite
 口徑同步（**18 表／20 個 file-level 索引／22 個執行期索引**）。⑤ **驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**
-；`bun test` **331 pass／0 fail／2,325,321 expects／5 檔**（expects 不變）；fresh DB **22** `idx_*`／`integrity_check=ok`／`fk_check` 空／`schema_version=3`（含 `equip_slot_v2`）；legacy Phase-0 `reports` 形狀 DB 開機正常：**21** `idx_*`
+；`bun test` **331 pass／0 fail／2,325,321 expects／5 檔**（expects 不變）；fresh DB **22** `idx_*`／`integrity_check=ok`／`fk_check`
+ 空／`schema_version=3`（含 `equip_slot_v2`）；legacy Phase-0 `reports` 形狀 DB 開機正常：**21** `idx_*`
 （`idx_reports_reporter_id` 正確跳過、`idx_guilds_master_id` 正確建立）、`schema_version=3`；實機冒煙 **7/7 PASS**
 （ports `31990`-`31995`／metrics `32000`；UDP `030002b3`、4×TCP ver=34（login ssdSync `[192,2,1,51]`）、
 channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、DB `0600`；SIGTERM
-乾淨停機、埠全關閉、臨時 DB 已刪）；audit.py **17 files／1,147 rows／0 broken**。**真變更＝`schema.sql` +1 索引（+6 行含註解）＋test 斷言 3 處更名＋docs；零 src TS 邏輯變更、零協定變更、零行為變更**
+乾淨停機、埠全關閉、臨時 DB 已刪）；audit.py **17 files／1,147 rows／0 broken**。**真變更＝`schema.sql` +1 索引（+6 行含註解）＋test 斷言 3 處更名＋docs；零 src TS 邏輯變更、
+零協定變更、零行為變更**
 。**未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實跑、
 官方營運資料／GameGuard——與 §I 相同。**文件同步**：README
 ／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #146 戳、本文件 #146 row／行 5／§H
@@ -2479,7 +2720,8 @@ channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer prom 恰 **43** 
 
 ### 變更 150 — 第七十二輪 靜默丟包可觀測性：S→C 超載封包 hook＋`bnb_oversized_packets_dropped_total`（2026-12-12 本輪）
 
-**背景**：使用者再次指示同題盤點（「未知／疑慮／硬編碼／缺失未實作」全量清點＋竭盡實作＋完工後覆核）。**新角度＝全庫 `catch { … }` 靜默吞錯逐點分類（約 130 處）＋同類缺口閉環——凡曾靜默丟棄真實工作的路徑補 metric／log。** **發現與處理**
+**背景**：使用者再次指示同題盤點（「未知／疑慮／硬編碼／缺失未實作」全量清點＋竭盡實作＋完工後覆核）。**新角度＝全庫 `catch { … }` 靜默吞錯逐點分類（約 130 處）＋同類缺口閉環——凡曾靜默丟棄真實工作的路徑補
+ metric／log。** **發現與處理**
 ：① **已修（S→C 超載封包靜默丟棄）**：`ClientSession.send()`（`net/session.ts`）序列化後 payload > `MAX_RX_PACKET_LEN`
 （131,070 B；CA.exe RX cap；Mode-3 17-bit framing 上限）時，`encodeServerPacket()` 擲 `FramingError`；原先 `catch { return; }` **完全靜默**
 ——新增可選 hook **`onOversizedPacketDropped(bytes: number): void`**，hook 例外皆吞掉（hook 丟錯不得拖垮
@@ -2497,7 +2739,8 @@ secondary failure／ignore close race——全有界且預期。③ **既有超�
 正常小封包 `PacketWriter.withOpcode(3).u8(1)` 不觸發 hook；hook 自身丟錯（`throw new Error("hook exploded")`）
 不得帶倒 `session.send()`）。e2e／protocol_inventory prom 斷言同步 **32→33 `_total counter`**
 ／**43→44 `# TYPE`**。**零協定變更、零行為變更（除 metrics 多一列）**。**驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**
-；`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**；coverage（lcov 重生）**94.42% line（23,748/25,152）／97.06% function（1,353/1,394）／files＝38**
+；`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**；coverage（lcov 重生）**94.42% line（23,748/25,152）／97.06% function（1,353/1,394）
+／files＝38**
 （+6 未覆蓋行皆為 `server.ts` 新增之 hook 註冊段，測試環境不可達；LF 25,138→25,152／LH 23,740→23,748；DA:0 **1,398→1,404 行／20 檔**
 ）；src LOC **36,983→37,010**（+27；6 files／+98−8，見 `git diff --stat`）／test LOC **52,132→52,195**；e2e **46,867**
 不變。**實機冒煙 7/7 PASS**（全新臨時實例 ports `36000`-`36004`／metrics `36006`：UDP `030002b3`、4×TCP
@@ -2510,7 +2753,17 @@ row／閱讀指引／文件維護紀錄／§H 測試列、`AUDIT_LOG.md` §A／�
 ### 變更 151 — 第七十三輪 殘留疑慮裁定：13 項逐一源碼佐證、零變更（2026-12-12 本輪）
 
 **背景**：使用者要求接續 `#150` 清單中列為「仍有疑慮／尚未裁定」之項目，逐項徹底弄清。**本輪＝裁定輪：13/13 全部搬源碼佐證為「非缺陷／刻意設計／已守衛」，0 src／0 test 變更。** **裁定明細**
-：① **`PacketWriter.str()/encStr()` >0x7fff → `u16(0)`**（`codec/packet.ts:203-228`；e2e Phase 163：`custom_title=稱*16384` 之 Square 328 snapshot——209 位玩家 `title` 全 `""`、frame ≤ `MAX_RX_PACKET_LEN`、`remaining===0`；`defensive_branches.test.ts` Phase 217：`encStr("a".repeat(33_000))` → `[0x00,0x00]`；`crypto_codec.test.ts` Phase 208：全 1,114,112 code points CP950 encode totality／≤2 B／round-trip）——u16 length 線協定無法表示超界，靜默退化不 corrupt frame，**非缺陷**。② **`systemTime()` 非法年份（<0／>9999）歸零**（`packet.ts:244`：SYSTEMTIME year＝u16、writer/reader 對稱、與 `!date` 分支同 fail-closed），**非缺陷**。③ **`PacketReader.offset` setter／`seek()` 夾值**（`packet.ts:291-306`；呼叫點 `game.ts:1286`／`login.ts:676`／`shop.ts:1202` 皆 `r.offset = start` 回放在界位置；`check()` 仍拒越界讀），**非缺陷**。④ **`nextSessionId` 不封頂**（`net/session.ts:47`；僅 log／metrics 欄位——全庫 grep 僅 router.ts／server.ts 結構化日誌——永不序列化 u32；2^53 不可達），**非缺陷**。⑤ **`channelType=43`**（`config.ts:1549`；CA.exe `sub_62136D` 43..71＝10-slot ladder/team；`isTenSlotChannel(43)===true`），**刻意值**。⑥ **`u32(Date.now())`**（`common.ts:596` C→S 106→S→C 18／`square.ts:204` S→C 327：線協定 u32、`>>> 0`、2106 wrap 已註記），**協定要求**。⑦ **LIMIT／`setInterval` unref**：51 個 SELECT 字面量機械核對——點查（`WHERE id/uid/… = ?`）／`COUNT(*)`
+：① **`PacketWriter.str()/encStr()` >0x7fff → `u16(0)`**（`codec/packet.ts:203-228`；e2e Phase 163：`custom_title=稱*16384` 之
+ Square 328 snapshot——209 位玩家 `title` 全 `""`、frame ≤ `MAX_RX_PACKET_LEN`、`remaining===0`；`defensive_branches.test.ts`
+ Phase 217：`encStr("a".repeat(33_000))` → `[0x00,0x00]`；`crypto_codec.test.ts` Phase 208：全 1,114,112 code points CP950 encode
+ totality／≤2 B／round-trip）——u16 length 線協定無法表示超界，靜默退化不 corrupt frame，**非缺陷**。② **`systemTime()` 非法年份（<0／>9999）
+歸零**（`packet.ts:244`：SYSTEMTIME year＝u16、writer/reader 對稱、與 `!date` 分支同 fail-closed），**非缺陷**。③ **`PacketReader.offset`
+ setter／`seek()` 夾值**（`packet.ts:291-306`；呼叫點 `game.ts:1286`／`login.ts:676`／`shop.ts:1202` 皆 `r.offset = start` 回放在界位置；`check()`
+ 仍拒越界讀），**非缺陷**。④ **`nextSessionId` 不封頂**（`net/session.ts:47`；僅 log／metrics 欄位——全庫 grep 僅 router.ts／server.ts 結構化日誌——永不序列化
+ u32；2^53 不可達），**非缺陷**。⑤ **`channelType=43`**（`config.ts:1549`；CA.exe `sub_62136D` 43..71＝10-slot
+ ladder/team；`isTenSlotChannel(43)===true`），**刻意值**。⑥ **`u32(Date.now())`**（`common.ts:596` C→S 106→S→C 18／`square.ts:204`
+ S→C 327：線協定 u32、`>>> 0`、2106 wrap 已註記），**協定要求**。⑦ **LIMIT／`setInterval` unref**：51 個 SELECT 字面量機械核對——點查（`WHERE id/uid/… = ?`）
+／`COUNT(*)`
 ／schema_meta 單值列／`LIMIT ?`（market/guild/coupon/memo/…）皆不需再 LIMIT；`pruneExpiredInventoryDetailed`
 之 `SELECT DISTINCT char_id … expire_ms <= ?` 上限＝角色總數（維護路徑、系統標記、非攻擊者可控）；5 處 `setInterval`
 （server orphan/idle/maintenance、udp probe/relay sweep）全 `unref`，shutdown `clearInterval`，**無需變更**。
@@ -2545,7 +2798,28 @@ row／閱讀指引／文件維護紀錄／§H 測試列。**
 ：① **`HasFlag(25)` 完整溯源**：`sub_6550AD`→`sub_654FE8`（`map<int,int>` 查找，`sub_46832D`）；鍵由 `sub_65539A`
 寫入，而 `sub_65539A` 的**全部呼叫點都在 `sub_6553C1`**（依 nation switch：korea case 1 集合含 **25**（Korea-
 only）、**taiwan case 8＝{0,1,2,6,8,9,10,12,13,15,16,17,23,24,26,27,28,29,30,35,36,38,41,42,46,47,48,51,52,55,59,61,62,64,66} 無 25**
-、japan case 2／china case 4／english case 0x10 亦無；thailand 32 落 default 且 `*this≠64`→**零旗標**；vietnam 64 落 default 取另一組不含 25 的 28 鍵且含 56）。nation id ← `sub_654DBB`（`_mbsicmp` korea/china/japan/taiwan/english/thiland/vietnam → 1/4/2/8/16/32/64，未知→16）← 內嵌 `xml/init` PE 資源（`sub_655CCB` CData → TiXmlDocument `<init><nation name=…>`＋多筆 `<info name attr0>`）；**檔案版載入器 `sub_655DFD` 全庫 0 呼叫點**（備用 `init.xml` 參數路徑不可達）→ TW 旗標完全由 binary 內嵌 nation 決定，**不可由外部翻轉**——`HasFlag(25) ≡ 0` 為客戶端硬保證。② **Relay 端點下發源碼定案**：`dword_8CE300`／`word_8CE304`（「relay 全域預設端點」）`.data` 段零初始化且**全 binary 無任何寫入點**（15 處引用皆讀取或 `&dword_8CE300` 傳給 `sub_6758FE` 的 is-relay 比對；`.data` 原始位元組全 `00`）→ TW 客戶端從不使用全域 relay（`sub_71EF60` 於 ip==0/port==0 直接回傳 0，Relay 路徑惰性）。官方 TW 的 Relay 端點一律由 **S→C 137**（`0x0089`，`sub_51EE2C`→`sub_51DE10`，`CGameStage` S→C 分派 `v3==137`）攜帶：`u32 randSeed, u32 roundId, u32 timeLimitSec, u32 suddenDeathSec, u8 isSuddenDeath, u32 relayIpv4_host, u16 relayPort, u8 myPeerId`＋`10 × (u8 hasPeer, [if≠0: 3×(u32 ip,u16 port)])`。`relayIpv4_host` 以 wire BE 寫入 → 客戶端 `sub_722990` BE 讀取 → `sub_51DE10` 內 `htonl()` 寫入 `this+1936` → `sub_71E510` 建 `sin_addr` 時再 `htonl()` 一次 → **雙重 htonl 抵消**（`relayPort` 同理 BE→`htons`→`sin_port` 雙次抵消）——私服寫 `ipv4ToHostU32(ip)`（`a<<24|b<<16|c<<8|d`）BE 即正確（127.0.0.1 紙面驗算 bytes `7F 00 00 01` 正確）。私服 `maybeEmitMatchStart` 送 hostlong≠0 → 客戶端 `sub_675FC3` 註冊進 `this+8` 的 `MTUDPPeer` 表 → in-game UDP 走 **Relay（3850）**；10 個 slot 一律 `hasPeer=1, 3×零端點` → 客戶端跳過直連打洞（`sub_71EF60` 非零端點才直連）。**`loginPort+1`（probe，flag 25 死）與 `publicIp:udpRelayPort`（S→C 137 下發，in-game 生效）為兩條互不相干 UDP 路徑、無衝突**——先前列為「relay 3850 vs 客戶端 loginPort+1 登錄」之未解疑點至此裁定。③ **S→C 369**（`sub_52110A`，Vietnam-only flag 56：case 1/2/4/8/0x10 皆無 56；僅 Vietnam default 集合含）：先 `sub_675F33`（銷毀 12 個 `CUDPPeerClient` slot＋`this+1808` `CUDPPeerServer`＋清 byte 1956）再重跑 `sub_51DE10`；TW 死碼；私服不送（F-14 紋理：不在拿到實機客戶端前注入新封包）。④ **S→C 322/326 共用 `HasFlag(25)` 尾段**（`CStage` S→C 分派）：S→C 322（GameGuard 挑戰，客戶端先自動回 `C→S 363` 並 CP950 轉換挑戰字串）與 S→C 326（天梯旗標，`u8 flag`）皆經此尾段 `sub_7228C0(a2)` 讀 `u8 flag`→`sub_5CAF16`：`flag==2 → state=1`、`flag==1 → state=2＋清零 responses/attempts（this+6/this+5）＋sub_675F79 註冊 loginIp:loginPort+1 至 dword_8D8EA8＋立即 sub_5CADEE 發首個探測`、`flag==0 → state=0`。⑤ **`sub_653B88`**：`sub_654DBB`（nation→id）尾呼＝**nation→codepage**（korea→949／japan→932／china→936／taiwan→950／vietnam→1258／default→1252，`sub_6F08B0`）。⑥ **`sub_655057` vs `sub_6550AD`**（兩個旗標 API 勿混用）：`sub_655057(a1) = (a1 & *(_DWORD*)dword_921760) != 0`（raw bitmask，~100+ 呼叫點，疑為 `<info attr0>` 位元集合）；`sub_6550AD(a1) = sub_654FE8(dword_921760, a1)`（map 查找回 1/0）——**UDP 路徑 HasFlag 皆走後者**。`*(dword_921760)`
+、japan case 2／china case 4／english case 0x10 亦無；thailand 32 落 default 且 `*this≠64`→**零旗標**；vietnam 64 落 default 取另一組不含 25 的 28
+ 鍵且含 56）。nation id ← `sub_654DBB`（`_mbsicmp` korea/china/japan/taiwan/english/thiland/vietnam → 1/4/2/8/16/32/64，未知→16）←
+ 內嵌 `xml/init` PE 資源（`sub_655CCB` CData → TiXmlDocument `<init><nation name=…>`＋多筆 `<info name attr0>`）；**檔案版載入器 `sub_655DFD` 全庫 0
+ 呼叫點**（備用 `init.xml` 參數路徑不可達）→ TW 旗標完全由 binary 內嵌 nation 決定，**不可由外部翻轉**——`HasFlag(25) ≡ 0` 為客戶端硬保證。② **Relay
+ 端點下發源碼定案**：`dword_8CE300`／`word_8CE304`（「relay 全域預設端點」）`.data` 段零初始化且**全 binary 無任何寫入點**（15 處引用皆讀取或 `&dword_8CE300`
+ 傳給 `sub_6758FE` 的 is-relay 比對；`.data` 原始位元組全 `00`）→ TW 客戶端從不使用全域 relay（`sub_71EF60` 於 ip==0/port==0 直接回傳 0，Relay 路徑惰性）。官方 TW 的
+ Relay 端點一律由 **S→C 137**（`0x0089`，`sub_51EE2C`→`sub_51DE10`，`CGameStage` S→C 分派 `v3==137`）
+攜帶：`u32 randSeed, u32 roundId, u32 timeLimitSec, u32 suddenDeathSec, u8 isSuddenDeath, u32 relayIpv4_host, u16 relayPort, u8 myPeerId`＋`10 × (u8 hasPeer, [if≠0: 3×(u32 ip,u16 port)])`。`relayIpv4_host`
+ 以 wire BE 寫入 → 客戶端 `sub_722990` BE 讀取 → `sub_51DE10` 內 `htonl()` 寫入 `this+1936` → `sub_71E510` 建 `sin_addr` 時再 `htonl()` 一次
+ → **雙重 htonl 抵消**（`relayPort` 同理 BE→`htons`→`sin_port` 雙次抵消）——私服寫 `ipv4ToHostU32(ip)`（`a<<24|b<<16|c<<8|d`）BE 即正確（127.0.0.1 紙面驗算
+ bytes `7F 00 00 01` 正確）。私服 `maybeEmitMatchStart` 送 hostlong≠0 → 客戶端 `sub_675FC3` 註冊進 `this+8` 的 `MTUDPPeer` 表 → in-game UDP
+ 走 **Relay（3850）**；10 個 slot 一律 `hasPeer=1, 3×零端點` → 客戶端跳過直連打洞（`sub_71EF60` 非零端點才直連）。**`loginPort+1`（probe，flag 25 死）
+與 `publicIp:udpRelayPort`（S→C 137 下發，in-game 生效）為兩條互不相干 UDP 路徑、無衝突**——先前列為「relay 3850 vs 客戶端 loginPort+1 登錄」之未解疑點至此裁定。
+③ **S→C 369**（`sub_52110A`，Vietnam-only flag 56：case 1/2/4/8/0x10 皆無 56；僅 Vietnam default 集合含）：先 `sub_675F33`（銷毀 12
+ 個 `CUDPPeerClient` slot＋`this+1808` `CUDPPeerServer`＋清 byte 1956）再重跑 `sub_51DE10`；TW 死碼；私服不送（F-14 紋理：不在拿到實機客戶端前注入新封包）。
+④ **S→C 322/326 共用 `HasFlag(25)` 尾段**（`CStage` S→C 分派）：S→C 322（GameGuard 挑戰，客戶端先自動回 `C→S 363` 並 CP950 轉換挑戰字串）與
+ S→C 326（天梯旗標，`u8 flag`）皆經此尾段 `sub_7228C0(a2)`
+ 讀 `u8 flag`→`sub_5CAF16`：`flag==2 → state=1`、`flag==1 → state=2＋清零 responses/attempts（this+6/this+5）＋sub_675F79 註冊 loginIp:loginPort+1 至 dword_8D8EA8＋立即 sub_5CADEE 發首個探測`、`flag==0 → state=0`。
+⑤ **`sub_653B88`**：`sub_654DBB`（nation→id）
+尾呼＝**nation→codepage**（korea→949／japan→932／china→936／taiwan→950／vietnam→1258／default→1252，`sub_6F08B0`）。⑥ **`sub_655057`
+ vs `sub_6550AD`**（兩個旗標 API 勿混用）：`sub_655057(a1) = (a1 & *(_DWORD*)dword_921760) != 0`（raw bitmask，~100+ 呼叫點，疑為 `<info attr0>`
+ 位元集合）；`sub_6550AD(a1) = sub_654FE8(dword_921760, a1)`（map 查找回 1/0）——**UDP 路徑 HasFlag 皆走後者**。`*(dword_921760)`
 （bitmask 本體）的寫入點在二進位中不可見（`CNewConfig` 常數對照 `dword_8C9E6C/8C9E80` 或 STL 內部）——
 列為未解疑點（與 UDP 無關）。⑦ **`sub_5174ED`**（`L247393`，呼叫點 `CGameStage::sub_51E591` 進對戰開場、建 `CNetSyncMan`
 ）：`memset(this+10500, 0, 0x28)` 後再次 `sub_675F79(loginIp:loginPort+1)`——**每次進對戰重複註冊 probe 端點**

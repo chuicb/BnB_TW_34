@@ -780,7 +780,7 @@ export function renderMapCollisionGridToRgba(
   return { width: imgW, height: imgH, rgba };
 }
 
-export interface TexturedTileSprite {
+interface TexturedTileSprite {
   width: number;
   height: number;
   hotX: number;
@@ -820,7 +820,7 @@ function buildItemAttrLookup(
   return map;
 }
 
-export interface TexturedMapRenderOptions {
+interface TexturedMapRenderOptions {
   /** Pixel pitch per tile (CA.exe standard is `40`). Default `40`. */
   tileSize?: number;
   /** Automatically add canvas margins so overhanging roofs/trees/multi-tile buildings aren't clipped. Default `true`. */
@@ -877,7 +877,7 @@ interface AnimatedMapRenderResult {
   frames: AnimatedMapFrame[];
 }
 
-export interface TexturedMapRenderResult extends DecodedRgbaImage {
+interface TexturedMapRenderResult extends DecodedRgbaImage {
   tileWidth: number;
   tileHeight: number;
   padLeft: number;

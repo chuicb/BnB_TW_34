@@ -12,7 +12,8 @@
 雙重用途。已修（Phase 227）：probe op5 **exact-payload `u16_BE(5)` 閘**＋`rateLimits.udpProbeSweepIntervalMs`
 外部化（0=停用／1_000..3_600_000／預設 15_000；35 鍵）；缺失已補：`collectLoginUdpPortWarnings`
 （≠loginPort+1／65535 wrap → `login_udp.port_mismatch` advisory）。**驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；
-`bun test` **452 pass／0 fail／2,325,956 expects／12 檔**；coverage（lcov 重生）**94.43% line（23,785/25,189）／97.06% function（1,355/1,396）／files＝38**
+`bun test` **452 pass／0 fail／2,325,956 expects／12 檔**；coverage（lcov 重生）**94.43% line（23,785/25,189）／97.06% function（1,355/1,396）
+／files＝38**
 （DA:0 **1,404／20** 不變）；src LOC **37,077**／test LOC **52,323**；**實機冒煙 PASS**（ports `18850`-`18854`
 ／`18870`-`18874`：probe `030005a6`→`030002b3`；advisory 於發散埠正確 warn、預設 +1 靜默；SIGTERM 乾淨停機；
 臨時 DB 已刪）；**CI** commit `644fb30` → run `48995874835` success。明細見 `docs/audit/SERVER_AUDIT_REVALIDATION.md` §C

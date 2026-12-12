@@ -11,9 +11,37 @@
 > 竭盡所能把它們全部徹底弄清楚並仔細實作完整」。**本輪＝CA.exe.c 源碼全量裁定＋Phase 227 小幅實作**。**未知（源碼現已釐清，全記錄於 `packets/08` §3.0–3.6／§6.1／§6.4）**
 > ：① **`HasFlag(25)` 完整溯源**：`sub_6550AD`→`sub_654FE8`（`std::map<int,int>` 查找，`sub_46832D`）；
 > 旗標鍵由 `sub_65539A`（`N→1`）寫入，`sub_65539A` 的全部呼叫點都在 **`sub_6553C1`**（nation switch，
-> 鍵集合逐行抄錄自 `sub_6553C1`）：**korea case 1＝43 鍵含 25**；**taiwan case 8＝35 鍵（`2,1,0,6,8,9,15,16,13,12,24,26,27,17,28,38,29,23,35,42,30,41,10,46,47,48,51,52,62,55,66,36,61,59,64`）不含 25**
+> 鍵集合逐行抄錄自 `sub_6553C1`）：**korea case 1＝43 鍵含 25**；**taiwan case 8＝35
+>  鍵（`2,1,0,6,8,9,15,16,13,12,24,26,27,17,28,38,29,23,35,42,30,41,10,46,47,48,51,52,62,55,66,36,61,59,64`）不含 25**
 > ；japan case 2＝11 鍵／china case 4＝24 鍵／english case 0x10＝4 鍵皆無 25；thailand 32 落 `default` 且 `*this != 64`
-> → **零旗標**；vietnam 64 落 `default` 且 `*this == 64` → **28 鍵含 56**（不含 25）。nation id ← `sub_654DBB`（`_mbsicmp` korea/china/japan/taiwan/english/thiland/vietnam → 1/4/2/8/16/32/64，未知→16）← **內嵌 `xml/init` PE 資源**（`CFxApp` init → `sub_655B05`→`sub_6560AA`→`sub_655CCB`→`CData::sub_6FC6F0(dword_974118, "xml/init")`→TiXmlDocument `<init><nation name=…>`＋多筆 `<info name attr0>`）。**檔案版載入器 `sub_655DFD` 全庫 0 呼叫點**——TW 旗標完全由 binary 內嵌 nation 決定，**不可由外部設定／init.xml 翻轉**；`HasFlag(25) ≡ 0` 為客戶端**硬保證**（TW 永不發 op5 探測、永不發 C→S 365、永不計 op5 回應）。② **Relay 端點下發源碼定案**：`dword_8CE300`／`word_8CE304`（「relay 全域預設端點」）`.data` 段全零且**全 binary 無任何寫入點**（15 處引用皆讀取或 `&dword_8CE300` 傳給 `sub_6758FE` 的 is-relay 比對）→ TW 客戶端從不使用全域 relay（`sub_71EF60` 於 `ip==0||port==0` 直接回傳 0）。官方 TW 的 Relay 端點一律由 **S→C 137**（`0x0089`，`sub_51EE2C`→`sub_51DE10`，`CGameStage` S→C 分派 `v3==137`）攜帶（`u32 randSeed, u32 roundId, u32 timeLimitSec, u32 suddenDeathSec, u8 isSuddenDeath, u32 relayIpv4_host, u16 relayPort, u8 myPeerId`＋`10 × (u8 hasPeer, [if≠0: 3×(u32 ip,u16 port)])`）；`relayIpv4_host` wire BE → `sub_51DE10` `htonl()` 存 `this+1936` → `sub_71E510` 建 `sin_addr` 再 `htonl()` → **雙重 htonl 抵消**（`relayPort` 同理 BE→`htons`→`sin_port` 雙次抵消）——私服寫 `ipv4ToHostU32(ip)`（`a<<24|b<<16|c<<8|d`）BE 即正確（`127.0.0.1` 紙面驗算 bytes `7F 00 00 01` 正確）。私服送 hostlong≠0 → `sub_675FC3` 註冊進 `this+8` MTUDPPeer 表 → in-game UDP 走 **Relay（預設 3850）**；10 slot 一律 `hasPeer=1, 3×零端點` → 客戶端跳過直連打洞。**`loginPort+1`（probe，flag 25 死）與 `publicIp:udpRelayPort`（S→C 137 下發，in-game 生效）為兩條互不相干 UDP 路徑、無衝突**——先前列為疑點至此裁定。③ **S→C 369**（`sub_52110A`，Vietnam-only flag 56；TW 死碼；先 `sub_675F33` 銷毀 12 個 CUDPPeerClient slot＋`this+1808` CUDPPeerServer＋清 byte 1956 再重跑 `sub_51DE10`）——私服不送（F-14 紋理）。④ **S→C 322/326 共用 `HasFlag(25)` 尾段**（`sub_5CAF16`）：flag==2→state=1；flag==1→state=2＋attempts/responses 歸零＋`sub_675F79` 註冊 loginIp:loginPort+1 至 `dword_8D8EA8`＋立即首探；flag==0→state=0。⑤ **`sub_653B88`**：`sub_654DBB` 尾呼＝**nation→codepage**（korea→949／japan→932／china→936／taiwan→950／vietnam→1258／default→1252，`sub_6F08B0`）。⑥ **`sub_655057`（raw bitmask，~100+ 呼叫點）vs `sub_6550AD`（map 查找，UDP 路徑皆走此）**——`*(dword_921760)`（bitmask 本體）實際寫入點在二進位中不可見，列為**未解疑點**（與 UDP 無關）。⑦ **`sub_5174ED`**（`L247393`，`CGameStage::sub_51E591` 進對戰開場、建 `CNetSyncMan`）：`memset(this+10500, 0, 0x28)` 後再次 `sub_675F79(loginIp:loginPort+1)`——**每次進對戰重複註冊 probe 端點**（無功能差異）。⑧ **LOWORD 截斷**：`sub_5CADEE` 以 `LOWORD(v5) = *(_WORD*)(dword_8D2760+28) + 1` 推導埠——login TCP 埠以 **u16** 儲存、`+1` 不進位（65535→0 wrap）；私服 `config.ts` 對齊 u16 wrap。⑨ **probe 無 auth 為設計**（僅埠探測＋PPS＋CRC；relay 才勾稽 TCP session）——非缺失。⑩ **`myPeerId`（u8）雙重用途**：byte `1948` ① `sub_676434`×1000→`CUDPPeerClient+136` keep-alive 門檻（`sub_6756FB` `Time-lastSeen ≤ 門檻`閘控）；② **C→S 148**（`L450247`）builder 回送作尾欄 u8 供伺服器辨識回報者。**TW 官方下發值未知**——私服選 `slotIdx`（滿足 ②）。**硬編碼→已外部化（Phase 227）**：① `PROBE_SWEEP_INTERVAL_MS`（15_000）→ **`rateLimits.udpProbeSweepIntervalMs`**（**0 僅 0＝停用**，否則夾 1_000..3_600_000，預設 15_000；`ALLOWED_RATE_LIMIT_KEYS` 34→**35**；`RateLimitConfig`／`DEFAULT_RATE_LIMIT_CONFIG`／`loadConfig` IIFE／JSON `readOptInt(…, 0, 3_600_000)` 雙路徑夾取／`config.example.json` 同步 +1 鍵／adminCli `probeSweep=` 顯示）。② probe op5 此前任意 payload 皆放大回覆 → **嚴格 `payload.length === 2 && op === 5`**，其餘 op5 幀靜默忽略（不回覆、不計 `malformed_total`）——與 CA.exe `sub_5CADEE` 只發 `03 00 05 <crc8>`
+> → **零旗標**；vietnam 64 落 `default` 且 `*this == 64` → **28 鍵含 56**（不含 25）。nation id ← `sub_654DBB`（`_mbsicmp`
+>  korea/china/japan/taiwan/english/thiland/vietnam → 1/4/2/8/16/32/64，未知→16）← **內嵌 `xml/init` PE 資源**（`CFxApp` init
+>  → `sub_655B05`→`sub_6560AA`→`sub_655CCB`→`CData::sub_6FC6F0(dword_974118, "xml/init")`→TiXmlDocument `<init><nation name=…>`＋多筆 `<info name attr0>`）
+> 。**檔案版載入器 `sub_655DFD` 全庫 0 呼叫點**——TW 旗標完全由 binary 內嵌 nation 決定，**不可由外部設定／init.xml 翻轉**；`HasFlag(25) ≡ 0` 為客戶端**硬保證**（TW 永不發 op5
+>  探測、永不發 C→S 365、永不計 op5 回應）。② **Relay 端點下發源碼定案**：`dword_8CE300`／`word_8CE304`（「relay 全域預設端點」）`.data` 段全零且**全 binary 無任何寫入點**（15
+>  處引用皆讀取或 `&dword_8CE300` 傳給 `sub_6758FE` 的 is-relay 比對）→ TW 客戶端從不使用全域 relay（`sub_71EF60` 於 `ip==0||port==0` 直接回傳 0）。官方 TW 的 Relay
+>  端點一律由 **S→C 137**（`0x0089`，`sub_51EE2C`→`sub_51DE10`，`CGameStage` S→C 分派 `v3==137`）
+> 攜帶（`u32 randSeed, u32 roundId, u32 timeLimitSec, u32 suddenDeathSec, u8 isSuddenDeath, u32 relayIpv4_host, u16 relayPort, u8 myPeerId`＋`10 × (u8 hasPeer, [if≠0: 3×(u32 ip,u16 port)])`）
+> ；`relayIpv4_host` wire BE → `sub_51DE10` `htonl()` 存 `this+1936` → `sub_71E510` 建 `sin_addr` 再 `htonl()` → **雙重 htonl
+>  抵消**（`relayPort` 同理 BE→`htons`→`sin_port` 雙次抵消）——私服寫 `ipv4ToHostU32(ip)`（`a<<24|b<<16|c<<8|d`）BE 即正確（`127.0.0.1` 紙面驗算
+>  bytes `7F 00 00 01` 正確）。私服送 hostlong≠0 → `sub_675FC3` 註冊進 `this+8` MTUDPPeer 表 → in-game UDP 走 **Relay（預設 3850）**；10 slot
+>  一律 `hasPeer=1, 3×零端點` → 客戶端跳過直連打洞。**`loginPort+1`（probe，flag 25 死）與 `publicIp:udpRelayPort`（S→C 137 下發，in-game 生效）為兩條互不相干 UDP 路徑、
+> 無衝突**——先前列為疑點至此裁定。③ **S→C 369**（`sub_52110A`，Vietnam-only flag 56；TW 死碼；先 `sub_675F33` 銷毀 12 個 CUDPPeerClient slot＋`this+1808`
+>  CUDPPeerServer＋清 byte 1956 再重跑 `sub_51DE10`）——私服不送（F-14 紋理）。④ **S→C 322/326 共用 `HasFlag(25)` 尾段**（`sub_5CAF16`）：flag==2→state=1；
+> flag==1→state=2＋attempts/responses 歸零＋`sub_675F79` 註冊 loginIp:loginPort+1 至 `dword_8D8EA8`＋立即首探；flag==0→state=0。
+> ⑤ **`sub_653B88`**：`sub_654DBB` 尾呼＝**nation→codepage**（korea→949／japan→932／china→936／taiwan→950／vietnam→1258／default→1252，`sub_6F08B0`）
+> 。⑥ **`sub_655057`（raw bitmask，~100+ 呼叫點）vs `sub_6550AD`（map 查找，UDP 路徑皆走此）**——`*(dword_921760)`（bitmask 本體）實際寫入點在二進位中不可見，
+> 列為**未解疑點**（與 UDP 無關）。⑦ **`sub_5174ED`**（`L247393`，`CGameStage::sub_51E591` 進對戰開場、建 `CNetSyncMan`）：`memset(this+10500, 0, 0x28)`
+>  後再次 `sub_675F79(loginIp:loginPort+1)`——**每次進對戰重複註冊 probe 端點**（無功能差異）。⑧ **LOWORD 截斷**：`sub_5CADEE`
+>  以 `LOWORD(v5) = *(_WORD*)(dword_8D2760+28) + 1` 推導埠——login TCP 埠以 **u16** 儲存、`+1` 不進位（65535→0 wrap）；私服 `config.ts` 對齊 u16 wrap。
+> ⑨ **probe 無 auth 為設計**（僅埠探測＋PPS＋CRC；relay 才勾稽 TCP session）——非缺失。⑩ **`myPeerId`（u8）雙重用途**：byte `1948`
+>  ① `sub_676434`×1000→`CUDPPeerClient+136` keep-alive 門檻（`sub_6756FB` `Time-lastSeen ≤ 門檻`閘控）；② **C→S 148**（`L450247`）builder 回送作尾欄
+>  u8 供伺服器辨識回報者。**TW 官方下發值未知**——私服選 `slotIdx`（滿足 ②）。**硬編碼→已外部化（Phase 227）**：① `PROBE_SWEEP_INTERVAL_MS`（15_000）
+> → **`rateLimits.udpProbeSweepIntervalMs`**（**0 僅 0＝停用**，否則夾 1_000..3_600_000，
+> 預設 15_000；`ALLOWED_RATE_LIMIT_KEYS` 34→**35**；`RateLimitConfig`／`DEFAULT_RATE_LIMIT_CONFIG`／`loadConfig`
+>  IIFE／JSON `readOptInt(…, 0, 3_600_000)` 雙路徑夾取／`config.example.json` 同步 +1 鍵／adminCli `probeSweep=` 顯示）。② probe op5 此前任意 payload
+>  皆放大回覆 → **嚴格 `payload.length === 2 && op === 5`**，其餘 op5 幀靜默忽略（不回覆、不計 `malformed_total`）——與 CA.exe `sub_5CADEE`
+>  只發 `03 00 05 <crc8>`
 > 完全一致。**缺失→已補（Phase 227）**：① **`collectLoginUdpPortWarnings`**（`config.ts`）：`loginUdpPort !== loginPort + 1`
 > （`loginPort ≥ 65535` wrap `:0`）→ 1 條 advisory（loginPort=0 ephemeral 靜默；stock TW flag 25 停用故非
 > error），`index.ts` 於 insecure-defaults 警告之後 `world.logger.warn("login_udp.port_mismatch", …)`。**驗證（全新實跑）**
@@ -42,7 +70,8 @@
 > ：三處呼叫點（`game.ts:1286`／`login.ts:676`／`shop.ts:1202`，皆 `r.offset = start` 回放已驗證之在界位置）、
 > 夾值後 `check()` 仍會拋 underflow——雙保險，**不改**。④ **`nextSessionId` 不封頂**：僅用於
 > log／metrics（永不序列化進 u32 線協定）、Number 精確至 2^53——不可達溢位，**不改**。⑤ **`channelType=43`**：CA.
-> exe `sub_62136D`（43..71＝10-slot ladder/team）文件化刻意值，`isTenSlotChannel(43)===true`，**不改**。⑥ **`u32(Date.now())`（`common.ts:596`／`square.ts:204`）**
+> exe `sub_62136D`（43..71＝10-slot ladder/team）文件化刻意值，`isTenSlotChannel(43)===true`，**不改**。
+> ⑥ **`u32(Date.now())`（`common.ts:596`／`square.ts:204`）**
 > ：線協定 u32 欄位（2106 wrap 已註記），**不改**。⑦ **LIMIT／`setInterval` unref**：全庫 51 個 SELECT
 > 字面量機械核對——非點查／非 COUNT 者皆有 `LIMIT` 或天然有界（`pruneExpiredInventoryDetailed` 之 distinct
 > charIds 以角色總數為上限，維護路徑、系統時鐘標記、非攻擊者可控）；5 處 `setInterval` 全部 `.unref()`，**零變更**。
@@ -83,7 +112,8 @@
 > ：prom counter `# TYPE` 32→**33**、總計 43→**44**（Phase 102/103/121 之 32→33、Phase 186 parity 32/44/33）。
 > ⑤ **超載防線複核（零變更）**：`login.ts sendItemCatalog`／`social.ts` 公會成員表／guild requests 均已以 `MAX_RX_PACKET_LEN`
 > 預算逐筆上限；`session.send` 的丟棄分支自此有計數有日誌——真過大封包自此可於 metrics 告警。**驗證（全新實跑）**：
-> `tsc --noEmit` **0 錯誤**；`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**；coverage（lcov 重生）**94.42% line（23,748/25,152）／97.06% function（1,353/1,394）／files＝38**
+> `tsc --noEmit` **0 錯誤**；`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**；coverage（lcov 重生）**94.42% line（23,748/25,152）／97.06%
+>  function（1,353/1,394）／files＝38**
 > （+6 未覆蓋行皆為 `server.ts` 新增之 hook 註冊段，測試環境不可達）；DA:0 **1,398 → 1,404 行／20 檔**；src LOC **36,983 → 37,010**
 > （+27；6 files／+98−8，見 `git show --stat`）／test LOC **52,132 → 52,195**；e2e **46,867** 不變。**實機冒煙 7/7 PASS**
 > （全新臨時實例 ports `36000`-`36004`／metrics `36006`：UDP `030002b3`、4×TCP ver=34（login ssdSync `[192,2,1,51]`）
@@ -106,7 +136,8 @@
 > 共用）、`adminCli.ts rename-char`、`social.ts handleGuildCheckName`／`handleGuildCreate`（guild 名同型）。
 > 非 BMP 字元自此不再以 2 code units 灌水通過「24」限制；無法 CP950 編碼之名稱（emoji／簡體）不再靜默退化為 `0x3F`。
 > ② **`shop.ts:1133` `Number(rawPayoutBig)`（已查證安全，零變更）**：上方 `rawPayoutBig > BigInt(MAX_U32)`
-> 已拒絕，`Number()` 精確無誤。③ **`adminCli.ts` `requireInt`／`util/net.ts` IPv4 octet `Number()`／`common.ts` `/ban` 小時數 `Number()`（已查證安全，零變更）**
+> 已拒絕，`Number()` 精確無誤。③ **`adminCli.ts` `requireInt`／`util/net.ts` IPv4 octet `Number()`／`common.ts` `/ban` 小時數 `Number()`（已查證安全，
+> 零變更）**
 > ：前者 `/^[+-]?\d+$/`＋`Number.isSafeInteger`、octet 有 `^(?:0|[1-9]\d{0,2})$`＋0..255 夾取、後者 `/^\d+$/`
 > ＋`Math.min(24*365*10, ...)` 夾取。④ **gift／coupon／market `maxInventoryItems` 傳入（已查證全數到位，零變更）**：
 > `claimGift`（`shop.ts:481` `claimPendingGift`）／`redeemCoupon`（`shop.ts:964`）
@@ -129,7 +160,8 @@
 ### #148（2026-12-12）
 
 > **2026-12-12 第七十輪 全庫「未知／有疑慮／硬編碼／缺失未實作」總查（`#148`，超越下文各歷史戳記）：**
-> 使用者再次指示同題盤點。**新角度＝機械式全庫掃描＋逐檔人工分類（控制字元 strip 覆蓋率 119 呼叫點／`as any`／`@ts-ignore`／`Math.random`／TODO/FIXME／硬編碼 IP／`Number()`／`parseInt` radix／動態 RegExp／LIKE wildcard／BigInt→Number／logger 繞路徑／metrics 暴露面／inventory 上限），發現可修項全數實作。** **處理**
+> 使用者再次指示同題盤點。**新角度＝機械式全庫掃描＋逐檔人工分類（控制字元 strip 覆蓋率 119 呼叫點／`as any`／`@ts-ignore`／`Math.random`／TODO/FIXME／硬編碼
+>  IP／`Number()`／`parseInt` radix／動態 RegExp／LIKE wildcard／BigInt→Number／logger 繞路徑／metrics 暴露面／inventory 上限），發現可修項全數實作。** **處理**
 > ：① **效能缺陷已修**：`WorldState.getMetricsSnapshot()` 原對每個 advertised channel 呼叫一次 `countChannelUsers()`
 > （O(channels×sessions)，1024 ch×2048 sess ≈ 2M 迭代／scrape）——新增 `tallyChannelUsers()` 單次聚合、
 > 兩處改用（`getMetricsSnapshot`／`sendChannelUserCounts`，後者連帶消除 per-loop `countSquarePlayers()`
@@ -146,7 +178,8 @@
 > resell BigInt→Number 已有 `MAX_U32` 預檢；`adminCli requireInt` 有 safe-integer 檢查；IPv4 parser 有
 > regex＋range 檢查；`as any`／`@ts-ignore`／`Math.random`／TODO 全 **0**（且有 inventory 守衛測試）；索引 IP
 > 皆為 RFC1918 文件範例；`.env.example` 為唯一 env 範本、0 個 secrets；metrics 只輸出數值、`/metrics` Bearer
-> 有 timingSafeEqual；`sessionsByAuthKey` 有界且有 unindex 清理。⑤ **`tsc --noEmit` 0 錯誤**；**`bun test` 全新重跑 442 pass／0 fail／2,325,908 expects／12 檔**
+> 有 timingSafeEqual；`sessionsByAuthKey` 有界且有 unindex 清理。⑤ **`tsc --noEmit` 0 錯誤**；**`bun test` 全新重跑 442 pass／0 fail／2,325,908
+>  expects／12 檔**
 > ；coverage（lcov 重生）**94.43% line（23,722/25,120）／97.13% function（1,352/1,392）／files＝38**（DA:0 1,
 > 395→1,398 行／20 檔，`udp.ts` 37→40——+3 未覆蓋行為 world-less socket-error/sweep 防禦臂）；src LOC **36,958**
 > （39 檔）／test LOC **52,107**；**新增 Phase 226 守衛**（`defensive_branches.test.ts` +4 例）。**實機冒煙 7/7 PASS**

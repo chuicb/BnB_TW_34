@@ -34,7 +34,8 @@
 > relay flood 閉環（token＋源 IP 相符＋同房綁定＋per-key PPS＋peer 表上限）；⑪ `adminCli` SQL
 > 無字串拼接（stats 識別子限字面量＋regex）；⑫ `runMigrations()` 冪等正確；⑬ `stripControlChars`
 > 呼叫鏈全覆蓋、logger 全消毒。**所得：13/13 全部「非缺陷／刻意設計／已守衛」。** **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**
-> ；`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**（與 `#150` 完全一致）。SQLite 口徑不變：**18 表／20 個 file-level `CREATE INDEX`／22 個執行期 `idx_*`**
+> ；`bun test` **448 pass／0 fail／2,325,929 expects／12 檔**（與 `#150` 完全一致）。SQLite 口徑不變：**18 表／20 個 file-level `CREATE INDEX`／22
+>  個執行期 `idx_*`**
 > 。
 
 ### #150（2026-12-12）
@@ -78,8 +79,10 @@
 > （控制字元消毒、`BNB_LOG_FORMAT` 現讀現用）；③ room join 密碼與 create 同一正規化；market／guild keyword
 > 去控制字元；coupon code 含控制字元直接 `NotFound(6)`；新增 `stripControlChars`
 > ／`containsControlChars`（`util/text.ts`）；`server.ts` log event 正規化 snake_case。**驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**
-> ；`bun test` **442 pass／0 fail／2,325,908 expects／12 檔**；coverage（lcov 重生）**94.43% line（23,722/25,120）／97.13% function（1,352/1,392）／files＝38**
-> ；DA:0 **1,398 行／20 檔**；src LOC **36,958**（本輪有 src 變更）／test LOC **52,107**。SQLite 口徑不變：**18 表／20 個 file-level `CREATE INDEX`／22 個執行期 `idx_*`**
+> ；`bun test` **442 pass／0 fail／2,325,908 expects／12 檔**；coverage（lcov 重生）**94.43% line（23,722/25,120）／97.13% function（1,352/1,392）
+> ／files＝38**
+> ；DA:0 **1,398 行／20 檔**；src LOC **36,958**（本輪有 src 變更）／test LOC **52,107**。SQLite 口徑不變：**18 表／20 個 file-level `CREATE INDEX`／22
+>  個執行期 `idx_*`**
 > 。**實機冒煙 7/7 PASS**（全新臨時實例 ports `34990`-`34995`／metrics `34996`，2026-12-12）。**CI**：commit `93b4d43`
 > （feat）→ **CI run 48984353975 success**；docs commit `2abb1b9` → **CI run 48986487294 success**。
 
@@ -130,7 +133,14 @@
 
 ### #83（2026-12-11）
 
-> **2026-12-11 現行數值覆核（`#83`，超越上段；本段落 `#83` 當時值為 48,817／93.47% function，現行值見下 `#84` 段）：** 外部化鍵數不變；`/metrics` 仍為 **40 項 = 31 counters + 9 gauges**（本輪無新增計數器）；測試套件 **235 pass / 0 fail / 48,817 expects / 4 檔**（新增 `Config port-collision validation` family-aware 案例 2 例、relay trailing-garbage 回歸斷言 1 例）；`hostsOverlap` 改為族感知（`::` 涵蓋雙棧全體、`0.0.0.0` 僅涵蓋非 IPv6、`[::1]` 括號先剝離）；`bun test --coverage` 全檔 **95.68% line / 93.47% function**（config.ts 100% line）；`src/index.ts` 載入期配置錯誤（如埠位碰撞 `RangeError`、非 IPv4 `publicIp`）改印單行 `Configuration error:` 並 exit 1（舊版直接 uncaught stack trace）；probe/relay `error()` 非同步 socket 錯誤改走 `world.logger.warn` 結構化日誌（尊重 `BNB_LOG_FORMAT`、剝控制字元；無 world 時退回 console.warn）；`bun run admin -- check-config config.example.json` 實跑 OK（rateLimits probe=60/s）；實機啟動冒煙（埠段 18510-18518、metrics 18179）：probe `030002b3`、`/health` ok、**40 個 `# TYPE`**、SIGTERM 乾淨停機。
+> **2026-12-11 現行數值覆核（`#83`，超越上段；本段落 `#83` 當時值為 48,817／93.47% function，現行值見下 `#84` 段）：** 外部化鍵數不變；`/metrics` 仍為 **40 項 = 31
+>  counters + 9 gauges**（本輪無新增計數器）；測試套件 **235 pass / 0 fail / 48,817 expects / 4 檔**（新增 `Config port-collision validation`
+>  family-aware 案例 2 例、relay trailing-garbage 回歸斷言 1 例）；`hostsOverlap` 改為族感知（`::` 涵蓋雙棧全體、`0.0.0.0` 僅涵蓋非 IPv6、`[::1]` 括號先剝離）
+> ；`bun test --coverage` 全檔 **95.68% line / 93.47% function**（config.ts 100% line）；`src/index.ts` 載入期配置錯誤（如埠位碰撞 `RangeError`、非
+>  IPv4 `publicIp`）改印單行 `Configuration error:` 並 exit 1（舊版直接 uncaught stack trace）；probe/relay `error()` 非同步 socket
+>  錯誤改走 `world.logger.warn` 結構化日誌（尊重 `BNB_LOG_FORMAT`、剝控制字元；無 world 時退回 console.warn）
+> ；`bun run admin -- check-config config.example.json` 實跑 OK（rateLimits probe=60/s）；實機啟動冒煙（埠段 18510-18518、metrics 18179）：
+> probe `030002b3`、`/health` ok、**40 個 `# TYPE`**、SIGTERM 乾淨停機。
 
 ### #84（2026-12-11）
 

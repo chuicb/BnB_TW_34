@@ -15,7 +15,12 @@
 >   - 現行值速覽與更新紀錄 → [`inventory/MAINTENANCE_LOG.md`](./inventory/MAINTENANCE_LOG.md)（`#147`–`#152`，最新在上方）
 >   - 歷史沿革（2026-12-10 原始盤點背景）→ [`inventory/HISTORY.md`](./inventory/HISTORY.md)
 >   - 統計總覽 → [`inventory/SUMMARY.md`](./inventory/SUMMARY.md)
->   - 盤點分類 → §A（靜默 NO-OP）＝[`inventory/A_NOOP_OPCODES.md`](./inventory/A_NOOP_OPCODES.md)／§B（文件列但不發送）＝[`inventory/B_SC_NOT_SENT.md`](./inventory/B_SC_NOT_SENT.md)／§C（缺失／刻意）＝[`inventory/C_MISSING_FEATURES.md`](./inventory/C_MISSING_FEATURES.md)／§D（硬編碼）＝[`inventory/D_HARDCODED.md`](./inventory/D_HARDCODED.md)／§E（設定落差）＝[`inventory/E_CONFIG_DATA_GAPS.md`](./inventory/E_CONFIG_DATA_GAPS.md)／§F（逐項回驗）＝[`inventory/F_CONCERNS_RESOLVED.md`](./inventory/F_CONCERNS_RESOLVED.md)
+>   - 盤點分類 → §A（靜默 NO-OP）＝[`inventory/A_NOOP_OPCODES.md`](./inventory/A_NOOP_OPCODES.md)／§B（文件列但不發送）
+>     ＝[`inventory/B_SC_NOT_SENT.md`](./inventory/B_SC_NOT_SENT.md)／§C（缺失／刻意）
+>     ＝[`inventory/C_MISSING_FEATURES.md`](./inventory/C_MISSING_FEATURES.md)／§D（硬編碼）
+>     ＝[`inventory/D_HARDCODED.md`](./inventory/D_HARDCODED.md)／§E（設定落差）
+>     ＝[`inventory/E_CONFIG_DATA_GAPS.md`](./inventory/E_CONFIG_DATA_GAPS.md)／§F（逐項回驗）
+>     ＝[`inventory/F_CONCERNS_RESOLVED.md`](./inventory/F_CONCERNS_RESOLVED.md)
 >   - 「本輪變更清單」→ §G ＝ [`inventory/G_PHASE178_CHANGES.md`](./inventory/G_PHASE178_CHANGES.md)（依變更編號 1–152 分節呈現，最新在末段「變更 152」）
 >   - 「重驗清單」→ §H ＝ [`inventory/H_REVERIFICATION.md`](./inventory/H_REVERIFICATION.md)（逐項檢查改以小節＋定義列表呈現）
 >   - 「環境限制」→ §I ＝ [`inventory/I_ENV_LIMITS.md`](./inventory/I_ENV_LIMITS.md)

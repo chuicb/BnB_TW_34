@@ -23,7 +23,10 @@
 ### `200`（`0x00C8`）
 
 - **處理函式**：`sub_587D68` / `59998F` / `642AAA` + **`sub_612C03`**
-- **欄位（opcode 後）**：**直接為 `BuyResult`（無前導 `playerIdx`／`shopItemId`！**三處函式皆先 `a2[7]=0; R_u16(a2);` 倒回重讀封包 `opcode=200`，`587D68` 開頭 `R_u8` 僅預讀 `status`！）<br>**`BuyResult` (`sub_612C03`)**：`u8 status`：<br>· `0, 2, 21` = 成功：`raw(8) expireTime64`<br>· `4` = 對方已持有：`u32 itemId, str target, str msg` *(KR 另有 `str`)*<br>· `6, 9, 15, 18` = 額度／數量／期限／前置限制：`u32 limitOrReqItemId`<br>· 其他失敗碼：`1/5/22`=ErrorBuying, `3`=NotRegisteredUser, `7`=GiftUnderAge, `8`=NotReadyFunction, `10/11`=SSNMismatched, `12`=NexonPassMismatched, `13`=YouGotFreeItemAlready, `16`=CannotPresentForLevel, `19`=QuestItemFail, `20`=CoupleBuyFail
+- **欄位（opcode 後）**：**直接為 `BuyResult`（無前導 `playerIdx`／`shopItemId`！**三處函式皆先 `a2[7]=0; R_u16(a2);` 倒回重讀封包 `opcode=200`，`587D68`
+   開頭 `R_u8` 僅預讀 `status`！）<br>**`BuyResult` (`sub_612C03`)**：`u8 status`：<br>· `0, 2, 21` = 成功：`raw(8) expireTime64`<br>· `4` =
+   對方已持有：`u32 itemId, str target, str msg` *(KR 另有 `str`)*<br>· `6, 9, 15, 18` = 額度／數量／期限／前置限制：`u32 limitOrReqItemId`<br>·
+   其他失敗碼：`1/5/22`=ErrorBuying, `3`=NotRegisteredUser, `7`=GiftUnderAge, `8`=NotReadyFunction, `10/11`=SSNMismatched, `12`=NexonPassMismatched, `13`=YouGotFreeItemAlready, `16`=CannotPresentForLevel, `19`=QuestItemFail, `20`=CoupleBuyFail
 - **說明**：**購買商品／續期回覆**（對應 `C→S 273 / 285`）
 
 | Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
@@ -34,7 +37,9 @@
 ### `205`（`0x00CD`）
 
 - **處理函式**：`sub_58A45C` + **`588A62`**
-- **欄位（opcode 後）**：`u8 code`（**TW `IsNation(8)`** 走 `sub_588A62` 錯誤碼表；**非零成功極性：`code==1` 為成功**）：<br>· 成功（`code==1`）：`u32 cnt, raw(8) serverNowOleDate, cnt × (u32 itemId, u32 qty, u32 days, u32 uid)`（`days==0` 視為永久 `100000` 日）<br>· TW `sub_588A62` 失敗碼：`2`=UsedCoupon、`3`=InvalidForAWhileCoupon、`4`=NotYetCoupon、`5`=ExpiredCoupon、`6/9/14`=WrongCouponNo、`7`=InvalidIDCoupon、`8/16`=CantUseCoupon、`17`=NotRegisteredUser、`18`=CouponNotUsed、**`19`=CantPresentExceed（+ `u16 maxCount`）**、`20`=CouponSNIsNotExist、`99`=ErrorCoupon（非TW `IsNation(8)==0` 才走 `58A45C` 內建 `case 9`）
+- **欄位（opcode 後）**：`u8 code`（**TW `IsNation(8)`** 走 `sub_588A62` 錯誤碼表；**非零成功極性：`code==1` 為成功**）：<br>· 成功（`code==1`）
+  ：`u32 cnt, raw(8) serverNowOleDate, cnt × (u32 itemId, u32 qty, u32 days, u32 uid)`（`days==0` 視為永久 `100000` 日）<br>·
+   TW `sub_588A62` 失敗碼：`2`=UsedCoupon、`3`=InvalidForAWhileCoupon、`4`=NotYetCoupon、`5`=ExpiredCoupon、`6/9/14`=WrongCouponNo、`7`=InvalidIDCoupon、`8/16`=CantUseCoupon、`17`=NotRegisteredUser、`18`=CouponNotUsed、**`19`=CantPresentExceed（+ `u16 maxCount`）**、`20`=CouponSNIsNotExist、`99`=ErrorCoupon（非TW `IsNation(8)==0` 才走 `58A45C` 內建 `case 9`）
 - **說明**：**序號／酷碰券兌換回覆**（對應 `C→S 284`）
 
 | Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
@@ -48,7 +53,9 @@
 ### `257`（`0x0101`）
 
 - **處理函式**：`sub_646DB8` → **`loc_6469F7`** *(IDA 未反編譯；PE x86 反組譯確認)*
-- **欄位（opcode 後）**：**`u8 ok`**（**非空！** `0`=`ErrorBuying` 1B 無尾欄；`!=0`（送 `1`）為成功）：`u32 consumedItemId`（`0x646AE2`，傳入 `sub_6189CD` 扣鎚子，null-safe）, `str rewardMsg`（`0x646AF0`）, `SmartStream shopItem`（`0x646B0D` → `sub_610661→60C3AB→60C05D` **單筆 21 欄 `ShopItem`**）, `u32 totalCnt`（`0x646B24`，後接 `dec eax; jle` → 迴圈 `max(0, totalCnt-1)` 次）：`(u32 otherItemId, u32 otherQty)`
+- **欄位（opcode 後）**：**`u8 ok`**（**非空！** `0`=`ErrorBuying` 1B 無尾欄；`!=0`（送 `1`）為成功）：`u32 consumedItemId`（`0x646AE2`，傳入 `sub_6189CD`
+   扣鎚子，null-safe）, `str rewardMsg`（`0x646AF0`）, `SmartStream shopItem`（`0x646B0D` → `sub_610661→60C3AB→60C05D` **單筆 21
+   欄 `ShopItem`**）, `u32 totalCnt`（`0x646B24`，後接 `dec eax; jle` → 迴圈 `max(0, totalCnt-1)` 次）：`(u32 otherItemId, u32 otherQty)`
 - **說明**：**驚喜蛋敲蛋開獎結果**（對應 **`C→S 315`**；舊版送 0B 會讀取越界 EOF！）
 
 | Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |

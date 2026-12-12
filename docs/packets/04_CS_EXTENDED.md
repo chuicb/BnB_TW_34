@@ -101,8 +101,11 @@
 ### `338`（`0x0152`）
 
 - **呼叫點**：`5B62E8`, `5B64EA`, `5B8C89`, `5B8E87`
-- **欄位（opcode 之後）**：`u8 action`, `u32 guildId` ＋依 `action`：<br>`0`=`str text`（發文）<br>`1`=`u32 postId`（刪文）<br>`2`=`str title, str body`（新增公告）<br>`3`=`u32 postId`（刪公告）<br>`4`=`u32 postId, str title, str body`（編輯公告）
-- **說明**：公會留言板／公告操作（回覆 **`S→C 309`**；`action≤1` 重載留言板、`2..4` 觸發 `C→S 348` 重載公告）<br>（伺服器截斷：留言 **72**／公告標題 **40**／公告內文 **200** CP950 字——TW v34 客戶端欄位寬度，2026-12-12 二進位覆核：`CGuildBBSWnd` `a2[61]`=72／`CGuildNoticeDlg` 標題 `a2[61]`=40／內文 `CCtrlMultiEdit` `a2[62]`=200）
+- **欄位（opcode 之後）**：`u8 action`, `u32 guildId`
+   ＋依 `action`：<br>`0`=`str text`（發文）<br>`1`=`u32 postId`（刪文）<br>`2`=`str title, str body`（新增公告）<br>`3`=`u32 postId`（刪公告）<br>`4`=`u32 postId, str title, str body`（編輯公告）
+
+- **說明**：公會留言板／公告操作（回覆 **`S→C 309`**；`action≤1` 重載留言板、`2..4` 觸發 `C→S 348` 重載公告）<br>（伺服器截斷：留言 **72**／公告標題 **40**／公告內文 **200** CP950
+   字——TW v34 客戶端欄位寬度，2026-12-12 二進位覆核：`CGuildBBSWnd` `a2[61]`=72／`CGuildNoticeDlg` 標題 `a2[61]`=40／內文 `CCtrlMultiEdit` `a2[62]`=200）
 
 | Opcode | Hex | 呼叫點 | 欄位（opcode 之後） | 說明 |
 |---|---|---|---|---|
