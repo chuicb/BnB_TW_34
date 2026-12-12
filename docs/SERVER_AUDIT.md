@@ -804,3 +804,18 @@
 - **結論：0 真缺陷、src 零變更、test 零變更**——§C-14 缺口實測關閉；剩餘未完成項全數為環境性或設計性（Windows 實機 CA.exe E2E／官方 SSO／金流／**Docker daemon**（`which docker` → command not found）／官方營運資料／GameGuard／KR／CN／GM）——**不宣稱完成**。**CI**：commit `1b90bb5`（7 files／+29−11）→ **CI run 48964436404 success**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #142 戳、`packets/10` 570 地圖 bullet 補 #142 實測、`EXHAUSTIVE_INVENTORY` line 5／#142 row／§C-14／§E-7／§I-3／§H 測試列。
+## 第六十五輪 供應鏈／build／env 閉環機械複核（2026-12-12 本輪；`#143`）
+
+**背景**：使用者再次指示同題盤點（「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分；竭盡所能把它們全都徹底弄清楚並仔細實作完整；完畢後再確認是否真的完整且無誤無疑慮並做整理」）。**新角度＝供應鏈與 build/env 閉環的全機械複核**（前輪聚焦 crypto/asset/opcode/framing，本輪轉向「誰能進 build、lock 是否可重現、env 是否全消費、文件是否全對應」）。
+
+- **① CI 釘選 SHA 活體複驗**：`gh api repos/actions/checkout/commits/11d5960a326750d5838078e36cf38b85af677262` → 上游真實 commit（`backport fixes to releases-v4 (#2524)`，2026-07-16，v4 線）；`gh api repos/oven-sh/setup-bun/commits/0c5077e51419868618aeaa5fe8019c62421857d6` → `release: v2.2.0 (#177)`（2026-03-14）——皆存在且與 `.github/workflows/ci.yml` 一致（含 `persist-credentials: false`／頂層 `permissions: contents: read`／`concurrency` cancel-in-progress／`--frozen-lockfile`）。
+- **② lock 可重現性**：`bun.lock` **28/28** packages 全帶 sha512 integrity、0 非預期 registry 來源；乾淨目錄（僅 `package.json`＋`bun.lock`）`bun install --frozen-lockfile` **成功（8 packages）**；`bun audit` **0 vulnerabilities（28 packages）**；唯一 runtime dependency＝`iconv-lite ^0.7.3`。
+- **③ env 雙向閉環**：`.env.example` **52 keys 全數被 src 消費**（0 死鍵、0 未記載）；docker-compose 51 keys 全 consumed（24 個刻意不入 Dockerfile ENV＝「留空不覆蓋 JSON config」設計，compose 註解明記）；Dockerfile 全部 ENV ⊆ src 消費面；docs／README／Dockerfile／compose／ci.yml／.env.example 之 `BNB_[A-Z0-9_]+` token 聯集 ↔ src token 雙向差集僅文件化例外（`BNB_PHASE202_FAKE_KNOB_SENTINEL` 測試 sentinel；`BNB_ANIM_TICK_MS`／`BNB_ITEM_ANIM_TICKS`／`BNB_PLAYER_COLORS` TS 常數——EXHAUSTIVE_INVENTORY 行 170 已文件化）。
+- **④ Docker HEALTHCHECK 位元組級對帳**：探針請求 `[3,0,5,0xa6]`＝`LOGIN_PROBE_REQUEST`、回應驗證 `030002b3`＝`LOGIN_PROBE_RESPONSE`（`src/net/udp.ts`）；compose 埠映射（3838–3842/tcp、3839/3850 udp）與 Dockerfile EXPOSE 一致；`.dockerignore` 排除 node_modules／tests／data/*.db／.env*。
+- **⑤ 敏感面掃描**：`git ls-files` 敏感檔 0（`server/.env.example` 為唯一 `.env*` 官方範本）；憑證樣式（AKIA／ghp_／BEGIN PRIVATE KEY／xox\*/api_key:=）0 真命中；TODO／FIXME／`as any`／`@ts-ignore`／`@ts-expect-error` 全庫 0。
+- **⑥ git 物件健康**：`git fsck --full` exit **0**（dangling blobs＝歷史文件迭代殘留，無憑證）。
+- **⑦ 全新實跑**：`tsc --noEmit` **0 錯誤**；`bun test` **331 pass／0 fail／2,325,321 expects／5 檔**；`check-config config.example.json` **Config OK**（fxAssets 12/12）；audit.py **17 files／1,144 rows／0 broken**。
+- **⑧ 實機冒煙 7/7 PASS**（全新臨時實例 ports `28990`-`28995`／metrics `29000`；UDP `030002b3`、4×TCP ver=34（login ssdSync `[192,2,1,51]`）、channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer `/metrics?format=prom` 恰 **43** `# TYPE`、`/health` 200（36 B）；SIGTERM 乾淨停機；DB `0600`；臨時 DB 已刪）。
+- **結論：0 真缺陷、src 零變更、test 零變更**。**未經 daemon 實跑**：Docker HEALTHCHECK 邏輯經文件與常數對帳屬機械驗證，**Docker daemon 不存在（`which docker` → command not found）——不宣稱 HEALTHCHECK 經 daemon 實測**；其餘未完成項全數為環境性或設計性——**不宣稱完成**。**CI**：commit 待回填。
+
+**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #143 戳、`EXHAUSTIVE_INVENTORY` #143 row／行 5／§H 測試列。
