@@ -816,6 +816,6 @@
 - **⑥ git 物件健康**：`git fsck --full` exit **0**（dangling blobs＝歷史文件迭代殘留，無憑證）。
 - **⑦ 全新實跑**：`tsc --noEmit` **0 錯誤**；`bun test` **331 pass／0 fail／2,325,321 expects／5 檔**；`check-config config.example.json` **Config OK**（fxAssets 12/12）；audit.py **17 files／1,144 rows／0 broken**。
 - **⑧ 實機冒煙 7/7 PASS**（全新臨時實例 ports `28990`-`28995`／metrics `29000`；UDP `030002b3`、4×TCP ver=34（login ssdSync `[192,2,1,51]`）、channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer `/metrics?format=prom` 恰 **43** `# TYPE`、`/health` 200（36 B）；SIGTERM 乾淨停機；DB `0600`；臨時 DB 已刪）。
-- **結論：0 真缺陷、src 零變更、test 零變更**。**未經 daemon 實跑**：Docker HEALTHCHECK 邏輯經文件與常數對帳屬機械驗證，**Docker daemon 不存在（`which docker` → command not found）——不宣稱 HEALTHCHECK 經 daemon 實測**；其餘未完成項全數為環境性或設計性——**不宣稱完成**。**CI**：commit 待回填。
+- **結論：0 真缺陷、src 零變更、test 零變更**。**未經 daemon 實跑**：Docker HEALTHCHECK 邏輯經文件與常數對帳屬機械驗證，**Docker daemon 不存在（`which docker` → command not found）——不宣稱 HEALTHCHECK 經 daemon 實測**；其餘未完成項全數為環境性或設計性——**不宣稱完成**。**CI**：commit `9baca91`（7 files／+31−10）→ **CI run 48965634798 success**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #143 戳、`EXHAUSTIVE_INVENTORY` #143 row／行 5／§H 測試列。
