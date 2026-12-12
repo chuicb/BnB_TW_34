@@ -203,6 +203,12 @@ export class PacketWriter {
 
   public str(text: string): this {
     const encoded = encodeCp950(text);
+    // A CP950 payload longer than 0x7fff bytes cannot carry a bounded u16 length this protocol expects,
+    // so we deliberately emit u16(0) (empty string) instead of a corrupt frame — the packet stays
+    // structurally valid and the client renders "". This silent-empty-string rule is intentional and is
+    // covered by the e2e suite (Phase 163: a >0x7fff custom_title inside the Square player snapshot).
+    // Every server-originated string is far below this bound; the fallback is a safety net, NOT a
+    // truncation mechanism — callers must never rely on it to shorten legitimate text.
     if (encoded.length > 0x7fff) {
       return this.u16(0);
     }
@@ -213,6 +219,7 @@ export class PacketWriter {
   /** Write XOR-CBC encrypted string (bypasses WriteRaw — matches sub_722EE0). */
   public encStr(text: string, key: number): this {
     const encoded = encodeCp950(text);
+    // Same 0x7fff bound as str(): over-length payloads degrade to an empty encrypted string.
     if (encoded.length > 0x7fff) {
       return this.u16(0);
     }
