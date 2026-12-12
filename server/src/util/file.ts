@@ -1,10 +1,10 @@
-import { readFileSync, statSync } from "node:fs";
-
 /**
  * Hard caps for synchronous file reads in the local BnB server. The authentic v34 assets tree is
  * tiny (.idx < 1 MB, .fft < 3 MB, .ssd < 100 KB, .idd < 90 MB); these bounds defend against a
  * misconfigured/hostile assets directory without changing behavior for real client data.
  */
+
+import { readFileSync, statSync } from "node:fs";
 
 /** Cap for JSON/text config and schema-like files (external config, schema.sql). */
 export const MAX_TEXT_FILE_BYTES = 4 * 1024 * 1024;

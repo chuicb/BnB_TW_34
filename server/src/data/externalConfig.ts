@@ -28,6 +28,7 @@ import {
   type ShopPackageEntry,
   type WeightedPoolEntry,
 } from "./catalogs.ts";
+import { errorMessage } from "../util/error.ts";
 
 const MAX_U32_VAL = 0xffff_ffff;
 /**
@@ -731,7 +732,7 @@ export function parseExternalConfigJson(
   try {
     root = JSON.parse(jsonText);
   } catch (err) {
-    throw new Error(`Invalid JSON in external config file: ${err instanceof Error ? err.message : String(err)}`);
+    throw new Error(`Invalid JSON in external config file: ${errorMessage(err)}`);
   }
   if (!isRecord(root)) {
     throw new Error("External config root must be a JSON object");

@@ -26,7 +26,8 @@ import { ClientSession, type ServiceKind, type SessionSocketData } from "./net/s
 import { startLoginUdpProbe, startUdpRelay, type UdpHandle } from "./net/udp.ts";
 import { SQUARE_RESERVATION_TTL_MS, WorldState } from "./state/world.ts";
 import { normIp } from "./util/net.ts";
-import { MAX_BROADCAST_TEXT_LEN } from "./util/text.ts";
+import { MAX_BROADCAST_TEXT_LEN, stripControlChars } from "./util/text.ts";
+import { errorMessage } from "./util/error.ts";
 
 export interface RunningServer {
   config: ServerConfig;
@@ -80,7 +81,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
           "Failed loading map tile grids (falling back to non-grid C->S 134 bounds)",
           {
             assetsDir: config.assetsDir,
-            error: err instanceof Error ? err.message : String(err),
+            error: errorMessage(err),
           },
         );
       }
@@ -168,7 +169,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
                 world.logger.error("tcp.cleanup_error", {
                   service,
                   sessionId: closedSession.id,
-                  error: err instanceof Error ? err.message : String(err),
+                  error: errorMessage(err),
                 });
                 // Last-resort teardown so a failed cleanup cannot leak the socket/session slot.
                 try {
@@ -211,7 +212,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
             world.logger.debug("tcp.framing_error", {
               service,
               sessionId: session.id,
-              error: err instanceof Error ? err.message : String(err),
+              error: errorMessage(err),
             });
             session.close();
             try {
@@ -220,7 +221,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
               world.logger.error("tcp.framing_cleanup_error", {
                 service,
                 sessionId: session.id,
-                error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+                error: errorMessage(cleanupErr),
               });
             }
             return;
@@ -244,7 +245,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
                 world.logger.error("packet.handler_error", {
                   service,
                   sessionId: session.id,
-                  error: err instanceof Error ? err.message : String(err),
+                  error: errorMessage(err),
                 });
               },
             );
@@ -255,7 +256,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
                 world.logger.error("tcp.overflow_cleanup_error", {
                   service,
                   sessionId: session.id,
-                  error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+                  error: errorMessage(cleanupErr),
                 });
               }
               break;
@@ -274,7 +275,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
             world.logger.error("tcp.close_cleanup_error", {
               service,
               sessionId: socket.data?.session?.id ?? null,
-              error: err instanceof Error ? err.message : String(err),
+              error: errorMessage(err),
             });
           }
         },
@@ -290,7 +291,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
             world.logger.error("tcp.error_cleanup_error", {
               service,
               sessionId: socket.data?.session?.id ?? null,
-              error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+              error: errorMessage(cleanupErr),
             });
           }
         },
@@ -312,7 +313,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
 
   const broadcastNotice = (text: string): number => {
     if (stopped) return 0;
-    const clean = text.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_BROADCAST_TEXT_LEN);
+    const clean = stripControlChars(text).trim().slice(0, MAX_BROADCAST_TEXT_LEN);
     if (!clean) return 0;
     let delivered = 0;
     for (const s of [...world.sessions]) {
@@ -350,7 +351,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
         // One broken session must not abort shutdown of the remaining sessions or skip db.close().
         world.logger.warn("stop_cleanup_error", {
           sessionId: s.id,
-          error: err instanceof Error ? err.message : String(err),
+          error: errorMessage(err),
         });
         try {
           world.removeSession(s);
@@ -454,7 +455,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
                   snap = world.getMetricsSnapshot();
                 } catch (err) {
                   world.logger.error("metrics.health_snapshot_failed", {
-                    error: err instanceof Error ? err.message : String(err),
+                    error: errorMessage(err),
                   });
                   return new Response("Internal Server Error", { status: 500, headers: securityHeaders });
                 }
@@ -495,7 +496,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
                     });
                   } catch (err) {
                     world.logger.error("metrics.prometheus_render_failed", {
-                      error: err instanceof Error ? err.message : String(err),
+                      error: errorMessage(err),
                     });
                     return new Response("Internal Server Error", { status: 500, headers: securityHeaders });
                   }
@@ -504,7 +505,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
                   return Response.json(world.getMetricsSnapshot(), { headers: securityHeaders });
                 } catch (err) {
                   world.logger.error("metrics.json_snapshot_failed", {
-                    error: err instanceof Error ? err.message : String(err),
+                    error: errorMessage(err),
                   });
                   return new Response("Internal Server Error", { status: 500, headers: securityHeaders });
                 }
@@ -531,7 +532,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
             } catch (err) {
               // A failed reaper tick must never take down the process; the next interval retries.
               world.logger.warn("orphan_reap.failed", {
-                error: err instanceof Error ? err.message : String(err),
+                error: errorMessage(err),
               });
             }
           }, Math.max(1_000, config.orphanReapIntervalMs))
@@ -555,7 +556,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
                 // One broken session must not abort the idle sweep for every other peer.
                 world.logger.warn("idle_sweep.session_error", {
                   sessionId: s.id,
-                  error: err instanceof Error ? err.message : String(err),
+                  error: errorMessage(err),
                 });
               }
             }
@@ -592,7 +593,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
               }
             } catch (err) {
               world.logger.warn("maintenance.failed", {
-                error: err instanceof Error ? err.message : String(err),
+                error: errorMessage(err),
               });
             }
           }, Math.max(50, config.maintenanceIntervalMs))

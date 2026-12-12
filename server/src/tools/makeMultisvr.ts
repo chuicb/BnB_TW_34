@@ -12,6 +12,7 @@ import { dirname } from "node:path";
 import { decodeSsdFile, encodeSsdFile, SmartStreamReader, SmartStreamWriter } from "../codec/smartStream.ts";
 import { ipv4ToNetBytes } from "../config.ts";
 import { readFileCappedSync, MAX_SSD_TOOL_BYTES } from "../util/file.ts";
+import { errorMessage } from "../util/error.ts";
 
 interface MultiSvrEntry {
   host: string;
@@ -195,7 +196,7 @@ if (import.meta.main) {
     const summary = entries.map((e) => `${e.host}:${e.port}(g=${e.groupIdx})`).join(", ");
     console.log(`Wrote ${outPath} (${ssd.length} B) -> ${summary}`);
   } catch (err) {
-    console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`Error: ${errorMessage(err)}`);
     process.exit(1);
   }
 }

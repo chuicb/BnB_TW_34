@@ -42,6 +42,8 @@ import { syncSiblingInventory } from "./login.ts";
 import { syncOnlineCharacterInventory } from "./shop.ts";
 import type { GameRoom, WorldState } from "../state/world.ts";
 import { broadcastRoomUpdate, syncBattleRoomMaxPlayers } from "./room.ts";
+import { errorMessage } from "../util/error.ts";
+import { stripControlChars } from "../util/text.ts";
 
 /** Populated item count in official TW v34 `Fx:Attr/ItemAttr` (`CItemResourceMan` allocates 256 slots; `116..255` uninitialized). */
 export const TW_V34_ITEM_ATTR_COUNT = 116;
@@ -138,7 +140,7 @@ export function maybeEmitMatchStart(world: WorldState, room: GameRoom): boolean 
       world.logger.warn("match_timeout_settle_failed", {
         roomId: room.roomId,
         roomKey: roomKeyForLog,
-        error: err instanceof Error ? err.message : String(err),
+        error: errorMessage(err),
       });
     }
   }, Math.max(5, room.timeLimitSec) * 1000 + 2000);
@@ -1037,7 +1039,7 @@ export function handleGameBubble(world: WorldState, session: ClientSession, r: P
   const room = getPlayingRoom(world, session);
   if (!room || !session.primary || r.remaining < 3) return;
   r.u8(); // slotIdx (sender)
-  const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120)).trim();
+  const text = world.filterChat(stripControlChars(r.str()).slice(0, 120)).trim();
   if (!text) return;
   if (!world.allowChatBurst(session.primary.account.id)) return;
   const w = PacketWriter.withOpcode(25, 3);
@@ -2616,7 +2618,7 @@ export function checkAndSettleMatch(
       world.logger.warn("match_return_probe_failed", {
         roomId: room.roomId,
         roomKey: settledRoomKeyForLog,
-        error: err instanceof Error ? err.message : String(err),
+        error: errorMessage(err),
       });
     }
     room.matchForceReturnTimer = setTimeout(() => {
@@ -2632,7 +2634,7 @@ export function checkAndSettleMatch(
         world.logger.warn("match_force_return_failed", {
           roomId: room.roomId,
           roomKey: settledRoomKeyForLog,
-          error: err instanceof Error ? err.message : String(err),
+          error: errorMessage(err),
         });
       }
     }, world.config.matchForceReturnMs);

@@ -15,6 +15,7 @@ import { PROTOCOL_VERSION } from "../config.ts";
 import { ClientFrameCodec } from "../crypto/framing.ts";
 import { LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../net/udp.ts";
 import { formatUrlHost, stripIpv6Brackets } from "../util/net.ts";
+import { errorMessage } from "../util/error.ts";
 
 /** Maximum HTTP body accepted by the smoke probe before failing the check (1 MiB). */
 export const MAX_SMOKE_RESPONSE_BYTES = 1024 * 1024;
@@ -147,7 +148,7 @@ async function probeLoginUdp(host: string, port: number, timeoutMs: number): Pro
         if (err) done(false, err.message);
       });
     } catch (err) {
-      done(false, err instanceof Error ? err.message : String(err));
+      done(false, errorMessage(err));
     }
   });
 }
@@ -257,7 +258,7 @@ async function probeTcpService(
               }
             }
           } catch (err) {
-            done(false, err instanceof Error ? err.message : String(err));
+            done(false, errorMessage(err));
           }
         },
         error(_sock, err) {
@@ -267,9 +268,9 @@ async function probeTcpService(
           if (!settled) done(false, "connection closed before handshake completed");
         },
       },
-      }).catch((err) => done(false, err instanceof Error ? err.message : String(err)));
+      }).catch((err) => done(false, errorMessage(err)));
     } catch (err) {
-      done(false, err instanceof Error ? err.message : String(err));
+      done(false, errorMessage(err));
     }
   });
 }
@@ -312,7 +313,7 @@ async function probeHttp(
     }
     return { name: label, ok: true, ms: roundMs(start), detail: `HTTP ${res.status} (${body.length}B)` };
   } catch (err) {
-    return { name: label, ok: false, ms: roundMs(start), detail: err instanceof Error ? err.message : String(err) };
+    return { name: label, ok: false, ms: roundMs(start), detail: errorMessage(err) };
   } finally {
     clearTimeout(timer);
   }
@@ -496,7 +497,7 @@ if (import.meta.main) {
     console.log(json ? JSON.stringify(report, null, 2) : formatSmokeReport(report));
     process.exit(report.ok ? 0 : 1);
   } catch (err) {
-    console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`Error: ${errorMessage(err)}`);
     process.exit(1);
   }
 }

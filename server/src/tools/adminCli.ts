@@ -78,7 +78,8 @@ import {
 import { buildStackableItemIds, DEFAULT_MAPS, mergeServerCatalogs } from "../data/catalogs.ts";
 import { GameDatabase, MAX_MEMOS_PER_CHAR, MAX_U32, PERMANENT_BAN_SENTINEL_MS } from "../db/database.ts";
 import { readFileCappedSync, MAX_FONT_FILE_BYTES, MAX_PACK_INDEX_BYTES } from "../util/file.ts";
-import { codePointLength, MAX_MEMO_BODY_LEN, MAX_PASSWORD_LEN, TW34_NAME_MAX } from "../util/text.ts";
+import { codePointLength, MAX_MEMO_BODY_LEN, MAX_PASSWORD_LEN, stripControlChars, TW34_NAME_MAX } from "../util/text.ts";
+import { errorMessage } from "../util/error.ts";
 
 /**
  * 執行 CLI 子命令：正常結束印出結果；例外時印 stderr、設 `exitCode = 1`；最後一律依 `exitCode` 結束行程。
@@ -88,7 +89,7 @@ async function runCliSubcommand(run: () => Promise<void> | void): Promise<void> 
   try {
     await run();
   } catch (err) {
-    console.error(err instanceof Error ? err.message : String(err));
+    console.error(errorMessage(err));
     process.exitCode = 1;
   }
   process.exit(process.exitCode ?? 0);
@@ -1794,7 +1795,7 @@ export async function runAdminCommand(
       if (!nick || !body) throw new Error("Usage: send-memo <nickname> <message> [--from GM] [--force]");
       const ch = db.getCharacterByNickname(nick);
       if (!ch) throw new Error(`Character not found: ${nick}`);
-      const cleanFrom = (flags.get("from") ?? "GM").replace(/[\x00-\x1f\x7f]/g, "").trim();
+      const cleanFrom = stripControlChars(flags.get("from") ?? "GM").trim();
       const from = (cleanFrom || "GM").slice(0, 20);
       const row = flags.has("force")
         ? db.addMemo(ch.id, from, body.slice(0, MAX_MEMO_BODY_LEN))
@@ -2125,7 +2126,7 @@ if (import.meta.main) {
       throw new Error(`Unknown command: ${preCmd}\n\n${HELP_TEXT}`);
     }
   } catch (err) {
-    console.error(err instanceof Error ? err.message : String(err));
+    console.error(errorMessage(err));
     process.exit(1);
   }
   const preCmd = preParsed.positional[0]!;
@@ -2242,7 +2243,7 @@ if (import.meta.main) {
     cfg = loadConfig(explicitDbPath !== undefined ? { dbPath: explicitDbPath } : {});
     mergedCatalog = mergeServerCatalogs(cfg);
   } catch (err) {
-    console.error(err instanceof Error ? err.message : String(err));
+    console.error(errorMessage(err));
     process.exit(1);
   }
   const dbPath = cfg.dbPath;
@@ -2261,7 +2262,7 @@ if (import.meta.main) {
     });
     console.log(output);
   } catch (err) {
-    console.error(err instanceof Error ? err.message : String(err));
+    console.error(errorMessage(err));
     process.exitCode = 1;
   } finally {
     db.close();

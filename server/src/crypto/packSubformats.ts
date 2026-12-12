@@ -56,6 +56,7 @@ import {
   validateSpriteV2AtlasRle,
 } from "./spritePng.ts";
 import { readFileCappedSync, MAX_ASSET_FILE_BYTES, MAX_FONT_FILE_BYTES, MAX_PACK_INDEX_BYTES } from "../util/file.ts";
+import { errorMessage } from "../util/error.ts";
 
 /**
  * Exact TW v34 `CA.exe` fixed logic & ObjectTable animation tick interval in milliseconds
@@ -2849,7 +2850,7 @@ export async function runDeepAssetAudit(
         try {
           out.bomberAttrCount = parseBomberAttr(plain).length;
         } catch (err) {
-          errors.push(`deep Fx:${name}: ${err instanceof Error ? err.message : String(err)}`);
+          errors.push(`deep Fx:${name}: ${errorMessage(err)}`);
         }
         return;
       }
@@ -2857,7 +2858,7 @@ export async function runDeepAssetAudit(
         try {
           out.mapGroupCount = parseMapGroup(plain).length;
         } catch (err) {
-          errors.push(`deep Fx:${name}: ${err instanceof Error ? err.message : String(err)}`);
+          errors.push(`deep Fx:${name}: ${errorMessage(err)}`);
         }
         return;
       }
@@ -2898,7 +2899,7 @@ export async function runDeepAssetAudit(
           }
         } catch (err) {
           out.mapsFullFailed++;
-          errors.push(`deep ${pack}:${name}: ${err instanceof Error ? err.message : String(err)}`);
+          errors.push(`deep ${pack}:${name}: ${errorMessage(err)}`);
         }
       } else if (low.startsWith("objecttable/")) {
         try {
@@ -2934,7 +2935,7 @@ export async function runDeepAssetAudit(
           }
         } catch (err) {
           out.objectTableLeavesFailed++;
-          errors.push(`deep ${pack}:${name}: ${err instanceof Error ? err.message : String(err)}`);
+          errors.push(`deep ${pack}:${name}: ${errorMessage(err)}`);
         }
       }
       return;
@@ -2946,7 +2947,7 @@ export async function runDeepAssetAudit(
         try {
           out.tileInfoCount = parseTileInfoList(raw).length;
         } catch (err) {
-          errors.push(`deep Fx:${name}: ${err instanceof Error ? err.message : String(err)}`);
+          errors.push(`deep Fx:${name}: ${errorMessage(err)}`);
         }
         return;
       }
@@ -2954,7 +2955,7 @@ export async function runDeepAssetAudit(
         try {
           out.clientStringCount = parseClientStringXml(raw).length;
         } catch (err) {
-          errors.push(`deep Fx:${name}: ${err instanceof Error ? err.message : String(err)}`);
+          errors.push(`deep Fx:${name}: ${errorMessage(err)}`);
         }
         return;
       }
@@ -2962,7 +2963,7 @@ export async function runDeepAssetAudit(
         try {
           out.xmlInitNation = parseXmlInit(raw).nation;
         } catch (err) {
-          errors.push(`deep Fx:${name}: ${err instanceof Error ? err.message : String(err)}`);
+          errors.push(`deep Fx:${name}: ${errorMessage(err)}`);
         }
         return;
       }
@@ -2970,7 +2971,7 @@ export async function runDeepAssetAudit(
         try {
           out.fxLangKeys = parseFxLangIstf(raw).totalKeys;
         } catch (err) {
-          errors.push(`deep Fx:${name}: ${err instanceof Error ? err.message : String(err)}`);
+          errors.push(`deep Fx:${name}: ${errorMessage(err)}`);
         }
         return;
       }
@@ -3096,13 +3097,13 @@ export async function runDeepAssetAudit(
           } catch (innerErr) {
             out.pack0001InnerFilesFailed++;
             errors.push(
-              `deep ${pack}:${name}!${ie.name}: ${innerErr instanceof Error ? innerErr.message : String(innerErr)}`,
+              `deep ${pack}:${name}!${ie.name}: ${errorMessage(innerErr)}`,
             );
           }
         }
       } catch (err) {
         out.pack0001Failed++;
-        errors.push(`deep ${pack}:${name}: ${err instanceof Error ? err.message : String(err)}`);
+        errors.push(`deep ${pack}:${name}: ${errorMessage(err)}`);
       }
       return;
     }
@@ -3115,7 +3116,7 @@ export async function runDeepAssetAudit(
         out.minimapsOk++;
       } catch (err) {
         out.minimapsFailed++;
-        errors.push(`deep ${pack}:${name}: ${err instanceof Error ? err.message : String(err)}`);
+        errors.push(`deep ${pack}:${name}: ${errorMessage(err)}`);
         return;
       }
     }
@@ -3135,7 +3136,7 @@ export async function runDeepAssetAudit(
         out.spriteTotalAtlases += sp.atlasCount;
       } catch (err) {
         out.spritesFailed++;
-        errors.push(`deep ${pack}:${name}: ${err instanceof Error ? err.message : String(err)}`);
+        errors.push(`deep ${pack}:${name}: ${errorMessage(err)}`);
       }
     }
   };
@@ -3188,7 +3189,7 @@ export async function runDeepAssetAudit(
         }
       } catch (err) {
         out.mapTileLeavesFailed++;
-        errors.push(`deep mapTile ${ent.name}: ${err instanceof Error ? err.message : String(err)}`);
+        errors.push(`deep mapTile ${ent.name}: ${errorMessage(err)}`);
       }
     }
   }
@@ -3226,7 +3227,7 @@ export async function runDeepAssetAudit(
       }
       out.mapDropOverridesUnknown.sort();
     } catch (err) {
-      errors.push(`deep Fx:Attr/ItemAttr: ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(`deep Fx:Attr/ItemAttr: ${errorMessage(err)}`);
     }
   }
 
@@ -3247,7 +3248,7 @@ export async function runDeepAssetAudit(
       out.fontsOk++;
     } catch (err) {
       out.fontsFailed++;
-      errors.push(`deep font ${fontName}: ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(`deep font ${fontName}: ${errorMessage(err)}`);
     }
   }
 
@@ -3263,7 +3264,7 @@ export async function runDeepAssetAudit(
       out.ssdOk++;
     } catch (err) {
       out.ssdFailed++;
-      errors.push(`deep ssd ${ssdName}: ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(`deep ssd ${ssdName}: ${errorMessage(err)}`);
     }
   }
 

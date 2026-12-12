@@ -59,6 +59,7 @@ import { syncSiblingInventory } from "./login.ts";
 import { isTitleTicketDef, syncCharacterCustomTitle } from "./shop.ts";
 import { leaveSquare } from "./square.ts";
 import { MAX_ROOM_PASSWORD_LEN, MAX_ROOM_TITLE_LEN, stripControlChars } from "../util/text.ts";
+import { errorMessage } from "../util/error.ts";
 
 type EnterReplyKind = "create" | "join" | "quick" | "practice";
 
@@ -291,8 +292,8 @@ export function handleCreateRoom(world: WorldState, session: ClientSession, r: P
     }
   }
 
-  title = world.filterChat(title.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_ROOM_TITLE_LEN));
-  password = password.replace(/[\x00-\x1f\x7f]/g, "").slice(0, MAX_ROOM_PASSWORD_LEN);
+  title = world.filterChat(stripControlChars(title).trim().slice(0, MAX_ROOM_TITLE_LEN));
+  password = stripControlChars(password).slice(0, MAX_ROOM_PASSWORD_LEN);
   if (!VALID_GAME_MODES.has(gameMode)) gameMode = 0;
 
   const kind: GameRoom["kind"] = isExchangeChannel(session.channelType)
@@ -1056,8 +1057,8 @@ export function handleUpdateRoomTitle(world: WorldState, session: ClientSession,
   const prevOption = room.roomOption;
   const prevMode = room.gameMode;
   room.title =
-    world.filterChat(rawTitle.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_ROOM_TITLE_LEN)) || room.title;
-  room.password = rawPass.replace(/[\x00-\x1f\x7f]/g, "").slice(0, MAX_ROOM_PASSWORD_LEN);
+    world.filterChat(stripControlChars(rawTitle).trim().slice(0, MAX_ROOM_TITLE_LEN)) || room.title;
+  room.password = stripControlChars(rawPass).slice(0, MAX_ROOM_PASSWORD_LEN);
   if (!isExchangeChannel(room.channelType)) {
     if (r.remaining >= 1) room.roomOption = r.u8();
     if (r.remaining >= 1) {
@@ -1851,7 +1852,7 @@ export function handleStartGame(world: WorldState, session: ClientSession, r: Pa
       world.logger.warn("match_load_guard_failed", {
         roomId: room.roomId,
         roomKey: loadRoomKeyForLog,
-        error: err instanceof Error ? err.message : String(err),
+        error: errorMessage(err),
       });
     }
   }, world.config.matchLoadTimeoutMs);

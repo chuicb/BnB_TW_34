@@ -144,7 +144,7 @@ export function handleSendMemo(world: WorldState, session: ClientSession, r: Pac
   const p = resolved.player;
   const receiverName = r.str().trim().slice(0, MAX_TARGET_NAME_LEN);
   if (r.remaining < 2) return;
-  const body = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_MEMO_BODY_LEN));
+  const body = world.filterChat(stripControlChars(r.str()).trim().slice(0, MAX_MEMO_BODY_LEN));
 
   const w = PacketWriter.withOpcode(242, 3);
   // sub_49C1ED L61: codes start at 10 (10=MessageSuccess, 11=WrongIDForSMS, 12=CannotSendMsgMySelf, 13=WrongLengthSMS, 14=BoxFull, 17=NoLucci)
@@ -382,9 +382,9 @@ export function abortIncomingCoupleProposals(world: WorldState, session: ClientS
 export function handleCouplePropose(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 5) return;
   const playerIdx = r.u8();
-  const targetName = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64);
+  const targetName = stripControlChars(r.str()).trim().slice(0, 64);
   if (r.remaining < 2) return;
-  const message = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120));
+  const message = world.filterChat(stripControlChars(r.str()).trim().slice(0, 120));
   const rawRing = r.remaining >= 1 ? r.u8() : 1;
   const ringType = Math.max(1, Math.min(6, rawRing || 1));
   const p = session.players[playerIdx];
@@ -639,11 +639,11 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
   if (!world.allowWriteBurst(p.account.id)) return;
   const guildName = r.str().trim();
   if (r.remaining < 4) return;
-  const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_CHAT_TEXT_LEN));
+  const intro = world.filterChat(stripControlChars(r.str()).trim().slice(0, MAX_CHAT_TEXT_LEN));
   if (r.remaining < 2) return;
-  const notice = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_CHAT_TEXT_LEN));
+  const notice = world.filterChat(stripControlChars(r.str()).trim().slice(0, MAX_CHAT_TEXT_LEN));
   const tag =
-    r.remaining >= 2 ? world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 12)) : "";
+    r.remaining >= 2 ? world.filterChat(stripControlChars(r.str()).trim().slice(0, 12)) : "";
   const optMark = r.remaining >= 4 ? r.u32() : 0;
 
   const w = PacketWriter.withOpcode(296, 3);
@@ -944,7 +944,7 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
       sendReply(false);
       return;
     }
-    cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_GUILD_BOARD_POST_LEN));
+    cleanBody = world.filterChat(stripControlChars(r.str()).trim().slice(0, MAX_GUILD_BOARD_POST_LEN));
     if (cleanBody.length === 0) {
       sendReply(false);
       return;
@@ -960,12 +960,12 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
       sendReply(false);
       return;
     }
-    cleanTitle = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_GUILD_NOTICE_TITLE_LEN));
+    cleanTitle = world.filterChat(stripControlChars(r.str()).trim().slice(0, MAX_GUILD_NOTICE_TITLE_LEN));
     if (r.remaining < 2) {
       sendReply(false);
       return;
     }
-    cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_GUILD_NOTICE_BODY_LEN));
+    cleanBody = world.filterChat(stripControlChars(r.str()).trim().slice(0, MAX_GUILD_NOTICE_BODY_LEN));
     if (cleanTitle.length === 0 && cleanBody.length === 0) {
       sendReply(false);
       return;
@@ -976,12 +976,12 @@ export function handleGuildBoardAction(world: WorldState, session: ClientSession
       return;
     }
     postId = r.u32();
-    cleanTitle = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_GUILD_NOTICE_TITLE_LEN));
+    cleanTitle = world.filterChat(stripControlChars(r.str()).trim().slice(0, MAX_GUILD_NOTICE_TITLE_LEN));
     if (r.remaining < 2) {
       sendReply(false);
       return;
     }
-    cleanBody = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_GUILD_NOTICE_BODY_LEN));
+    cleanBody = world.filterChat(stripControlChars(r.str()).trim().slice(0, MAX_GUILD_NOTICE_BODY_LEN));
     if (cleanTitle.length === 0 && cleanBody.length === 0) {
       sendReply(false);
       return;
@@ -1391,13 +1391,13 @@ export function handleGuildUpdateSettings(world: WorldState, session: ClientSess
     return;
   }
   const joinMode = Math.min(2, r.u8());
-  const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_CHAT_TEXT_LEN));
+  const intro = world.filterChat(stripControlChars(r.str()).trim().slice(0, MAX_CHAT_TEXT_LEN));
   if (r.remaining < 6) {
     sendFail();
     return;
   }
   const minLevel = Math.min(999, r.u32());
-  const notice = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_CHAT_TEXT_LEN));
+  const notice = world.filterChat(stripControlChars(r.str()).trim().slice(0, MAX_CHAT_TEXT_LEN));
 
   const cached = findCachedSessionPlayerByGuild(session, guildId, true);
   const cachedOfficer =

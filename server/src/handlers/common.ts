@@ -13,7 +13,7 @@ import { PERMANENT_BAN_SENTINEL_MS } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import { foldAsciiLower, type WorldState } from "../state/world.ts";
 import { sendFullInventory } from "./login.ts";
-import { MAX_BROADCAST_TEXT_LEN, MAX_CHAT_TEXT_LEN, MAX_MEGAPHONE_LINE_LEN, MAX_TARGET_NAME_LEN } from "../util/text.ts";
+import { MAX_BROADCAST_TEXT_LEN, MAX_CHAT_TEXT_LEN, MAX_MEGAPHONE_LINE_LEN, MAX_TARGET_NAME_LEN, stripControlChars } from "../util/text.ts";
 
 // Cooldown windows are read dynamically from `world.config.rateLimits`.
 
@@ -47,7 +47,7 @@ export function handlePublicChat(world: WorldState, session: ClientSession, r: P
   const lineCount = Math.min(4, Math.max(0, r.u8()));
   const lines: string[] = [];
   for (let i = 0; i < lineCount && r.remaining >= 2; i++) {
-    const trimmed = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, MAX_CHAT_TEXT_LEN)).trim();
+    const trimmed = world.filterChat(stripControlChars(r.str()).slice(0, MAX_CHAT_TEXT_LEN)).trim();
     if (trimmed) lines.push(trimmed);
   }
   if (lines.length === 0) return;
@@ -71,7 +71,7 @@ export function handleTeamChat(world: WorldState, session: ClientSession, r: Pac
   if (!room || room.kind === "exchange" || room.kind === "chatting") return;
   const mySlot = room.slots[session.slotIdx];
   if (!mySlot || mySlot.state !== "player" || mySlot.session !== session) return;
-  const msg = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_CHAT_TEXT_LEN));
+  const msg = world.filterChat(stripControlChars(r.str()).trim().slice(0, MAX_CHAT_TEXT_LEN));
   if (!msg) return;
   if (!world.allowChatBurst(p.account.id)) return;
 
@@ -92,9 +92,9 @@ export function handleTeamChat(world: WorldState, session: ClientSession, r: Pac
 export function handleWhisper(world: WorldState, session: ClientSession, r: PacketReader): void {
   const p = session.primary;
   if (!p || !world.isActiveGameplaySession(session) || r.remaining < 4) return;
-  const targetName = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_TARGET_NAME_LEN);
+  const targetName = stripControlChars(r.str()).trim().slice(0, MAX_TARGET_NAME_LEN);
   if (r.remaining < 2) return;
-  const message = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, MAX_CHAT_TEXT_LEN)).trim();
+  const message = world.filterChat(stripControlChars(r.str()).slice(0, MAX_CHAT_TEXT_LEN)).trim();
   if (!targetName || !message) return;
   if (!world.allowChatBurst(p.account.id)) return;
 
@@ -131,7 +131,7 @@ export function handleSpeechBubble(world: WorldState, session: ClientSession, r:
     return;
   }
   r.u8(); // slotIdx (sender)
-  const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120)).trim();
+  const text = world.filterChat(stripControlChars(r.str()).slice(0, 120)).trim();
   if (!text) return;
   if (!world.allowChatBurst(p.account.id)) return;
   const w = PacketWriter.withOpcode(25, 3);
@@ -149,7 +149,7 @@ export function handleGuildChat(world: WorldState, session: ClientSession, r: Pa
   const lineCount = r.remaining >= 1 ? r.u8() : 0;
   const lines: string[] = [];
   for (let i = 0; i < Math.min(4, lineCount) && r.remaining >= 2; i++) {
-    const clean = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_CHAT_TEXT_LEN));
+    const clean = world.filterChat(stripControlChars(r.str()).trim().slice(0, MAX_CHAT_TEXT_LEN));
     if (clean) lines.push(clean);
   }
   if (lines.length === 0) return;
@@ -199,7 +199,7 @@ export function handleMegaphone(world: WorldState, session: ClientSession, r: Pa
   const lineCount = Math.min(3, r.u8());
   const lines: string[] = [];
   for (let i = 0; i < lineCount && r.remaining >= 2; i++) {
-    const clean = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_MEGAPHONE_LINE_LEN));
+    const clean = world.filterChat(stripControlChars(r.str()).trim().slice(0, MAX_MEGAPHONE_LINE_LEN));
     if (clean) lines.push(clean);
   }
   if (lines.length === 0) return;
@@ -357,13 +357,13 @@ export function handleSaveProfile(world: WorldState, session: ClientSession, r: 
   if (r.remaining < 1) return;
   const gender = r.u8() === 1 ? 1 : 0;
   if (r.remaining < 2) return;
-  const region = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_TARGET_NAME_LEN));
+  const region = world.filterChat(stripControlChars(r.str()).trim().slice(0, MAX_TARGET_NAME_LEN));
   if (r.remaining < 1) return;
   r.u8(); // flag
   if (r.remaining < 2) return;
-  const email = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64);
+  const email = stripControlChars(r.str()).trim().slice(0, 64);
   if (r.remaining < 2) return;
-  const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_CHAT_TEXT_LEN));
+  const intro = world.filterChat(stripControlChars(r.str()).trim().slice(0, MAX_CHAT_TEXT_LEN));
   if (!world.allowMemoBurst(p.account.id)) return;
   const cur = p.character;
   if (cur.gender !== gender || cur.region !== region || cur.email !== email || cur.intro !== intro) {
@@ -578,10 +578,10 @@ export function handleReportPlayer(world: WorldState, session: ClientSession, r:
     return;
   }
   if (!world.allowWriteBurst(p.account.id)) return;
-  const targetName = r.remaining >= 2 ? r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_TARGET_NAME_LEN) : "";
+  const targetName = r.remaining >= 2 ? stripControlChars(r.str()).trim().slice(0, MAX_TARGET_NAME_LEN) : "";
   const reasonCode = r.remaining >= 2 ? r.u16() : r.remaining >= 1 ? r.u8() : 0;
   const subCode = r.remaining >= 1 ? r.u8() : 0;
-  const description = r.remaining >= 2 ? r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 400) : "";
+  const description = r.remaining >= 2 ? stripControlChars(r.str()).slice(0, 400) : "";
   if (r.remaining >= 1) r.u8(); // hasFlag32
   session.lastReportAt = now;
   world.setBoundedCharEntry(world.lastReportByCharId, p.character.id, now);
@@ -693,7 +693,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
       sendSystemNotice(session, "用法：/cash <正整數>");
     }
   } else if (cmd === "/notice") {
-    const cleanNotice = args.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_BROADCAST_TEXT_LEN);
+    const cleanNotice = stripControlChars(args).trim().slice(0, MAX_BROADCAST_TEXT_LEN);
     if (cleanNotice) {
       let recipients = 0;
       for (const s of world.sessions) {
@@ -717,7 +717,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
       sendSystemNotice(session, "用法：/notice <公告內容>");
     }
   } else if (cmd === "/kick") {
-    const targetNick = args.split(/\s+/)[0]?.replace(/[\x00-\x1f\x7f]/g, "").trim() ?? "";
+    const targetNick = stripControlChars(args.split(/\s+/)[0] ?? "").trim();
     if (!targetNick) {
       sendSystemNotice(session, "用法：/kick <角色暱稱>");
       return;
@@ -738,7 +738,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
     sendSystemNotice(session, `已踢出 ${targetChar.nickname}（中斷 ${kicked} 個連線）`);
   } else if (cmd === "/ban") {
     const parts = args.split(/\s+/).filter(Boolean);
-    const targetNick = parts[0]?.replace(/[\x00-\x1f\x7f]/g, "").trim() ?? "";
+    const targetNick = stripControlChars(parts[0] ?? "").trim();
     if (!targetNick) {
       sendSystemNotice(session, "用法：/ban <角色暱稱> [小時數|perm] [原因]");
       return;
@@ -765,7 +765,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
       label = `${hours} 小時`;
       reasonStartIdx = 2;
     }
-    const reason = parts.slice(reasonStartIdx).join(" ").replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120);
+    const reason = stripControlChars(parts.slice(reasonStartIdx).join(" ")).trim().slice(0, 120);
     world.db.setAccountBan(targetChar.account_id, banUntil);
     const kickMsg = reason ? `您的帳號已被 GM 封鎖（${label}）：${reason}` : `您的帳號已被 GM 封鎖（${label}）`;
     const kicked = disconnectAccountSessions(world, targetChar.account_id, kickMsg);
@@ -784,7 +784,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
     });
     sendSystemNotice(session, `已封鎖 ${targetChar.nickname}（${label}，中斷 ${kicked} 個連線）`);
   } else if (cmd === "/unban") {
-    const targetKey = args.split(/\s+/)[0]?.replace(/[\x00-\x1f\x7f]/g, "").trim() ?? "";
+    const targetKey = stripControlChars(args.split(/\s+/)[0] ?? "").trim();
     if (!targetKey) {
       sendSystemNotice(session, "用法：/unban <角色暱稱或帳號>");
       return;
@@ -812,7 +812,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
     sendSystemNotice(session, `已解除帳號 ${byAcc.username} 的封鎖`);
   } else if (cmd === "/give") {
     const parts = args.split(/\s+/).filter(Boolean);
-    const targetNick = parts[0]?.replace(/[\x00-\x1f\x7f]/g, "").trim() ?? "";
+    const targetNick = stripControlChars(parts[0] ?? "").trim();
     const itemIdRaw = parts[1] ?? "";
     const qtyRaw = parts[2];
     const daysRaw = parts[3];
@@ -912,7 +912,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
     );
   } else if (cmd === "/who") {
     const snap = world.getMetricsSnapshot();
-    const rawFilter = args.replace(/[\x00-\x1f\x7f]/g, "").trim();
+    const rawFilter = stripControlChars(args).trim();
     const filter = foldAsciiLower(rawFilter);
     const names = new Set<string>();
     for (const s of world.sessions) {
@@ -936,7 +936,7 @@ export function handleSlashCommand(world: WorldState, session: ClientSession, r:
       "GM指令：/lucci <量> /cash <量> /notice <字> /kick <暱稱> /ban <暱稱> [時|perm] [因] /unban <名> /give <暱稱> <ID> [量] [天] /who",
     );
   } else {
-    const cleanCmd = cmd.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 64);
+    const cleanCmd = stripControlChars(cmd).slice(0, 64);
     sendSystemNotice(session, `指令已接收: ${cleanCmd}`);
   }
 }

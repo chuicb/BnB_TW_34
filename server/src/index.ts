@@ -5,13 +5,14 @@
 import { collectInsecureConfigWarnings, collectLoginUdpPortWarnings, findShadowedServerConfigKeys, loadConfig, PROTOCOL_VERSION, type ServerConfig } from "./config.ts";
 import { startBnbServer } from "./server.ts";
 import { formatUrlHost, isLoopbackHost } from "./util/net.ts";
+import { errorMessage } from "./util/error.ts";
 
 let config: ServerConfig;
 try {
   config = loadConfig();
 } catch (err) {
   // Fail-fast with an actionable single-line message (no stack traces for config mistakes).
-  console.error(`Configuration error: ${err instanceof Error ? err.message : String(err)}`);
+  console.error(`Configuration error: ${errorMessage(err)}`);
   process.exit(1);
 }
 let running: Awaited<ReturnType<typeof startBnbServer>>;
@@ -19,7 +20,7 @@ try {
   running = await startBnbServer(config);
 } catch (err) {
   // startBnbServer already closed any partially bound listeners/sockets/DB (see its internal stopAll()).
-  console.error(`Startup failed: ${err instanceof Error ? err.message : String(err)}`);
+  console.error(`Startup failed: ${errorMessage(err)}`);
   process.exit(1);
 }
 
@@ -121,12 +122,12 @@ process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("unhandledRejection", (reason) => {
   running.world.logger.error("server.unhandled_rejection", {
-    error: reason instanceof Error ? reason.message : String(reason),
+    error: errorMessage(reason),
   });
 });
 process.on("uncaughtException", (err) => {
   running.world.logger.error("server.fatal_uncaught_exception", {
-    error: err instanceof Error ? err.message : String(err),
+    error: errorMessage(err),
   });
   if (!stopping) {
     stopping = true;

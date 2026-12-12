@@ -33,6 +33,7 @@ import { decodeCp950 } from "../codec/cp950.ts";
 import { crc32 } from "./crc.ts";
 import { type DeepAssetAuditResult, runDeepAssetAudit } from "./packSubformats.ts";
 import { readFileCappedSync, MAX_ASSET_FILE_BYTES, MAX_PACK_INDEX_BYTES } from "../util/file.ts";
+import { errorMessage } from "../util/error.ts";
 
 /** Hard cap for an authentic or hostile ZIP central directory (authentic .idd container has 1 entry ≈ 88 B). */
 export const MAX_ZIP_CENTRAL_DIRECTORY_BYTES = 16 * 1024 * 1024;
@@ -1362,7 +1363,7 @@ export async function inspectClientAssets(
       index = parsePackIndex(new Uint8Array(readFileCappedSync(idxPath, MAX_PACK_INDEX_BYTES, `${spec.pack}.idx`)), spec.key);
       loadedIndices[spec.pack] = index;
     } catch (err) {
-      errors.push(`${spec.pack}.idx: ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(`${spec.pack}.idx: ${errorMessage(err)}`);
       packs.push({
         pack: spec.pack,
         idxPresent: true,
@@ -1431,7 +1432,7 @@ export async function inspectClientAssets(
           try {
             rawPayloads = await readPackEntriesRaw(assetsDir, "Fx", uniqueEntries);
           } catch (err) {
-            errors.push(`Fx data (${dataSource}): ${err instanceof Error ? err.message : String(err)}`);
+            errors.push(`Fx data (${dataSource}): ${errorMessage(err)}`);
           }
         } else {
           rawPayloads = [];
@@ -1470,7 +1471,7 @@ export async function inspectClientAssets(
               mapGroups = parseMapGroup(dec).map((g) => ({ name: g.name, count: g.maps.length }));
             }
           } catch (err) {
-            errors.push(`Fx/${entry.name}: ${err instanceof Error ? err.message : String(err)}`);
+            errors.push(`Fx/${entry.name}: ${errorMessage(err)}`);
           }
         }
 
@@ -1503,7 +1504,7 @@ export async function inspectClientAssets(
             try {
               header = parseMapHeader(dec);
             } catch (err) {
-              error = err instanceof Error ? err.message : String(err);
+              error = errorMessage(err);
             }
           }
           const rec = { crc, header, error };
@@ -1608,7 +1609,7 @@ export async function inspectClientAssets(
             });
           }
         } catch (err) {
-          errors.push(`${spec.pack}/${entry.name}: ${err instanceof Error ? err.message : String(err)}`);
+          errors.push(`${spec.pack}/${entry.name}: ${errorMessage(err)}`);
         }
       }
     }

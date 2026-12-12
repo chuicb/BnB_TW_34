@@ -59,7 +59,7 @@ import {
   syncSiblingInventory,
   syncSiblingMacros,
 } from "./login.ts";
-import { codePointLength, containsControlChars, MAX_CHAT_TEXT_LEN, MAX_TARGET_NAME_LEN, TW34_NAME_MAX } from "../util/text.ts";
+import { codePointLength, containsControlChars, MAX_CHAT_TEXT_LEN, MAX_TARGET_NAME_LEN, TW34_NAME_MAX, stripControlChars } from "../util/text.ts";
 import { hasUnencodableCp950 } from "../codec/cp950.ts";
 
 /** True when a catalog item is a custom user-title ticket (`category === 36` or `role === "title_ticket"`). */
@@ -281,7 +281,7 @@ export function handleBuyShopItem(world: WorldState, session: ClientSession, r: 
   let customTitle = "";
   let guildMark = 0;
   if (isTitleTicketDef(def) && r.remaining >= 2) {
-    customTitle = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_TARGET_NAME_LEN));
+    customTitle = world.filterChat(stripControlChars(r.str()).trim().slice(0, MAX_TARGET_NAME_LEN));
   } else if (def.category === 38 && r.remaining >= 4) {
     r.u32();
   } else if (def.category === 39 && r.remaining >= 4) {
@@ -659,7 +659,7 @@ export function handleSetMacro(world: WorldState, session: ClientSession, r: Pac
   const macroSlot = r.u8();
   if (macroSlot > 7) return;
   const itemUid = r.u32();
-  const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64));
+  const text = world.filterChat(stripControlChars(r.str()).trim().slice(0, 64));
   const p = session.players[playerIdx];
   if (!p) return;
   if (!world.allowWriteBurst(p.account.id)) return;
@@ -685,7 +685,7 @@ export function handleBatchUpdateItemText(world: WorldState, session: ClientSess
   const updates: Array<{ idOrItemId: number; text: string }> = [];
   for (let i = 0; i < count && r.remaining >= 6; i++) {
     const idOrItemId = r.u32();
-    const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64));
+    const text = world.filterChat(stripControlChars(r.str()).trim().slice(0, 64));
     updates.push({ idOrItemId, text });
   }
   let textChanged = false;
@@ -768,9 +768,9 @@ export function handleSendGift(world: WorldState, session: ClientSession, r: Pac
   if (!p || r.remaining < 8) return;
   if (!world.allowWriteBurst(p.account.id)) return;
   const shopItemId = r.u32();
-  const targetName = r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64);
+  const targetName = stripControlChars(r.str()).trim().slice(0, 64);
   if (r.remaining < 2) return;
-  const giftMsg = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120));
+  const giftMsg = world.filterChat(stripControlChars(r.str()).trim().slice(0, 120));
 
   const def = world.shopItemMap.get(shopItemId);
   const target = targetName ? world.db.getCharacterByNickname(targetName) : null;
@@ -1458,7 +1458,7 @@ export function handleQueryTargetWardrobe(world: WorldState, session: ClientSess
 export function handleUpdateIntro(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (r.remaining < 3) return;
   const playerIdx = r.u8();
-  const intro = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_CHAT_TEXT_LEN));
+  const intro = world.filterChat(stripControlChars(r.str()).trim().slice(0, MAX_CHAT_TEXT_LEN));
   const p = session.players[playerIdx];
   if (!p || p.character.intro === intro) return;
   if (!world.allowMemoBurst(p.account.id)) return;

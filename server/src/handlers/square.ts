@@ -29,6 +29,8 @@ import type { ClientSession } from "../net/session.ts";
 import type { DominoState, SquarePlayerState, WorldState } from "../state/world.ts";
 import { sanitizeTwV34CharId } from "./common.ts";
 import { TW_V34_ITEM_ATTR_COUNT, TW_V34_ITEM_BOX_COUNT, isTwV34CoinRewardItem } from "./game.ts";
+import { errorMessage } from "../util/error.ts";
+import { stripControlChars } from "../util/text.ts";
 
 const SQUARE_BOMB_FUSE_MS = 2_500;
 const MAX_SQUARE_BOMBS = 256;
@@ -528,7 +530,7 @@ export function handleSquareBomb(world: WorldState, session: ClientSession, r: P
         bombId: fuseBombIdForLog,
         tileX: fuseTileX,
         tileY: fuseTileY,
-        error: err instanceof Error ? err.message : String(err),
+        error: errorMessage(err),
       });
     }
   }, SQUARE_BOMB_FUSE_MS);
@@ -647,7 +649,7 @@ export function broadcastSquareItemDrops(
 export function handleSquareBubble(world: WorldState, session: ClientSession, r: PacketReader): void {
   if (session.squareSlot < 0 || session.roomId !== null || !session.primary || r.remaining < 3) return;
   r.u8(); // sender slotIdx
-  const text = world.filterChat(r.str().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120)).trim();
+  const text = world.filterChat(stripControlChars(r.str()).slice(0, 120)).trim();
   if (!text) return;
   if (!world.allowChatBurst(session.primary.account.id)) return;
   const w = PacketWriter.withOpcode(25, 3);

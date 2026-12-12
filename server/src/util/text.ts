@@ -1,8 +1,8 @@
 /**
  * Shared caps for client-supplied text/password fields that the server accepts and re-broadcasts.
  * Every client string is additionally stripped of C0 control characters and DEL before storage or echo
- * (the inline `replace(/[\x00-\x1f\x7f]/g, "")` idiom); keeping the caps next to that idiom documents the
- * intended field widths without hiding them behind a formatter.
+ * (via `stripControlChars`, defined at the bottom of this file); keeping the caps next to that helper documents
+ * the intended field widths without hiding them behind a formatter.
  *
  * These are NOT configuration knobs — they mirror fixed TW v34 client UI field widths so overlong or
  * control-laden strings never reach sessions, SQLite rows or S->C broadcasts. Widths below were read
@@ -65,7 +65,7 @@ export function codePointLength(input: string): number {
   return n;
 }
 
-/** Shared strip rule for C0 control characters and DEL (same idiom as inline `replace(/[\x00-\x1f\x7f]/g, "")` call sites). */
+/** Strip C0 control characters and DEL from `input` — the single strip rule used by every client-text call site. */
 export function stripControlChars(input: string): string {
   return input.replace(/[\x00-\x1f\x7f]/g, "");
 }

@@ -18,6 +18,7 @@ import { DEFAULT_RATE_LIMIT_CONFIG } from "../config.ts";
 import type { WorldState } from "../state/world.ts";
 import { createLogger } from "../util/logger.ts";
 import { normIp } from "../util/net.ts";
+import { errorMessage } from "../util/error.ts";
 
 /**
  * Fallback for the standalone (world-less) path, used when the UDP helpers are exercised without a
@@ -227,7 +228,7 @@ export async function startLoginUdpProbe(
             }
             noteTrackedIps();
           } catch (err) {
-            const message = err instanceof Error ? err.message : String(err);
+            const message = errorMessage(err);
             if (world) {
               world.logger.warn("udp_probe_sweep_error", { error: message });
             } else {
@@ -540,7 +541,7 @@ export async function startUdpRelay(
       notePeerCount();
     } catch (err) {
       // A failed sweep must never take down the UDP relay listener; the next interval retries.
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errorMessage(err);
       if (world) {
         world.logger.warn("udp_relay_sweep_error", { error: message });
       } else {

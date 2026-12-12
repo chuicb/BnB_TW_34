@@ -1,3 +1,11 @@
+/**
+ * Client-facing channel table helpers.
+ *
+ * The TW v34 client (sub_65D3FB) allocates a fixed 1024-entry channel array; this module
+ * advertises the synthetic "Square" entry so the client's sub_65D050 can resolve Square
+ * stage routing, and exports the shared entry cap used to fail fast on oversized configs.
+ */
+
 import type { ChannelDef } from "../config.ts";
 import { MAX_SQUARE_PLAYER_SLOTS } from "./clientLimits.ts";
 

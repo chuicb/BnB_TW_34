@@ -41,7 +41,7 @@ import type { CharacterRow, GameDatabase } from "../db/database.ts";
 import type { ClientSession, ExchangeOffer } from "../net/session.ts";
 import { type Logger, createLogger } from "../util/logger.ts";
 import { readFileCappedSync, MAX_PACK_INDEX_BYTES } from "../util/file.ts";
-import { MAX_ROOM_PASSWORD_LEN, MAX_ROOM_TITLE_LEN } from "../util/text.ts";
+import { MAX_ROOM_PASSWORD_LEN, MAX_ROOM_TITLE_LEN, stripControlChars } from "../util/text.ts";
 
 export interface ChannelUserTallyInput {
   closed: boolean;
@@ -1546,8 +1546,8 @@ export class WorldState {
       });
     }
 
-    const cleanTitle = opts.title.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_ROOM_TITLE_LEN);
-    const cleanPassword = opts.password.replace(/[\x00-\x1f\x7f]/g, "").slice(0, MAX_ROOM_PASSWORD_LEN);
+    const cleanTitle = stripControlChars(opts.title).trim().slice(0, MAX_ROOM_TITLE_LEN);
+    const cleanPassword = stripControlChars(opts.password).slice(0, MAX_ROOM_PASSWORD_LEN);
     const roomKey = this.nextRoomKey;
     this.nextRoomKey = this.nextRoomKey >= 0x7fffffff ? 0x500001 : this.nextRoomKey + 1;
     const room: GameRoom = {
