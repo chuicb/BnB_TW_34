@@ -42,6 +42,7 @@ import type { CharacterRow, GameDatabase } from "../db/database.ts";
 import type { ClientSession, ExchangeOffer } from "../net/session.ts";
 import { type Logger, createLogger } from "../util/logger.ts";
 import { readFileCappedSync, MAX_PACK_INDEX_BYTES } from "../util/file.ts";
+import { MAX_ROOM_PASSWORD_LEN, MAX_ROOM_TITLE_LEN } from "../util/text.ts";
 
 export const AUTH_TOKEN_TTL_MS = 86_400_000; // 24 hours
 /** Hard ceiling on cached auth tokens to prevent unbounded memory growth under login floods. */
@@ -167,13 +168,6 @@ export interface RoomBomb {
   placedAt: number;
 }
 
-export interface NetSyncObject {
-  objId: number;
-  ownerSlot: number;
-  classType: number;
-  initData: Uint8Array;
-}
-
 export interface GameRoom {
   roomId: number;
   roomKey: number;
@@ -199,7 +193,6 @@ export interface GameRoom {
   timeLimitSec: number;
   nextBombId: number;
   bombs: Map<number, RoomBomb>;
-  syncObjects: Map<number, NetSyncObject>;
   activeItemBoxIds: Set<number>;
   /** Slots 0..9 (0..7 standard players, 8..9 extended slots) */
   slots: RoomSlot[];
@@ -1531,8 +1524,8 @@ export class WorldState {
       });
     }
 
-    const cleanTitle = opts.title.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 60);
-    const cleanPassword = opts.password.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 24);
+    const cleanTitle = opts.title.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_ROOM_TITLE_LEN);
+    const cleanPassword = opts.password.replace(/[\x00-\x1f\x7f]/g, "").slice(0, MAX_ROOM_PASSWORD_LEN);
     const roomKey = this.nextRoomKey;
     this.nextRoomKey = this.nextRoomKey >= 0x7fffffff ? 0x500001 : this.nextRoomKey + 1;
     const room: GameRoom = {
@@ -1558,7 +1551,6 @@ export class WorldState {
       timeLimitSec: this.config.economy.matchTimeLimitSec,
       nextBombId: 1,
       bombs: new Map(),
-      syncObjects: new Map(),
       activeItemBoxIds: new Set(),
       slots,
       matchStarted: false,

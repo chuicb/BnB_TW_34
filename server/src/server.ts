@@ -26,6 +26,7 @@ import { ClientSession, type ServiceKind, type SessionSocketData } from "./net/s
 import { startLoginUdpProbe, startUdpRelay, type UdpHandle } from "./net/udp.ts";
 import { SQUARE_RESERVATION_TTL_MS, WorldState } from "./state/world.ts";
 import { normIp } from "./util/net.ts";
+import { MAX_BROADCAST_TEXT_LEN } from "./util/text.ts";
 
 export interface RunningServer {
   config: ServerConfig;
@@ -303,7 +304,7 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
 
   const broadcastNotice = (text: string): number => {
     if (stopped) return 0;
-    const clean = text.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 240);
+    const clean = text.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, MAX_BROADCAST_TEXT_LEN);
     if (!clean) return 0;
     let delivered = 0;
     for (const s of [...world.sessions]) {

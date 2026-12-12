@@ -78,6 +78,7 @@ import {
 import { buildStackableItemIds, DEFAULT_MAPS, mergeServerCatalogs } from "../data/catalogs.ts";
 import { GameDatabase, MAX_MEMOS_PER_CHAR, MAX_U32, PERMANENT_BAN_SENTINEL_MS } from "../db/database.ts";
 import { readFileCappedSync, MAX_FONT_FILE_BYTES, MAX_PACK_INDEX_BYTES } from "../util/file.ts";
+import { MAX_MEMO_BODY_LEN, MAX_PASSWORD_LEN } from "../util/text.ts";
 
 const MAX_BAN_HOURS = 876_000; // ~100 years (prevents Date overflow / Invalid time value)
 
@@ -1782,8 +1783,8 @@ export async function runAdminCommand(
       const cleanFrom = (flags.get("from") ?? "GM").replace(/[\x00-\x1f\x7f]/g, "").trim();
       const from = (cleanFrom || "GM").slice(0, 20);
       const row = flags.has("force")
-        ? db.addMemo(ch.id, from, body.slice(0, 200))
-        : db.tryAddMemo(ch.id, from, body.slice(0, 200), maxMemosPerChar);
+        ? db.addMemo(ch.id, from, body.slice(0, MAX_MEMO_BODY_LEN))
+        : db.tryAddMemo(ch.id, from, body.slice(0, MAX_MEMO_BODY_LEN), maxMemosPerChar);
       if (!row) {
         throw new Error(`Memo inbox is full for ${ch.nickname} (limit ${maxMemosPerChar}; pass --force to override)`);
       }
@@ -1852,7 +1853,7 @@ export async function runAdminCommand(
       const username = positional[1];
       const newPw = positional[2];
       if (!username || !newPw) throw new Error("Usage: reset-password <username> <newPassword>");
-      if (newPw.length > 128) throw new Error("Password too long (max 128 characters)");
+      if (newPw.length > MAX_PASSWORD_LEN) throw new Error(`Password too long (max ${MAX_PASSWORD_LEN} characters)`);
       const acc = db.findAccountByUsername(username);
       if (!acc) throw new Error(`Account not found: ${username}`);
       await db.updatePassword(acc.id, newPw);
