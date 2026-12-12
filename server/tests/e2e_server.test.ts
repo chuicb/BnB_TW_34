@@ -11768,7 +11768,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(idxNames.has("idx_reports_created_at")).toBe(true);
       expect(idxNames.has("idx_characters_exp_wins")).toBe(true);
       expect(idxNames.has("idx_guilds_points")).toBe(true);
-      expect(idxNames.size).toBe(18);
+      expect(idxNames.has("idx_guild_requests_char_id")).toBe(true);
+      expect(idxNames.has("idx_reports_reporter_id")).toBe(true);
+      expect(idxNames.size).toBe(21);
 
       const acc = await db.createAccount("p46_banned", "secret99", "BannedP46");
       const banUntil = Date.now() + 3_600_000;
@@ -19073,7 +19075,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
                 .query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%'")
                 .get() as { c: number }
             ).c;
-            expect(idxCount).toBe(18);
+            expect(idxCount).toBe(21);
           } finally {
             migrated.close();
           }

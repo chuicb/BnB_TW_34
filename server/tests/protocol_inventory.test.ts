@@ -373,8 +373,10 @@ test("Phase 192: PACKET_PROTOCOL/00_INDEX headline facts, schema.sql and toolcha
   expect(index).toContain("| **S→C TCP Opcodes** | **332** | **332** | **0** |");
 
   // (4) schema.sql: exactly the documented 18 tables (17 domain + schema_meta) and
-  //     17 file-level CREATE INDEX statements; the 18th runtime index is created by
-  //     runMigrations() in database.ts (idx_reports_target_char_id).
+  //     19 file-level CREATE INDEX statements (17 original + #121 guild_requests.char_id /
+  //     coupon_redemptions.account_id FK-cascade support). Two more runtime indexes are created
+  //     by runMigrations() in database.ts (idx_reports_target_char_id always; idx_reports_reporter_id
+  //     guarded by hasColumn because the oldest supported legacy reports table predates the column).
   const schema = read("server/src/db/schema.sql");
   const expectedTables = [
     "accounts", "characters", "inventory", "macros", "gifts", "memos", "couples",
@@ -383,7 +385,7 @@ test("Phase 192: PACKET_PROTOCOL/00_INDEX headline facts, schema.sql and toolcha
   ];
   const tables = [...schema.matchAll(/CREATE TABLE IF NOT EXISTS ([a-z_]+)/g)].map((m) => m[1]!);
   expect(tables.slice().sort()).toEqual(expectedTables.slice().sort());
-  expect([...schema.matchAll(/CREATE INDEX IF NOT EXISTS/g)].length).toBe(17);
+  expect([...schema.matchAll(/CREATE INDEX IF NOT EXISTS/g)].length).toBe(19);
   expect(read("server/src/db/database.ts")).toContain("idx_reports_target_char_id");
 
   // (5) Bun 1.4.5 toolchain pinned consistently across package.json / Dockerfile / CI / README.
@@ -437,4 +439,62 @@ test("Phase 193: makeMultisvr parser error branches and multi-group parse path a
   w.u8(0); // trailerFlag
   const bytes = encodeSsdFile(w.toRaw(), true);
   expect(parseMultiSvrSsd(bytes)).toEqual([{ host: "210.208.92.71", port: 3838, groupIdx: 3 }]);
+});
+// FK-cascade index parity guard (#121): with `PRAGMA foreign_keys = ON` enforced connection-wide,
+// every ON DELETE CASCADE child column must be reachable by an index/PK/UNIQUE whose LEFTMOST
+// column is that FK column — otherwise every parent DELETE degenerates into a full child-table
+// scan (and `reports.reporter_id` per-reporter COUNT queries likewise full-scan).
+// This guard fails on any future schema edit that adds a CASCADE FK without a supporting index.
+test("Phase 195: every ON DELETE CASCADE FK column is leftmost in some index, PK or UNIQUE", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const schema = readFileSync(join(root, "server/src/db/schema.sql"), "utf8");
+  // Parse table bodies.
+  const tables = new Map<string, string>();
+  for (const m of schema.matchAll(/CREATE TABLE IF NOT EXISTS ([a-z_]+) \(([\s\S]*?)\n\);/g)) {
+    tables.set(m[1]!, m[2]!);
+  }
+  expect(tables.size).toBe(18);
+  // Collect leftmost columns of every explicit index, table-level UNIQUE constraint and PK.
+  const indexedLeftmost = new Map<string, Set<string>>();
+  const add = (table: string, leftmost: string) => {
+    if (!indexedLeftmost.has(table)) indexedLeftmost.set(table, new Set());
+    indexedLeftmost.get(table)!.add(leftmost);
+  };
+  for (const m of schema.matchAll(/CREATE INDEX IF NOT EXISTS [a-z_0-9]+ ON ([a-z_]+)\(([^)]*)\)/g)) {
+    add(m[1]!, m[2]!.split(",")[0]!.trim().split(/\s+/)[0]!);
+  }
+  // runMigrations() in database.ts also creates indexes (some guarded by hasColumn for legacy DBs);
+  // treat them as supporting — when the guarded column exists, the index exists.
+  const migration = readFileSync(join(root, "server/src/db/database.ts"), "utf8");
+  for (const m of migration.matchAll(/CREATE INDEX IF NOT EXISTS [a-z_0-9]+ ON ([a-z_]+)\(([^)]*)\)/g)) {
+    add(m[1]!, m[2]!.split(",")[0]!.trim().split(/\s+/)[0]!);
+  }
+  for (const [table, body] of tables) {
+    for (const m of body.matchAll(/PRIMARY KEY\(([^)]*)\)/g)) {
+      add(table, m[1]!.split(",")[0]!.trim().split(/\s+/)[0]!);
+    }
+    // Inline single-column `col ... PRIMARY KEY` shorthand (e.g. `char_id INTEGER PRIMARY KEY` in qmark_daily).
+    for (const m of body.matchAll(/^\s*([a-z_][a-z_0-9]*)\s+[A-Z][^,\n]*PRIMARY KEY/gm)) {
+      add(table, m[1]!);
+    }
+    // Table-level UNIQUE(a, b) constraints and inline single-column UNIQUE.
+    for (const m of body.matchAll(/UNIQUE\(([^)]*)\)/g)) {
+      add(table, m[1]!.split(",")[0]!.trim().split(/\s+/)[0]!);
+    }
+    // Inline `col ... UNIQUE` single-column constraints.
+    for (const m of body.matchAll(/^\s*([a-z_][a-z_0-9]*)\s+[A-Z][^,\n]*UNIQUE/gm)) {
+      add(table, m[1]!);
+    }
+  }
+  // Walk every single-column FK with ON DELETE CASCADE; each must be covered.
+  const uncovered: string[] = [];
+  for (const [table, body] of tables) {
+    for (const line of body.split("\n")) {
+      const m = /^\s*([a-z_][a-z_0-9]*)\s+(?:INTEGER|TEXT)[^,\n]*REFERENCES\s+[a-z_]+\([^)]*\)\s+ON DELETE CASCADE/.exec(line);
+      if (!m) continue;
+      const col = m[1]!;
+      if (!indexedLeftmost.get(table)?.has(col)) uncovered.push(`${table}.${col}`);
+    }
+  }
+  expect(uncovered).toEqual([]);
 });
