@@ -9,14 +9,14 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
 |---|---|
 | [Features](#features) | 協定實作、6 個網路服務、目錄與可靠性現況（逐功能對應） |
 | [Quick Start](#quick-start) | 安裝、測試、型別檢查、啟動 |
-| [Verification status](#verification-status-2026-12-12-147) | 現行測試／覆蓋率／DA:0 數值（逐輪歷史見 `../docs/AUDIT_LOG.md`） |
+| [Verification status](#verification-status-2026-12-12-148) | 現行測試／覆蓋率／DA:0 數值（逐輪歷史見 `../docs/AUDIT_LOG.md`） |
 | [Generating a Local `multisvr.ssd`](#generating-a-local-multisvrssd) | 多伺服器端點檔再生方式 |
 | [Environment Variables](#environment-variables) | 全部 `BNB_*` 變數與預設值（Docker 覆蓋標注） |
 | [Docker Deployment](#docker-deployment) | 非 root／read-only／cap_drop 部署 |
 | [GM / Admin CLI](#gm--admin-cli-srctoolsadminclits) | 線上 GM 指令與離線 asset 工具（HELP 44＝dispatch 44，`#139` 閉合） |
 | [Known integration boundaries](#known-integration-boundaries-latest-cross-check) | 已知整合邊界（金流、AI battle 獎勵、模擬客戶端限制） |
 | [Real Windows `CA.exe` Launch Prerequisites](#real-windows-caexe-launch-prerequisites) | 實機執行前置條件與冒煙清單 |
-| 文末 Phase 166–175 紀錄 | 歷史缺陷修復紀錄（最新驗證狀態見 [Verification status](#verification-status-2026-12-12-147)） |
+| 文末 Phase 166–175 紀錄 | 歷史缺陷修復紀錄（最新驗證狀態見 [Verification status](#verification-status-2026-12-12-148)） |
 
 相關文件：
 
@@ -114,28 +114,30 @@ bun test --coverage # Same suite with coverage instrumentation
 bun run start       # Launch all 6 services
 ```
 
-### Verification status (2026-12-12, `#147`)
+### Verification status (2026-12-12, `#148`)
 
-- **438 pass / 0 fail / 2,325,895 expects / 12 files** (`bun test`, freshly re-run;
-  tests live in `tests/`, 12 files ≈ 52,058 lines).
+- **442 pass / 0 fail / 2,325,908 expects / 12 files** (`bun test`, freshly re-run;
+  tests live in `tests/`, 12 files ≈ 52,107 lines; `#148` added Phase 226 guard tests in
+  `tests/defensive_branches.test.ts`).
 - **Coverage** (`bun test --coverage --coverage-reporter=lcov`, fresh `lcov` 2026-12-12):
-  **94.44 % line (23,712/25,107) / 97.19 % function (1,349/1,388)**, files = 38.
-  Uncovered lines (lcov `DA:0`) dropped from **1,476 lines / 21 files** (`#146`)
-  to **1,395 lines / 20 files** (`#147` new defensive-branch guard tests:
-  `spritePng.ts` 72→10, `session.ts` 8→0 (off the list), `catalogs.ts` 2→1,
-  `smokeProbe.ts` 57→47).
-- **Live smoke** (fresh temporary instance, ports `33990`-`33995`, metrics `33996`, 2026-12-12):
+  **94.43 % line (23,722/25,120) / 97.13 % function (1,352/1,392)**, files = 38.
+  Uncovered lines (lcov `DA:0`) moved from **1,395 lines / 20 files** (`#147`)
+  to **1,398 lines / 20 files** (`#148`; `LF` 25,107→25,120 and `LH` 23,712→23,722 —
+  the +3 uncovered lines are the world-less `udp.ts` socket-error/sweep arms, which the
+  stub-world UDP tests do not route to).
+- **Live smoke** (fresh temporary instance, ports `34990`-`34995`, metrics `34996`, 2026-12-12):
   7/7 PASS — UDP `030002b3`, 4×TCP `ver=34` (`ssdSync=[192,2,1,51]`), channel/shop/square `ver=0/34`,
   anon `/metrics` **401**, Bearer prom exactly **43** `# TYPE`, `/health` 200 (36 B);
   clean SIGTERM; temporary DB `0600` deleted.
-- src LOC **36,907** (39 files); test LOC **52,058**.
+- src LOC **36,958** (39 files; `#148` changed src — metrics / S→C 12 tally aggregation,
+  shared-logger bypass fixes, input-sanitization defense-in-depth); test LOC **52,107**.
 - The remaining uncovered lines are the `adminCli.ts` console surface (377),
   pack/subformat binary parsers and handler defensive arms that need real client
   assets or live sockets; see the "逐輪稽核" tables in
   [`../docs/AUDIT_LOG.md`](../docs/AUDIT_LOG.md) for per-round evidence,
   smoke results and CI runs (full history: `#129` 312/79,094 → `#130` 313/79,097 →
   `#131` 314/79,105 → `#132` 315/79,125 → `#133` 316/79,164 → `#134` 317/79,172 →
-  `#136`–`#146` 318–331 pass … → `#147` 438 pass).
+  `#136`–`#146` 318–331 pass … → `#147` 438 pass → `#148` 442 pass).
 
 ### Square safety and known interoperability caveat
 

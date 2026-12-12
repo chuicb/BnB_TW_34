@@ -1,11 +1,11 @@
 # TW v34 伺服器缺口與硬編碼盤點（Phase 166–177）
 
-> **本文件怎麼讀**（2026-12-12 `#147` 整理）
+> **本文件怎麼讀**（2026-12-12 `#148` 整理）
 >
-> - 本文件為 Phase 166–177「缺口與硬編碼盤點」**主體**（§範圍與結論、§逐項追蹤 38 項審查清單、§Phase 166–177 驗證、§後續完成條件）。逐輪「同題再驗」歷史紀錄（第九輪 2026-12-11 → 第六十九輪 `#147`）已整體移至 [`AUDIT_LOG.md`](./AUDIT_LOG.md) §C（最新一輪在該檔最底）。
-> - **現行狀態先看這裡**（`#147`，2026-12-12）：`bun test` **438 pass／0 fail／2,325,895 expects／12 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）**94.44% line（23,712/25,107）／97.19% function（1,349/1,388）／files＝38**；lcov `DA:0` **1,395 行／20 檔**；src **36,907 行／39 檔**；test LOC **52,058**。
+> - 本文件為 Phase 166–177「缺口與硬編碼盤點」**主體**（§範圍與結論、§逐項追蹤 38 項審查清單、§Phase 166–177 驗證、§後續完成條件）。逐輪「同題再驗」歷史紀錄（第九輪 2026-12-11 → 第七十輪 `#148`）已整體移至 [`AUDIT_LOG.md`](./AUDIT_LOG.md) §C（最新一輪在該檔最底）。
+> - **現行狀態先看這裡**（`#148`，2026-12-12）：`bun test` **442 pass／0 fail／2,325,908 expects／12 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）**94.43% line（23,722/25,120）／97.13% function（1,352/1,392）／files＝38**；lcov `DA:0` **1,398 行／20 檔**；src **36,958 行／39 檔**；test LOC **52,107**。
 > - 現行值總覽見 `docs/EXHAUSTIVE_INVENTORY.md` 統計總覽／§H；歷輪數值（測試數／coverage／冒煙埠／CI run）以 `AUDIT_LOG.md` 各輪段落內紀錄為準（歷史值）。
-> - 本輪（`#147`）另發 `docs` 重組：README／server README 改寫、`docs/*` CJK 句界重排、新增閱讀指引與 `docs/AUDIT_LOG.md` 逐輪戳記彙編（`FINAL_AUDIT_REPORT.md` 頂部戳記 → §A、`packets/09` 現行數值覆核戳記 → §B）——**零 src 變更**。
+> - 本輪（`#148`）另發全庫「未知／有疑慮／硬編碼／缺失未實作」總查＋修正：metrics／S→C 12 逐頻道 `O(channels×sessions)` 全表掃描消除（改單次 `tallyChannelUsers` 聚合）、裸 `console.warn` logger 繞過修正（`net/udp.ts`／`config.ts`，經 shared `createLogger`、`BNB_LOG_FORMAT` 現讀現用）、`S→C` log event 正規化 snake_case、room join 密碼與 create 同一正規化、market／guild keyword 去 C0/DEL 控制字元、coupon code 含控制字元直接拒（不 strip-then-match）、新增共享 `stripControlChars`／`containsControlChars`（`util/text.ts`）、新增 Phase 226 守衛（`defensive_branches.test.ts` +4 例）——實機冒煙 7/7 PASS（ports `34990`-`34995`／metrics `34996`）。
 
 ## 範圍與結論
 
@@ -162,9 +162,9 @@
 3. AI 特殊獎勵與原版目錄需先確定可信內容／得獎規則；不以任意發幣或假商品填補空缺。
 4. 若要求公開多人營運等級反作弊與可用性，另行設計權威戰鬥、負載／復原測試，不把事件轉送層誤標為完整模擬器。
 
-## 逐輪再驗紀錄（#108–#147）
+## 逐輪再驗紀錄（#108–#148）
 
-歷次逐輪再驗完整段落（第九輪 2026-12-11 → 第六十九輪 2026-12-12 `#147`）已整體移至
-[`AUDIT_LOG.md`](./AUDIT_LOG.md) §C；最新一輪為 `#147` 第六十九輪（2026-12-12）。
+歷次逐輪再驗完整段落（第九輪 2026-12-11 → 第七十輪 2026-12-12 `#148`）已整體移至
+[`AUDIT_LOG.md`](./AUDIT_LOG.md) §C；最新一輪為 `#148` 第七十輪（2026-12-12）。
 現行驗證數值見 [`README.md`](../README.md) 現況段與
 [`docs/EXHAUSTIVE_INVENTORY.md`](./EXHAUSTIVE_INVENTORY.md) 統計總覽／§H。

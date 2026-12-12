@@ -8,12 +8,13 @@
 >
 > 遷移時僅做下列機械調整：① 段落原樣搬入並依層級降一級標題（`##`→`###`、`###`→`####`）；② 指代「再驗／逐輪／戳記」內容之路徑改寫為本檔（`docs/SERVER_AUDIT.md` → `docs/AUDIT_LOG.md`）——指向 `SERVER_AUDIT.md` **逐項追蹤主體**與 `docs/EXHAUSTIVE_INVENTORY.md` 之引用則維持原指向；③ 每段加索引標頭（`### #NNN（日期）`）與目錄錨點。**除此之外，戳記與再驗內文一字未動。** 內文中的「本文件」「本報告」「上段」等指代語，皆指遷出前的原檔語境（即遷出前之 `FINAL_AUDIT_REPORT.md`／`packets/09`／`SERVER_AUDIT.md`）。
 >
-> 現行值速覽：`bun test` **438 pass／0 fail／2,325,895 expects／12 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）**94.44% line／97.19% function／files＝38**。權威總覽見 [`docs/EXHAUSTIVE_INVENTORY.md`](./EXHAUSTIVE_INVENTORY.md) 統計總覽與 §H；盤點主體 §A–§I 同頁；#147 補測明細見該檔 §G 末列、`README.md` 現況段與 [`docs/SERVER_AUDIT.md`](./SERVER_AUDIT.md) 逐項追蹤。
+> 現行值速覽：`bun test` **442 pass／0 fail／2,325,908 expects／12 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）**94.43% line（23,722/25,120）／97.13% function（1,352/1,392）／files＝38**。權威總覽見 [`docs/EXHAUSTIVE_INVENTORY.md`](./EXHAUSTIVE_INVENTORY.md) 統計總覽與 §H；盤點主體 §A–§I 同頁；#148 修正明細見該檔 §G 末列、`README.md` 現況段與 [`docs/SERVER_AUDIT.md`](./SERVER_AUDIT.md) 逐項追蹤。
 
 ## 目錄
 
 ### A. `FINAL_AUDIT_REPORT.md` 戳記（新→舊）
 
+- [#148（2026-12-12）](#1482026-12-12)
 - [#147（2026-12-12）](#1472026-12-12)
 - [第六十八輪（2026-12-12）](#第六十八輪2026-12-12)
 - [第六十七輪（2026-12-12）](#第六十七輪2026-12-12)
@@ -80,6 +81,7 @@
 
 ### B. `docs/packets/09_SERVER_ARCHITECTURE_NOTES.md` 戳記（新→舊）
 
+- [#148（2026-12-12）](#1482026-12-12-1)
 - [#147（2026-12-12）](#1472026-12-12-1)
 - [B-01（2026-12-10）](#b-012026-12-10)
 - [#82（2026-12-11）](#822026-12-11)
@@ -213,10 +215,15 @@
 - [第六十七輪 README env 表↔src DEFAULT_* 三方核對＋docs § 交叉引用機械對帳（2026-12-12 本輪；`#145`）](#第六十七輪-readme-env-表src-default_-三方核對docs--交叉引用機械對帳2026-12-12-本輪145)
 - [第六十八輪 DB schema↔查詢↔索引覆蓋盤點（`#146`）](#第六十八輪-db-schema查詢索引覆蓋盤點146)
 - [第六十九輪 DA:0 行枚舉分類＋覆蓋率補測＋docs 重組（`#147`）](#第六十九輪-da0-行枚舉分類覆蓋率補測docs-重組147)
+- [第七十輪 全庫未知／疑慮／硬編碼／缺失未實作總查（`#148`）](#第七十輪-全庫未知疑慮硬編碼缺失未實作總查148)
 
 ---
 
 ## A. `FINAL_AUDIT_REPORT.md` 戳記
+
+### #148（2026-12-12）
+
+> **2026-12-12 第七十輪 全庫「未知／有疑慮／硬編碼／缺失未實作」總查（`#148`，超越下文各歷史戳記）：** 使用者再次指示同題盤點。**新角度＝機械式全庫掃描＋逐檔人工分類（控制字元 strip 覆蓋率 119 呼叫點／`as any`／`@ts-ignore`／`Math.random`／TODO/FIXME／硬編碼 IP／`Number()`／`parseInt` radix／動態 RegExp／LIKE wildcard／BigInt→Number／logger 繞路徑／metrics 暴露面／inventory 上限），發現可修項全數實作。** **處理**：① **效能缺陷已修**：`WorldState.getMetricsSnapshot()` 原對每個 advertised channel 呼叫一次 `countChannelUsers()`（O(channels×sessions)，1024 ch×2048 sess ≈ 2M 迭代／scrape）——新增 `tallyChannelUsers()` 單次聚合、兩處改用（`getMetricsSnapshot`／`sendChannelUserCounts`，後者連帶消除 per-loop `countSquarePlayers()` 重複掃描）。② **logger 繞過已修**：`net/udp.ts`（4 處 `console.warn(JSON.stringify…)`）與 `config.ts`（手刻 JSON warn、不消毒控制字元）改經 shared `createLogger`（`BNB_LOG_FORMAT` 現讀現用；控制字元消毒；與 phase 93 測試行為一致）；`server.ts` log event 正規化 snake_case（`map_tile_grids_loaded`）。③ **缺失／防禦縱深已補**：`tryReadPasswordJoin` 與 create 同一正規化（消除 join 側 control-char 永遠配不到 stored password 的邊界）；market／guild keyword 去 C0/DEL 控制字元（`stripControlChars` 共享 helper）；coupon code 含控制字元直接回 `NotFound(6)`（**不** strip-then-match，避免兌換到「不同」coupon）；新增 `stripControlChars`／`containsControlChars`（`util/text.ts`）。④ **查證為安全（零變更，僅記錄）**：coupon/gift/market/gacha/purchase/exchange 全部 add-path 已有 `maxInventoryItems` 上限；`reclaimExpiredMarketListings`／cancel give-back 路徑刻意不擋（不得毀玩家物品）；LIKE 全部 `escapeLike`＋`ESCAPE '\'`；動態 RegExp 僅 chat filter（全跳脫＋512 詞/32Ki 上限）；`Number()` 全部 `^\d+$`／`/^-?\d+$/` 守衛或拒絕式驗證；`shop.ts` resell BigInt→Number 已有 `MAX_U32` 預檢；`adminCli requireInt` 有 safe-integer 檢查；IPv4 parser 有 regex＋range 檢查；`as any`／`@ts-ignore`／`Math.random`／TODO 全 **0**（且有 inventory 守衛測試）；索引 IP 皆為 RFC1918 文件範例；`.env.example` 為唯一 env 範本、0 個 secrets；metrics 只輸出數值、`/metrics` Bearer 有 timingSafeEqual；`sessionsByAuthKey` 有界且有 unindex 清理。⑤ **`tsc --noEmit` 0 錯誤**；**`bun test` 全新重跑 442 pass／0 fail／2,325,908 expects／12 檔**；coverage（lcov 重生）**94.43% line（23,722/25,120）／97.13% function（1,352/1,392）／files＝38**（DA:0 1,395→1,398 行／20 檔，`udp.ts` 37→40——+3 未覆蓋行為 world-less socket-error/sweep 防禦臂）；src LOC **36,958**（39 檔）／test LOC **52,107**；**新增 Phase 226 守衛**（`defensive_branches.test.ts` +4 例）。**實機冒煙 7/7 PASS**（ports `34990`-`34995`／metrics `34996`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`；SIGTERM 乾淨停機、埠全關閉、臨時 DB `0600` 已刪）。**未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端／官方 SSO／金流／Docker daemon——與 `docs/EXHAUSTIVE_INVENTORY.md` §I 相同。**CI**：commit `93b4d43`（11 files／+131−31）→ **CI run 48984353975 success**。**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #148 戳、本文件 #148 段／§A／§B／§C／§I 更正、`EXHAUSTIVE_INVENTORY` #148 row／§H 測試列／§I-2 e2e 行數。
 
 ### #147（2026-12-12）
 
@@ -1521,6 +1528,10 @@
 ---
 
 ## B. `docs/packets/09_SERVER_ARCHITECTURE_NOTES.md` 戳記
+
+### #148（2026-12-12）
+
+> **2026-12-12 第七十輪 `#148`（超越下文各歷史戳記）：** 全庫未知／有疑慮／硬編碼／缺失總查——① `getMetricsSnapshot()`／`sendChannelUserCounts` 由 O(channels×sessions) 改單次 `tallyChannelUsers()` 聚合（1024 chan × 2048 sess 場景 ≈ 2M→2K 次謂詞）；② `net/udp.ts`／`config.ts` 裸 `console.warn` 改經 shared `createLogger`（控制字元消毒、`BNB_LOG_FORMAT` 現讀現用）；③ room join 密碼與 create 同一正規化；market／guild keyword 去控制字元；coupon code 含控制字元直接 `NotFound(6)`；新增 `stripControlChars`／`containsControlChars`（`util/text.ts`）；`server.ts` log event 正規化 snake_case。**驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **442 pass／0 fail／2,325,908 expects／12 檔**；coverage（lcov 重生）**94.43% line（23,722/25,120）／97.13% function（1,352/1,392）／files＝38**；DA:0 **1,398 行／20 檔**；src LOC **36,958**（本輪有 src 變更）／test LOC **52,107**。SQLite 口徑不變：**18 表／20 個 file-level `CREATE INDEX`／22 個執行期 `idx_*`**。**實機冒煙 7/7 PASS**（全新臨時實例 ports `34990`-`34995`／metrics `34996`，2026-12-12）。**CI**：commit `93b4d43` → **CI run 48984353975 success**。
 
 ### #147（2026-12-12）
 
@@ -4552,3 +4563,27 @@ server，完畢後再確認是否真的完整且無誤無疑慮並做整理」�
 **文件同步**：README／`server/README.md` 現況段改寫（僅現行值＋連結）、
 FINAL_AUDIT_REPORT／`packets/09` 新增 #147 戳、`EXHAUSTIVE_INVENTORY`
 #147 row／§H 測試列／§I-2 e2e 行數、本文件 #147 段。
+
+---
+
+### 第七十輪 全庫未知／疑慮／硬編碼／缺失未實作總查（`#148`）
+
+**背景**：使用者再次指示同題盤點（「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分；竭盡所能把它們全都徹底弄清楚並仔細實作完整；完畢後再確認是否真的完整且無誤無疑慮並做整理」）。**新角度＝控制字元 strip 覆蓋率（全 `r.str()`／`r.encStr(` 呼叫點 119 個）、metrics/Prometheus 暴露面、60+ 個裸 `r.str()` 呼叫點逐一人工分類、BigInt→Number／`Number()`／`parseInt` radix／LIKE wildcard／動態 RegExp／logger 繞過／inventory add-path 上限、`as any`／`@ts-ignore`／`Math.random`／TODO 機械掃描。**
+
+- **① 機械掃描結果（全 0 或已裁定）**：`parseInt` 全帶 radix；`Date.parse` 無解析使用者字串（全 ms 時間戳）；`as any`／`@ts-ignore`／`@ts-expect-error` **0**（且 `protocol_inventory` 守衛測試禁新增）；`Math.random` **0**；TODO/FIXME/HACK/XXX **0**（唯一命中 `deltaToDominoDir` 假陽性）；IP 字面值全為 RFC1918 文件範例（`makeMultisvr`／`smokeProbe` help）與 loopback；無 child_process／eval／new Function；`.env.example` 為唯一 env 範本、0 secrets；`git ls-files` 敏感樣式 **0**；`sessionsByAuthKey`／`authTokens`／UDP peer 表皆有上限與 unindex 清理；LIKE 全部 `escapeLike`＋`ESCAPE '\'`（market／guild search／guild member）；動態 RegExp 僅 chat filter（`[.*+?^${}()|[\]\\]` 全跳脫＋`MAX_CHAT_FILTER_TERMS=512`／`MAX_CHAT_FILTER_TOTAL_CHARS=32Ki` 雙上限——無 ReDoS）；`metrics` 僅輸出數值（counters/gauges）、`/metrics` Bearer 以 `timingSafeEqual`＋SHA-256 digest 比對、method allowlist、`no-store`／`nosniff`；`formatPrometheusMetrics()` 無使用者字串、無標籤注入。
+- **② 逐一人工分類 119 個裸字串呼叫點**：大多數比對對象為已驗證過的 stored 值（`resolveSessionPlayerByNick` 走 ASCII 折疊比對＋fail-closed fallback、`getCharacterByNickname`／`findGuildMemberByNickname`／`searchGuilds`／`approveGuildRequest` 皆參數化查詢——查不到即拒、拒絕即安全）、註冊 id 有 `[\x00-\x1f\x7f]` regex 拒絕、密碼走 Argon2id 雜湊或 `foldAsciiLower` 比對（任意位元組皆合法）、create-room title/password 有 inline `filterChat+strip+slice`——全屬 fail-closed 或拒絕式驗證。**真正需實作的僅 5 類**（見 ③）。
+- **③ 已實作修正（7 項）**：
+  1. **`world.ts`（效能／正確性）**：`getMetricsSnapshot()` 原每 advertised channel 掃一遍全部 sessions（`countChannelUsers`），且 Square 頻道重複計算 `countSquarePlayers()`——新增 `tallyChannelUsers()` 單次 O(sessions) 聚合（`Map<channelId, players>`，謂詞：`!closed && service==="channel" && isAuthenticated && channelId>0`），`getMetricsSnapshot()`／`countChannelUsers()`／`sendChannelUserCounts()` 全部改用；`sendChannelUserCounts` 另將 `countSquarePlayers()` 提升出迴圈。1024 chan × 2048 sess worst-case 自 ~2M 次謂詞降至 1 次掃描。
+  2. **`net/udp.ts`（logger 繞過×4）**：`udp_probe_socket_error`／`udp_probe_sweep_error`／`udp_relay_socket_error`／`udp_relay_sweep_error` 之 `console.warn(JSON.stringify(...))` 改經 shared `createLogger`（world-less 路徑，`BNB_LOG_FORMAT` 現讀現用）——保留 `world.logger` 優先序不變。
+  3. **`config.ts`（logger 繞過×1）**：`warnConfig` 手刻 JSON（不消毒控制字元、無 circular 保護）改經 `createLogger(...).warn(event, {...fields, message})`——`Phase 93` 測試（`config.invalid_env` JSON lines）行為不變（fresh logger per call 現讀 `BNB_LOG_FORMAT`）。
+  4. **`server.ts`**：`log.info("Loaded authoritative map tile grids")` → `map_tile_grids_loaded`（snake_case 一致性）。
+  5. **`room.ts`（`tryReadPasswordJoin`）**：join 側密碼未 strip——stored 密碼於 create 時已 `stripControlChars+slice(0, MAX_ROOM_PASSWORD_LEN)`，join 側含控制字元者永遠配不到（fail-closed 但不透明）——改為與 create **同一正規化**（`stripControlChars`＋slice），兩路徑位元組序列一致。
+  6. **輸入消毒共享 helper（`util/text.ts`）**：新增 `stripControlChars`（去 C0/DEL，保留其餘）與 `containsControlChars`（REJECT 用）——market `rawKeyword`／guild search keyword／guild member search keyword 改用（query 消毒，行為僅影響控制字元）。
+  7. **coupon code（`shop.ts`）**：`containsControlChars(code)` → 直接回 `NotFound(6)`（**不** strip-then-match——避免 `"abc\x00def"` 兌換到 coupon `"abcdef"`）；與空碼路徑相同處理。
+- **④ 刻意保留／已查證安全（零變更）**：give-back 路徑（market reclaim/cancel/adminCancel/`buyMarketListing` 前 reclaim）不受 `maxInventoryItems` 限制（不得毀玩家物品）；全部 add-path（shop 購買／gacha／彩蛋／禮物領取／coupon 兌換／market 購買／exchange 事務后檢查）皆有上限；`Number()` 全部有 `^\d+$` 或 safe-integer 守衛；`sumClaimableMarketLucci` BigInt 累加＋分批（不溢位）；`database.ts` `Number(total)` 已有 `exceedsU32` 預檢；`adminCli.ts:367` `Number` 有 `/^[+-]?\d+$/`＋`isSafeInteger`；`IPv4` parser 有 regex＋range；`parseBoolEnv/parseIntEnv/parseFloatEnv` 全拒絕式；`name` 欄位 DB 為 SQLite TEXT（無 byte 截斷問題）；`renameCharacter` 雙層驗證（handler＋DB）；`AUTH_TOKEN`／UDP PPS 追蹤表有 TTL＋上限＋NTP clock-jump 防護（#109/#110）；`sendFullInventory` 有 `MAX_RX_PACKET_LEN` 預算裁剪＋`inventory.truncated` 告警；`getInventory` 讀取 `LIMIT 5000` 硬上限。
+- **⑤ 新增測試（Phase 226，`defensive_branches.test.ts` +4 例）**：`tallyChannelUsers` 謂詞（closed／login／shop／square／未認證／channelId<=0／多人 2P 計數／跨頻道聚合）×2、`stripControlChars`（CJK 保留、C0/DEL 去除）、`containsControlChars`。**`tsc --noEmit` 0 錯誤**；**`bun test` 全新重跑 442 pass／0 fail／2,325,908 expects／12 檔**；coverage（lcov 重生）**94.43% line（23,722/25,120）／97.13% function（1,352/1,392）／files＝38**；DA:0 **1,398 行／20 檔**（`udp.ts` 37→40：world-less socket-error/sweep 臂，stub-world UDP 測試不觸及）；src LOC **36,958**／test LOC **52,107**；**實機冒煙 7/7 PASS**（全新臨時實例 ports `34990`-`34995`／metrics `34996`：UDP `030002b3`、4×TCP ver=34（login ssdSync `[192,2,1,51]`）、channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer `/metrics?format=prom` 恰 **43** `# TYPE`、`/health` 200（36 B）；SIGTERM 乾淨停機、埠全關、臨時 DB `0600` 已刪）。未驗證 Windows 實機 CA.exe、官方 SSO／金流、Docker daemon——與 §I 相同，不宣稱。
+
+**結論：2 項效能缺陷已修（O(C×S)→O(S)）；5 項 logger 繞過已統一至 shared logger；3 項防禦縱深缺口已補（room-pwd join 正規化／keyword 消毒／coupon REJECT）；0 協定變更、0 行為變更（除控制字元邊界）。** **CI**：commit `93b4d43`（11 files／+131−31）→ **CI run 48984353975 success**（`#148`）。
+
+**文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #148 戳、
+本文件 #148 段（§A／§B／§C／現行值速覽／目錄）、`EXHAUSTIVE_INVENTORY` #148 row／§H 測試列／§I-2 e2e 行數。
