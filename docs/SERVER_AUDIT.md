@@ -832,6 +832,6 @@
 - **⑦ 工作樹無散落工件**：`git status --ignored` 僅 ignored 目錄 `server/coverage/`（1.1 M）＋`server/node_modules/`（47 M）；#142 之 570 張地圖渲染未落入樹內；`server/data/` 僅追蹤之 `multisvr.local.ssd`；/tmp 本輪暫存已清除。
 - **⑧ 全新實跑**：`tsc --noEmit` **0 錯誤**；`bun test` **331 pass／0 fail／2,325,321 expects／5 檔**；audit.py **17 files／1,145 rows／0 broken links**。
 - **⑨ 實機冒煙 7/7 PASS**（全新臨時實例 ports `29990`-`29995`／metrics `30000`；UDP `030002b3`、4×TCP ver=34（login ssdSync `[192,2,1,51]`）、channel/shop/square ver=0/34、anon `/metrics` **401**、Bearer `/metrics?format=prom` 恰 **43** `# TYPE`、`/health` 200（36 B）；SIGTERM 乾淨停機；DB `0600`；臨時 DB 已刪）。
-- **結論：0 真缺陷、src 零變更、test 零變更**。**未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe E2E／官方 SSO／金流／Docker daemon／官方營運資料／GameGuard——與 §I 相同。**CI**：commit 待回填。
+- **結論：0 真缺陷、src 零變更、test 零變更**。**未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe E2E／官方 SSO／金流／Docker daemon／官方營運資料／GameGuard——與 §I 相同。**CI**：commit `fc8f450`（7 files／+29−10）→ **CI run 48966307052 success**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #144 戳、`EXHAUSTIVE_INVENTORY` #144 row／行 5／§H 測試列。
