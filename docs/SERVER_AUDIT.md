@@ -369,4 +369,4 @@
 - **⑤ 實機冒煙 7/7 PASS**（全新臨時實例 ports `18730-18735`／metrics `18790`）：UDP `030002b3`；4×TCP ver=34；anon `/health` **36 B**；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`；`bnb_udp_probe_tracked_ips 1`／`bnb_udp_relay_peers 0`／probe replies `1`／malformed `0`；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪；DB `0600`。
 - **⑥ 驗證**：`tsc --noEmit` **0 錯誤**；`bun test` **305 pass / 0 fail / 78,950 expects / 4 檔**（+3 tests／+8 expects）；coverage（lcov 重測）**92.91% line / 96.10% function**（23,311/25,089；files=37；functions 1,331/1,385）；`net/udp.ts` **89.2% line（307/344）／90.9% function（20/22）**；src LOC **36,843**／test LOC **49,169**（e2e 46,613 行）；markdown 表格 **1,118 rows / 0 issues**；本地連結 **0 斷鏈**。
 - **⑦ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon 實建、官方營運資料／`filterstr.ssd` 簽章、GameGuard——與 §I 相同。
-- **⑧ CI**：run id 補記於下方戳記（push 後輪詢確認 success；若前一輪未綠，先修復再補記）。
+- **⑧ CI**：run `48902988217`（commit `f505158`，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（`build-and-test` 全綠）。
