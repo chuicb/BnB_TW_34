@@ -952,3 +952,106 @@ test("Phase 206: router switch has no duplicate case labels and no out-of-range 
   expect(extractCases("switch (x) {\n  case \"a\": return;\n  case 9: return;\n  default: return;\n}")).toEqual([9]);
   expect(Math.max(...extractCases("case 0: return;\ncase 394: return;"))).toBe(394);
 });
+
+// Cross-service opcode-scope guard: `src/handlers/router.ts` gates every C->S opcode through
+// `isOpcodeAllowedForService` + PRE_AUTH before the switch. A regression here (dead case,
+// LOGIN_ONLY leaking ont​o non-login services, SQUARE_ONLY leaking into login, or a pre-auth
+// opcode without a switch branch) would mean handlers silently unreachable or reachable in the
+// wrong pre-auth context — none of which the compiler can see. Re-derives the four sets and the
+// case list from router.ts text and locks the closure properties.
+test("Phase 207: router cross-service opcode scope is closed (no dead cases; LOGIN/SQUARE disjoint; pre-auth ⊆ switch)", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const routerPath = join(root, "server", "src", "handlers", "router.ts");
+  const source = readFileSync(routerPath, "utf8");
+  const parseNumberSet = (name: string): Set<number> => {
+    const m = source.match(new RegExp(`${name}\\s*=\\s*new Set\\(\\[([^\\]]+)\\]\\)`));
+    expect(m, `router.ts must declare ${name}`).not.toBeNull();
+    return new Set([...m![1]!.matchAll(/\d+/g)].map((mm) => Number(mm[0])));
+  };
+  const parseCases = (text: string): number[] =>
+    [...text.matchAll(/^\s*case\s+(\d+)\s*:/gm)].map((m) => Number(m[1]!));
+  const PRE_AUTH = parseNumberSet("PRE_AUTH_OPCODES");
+  const LOGIN_SERVICE = parseNumberSet("LOGIN_SERVICE_OPCODES");
+  const LOGIN_ONLY = parseNumberSet("LOGIN_ONLY_OPCODES");
+  const SQUARE_ONLY = parseNumberSet("SQUARE_ONLY_OPCODES");
+  const cases = parseCases(source);
+  const caseSet = new Set(cases);
+  const serviceAllows = (service: string, op: number): boolean => {
+    if (service === "login") return LOGIN_SERVICE.has(op);
+    if (LOGIN_ONLY.has(op)) return false;
+    if (service === "channel") return op !== 37 && !SQUARE_ONLY.has(op);
+    if (service === "shop") {
+      if (op === 388 || op === 389 || SQUARE_ONLY.has(op)) return false;
+      if (op >= 74 && op <= 199 && op !== 105 && op !== 106) return false;
+      return true;
+    }
+    if (service === "square") {
+      if (op === 37 || op === 388) return false;
+      if (op >= 74 && op <= 199 && op !== 76 && op !== 105 && op !== 106) return false;
+      return true;
+    }
+    return false;
+  };
+  const SERVICES = ["login", "channel", "shop", "square"] as const;
+
+  // (a) No dead case: every switch branch is reachable on at least one service.
+  const dead = [...new Set(cases)].filter((op) => !SERVICES.some((s) => serviceAllows(s, op)));
+  expect(dead, "router case reachable on NO service (unreachable handler)").toEqual([]);
+
+  // (b) LOGIN_ONLY is a strict subset of what the login service accepts (else blocked-vs-accepted mismatch).
+  for (const op of LOGIN_ONLY) expect(LOGIN_SERVICE.has(op), `LOGIN_ONLY ${op} not accepted by login service`).toBe(true);
+
+  // (c) Square-only opcodes must never be accepted by the login service (handoff separation).
+  for (const op of SQUARE_ONLY) expect(LOGIN_SERVICE.has(op), `square-only ${op} accepted on login`).toBe(false);
+
+  // (d) Every pre-auth opcode has a switch branch (no pre-auth dead-ends that silently return).
+  for (const op of PRE_AUTH) expect(caseSet.has(op), `PRE_AUTH ${op} lacks a switch case`).toBe(true);
+
+  // (e) Every LOGIN_ONLY and SQUARE_ONLY opcode has a switch branch (nothing advertised but unhandled).
+  for (const op of LOGIN_ONLY) expect(caseSet.has(op), `LOGIN_ONLY ${op} unhandled`).toBe(true);
+  for (const op of SQUARE_ONLY) expect(caseSet.has(op), `SQUARE_ONLY ${op} unhandled`).toBe(true);
+
+  // (f) Pre-auth login-credential opcodes are exactly the ones blocked off non-login services.
+  for (const op of [2, 3, 4, 31, 34, 35]) expect(LOGIN_ONLY.has(op), `login credential opcode ${op} not in LOGIN_ONLY`).toBe(true);
+
+  // (g) Implementation fidelity: the TS gate in router.ts must still contain the exact per-service
+  //     allow-list logic (a drifted implementation is exactly what this guard exists to catch).
+  const fidelitySnippets = [
+    'if (service === "login") return LOGIN_SERVICE_OPCODES.has(opcode);',
+    'if (LOGIN_ONLY_OPCODES.has(opcode)) return false;',
+    'if (service === "channel") return opcode !== 37 && !SQUARE_ONLY_OPCODES.has(opcode);',
+    'if (opcode === 388 || opcode === 389 || SQUARE_ONLY_OPCODES.has(opcode)) return false;',
+    'if (opcode >= 74 && opcode <= 199 && opcode !== 105 && opcode !== 106) return false;',
+    'if (opcode === 37 || opcode === 388) return false;',
+    'if (opcode >= 74 && opcode <= 199 && opcode !== 76 && opcode !== 105 && opcode !== 106) return false;',
+    'if (!session.isAuthenticated && !PRE_AUTH_OPCODES.has(opcode)) {',
+    'if (!isOpcodeAllowedForService(session.service, opcode)) {',
+  ];
+  for (const snippet of fidelitySnippets) {
+    expect(source.includes(snippet), `router.ts drift: missing gate snippet ${snippet.slice(0, 60)}`).toBe(true);
+  }
+
+  // Anti-vacuous negative controls: the re-derived gate must reproduce the exact per-service semantics.
+  expect(serviceAllows("login", 2), "login accepts credential opcode 2").toBe(true);
+  expect(serviceAllows("channel", 2), "channel rejects login-credential opcode 2").toBe(false);
+  expect(serviceAllows("shop", 2), "shop rejects login-credential opcode 2").toBe(false);
+  expect(serviceAllows("square", 2), "square rejects login-credential opcode 2").toBe(false);
+  expect(serviceAllows("channel", 37), "channel blocks shop handoff 37").toBe(false);
+  expect(serviceAllows("shop", 37), "shop accepts token-handoff 37").toBe(true);
+  expect(serviceAllows("square", 37), "square blocks handoff 37").toBe(false);
+  expect(serviceAllows("square", 76), "square accepts PK room join 76").toBe(true);
+  expect(serviceAllows("square", 74), "square blocks battle gameplay 74").toBe(false);
+  expect(serviceAllows("shop", 76), "shop blocks 74..199 except 105/106").toBe(false);
+  expect(serviceAllows("shop", 105), "shop accepts common 105").toBe(true);
+  expect(serviceAllows("channel", 366), "channel rejects square-only 366").toBe(false);
+  expect(serviceAllows("shop", 366), "shop rejects square-only 366").toBe(false);
+  expect(serviceAllows("login", 37), "login rejects shop handoff 37").toBe(false);
+  expect(serviceAllows("login", 9), "login accepts request-server-list 9").toBe(true);
+  expect(serviceAllows("login", 64), "login rejects unlisted 64").toBe(false);
+  expect(serviceAllows("channel", 36), "channel accepts change-password (not 37/square)").toBe(true);
+  const brokenLogin = new Set([...LOGIN_SERVICE, ...SQUARE_ONLY]); // SQUARE leaks into login
+  const brokenSquare = [...SQUARE_ONLY].filter((op) => brokenLogin.has(op));
+  expect(brokenSquare.length, "negative control: overlap must be detectable").toBeGreaterThan(0);
+  expect(PRE_AUTH.size).toBeGreaterThan(20);
+  expect(parseCases("case 1:\ncase 2:")).toEqual([1, 2]);
+});
