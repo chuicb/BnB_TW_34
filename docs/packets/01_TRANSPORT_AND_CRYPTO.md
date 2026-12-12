@@ -1,6 +1,8 @@
 # 01 — 傳輸層、封包框架、加密演算法與序列化規範
 
-本文件詳述 **Crazy Arcade / 爆爆王 TW v34 (`CA.exe`)** 的底層 TCP 傳輸層、封包框架（Framing）、加密演算法（Lead Byte、S-Box、XOR-CBC）、校驗碼（CRC32 / CRC8）、欄位序列化格式、`.ssd` 資源檔格式、區域／功能旗標（TW v34），以及可重現的 Python / TypeScript 測試向量。所有細節均直接交叉驗證自 `CA.exe.c`（Hex-Rays 反編譯）與 `CA.exe` x86 機器碼（`objdump -d -M intel`）。
+本文件詳述 **Crazy Arcade / 爆爆王 TW v34 (`CA.exe`)** 的底層 TCP 傳輸層、封包框架（Framing）、加密演算法（Lead Byte、S-Box、
+XOR-CBC）、校驗碼（CRC32 / CRC8）、欄位序列化格式、`.ssd` 資源檔格式、區域／功能旗標（TW v34），以及可重現的 Python / TypeScript 測試向量。
+所有細節均直接交叉驗證自 `CA.exe.c`（Hex-Rays 反編譯）與 `CA.exe` x86 機器碼（`objdump -d -M intel`）。
 
 ---
 
@@ -30,7 +32,7 @@
   - Patch URL：`http://tw.patch.bnb.gamania.com/bnb/`
   - 封裝檔金鑰（Pack Keys）：`Fx` = `0x719CAB30`；`CharTE` / `EmoTE` = `0x05B201FC`
 - **TW v34 啟用的 35 個功能旗標**（`sub_6553C1`）：
-  `0, 1, 2, 6, 8, 9, 10, 12, 13, 15, 16, 17, 23, 24, 26, 27, 28, 29, 30, 35, 36, 38, 41, 42, 46, 47, 48, 51, 52, 55, 59, 61, 62, 64, 66`
+`0, 1, 2, 6, 8, 9, 10, 12, 13, 15, 16, 17, 23, 24, 26, 27, 28, 29, 30, 35, 36, 38, 41, 42, 46, 47, 48, 51, 52, 55, 59, 61, 62, 64, 66`
   - 常見**停用**旗標（TW = `False`，解析封包時該條件欄位**不存在**）：`4`, `25`, `37`, `50`, `56` 等其餘所有編號。
   - 後續所有封包文件中皆會標註 `TW=啟用` 或 `TW=停用`。
 
@@ -58,10 +60,13 @@
   - `*(this + 14)` (`+0x38`)：**副連線 Socket**（進入廣場 `CSquareStage` 時的 Square Server 連線）
 - 切換函式：`sub_66132A` 負責在主／副 Socket 之間交換當前活動指標。
 - 發送路徑差異：
-  - `CSendPacket::sub_5FDCA3` (`SEND_TCP`) → `sub_6612CC` → `activeSock->vtable[+80]` (`CPacketSocket::sub_724FD0`，排入送出佇列並立即呼叫 `+72` flush)。
-  - `CSendPacket::sub_5FDCB5` (`SEND_TCP_EX`) → `sub_6612A9` → `activeSock->vtable[+64]` (`CClientSocket::sub_5FB22D -> CPacketSocket::sub_7252F0`，僅排入送出緩衝區，待 flush 批次送出)。
+  - `CSendPacket::sub_5FDCA3` (`SEND_TCP`) → `sub_6612CC` → `activeSock->vtable[+80]` (
+    `CPacketSocket::sub_724FD0`，排入送出佇列並立即呼叫 `+72` flush)。
+  - `CSendPacket::sub_5FDCB5` (`SEND_TCP_EX`) → `sub_6612A9` → `activeSock->vtable[+64]` (
+    `CClientSocket::sub_5FB22D -> CPacketSocket::sub_7252F0`，僅排入送出緩衝區，待 flush 批次送出)。
   - `sub_62F011(pkt)` → 呼叫 `pkt->vtable[+96]`（即 `SEND_TCP`）。
-  - `sub_6612F4(facade, pkt)` → 明確透過 **主連線 `*(facade + 13)`** 的 `vtable[+80]` 發送（用於身處廣場 `CSquareStage` 時，仍須向主頻道伺服器回報的封包，如 GameGuard 回應 `363`、廣場開房 `390`、心跳等）。
+  - `sub_6612F4(facade, pkt)` → 明確透過 **主連線 `*(facade + 13)`** 的 `vtable[+80]` 發送（用於身處廣場 `CSquareStage`
+    時，仍須向主頻道伺服器回報的封包，如 GameGuard 回應 `363`、廣場開房 `390`、心跳等）。
 
 ---
 
@@ -118,16 +123,21 @@ wire[0] = (sendStep != 0)
 ### 3.3 三個關鍵實作陷阱（已以機器碼驗證）
 
 1. **S-Box 越界風險（`sub_725560` / `sub_725580` 未做 `& 0xF`）**：
-   - `S_enc`（`0x008CE480`）與 `S_dec`（`0x008CF480`）各為 `16 × 256 = 4096` bytes 查表陣列，索引公式為 `table[sessionKey * 256 + byte]`，**完全沒有對 `sessionKey` 做 `& 0x0F` 遮罩**。
-   - **伺服器強制規定**：首包 `S->C Connect` 推導出的初始 `sessionKey` **必須在 `0..15`**（例如 `initKey = 0` → `b0 = ((0 + 231) ^ (102 + 40)) & 0xFF = 0x69`），否則 `CReceivedPacketConnect` 解 S-Box 時會讀取越界記憶體。
-   - `Connect` 封包內攜帶的 `u32 newSessionKey` 會透過 `SetSessionKey`（`sub_724E90`）更新 `sessionKey`，後續 TCP 封包改走 mode 2 / mode 3（不再查 S-Box），但為保險起見建議 `newSessionKey` 亦維持合理值（如 `0..15` 或 `0..255`）。
+   - `S_enc`（`0x008CE480`）與 `S_dec`（`0x008CF480`）各為 `16 × 256 = 4096` bytes 查表陣列，索引公式為
+     `table[sessionKey * 256 + byte]`，**完全沒有對 `sessionKey` 做 `& 0x0F` 遮罩**。
+   - **伺服器強制規定**：首包 `S->C Connect` 推導出的初始 `sessionKey` **必須在 `0..15`**（例如 `initKey = 0` →
+     `b0 = ((0 + 231) ^ (102 + 40)) & 0xFF = 0x69`），否則 `CReceivedPacketConnect` 解 S-Box 時會讀取越界記憶體。
+   - `Connect` 封包內攜帶的 `u32 newSessionKey` 會透過 `SetSessionKey`（`sub_724E90`）更新 `sessionKey`，後續 TCP 封包改走
+     mode 2 / mode 3（不再查 S-Box），但為保險起見建議 `newSessionKey` 亦維持合理值（如 `0..15` 或 `0..255`）。
 2. **`SetSessionKey`（`sub_724E90`）不會重置序號**：
    - `sub_724E90` 只寫入 `*(this + 0x24) = newKey` 與 `*(this + 0x78) = 1`，**完全不動 `recvSeq` 與 `sendSeq`**。
    - 因此，收到 `S->C Connect` 後的緊接著下一組序號是：
      - **S→C 下一包**：`recvSeq = 40 + 3 = 43`（`0x2B`）
      - **C→S 第一包**：`sendSeq = 40`（`0x28`）
 3. **`wire[1]` 保留位元組未歸零**：
-   - Mode 1/2/3 的 `CSendPacketBase` 寫入 2-byte 前綴 `[lead, pad]`，但 `sub_7252F0` 只寫入 `wire[0] = lead`，`wire[1]` 保留傳送緩衝區先前殘留值。伺服器接收時**必須忽略 `wire[1]`**，切勿驗證 `wire[1] == 0`。（Mode 0 的 `Connect` 例外：其 wire 為 `[lead][u16_BE(L)][P]` 共 `3 + L` bytes、無 pad，見 §4.1 與 TV1。）
+   - Mode 1/2/3 的 `CSendPacketBase` 寫入 2-byte 前綴 `[lead, pad]`，但 `sub_7252F0` 只寫入 `wire[0] = lead`，
+     `wire[1]` 保留傳送緩衝區先前殘留值。伺服器接收時**必須忽略 `wire[1]`**，切勿驗證 `wire[1] == 0`。（Mode 0 的 `Connect` 例外：其 wire 為
+     `[lead][u16_BE(L)][P]` 共 `3 + L` bytes、無 pad，見 §4.1 與 TV1。）
 
 ---
 
@@ -147,8 +157,10 @@ wire[0] = (sendStep != 0)
   offset 0     offset 1..2     offset 3..(3+L-1)
 ```
 - 總長度：`3 + L` bytes。
-- 若 `recvSeq != 0`（初始為 `40`），客戶端對 `P[0]` 執行 `P[0] = S_dec[sessionKey][P[0]]`。由於所有 `k ∈ 0..15` 皆滿足 `S_dec[k][0x00] == 0x00`，因此 opcode `0x00` 在線路上仍為 `0x00`。
-- 收到後由 `CNetworkFacade::sub_66163D` 解析，並呼叫 `SetSessionKey(newKey)` 與 `sub_724E70(3)` 將後續所有 S→C 接收模式切換為 **Mode 3**（經 `rg` 全檔掃描確認 `sub_724E70` 僅傳入參數 `3`）。
+- 若 `recvSeq != 0`（初始為 `40`），客戶端對 `P[0]` 執行 `P[0] = S_dec[sessionKey][P[0]]`。由於所有 `k ∈ 0..15` 皆滿足
+  `S_dec[k][0x00] == 0x00`，因此 opcode `0x00` 在線路上仍為 `0x00`。
+- 收到後由 `CNetworkFacade::sub_66163D` 解析，並呼叫 `SetSessionKey(newKey)` 與 `sub_724E70(3)` 將後續所有 S→C 接收模式切換為
+  **Mode 3**（經 `rg` 全檔掃描確認 `sub_724E70` 僅傳入參數 `3`）。
 
 ### 4.2 一般封包框架（`CSendPacketBase` / `CReceivedPacketBase`，2-byte 前綴 `[lead, pad]`）
 
@@ -159,7 +171,8 @@ wire[0] = (sendStep != 0)
 | **2** | **所有 TCP C→S 封包** | `[lead][pad][u16_BE(L ^ 0xA569)][Enc(P, seq)][u8(CRC8(seq, P))]` | `5 + L` | 含於 `P[0..1]`（XOR-BE `op ^ 0xA569`） |
 | **3** | **連線後所有 TCP S→C 封包** | `[lead][pad][u32_BE(L ^ 0x96CA5395)][Enc(P, seq)][u8(CRC8(seq, P))]` | `7 + L` | 含於 `P[0..1]`（XOR-BE `op ^ 0xA569`） |
 
-> **CRC 計算對象**：Mode 1/2/3 的 CRC 皆對**解密後的明文 payload `P`** 計算（即先 XOR-BE 序列化欄位後、XOR-CBC 加密**前**的位元組），種子為該封包的 `seq`（`u32`；CRC8 取 `seq & 0xFF`）。
+> **CRC 計算對象**：Mode 1/2/3 的 CRC 皆對**解密後的明文 payload `P`** 計算（即先 XOR-BE 序列化欄位後、XOR-CBC 加密**前**的位元組），
+> 種子為該封包的 `seq`（`u32`；CRC8 取 `seq & 0xFF`）。
 
 ---
 
@@ -167,7 +180,8 @@ wire[0] = (sendStep != 0)
 
 ### 5.1 XOR-CBC 串流／區塊加密（`sub_720F10` 加密 / `sub_720FB0` 解密）
 
-> **注意**：雖然慣稱 XOR-CBC，其回饋鏈結使用的是 **前一個明文區塊 `p[i-1]`**（Plaintext Feedback），加密與解密皆鏈結 `p[i-1]`。區塊端序為 **Little-Endian `u32`**。
+> **注意**：雖然慣稱 XOR-CBC，其回饋鏈結使用的是 **前一個明文區塊 `p[i-1]`**（Plaintext Feedback），加密與解密皆鏈結 `p[i-1]`。區塊端序為
+> **Little-Endian `u32`**。
 
 ```typescript
 const XOR_CBC_INIT = 0x53351d9c;
@@ -242,8 +256,10 @@ export function xorCbcDecrypt(cipher: Uint8Array, key: number): Uint8Array {
 
 ### 5.4 S-Box 查表（`0x008CE480` / `0x008CF480`）
 
-- `S_enc`：VA `0x008CE480`，大小 `4096` bytes（16 列 × 256 位元組），SHA-256：`6eee0700c7096c57a992b1cf787e06d2b661cfb0fd8871c481e089c3a55fabfe`
-- `S_dec`：VA `0x008CF480`，大小 `4096` bytes（16 列 × 256 位元組），SHA-256：`89a66b67ca44457bc782c85cffff41abb45930c723983fd03bd9f2bc20b331d7`
+- `S_enc`：VA `0x008CE480`，大小 `4096` bytes（16 列 × 256 位元組），SHA-256：
+  `6eee0700c7096c57a992b1cf787e06d2b661cfb0fd8871c481e089c3a55fabfe`
+- `S_dec`：VA `0x008CF480`，大小 `4096` bytes（16 列 × 256 位元組），SHA-256：
+  `89a66b67ca44457bc782c85cffff41abb45930c723983fd03bd9f2bc20b331d7`
 - 性質：對所有 `k ∈ [0, 15]`、`x ∈ [0, 255]`，皆滿足 `S_dec[k][S_enc[k][x]] === x`，且 `S_enc[k][0] === S_dec[k][0] === 0`。
 - 第 0 列前 32 位元組校驗樣本：
   - `enc[0][0..31]`: `00012923be84e16cd6ae529049f1bbe9ebb3a6db3c870c3e99245e0d1c06b747`
@@ -268,21 +284,26 @@ export function xorCbcDecrypt(cipher: Uint8Array, key: number): Uint8Array {
 | `TIMESTAMP` | `sub_720B50` | `sub_722B00` | 16 B | ODBC `TIMESTAMP_STRUCT` | `i16` year, `u16` month, day, hour, min, sec, `u32` fraction |
 | `SmartStream` | `sub_720B70` → `sub_7216B0` | `sub_722A70`（`At`: `721BE0`） | 變長 | 直接接 stream | `u32(L)` + `raw(L)`（見 §7） |
 
-- **註 1（`u64` XOR 常數）**：經 `objdump` 驗證 `sub_6F2750` / `sub_6F2A20`（Hex-Rays 省略了 `edx` 高 32 位）：高 32 位 `^ 0x00000000`（不變），低 32 位 `^ 0x71B18589`。
+- **註 1（`u64` XOR 常數）**：經 `objdump` 驗證 `sub_6F2750` / `sub_6F2A20`（Hex-Rays 省略了 `edx` 高 32 位）：高 32 位
+  `^ 0x00000000`（不變），低 32 位 `^ 0x71B18589`。
 - **註 2（`WriteRaw` / `ReadRaw`, `sub_6F2900` / `sub_6F2AB0`）**：
-  - 在 Mode 1..3 中，先盡可能以 4 bytes 為單位做 `le_u32(src) ^ 0x96CA5395 -> be_u32(dst)`；餘數 ≥ 2 時做 `le_u16(src) ^ 0xA569 -> be_u16(dst)`；最後餘 1 byte 做 `src[i] ^ 0x5A`。
+  - 在 Mode 1..3 中，先盡可能以 4 bytes 為單位做 `le_u32(src) ^ 0x96CA5395 -> be_u32(dst)`；餘數 ≥ 2 時做
+    `le_u16(src) ^ 0xA569 -> be_u16(dst)`；最後餘 1 byte 做 `src[i] ^ 0x5A`。
   - 此行為與逐欄位寫入純量完全等價，因此 `CTypedPacket`（`sub_43732D`）直接對 C++ struct 成員做 `WriteRaw` 仍與純量相容。
   - 若 `WriteString` 傳入長度 `> 0x7FFF`，寫入 `u16(0)`（空字串，不寫內容）。
 - **註 3（`WriteEncString` / `ReadEncString` 重大細節）**：
-  - `sub_722EE0` / `sub_723300` 的長度前綴 `u16(L)` 走一般 Mode XOR（`L ^ 0xA569`），**但字串內容直接呼叫 `sub_720F10` / `sub_720FB0`（XOR-CBC），完全不經過 `WriteRaw`（`sub_6F2900`）！**
+  - `sub_722EE0` / `sub_723300` 的長度前綴 `u16(L)` 走一般 Mode XOR（`L ^ 0xA569`），**但字串內容直接呼叫 `sub_720F10` /
+    `sub_720FB0`（XOR-CBC），完全不經過 `WriteRaw`（`sub_6F2900`）！**
   - 常見金鑰：帳號 `0x11223344`、密碼 `0x44332211`（登入 C→S `2` / `6` / `31`）。
-- **寫入／讀取游標**：`CReceivedPacketBase` 的 `this + 0x1C` (`a2[7]`) 為 `readOffset`，`this + 0x18` (`a2[6]`) 為 `payloadLen`。多層子分派器（sub-dispatcher）會先重設 `a2[7] = 0` 再重新 `R_u16(a2)` 讀取 opcode。
+- **寫入／讀取游標**：`CReceivedPacketBase` 的 `this + 0x1C` (`a2[7]`) 為 `readOffset`，`this + 0x18` (`a2[6]`) 為
+  `payloadLen`。多層子分派器（sub-dispatcher）會先重設 `a2[7] = 0` 再重新 `R_u16(a2)` 讀取 opcode。
 
 ---
 
 ## 7. `SmartStream` 與 `.ssd` 檔案格式
 
-`SmartStream`（`0x007238D0..0x00724C30`）用於封包內嵌序列化資料與本機 `.ssd` 檔案。**其內部欄位一律為 Little-Endian、無 XOR 遮罩**（但在 TCP Mode 1..3 傳送時，外層 `u32(L) + raw(L)` 會套用 `WriteRaw`）。
+`SmartStream`（`0x007238D0..0x00724C30`）用於封包內嵌序列化資料與本機 `.ssd` 檔案。**其內部欄位一律為 Little-Endian、無 XOR
+遮罩**（但在 TCP Mode 1..3 傳送時，外層 `u32(L) + raw(L)` 會套用 `WriteRaw`）。
 
 ### 7.1 `.ssd` 容器格式
 
@@ -327,7 +348,8 @@ u16_le serverCount              // TW = 16 (0x0010)
     u8     groupIdx             // TW = 0
 u8   trailerFlag                // TW = 0
 ```
-- **TW v34 預設 16 組登入端點**：`210.208.92.71` ~ `210.208.92.78` 各開放 TCP `3838` 與 `3848`（共 8 × 2 = 16 組；登入 UDP 探測埠為 `loginPort + 1`，即 `3839` / `3849`）。
+- **TW v34 預設 16 組登入端點**：`210.208.92.71` ~ `210.208.92.78` 各開放 TCP `3838` 與 `3848`（共 8 × 2 = 16 組；登入
+  UDP 探測埠為 `loginPort + 1`，即 `3839` / `3849`）。
 
 ---
 
@@ -338,10 +360,15 @@ u8   trailerFlag                // TW = 0
 1. `CClientSocket` 解開 Mode 0（首包）或 Mode 3（後續封包）。
 2. 首包 `Connect`（`0x00`）由 `CNetworkFacade::sub_66163D` 處理，設定 `newSessionKey` 並切至 Mode 3。
 3. 其餘所有 S→C 封包送入 `CMainWnd::sub_6341F4`（`L500305`；vtable `+160`）：
-   - **步驟 A**：`CPacketDispatcher<enGeneralServerPacket>`（全域 `dword_92177C`）— TW v34 **無任何註冊**（`CA.exe.c` 僅出現單例建立、exit hook 與 `sub_6341C2` 查詢三處），恆 miss。
-   - **步驟 B**：`CPacketDispatcher<enGameServerPacket>`（全域 `dword_8D8EC4`）攔截已註冊的 `CTypedPacket`（TW v34 僅註冊 **2 個**：opcode `73` `PUserInfoResult` 與 opcode `186` `PTimebombServer`）。
-   - **步驟 C**：上述皆 miss 才 fallthrough 當前活動 Stage 的 **完整 vftable** `vtable[+184]`（bytes，slot 46；`CMainWnd+180` 為 stage 指针，`*(stage)` 即完整 vftable；各 stage 分派函式見下表）。
-   - **步驟 D**：Stage 分派器未完全消耗 opcode 時，呼叫鏈依繼承而定：`CChattingStage`→`CChatStage::sub_4D27EA`（`L186875`）→`CSessionStage::sub_4D9538`（`L192691`，op `136`）→`CStage::sub_4E1393`（`L199887`，`LABEL_152`，連鎖派發 5 個全域子系統與 9 個三級對話框／元件分派器，仍未命中則靜默丟棄）；Login／Shop／UserMarket／Credit 等直接落入 `CStage::sub_4E1393`。
+   - **步驟 A**：`CPacketDispatcher<enGeneralServerPacket>`（全域 `dword_92177C`）— TW v34 **無任何註冊**（`CA.exe.c`
+     僅出現單例建立、exit hook 與 `sub_6341C2` 查詢三處），恆 miss。
+   - **步驟 B**：`CPacketDispatcher<enGameServerPacket>`（全域 `dword_8D8EC4`）攔截已註冊的 `CTypedPacket`（TW v34 僅註冊
+     **2 個**：opcode `73` `PUserInfoResult` 與 opcode `186` `PTimebombServer`）。
+   - **步驟 C**：上述皆 miss 才 fallthrough 當前活動 Stage 的 **完整 vftable** `vtable[+184]`（bytes，slot 46；
+     `CMainWnd+180` 為 stage 指针，`*(stage)` 即完整 vftable；各 stage 分派函式見下表）。
+   - **步驟 D**：Stage 分派器未完全消耗 opcode 時，呼叫鏈依繼承而定：`CChattingStage`→`CChatStage::sub_4D27EA`（`L186875`）→
+     `CSessionStage::sub_4D9538`（`L192691`，op `136`）→`CStage::sub_4E1393`（`L199887`，`LABEL_152`，連鎖派發 5
+     個全域子系統與 9 個三級對話框／元件分派器，仍未命中則靜默丟棄）；Login／Shop／UserMarket／Credit 等直接落入 `CStage::sub_4E1393`。
 
 ### 8.2 Stage ID 對照表（`CMainWnd::ChangeStage`, `sub_63394B`）
 
@@ -361,7 +388,8 @@ u8   trailerFlag                // TW = 0
 | `19` | `CUserMarketStage` | `HasFlag(23)`（TW 啟用） | `sub_5E140A` |
 | `20` | `CSquareStage` | `HasFlag(36)`（TW 啟用） | `sub_5F0B15` |
 
-> 中間抽象基底類：`CStage` (`004E1393`) → `CChatStage` (`004D27EA`) → `CSessionStage` (`004D9538`) → `CSlotStage`；共 17 個 `CStage` 繼承體系類別。
+> 中間抽象基底類：`CStage` (`004E1393`) → `CChatStage` (`004D27EA`) → `CSessionStage` (`004D9538`) →
+> `CSlotStage`；共 17 個 `CStage` 繼承體系類別。
 
 ---
 
@@ -383,41 +411,56 @@ u8   trailerFlag                // TW = 0
 
 ## 10. 客戶端封裝檔 `.idx` / `.idd` 加解密格式（TW v34 實測驗證）
 
-> 對應 `CA.exe` `CPackSysMan::sub_6FD940` (`L680670`)、`CPackData::Load` (`L680506..680566`)、伺服器唯讀解碼器 `server/src/crypto/packArchive.ts` 及 `adminCli inspect-assets`。
+> 對應 `CA.exe` `CPackSysMan::sub_6FD940` (`L680670`)、`CPackData::Load` (`L680506..680566`)、伺服器唯讀解碼器
+> `server/src/crypto/packArchive.ts` 及 `adminCli inspect-assets`。
 
 - **封裝檔索引金鑰**（`CA.exe.c:489224..489231`）：
-  - `Fx.idx` / `Fx.idd`（或 `Fx.idd.zip`）：`0x719CAB30`（v15，`5,115` 筆；`574` 筆加密 = `3` `Attr/*` + `570` `Map/*` + `ObjectTable/ObjectTable`）
+  - `Fx.idx` / `Fx.idd`（或 `Fx.idd.zip`）：`0x719CAB30`（v15，`5,115` 筆；`574` 筆加密 = `3` `Attr/*` + `570`
+    `Map/*` + `ObjectTable/ObjectTable`）
   - `CharTE.idx` / `CharTE.idd`：`0x05B201FC`（v15，`3,695` 筆；`1` 筆加密 = `ObjectTable/CharTEObjectTable`）
   - `EmoTE.idx` / `EmoTE.idd`：`0x05B201FC`（v15，`3,541` 筆；`1` 筆加密 = `ObjectTable/EmoTEObjectTable`）
 - **`.idx` 索引解密（`sub_6FBE50`, `CA.exe.c:679330`）**：
-  - 32-bit little-endian 明文回饋 XOR-CBC：`plain[0] = cipher[0] ^ key`，`plain[i] = cipher[i] ^ plain[i-1]`；尾端 1..3 bytes 與最後一個 `plain` dword（或 `key`）低位元組 XOR。
+  - 32-bit little-endian 明文回饋 XOR-CBC：`plain[0] = cipher[0] ^ key`，`plain[i] = cipher[i] ^ plain[i-1]`；
+    尾端 1..3 bytes 與最後一個 `plain` dword（或 `key`）低位元組 XOR。
   - 表頭：`w0 == 0 && w1 == 15` → v15（`u32 count` 接於 `offset 8`）；否則為舊版 v0（`count = w0`）。
-  - 每筆目錄項：`u32 nameLen`（`1 <= nameLen < 128`）、`char[nameLen]`（CP950，查詢時 `_mbsicmp` 不分大小寫）、`u32 offset`、`u32 size`、`u32 entryKey`、`[v15: u32 entryCrc]`。
+  - 每筆目錄項：`u32 nameLen`（`1 <= nameLen < 128`）、`char[nameLen]`（CP950，查詢時 `_mbsicmp` 不分大小寫）、`u32 offset`、
+    `u32 size`、`u32 entryKey`、`[v15: u32 entryCrc]`。
 - **`.idd` 項目解密（`sub_6FBEE0`, `CA.exe.c:679391`）**：
   - `entryKey == 0`：未加密（直接讀取原始位元組）。
-  - `entryKey != 0`：32-bit LE 多項式 XOR-CBC（必須以 32-bit 整數乘法 `mod 2^32`，例如 JS `Math.imul`，否則 `i >= 9,742`（約 39 KB）時 `i^4` 會超出 IEEE-754 `2^53` 精確範圍）：
+  - `entryKey != 0`：32-bit LE 多項式 XOR-CBC（必須以 32-bit 整數乘法 `mod 2^32`，例如 JS `Math.imul`，否則 `i >= 9,742`（約
+    39 KB）時 `i^4` 會超出 IEEE-754 `2^53` 精確範圍）：
     - `out[0] = entryKey ^ in[0] ^ 0x9C6C95CE`
     - `out[i] = out[i-1] ^ in[i] ^ (i * i * (i + 966) * (i + 2020)) ^ 0x9C6C95CE`（`mod 2^32`）
     - 尾端 1..3 bytes 與最後一個 `out` dword 低位元組 XOR。
 - **完整性校驗（`sub_6F2400`, `CA.exe.c:680547..680566`）**：
-  - `entryCrc == 0` 略過；`entryCrc == 1` 為哨兵值，允許 `CRC32(entryKey, plain) <= 1`；其餘須完全等於 `CRC32(entryKey, plain)`（MSB-first `0x04C11DB7`，無最終 XOR）。
+  - `entryCrc == 0` 略過；`entryCrc == 1` 為哨兵值，允許 `CRC32(entryKey, plain) <= 1`；其餘須完全等於
+    `CRC32(entryKey, plain)`（MSB-first `0x04C11DB7`，無最終 XOR）。
   - 實檔驗證向量：
     - `Fx/Attr/BomberAttr`（`912 B`, `key=0x970E1760`）→ `CRC32 = 0x94D19963`（`16` 名角色：`C00..C10`, `N01..N05`）
     - `Fx/Attr/ItemAttr`（`8,569 B`, `key=0x1520FE8C`）→ `CRC32 = 0x26E0660C`（`dropRate=60`, `12` 騎寵/載具, `116` 戰場掉落道具）
-    - `Fx/Attr/MapGroup`（`663 B`, `key=0x852BFEB5`）→ `CRC32 = 0xCD7F27E1`（`PraticeMapGroup(45)`, `LadderMapGroup(6)`, `ReBirthMapGroup(2)`）
-    - `Fx/ObjectTable/ObjectTable`（`474,425 B`, `key=0x0C96F898`）→ `CRC32 = 0xC540D5C8`（`1,944` 筆：`88` 目錄 / `1,856` 葉節點，`tableEndOffset = 61,294`）
-    - `CharTE/ObjectTable/CharTEObjectTable`（`204,713 B`, `key=0xAC831FD8`）→ `CRC32 = 0x4D163299`（`726` 筆，`tableEndOffset = 21,851`）
-    - `EmoTE/ObjectTable/EmoTEObjectTable`（`478,753 B`, `key=0xEB61F278`）→ `CRC32 = 0xC86F4C4C`（`1,668` 筆，`tableEndOffset = 45,779`）
+    - `Fx/Attr/MapGroup`（`663 B`, `key=0x852BFEB5`）→ `CRC32 = 0xCD7F27E1`（`PraticeMapGroup(45)`,
+      `LadderMapGroup(6)`, `ReBirthMapGroup(2)`）
+    - `Fx/ObjectTable/ObjectTable`（`474,425 B`, `key=0x0C96F898`）→ `CRC32 = 0xC540D5C8`（`1,944` 筆：`88` 目錄
+      / `1,856` 葉節點，`tableEndOffset = 61,294`）
+    - `CharTE/ObjectTable/CharTEObjectTable`（`204,713 B`, `key=0xAC831FD8`）→ `CRC32 = 0x4D163299`（`726` 筆，
+      `tableEndOffset = 21,851`）
+    - `EmoTE/ObjectTable/EmoTEObjectTable`（`478,753 B`, `key=0xEB61F278`）→ `CRC32 = 0xC86F4C4C`（`1,668` 筆，
+      `tableEndOffset = 45,779`）
 - **`ObjectTable` 目錄索引格式（`parseObjectTableIndex`）**：
-  - `u32 count`，後接 `count` 筆 `(u32 nameLen, cp950[nameLen] name, i32 offset)`；`offset == -1` 為目錄節點，`offset >= tableEndOffset` 指向後續物件定義區段。
+  - `u32 count`，後接 `count` 筆 `(u32 nameLen, cp950[nameLen] name, i32 offset)`；`offset == -1` 為目錄節點，
+    `offset >= tableEndOffset` 指向後續物件定義區段。
 - **`Map/*` 二進位地圖檔頭格式（`sub_52CD14`, `CA.exe.c:266481..266540` / `L268335..268418`）**：
-  - 全 `Fx.idd.zip` 共 **570 / 570** 份 `Map/*` 通過 `sub_6F2400(entryKey, plain)` CRC-32 驗證（全為 `version = 1000`：`569` 份 `15×13` 對戰圖 + `1` 份 `49×37` `Map/Square01`）。
+  - 全 `Fx.idd.zip` 共 **570 / 570** 份 `Map/*` 通過 `sub_6F2400(entryKey, plain)` CRC-32 驗證（全為
+    `version = 1000`：`569` 份 `15×13` 對戰圖 + `1` 份 `49×37` `Map/Square01`）。
   - 載入時 `sub_52CD14` 會額外計算無種子完整度雜湊 `mapCrc0 = sub_6F2400(0, plain)` 存入 `this+409502`。
-  - 標頭（`u32` LE，`ver >= 1000` 共 19 個 dword = 76 B；舊版 `ver < 1000` 省略前 3 個 dword 並正規化為 `ver=232, teamCount=8, perTeam=1`）：
+  - 標頭（`u32` LE，`ver >= 1000` 共 19 個 dword = 76 B；舊版 `ver < 1000` 省略前 3 個 dword 並正規化為
+    `ver=232, teamCount=8, perTeam=1`）：
     - `hdr[0]=version`, `hdr[1]=teamCount`, `hdr[2]=perTeam`, `hdr[3]=width`, `hdr[4]=height`, `hdr[5]=spawnCount`
-    - `hdr[10]=extraTimerMs`, `hdr[11]=hurryUpMs`（常為 `60000`）, `hdr[12]=suddenDeathMs`（常為 `22000`）, `hdr[13..16]=flags[4]`
+    - `hdr[10]=extraTimerMs`, `hdr[11]=hurryUpMs`（常為 `60000`）, `hdr[12]=suddenDeathMs`（常為 `22000`）,
+      `hdr[13..16]=flags[4]`
     - 後接 `spawnCount` 組 `(u32 x, u32 y)` 出生點與 `u32 extraCount`。
-  - **12 張 `DEFAULT_MAPS` 實測出生點／隊伍配置**（可由 `adminCli inspect-assets .. --maps` 即時串流核驗；預設保留 `maxPlayers=8` 並輸出 4 筆 `[WARN]` 供營運依需求透過 `BNB_CONFIG_FILE` 覆寫）：
+  - **12 張 `DEFAULT_MAPS` 實測出生點／隊伍配置**（可由 `adminCli inspect-assets .. --maps` 即時串流核驗；預設保留 `maxPlayers=8`
+    並輸出 4 筆 `[WARN]` 供營運依需求透過 `BNB_CONFIG_FILE` 覆寫）：
     - `8` 出生點（`8×1`）：`Cemetery01`, `Cookie01`, `Factory01`, `Forest07`, `Ocean01`, `Patrit01`, `Patrit14`
     - `8` 出生點（`2×4` 隊伍圖）：`Camp01`
     - `6` 出生點（`8×1`）：`Mine01`, `Village10`

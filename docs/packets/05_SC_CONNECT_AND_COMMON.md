@@ -94,7 +94,8 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
   - **非 `0` = 登入失敗**（對應 `csysstr.ssd`）：
     - 帳密錯誤 → `"ErrLoginNotRegistered"`
     - 已在線 → `"ErrLoginAlready"`（詢問是否踢下線，確認後送 `C→S 10`）
-    - 停權封鎖 → 讀 `u8`, `u16 month`, `u16 day`（`HasFlag(32)` TW=停用無尾 byte）→ `"ErrLoginConnectionForbiddenUntil"`（若月日皆 0 則 `"ErrLoginConnectionForbidden"`）
+    - 停權封鎖 → 讀 `u8`, `u16 month`, `u16 day`（`HasFlag(32)` TW=停用無尾 byte）→
+      `"ErrLoginConnectionForbiddenUntil"`（若月日皆 0 則 `"ErrLoginConnectionForbidden"`）
     - 多人驗證異常 → 讀 `u8 count`, `count × u8`
     - 其他 → `"ErrLoginUnknown"`
 
@@ -126,7 +127,9 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | `73` | `0x0049` | **S→C registry（`dword_8D8EC4`）** — 不經 stage opcode switch（`CStage` 無 `73` case；base fallthrough `LABEL_152` 亦不命中） | thunk `sub_4DB0BC`（`L194572`）→ stage `+180` 之 `CServerPacketHandler<PUserInfoResult>` subobject → `vt[+12]`：base `CStage` 完整物件鏈為 `CGameServerPacketHandler<PUserInfoResult>` subobject vftable；TW v34 各 stage 的 `+180` subobject vftable slot `+12`（RTTI 全 17 個皆已逐一驗證）：CChatStage 家族 11 類（`CChatStage`/`CSessionStage`/`CChattingStage`/`CPrepareStage`/`CPrepareStagePractice`/`CExchangeStage`/`CGameStage`/`CSlotStage`/`CShopStageNew`/`CUserMarketStage`/`CSquareStage`）= `sub_4C6122`（`L176792`，先讀目前 stage id（`dword_8D189C+188`）∉ {13,14,19,20}（遊戲／商場／市集／廣場）時呼叫 `sub_73436C(dword_8D2744, *(member+116))`，再呼叫 base handler `CGameServerPacketHandler::sub_4DDDCB`，`L197272`）；`CLobbyStage` = `sub_4E2B9D`（`L201444`，先 `vt[+252]` 清零再轉 `sub_4C6122`）；`CCreditStage`/`CLoginStage`/`CLoginStageChina`/`CSelectServerStage`（＋base `CStage`）= 直接 `sub_4DDDCB`（`0x004DDDCB`） | `CTypedPacket` (`PUserInfoResult`) | 玩家詳細資料查詢回覆（對應 `C→S 66`）。TW v34 **確有 handler**，走全域 S→C 註冊表：所有派生自 `CServerPacketHandler<PUserInfoResult, enGameServerPacket>` 之 stage 類別（CStage、CChatStage、CChattingStage、CCreditStage、CPrepareStage、CPrepareStagePractice、CLobbyStage、CSessionStage、CGameStage、CExchangeStage、CSquareStage、CUserMarketStage、CShopStageNew、CSlotStage、CLoginStageChina、CLoginStage、CSelectServerStage 共 17 類）於 ctor/dtor 註冊 `73`→`sub_4DB0BC`（shared ctor `CServerPacketHandler<PUserInfoResult>::possible_ctor_or_dtor_2`／`_1`，`L199539`／`L197975`，`sub_4E0C46`→`sub_4DD184` remove-then-insert）；`CMainWnd::sub_6341F4`（`L500305`）收到封包先查 `dword_92177C`（TW v34 **無任何註冊**，恆 miss）、再查 `dword_8D8EC4`（`sub_634190`→`sub_6340D2` broadcast，`L500275`），皆未命中才 fallthrough active stage（`CMainWnd+180` → stage **完整 vftable** slot `+184` bytes；見 `01` §8.2 分派表）。舊版所列 `CStage`/`sub\_4374A5`（`L55956` 實為 `PUserInfoResult::sub_4374A5@<eax>`，係 `PUserInfoResult` 封包類別之成員函式，非 handler）錯誤 |
 | `357..359` | `0x165..0x167` | LoginChina | `5CF2CD, 5CF44A, 5D0728` | `357`: `u8 idx, 3×u8 coord`；`358`: `2×(u8 has, [u8, 3×u8])`；`359`: E-Key 挑戰 | CN 密保卡／E-Key 驗證請求 |
 
-> 頻道 SmartStream 每項 `name, u16 id` 後的兩個 `u8` 依 `sub_65D2A1 → sub_65D144` 分別是 **遊戲 channelType**（`sub_62132B`）及 **selectionGroup**（`sub_65D027`，`18` 映為 `10`）。`C→S 5`／`S→C 7` 使用 group 與同組零起始序號，由 `sub_65D050` 反查；非內部 id。`CChannelInfo::sub_65D3FB` 配置 1024 項，本服拒絕超過上限的設定。
+> 頻道 SmartStream 每項 `name, u16 id` 後的兩個 `u8` 依 `sub_65D2A1 → sub_65D144` 分別是 **遊戲 channelType**（
+> `sub_62132B`）及 **selectionGroup**（`sub_65D027`，`18` 映為 `10`）。`C→S 5`／`S→C 7` 使用 group 與同組零起始序號，由
+> `sub_65D050` 反查；非內部 id。`CChannelInfo::sub_65D3FB` 配置 1024 項，本服拒絕超過上限的設定。
 
 ---
 
