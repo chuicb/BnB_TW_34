@@ -26,7 +26,10 @@ jobs:
     steps:
       - name: Checkout repository (includes tracked CA.exe TW v34 assets)
         # Pinned to the actions/checkout@v4 commit (supply-chain hardening; bump together with the tag comment).
+        # This job never pushes back, so drop the persisted credential from the git config.
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Bun
         # Pinned to the oven-sh/setup-bun@v2 commit (supply-chain hardening; bump together with the tag comment).
