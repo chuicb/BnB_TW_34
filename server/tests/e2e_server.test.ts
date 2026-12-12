@@ -46684,4 +46684,184 @@ describe("TW v34 client text caps (Phase 196)", () => {
       srv196.stop();
     }
   }, 30000);
+  test("213) Phase 213: uncovered handler paths — C->S 74 lobby refresh (no-op), C->S 97 team chat (same-team scope only), C->S 106 server time, C->S 324 market-leave stage reset", async () => {
+    const a = await loginAndEnterChannel(srv, "p213_alice", "pass1234", 1);
+    try {
+      // (1) C->S 106 -> S->C 18 (serverTimeMs u32, clientEchoMs u32 zero)
+      a.chClient.send(PacketWriter.withOpcode(106, 2));
+      const p18 = (await a.chClient.waitOpcode(18)).reader;
+      expect(p18.u32()).toBeGreaterThan(0);
+      expect(p18.u32()).toBe(0);
+      expect(p18.remaining).toBe(0);
+
+      // (2) C->S 74 (playerIdx u8, flag u8): silently accepted; session stays alive
+      const c74 = PacketWriter.withOpcode(74, 2);
+      c74.u8(0);
+      c74.u8(1);
+      a.chClient.send(c74);
+      a.chClient.send(PacketWriter.withOpcode(106, 2));
+      const p18b = (await a.chClient.waitOpcode(18)).reader;
+      expect(p18b.u32()).toBeGreaterThan(0);
+
+      // (3) C->S 324 ("leave UserMarket"): bare opcode resets detached channel session stage; no reply expected
+      a.chClient.send(PacketWriter.withOpcode(324, 2));
+      a.chClient.send(PacketWriter.withOpcode(106, 2));
+      const p18c = (await a.chClient.waitOpcode(18)).reader;
+      expect(p18c.u32()).toBeGreaterThan(0);
+
+      // (4) Team chat: two players in one room, A(slot 0, team 0) and B(slot 1, team 1)
+      const b = await loginAndEnterChannel(srv, "p213_bob", "pass1234", 1);
+      try {
+        const mk = PacketWriter.withOpcode(75, 2);
+        mk.str("Phase213Rm");
+        mk.str("");
+        mk.u8(0);
+        mk.u8(1);
+        mk.u8(0);
+        mk.u32(1);
+        a.chClient.send(mk);
+        const r82 = (await a.chClient.waitOpcode(82)).reader;
+        expect(r82.u8()).toBe(0);
+        const rid = r82.u16();
+        const rkey = r82.u32();
+
+        const jn = PacketWriter.withOpcode(76, 2);
+        jn.u16(rid);
+        jn.u32(rkey);
+        jn.u8(0);
+        jn.u8(1);
+        jn.u8(0);
+        b.chClient.send(jn);
+        expect((await b.chClient.waitOpcode(83)).reader.u8()).toBe(0);
+
+        // A (team 0) sends team chat; A receives S->C 20 with [隊伍] prefix
+        const tc = PacketWriter.withOpcode(97, 2);
+        tc.str("helloTeam");
+        a.chClient.send(tc);
+        const p20 = (await a.chClient.waitOpcode(20)).reader;
+        expect(p20.str()).toBe(`[隊伍] ${a.nickname} : helloTeam`);
+        expect(p20.u8()).toBe(0);
+
+        // B (team 1) must NOT receive the team chat within a short window
+        let bGot20 = false;
+        try {
+          await b.chClient.waitOpcode(20, 80);
+          bGot20 = true;
+        } catch {
+          bGot20 = false;
+        }
+        expect(bGot20).toBe(false);
+
+        // B (team 1) sends team chat; B receives it; A must NOT receive it
+        const tcb = PacketWriter.withOpcode(97, 2);
+        tcb.str("bobSide");
+        b.chClient.send(tcb);
+        const p20b = (await b.chClient.waitOpcode(20)).reader;
+        expect(p20b.str()).toBe(`[隊伍] ${b.nickname} : bobSide`);
+        expect(p20b.u8()).toBe(0);
+        let aGot20 = false;
+        try {
+          await a.chClient.waitOpcode(20, 80);
+          aGot20 = true;
+        } catch {
+          aGot20 = false;
+        }
+        expect(aGot20).toBe(false);
+
+        // Empty/undersized payload (r.remaining < 2) is silently ignored; session stays alive
+        const bad = PacketWriter.withOpcode(97, 2);
+        a.chClient.send(bad);
+        a.chClient.send(PacketWriter.withOpcode(106, 2));
+        const p18d = (await a.chClient.waitOpcode(18)).reader;
+        expect(p18d.u32()).toBeGreaterThan(0);
+      } finally {
+        b.chClient.close();
+      }
+    } finally {
+      a.chClient.close();
+    }
+  }, 30000);
+  test("214) Phase 214: category-39 guild-mark purchase — no guild rejected with status 1 and no charge; guild master buy updates guilds.mark inside the same transaction", async () => {
+    const a = await loginAndEnterChannel(srv, "p214_owner", "pass1234", 1);
+    try {
+      const accId = srv.db.findAccountByUsername("p214_owner")!.id;
+      const cashBefore = srv.db.getAccountById(accId)!.cash_balance;
+
+      // Fund cash via GM (openGmMode disabled is fine — GM flag is what gates the command)
+      srv.db.setAccountGm(accId, true);
+      const addC = PacketWriter.withOpcode(364, 2);
+      addC.str("/cash");
+      addC.str("1000");
+      a.chClient.send(addC);
+      await a.chClient.waitOpcode(199);
+      const cashAfterGm = srv.db.getAccountById(accId)!.cash_balance;
+      expect(cashAfterGm).toBe(cashBefore + 1000);
+
+      // (1) Negative: category-39 item without any guild -> S->C 200 status 1 (ErrorBuying), no cash deducted
+      const buy1 = PacketWriter.withOpcode(273, 2);
+      buy1.u32(3002); // 公會徽章編輯券
+      buy1.u32(0); // periodOrOpt (authoritative catalog duration always wins)
+      buy1.u32(4242); // guildMark sample
+      a.chClient.send(buy1);
+      const fail200 = (await a.chClient.waitOpcode(200)).reader;
+      expect(fail200.u8()).toBe(1);
+      expect(srv.db.getAccountById(accId)!.cash_balance).toBe(cashAfterGm);
+
+      // (2) Create guild (creator becomes master, grade 1)
+      const gCreate = PacketWriter.withOpcode(342, 2);
+      gCreate.str("p214_owner");
+      gCreate.str("P214Guild");
+      gCreate.str("intro");
+      gCreate.str("notice");
+      gCreate.str("tag");
+      a.chClient.send(gCreate);
+      expect((await a.chClient.waitOpcode(296)).reader.u8()).toBe(1);
+      const guildRow = srv.db.db
+        .query("SELECT id, mark FROM guilds WHERE name = ? COLLATE NOCASE")
+        .get("P214Guild") as { id: number; mark: number } | null;
+      expect(guildRow).not.toBeNull();
+      expect(guildRow!.mark).toBe(0);
+
+      // (3) Master buy: S->C 200 status 0; guilds.mark updated to 4242; cash deducted by price 150
+      const buy2 = PacketWriter.withOpcode(273, 2);
+      buy2.u32(3002);
+      buy2.u32(0); // periodOrOpt (ignored)
+      buy2.u32(4242); // guildMark
+      a.chClient.send(buy2);
+      const ok200 = (await a.chClient.waitOpcode(200)).reader;
+      expect(ok200.u8()).toBe(0);
+      const after = srv.db.db.query("SELECT mark FROM guilds WHERE id = ?").get(guildRow!.id) as { mark: number };
+      expect(after.mark).toBe(4242);
+      expect(srv.db.getAccountById(accId)!.cash_balance).toBe(cashAfterGm - 150);
+    } finally {
+      a.chClient.close();
+    }
+  }, 30000);
+  test("218) Phase 218: public chat on the shop service echoes only to the sender (getChatScopeRecipients shop branch)", async () => {
+    const a = await loginAndEnterChannel(srv, "p218_shop", "pass1234", 1);
+    const shopC = await TestClient.open(srv.ports.shopTcp);
+    try {
+      const s37 = PacketWriter.withOpcode(37, 2);
+      s37.u8(1);
+      s37.u8(1);
+      s37.str("p218_shop");
+      s37.u32(a.authKey);
+      s37.u8(0);
+      s37.u32(0);
+      shopC.send(s37);
+      await shopC.waitOpcode(198);
+      await shopC.waitOpcode(16);
+      const chat = PacketWriter.withOpcode(16, 2);
+      chat.u8(1); // one line
+      chat.str("shopEcho");
+      shopC.send(chat);
+      const echo = (await shopC.waitOpcode(20)).reader;
+      expect(echo.str()).toBe(`${a.nickname} : shopEcho`);
+      expect(echo.u8()).toBe(0);
+      expect(echo.remaining).toBe(0);
+    } finally {
+      shopC.close();
+      a.chClient.close();
+    }
+  }, 30000);
 });
