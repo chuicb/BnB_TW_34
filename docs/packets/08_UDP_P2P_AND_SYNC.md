@@ -85,10 +85,11 @@ Relay -> C:
 1. `sub_6550AD(a1)`（`L530877`）→ `sub_654FE8(dword_921760, a1)`（`L530839`）：在 `dword_921760+7` 的 **std::map\<int,int\>** 中查找鍵
    `a1`，命中回傳值（皆為 `1`），未命中回傳 `0`（`sub_46832D` 查找）。
 2. 該 map 僅由 `sub_65539A(this, N)`（`L531026`）填入 `N → 1`，而 `sub_65539A` 的**全部呼叫點都在 `sub_6553C1`（`L531041`）**
-   ——依 *nation id* 決定寫入哪組鍵：`case 1`（Korea）含 **25**（另有 32/34/37/62/64/65/66/28/29/26…）、`case 8`（**Taiwan**：
-   `2,1,0,6,8,9,15,16,13,12,24,26,27,17,28,38,29,23,35,42,30,41,10,46,47,48,51,52,62,55,66,36,61,59,64`）**不含 25**；
-   Japan（2）、China（4）、English（16）亦不含 25；Thailand（32）落入 `default` 且 `*this != 64` → **完全不寫入任何旗標**；
-   Vietnam（64）落入 `default` 且 `*this == 64` → 寫入 25 **不含**的另一組。
+   ——依 *nation id* 決定寫入哪組鍵（以下鍵集合逐行抄錄自 `sub_6553C1`）：`case 1`（Korea，**43 鍵**：`0,1,2,3,7,9,10,12,13,15,17,18,19,20,21,24,25,27,30,32,33,34,36,37,38,39,40,43,46,47,48,49,51,52,53,54,55,58,59,61,62,63,64`）含 **25**；
+   `case 8`（**Taiwan**，**35 鍵**：`2,1,0,6,8,9,15,16,13,12,24,26,27,17,28,38,29,23,35,42,30,41,10,46,47,48,51,52,62,55,66,36,61,59,64`）**不含 25**；
+   `case 2`（Japan，**11 鍵**：`1,2,6,9,10,12,13,15,16,22,38`）、`case 4`（China，**24 鍵**：`0,1,2,6,8,10,12,13,15,16,17,23,24,27,30,35,37,41,46,50,52,55,59,64`）、
+   `case 0x10`（English，**4 鍵**：`15,24,38,39`）亦不含 25；Thailand（32）落入 `default` 且 `*this != 64` → **完全不寫入任何旗標**；
+   Vietnam（64，`default` 且 `*this == 64`，**28 鍵**：`0,1,2,8,9,10,11,12,15,16,17,20,21,23,24,26,27,30,37,38,41,46,49,52,56,59,60,65`）→ 寫入 **56** 等 25 **不含**的另一組。
 3. nation id 來自 **embedded `xml/init` 資源**：啟動路徑為 `CFxApp` init（`L489635` 起）`sub_655B05` → `sub_6560AA`（`L531540`）
    → `sub_655CCB`（`L531387`）→ `CData::sub_6FC6F0(dword_974118, "xml/init")`——讀取 PE 內嵌資源的 `<init><nation name="...">`，
    `sub_655B40`（`L531313`）以 `_mbsicmp` 對 `korea`/`china`/`japan`/`taiwan`/`english`/`thiland`/`vietnam` 映射為
@@ -104,8 +105,9 @@ Relay -> C:
 - **方向**：C → S（目標：`loginIp`, `loginPort + 1`，即 TW 預設 `3839` 或 `3849`）
 - **Payload（2 bytes）**：`u16_BE(5)`（`00 05`）
 - **MTUDPBase 完整線路（4 bytes）**：`03 00 05 <crc8>`（`CRC8(0, [03 00 05]) = 0xA6`）
-- **客戶端重送節流**（`CStage::sub_4DB353` `L194683`／`CCheckLadderRestrict`，欄位 `this+2..6`：state／首次探測時間／
-  上次發送／attempts／responses）：`state == 2` 且 `timeGetTime() - 首次探測 > 5000 ms` → `responses >= 3 ? state = 0（完成）:
+- **客戶端重送節流**（`CStage::sub_4DB353` `L194683` 為節流驅動者；狀態欄位 `this+2..6` 屬 `CCheckLadderRestrict` 單例
+  （`dword_8D8EC0`，`this` 佈局 `2=state`、`3=首次探測時間`、`4=上次發送`、`5=attempts`、`6=responses`；`CCheckLadderRestrict`
+  ctor `possible_ctor_or_dtor` 全零初始化 a1[2..6]，`sub_5CADEE`／`sub_4DB353` 讀寫欄位一致）：`state == 2` 且 `timeGetTime() - 首次探測 > 5000 ms` → `responses >= 3 ? state = 0（完成）:
   state = 3（停止探測）`；`attempts < 3` 且距上次發送 > **1000 ms** → `sub_5CADEE` 重送（`attempts+1`、更新上次發送時間、首發時
   記錄首次探測時間）。收到 S→C op5 且 `HasFlag(25)` 時 `CStage::sub_4DB7C8` 呼叫 `sub_5CAD3E`：**responses += 1**，
   `responses >= 3 → state = 0`。收到帶 `u8 flag` 的 TCP 封包時進入共用的 `HasFlag(25)` 尾段（`sub_5CAF16`）：該尾段由
@@ -118,10 +120,16 @@ Relay -> C:
 
 - **方向**：S → C（來源必須精確符合 `loginIp` 且 `srcPort == loginPort + 1`）
 - **Payload（2 bytes）**：`u16_BE(2)`（`00 02`）
-- **行為**：關閉探測計時器（`sub_71E860(dword_91F490)`）——**注意 `sub_71E860` 會銷毀 `MTUDPBase`（`dword_91F490`）主機表中
-  全部已註冊 host 並解構之**（逐個送出 destroy 再清空整表）；因觸發時表中僅有 `sub_675F79` 於 flag==1 時註冊的
-  loginIp:loginPort+1 探測端點，效果等同「取消探測端點註冊」。若 `*(stage + 1712) != 0`（China 版 `stage+1627`）則通知 UI
-  解除等待（`sub_48946F`）。
+- **行為**（`sub_5D230F`／`sub_5CD778` 逐位核對）：先驗 `u16 payload 長度 == 2`（`sub_722920` 讀 u16 BE，減 2 須為 0），
+  再驗 `*(_DWORD*)a3 == *(_DWORD*)(dword_8D2760 + 24)`（datagram 來源 IP == login 伺服器 IP）且
+  `*(u16*)(a3 + 4) == ((u16)*(u16*)(dword_8D2760 + 28)) + 1`（來源埠 == loginPort+1，u16 環繞）；三者全過才呼叫
+  `sub_71E860(dword_91F490)`——`sub_71E860`（`L708346`）`v2 = this+14`：先對 `this+14` 成員做虛呼叫 `vtable[+12](this+14, -1)`，
+  再對 `this+4..6` 鏈表逐節點取 `v3[7] != nullptr` 時呼叫其虛函數 `vtable[0](v5, 1)`（`sub_67D650` 為取下一節），
+  末了若 `i[4] != 0`（`i = this+4` 哨兵）對 `i[1]` 呼叫 `sub_71E2C0` 並將鏈表重設為空哨兵，再對 `v2` 做虛呼叫 `vtable[+16](v2)`
+  ——**其內部語義（逐節點呼叫 member 7 的虛函數、銷毀 `this+14` 子物件）可逐行確認，但該虛呼叫是否經由網路送出 destroy 封包、
+  以及客戶端內部是否 "關閉探測計時器" 無法由本二進位靜態定案**（先前「逐個送出 destroy」之敘述未經證實，已刪除）；
+  因觸發時表中僅有 `sub_675F79` 於 flag==1 時註冊的 loginIp:loginPort+1 探測端點，效果等同「取消探測端點註冊」。
+  若 `*(stage + 1712) != 0`（China 版 `stage+1627`）則通知 UI 解除等待（`sub_48946F(this + 1508)`／China 版 `sub_48946F(this + 1423)`）。
 
 ---
 

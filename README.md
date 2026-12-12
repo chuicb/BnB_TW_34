@@ -19,30 +19,27 @@
 ```bash
 cd server
 bun install
-bun test            # 448 pass / 0 fail / 2,325,929 expects / 12 檔（2026-12-12 #150 重驗；#149 為 445 pass / 2,325,920 expects / 12 檔）
+bun test            # 452 pass / 0 fail / 2,325,956 expects / 12 檔（2026-12-12 #152 重驗；#150 為 448 pass / 2,325,929 expects / 12 檔）
 bun run typecheck   # tsc --noEmit（strict）
 bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 ```
 
 完整環境變數、設定白名單、GM 指令、Docker（非 root／read-only／cap_drop ALL）與部署說明：[`server/README.md`](./server/README.md)。
 
-## 現況（2026-12-12，`#150` 後）
+## 現況（2026-12-12，`#152` 後）
 
 - **自動測試**：協定級 E2E（模擬 `CA.exe` 客戶端）全綠——
-  **448 pass / 0 fail / 2,325,929 expects / 12 檔**（`tests/` 12 檔、52,195 行；
-  `#150` 新增 Phase 228 守衛（`defensive_branches.test.ts`：S→C 超載丟包可觀測性）；
-  `#149` 新增 Phase 227 守衛；`#148` 新增 Phase 226 守衛；`#147` 新增 Phase 213–225 補測）。
-- **測試覆蓋率**（`bun test --coverage --coverage-reporter=lcov`，2026-12-12 `#150` 實測）：
-  全檔 **94.42% line（23,748/25,152）／97.06% function（1,353/1,394）**，files＝38；
-  lcov `DA:0`（未覆蓋行）自 `#149` 之 **1,398 行／20 檔** 升至 **1,404 行／20 檔**
-  （`LF` 25,138→25,152／`LH` 23,740→23,748——+6 未覆蓋行皆為 `server.ts` 新增之
-  超載封包丟包 hook 註冊段，僅真超過 131,070 B 之 S→C 封包可觸發，測試環境不可達）。
-- **實機冒煙**（2026-12-12，全新臨時實例 ports `36000`-`36004`／metrics `36006`）：7/7 PASS
-  （UDP `030002b3`、4×TCP ver=34（login ssdSync `[192,2,1,51]`）、channel/shop/square ver=0/34、
-  anon `/metrics` 401、Bearer prom 恰 44 `# TYPE`（新增 `bnb_oversized_packets_dropped_total`）、
-  `/health` 200（36 B）；SIGTERM 乾淨停機；臨時 DB `0600` 已刪）。
-- **原始碼**：src LOC **37,010**（39 檔；`#150` 本輪有 src 變更：S→C 超載封包
-  丟包可觀測性 hook＋`bnb_oversized_packets_dropped_total` 指標）；test LOC **52,195**。
+  **452 pass / 0 fail / 2,325,956 expects / 12 檔**（`tests/` 12 檔、52,323 行；
+  `#152` 新增 Phase 227 守衛（`e2e_server.test.ts`：op5 精確 payload 閘／coalesced bogus+good／`udpProbeSweepIntervalMs` 旋鈕／`collectLoginUdpPortWarnings`）；
+  `#151` 為零 src／零 test 變更裁定輪；`#150` 新增 Phase 228 守衛；`#149` 新增 Phase 227 守衛（`defensive_branches.test.ts`；與 `e2e_server.test.ts` 的 Phase 227 同號、不同檔）。
+- **測試覆蓋率**（`bun test --coverage --coverage-reporter=lcov`，2026-12-12 `#152` 實測）：
+  全檔 **94.43% line（23,785/25,189）／97.06% function（1,355/1,396）**，files＝38；
+  lcov `DA:0`（未覆蓋行）維持 **1,404 行／20 檔**（`#152` 新增 67 行 src 皆有測試覆蓋，DA:0 不變）。
+- **實機冒煙**（2026-12-12，全新臨時實例 ports `18850`-`18854`／`18870`-`18874`）：PASS
+  （`#152`：probe `030005a6` → `030002b3`；`BNB_LOGIN_UDP_PORT=18899`（loginPort=18870，≠ loginPort+1）→ `login_udp.port_mismatch` warn 正確記錄、預設對齊（+1）時靜默；SIGTERM 乾淨停機；臨時 DB 已刪）。
+- **原始碼**：src LOC **37,077**（39 檔；`#152` 本輪有 src 變更：probe exact-payload 閘＋
+  `rateLimits.udpProbeSweepIntervalMs` 外部化＋`collectLoginUdpPortWarnings` 啟動 advisory）；
+  test LOC **52,323**。
 - **文件**：逐輪稽核紀錄見 `docs/AUDIT_LOG.md`（§A＝`FINAL_AUDIT_REPORT.md` 戳記／§B＝`packets/09` 現行數值覆核戳記／§C＝`SERVER_AUDIT.md` 再驗段；最新在各節最上）；
   逐項追蹤主體見 `docs/SERVER_AUDIT.md`（`FINAL_AUDIT_REPORT.md` 保留 Phase 176／177 主體）、`docs/EXHAUSTIVE_INVENTORY.md`
   （§A–§I 盤點總表，§G 輪次表、§H 重驗清單）。
@@ -61,6 +58,6 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 
 - `docs/EXHAUSTIVE_INVENTORY.md`：全部未知／有疑慮／硬編碼／缺失項目之盤點與修復紀錄（含 2026-12-10 FK pragma／chmod 0600 修復）。
 - `docs/SERVER_AUDIT.md`：逐項追蹤主體（Phase 166–177，38 項審查清單）。
-- `docs/AUDIT_LOG.md`：逐輪稽核紀錄彙編（`#79`–`#151`，§A／§B／§C 三節，最新在各節最上）。
+- `docs/AUDIT_LOG.md`：逐輪稽核紀錄彙編（`#79`–`#152`，§A／§B／§C 三節，最新在各節最上）。
 - `docs/packets/`：協定規格分冊（`00_INDEX`–`10_PACK_ARCHIVE_AND_ASSETS`），含覆蓋率稽核與型別清單。
 - 歷次逐輪數值（測試數／coverage／冒煙／CI run）以 `docs/EXHAUSTIVE_INVENTORY.md` §H 與 `docs/AUDIT_LOG.md` 各輪紀錄為權威；本 README 僅保留現行值。
