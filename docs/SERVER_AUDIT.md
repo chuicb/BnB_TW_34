@@ -687,3 +687,22 @@
 - **⑰ 結論：0 真缺陷（src 未動）；新增 Phase 206 守衛；唯一變更＝測試 1 檔（+38 行）；剩餘未知全為環境性／設計性，非缺失**。**CI**：commit `aff54ba`（7 files／+73−5）→ **CI run 48953783415 success**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #134 戳、`docs/EXHAUSTIVE_INVENTORY.md` #134 row／line 5／§H 測試列／§FK 值。
+
+## 第五十七輪再確認收尾（2026-12-12 本輪；`#135`）
+
+**背景**：使用者再次指示同題（盤點未知／疑慮／硬編碼／缺失未實作）。**新角度＝再確認收尾（meta 級交叉核對）**——逐項重查上輪未落結論的子系統：
+
+- **setTimeout 全生命週期**（8 站）：`matchTimeoutTimer`／`matchReturnTimer`／`matchForceReturnTimer`／`matchLoadTimer`／`fuseTimer`／`gracefulDrainTimer`／`smokeProbe`×2 —— 全部 `unref?.()`＋teardown 路徑全 `clearTimeout`（`world.ts` room teardown＋`squareBombTimers` loop＋`stopAll()`＋`smokeProbe` `done()`）＋callback 全 try/catch（失敗記 `*_failed` log，不影響後續）。**定時器漏洞／孤兒 timer／卡死面 0**。
+- **sessions 上下限**：`BNB_MAX_CONNECTIONS`＝**2048**（`0..65535`；0＝disabled）＋`BNB_MAX_CONNECTIONS_PER_IP`＝**64**（0..65535；0＝disabled）——socket-open 階段全量拒絕＋`tcpConnectionsRejected` metric。**連線洪泛記憶體面有界**。
+- **`sessionsByAuthKey`**（`Map<authKey, Set<ClientSession>>`）：bucket 增刪 O(1)、`unindexSessionAuthKeys` 空 bucket 即刪、`getActiveSessionsByAuthKey` 讀取即懶清理——**鍵洩漏面 0**。
+- **authTokens 雙重有界**：`MAX_AUTH_TOKENS`＝**16,384**（>1000 時先 `pruneStaleAuthTokens` → 仍滿則強制淘汰：非活躍優先、活躍 session 持有的 token 保留）；`AUTH_TOKEN_TTL_MS`=24h；`getValidAuthToken` 過期即刪；`allocateAuthKey`＝**CSPRNG 31-bit＋排除 0＋唯一性檢查×64 次重試**（碰撞/猜測面 0）。
+- **FIFO dispatch 鏈**（`src/net/session.ts`）：`this.dispatchChain.then(run, run)`＋末端 `.catch(()=>undefined)`——**rejection 絕不滯留鏈上**；`MAX_DISPATCH_QUEUE_DEPTH` flood 斷線；`dispatchDepth` 歸零配對 `.finally()`。
+- **process signal handlers**（`index.ts`）：SIGINT/SIGTERM → `shutdown()`（idempotent，`stopping` flag）；`unhandledRejection` → error log（不 exit）；`uncaughtException` → error log＋`stop()`。**二重註冊 0、冪等 ✓**。
+- **BigInt↔JSON**：`util/logger.ts` replacer `bigint→String`＋`circular→[Circular]`＋`Error→{name,message}`＋雙層 try/catch fallback——**logger 不炸**；S→C payload **0** BigInt；metrics render 為手動 prom 文本（非 JSON）。
+- **per-packet `.on(`** in `handlers/`：**0 站**（listener 累積面 0）。
+- **metrics HTTP 面**：GET／HEAD only（405＋`Allow` header）；`new URL` 失敗 → **400**；未知路徑 → **404**；無 Bearer → **401**（含 `WWW-Authenticate`）；`/health` 未授權 **僅** `status+protocolVersion`（uptimeSec/sessions/rooms/activeMatches 需 Bearer）；全部端點帶 `cache-control: no-store`＋`x-content-type-options: nosniff`。
+- **`readFileCappedSync`**：stat-先-再-讀＋`Number.isSafeInteger` 檢查＋`maxBytes` RangeError——全 14 站皆在啟動/資產路徑（**無每封包呼叫**）。
+- **`PacketWriter.zeros()`**＝測試專用 wire 填零 helper（`e2e_server.test.ts` 18 站，含 `zeros(-3)`／`zeros(NaN)` 負向覆蓋 `Number.isFinite` guard）——**非死碼**，結案。
+- **authTokens 順手驗證**：`revokeAuthTokensForAccount`／`closeDuplicateServiceSessions` 皆先 `removeSession` 再 `socket.end()`（teardown 順序正確，杜絕 self-closing 競態）。
+
+**結論：0 新問題／0 src／0 test 變更**。**驗證**：本文档＋`EXHAUSTIVE_INVENTORY`#135 row＋`md` 審計 17 files／1,134＋rows／**0 broken links**；**實機冒煙 7/7 PASS**（全新臨時實例 ports `20990`-`20995`／metrics `21000`；token 下 anon `/metrics` **401**；anon `/health` **200**（36 B）；Bearer prom 恰 **43** `# TYPE`；SIGTERM 乾淨停機＋子進程補 TERM；埠全關、臨時 DB `0600` 已刪）。**CI**：`aff54ba` → run **48953783415 success**；backfill `7ccc043` → run **48954079122 success**（backfill 本身即終端態，不再回填——終止遞迴）。**未竟項（環境限制，不宣稱完成）**：Windows 實機 CA.exe 端對端／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM `C→S 325`。
