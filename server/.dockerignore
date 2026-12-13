@@ -11,3 +11,4 @@ data/*.db-shm
 !.env.example
 config.json
 .DS_Store
+.git

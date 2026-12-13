@@ -2,6 +2,22 @@
 
 > 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 文件維護紀錄（`#147`–`#152`）。本文「本文件」皆指原文（即該索引檔）。
 
+## 文件維護紀錄（2026-12-13 第七輪：全新視角重驗——SQL 注入／交易完整性／zip-bomb／正規表示式／指標 timing-safety／前端供應鏈；零 src 缺陷；`.dockerignore` 補 `.git`）
+- **觸發**：使用者第七次重申同一四類竭盡式盤點指令。本輪刻意**不沿用前六輪結論**，改以往輪未深入的攻擊面逐類檢查。
+- **新角度與結果**（現行樹掃描，非複誦舊紀錄）：
+  - **SQL 注入**：全庫模板字面 SQL 掃描 → 唯一插值點皆為白名單／識別字守衛：`marketOrderClause(sortType)` 僅回傳 4 種固定 `ORDER BY` 字串；`adminCli stats` 之 `${table}` 有 `/^[A-Za-z_][A-Za-z0-9_]*$/` 守衛；LIKE 萬用字元一律 `escapeLike`＋`ESCAPE '\'`；`json_each(?)` 參數化 id 陣列；**0 可注入點**。
+  - **交易完整性（金流/道具）**：逐個核對 17 處 `adjustLucci`/`adjustCash` 呼叫點——商店購買（shop.ts 交易包覆）、禮物購買（交易包覆）、續期（交易包覆）、售出回收（交易包覆）、qmark（交易包覆）、交易結算含交易稅（room.ts 交易包覆）、結婚戒指費用／公會建立／任務獎勵／megaphone（皆 `db.transaction` 包覆）；餘 GM `/lucci`（管理員指令，記 log）與 game brick 獎勵（單筆加點、無跨列相依）可接受；**未發現非交易多筆寫入**。
+  - **zip/pack bomb**：`SmartStreamReader` inflate 以 `maxOutputLength` 綁定預期 rawLen；pack ZIP central directory 16 MiB 上限、member uncompressed 256 MiB 上限、slice 總量上限、stored/deflate 路徑皆逐段驗長；**無未限制解壓路徑**。
+  - **Catastrophic regex backtracking**：全庫 regex 巢狀量詞啟發式掃描（`(...+)+` 類）→ **0**。
+  - **/metrics Bearer 驗證**：SHA-256 digest＋`timingSafeEqual`；非 loopback 未設 token 直接啟動失敗（守衛存在）；**timing-safe**。
+  - **綁定/輸入消毒**：`MAX_RX_PACKET_LEN=0x1FFFE` 與 CA.exe.c（`446385`、`764148`；`0xA569`/`0x5A`/`0x96CA5395`/`0x71B18589` 遮罩逐一在 `CA.exe.c:670173..670298` 核對一致）；`PacketReader` 每次讀取界檢（RangeError→`onError`→`malformedPackets`，session 不當機）；`str()` 超 `0x7fff` 走 u16(0) 安全降級；CP950 字串全量 length-prefix。
+  - **CI/供應鏈**：CI workflow 兩支 action 皆 pin commit SHA＋least-privilege `contents:read`＋frozen lockfile＋timeout；`bun audit` 前紀錄為 0 漏洞（29 packages）；`.gitattributes` 標記全部二進位資產與 text eol=lf；`.gitignore` 覆蓋 node_modules／coverage／*.db／.env；**本輪新增**：`server/.dockerignore` 補 `.git`（build context 縮減＋避免 git 目錄進入 daemon context；Dockerfile 本來就只 COPY 明列檔案，行為不變）。
+  - **容器**：compose `read_only`＋`no-new-privileges`＋`cap_drop ALL`＋tmpfs；`/app/data` 為 bind mount（`./data`，UID 1000 權限註明於註解）故唯讀 rootfs 下 SQLite 仍可寫；Docker 仍**未實跑**（本環境無 docker 指令），不宣稱。
+  - **TypeScript**：`strict`＋`noUnusedLocals`＋`noUncheckedIndexedAccess` 全開，`tsc --noEmit` 0 錯誤。
+- **裁定**：**零新缺陷、零 src 行為變更**；唯一變更為 `.dockerignore` 增列 `.git`。§A 33 NO-OP／§B 132 刻意不送／§C 4 類裁定／§I 8 項環境限制不變。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（~91 s）；`protocol_inventory` 22 pass／910 expects；前輪 `a5698f7` CI **`49065836504`＝success**（本輪僅 `.dockerignore`＋本條目，docs-only／非程式碼變更）。test LOC／src LOC／coverage 數值與上輪一致（零程式碼變更）。
+- **誠實聲明**：Docker 未實跑；Windows CA.exe 未實機驗證（decompile 推斷）；官方營運資料為重建；無 LICENSE——皆維持不變。
+
 ## 文件維護紀錄（2026-12-13 第六輪：四類竭盡式全庫複核＋SmartStream 表格斷裂修復＋現行值文件同步）
 - **觸發**：使用者第六次重申同一四類竭盡式盤點指令（「未知／有疑慮／硬編碼／缺失未實作——竭盡所能徹底弄清並實作完整，完畢後再確認是否真的完整且無誤無疑慮並做整理」）。
 - **修復（文件結構）**：`docs/packets/02_SHARED_STRUCTS.md` 上輪（`4c4c701`）新增的「`S→C 10 頻道大項目欄位序`＋客戶端改寫規則」區塊被插入在 SmartStream 表（`| S→C Opcode | 處理函式 | …`）的 `| 10 |` 與 `| 11 |` 列之間，導致表格斷裂（後續列不再渲染為表格）。本輪將該區塊移至文末獨立節（`## SmartStream 表補註：\`10\` 伺服器／頻道清單表欄位序`），表格復原為單一連續表格；repo-wide markdown 表格 pipe 審計 **0 偏差**。
