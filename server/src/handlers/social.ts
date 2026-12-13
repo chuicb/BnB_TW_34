@@ -237,7 +237,7 @@ export function handleListMemos(world: WorldState, session: ClientSession, r: Pa
     estBytes += est;
   }
   const w = PacketWriter.withOpcode(243, 3);
-  w.u8(15);
+  w.u8(15); // code == 15: memo list (sub_49CDCF; docs/packets/05 §243)
   w.u8(memos.length);
   for (const m of memos) {
     const rawDate = Number.isFinite(m.created_at) ? new Date(m.created_at + TW_TZ_OFFSET_MS) : null;

@@ -5,6 +5,8 @@
 > - 本文件為 Phase 166–177「缺口與硬編碼盤點」**主體**（§範圍與結論、§逐項追蹤 38 項審查清單、§Phase 166–177
 >   驗證、§後續完成條件）。逐輪「同題再驗」歷史紀錄（第九輪 2026-12-11 → 第七十四輪 `#152`）已整體移至
 >   [`docs/AUDIT_LOG.md`](audit/SERVER_AUDIT_REVALIDATION.md) §C（最新一輪在該檔最底）。
+> - 現行狀態（2026-12-13 竭盡式全庫複核，見 [`docs/inventory/MAINTENANCE_LOG.md`](inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test`
+>   **452 pass／0 fail／2,330,361 expects／12 檔**；`tsc --noEmit` **0 錯誤**；src **37,181 行／44 檔**；test LOC **52,358**；prom 現行 **44** `# TYPE`（11 gauge／33 counter）。（`#152` 當時值保留於下行。）
 > - **現行狀態先看這裡**（`#152`，2026-12-12；`#152` 為 Login UDP 窮盡盤點＋Phase 227 實作輪）：`bun test`
 >   **452 pass／0 fail／2,325,956 expects／12 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）
 >   **94.43% line（23,785/25,189）／97.06% function（1,355/1,396）／files＝38**；lcov `DA:0`

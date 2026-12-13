@@ -2,6 +2,40 @@
 
 > 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 文件維護紀錄（`#147`–`#152`）。本文「本文件」皆指原文（即該索引檔）。
 
+## 文件維護紀錄（2026-12-13 竭盡式全庫複核：未知／疑慮／硬編碼／缺失四類全量重驗）
+
+- **觸發**：使用者要求「再三交叉確認盤點全庫未知／有疑慮／硬編碼／缺失未實作之處，竭盡所能弄清楚並實作完整，完畢後確認完整無疑慮並整理」。本條目為逐類機器掃描＋源碼逐處複核之結果；**零行為變更**（僅 4 處註解補充，`git diff` 皆為註解行）。
+- **逐類結果**：
+  - **未知／疑慮語彙**：`assume|guess|unknown|probably|推測|猜|未確認|存疑|疑似` 全庫 grep → 僅協定欄位名（`unknownHeader` 類）與 `normIp(...) || "unknown"`、`NotRegisteredUser` 等合法字面；src 內 **0 處**待解疑慮、**0 處**佔位待辦。
+  - **禁用語彙**：`TODO|FIXME|HACK|XXX|placeholder|stub|notImplemented|tbd|workaround` → 全庫 **0** 真實命中（命中皆為字串字面或 `missingSprites` 類偵測變數名）。
+  - **`as any`／`@ts-ignore`／`eslint-disable`**：src＋tests **0** 真實命中（僅 `protocol_inventory.test.ts` 內之守衛 regex 字面本身；Phase 199 亦機械強制為 0）。
+  - **空 `catch {}`**：**58 處**全數具明確失敗處置（旗標 `ok=false`／fallback 回傳／`metrics` 記數／`close()`／註解佐證），無任何靜默吞錯。
+  - **死代碼**：全庫 exported 符號機器交叉引用（src↔src＋tests）→ **0** 個僅定義未引用之 export；`noUnusedLocals`／`noUnusedParameters` 開啟且 `tsc --noEmit` 0 錯誤；handler↔router 派遣完整性由 Phase 198 守衛機械保證。
+  - **`Math.random`**：0 命中（CSPRNG-only；Phase 199 守衛）。
+  - **硬編碼外部端點／金鑰／密碼**：**0**（僅 `127.0.0.1`／`0.0.0.0` loopback 預設；對外位址一律 `BNB_PUBLIC_IP`；機密掃描僅命中測試內 `newSecret99`）。
+  - **數字 magic number**：`.u8/.u16/.u32(<數字>)` 全庫逐處複核 → 非零字面皆為 sentinel 或協定常數且**同行或相鄰行具註解**；唯一 4 處裸 sentinel 已補註解（見下）。
+  - **coupon 錯誤碼（`S→C 205` `sub_588A62`）二進位對帳**：自 `CA.exe.c` 抽出逐 case→字串映射並與伺服器註解逐一比對，發現註解缺列 `7=InvalidIDCoupon、8/16=CantUseCoupon、a2>99 → ErrorCoupon`；`expandPackageItems` 例外路徑裸送 `u8(99)` 與 `twCode` fallback `99` 無佐證註解。**客戶端 `case 99` 確為 ErrorCoupon 通用錯誤對話框**（`default:` 同走 LABEL_148 ErrorCoupon）。已補齊註解與 `a2>99` 說明；**行為不變**（coupon e2e 斷言精確碼，8 例／1,555 expects 全綠）。
+  - **config 維度**：`ServerConfig` 51 個鍵**全數**於 src 外 config.ts 被讀取（機器逐鍵掃描）；`config.example.json` 110 個鍵**全數**落在 `ALLOWED_*` 白名單（Phase 189 守衛；`bun run admin -- check-config config.example.json` → `Config OK`，`fxAssets` 12/12）；`.env.example` 與 `BNB_*` 引用一一對應（`BNB_CONFIG_FILE`／`BNB_PUBLIC_HOST` 為註解化 legacy/明示條目，刻意保留）。
+  - **metrics 維度**：`WorldMetrics` 33 個 counter **全數**於 src 有 `metrics.<name>` 命中（機器掃描，`mapTileRejected` 39 處等）；`/metrics` `# TYPE` **44 行＝11 gauge／33 counter**（Phase 186 1:1 守衛）。
+  - **DB 維度**：`schema.sql` **18 表／20 索引**；FK↔索引左端覆蓋由 Phase 195 守衛機械保證。
+  - **文件維度**：全庫 34 檔 md、342 條相對連結**全部可解析**（16 處 regex 假陽性全為 code-span/表格欄位標注）；34/34 md 檔皆被引用（零孤立）。
+  - **依賴／建置**：`bun install --frozen-lockfile` ✓（29 packages，8 installs no changes）；CI workflow（checkout/setup-bun 以 commit SHA 釘選、`contents: read`、concurrency 取消過時執行）複核無異常；Dockerfile 靜態複核（非 root `bun` UID、read-only rootfs compose、`cap_drop ALL`、HEALTHCHECK TCP+UDP probe）；`bun.lock` 與 `package.json` 一致。
+- **修正（4 處註解，零行為變更）**：
+  1. `handlers/shop.ts` — `S→C 205` 錯誤碼註解擴充為完整 TW map（含 `7=InvalidIDCoupon、8/16=CantUseCoupon、99=ErrorCoupon` 與 `a2>99` 歸屬）；`expandPackageItems` 例外路徑 `u8(99)` 補「ErrorCoupon 通用錯誤對話框」註解；`twCode` fallback `99` 補註解。
+  2. `handlers/lobby.ts` — `handleDirectInvite` 無目標/頻道路徑 `u8(5)` 補 `// sub_4D185E case 5: AskExNoUser`。
+  3. `handlers/room.ts` — `handleExchangeAction` 取消交換路徑 `u8(6)` 補 `// case 6 (sub_5C6916): ExCanceled`。
+  4. `handlers/social.ts` — `handleListMemos` `u8(15)` 補 `// code == 15: memo list (sub_49CDCF)`。
+- **數值勘誤（誠實更正）**：本檔 2026-12-13（S→C 11）條目記載 `bun test` ＝ **2,330,357 expects**；本輪兩次全新實跑（含 comment-only 改動後重跑）皆為 **452 pass／0 fail／2,330,361 expects／12 檔（88.3–88.5 s）**。`2,330,357` 應為當時中間態數值；現行值以本條目為準，歷史條目其餘戳記不改寫。
+- **現行值（本輪實測）**：`tsc --noEmit` **0 錯誤**；`bun test` **452 pass／0 fail／2,330,361 expects／12 檔**；src **37,181 行／44 檔**；tests **52,358 行／12 檔**；`bun install --frozen-lockfile` ✓；`check-config config.example.json` → `Config OK`（`fxAssets` 12/12）；coupon e2e 8 例全綠；CI `arena/4d7fcb9c-bnb-tw-34` 前次 push（`7cc519e`）**success**。
+- **複核結論**：四類「未知／疑慮／硬編碼／缺失」全庫複核後，**新增可修缺陷：0**；可補強處僅上述 4 處註解（已修）；其餘所有命中皆為已文件化之協定值、刻意 fallback 或外部限制（§C 14 項／§I 8 項，皆非缺陷）。repo 維持可發佈狀態。
+- **明確未完成／外部限制（不虛報，維持原裁定）**：
+  1. **無 Windows 實機驗證**（CA.exe 端對端 GUI 未實跑；僅協定級 E2E＋二進位靜態對照＋一次實例實跑登入流含 S→C 11 放行驗證）。
+  2. **無 LICENSE 檔**（授權條款由擁有者裁定，本輪不擅自新增）。
+  3. **Docker build 未實跑**（沙箱無 docker daemon；僅靜態審核＋`--frozen-lockfile` 驗證）。
+  4. **官方營運資料**（catalogs／經濟／獎池為重建/示範；`.ssd` 官方簽章不存在，僅 CRC/表結構）。
+  5. **SSO／金流／官方 IdP** 無法補齊（無金鑰）；Beanfun 為本機 dev 預設。
+  6. **expect 數**隨測試增減而變動；本條目 2,330,361 為本輪實測值。
+
 ## 文件維護紀錄（2026-12-13 實機登入「傳輸中」遮罩卡死 → `ErrBadNetwork` 根因修復；S→C 11 主動送出）
 
 - **實機回報**（3 張真實 CA.exe 截圖）：1P 登入畫面按「確認」後，「傳輸中」（`Dlg_LO-Wait`）遮罩倒數卡住（畫面 05→07），逾時後彈出「**公告：網路連線狀態不穩定**」並留在登入畫面；帳號在私服上可登入、TCP 握手與 `S→C 4` 皆正常送達。

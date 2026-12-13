@@ -907,7 +907,8 @@ function sendGiftBatch(world: WorldState, session: ClientSession, giftsByPlayer:
  * C->S 284: Redeem coupon code -> S->C 205 (sub_58A45C + TW sub_588A62):
  *   - TW IsNation(8): code == 1 is success; errors route to sub_588A62:
  *     2=UsedCoupon, 3=InvalidForAWhileCoupon, 4=NotYetCoupon, 5=ExpiredCoupon,
- *     6/9/14=WrongCouponNo, 17=NotRegisteredUser, 19=CantPresentExceed(+u16), 20=CouponSNIsNotExist.
+ *     6/9/14=WrongCouponNo, 7=InvalidIDCoupon, 8/16=CantUseCoupon, 17=NotRegisteredUser,
+ *     19=CantPresentExceed(+u16), 20=CouponSNIsNotExist, 99=ErrorCoupon（generic；a2>99 或未列舉之 code 一律走 ErrorCoupon）.
  */
 // Coupon rate-limit window & cap are read dynamically from `world.config.rateLimits`.
 
@@ -954,6 +955,8 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
       const expanded = expandPackageItems(world.packageMap, world.shopItemMap, couponMeta.item_id);
       if (expanded && expanded.length > 0) bundleItems = expanded;
     } catch {
+      // expandPackageItems throws on broken package definitions; send the client's generic coupon error.
+      // TW sub_588A62 case 99: ErrorCoupon（通用錯誤對話框）。
       w.u8(99);
       session.send(w);
       return;
@@ -967,7 +970,8 @@ export function handleRedeemCoupon(world: WorldState, session: ClientSession, r:
     stackableItemIds: world.stackableItemIds,
   });
   if (!res.ok) {
-    // Map DB errCode (1=not found, 2=exhausted/expired, 3=already redeemed) -> TW sub_588A62 dialog code
+    // Map DB errCode (1=not found, 2=exhausted/expired, 3=already redeemed) -> TW sub_588A62 dialog code.
+    // Anything unexpected falls back to 99 (ErrorCoupon generic error dialog).
     const twCode = res.errCode === 1 ? 6 : res.errCode === 2 ? 5 : res.errCode === 3 ? 2 : 99;
     w.u8(twCode);
     session.send(w);

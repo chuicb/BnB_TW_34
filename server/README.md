@@ -10,6 +10,7 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
 | [Features](#features) | 協定實作、6 個網路服務、目錄與可靠性現況（逐功能對應） |
 | [Quick Start](#quick-start) | 安裝、測試、型別檢查、啟動 |
 | [Verification status](#verification-status-2026-12-12-152) | 現行測試／覆蓋率／DA:0 數值（逐輪歷史見 `docs/AUDIT_LOG.md`） |
+| [Verification status (2026-12-13)](#verification-status-2026-12-13-exhaustive-re-inventory-sweep) | 竭盡式全庫複核現值（452 pass／2,330,361 expects；零行為變更；逐類機器掃描結果） |
 | [Generating a Local `multisvr.ssd`](#generating-a-local-multisvrssd) | 多伺服器端點檔再生方式 |
 | [Environment Variables](#environment-variables) | 全部 `BNB_*` 變數與預設值（Docker 覆蓋標注） |
 | [Docker Deployment](#docker-deployment) | 非 root／read-only／cap_drop 部署 |
@@ -185,6 +186,24 @@ bun run start       # Launch all 6 services
 - **src LOC 37,143**（前節 37,075 → +68）；**src 檔數 44**；**test LOC 52,330**（本節以 `find … | xargs wc -l` 實測，前節所載 52,323 為不同計數方式，歷史數值保留不動）。
 - `tsc --noEmit` 0 錯誤。
 - `d886fb8` 的 CI 為 success（`49044820983`；`build-and-test` 全過。本行僅回填 CI 結果，不改寫前述驗證戳）。
+
+### Verification status (2026-12-13, exhaustive re-inventory sweep)
+
+- **452 pass / 0 fail / 2,330,361 expects / 12 files** (`bun test`, fresh re-run twice this round;
+  `tsc --noEmit` 0 errors). **Zero behavior changes**: only 4 comment annotations added
+  (`shop.ts` coupon `S→C 205` error-code doc incl. `99 = ErrorCoupon` cross-checked against
+  `CA.exe.c sub_588A62`; `lobby.ts` `sub_4D185E case 5`; `room.ts` `sub_5C6916 case 6`;
+  `social.ts` memo-list `code == 15`).
+- Mechanical sweep results (all zero findings): `TODO/FIXME/HACK/placeholder/stub`, `as any` /
+  `@ts-ignore` / `eslint-disable`, `Math.random`, hardcoded external hosts/keys/passwords, dead
+  exports (cross-referenced src↔src＋tests), uncommented non-zero numeric `.u8/.u16/.u32` sentinels.
+  58 `catch {}` sites all handle failure explicitly (flag/fallback/metrics/close/comment) — none silent.
+- Config dimension: all 51 `ServerConfig` keys are read; `config.example.json` (110 keys) fully inside
+  `ALLOWED_*` whitelists (`bun run admin -- check-config config.example.json` → `Config OK`,
+  `fxAssets` 12/12); `.env.example` ↔ `BNB_*` references in 1:1 parity.
+- Metrics dimension: all 33 counters are referenced; `# TYPE` lines = 44 (11 gauges + 33 counters).
+- Notes: `bun.lock` verified with `bun install --frozen-lockfile` (29 packages); Markdown docs 34/34
+  referenced with all relative links resolving; no `LICENSE` file ships in the repo (owner's call).
 
 ### Square safety and known interoperability caveat
 

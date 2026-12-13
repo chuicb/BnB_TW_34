@@ -2073,7 +2073,7 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
         mySlot.exchangeOffer = undefined;
         otherSlot.exchangeOffer = undefined;
         const cancel = PacketWriter.withOpcode(129, 3);
-        cancel.u8(6);
+        cancel.u8(6); // case 6 (sub_5C6916): ExCanceled
         cancel.str(myNick);
         for (const s of world.getRoomSessions(room)) s.send(cancel);
       }

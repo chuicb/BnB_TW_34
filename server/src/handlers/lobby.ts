@@ -154,6 +154,7 @@ export function handleDirectInvite(world: WorldState, session: ClientSession, r:
   const kind = r.u8();
   const targetName = r.str().trim();
   if (!targetName || !world.isActiveGameplaySession(session) || session.channelId <= 0) {
+    // sub_4D185E case 5: AskExNoUser (str targetName)
     const miss = PacketWriter.withOpcode(76, 3);
     miss.u8(5);
     miss.str(targetName);
