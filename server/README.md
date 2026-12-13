@@ -194,6 +194,8 @@ bun run start       # Launch all 6 services
   (`shop.ts` coupon `S→C 205` error-code doc incl. `99 = ErrorCoupon` cross-checked against
   `CA.exe.c sub_588A62`; `lobby.ts` `sub_4D185E case 5`; `room.ts` `sub_5C6916 case 6`;
   `social.ts` memo-list `code == 15`).
+- **lcov regenerated** (`--coverage-reporter=lcov`): **94.54% line (23,829/25,204) / 96.54% function
+  (1,367/1,416) / files = 43**; `DA:0` 1,375 lines / 21 files (matches the `d886fb8` re-baseline).
 - Mechanical sweep results (all zero findings): `TODO/FIXME/HACK/placeholder/stub`, `as any` /
   `@ts-ignore` / `eslint-disable`, `Math.random`, hardcoded external hosts/keys/passwords, dead
   exports (cross-referenced src↔src＋tests), uncommented non-zero numeric `.u8/.u16/.u32` sentinels.
