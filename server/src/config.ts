@@ -36,10 +36,21 @@ export const ENC_STR_KEY_PASS = ENC_KEY_PASSWORD;
 export interface ChannelDef {
   id: number;
   name: string;
-  /** Server group index in select-server UI. */
+  /**
+   * CA.exe selection-group byte sent in S->C 10. The TW v34 client only lists/enables a channel in its
+   * select-server tab when the stored byte is 18 (the cell draw routine requires it, else the cell renders
+   * disabled); sub_65D027 maps 18 back to 10 for the wire identity used by C->S 5 / S->C 7.
+   * 120 is reserved for the synthetic Square fallback (hidden from every tab).
+   */
   serverGroup: number;
-  /** Channel type read by sub_62132B() (e.g. 43 = standard battle, 128 = exchange/chat). */
+  /** Channel type read by sub_62132B() (e.g. 43 = standard battle, 128 = exchange/chat). Also keys ChannelDesc%d tooltips (50/51 = 16+). */
   channelType: number;
+  /**
+   * Select-server tab slot (CA.exe sub_5D7483 == CSelectServerStage tab index): 0 = 新手, 1 = 自由,
+   * 2 = 段位, 3 = 特殊, 4 = 活動. The client only shows the channel in the matching tab (requires stored
+   * serverGroup 10/18 and flag4 == 0). Defaults to 1 (自由).
+   */
+  tabSlot?: number;
   maxUsers: number;
   minLevel: number;
   maxLevel: number;
@@ -1547,8 +1558,9 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       {
         id: 1,
         name: "自由頻道 1",
-        serverGroup: 0,
+        serverGroup: 18, // TW v34: client renders cells enterable only when stored group is 18 (sub_65D027 maps 18->10 on the wire)
         channelType: 1, // Normal 8-slot battle channel (sub_6214B3: allows all maps incl. rookie)
+        tabSlot: 1, // 自由 tab
         maxUsers: 500,
         minLevel: 0,
         maxLevel: 999,
@@ -1557,8 +1569,9 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       {
         id: 2,
         name: "自由頻道 2",
-        serverGroup: 0,
+        serverGroup: 18,
         channelType: 10, // Normal 8-slot battle channel
+        tabSlot: 1, // 自由 tab
         maxUsers: 500,
         minLevel: 0,
         maxLevel: 999,
@@ -1567,8 +1580,9 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       {
         id: 3,
         name: "激戰頻道 1",
-        serverGroup: 0,
+        serverGroup: 18,
         channelType: 43, // 10-slot ladder/team battle channel (sub_62136D: 43..71)
+        tabSlot: 1, // 自由 tab (any level; 段位 tab is reserved for 16+ ladder channels)
         maxUsers: 300,
         minLevel: 0,
         maxLevel: 999,
@@ -1577,8 +1591,9 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
       {
         id: 4,
         name: "交易聊天頻道",
-        serverGroup: 0,
+        serverGroup: 18,
         channelType: 128, // 12-slot exchange/chat channel (sub_621479)
+        tabSlot: 3, // 特殊 tab (special-function channel)
         maxUsers: 300,
         minLevel: 0,
         maxLevel: 999,

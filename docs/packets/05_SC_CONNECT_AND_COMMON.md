@@ -216,6 +216,21 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 > `sub_62132B`）及 **selectionGroup**（`sub_65D027`，`18` 映為 `10`）。`C→S 5`／`S→C 7` 使用 group 與同組零起始序
 > 號，由
 > `sub_65D050` 反查；非內部 id。`CChannelInfo::sub_65D3FB` 配置 1024 項，本服拒絕超過上限的設定。
+>
+> **選服對話框（`CSelectServerStage`）頻道格過濾鏈**（TW v34，`HasFlag(8)` → 4 個分頁籤：`新手`／`自由`／`段位`／`特殊`；`HasFlag(5)` → 5 個，加 `活動`）：
+> - SmartStream 解析（`sub_65CCC7`）會把 `(subIdx ∈ [5,9] 且 group == 10)` 改寫為 `group = 18、subIdx %= 5`；
+>   讀取時 `sub_65D027` 一律把 `18` 映為 `10`。本服不送出此組合。
+> - 分頁籤切換（`sub_5D8B42`，`*(this+4226)`＝目前分頁籤索引）過濾條件：**`sub_5D7483(ch) == 目前分頁籤`**
+>   （`sub_5D7483`＝`subIdx` 位元組，即 S→C 10 第 7 個欄位、`sub_65D144` 第 10 參數）、**`sub_4C12EF(ch) == 0`**
+>   （`flag4`，最後一個 `u8`）、**`sub_65D027(ch) ∈ {10, 18}`**（實際上固定回傳 10 或原值）。
+> - 頻道格繪製（`sub_5D826D`）只有 **stored group == 18**（或 `sub_663141(dword_8D1790) != 0` 的全域模式）才算「可進入」，
+>   否則格子畫出但呈停用（灰色）；`sub_4C1305` 另用 `flag1`／`flag2`（u8，存 `minLevel`／`maxLevel` clamp 到 0..255）
+>   對本機角色做等級過濾（僅 `channelType ∈ [50,65]∪{70}`，即 `sub_4C0F35`）。
+> - 分頁籤說明文字 = `ChannelExplain%d`（`dword_8D606C` 無關，csysstr.ssd）：`0`=新手專用（10級以下）、`1`=自由（任何人）、
+>   `2`=段位（16級以上）、`3`=特殊、`4`=活動專用。
+> - **本服編碼（`encodeChannelListStream`）**：`subIdx = ChannelDef.tabSlot ?? 1`（自由），`serverGroup` 預設頻道送 `18`
+>   （可進入），Square fallback（祕密花園，`serverGroup = 120`）對所有分頁籤不可見（僅供 `sub_65D050` 反查 Square stage 路由）；
+>   `flag1`／`flag2` = `minLevel`／`maxLevel` clamp u8；`flag4 = 0`。
 
 ---
 

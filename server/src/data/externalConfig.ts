@@ -223,6 +223,7 @@ const ALLOWED_CHANNEL_KEYS = new Set([
   "name",
   "serverGroup",
   "channelType",
+  "tabSlot",
   "maxUsers",
   "minLevel",
   "maxLevel",
@@ -576,6 +577,7 @@ function parseChannel(raw: unknown, idx: number, defaultChannelPort: number, def
   const isSquare = raw.isSquare;
   const minLevel = readInt(raw, "minLevel", 0, 999, p);
   const maxLevel = readInt(raw, "maxLevel", minLevel, 999, p);
+  const tabSlot = readOptInt(raw, "tabSlot", 0, 4, p);
   const port =
     raw.port === undefined
       ? isSquare
@@ -585,8 +587,10 @@ function parseChannel(raw: unknown, idx: number, defaultChannelPort: number, def
   return {
     id: readInt(raw, "id", 1, 65535, p),
     name: readStr(raw, "name", 64, false, p),
-    serverGroup: readOptInt(raw, "serverGroup", 0, 255, p) ?? 0,
+    // TW v34: enterable cells require stored selection group 18 (client remaps 18 -> 10 on the wire).
+    serverGroup: readOptInt(raw, "serverGroup", 0, 255, p) ?? 18,
     channelType: readInt(raw, "channelType", 0, 255, p),
+    ...(tabSlot !== undefined ? { tabSlot } : {}),
     maxUsers: readInt(raw, "maxUsers", 1, isSquare ? MAX_SQUARE_PLAYER_SLOTS : 65535, p),
     minLevel,
     maxLevel,

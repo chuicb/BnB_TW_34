@@ -970,7 +970,20 @@ export function expandPackageItems(
   return out;
 }
 
-/** Build S->C 10 channel list SmartStream matching CA.exe sub_65CCC7. */
+/** Default select-server tab slot for channels that don't set one (1 = 自由 / free-for-all). */
+export const DEFAULT_CHANNEL_TAB_SLOT = 1;
+
+/**
+ * Build S->C 10 channel list SmartStream matching CA.exe sub_65CCC7.
+ *
+ * Client-side rules this encoding must satisfy (see docs/packets/05, "頻道 SmartStream"):
+ * - The select-server dialog only lists a channel in tab `t` when stored subIdx == t
+ *   (sub_5D7483), stored selection group (after the sub_65D027 18->10 remap) is 10, and
+ *   stored flag4 == 0.
+ * - The cell only renders enterable when stored selection group == 18; anything else renders disabled.
+ * - The parse rewrites (subIdx in [5,9] and group == 10) to (group 18, subIdx % 5); we never emit that combo.
+ * - flag1/flag2 mirror min/maxLevel clamped to u8; the client uses them for the (battle-type) gray-out check.
+ */
 export function encodeChannelListStream(channels: ChannelDef[]): EncodedSmartStream {
   if (channels.length > MAX_CLIENT_CHANNELS) {
     throw new Error(`channels exceeds client limit of ${MAX_CLIENT_CHANNELS}`);
@@ -981,6 +994,10 @@ export function encodeChannelListStream(channels: ChannelDef[]): EncodedSmartStr
   s.u16(count);
   for (let i = 0; i < count; i++) {
     const ch = channels[i]!;
+    const tabSlot = ch.tabSlot ?? DEFAULT_CHANNEL_TAB_SLOT;
+    if (!Number.isInteger(tabSlot) || tabSlot < 0 || tabSlot > 4) {
+      throw new Error(`channel "${ch.name}": tabSlot must be an integer in [0, 4] (got ${String(ch.tabSlot)})`);
+    }
     s.str(ch.name);
     s.u16(ch.id);
     // sub_65D2A1 -> sub_65D144 stores the first byte as the gameplay
@@ -989,13 +1006,14 @@ export function encodeChannelListStream(channels: ChannelDef[]): EncodedSmartStr
     s.u8(ch.serverGroup);
     s.u16(ch.isSquare ? squareCapacity : ch.maxUsers);
     s.u8(0); // subTypeA
-    s.u8(i % 5); // subIdx (avoid /5==1 && chType==10 remap)
-    s.u8(0); // flag1
-    s.u8(0); // flag2
+    s.u8(tabSlot); // subIdx: select-server tab slot (sub_5D7483 == tab index)
+    // flag1/flag2: u8 level range for the client-side gray-out check (sub_4C1305, battle channel types only)
+    s.u8(Math.min(255, Math.max(0, ch.minLevel)));
+    s.u8(Math.min(255, Math.max(0, ch.maxLevel)));
     s.u16(ch.minLevel);
     s.u16(ch.maxLevel);
     s.u8(0); // flag3
-    s.u8(0); // flag4
+    s.u8(0); // flag4 (must be 0 for the channel to appear in any tab)
   }
   return s.finish(true);
 }

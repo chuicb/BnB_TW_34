@@ -44646,8 +44646,9 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       const a = await loginAndEnterChannel(srv164, "p164_sqa", "pass1234");
       const b = await loginAndEnterChannel(srv164, "p164_sqb", "pass1234");
       clients.push(a.chClient, b.chClient);
-      const enter = async (pl: typeof a, ordinal: number) => {
-        pl.chClient.send(PacketWriter.withOpcode(5, 2).u8(0).u32(ordinal));
+      const enter = async (pl: typeof a, channelId: number) => {
+        const wire = channelWireIdentity(srv164.config.channels, channelId)!;
+        pl.chClient.send(PacketWriter.withOpcode(5, 2).u8(wire.group).u32(wire.ordinal));
         expect((await pl.chClient.waitOpcode(7)).reader.u8()).toBe(1);
         const sq = await TestClient.open(srv164.ports.squareTcp);
         clients.push(sq);
@@ -44655,8 +44656,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         await sq.waitOpcode(327);
         return sq;
       };
-      const sqA = await enter(a, 2);
-      const sqB = await enter(b, 3);
+      const sqA = await enter(a, 50);
+      const sqB = await enter(b, 60);
       const aSess = srv164.world.findOnlineOnService(srv164.db.getCharacterByNickname(a.nickname)!.id, "square")!;
       const bSess = srv164.world.findOnlineOnService(srv164.db.getCharacterByNickname(b.nickname)!.id, "square")!;
       expect([aSess.channelId, aSess.channelType, bSess.channelId, bSess.channelType]).toEqual([50, 1, 60, 120]);
@@ -44770,7 +44771,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(tok).toBeDefined();
       login.send(PacketWriter.withOpcode(8, 2).u8(0).u32(3));
       login.send(PacketWriter.withOpcode(8, 2).u8(1).u32(3).raw(new Uint8Array([1, 2, 3])));
-      login.send(PacketWriter.withOpcode(5, 2).u8(0).u32(0));
+      const firstWire = channelWireIdentity(local.config.channels, local.config.channels[0]!.id)!;
+      login.send(PacketWriter.withOpcode(5, 2).u8(firstWire.group).u32(firstWire.ordinal));
       expect((await login.waitOpcode(7)).reader.u8()).toBe(1);
       expect(local.world.authTokens.get(player.authKey)).toBe(tok);
       const channel = await TestClient.open(local.ports.channelTcp); clients.push(channel);

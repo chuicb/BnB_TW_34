@@ -62,9 +62,10 @@
 ### `5` (`0x0005`) — 請求選擇頻道／伺服器連線資訊
 - **呼叫點**：`sub_4C1124` (`L172184`)
 - **欄位**：
-  - `u8` `selectionGroup`（`sub_65D027`；將值 `18` 視為 `10`）
-  - `u32` `groupOrdinal`（`sub_65D0AB`：同 group 前面項目數，從 `0` 起；**不是**伺服器內部 `ChannelDef.id`）
+  - `u8` `selectionGroup`（`sub_65D027`；將值 `18` 視為 `10`，即 `sub_4C1124` 送出的是 **remapped** group，正常可進入頻道為 `10`）
+  - `u32` `groupOrdinal`（`sub_65D0AB`：同 group 前面項目數，從 `0` 起；**不是**伺服器內部 `ChannelDef.id`。`sub_65D0AB` 內部以 `u16` 計數，`sub_720A80` 以 `u32` 寫出）
   - *`[if HasFlag(5), TW=停用]`* `u16` `pcBangOrSubId`
+  - 觸發條件：所選頻道與目前選擇（`dword_8D2760+12/16/20`）不同時才送出；相同選擇改送 `CSendPacket 368`（或視窗關閉分支送出 368）。
 
 ### `6` (`0x0006`) — 會話轉移驗證（切換頻道／商場／廣場／市集 Token Auth）
 4 處呼叫點依目標伺服器類型有 3 種欄位變體：

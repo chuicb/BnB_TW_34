@@ -976,7 +976,11 @@ export function sendChannelUserCounts(world: WorldState, session: ClientSession)
   for (let i = 0; i < count; i++) {
     const ch = world.clientChannels[i]!;
     const users = ch.isSquare ? squarePlayers : channelUserTally.get(ch.id) ?? 0;
-    p12.u16(Math.max(0, Math.min(0xffff, users)));
+    // CA.exe sub_65D0EF stores each count with sub_65CFDB -> (char)u16 into an s8 column;
+    // overflow/underflow past [0,127] makes the client read a negative occupancy, and a byte
+    // of 0xFF becomes -1, which sub_4C22B6 treats as "channel invalid" and blocks C->S 5
+    // selection entirely. Clamp to 127 (real occupancy enforcement is server-side).
+    p12.u16(Math.max(0, Math.min(127, users)));
   }
   session.send(p12);
 }

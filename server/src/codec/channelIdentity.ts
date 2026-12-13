@@ -24,6 +24,8 @@ export function buildClientChannels(channels: ChannelDef[], squarePort: number):
   return [...channels, {
     id, name: "祕密花園", serverGroup: 120, channelType: 120,
     maxUsers: MAX_SQUARE_PLAYER_SLOTS, minLevel: 0, maxLevel: 999, port: squarePort, isSquare: true,
+    // No select-server tab slot on purpose: group 120 never matches the client's tab filter
+    // (tab lists require remapped group 10 and stored flag4 == 0), so the Square stays hidden from the dialog.
   }];
 }
 
