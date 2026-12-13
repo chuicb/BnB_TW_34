@@ -13,7 +13,7 @@
 - **bun 安裝說明**：本 clone 未含 `bun` 二進位；以 `npm install --no-save bun@1.4.5` 自 npm registry（`registry.npmjs.org`）取得，`node_modules/` 為 `.gitignore` 產物，`package.json`／`bun.lock` **未變更**。
 - **變更檔案**：`server/tests/da0_handler_arms.test.ts`、`docs/inventory/I_ENV_LIMITS.md`、`docs/inventory/MAINTENANCE_LOG.md`（本條目）、`docs/inventory/SUMMARY.md`、`docs/AUDIT_LOG.md`、`docs/EXHAUSTIVE_INVENTORY.md`、`docs/SERVER_AUDIT.md`、`FINAL_AUDIT_REPORT.md`、`README.md`、`server/README.md`。**src 零變更**。
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**（實跑，0.76 s）；`bun test` **736 pass／0 fail／2,338,804 expects／15 檔**（~101 s）；`da0_handler_arms.test.ts` **75 pass**。
-- **入庫**：待使用者確認後 commit/push（本條目落筆時尚未入庫）。**CI run 未觸發**。
+- **入庫**：`e4c8212` 已推送至 `arena/4d7fcb9c-bnb-tw-34`（`ee5a8f4..e4c8212`；15 檔差分）；**CI run `49176483177` success（build-and-test，~1m52s；`tsc --noEmit`＋全量 `bun test` 於 CI 內重跑通過）**。唯一註記：runner Node.js 20→24 提升 annotation（`.github#2`，非錯誤）。
 - **誠實聲明（不變）**：Docker daemon 未實跑（沙箱無 docker）；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範；`.ssd` 無官方簽章驗證。
 
 ## 文件維護紀錄（2026-12-13 第十九輪：四類竭盡交叉對帳 — S→C 199→204／132→127 勘誤＋ItemAttr 105/116 全解＋Phase 230 鎖定）
