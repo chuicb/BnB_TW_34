@@ -111,7 +111,7 @@
 
 | Opcode | Hex | 處理函式 | 欄位（opcode 後） | 說明 |
 |---|---|---|---|---|
-| `129` | `0x0081` | `sub_5C6916` | `u8 sub`（`1`=ExUnlocked, `2`=ExUnlockPlzInvite, `3`=ExUnlockWait, `4`=ExConfirm, `5`=ExWaitToConfirm, `6`=ExCanceled, `7`=ExReset, `8`=ExExchangePressed, `9`=ExWaitExchange, `10`=（無字串；開啟 `CExchangeSuccessDlg` 交換成功對話框）, `11`=ExLeaved, `12`=ExJoined, `13`=ExResetOnError, `14`=ExLucciTax, `15`=ExExceededLimit, `16`=ExAlreadyHave, `17`=ExIllegalLucci, `18`=FullOfItemBagOfOpposite） | 交易室狀態廣播（交換、確認、取消，對應 `C→S 100`；本私服僅送出 `4`/`6`/`10`，逐 case 已對照 `CA.exe.c` `sub_5C6916` 逐一核驗） |
+| `129` | `0x0081` | `sub_5C6916` | `u8 sub`（`1`=ExUnlocked, `2`=ExUnlockPlzInvite, `3`=ExUnlockWait, `4`=ExConfirm, `5`=ExWaitToConfirm, `6`=ExCanceled, `7`=ExReset, `8`=ExExchangePressed, `9`=ExWaitExchange, `10`=（無字串；開啟 `CExchangeSuccessDlg` 交換成功對話框）, `11`=ExLeaved, `12`=ExJoined, `13`=ExResetOnError, `14`=ExLucciTax（`str partnerName, u32 grossLucci, u32 taxLucci`）, `15`=ExExceededLimit, `16`=ExAlreadyHave, `17`=ExIllegalLucci, `18`=FullOfItemBagOfOpposite） | 交易室狀態廣播（交換、確認、取消，對應 `C→S 100`；本私服送出 `4`/`6`/`10`，另於 `economy.exchangeTaxBps > 0` 時對每位受稅方送出 `14`，逐 case 已對照 `CA.exe.c` `sub_5C6916` 逐一核驗） |
 | `130` | `0x0082` | `sub_5C2D9C` | `u8 slotIdx, StockContainer` | 交易室放上道具廣播（對應 `C→S 100`） |
 | `132` | `0x0084` | `sub_5C4352` | `u8 ok` | 二次密碼/SSN交易驗證結果（對應 `C→S 101`） |
 | `168` | `0x00A8` | `sub_4F9807` | `u8 a, u16 b, u16 c` | 準備室槽位／小遊戲計數 |

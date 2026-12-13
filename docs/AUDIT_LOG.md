@@ -18,8 +18,8 @@
 > `94.42%（23,748/25,152）／97.06% function（1,353/1,394）`，實測為
 > `94.43%（23,785/25,189）／97.06%（1,355/1,396）`，已於本輪統一勘誤；更早戳記之數值原樣保留（歷史快照）。
 >
-> 現行值（2026-12-13 竭盡式全庫複核，見 [`inventory/MAINTENANCE_LOG.md`](./inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **452 pass／0 fail／2,330,361 expects／12 檔**；`tsc --noEmit` **0 錯誤**。下方 `#152` coverage 數值為當時記錄，保留不動。
-> 現行值速覽：`bun test` **452 pass／0 fail／2,330,361 expects／12 檔**（2026-12-13 竭盡式全庫複核；`#152` 為 2,325,956）；`tsc --noEmit` **0 錯誤**；
+> 現行值（2026-12-13 竭盡式全庫複核，見 [`inventory/MAINTENANCE_LOG.md`](./inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **453 pass／0 fail／2,330,515 expects／12 檔**；`tsc --noEmit` **0 錯誤**。下方 `#152` coverage 數值為當時記錄，保留不動。
+> 現行值速覽：`bun test` **453 pass／0 fail／2,330,515 expects／12 檔**（2026-12-13 第五輪含 Phase 42 交換稅例）；`tsc --noEmit` **0 錯誤**；
 > coverage（lcov，`#152` 實測）**94.43% line（23,785/25,189）／97.06% function（1,355/1,396）／files＝38**（DA:0
 > **1,404**／20——`#152` 新增之 67 行 src 全數測試覆蓋，DA:0 不變；LF 25,152→25,189／LH 23,748→23,785）。
 > 權威總覽見 [`docs/EXHAUSTIVE_INVENTORY.md`](./EXHAUSTIVE_INVENTORY.md) 統計總覽與 §H；盤點主體 §A–§I 同頁；

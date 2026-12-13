@@ -1,9 +1,9 @@
 # 全量盤點：未知／有疑慮／硬編碼／缺失未實作清單（Phase 178，2026-12-10，本輪續：FK pragma 修復＋config 對稱覆核）　**（#142 續：全庫盤點收尾＋官方 570 地圖 2.5D 全量渲染實測；§C-14／§E-7／§I-3 關閉）**　**（#143 續：供應鏈／build／env 閉環機械複核）**　**（#144 續：倉庫衛生／分支全量對帳／二進位資產完整性閉環）**　**（#145 續：README env 表↔src 預設值三方核對＋docs § 交叉引用機械對帳）**　**（#146 續：DB schema↔查詢↔索引覆蓋盤點＋`idx_guilds_master_id` 補建）**　**（#147 續：DA:0 覆蓋率補測＋docs 重組）**　**（#148 續：全庫未知／疑慮／硬編碼／缺失未實作總查＋metrics／S→C 12 O(C×S)→O(S) 效能修正＋logger 繞過修正＋防禦縱深輸入消毒＋Phase 226 守衛）**　**（#149 續：殘留待辦收尾 — TW34 客戶端名稱 code point 計數＋CP950 可編碼性拒絕＋Phase 227 守衛）**　**（#150 續：靜默丟包可觀測性 — S→C 超載封包 `onOversizedPacketDropped` hook＋`bnb_oversized_packets_dropped_total`＋Phase 228 守衛）**　**（#151 續：殘留疑慮裁定 — 13 項逐一源碼佐證、零 src／零 test 變更）**　**（#152 續：Login UDP 窮盡盤點 — 未知／疑慮／硬編碼／缺失全量裁定＋Phase 227 實作／TW v34 Relay 端點源碼定案）**　**（2026-12-12 續：md 重組＋server import 值循環清零；現行值見 `inventory/MAINTENANCE_LOG.md` 最新條目）**
 
-> 現行值（2026-12-13 竭盡式全庫複核，見 [`docs/inventory/MAINTENANCE_LOG.md`](inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **452 pass／0 fail／2,330,361 expects／12 檔**；`tsc --noEmit` **0 錯誤**；src **37,181 行／44 檔**；test LOC **52,358**；prom 現行 **44** `# TYPE`（11 gauge／33 counter）。下方 `#152` 數值為當時記錄，保留不動。
+> 現行值（2026-12-13 竭盡式全庫複核，見 [`docs/inventory/MAINTENANCE_LOG.md`](inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **453 pass／0 fail／2,330,515 expects／12 檔**；`tsc --noEmit` **0 錯誤**；src **37,228 行／44 檔**；test LOC **52,485**；prom 現行 **44** `# TYPE`（11 gauge／33 counter）。下方 `#152` 數值為當時記錄，保留不動。
 > **本文件怎麼讀**（2026-12-12 `#152` 整理；2026-12-13 現行值見前段）
 >
-> - **最新狀態先看這裡**：`bun test` → **452 pass／0 fail／2,330,361 expects／12 檔**（2026-12-13 竭盡式全庫複核實測；`#152` 為 2,325,956）；`tsc --noEmit` **0 錯誤**；c
+> - **最新狀態先看這裡**：`bun test` → **453 pass／0 fail／2,330,515 expects／12 檔**（2026-12-13 第五輪實測含 Phase 42 交換稅例）；`tsc --noEmit` **0 錯誤**；c
 >   overage（lcov 重生）**94.43% line（23,785/25,189）／97.06% function（1,355/1,396）／files＝38**；lcov `DA:0` **1,404 行／20 檔**（
 >   `#152` 新增 67 行 src 全數測試覆蓋，DA:0 不變；`#150` 為 1,404／20、`#149` 為 1,398／20、`#147` 為 1,
 >   395／20、`#146` 為 1,476／21）；實機冒煙 PASS（ports `18850`-`18854`／`18870`-`18874`：probe `030005a6`→

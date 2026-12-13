@@ -11,6 +11,7 @@
     "guildExpandStep": 10,
     "guildMaxMemberLimit": 100,
     "marketTaxBps": 500,
+    "exchangeTaxBps": 0,
     "giftExpireDays": 30,
     "expRate": 1.0,
     "lucciRate": 1.0,

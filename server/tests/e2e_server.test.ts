@@ -28162,14 +28162,14 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
   });
 
   test("118) Phase 102: final CS 280/298/305/319/389 allowQueryBurst + auth guard, indexed CS 100 offer lookup, overflow-safe >INT64_MAX market SUM, reconnect-safe CS 390 cooldown, 23 Prometheus counters & config.example.json parity", async () => {
-    // 1) config.example.json 100% parity for economy(40), settlement(19), rateLimits(35) & check-config summary
+    // 1) config.example.json 100% parity for economy(41), settlement(19), rateLimits(35) & check-config summary
     const defCfg = loadConfig({ dbPath: ":memory:" });
     const exRaw = JSON.parse(readFileSync(join(import.meta.dir, "..", "config.example.json"), "utf8")) as {
       economy: Record<string, unknown>;
       settlement: Record<string, unknown>;
       rateLimits: Record<string, unknown>;
     };
-    expect(Object.keys(exRaw.economy).length).toBe(40);
+    expect(Object.keys(exRaw.economy).length).toBe(41);
     expect(Object.keys(exRaw.settlement).length).toBe(19);
     expect(Object.keys(exRaw.rateLimits).length).toBe(35);
     expect(defCfg.rateLimits.maxUdpProbePacketsPerSec).toBe(60);
@@ -47017,5 +47017,132 @@ describe("Phase 227: Login UDP hardening — probe exact-payload gate, port-adja
     // loginPort > 0 with probe explicitly ephemeral (0): advisory fires.
     const ephemeralUdp = collectLoginUdpPortWarnings(loadConfig({ dbPath: ":memory:", loginPort: 4000, loginUdpPort: 0 }));
     expect(ephemeralUdp.length).toBe(1);
+  });
+});
+
+describe("Phase 42: exchange trade tax (S→C 129 case 14 ExLucciTax)", () => {
+  test("credited Lucci is taxed inside the settlement transaction; case 14 notice carries partner/gross/tax", async () => {
+    const srv = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        publicIp: "127.0.0.1",
+        assetsDir: join(import.meta.dir, "..", ".."),
+        economy: { exchangeTaxBps: 1000 }, // 10% tax on credited Lucci (default 0 = disabled)
+      }),
+    );
+    try {
+      const a = await loginAndEnterChannel(srv, "p_taxA", "pw");
+      const b = await loginAndEnterChannel(srv, "p_taxB", "pw");
+      const chA = srv.db.getCharacterByNickname(a.nickname)!;
+      const chB = srv.db.getCharacterByNickname(b.nickname)!;
+      const baseA = chA.lucci;
+      const baseB = chB.lucci;
+
+      const mk = PacketWriter.withOpcode(75, 2);
+      mk.str("taxroom"); mk.str(""); mk.u8(2); mk.u8(1); mk.u16(0); mk.u32(0);
+      a.chClient.send(mk);
+      const r82 = await a.chClient.waitOpcode(82);
+      expect(r82.reader.u8()).toBe(0);
+      const exRoomId = r82.reader.u16();
+      const exRoomKey = r82.reader.u32();
+      srv.world.getRoom(1, exRoomId)!.kind = "exchange";
+      const jn = PacketWriter.withOpcode(76, 2);
+      jn.u16(exRoomId); jn.u32(exRoomKey); jn.u8(0); jn.u8(1); jn.u8(1);
+      b.chClient.send(jn);
+      await b.chClient.waitOpcode(83);
+
+      // --- Stage 1: both sides offer Lucci → both are taxed (10%) and notified ---
+      const offA = PacketWriter.withOpcode(100, 2);
+      offA.u8(3); offA.u32(1000); offA.u8(0);
+      a.chClient.send(offA);
+      const p130a = await a.chClient.waitOpcode(130);
+      expect(p130a.reader.u8()).toBe(0);
+      expect(p130a.reader.u32()).toBe(1000);
+      expect(p130a.reader.u8()).toBe(0);
+      await b.chClient.waitOpcode(130);
+
+      const offB = PacketWriter.withOpcode(100, 2);
+      offB.u8(3); offB.u32(400); offB.u8(0);
+      b.chClient.send(offB);
+      await a.chClient.waitOpcode(130);
+      await b.chClient.waitOpcode(130);
+
+      const cfmA = PacketWriter.withOpcode(100, 2); cfmA.u8(4);
+      a.chClient.send(cfmA);
+      const c4a = await a.chClient.waitOpcode(129);
+      expect(c4a.reader.u8()).toBe(4);
+      await b.chClient.waitOpcode(129);
+
+      const cfmB = PacketWriter.withOpcode(100, 2); cfmB.u8(4);
+      b.chClient.send(cfmB);
+      const doneA = await a.chClient.waitOpcode(129);
+      expect(doneA.reader.u8()).toBe(10);
+      // StockContainer ×2 follow (u32 lucci + u8 count each; count=0 → 5 B ×2 = 10 B)
+      doneA.reader.raw(10);
+      const doneB = await b.chClient.waitOpcode(129);
+      expect(doneB.reader.u8()).toBe(10);
+      doneB.reader.raw(10);
+
+      // Case 14 goes to each taxed player individually, after the case-10 broadcast.
+      const taxA1 = await a.chClient.waitOpcode(129);
+      expect(taxA1.reader.u8()).toBe(14);
+      expect(taxA1.reader.str()).toBe(b.nickname);
+      expect(taxA1.reader.u32()).toBe(400); // gross credited to A (what B offered)
+      expect(taxA1.reader.u32()).toBe(40);  // 10% burned
+      const taxB1 = await b.chClient.waitOpcode(129);
+      expect(taxB1.reader.u8()).toBe(14);
+      expect(taxB1.reader.str()).toBe(a.nickname);
+      expect(taxB1.reader.u32()).toBe(1000); // gross credited to B (what A offered)
+      expect(taxB1.reader.u32()).toBe(100);  // 10% burned
+
+      // A: -1000 (offered) + 400 (received gross) - 40 (tax); B: -400 + 1000 - 100
+      expect(srv.db.getCharacterById(chA.id)!.lucci).toBe(baseA - 1000 + 400 - 40);
+      expect(srv.db.getCharacterById(chB.id)!.lucci).toBe(baseB - 400 + 1000 - 100);
+
+      // --- Stage 2: one-directional Lucci → only the credited side is charged & notified ---
+      const offA2 = PacketWriter.withOpcode(100, 2);
+      offA2.u8(3); offA2.u32(0); offA2.u8(0);
+      a.chClient.send(offA2);
+      await a.chClient.waitOpcode(130);
+      await b.chClient.waitOpcode(130);
+      const offB2 = PacketWriter.withOpcode(100, 2);
+      offB2.u8(3); offB2.u32(500); offB2.u8(0);
+      b.chClient.send(offB2);
+      await a.chClient.waitOpcode(130);
+      await b.chClient.waitOpcode(130);
+
+      const cfmA2 = PacketWriter.withOpcode(100, 2); cfmA2.u8(4);
+      a.chClient.send(cfmA2);
+      expect((await a.chClient.waitOpcode(129)).reader.u8()).toBe(4);
+      await b.chClient.waitOpcode(129);
+      const cfmB2 = PacketWriter.withOpcode(100, 2); cfmB2.u8(4);
+      b.chClient.send(cfmB2);
+      expect((await a.chClient.waitOpcode(129)).reader.u8()).toBe(10);
+      expect((await b.chClient.waitOpcode(129)).reader.u8()).toBe(10);
+
+      const taxA2 = await a.chClient.waitOpcode(129);
+      expect(taxA2.reader.u8()).toBe(14);
+      expect(taxA2.reader.str()).toBe(b.nickname);
+      expect(taxA2.reader.u32()).toBe(500);
+      expect(taxA2.reader.u32()).toBe(50);
+      // B received 0 Lucci → no case 14 notice (short timeout rejects = no packet pending)
+      const bNoTax = await b.chClient.waitOpcode(129, 150).then(() => "packet", () => "timeout");
+      expect(bNoTax).toBe("timeout");
+
+      // A: +500 - 50 tax; B: -500 (B received nothing, B is NOT charged)
+      expect(srv.db.getCharacterById(chA.id)!.lucci).toBe(baseA - 1000 + 400 - 40 + 500 - 50);
+      expect(srv.db.getCharacterById(chB.id)!.lucci).toBe(baseB - 400 + 1000 - 100 - 500);
+
+      a.chClient.close();
+      b.chClient.close();
+      await Bun.sleep(25);
+    } finally {
+      srv.stop();
+    }
   });
 });

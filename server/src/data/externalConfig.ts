@@ -124,6 +124,7 @@ const ALLOWED_ECONOMY_KEYS = new Set([
   "guildExpandStep",
   "guildMaxMemberLimit",
   "marketTaxBps",
+  "exchangeTaxBps",
   "giftExpireDays",
   "expRate",
   "lucciRate",
@@ -798,6 +799,7 @@ export function parseExternalConfigJson(
       throw new Error(`economy.guildMaxMemberLimit must be >= ${effectiveInit} (got ${effectiveMax})`);
     }
     const mt = readOptInt(root.economy, "marketTaxBps", 0, 5000, "economy");
+    const et = readOptInt(root.economy, "exchangeTaxBps", 0, 5000, "economy");
     const ge = readOptInt(root.economy, "giftExpireDays", 0, 3650, "economy");
     const er = readOptNum(root.economy, "expRate", 0.1, 100, "economy");
     const lr = readOptNum(root.economy, "lucciRate", 0.1, 100, "economy");
@@ -837,6 +839,7 @@ export function parseExternalConfigJson(
     if (ges !== undefined) econ.guildExpandStep = ges;
     if (gml !== undefined) econ.guildMaxMemberLimit = gml;
     if (mt !== undefined) econ.marketTaxBps = mt;
+    if (et !== undefined) econ.exchangeTaxBps = et;
     if (ge !== undefined) econ.giftExpireDays = ge;
     if (er !== undefined) econ.expRate = er;
     if (lr !== undefined) econ.lucciRate = lr;

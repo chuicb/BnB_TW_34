@@ -149,6 +149,13 @@ export interface EconomyConfig {
   guildMaxMemberLimit: number;
   /** UserMarket seller proceeds tax in basis points (0..5000 = 0%..50%; default 0). */
   marketTaxBps: number;
+  /**
+   * Optional Lucci tax on the lucci CREDITED to each party in an exchange trade
+   * (0..5000 = 0%..50%; default 0 = disabled). Taxed Lucci is burned. When > 0 the
+   * server emits S→C 129 case 14 (ExLucciTax: `str partnerName, u32 grossLucci, u32 taxLucci`)
+   * to every player whose credited Lucci was taxed.
+   */
+  exchangeTaxBps: number;
   /** Default gift expiration window in days (0 = never expire, 1..3650; default 0). */
   giftExpireDays: number;
   /** Match settlement EXP reward multiplier (0.1..100; default 1.0). */
@@ -227,6 +234,7 @@ const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
   guildExpandStep: 10,
   guildMaxMemberLimit: 100,
   marketTaxBps: 0,
+  exchangeTaxBps: 0,
   giftExpireDays: 0,
   expRate: 1,
   lucciRate: 1,
@@ -745,6 +753,9 @@ export function loadConfig(overrides: ServerConfigOverrides = {}): ServerConfig 
     marketTaxBps:
       overrides.economy?.marketTaxBps ??
       parseIntEnv("BNB_MARKET_TAX_BPS", extEcon.marketTaxBps ?? DEFAULT_ECONOMY_CONFIG.marketTaxBps, 0, 5000),
+    exchangeTaxBps:
+      overrides.economy?.exchangeTaxBps ??
+      parseIntEnv("BNB_EXCHANGE_TAX_BPS", extEcon.exchangeTaxBps ?? DEFAULT_ECONOMY_CONFIG.exchangeTaxBps, 0, 5000),
     giftExpireDays:
       overrides.economy?.giftExpireDays ??
       parseIntEnv(

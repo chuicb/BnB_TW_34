@@ -134,7 +134,7 @@
     =ExCanceled (`str`), `7`=ExReset (`str`), `8`=ExPressed (`str`), `9`=WaitExchange, **`10`=交易完成（後接
     `2 × StockContainer`：slot 0 與 slot 1 收到之清單，觸發 `CExchangeSuccessDlg`）**, `11`=Leaved,
     `12`=Joined,
-    `13`=ResetOnError, `14`=ExLucciTax (`str name, u32 amount, u32 tax`), `15/16`=AlreadyHave, `17`
+    `13`=ResetOnError, `14`=ExLucciTax (`str partnerName, u32 grossLucci, u32 taxLucci`; 私服於 `economy.exchangeTaxBps > 0` 時對每位受稅方送出，稅於同一結算 transaction 內銷毀), `15/16`=AlreadyHave, `17`
     =IllegalLucci, `18`=BagFull
 - `130` (`5C2D9C`): `u8 side` (`0`/`1`), `StockContainer`（對方／自己上架之 Lucci 與道具清單）
 - `131` (`5C3E04`): `CSlotAccessoryPacket`（角色外觀刷新）

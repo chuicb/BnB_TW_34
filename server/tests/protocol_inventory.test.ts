@@ -203,7 +203,7 @@ test("Phase 188: router gating sets ⊆ documented C→S opcodes + service/auth 
 // Config drift guard (#114): `config.example.json` is the canonical external-override example;
 // every key it uses must belong to the load-bearing ALLOWED_* whitelists in externalConfig.ts
 // (unknown keys make loadExternalConfig throw on a fresh checkout), and the whitelist sizes
-// must match the documented counts (34 server / 40 economy / 19 settlement / 34 rate limits).
+// must match the documented counts (34 server / 41 economy / 19 settlement / 34 rate limits).
 test("Phase 189: config.example.json is fully inside the ALLOWED_* whitelists", () => {
   const root = join(import.meta.dir, "..", "..");
   const read = (p: string) => readFileSync(join(root, p), "utf8");
@@ -232,7 +232,7 @@ test("Phase 189: config.example.json is fully inside the ALLOWED_* whitelists", 
   }
   // Documented whitelist sizes (README / docs / config.example.json _comment).
   expect(parseSet("ALLOWED_SERVER_KEYS").size).toBe(34);
-  expect(parseSet("ALLOWED_ECONOMY_KEYS").size).toBe(40);
+  expect(parseSet("ALLOWED_ECONOMY_KEYS").size).toBe(41);
   expect(parseSet("ALLOWED_SETTLEMENT_KEYS").size).toBe(19);
   expect(parseSet("ALLOWED_RATE_LIMIT_KEYS").size).toBe(35);
   expect(rootKeys.size).toBe(18);

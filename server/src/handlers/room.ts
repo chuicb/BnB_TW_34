@@ -1966,12 +1966,18 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
     if (otherSlot?.exchangeOffer?.confirmed && otherSlot.charId !== mySlot.charId) {
       const offA = mySlot.exchangeOffer;
       const offB = otherSlot.exchangeOffer;
+      // Optional per-credited-Lucci tax (economy.exchangeTaxBps, default 0 = disabled).
+      // Computed once from the offers (not DB state) so the settlement transaction and the
+      // post-commit notifications agree; tax is burned inside the same sqlite transaction.
+      const exchangeTaxBps = world.config.economy.exchangeTaxBps;
+      const taxA = exchangeTaxBps > 0 ? Math.floor((offB.lucci * exchangeTaxBps) / 10_000) : 0; // A receives offB.lucci
+      const taxB = exchangeTaxBps > 0 ? Math.floor((offA.lucci * exchangeTaxBps) / 10_000) : 0; // B receives offA.lucci
       const tx = world.db.db.transaction((): boolean => {
         const chA = world.db.getCharacterById(mySlot.charId);
         const chB = world.db.getCharacterById(otherSlot.charId);
         if (!chA || !chB || chA.lucci < offA.lucci || chB.lucci < offB.lucci) return false;
-        const nextLucciA = chA.lucci - offA.lucci + offB.lucci;
-        const nextLucciB = chB.lucci - offB.lucci + offA.lucci;
+        const nextLucciA = chA.lucci - offA.lucci + offB.lucci - taxA;
+        const nextLucciB = chB.lucci - offB.lucci + offA.lucci - taxB;
         if (nextLucciA > MAX_U32 || nextLucciB > MAX_U32) return false;
 
         // Re-verify every offered item still belongs to its seller with unchanged item_id,
@@ -1992,8 +1998,8 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
         if (verifiedA.some((v) => !v) || verifiedB.some((v) => !v)) return false;
         const maxCap = world.config.economy.maxInventoryItems;
 
-        world.db.adjustLucci(chA.id, offB.lucci - offA.lucci);
-        world.db.adjustLucci(chB.id, offA.lucci - offB.lucci);
+        world.db.adjustLucci(chA.id, offB.lucci - offA.lucci - taxA);
+        world.db.adjustLucci(chB.id, offA.lucci - offB.lucci - taxB);
         // Delete ALL offered rows from BOTH players before inserting/stacking grants.
         // Interleaving delete-A -> stack-into-B -> delete-B would silently merge A's stackable
         // consumable into B's still-unremoved offered row of the same item_id, then delete B's
@@ -2051,7 +2057,7 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
         }
         const freshA = world.syncCharacterCache(mySlot.charId);
         const freshB = world.syncCharacterCache(otherSlot.charId);
-        if (offA.lucci !== offB.lucci) {
+        if (offA.lucci !== offB.lucci || taxA > 0 || taxB > 0) {
           if (freshA) pushShopLucci(world, mySlot.charId, freshA.lucci);
           if (freshB) pushShopLucci(world, otherSlot.charId, freshB.lucci);
         }
@@ -2067,6 +2073,33 @@ export function handleExchangeAction(world: WorldState, session: ClientSession, 
         writeStockContainer(done, s0Offer.lucci, s0Offer.items);
         writeStockContainer(done, s1Offer.lucci, s1Offer.items);
         for (const s of world.getRoomSessions(room)) s.send(done);
+        // S->C 129 case 14 (sub_5C6916): ExLucciTax — `str partnerName, u32 grossLucci, u32 taxLucci`.
+        // Sent per-player only when a tax was actually burned (exchangeTaxBps > 0). The client
+        // formats the notice with (name, gross, tax, gross-tax); tax bytes are already gone from
+        // the ledger inside the transaction above.
+        if (taxA > 0 || taxB > 0) {
+          const otherNick =
+            otherSlot.session?.players[otherSlot.playerIdx]?.character.nickname ??
+            world.db.getCharacterById(otherSlot.charId)?.nickname ??
+            "";
+          if (taxA > 0) {
+            const taxPkt = PacketWriter.withOpcode(129, 3);
+            taxPkt.u8(14); // case 14 (sub_5C6916): ExLucciTax
+            taxPkt.str(otherNick);
+            taxPkt.u32(offB.lucci);
+            taxPkt.u32(taxA);
+            session.send(taxPkt);
+          }
+          if (taxB > 0 && otherSlot.session && !otherSlot.session.closed) {
+            const taxPkt = PacketWriter.withOpcode(129, 3);
+            taxPkt.u8(14);
+            taxPkt.str(myNick);
+            taxPkt.u32(offA.lucci);
+            taxPkt.u32(taxB);
+            otherSlot.session.send(taxPkt);
+          }
+          world.logger.info("exchange_tax_collected", { aCharId: mySlot.charId, bCharId: otherSlot.charId, taxA, taxB });
+        }
         mySlot.exchangeOffer = undefined;
         otherSlot.exchangeOffer = undefined;
       } else {

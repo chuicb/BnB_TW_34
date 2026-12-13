@@ -2,6 +2,18 @@
 
 > 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 文件維護紀錄（`#147`–`#152`）。本文「本文件」皆指原文（即該索引檔）。
 
+## 文件維護紀錄（2026-12-13 第五輪：補齊交易稅（ExLucciTax）實作＋文件全面同步）
+- **觸發**：使用者第五次重申同一四類竭盡式盤點指令。本輪自「文件對齊」進至「缺失未實作」修補：`S→C 129` case 14（`ExLucciTax`）此前為**客戶端已支援但伺服器從不送出**的協定訊息——已完整實作。
+- **協定事實（源碼逐字核對）**：`CA.exe.c` `sub_5C6916` case 14（`CA.exe.c:403459` 起）依序讀取 `str name`（`sub_723680` → `sub_7231A0`，u16 長度前綴字串）＋ `u32 amount`（`sub_722990`）＋ `u32 tax`，`v62 - v63` 作為第三個 `%d` 引數由客戶端自算。`csysstr.ssd` 實解確認 `ExLucciTax` 存在（`@22696`）。
+- **實作（opt-in，預設 0＝行為完全不變）**：
+  - `economy.exchangeTaxBps`（`0..5000`）：新增 `EconomyConfig` 鍵（`src/config.ts`），`BNB_EXCHANGE_TAX_BPS` 環境覆寫、`externalConfig.ts` `ALLOWED_ECONOMY_KEYS`（40→**41**）＋`readOptInt` 解析、`config.example.json`（新增 `"exchangeTaxBps": 0`）、`.env.example`、`adminCli check-config` 輸出新增 `exTax=` 欄位。
+  - `room.ts handleExchangeAction` 結算路徑：兩筆 `u32` 讀出後**同一 sqlite transaction 內**對 `exchangeTaxBps > 0` 的受稅方逐筆扣稅（稅額＝floor(creditedLucci × bps / 10_000)，直接銷毀），`nextLucciA/B` 與 `MAX_U32` 上溢檢查、`adjustLucci` 增量同步調整；結算成功後對每位實際受稅方逐一送出 `S→C 129` case 14（`str 對手 nickname, u32 毛入帳 lucci, u32 稅額`）；`logger.info("exchange_tax_collected", …)` 留痕；balance-push 條件擴為 `offA.lucci !== offB.lucci || taxA > 0 || taxB > 0`（修正對等互供時稅後餘額變動不推播的邊界）。
+  - 預設 `exchangeTaxBps = 0` → 與先前行為逐 byte 一致（現有 Phase 20/23/41/44 交易例全綠印證）。
+- **測試**：新增 `e2e_server.test.ts` **Phase 42**（415 ms）：① 雙方各供 1,000/400 Lucci、10% 稅 → 結算後雙方餘額精確扣稅、雙方各收 case 10＋case 14（gross/tax 逐欄斷言、對手 nickname 斷言、DB 餘額斷言）；② 單向 500 Lucci 供予 → 僅受稅方收 case 14（50）、未受稅方 150 ms 內無 case 14、DB 餘額斷言。`Phase 102` 例之 `economy` 鍵數 40→**41**；`protocol_inventory` 白名單計數 40→**41**。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **453 pass／0 fail／2,330,515 expects／12 檔**；`protocol_inventory` 22 pass／909 expects；lcov 重生 **94.54% line（23,857/25,234）／96.54% function（1,367/1,416）／files＝43／DA:0 1,377 行／21 檔**；`check-config config.example.json` → **Config OK**（`fxAssets` 12/12）；src LOC **37,228**（**44 檔**）／test LOC **52,485**／e2e LOC **47,148**。
+- **文件同步（現行值區塊，歷史不改寫）**：README（快速開始、測試/覆蓋率/原始碼三節、config 維度）、server/README（驗證狀態節＋env 表新增 `BNB_EXCHANGE_TAX_BPS`）、FINAL_AUDIT_REPORT、EXHAUSTIVE_INVENTORY、SERVER_AUDIT、AUDIT_LOG、packets/06（`129` 列補 `14` 格式與私服送出條件）、packets/09（e2e 行數）、tests/protocol_inventory 註解。
+- **CI 預期**：`feat` commit 推送 → CI `build-and-test`；真機 CA.exe 驗證仍缺（不宣稱）；Docker 仍不宣稱；無 LICENSE 不變。
+
 ## 文件維護紀錄（2026-12-13 交易（Exchange）子系統協定對齊複核＋外部資產整體性加驗）
 - **觸發**：使用者第四次重申「再三交叉確認盤點全庫未知／有疑慮／硬編碼／缺失未實作之處」。本輪重點自全庫廣度掃描轉向交易（Exchange）子系統細粒度協定對齊，並補跑外部資產整體性檢查。
 - **交易子系統對照（`CA.exe.c` ↔ `docs/packets/06` ↔ `server/src/handlers/room.ts`）**：

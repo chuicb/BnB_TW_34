@@ -1,6 +1,6 @@
 # BnB TW v34 Server: Final Source Code Audit Report
 
-> 現行值（2026-12-13 竭盡式全庫複核，見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **452 pass／0 fail／2,330,361 expects／12 檔**；`tsc --noEmit` **0 錯誤**；src **37,181 行／44 檔**／test LOC **52,358**。`#152` coverage 數值為當時記錄，保留不動。
+> 現行值（2026-12-13 竭盡式全庫複核，見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **453 pass／0 fail／2,330,515 expects／12 檔**；`tsc --noEmit` **0 錯誤**；src **37,228 行／44 檔**／test LOC **52,485**。`#152` coverage 數值為當時記錄，保留不動。
 
 > **逐輪稽核戳記已整體移至 [`docs/AUDIT_LOG.md`](docs/audit/FINAL_AUDIT_REPORT_STAMPS.md) §A**（2026-12-10 續 → 2026-12-12 `#152`，
 > 最新在該檔最上方）。本檔保留 Phase 176／177 主體與現行結論；現行驗證數值見 `README.md` 現況段與 [`docs/EXHAUSTIVE_INVENTORY.md`](docs/EXHAUSTIVE_INVENTORY.md)
@@ -230,8 +230,8 @@ server never sends it — docs kept (handler exists, wire `u8 code, str msg` cor
 both green.
 
 > **2026-12-10/12/13 現行數據（Phase 174 之後修訂不回頭改寫歷史記錄）**：本文件所有 221 pass / 48,758 expect() /
-> 3 測試檔為當時記錄；現行為 **452
-> pass / 0 fail / 2,330,361 expects / 12 檔**（2026-12-13 現行值；`#152` 為 2,325,956；
+> 3 測試檔為當時記錄；現行為 **453
+> pass / 0 fail / 2,330,515 expects / 12 檔**（2026-12-13 第五輪現行值；`#152` 為 2,325,956；
 > `#130`–`#151` 之間逐輪值見
 > `docs/inventory/H_REVERIFICATION.md` §H；另有 `tsc --noEmit` 0 errors）。
 > Docker build 仍為環境限制未實跑。詳見 `README.md`、`docs/EXHAUSTIVE_INVENTORY.md`。
@@ -239,7 +239,7 @@ both green.
 ## 7. Final Status
 All actionable gaps, packet mismatches, and `TODO`/`FIXME` labels have been fully eradicated (38
 tracked audit items; see `docs/SERVER_AUDIT.md`). The codebase utilizes modern TypeScript with Bun
-1.4.5, native SQLite (WAL mode), and passes **452/452 tests (2,330,361 expect() calls)** from both the
+1.4.5, native SQLite (WAL mode), and passes **453/453 tests (2,330,515 expect() calls)** from both the
 repository root and `server/`, verifying byte-exactness (**現行值，2026-12-13 竭盡式全庫複核**；`tsc --noEmit` 0
 錯誤；`#152` coverage 94.43% line／97.06% function 為當時實測；歷史 224/224 為 2026-12-10 Phase 178 當時記錄，由後續 `#117`…`#151`
 逐步演進至現行值)。

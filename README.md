@@ -21,7 +21,7 @@
 ```bash
 cd server
 bun install
-bun test            # 452 pass / 0 fail / 2,325,956 expects / 12 檔（2026-12-12 #152 重驗；#150 為 448 pass / 2,325,929 expects / 12 檔）
+bun test            # 453 pass / 0 fail / 2,330,515 expects / 12 檔（2026-12-13 第五輪；#152 為 452 pass / 2,325,956 expects）
 bun run typecheck   # tsc --noEmit（strict）
 bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 ```
@@ -70,11 +70,11 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 
 > 上節 `d886fb8` 戳值保留不動；本節只追加本複核輪實測現值（未知／疑慮／硬編碼／缺失四類全量重驗；詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目）。
 
-- **自動測試**：不變（452 例）——**452 pass / 0 fail / 2,330,361 expects / 12 檔**（本輪兩次全新實跑；`#152` 為 2,325,956；`tsc --noEmit` 0 錯誤；零行為變更、僅 4 處註解補充）。
-- **測試覆蓋率**（本輪 lcov 重生）：**94.54% line（23,829/25,204）／96.54% function（1,367/1,416）／files＝43**；lcov `DA:0` **1,375 行／21 檔**（與 `d886fb8` 整理輪一致）。
-- **原始碼**：src LOC **37,181**（**44 檔**；test LOC **52,358**）；`bun install --frozen-lockfile` ✓（29 packages）。
+- **自動測試**：**453 pass / 0 fail / 2,330,515 expects / 12 檔**（2026-12-13 第五輪新增 Phase 42 交換稅例；`tsc --noEmit` 0 錯誤）。
+- **測試覆蓋率**（2026-12-13 第五輪 lcov 重生）：**94.54% line（23,857/25,234）／96.54% function（1,367/1,416）／files＝43**；lcov `DA:0` **1,377 行／21 檔**。
+- **原始碼**：src LOC **37,228**（**44 檔**；test LOC **52,485**）；`bun install --frozen-lockfile` ✓（29 packages）。
 - **機器掃描結論**：`TODO/FIXME/HACK/placeholder/stub/as any/@ts-ignore/eslint-disable/Math.random` 全庫 **0**；空 `catch {}` **58 處皆具明確失敗處置**（無靜默吞錯）；exported 符號交叉引用 **0 死代碼**；`.u8/.u16/.u32` 非零字面全數為具註解之 sentinel／協定常數（4 處裸 sentinel 已補註解）。
-- **config／metrics／DB 維度**：`ServerConfig` 51 鍵全數實際讀取；`config.example.json` 110 鍵全落 `ALLOWED_*` 白名單（`check-config` → `Config OK`，`fxAssets` 12/12）；metrics 33 counter 全數有 `metrics.<name>` 命中、`# TYPE` 44＝11 gauge／33 counter（Phase 186 守衛）；`schema.sql` 18 表／20 索引。
+- **config／metrics／DB 維度**：`ServerConfig` 51 鍵全數實際讀取；`config.example.json` 全部鍵全落 `ALLOWED_*` 白名單（`check-config` → `Config OK`，`fxAssets` 12/12；`economy` 現行 41 鍵含新增 `exchangeTaxBps`，`protocol_inventory` 守衛逐鍵機械驗證白名單收錄）；metrics 33 counter 全數有 `metrics.<name>` 命中、`# TYPE` 44＝11 gauge／33 counter（Phase 186 守衛）；`schema.sql` 18 表／20 索引。
 - **文件**：全庫 34 檔 md、342 條相對連結全部可解析、34/34 被引用（零孤立）；coupon `S→C 205` 錯誤碼已對照 `CA.exe.c` `sub_588A62` 逐 case→字串映射完整化註解（`99=ErrorCoupon`），行為不變。
 - **修正**：4 處註解補充（`shop.ts` coupon 錯誤碼文件／`lobby.ts` `sub_4D185E case 5`／`room.ts` `sub_5C6916 case 6`／`social.ts` memo-list `code==15`）；**新增缺陷 0**。
 - **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker 未實跑／無 LICENSE 檔）不變——見下節。

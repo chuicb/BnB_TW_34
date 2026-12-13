@@ -785,6 +785,6 @@ server/
       smokeProbe.ts           # 登入/轉服冒煙探測
   tests/
     crypto_codec.test.ts      # 加密/編解碼測試向量
-    e2e_server.test.ts        # E2E（46,867 行，登入→大廳→房間→對戰→商場→拍賣場→廣場；`#150` 現行值）
+    e2e_server.test.ts        # E2E（47,148 行，登入→大廳→房間→對戰→商場→拍賣場→廣場；2026-12-13 第五輪現行值）
     protocol_inventory.test.ts # opcode 盤點對照測試
 ```
