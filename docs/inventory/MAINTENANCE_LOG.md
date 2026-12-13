@@ -9,7 +9,7 @@
 - **供應鏈新鮮複核**：`bun audit` → **0 漏洞／28 packages**；`rm -rf node_modules && bun install --frozen-lockfile` → **8 packages** 成功（鎖檔可重現）。
 - **機密機器掃描（`git grep`）**：`BEGIN PRIVATE KEY`／`AKIA…`／`ghp_`／`github_pat_`／`xox[baprs]-`／`sk_live_` — 命中僅為歷史稽核文件**引述掃描樣式本身**與 `.env.example` 官方範本，**0 真憑證**；tracked 檔**不含** `node_modules/`／`coverage/`／`.env`／`*.db*`（`.gitignore` 覆蓋）；tracked 文字絕對路徑 0。
 - **複核結論**：`tsc --noEmit` **0 錯誤**；`bun test` **469 pass／0 fail／2,337,554 expects／13 檔**（~87 s）；`bun test --coverage` 實跑（見上）。**Docker daemon 仍未實跑（沙箱無 docker CLI）；Windows CA.exe 仍未實機點按驗證；無 LICENSE；官方營運資料為重建/示範**——皆不變。
-- **變更檔案**：`server/tests/defensive_branches.test.ts`、`README.md`、`server/README.md`、`docs/inventory/MAINTENANCE_LOG.md`。**無 src 變更**。入庫／CI 結果於推送後回填。
+- **變更檔案**：`server/tests/defensive_branches.test.ts`、`README.md`、`server/README.md`、`docs/inventory/MAINTENANCE_LOG.md`。**無 src 變更**。**已入庫並推送 `97f31fe`（`82daa46..97f31fe`）；CI run `49110804508` success**。
 
 ## 文件維護紀錄（2026-12-13 第十五輪：竭盡式四類全庫複核重驗＋DA:0 全量枚舉與新增 1 斷言＋機器連結稽核＋Git 事實勘誤）
 - **觸發**：使用者重申「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分，竭盡所能把它們全都徹底弄清楚並仔細實作完整，完畢後再確認是否真的完整且無誤無疑慮並做整理」。本輪為**逐一複核輪**（新角度＝覆蓋率 DA:0 全量枚舉分類＋文件機器連結稽核＋git 事態勘誤），非新功能輪。
