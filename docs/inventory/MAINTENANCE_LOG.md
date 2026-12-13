@@ -28,6 +28,13 @@
 - **數值勘誤（誠實更正）**：本檔 2026-12-13（S→C 11）條目記載 `bun test` ＝ **2,330,357 expects**；本輪兩次全新實跑（含 comment-only 改動後重跑）皆為 **452 pass／0 fail／2,330,361 expects／12 檔（88.3–88.5 s）**。`2,330,357` 應為當時中間態數值；現行值以本條目為準，歷史條目其餘戳記不改寫。
 - **現行值（本輪實測）**：`tsc --noEmit` **0 錯誤**；`bun test` **452 pass／0 fail／2,330,361 expects／12 檔**；src **37,181 行／44 檔**；tests **52,358 行／12 檔**；`bun install --frozen-lockfile` ✓；`check-config config.example.json` → `Config OK`（`fxAssets` 12/12）；coupon e2e 8 例全綠；CI `arena/4d7fcb9c-bnb-tw-34` 前次 push（`7cc519e`）**success**。
 - **lcov 重生（本輪，`--coverage-reporter=lcov`）**：**94.54% line（23,829/25,204）／96.54% function（1,367/1,416）／files＝43**；lcov `DA:0` **1,375 行／21 檔**（與 `d886fb8` 整理輪一致、優於 `#152` 之 94.43%／1,404；`#152` 值僅作歷史留存）。`coverage/` 為 `.gitignore` 產物，驗後已刪。
+- **Fresh-clone 可重現性（本輪）**：`git clone --depth 1`（branch HEAD）→ `bun install --frozen-lockfile` ✓（29 packages）→ `tsc --noEmit` **0 錯誤** → `bun test` **452 pass／0 fail／2,330,361 expects**（89.7 s）→ `check-config config.example.json` → **Config OK**；clone 已刪除。
+- **實例實跑加驗（本輪，臨時 DB `data/livecheck.db`，驗後已刪）**：
+  1. `/health` → **HTTP 200**（`{"status":"ok","protocolVersion":34,...}`）；`/metrics`（JSON 預設）→ 200、`counters` 全欄位輸出；`/metrics?format=prom` → **200、44 `# TYPE`、`bnb_schema_version 3`、`bnb_oversized_packets_dropped_total` 在列**。
+  2. 啟動後 `tcpConnectionsAccepted=3`／`framingErrors=3`：為 Arena preview 基礎設施對新偵測埠之 TCP 探測（送入非協定位元組）被 framing 閘正確拒絕並計數——**預期行為、非缺陷**，且證明觀測鏈有記錄。
+  3. 登入（自動註冊新帳號）→ `S→C 4`（authKey）→ `S→C 11` ✓ → 商城埠（3841）`C→S 37` 認證 → 回覆 opcodes **`64,65,66,201,196,198,199,16`**（與文件逐項一致）→ `C→S 284` 兌換 `WELCOME2026` → **`S→C 205 code=1`**（成功：`itemId=1001 qty=10 days=0`，payload `remaining=0`）→ 同帳號再兌換 → **`code=2`（UsedCoupon，對應 `sub_588A62 case 2`）**，與本輪 coupon 錯誤碼對帳結果完全吻合。
+  4. `S→C 14` deny/kick 語義對照：文件已記載真實 TW v34 客戶端 slot 50 `ret 4` no-op（私服自用提示、客戶端無感）——本輪 Spot check 文件與 `CA.exe.c` 一致，無需變更。
+  5. Docker：本環境仍無 `docker`/`podman`（`command not found` 複核）；Dockerfile 維持靜態審核狀態。
 - **複核結論**：四類「未知／疑慮／硬編碼／缺失」全庫複核後，**新增可修缺陷：0**；可補強處僅上述 4 處註解（已修）；其餘所有命中皆為已文件化之協定值、刻意 fallback 或外部限制（§C 14 項／§I 8 項，皆非缺陷）。repo 維持可發佈狀態。
 - **明確未完成／外部限制（不虛報，維持原裁定）**：
   1. **無 Windows 實機驗證**（CA.exe 端對端 GUI 未實跑；僅協定級 E2E＋二進位靜態對照＋一次實例實跑登入流含 S→C 11 放行驗證）。
