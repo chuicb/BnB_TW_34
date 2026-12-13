@@ -1287,6 +1287,23 @@ export function handleSessionAuth(world: WorldState, session: ClientSession, r: 
 }
 
 /**
+ * S->C 208 (sub_4DEF00): lobby params + map SmartStream Adler-32 hash.
+ * The first send must precede S->C 206 so the map stream hash is set before parsing.
+ * After C->S 82, the same packet is sent again; once CLobbyStage is active its case 208 path
+ * clears the channel-entry loading flag (CFxContext + 386) and hides `LoadingChannelInfo`.
+ */
+function sendChannelEnterParams(world: WorldState, session: ClientSession): void {
+  const p208 = PacketWriter.withOpcode(208, 3);
+  p208.u8(1);
+  p208.u32(world.mapListStream.streamHash);
+  p208.u8(0);
+  p208.u16(0);
+  p208.u32(0);
+  p208.u8(0);
+  session.send(p208);
+}
+
+/**
  * Emit the exact initial sync burst expected when entering a Channel server:
  *   S->C 263, 19, 48, 208 (BEFORE 206!), 206, 64, 196, 198, 13 (switches stage!), 78
  */
@@ -1332,14 +1349,7 @@ function sendChannelBootstrap(world: WorldState, session: ClientSession): void {
   session.sendEmpty(48);
 
   // 4. S->C 208: lobby params + map SmartStream Adler-32 hash (MUST precede S->C 206!)
-  const p208 = PacketWriter.withOpcode(208, 3);
-  p208.u8(1);
-  p208.u32(world.mapListStream.streamHash);
-  p208.u8(0);
-  p208.u16(0);
-  p208.u32(0);
-  p208.u8(0);
-  session.send(p208);
+  sendChannelEnterParams(world, session);
 
   // 5. S->C 206: map list SmartStream (sub_50BBA1)
   const p206 = PacketWriter.withOpcode(206, 3);
@@ -1383,6 +1393,12 @@ export function handleChannelInitReady(world: WorldState, session: ClientSession
   if (!session.isAuthenticated || !session.primary || session.channelId <= 0) return;
   if (session.channelInitSynced && !world.allowQueryBurst(session.primary.account.id)) return;
   session.channelInitSynced = true;
+  // Re-send channel-enter params now that CLobbyStage owns the socket. Its S->C 208 handler
+  // clears the channel-entry loading flag and hides the no-button `LoadingChannelInfo` notice.
+  // (The bootstrap copy had to go out before S->C 206 and therefore before the stage switch.)
+  if (session.service === "channel" && session.stage === "lobby") {
+    sendChannelEnterParams(world, session);
+  }
   sendLobbySelfInfo(world, session);
   sendRoomListPage(world, session, 0);
 

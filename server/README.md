@@ -17,7 +17,9 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
 | [Verification status (2026-12-13 ninth round)](#verification-status-2026-12-13-ninth-round-fresh-clone-reproducibility-and-doc-errata) | 現值（464 pass／2,330,945 expects；第九輪：fresh clone 全綠＋文件錯誤勘誤 34 vs 46 md；零 src 變更） |
 | [Verification status (2026-12-13 tenth round)](#verification-status-2026-12-13-tenth-round-gm-offline-tooling-audit--reset-password-fix) | 現值（464 pass／2,330,945 expects；第十輪：adminCli reset-password 強制 minPasswordLength＋工具鏈/交易/IP 覆核） |
 | [Verification status (2026-12-13 eleventh round)](#verification-status-2026-12-13-eleventh-round-channel-list-wire-fix) | 現值（468 pass／2,330,974 expects；第十一輪：S→C 10 容量/社群錯位修正——MustMatchCommunity 公告根因） |
-| [Verification status (2026-12-13 twelfth round)](#verification-status-2026-12-13-twelfth-round-dockerfile-healthcheck-and-env-example-hardening) | 現值（468 pass／2,330,974 expects；第十二輪：HEALTHCHECK `/health` 探針錯誤處理修正＋.env.example 開發預設警示＋全庫再複核零新缺陷） |
+| [Verification status (2026-12-13 twelfth round)](#verification-status-2026-12-13-twelfth-round-dockerfile-healthcheck-and-env-example-hardening) | 第十二輪（HEALTHCHECK／.env.example） |
+| [Verification status (2026-12-13 thirteenth round built-in shop catalog rebuild)](#verification-status-2026-12-13-thirteenth-round-built-in-shop-catalog-rebuild) | 第十三輪（商城目錄重建擴充） |
+| [Verification status (2026-12-13 fourteenth round loading-channel-info fix)](#verification-status-2026-12-13-fourteenth-round-loading-channel-info-fix) | 第十四輪（實機登入後 LoadingChannelInfo 根因修復） |
 | [Generating a Local `multisvr.ssd`](#generating-a-local-multisvrssd) | 多伺服器端點檔再生方式 |
 | [Environment Variables](#environment-variables) | 全部 `BNB_*` 變數與預設值（Docker 覆蓋標注） |
 | [Docker Deployment](#docker-deployment) | 非 root／read-only／cap_drop 部署 |
@@ -470,6 +472,36 @@ bun run start       # Launch all 6 services
 - **Still true (unchanged)**: no Windows `CA.exe` run; Docker daemon unavailable (not claimed);
   official shop catalog/prices **never shipped with the client** — names/prices above are
   reconstruction/demo values; no LICENSE file.
+
+### Verification status (2026-12-13 fourteenth round LoadingChannelInfo fix)
+
+- **Symptom (real Windows TW v34 client)**: after login the client reaches the lobby (self Lv.1 card
+  visible) but the center "公告" dialog remains on **「頻道連線中請稍候…」** instead of disappearing;
+  MOTD line 1 is delivered.
+- **Root cause (binary-verified)**: the line is csysstr key `LoadingChannelInfo`. Its only show site is
+  `CLobbyStage::sub_4EF2D0` (`CA.exe.c:212402`), guarded by `sub_655106(64) &&
+  sub_62A832(dword_8D1814) != 0` (`CFxContext+386` is the channel-entry loading flag set to `1` by the
+  client when it sends `C→S 5`, via `sub_4C1124`). `CStage` `case 208` (`sub_4DEF00`) seeds the
+  map-stream hash only; the lobby-owned `case 208` in `CLobbyStage::sub_4EC5C2`
+  (`CA.exe.c:209519`) is what hides the no-button dialog and clears the flag (`vtbl+152` on
+  `lobby+30852`, then `sub_62A825(..., 0)`). The server sent its only `S→C 208` before `S→C 206`
+  and before the stage switch, so the lobby never saw it and the notice stayed visible.
+- **Fix (minimal)**: `handleChannelInitReady()` (client `C→S 82`) now re-sends the same `S→C 208`
+  when `session.service === "channel" && session.stage === "lobby"`. The pre-206 bootstrap `S→C 208`
+  stays in place for `fxdynmapinfo.ssd` hash verification. Square and non-lobby sessions are not
+  re-sent.
+- **Test sync**: `loginAndEnterChannel()` exact-decodes both `S→C 208` packets (first derives
+  `expectedMapHash`, second after `C→S 82` asserts the same hash and trailing `remaining === 0`).
+  Existing `S→C 256/70/21` assertions unchanged.
+- **Fresh verification**: `tsc --noEmit` **0 errors**; `bun test` **468 pass / 0 fail / 2,337,544
+  expects / 13 files** (~86 s; doc `sub_` cross-reference checks make the assert count move with the
+  docs); e2e alone **255 pass / 52,307 expects**.
+- **Not claimed**: this has **not** been click-tested on the real Windows `CA.exe`. Correctness is
+  established by binary line-by-line comparison plus protocol e2e. The actual client remains the
+  authority for dialog visibility. Docker still not run here; no LICENSE file; official operations
+  data remains reconstruction/demo. The pre-existing README stamp `2,331,598 expects` does not match
+  this run (`2,337,544`); the difference is not attributed to this fix — only the current green run
+  is claimed.
 
 ### Square safety and known interoperability caveat
 

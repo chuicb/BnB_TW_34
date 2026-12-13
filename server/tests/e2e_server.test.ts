@@ -371,6 +371,21 @@ function parseSc19UserInfoMan(r: PacketReader): number {
   return cnt;
 }
 
+/** Exact TW v34 CLobbyStage S->C 208 layout. Initial send seeds the map-stream hash before S->C 206; the C->S 82 reply repeats it to clear the loading notice. */
+function expectChannelEnterParams(reader: PacketReader, expectedMapHash?: number): number {
+  expect(reader.u8()).toBe(1);
+  const mapHash = reader.u32();
+  if (expectedMapHash !== undefined) {
+    expect(mapHash).toBe(expectedMapHash);
+  }
+  expect(reader.u8()).toBe(0);
+  expect(reader.u16()).toBe(0);
+  expect(reader.u32()).toBe(0);
+  expect(reader.u8()).toBe(0);
+  expect(reader.remaining).toBe(0);
+  return mapHash;
+}
+
 async function loginAndEnterChannel(
   srv: RunningServer,
   username: string,
@@ -480,8 +495,7 @@ async function loginAndEnterChannel(
   await chClient.waitOpcode(48);
 
   const p208 = await chClient.waitOpcode(208);
-  expect(p208.reader.u8()).toBe(1);
-  const expectedMapHash = p208.reader.u32();
+  const expectedMapHash = expectChannelEnterParams(p208.reader);
 
   const p206 = await chClient.waitOpcode(206);
   const mapStream = decodeSmartStream(p206.reader.smartStream());
@@ -519,8 +533,10 @@ async function loginAndEnterChannel(
   expect(p78.reader.u32()).toBe(0);
   expect(p78.reader.remaining).toBe(0);
 
-  // C->S 82 init ready -> S->C 256 (self info), S->C 70 (clear list), S->C 21 (u8 type + MOTD str)
+  // C->S 82 init ready -> S->C 208 (lobby attach: clears LoadingChannelInfo), S->C 256 (self info), S->C 70 (clear list), S->C 21 (u8 type + MOTD str)
   chClient.send(PacketWriter.withOpcode(82, 2));
+  const p208Ready = await chClient.waitOpcode(208);
+  expectChannelEnterParams(p208Ready.reader, expectedMapHash);
   await chClient.waitOpcode(256);
   await chClient.waitOpcode(70);
   const motd = await chClient.waitOpcode(21);

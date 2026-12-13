@@ -267,7 +267,7 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | `65, 66` | `0x41,0x42` | `4DB594` / `4DB677` | `SmartStream` | 商場分類表 A / B |
 | `69` | `0x0045` | `sub_4C50F2` | `u16 pageIdx, u8 cnt, cnt × UserSummary` | **大廳等待玩家清單分頁**（對應 `C→S 79`） |
 | `72` | `0x0048` | `sub_4C5051` | `u16 pageIdx, u8 cnt, cnt × UserSummary` | **頻道全體玩家清單分頁**（對應 `C→S 64`；清除 `*(+1049)=0`） |
-| `78` | `0x004E` | `sub_4DB48D` | `u32 cnt, cnt × (u32, str)`（`6631B1`） | 進頻道完成通知（自動送 `C→S 9` 與 `C→S 82`） |
+| `78` | `0x004E` | `sub_4DB48D` | `u32 cnt, cnt × (u32, str)`（`6631B1`） | 進頻道完成通知（自動送 `C→S 9` 與 `C→S 82`；本服於 `C→S 82` 後重送 `S→C 208` 以清除載入中提示） |
 | `79` | `0x004F` | `sub_4DB449` | `u32 expectedVer` ＋若相符接 `sub_65D2A1` (`u8, [SmartStream]`) | 條件式更新伺服器清單 |
 | `81` | `0x0051` | `sub_4DB987` → `617874` | `u32 cnt, cnt × (u8 idx, u32 val, str text)` | 更新玩家快捷／屬性文字表 |
 | `91` | `0x005B` | `sub_4DB9A9` | `u8 playerIdx, u32 lucci` | 即時同步玩家 Lucci 餘額 |
@@ -327,6 +327,8 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | `365..367` | `0x16D..0x16F` | `4DC058/046/06A` | *(empty)* | 設定 `dword_8D1814+1516`（`365`=`2`, `366`=`1`, `367`=`3`或`0`） |
 | `374` | `0x0176` | `vtable[+216]` (`4E2BFF`/`5E8B40`) | `Lobby`: 同 `13`；`Square`: `u8 flag17, u8 flag23` | 動態功能開關刷新 |
 | `381` | `0x017D` | `sub_630792(2)` | *(empty)* | 強制切換回大廳（觸發 `C→S 389`） |
+
+> **`S→C 208` 與 `LoadingChannelInfo`（「頻道連線中請稍候…」）**：`csysstr.ssd` 中 `LoadingChannelInfo` 的顯示者是 `CLobbyStage::sub_4EF2D0`（`CA.exe.c:212402`）——僅在 `sub_655106(64)`（TW v34 預設收到 `!HasFlag(64)`）且 `CFxContext+386 != 0` 時，以無按鈕 `CNoticeDlgWithoutButton` 顯示。該載入旗標由客戶端送出 `C→S 5`（選頻道）時設為 `1`（`sub_4C1124`）。`CA.exe.c:200452` 的 `CStage` 路徑 `sub_4DEF00` 只會設 map SmartStream hash，不會清除旗標；`CA.exe.c:209519` 的 `CLobbyStage::sub_4EC5C2` case `208` 才會在同樣條件下呼叫 `lobby+30852` 的 `vtbl+152(this, 1)` 隱藏對話框，並 `sub_62A825(..., 0)` 清旗標。因此伺服器必須在大廳已建立後再送一次相同 `S→C 208`；本服在 `handleChannelInitReady()`（客戶端 `C→S 82` 之後，`session.service === "channel"` 且 `stage === "lobby"`）重送，而 bootstrap 的 pre-206 208 維持不變（`fxdynmapinfo.ssd` 驗證需要）。
 
 ---
 

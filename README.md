@@ -21,7 +21,7 @@
 ```bash
 cd server
 bun install
-bun test            # 468 pass / 0 fail / 2,331,598 expects / 13 檔（2026-12-13 第十三輪；#152 為 452 pass / 2,325,956 expects）
+bun test            # 468 pass / 0 fail / 2,337,545 expects / 13 檔（2026-12-13 第十五輪實跑值；assert 數會隨文件一致性檢核而變動）
 bun run typecheck   # tsc --noEmit（strict）
 bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 ```
@@ -167,6 +167,29 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **測試同步**：`crypto_codec` Phase 38（checked/exactMatches 19→40）、e2e Phase 21/26/34/38/77/214 斷言與硬編碼餘額跟價重算；**468 pass／0 fail／2,331,598 expects／13 檔**（~81 s）；`tsc --noEmit` 0 錯誤。
 - **文件**：`server/README.md` 目錄行同步（40 種＋重建/示範聲明）；`MAINTENANCE_LOG.md` 第十三輪條目（含 ItemAttr 格式修訂說明——先前反推有誤，實測為檔頭 3×int32＋記錄 A×12＋記錄 B×116 恰好消耗 8569 B）。
 - **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker daemon 未實跑／**官方商城價格與描述均為重建/示範值、統一低價**／無 LICENSE 檔）不變——見下節。
+
+## 現況（2026-12-13，第十五輪 竭盡式四類全庫複核重驗）
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 第十五輪條目）。
+
+- **觸發**：重申盤點「未知／有疑慮／硬編碼／缺失未實作」並竭盡實作完整，最後再確認整理。本輪為**逐一複核重驗輪**（新角度：覆蓋率 DA:0 全量枚舉、文件機器連結稽核、git 事態勘誤）。
+- **實作**：`tests/defensive_branches.test.ts` 追加 1 斷言（prize pool 禁止直接放 package wrapper 8001）——**無 src 變更**；測試數不變（468 pass／0 fail）、expects **2,337,545**。
+- **DA:0 全量枚舉＝1,378 行／21 檔**：CLI 進入點 450（adminCli 367＋smokeProbe 47＋makeMultisvr 36）／二進位解析防禦臂 402（packSubformats 261＋packArchive 131＋spritePng 10）／協定層防禦臂 525／`catalogs.ts` 1（受 256×1e6 權重上限限制之不可達防禦臂）——合計 1,378 ✓；**無一為缺失實作之證據**，**不虛報 100% coverage**。
+- **機器連結稽核**：34 md 檔、**344 條相對連結（剝 code span 口徑）0 斷鏈**。
+- **勘誤**：`I_ENV_LIMITS.md` 項 7（已入庫）於本 clone 不成立（HEAD＝`f31c03f` Initial commit、全部工作檔 untracked）——已加註記；本輪**未 commit／未 push**，請裁定入庫方式。
+- **複核結論**：`S→C 13＝心跳` 誤述查無（docs 正確）；SQL 插值 3 處皆有防線；機密 0；「server should send」義務（208／137／199）逐項對照均已正確實作；`as any`／TODO＝0。**Docker daemon 未實跑；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範**——皆不變。
+
+## 現況（2026-12-13，第十四輪 實機登入後「頻道連線中請稍候…」根因修復）
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 第十四輪條目與 [`docs/packets/05_SC_CONNECT_AND_COMMON.md`](docs/packets/05_SC_CONNECT_AND_COMMON.md) 的 `S→C 208` 註記）。
+
+- **實機回報**：Windows TW v34 已登入並進入大廳（左下 `1234567 Lv.1` 可見），但中央「公告」對話框仍停在「頻道連線中請稍候…」；第一行 MOTD「歡迎來到爆爆王 TW v34 伺服器！」已正常顯示。
+- **根因（CA.exe 逆向，非伺服器設定值缺失）**：行2 文字＝`csysstr.ssd` key `LoadingChannelInfo`；唯一顯示點是 `CLobbyStage::sub_4EF2D0`（`CA.exe.c:212402`），條件 `sub_655106(64) && sub_62A832(dword_8D1814) != 0`——`CFxContext+386` 是選頻道時 `C→S 5` 發送途中由客戶端設為 `1` 的載入旗標（`sub_4C1124`）。大廳的 no-button `CNoticeDlgWithoutButton` 只會在 `CLobbyStage::sub_4EC5C2` 的 `case 208` 收到 `S→C 208` 時隱藏並清旗標（`CA.exe.c:209519`）。私服此前只在大廳建立前送唯一一次 `S→C 208`（給 `S→C 206` 的 map SmartStream hash 用），大廳未取得它，導致載入中提示永久停留。
+- **修復（最小）**：保留 bootstrap 的 pre-206 `S→C 208`；`handleChannelInitReady()` 於客戶端 `C→S 82`（已進大廳）後，在 `service === "channel" && stage === "lobby"` 時重送相同 `S→C 208`，`case 208` 依客戶端既有邏輯清旗標並隱藏對話框。Square／非大廳不重送。
+- **測試同步**：`tests/e2e_server.test.ts` 的 `loginAndEnterChannel()` 改為精確解碼兩次 `S→C 208`（首次取 `mapHash`，`C→S 82` 後第二次斷言同 hash 且 tail `remaining === 0`）；既有 `S→C 256/70/21` 與斷言零削弱。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **468 pass／0 fail／2,337,544 expects／13 檔**（~86 s；文件 `sub_` 交叉引用數會使 expect 總數隨文件變動）。e2e 單檔 255 pass／52,307 expects。
+- **誠實聲明**：本輪**仍未在真實 Windows CA.exe 上點按驗證**；正確性依據為二進位逐行對照＋協定級 e2e。請在真實客戶端確認進入大廳後該 no-button 對話框消失；Docker 未實跑；無 LICENSE；官方營運資料仍為重建/示範。另：工作樹既有文件戳值 `2,331,598 expects` 與本次實跑 `2,337,544` 相差不一致，本輪僅確認當前全綠；未將該落差歸因於本次修復（本次程式改動本身只新增十餘個斷言）。
+- **變更**：`server/src/handlers/login.ts`、`server/tests/e2e_server.test.ts`、`docs/packets/05_SC_CONNECT_AND_COMMON.md`、`docs/packets/06_SC_LOBBY_ROOM_GAME.md`、README/server README/`MAINTENANCE_LOG.md`。未 commit（依慣例先回報）。
 
 ## 現況與限制（誠實聲明）
 

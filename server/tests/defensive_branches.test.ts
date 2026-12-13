@@ -336,6 +336,15 @@ describe("Phase 217: config & catalog validation branches", () => {
         merged.packageMap,
       ),
     ).toThrow(/exceeds max entries/);
+    // Package wrappers (e.g. 8001/8002) must not be placed directly into a prize pool.
+    expect(() =>
+      validateAndResolveWeightedPool(
+        "gachaPool",
+        [{ itemId: 8001, weight: 1 }],
+        merged.shopItemMap,
+        merged.packageMap,
+      ),
+    ).toThrow(/package wrapper itemId 8001 cannot be placed directly in prize pool/);
   });
 
   test("mergeServerCatalogs rejects self-referencing extraPackages entries", () => {
