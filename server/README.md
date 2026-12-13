@@ -503,6 +503,7 @@ bun run start       # Launch all 6 services
   (1,373/1,422) / 44 files**; DA:0 **1,372 lines / 20 files**; src LOC **37,767 / 45 files**; test LOC **53,231**
   (e2e **47,460**); prom **44 `# TYPE`** (11 gauge / 33 counter) — all re-measured this round.
 - **Zero src changes**; only `protocol_inventory.test.ts` (Phase 230) and two e2e doc-parity expectation strings changed.
+- **Landed**: commit `193d1af` pushed; CI run `49121178399` **success**.
 - **Honesty (unchanged)**: Docker daemon not run; Windows CA.exe not click-tested; no LICENSE; official operations
   data is reconstruction/demo; ItemAttr 11 missing icons are an **official pack fact**, not supplementable.
 

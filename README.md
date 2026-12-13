@@ -179,6 +179,7 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **ItemAttr `105/116` 長期疑慮全解**：機器查核 116 筆 icon——缺的恰好是 `Icon/EventItem00..10` 共 11 筆（官方 Fx.idx 未附事件道具圖示；對應 `Item/EventItem00..10`）；fixedItems 40/40 全數解析；伺服器商城為重建/示範、不依賴這 11 筆。**非缺陷、不臆造圖示**。
 - **現行值全面同步**（自第六輪未更新）：`bun test` **470 pass／0 fail／2,337,788 expects／13 檔**；`tsc --noEmit` **0 錯誤**；coverage **94.64% line（24,242/25,614）／96.55% function（1,373/1,422）／files＝44**；DA:0 **1,372 行／20 檔**；src **37,767／45 檔**；test LOC **53,231**（e2e **47,460**）；prom **44 # TYPE**（11 gauge／33 counter）。
 - **零 src／零 test 程式碼變更**（僅 `protocol_inventory.test.ts` 新增 Phase 230 與 e2e 兩處文件期望值改動；斷言未刪改語義）。
+- **入庫**：commit `193d1af` 已推送；CI run `49121178399` **success**。
 - **不變**：Docker daemon 未實跑；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範。
 
 ## 現況（2026-12-13，第十八輪 安全／供應鏈／git 歷史竭盡稽核 — 零缺陷）

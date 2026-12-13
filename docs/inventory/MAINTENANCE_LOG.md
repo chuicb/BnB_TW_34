@@ -13,6 +13,7 @@
 - **測試計數**：全量 **470 pass／0 fail／2,337,788 expects／13 檔**（較第十七/十八輪 +1 test／+234 expects，來源＝Phase 230）；`bun test --coverage --coverage-reporter=lcov` 重生 lcov。
 - **變更檔案**：`tests/protocol_inventory.test.ts`（Phase 230）、`tests/e2e_server.test.ts`（2 處文件期望值 `189`→`194`／`199`→`204`，不刪斷言）、上述 docs 11 檔。**零 src 變更**。
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **470 pass／0 fail／2,337,788 expects**；`protocol_inventory` 23 pass。
+- **入庫**：commit `193d1af` 已推送至 `arena/4d7fcb9c-bnb-tw-34`；CI run `49121178399` **success**。
 - **誠實聲明（不變）**：Docker daemon 未實跑（沙箱無 docker CLI）；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範；ItemAttr 11 筆 icon 為**官方 pack 事實**（不可補、不臆造）。
 
 ## 文件維護紀錄（2026-12-13 第十八輪：安全／供應鏈／git 歷史機密竭盡稽核 — 全綠，零缺陷）
