@@ -435,7 +435,7 @@ export function verifyPackEntryCrc(decrypted: Uint8Array, entry: Pick<PackIndexE
  * Max entries in the fixed `CBomberAttr` table (`dword_8D181C`, stride 412 B; `CA.exe.c:522522, 522557`).
  * TW v34 ships 16 populated entries; anything beyond 32 is off-binary garbage. Enforced here so a
  * forged/corrupt table never yields more entries than the client array can hold.
- * (Documents the same invariant as `TW_V34_BOMBER_ATTR_COUNT` in `handlers/common.ts`.)
+ * (Documents the same invariant as `TW_V34_BOMBER_ATTR_COUNT` in `codec/clientLimits.ts`.)
  */
 export const MAX_BOMBER_ATTR_ENTRIES = 32;
 

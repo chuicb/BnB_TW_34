@@ -184,6 +184,7 @@ bun run start       # Launch all 6 services
   Uncovered lines (lcov `DA:0`)：**1,375 lines**。
 - **src LOC 37,143**（前節 37,075 → +68）；**src 檔數 44**；**test LOC 52,330**（本節以 `find … | xargs wc -l` 實測，前節所載 52,323 為不同計數方式，歷史數值保留不動）。
 - `tsc --noEmit` 0 錯誤。
+- `d886fb8` 的 CI 為 success（`49044820983`；`build-and-test` 全過。本行僅回填 CI 結果，不改寫前述驗證戳）。
 
 ### Square safety and known interoperability caveat
 
