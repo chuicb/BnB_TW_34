@@ -10,7 +10,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { decodeSsdFile, encodeSsdFile, SmartStreamReader, SmartStreamWriter } from "../codec/smartStream.ts";
-import { ipv4ToNetBytes } from "../config.ts";
+import { ipv4ToNetBytes } from "../util/net.ts";
 import { readFileCappedSync, MAX_SSD_TOOL_BYTES } from "../util/file.ts";
 import { errorMessage } from "../util/error.ts";
 

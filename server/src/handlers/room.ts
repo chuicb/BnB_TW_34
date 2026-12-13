@@ -43,7 +43,6 @@ import {
   isTenSlotChannel,
   makeSlotState3,
   parseWindowsSystemTime,
-  writeRoomListEntryBattle,
   writeSetPlayerOnPrepare,
   writeSlotAccessory,
   writeStockContainer,
@@ -52,10 +51,13 @@ import {
 import { type InventoryRow, isInventoryEquipped, isInventoryExpired, MAX_U32 } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import { foldAsciiLower, type GameRoom, type RoomSlot, SQUARE_RESERVATION_TTL_MS, type WorldState } from "../state/world.ts";
-import { isLoadedTwV34BomberCharId, isValidTwV34SelectedCharId, pushShopLucci, sanitizeTwV34CharId } from "./common.ts";
+import { isLoadedTwV34BomberCharId, isValidTwV34SelectedCharId, sanitizeTwV34CharId } from "../codec/clientLimits.ts";
+import { pushShopLucci } from "./balancePush.ts";
+import { broadcastRoomUpdate, buildSlotStatePacket, syncBattleRoomMaxPlayers } from "./roomBroadcast.ts";
+export { syncBattleRoomMaxPlayers } from "./roomBroadcast.ts";
 import { checkAndSettleMatch, maybeEmitMatchStart, maybeFinishMatchReturn } from "./game.ts";
 import { sendRoomListPage } from "./lobby.ts";
-import { syncSiblingInventory } from "./login.ts";
+import { syncSiblingInventory } from "./inventorySync.ts";
 import { isTitleTicketDef, syncCharacterCustomTitle } from "./shop.ts";
 import { leaveSquare } from "./square.ts";
 import { MAX_ROOM_PASSWORD_LEN, MAX_ROOM_TITLE_LEN, stripControlChars } from "../util/text.ts";
@@ -190,53 +192,6 @@ export function sweepIdleRoomHosts(
     }
   }
   return { warned, transferred };
-}
-
-function buildSlotStatePacket(room: GameRoom, sl: RoomSlot): PacketWriter {
-  const w = PacketWriter.withOpcode(105, 3);
-  w.u8(sl.slotIdx);
-  w.raw(
-    makeSlotState3(
-      sl.state === "closed",
-      sl.selectedChar,
-      sl.teamId,
-      sl.ready,
-      sl.state === "player" && sl.slotIdx === room.hostSlot,
-    ),
-  );
-  if (room.kind === "practice") {
-    // CPrepareStagePractice::sub_4F749F: u8 isAi[, u16 aiLevel] (NO colorIdx)
-    const isAi = sl.state === "ai";
-    w.u8(isAi ? 1 : 0);
-    if (isAi) w.u16(sl.aiDifficulty);
-  } else if (room.kind === "exchange" || room.kind === "chatting") {
-    // CChattingStage / CExchangeStage (L189985): 4 bytes total (no trailing byte)
-  } else {
-    // CPrepareStage (L225942): trailing u8 colorIdx
-    w.u8(sl.teamId);
-  }
-  return w;
-}
-
-/** Broadcast S->C 85 ('U', sub_4E37F7 -> sub_4E3583: full RoomListEntry_Battle) to all lobby users in the channel. */
-export function broadcastRoomUpdate(world: WorldState, room: GameRoom): void {
-  const w = PacketWriter.withOpcode(85, 3);
-  writeRoomListEntryBattle(w, {
-    roomId: room.roomId,
-    roomKey: room.roomKey,
-    title: room.title,
-    gameMode: room.gameMode,
-    hasPassword: room.password.length > 0,
-    isPlaying: room.isPlaying,
-    mapCode: room.mapCode,
-    curPlayers: world.countRoomPlayers(room),
-    maxPlayers: room.maxPlayers,
-    roomOption: room.roomOption,
-    mapId: room.mapId,
-  });
-  for (const s of world.getLobbySessions(room.channelId)) {
-    s.send(w);
-  }
 }
 
 /** S->C 89 (0x59, sub_4E3FA0 -> sub_4E3B2F: u16 roomId, u32 roomKey). Note: S->C 88 is delta update sub_4E4C7C! */
@@ -1133,47 +1088,6 @@ export function handleToggleReady(world: WorldState, session: ClientSession, r: 
     }
   }
   syncRoomAllReadyTimer(room);
-}
-
-/**
- * Reconcile a battle room's `maxPlayers` and open/closed tail slots against the active map's `maxPlayers`.
- * Never shrinks below the highest currently occupied player/AI slot index + 1.
- */
-export function syncBattleRoomMaxPlayers(world: WorldState, room: GameRoom, allowExpand: boolean): void {
-  if (room.kind !== "battle" && room.kind !== "practice") return;
-  const mapDef = world.mapDefMap.get(room.mapId);
-  if (!mapDef) return;
-  const channelSlotCap = Math.min(room.slots.length, isTenSlotChannel(room.channelType) ? 10 : 8);
-  let highestOccupied = 0;
-  for (let i = 0; i < room.slots.length; i++) {
-    const st = room.slots[i]!.state;
-    if (st === "player" || st === "ai") highestOccupied = i + 1;
-  }
-  const desired = Math.max(
-    Math.max(1, highestOccupied),
-    Math.min(channelSlotCap, Math.max(1, Math.trunc(mapDef.maxPlayers))),
-  );
-  const targetMax = allowExpand ? desired : Math.min(room.maxPlayers, desired);
-  if (targetMax === room.maxPlayers) return;
-
-  const prevMax = room.maxPlayers;
-  room.maxPlayers = targetMax;
-  const roomSessions = world.getRoomSessions(room);
-  for (let i = 0; i < room.slots.length; i++) {
-    const sl = room.slots[i]!;
-    let changed = false;
-    if (i >= targetMax && sl.state === "open") {
-      sl.state = "closed";
-      changed = true;
-    } else if (allowExpand && i >= prevMax && i < targetMax && sl.state === "closed") {
-      sl.state = "open";
-      changed = true;
-    }
-    if (changed) {
-      const sw = buildSlotStatePacket(room, sl);
-      for (const s of roomSessions) s.send(sw);
-    }
-  }
 }
 
 /**

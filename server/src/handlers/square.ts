@@ -27,8 +27,8 @@ import { buildSlotAccessoryFromInventory, isExchangeChannel, writeSquarePlayer }
 import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { DominoState, SquarePlayerState, WorldState } from "../state/world.ts";
-import { sanitizeTwV34CharId } from "./common.ts";
-import { TW_V34_ITEM_ATTR_COUNT, TW_V34_ITEM_BOX_COUNT, isTwV34CoinRewardItem } from "./game.ts";
+import { sanitizeTwV34CharId } from "../codec/clientLimits.ts";
+import { TW_V34_ITEM_ATTR_COUNT, TW_V34_ITEM_BOX_COUNT, isTwV34CoinRewardItem } from "../codec/clientLimits.ts";
 import { errorMessage } from "../util/error.ts";
 import { stripControlChars } from "../util/text.ts";
 

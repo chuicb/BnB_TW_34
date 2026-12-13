@@ -720,7 +720,7 @@ CREATE TABLE market_listings (
 
 ## 5. 實際專案目錄結構（TypeScript + Bun）
 
-（原「建議結構」已過時；本節已更新為 2026-12-10 實際原始碼配置。）
+（原「建議結構」已過時；本節已更新為 2026-12-10 實際原始碼配置。後續再更新：新增 `protocol.ts` 葉模組與 `handlers/inventorySync.ts`／`handlers/balancePush.ts`／`handlers/roomBroadcast.ts` 共用 helper 模組，handlers 間 import 值循環清零。）
 
 ```text
 server/
@@ -733,14 +733,15 @@ server/
   src/
     index.ts                  # 啟動 Login / Channel / Shop / Square / UDP（0.0.0.0）
     server.ts                 # TCP socket 生命週期（login 3838、channel 3840、shop 3841、square 3842、UDP relay）
-    config.ts                 # 埠口、版本(34)、頻道表、旗標、economy/settlement/rateLimits
+    protocol.ts               # TW v34 wire-protocol 常數葉模組（PROTOCOL_VERSION=34）
+    config.ts                 # 埠口、版本(34，re-export protocol.ts)、頻道表、旗標、economy/settlement/rateLimits
     codec/
       packet.ts               # PacketReader / PacketWriter（XOR-BE、backpatch）
       cp950.ts                # Big5/CP950 編解碼
       smartStream.ts          # ssi1 zlib 壓縮/解壓
       structs.ts              # UserSummary / CSetPlayer / Accessory / GameResult
       channelIdentity.ts      # 頻道身份驗證
-      clientLimits.ts         # 客戶端限界常數
+      clientLimits.ts         # 客戶端限界常數＋TW v34 角色／道具 id 定義域 helper
     crypto/
       sbox.ts                 # 0x8CE480 / 0x8CF480 靜態表
       crc.ts                  # CRC-32 + CRC-8 (poly 0x07)
@@ -769,6 +770,9 @@ server/
       social.ts               # Memo 301..303/393、Couple 307、Guild 335..360
       market.ts               # 328..333 玩家拍賣場
       square.ts               # 366..394 廣場
+      inventorySync.ts        # 共用 S→C 196/198/256 全狀態推送 helper（自 login.ts 抽出）
+      balancePush.ts          # 共用 S→C 281/199 餘額推送 helper（自 common.ts 抽出）
+      roomBroadcast.ts        # 共用 S→C 85/105 房間廣播／maxPlayers 對齊 helper（自 room.ts 抽出）
     state/
       world.ts                # WorldState（頻道/房間/連線索引、限流、metrics）
     util/

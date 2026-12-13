@@ -164,6 +164,27 @@ bun run start       # Launch all 6 services
 - **src LOC 37,075**（`#152` 為 37,077 → 兩輪整理 −2 行淨變化；零測試檔變更，test LOC 52,323 不變）。
 - `tsc --noEmit` 0 錯誤；兩個 server commit 的 CI 皆 success（`49041295970`、`49041498318`）。
 
+### Import-cycle cleanup and leaf-module extraction (2026-12-12, zero behavior change)
+
+> 上節 `#152`／`a038389`／`47d3063` 戳記與數值保留不動；本節只追加本輪實測現值。
+
+- **Handlers import 值循環清零**：`value-import cycles: 0`（含 re-export 邊複掃仍為 0；`all-import cycles` 7 條皆 type-only，如 `packArchive ↔ packSubformats`、`config/structs/database` 群，屬可接受的單向資料流）。先前 17 條 value 循環經逐邊拆解後全數消除。
+- **新增葉模組**：
+  - `src/protocol.ts` — `PROTOCOL_VERSION = 34` 葉模組（無專案依賴）；`config.ts` 改為 re-export（相容層），`codec/structs.ts`／`index.ts`／`server.ts`／`tools/smokeProbe.ts` 改直接指向 `protocol.ts`。
+  - `src/codec/clientLimits.ts` — 擴充收納 TW v34 角色／道具 id 定義域（`TW_V34_BOMBER_ATTR_COUNT`、`isLoadedTwV34BomberCharId`、`isValidTwV34SelectedCharId`、`sanitizeTwV34CharId`、`TW_V34_ITEM_ATTR_COUNT`、`TW_V34_ITEM_BOX_COUNT`、`isTwV34CoinRewardItem`）；無專案 import 的純葉模組。
+  - `src/handlers/inventorySync.ts` — 自 `login.ts` 抽出 `sendFullInventory`／`syncSiblingInventory`／`sendFullMacros`／`syncSiblingMacros`／`sendLobbySelfInfo`（S→C 196/198/256 全狀態推送）。
+  - `src/handlers/balancePush.ts` — 自 `common.ts` 抽出 `pushShopLucci`／`pushShopCash`（S→C 281/199 餘額推送）。
+  - `src/handlers/roomBroadcast.ts` — 自 `room.ts` 抽出 `buildSlotStatePacket`／`broadcastRoomUpdate`／`syncBattleRoomMaxPlayers`（S→C 85/105）。
+- **相容 re-export（原 import 路徑不變）**：`game.ts` 仍 re-export `isTwV34CoinRewardItem`、`room.ts` 仍 re-export `syncBattleRoomMaxPlayers`；`config.ts` re-export `PROTOCOL_VERSION`／`ipv4ToNetBytes`；`crypto/packArchive.ts` 保留 `export *`，`runDeepAssetAudit` 改為 deep audit 實際請求時惰性 `await import("./packSubformats.ts")`。
+- **零行為變更**：純搬移（抽取前逐位元組等價）＋import 改指葉模組；`handleChannelInitReady` 切出後依 router 依賴還原回 `login.ts`；文件註解逐字保留（`TW_V34_BATTLE_BOMBER_SLOTS` 註解一度誤植已改回原文）。
+- **測試零變更**：`tests/e2e_server.test.ts` 未改動（斷言未削弱）；`TW_V34_BATTLE_BOMBER_SLOTS` 仍定義於 `game.ts`（8）。
+- **452 pass / 0 fail / 2,325,956 expects / 12 files**（零行為變更：兩次全量重跑一致）。
+- **Coverage**（`bun test --coverage --coverage-reporter=lcov` 於本輪重生）：
+  **94.54 % line (23,815/25,190) / 96.54 % function (1,366/1,415)**, coverage files = 43。
+  Uncovered lines (lcov `DA:0`)：**1,375 lines**。
+- **src LOC 37,143**（前節 37,075 → +68）；**src 檔數 44**；**test LOC 52,330**（本節以 `find … | xargs wc -l` 實測，前節所載 52,323 為不同計數方式，歷史數值保留不動）。
+- `tsc --noEmit` 0 錯誤。
+
 ### Square safety and known interoperability caveat
 
 Square uses client-safe visible slots `1..209`; a 2P session occupies one slot but counts two

@@ -51,14 +51,15 @@ import {
 } from "../db/database.ts";
 import type { AuthenticatedPlayer, ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
-import { pushShopCash, pushShopLucci, sanitizeTwV34CharId } from "./common.ts";
+import { pushShopCash, pushShopLucci } from "./balancePush.ts";
+import { sanitizeTwV34CharId } from "../codec/clientLimits.ts";
 import {
   sendFullInventory,
   sendFullMacros,
   sendLobbySelfInfo,
   syncSiblingInventory,
   syncSiblingMacros,
-} from "./login.ts";
+} from "./inventorySync.ts";
 import { codePointLength, containsControlChars, MAX_CHAT_TEXT_LEN, MAX_TARGET_NAME_LEN, TW34_NAME_MAX, stripControlChars } from "../util/text.ts";
 import { hasUnencodableCp950 } from "../codec/cp950.ts";
 

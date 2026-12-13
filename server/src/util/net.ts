@@ -86,3 +86,8 @@ export function isValidIpv4(ip: string): boolean {
   }
   return true;
 }
+
+/** IPv4 dotted-quad → 4 network-order bytes (same validation as {@link parseIpv4Octets}). */
+export function ipv4ToNetBytes(ip: string): Uint8Array {
+  return new Uint8Array(parseIpv4Octets(ip));
+}

@@ -20,8 +20,8 @@ import { itemCategoryToMarketTab } from "../data/catalogs.ts";
 import { isInventoryEquipped, isInventoryExpired } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
-import { pushShopLucci } from "./common.ts";
-import { sendFullInventory, syncSiblingInventory } from "./login.ts";
+import { pushShopLucci } from "./balancePush.ts";
+import { sendFullInventory, syncSiblingInventory } from "./inventorySync.ts";
 import { isTitleTicketDef, syncCharacterCustomTitle, syncOnlineCharacterInventory } from "./shop.ts";
 import { stripControlChars } from "../util/text.ts";
 

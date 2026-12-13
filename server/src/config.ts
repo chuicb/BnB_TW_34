@@ -25,8 +25,8 @@ import {
   validateChargeUrl,
 } from "./data/externalConfig.ts";
 import { createLogger, type LogFormat } from "./util/logger.ts";
-
-export const PROTOCOL_VERSION = 34; // TW v34 (verified in CA.exe sub_62EE5B)
+export { PROTOCOL_VERSION } from "./protocol.ts";
+export { ipv4ToNetBytes } from "./util/net.ts";
 
 const ENC_KEY_ACCOUNT = 0x11223344;
 const ENC_KEY_PASSWORD = 0x44332211;
@@ -503,10 +503,6 @@ export interface ServerConfig {
 export function ipv4ToHostU32(ip: string): number {
   const [a, b, c, d] = parseIpv4Octets(ip);
   return (((a << 24) | (b << 16) | (c << 8) | d) >>> 0);
-}
-
-export function ipv4ToNetBytes(ip: string): Uint8Array {
-  return new Uint8Array(parseIpv4Octets(ip));
 }
 
 function nonEmptyEnv(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {

@@ -54,7 +54,7 @@ import {
 import { MAX_RX_PACKET_LEN } from "../crypto/framing.ts";
 import type { AuthenticatedPlayer, ClientSession } from "../net/session.ts";
 import type { WorldState } from "../state/world.ts";
-import { pushShopLucci } from "./common.ts";
+import { pushShopLucci } from "./balancePush.ts";
 import { codePointLength, MAX_CHAT_TEXT_LEN, MAX_GUILD_BOARD_POST_LEN, MAX_GUILD_NOTICE_BODY_LEN, MAX_GUILD_NOTICE_TITLE_LEN, MAX_MEMO_BODY_LEN, MAX_TARGET_NAME_LEN, stripControlChars, TW34_NAME_MAX } from "../util/text.ts";
 import { hasUnencodableCp950 } from "../codec/cp950.ts";
 

@@ -37,32 +37,18 @@ import {
 } from "../codec/structs.ts";
 import { ipv4ToHostU32 } from "../config.ts";
 import type { ClientSession } from "../net/session.ts";
-import { pushShopLucci } from "./common.ts";
-import { syncSiblingInventory } from "./login.ts";
+import { pushShopLucci } from "./balancePush.ts";
+import { syncSiblingInventory } from "./inventorySync.ts";
+import { TW_V34_ITEM_ATTR_COUNT, TW_V34_ITEM_BOX_COUNT, isTwV34CoinRewardItem } from "../codec/clientLimits.ts";
+export { isTwV34CoinRewardItem } from "../codec/clientLimits.ts";
 import { syncOnlineCharacterInventory } from "./shop.ts";
 import type { GameRoom, WorldState } from "../state/world.ts";
-import { broadcastRoomUpdate, syncBattleRoomMaxPlayers } from "./room.ts";
+import { broadcastRoomUpdate, syncBattleRoomMaxPlayers } from "./roomBroadcast.ts";
 import { errorMessage } from "../util/error.ts";
 import { stripControlChars } from "../util/text.ts";
 
-/** Populated item count in official TW v34 `Fx:Attr/ItemAttr` (`CItemResourceMan` allocates 256 slots; `116..255` uninitialized). */
-export const TW_V34_ITEM_ATTR_COUNT = 116;
-
-/** Active dropped-item object slot count in `CA.exe` `CItemBoxMan::sub_60879C` (`CA.exe.c:460116`: `a2 <= 0xF9`, i.e. `0..249`). */
-export const TW_V34_ITEM_BOX_COUNT = 250;
-
 /** Instantiated bomber slot count in `CA.exe` `CGameStage` / `CPracticeStage` (`CMapPublicValue::sub_52559A`, `CA.exe.c:258826`: `sub_50CF08() === 8`). */
 export const TW_V34_BATTLE_BOMBER_SLOTS = 8;
-
-/**
- * Returns true when `itemId` has `CItemAttr[itemId].attrs[2]` (`+192`) equal to `97` (`Treasure*`: `50..54`)
- * or `99` (`Lucci*`: `37..47`) in official TW v34 `Fx:Attr/ItemAttr` (`116` drops).
- * Both `S->C 144` (`sub_519D37`, `CA.exe.c:249807`) and `S->C 341` (`sub_5E98A9`, `CA.exe.c:431331`)
- * unconditionally read 6 trailing bytes `(u8 coinMult, u8 bonusFlag, u32 bonusVal)` for these 16 items.
- */
-export function isTwV34CoinRewardItem(itemId: number): boolean {
-  return (itemId >= 37 && itemId <= 47) || (itemId >= 50 && itemId <= 54);
-}
 
 /** Exact NPC / mount slot count in `CA.exe` `CGameStage` (`CA.exe.c:292053`: `20224 / 2528 = 8`, right before `CPlayMap*` at `+20260`). */
 const TW_V34_NPC_MOUNT_SLOTS = 8;

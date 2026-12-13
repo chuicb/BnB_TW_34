@@ -13,7 +13,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { TCPSocketListener } from "bun";
 import { MAX_CLIENT_CHANNELS } from "./codec/channelIdentity.ts";
-import { PROTOCOL_VERSION, type ServerConfig } from "./config.ts";
+import { type ServerConfig } from "./config.ts";
+import { PROTOCOL_VERSION } from "./protocol.ts";
 import { encodeMultisvrAsset } from "./data/catalogs.ts";
 import { GameDatabase } from "./db/database.ts";
 import { sendSystemNotice } from "./handlers/common.ts";

@@ -6,7 +6,7 @@
  *   Disabled: HasFlag(4, 5, 11, 18, 25, 32, 34, 37, 50, 56, 58), IsNation(1, 2, 4)
  */
 
-import { PROTOCOL_VERSION } from "../config.ts";
+import { PROTOCOL_VERSION } from "../protocol.ts";
 import type {
   CharacterRow,
   CoupleRow,

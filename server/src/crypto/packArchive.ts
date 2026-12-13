@@ -31,7 +31,7 @@ import { join } from "node:path";
 import { createInflateRaw } from "node:zlib";
 import { decodeCp950 } from "../codec/cp950.ts";
 import { crc32 } from "./crc.ts";
-import { type DeepAssetAuditResult, runDeepAssetAudit } from "./packSubformats.ts";
+import type { DeepAssetAuditResult } from "./packSubformats.ts";
 import { readFileCappedSync, MAX_ASSET_FILE_BYTES, MAX_PACK_INDEX_BYTES } from "../util/file.ts";
 import { errorMessage } from "../util/error.ts";
 
@@ -1641,6 +1641,9 @@ export async function inspectClientAssets(
 
   let deepAudit: DeepAssetAuditResult | undefined;
   if (options.deep && Object.keys(loadedIndices).length > 0) {
+    // Lazy-import the heavy sub-format parsers only when a deep audit is actually requested
+    // (keeps the archive↔subformats module graph acyclic; static imports are one-directional).
+    const { runDeepAssetAudit } = await import("./packSubformats.ts");
     deepAudit = await runDeepAssetAudit(assetsDir, loadedIndices, errors);
   }
 

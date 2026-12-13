@@ -9,10 +9,12 @@
 import { type PacketReader, PacketWriter } from "../codec/packet.ts";
 import { writeUserInfoResult } from "../codec/structs.ts";
 import { expandPackageItems } from "../data/catalogs.ts";
+import { isValidTwV34SelectedCharId } from "../codec/clientLimits.ts";
 import { PERMANENT_BAN_SENTINEL_MS } from "../db/database.ts";
 import type { ClientSession } from "../net/session.ts";
 import { foldAsciiLower, type WorldState } from "../state/world.ts";
-import { sendFullInventory } from "./login.ts";
+import { sendFullInventory } from "./inventorySync.ts";
+import { pushShopCash, pushShopLucci } from "./balancePush.ts";
 import { MAX_BROADCAST_TEXT_LEN, MAX_CHAT_TEXT_LEN, MAX_MEGAPHONE_LINE_LEN, MAX_TARGET_NAME_LEN, stripControlChars } from "../util/text.ts";
 
 // Cooldown windows are read dynamically from `world.config.rateLimits`.
@@ -382,43 +384,6 @@ export function handleUpdateStatusFlag(world: WorldState, session: ClientSession
   if (!world.allowWriteBurst(p.account.id)) return;
   world.db.updateCharacterStatusFlag(p.character.id, flag);
   world.syncCharacterCache(p.character.id);
-}
-
-/** Fixed element count in `CA.exe` `CBomberAttr` (`dword_8D181C`, stride 412 B; `CA.exe.c:522522, 522557, 522646`).
- * Also enforced at parse time as `MAX_BOMBER_ATTR_ENTRIES` in `crypto/packArchive.ts`. */
-export const TW_V34_BOMBER_ATTR_COUNT = 32;
-
-/** Random character selection sentinel in TW v34 (`sub_676B16`, `CA.exe.c:560532`). */
-const TW_V34_RANDOM_CHAR_ID = 12;
-
-/**
- * True when `charId` maps to one of the 16 populated official TW v34 `Fx:Attr/BomberAttr` slots
- * (`sub_64CDAC`, `CA.exe.c:522725..522778`): `0..10` (`Character/C00..C10`, tiers 0..2) and
- * `20..24` (`Character/N01..N05`, tier 3).
- *
- * `CBomberAttr` constructor (`CA.exe.c:522633`) and loader (`L522713`) do NOT zero-initialize the
- * `char[64]` path buffers (`+92/+156/+220/+284/+348`) of unloaded entries (`11..19`, `25..31`), and
- * indices `>= 32` read past the 32-element array (`+13,276`..`+105,408` B).
- */
-export function isLoadedTwV34BomberCharId(charId: number): boolean {
-  return Number.isInteger(charId) && ((charId >= 0 && charId <= 10) || (charId >= 20 && charId <= 24));
-}
-
-/** True when `charId` is either a loaded TW v34 `CBomberAttr` entry (`0..10`, `20..24`) or the random sentinel `12`. */
-export function isValidTwV34SelectedCharId(charId: number): boolean {
-  return isLoadedTwV34BomberCharId(charId) || charId === TW_V34_RANDOM_CHAR_ID;
-}
-
-/**
- * Sanitize a wire or persisted character ID (`& 0x3f` bitfield in `makeSlotState3`):
- * keeps populated `0..10` / `20..24` (and `12` when `allowRandom`), falling back to `fallback` (default `0`, `C00`)
- * for unloaded (`11, 13..19, 25..31`) or OOB (`32..63`) values while preserving high-bit masking (e.g. `0xc5 -> 5`).
- */
-export function sanitizeTwV34CharId(raw: number, allowRandom = true, fallback = 0): number {
-  const masked = (Number.isFinite(raw) ? Math.trunc(raw) : fallback) & 0x3f;
-  if (isLoadedTwV34BomberCharId(masked)) return masked;
-  if (allowRandom && masked === TW_V34_RANDOM_CHAR_ID) return masked;
-  return fallback;
 }
 
 /** C->S 73: Sync selected character ID(s) (capped at 2 local players; rejects unloaded/OOB CBomberAttr indices). */
@@ -964,38 +929,6 @@ function disconnectAccountSessions(world: WorldState, accountId: number, noticeT
  *   type == 1: `u32 mins` ("AlertLosingChannelConnection_Ladder")
  *   type == 2: `u32 mins` ("TournamentWillSoonBegin")
  */
-/** Push live `S->C 281` Lucci balance update to any open Shop/Market session belonging to `charId`. */
-export function pushShopLucci(
-  world: WorldState,
-  charId: number,
-  balance: number,
-  excludeSession?: ClientSession,
-): void {
-  const shopSess = world.findOnlineOnService(charId, "shop");
-  if (!shopSess || shopSess === excludeSession || !world.isActiveGameplaySession(shopSess)) return;
-  const p281 = PacketWriter.withOpcode(281, 3);
-  p281.u32(balance >>> 0);
-  shopSess.send(p281);
-}
-
-/** Push live `S->C 199` Cash balance update to any open Shop/Market session belonging to `accountId`. */
-export function pushShopCash(
-  world: WorldState,
-  accountId: number,
-  balance: number,
-  excludeSession?: ClientSession,
-): void {
-  const p199 = PacketWriter.withOpcode(199, 3);
-  p199.u32(balance >>> 0);
-  p199.u8(1);
-  for (const s of world.sessions) {
-    if (s === excludeSession || s.service !== "shop" || !world.isActiveGameplaySession(s)) continue;
-    if (s.players.some((pl) => pl.account.id === accountId)) {
-      s.send(p199);
-    }
-  }
-}
-
 /**
  * Send a system chat notice (`S->C 21`, sub_4E01B6 — CStage vtable[+212] handler).
  */

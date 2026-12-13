@@ -11,7 +11,7 @@
 import dgram from "node:dgram";
 import { isIPv6 } from "node:net";
 import { PacketReader, PacketWriter } from "../codec/packet.ts";
-import { PROTOCOL_VERSION } from "../config.ts";
+import { PROTOCOL_VERSION } from "../protocol.ts";
 import { ClientFrameCodec } from "../crypto/framing.ts";
 import { LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../net/udp.ts";
 import { formatUrlHost, stripIpv6Brackets } from "../util/net.ts";

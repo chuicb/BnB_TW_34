@@ -19,7 +19,8 @@ import {
   encodeSsdFile,
   MAX_SSD_FILE_BYTES,
 } from "../codec/smartStream.ts";
-import { type ChannelDef, ipv4ToNetBytes } from "../config.ts";
+import type { ChannelDef } from "../config.ts";
+import { ipv4ToNetBytes } from "../util/net.ts";
 import { readFileCappedSync } from "../util/file.ts";
 
 interface ClientSsdAsset {
