@@ -176,7 +176,7 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **實作**：`tests/defensive_branches.test.ts` 追加 1 斷言（prize pool 禁止直接放 package wrapper 8001）——**無 src 變更**；測試數不變（468 pass／0 fail）、expects **2,337,545**。
 - **DA:0 全量枚舉＝1,378 行／21 檔**：CLI 進入點 450（adminCli 367＋smokeProbe 47＋makeMultisvr 36）／二進位解析防禦臂 402（packSubformats 261＋packArchive 131＋spritePng 10）／協定層防禦臂 525／`catalogs.ts` 1（受 256×1e6 權重上限限制之不可達防禦臂）——合計 1,378 ✓；**無一為缺失實作之證據**，**不虛報 100% coverage**。
 - **機器連結稽核**：34 md 檔、**344 條相對連結（剝 code span 口徑）0 斷鏈**。
-- **勘誤**：`I_ENV_LIMITS.md` 項 7（已入庫）於本 clone 不成立（HEAD＝`f31c03f` Initial commit、全部工作檔 untracked）——已加註記；本輪**未 commit／未 push**，請裁定入庫方式。
+- **勘誤**：`I_ENV_LIMITS.md` 項 7（已入庫）於此 clone 不成立（原 HEAD＝`f31c03f` Initial commit、全部工作檔 untracked）；已加註記。**2026-12-13 已入庫並推送**：遠端 `arena/4d7fcb9c-bnb-tw-34` 實為完整歷史（178 commits，頂端＝`dac068c` 第十三輪），本輪將工作樹套用為僅九檔差分 `dac068c..c753996`（`da46cb3` 為過程中暫存之全量 import 樹，內容與 `c753996` 樹相同，未推送）；CI run `49108394024` **success**（build-and-test）。
 - **複核結論**：`S→C 13＝心跳` 誤述查無（docs 正確）；SQL 插值 3 處皆有防線；機密 0；「server should send」義務（208／137／199）逐項對照均已正確實作；`as any`／TODO＝0。**Docker daemon 未實跑；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範**——皆不變。
 
 ## 現況（2026-12-13，第十四輪 實機登入後「頻道連線中請稍候…」根因修復）
@@ -189,7 +189,7 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **測試同步**：`tests/e2e_server.test.ts` 的 `loginAndEnterChannel()` 改為精確解碼兩次 `S→C 208`（首次取 `mapHash`，`C→S 82` 後第二次斷言同 hash 且 tail `remaining === 0`）；既有 `S→C 256/70/21` 與斷言零削弱。
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **468 pass／0 fail／2,337,544 expects／13 檔**（~86 s；文件 `sub_` 交叉引用數會使 expect 總數隨文件變動）。e2e 單檔 255 pass／52,307 expects。
 - **誠實聲明**：本輪**仍未在真實 Windows CA.exe 上點按驗證**；正確性依據為二進位逐行對照＋協定級 e2e。請在真實客戶端確認進入大廳後該 no-button 對話框消失；Docker 未實跑；無 LICENSE；官方營運資料仍為重建/示範。另：工作樹既有文件戳值 `2,331,598 expects` 與本次實跑 `2,337,544` 相差不一致，本輪僅確認當前全綠；未將該落差歸因於本次修復（本次程式改動本身只新增十餘個斷言）。
-- **變更**：`server/src/handlers/login.ts`、`server/tests/e2e_server.test.ts`、`docs/packets/05_SC_CONNECT_AND_COMMON.md`、`docs/packets/06_SC_LOBBY_ROOM_GAME.md`、README/server README/`MAINTENANCE_LOG.md`。未 commit（依慣例先回報）。
+- **變更**：`server/src/handlers/login.ts`、`server/tests/e2e_server.test.ts`、`docs/packets/05_SC_CONNECT_AND_COMMON.md`、`docs/packets/06_SC_LOBBY_ROOM_GAME.md`、README/server README/`MAINTENANCE_LOG.md`。**2026-12-13 已併第十五輪一併以 `c753996` 入庫並推送；CI run `49108394024` success**。
 
 ## 現況與限制（誠實聲明）
 

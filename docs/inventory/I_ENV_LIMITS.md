@@ -37,7 +37,7 @@ Argon2id 弱參），**無任何密鑰／憑證**；僅供對照，**已於 #72 
    `server/` 原始碼與資產均已入庫並推送至 `origin arena/4d7fcb9c-bnb-tw-34`（merge `2788458` 起；`a43fe47` 為 #66 當時之現行值，
    其後每輪皆入庫並推送，現行 HEAD 見 `git log`）；`assets/` 重複目錄已於 #72 刪除。唯一不入庫者為 `.gitignore` 列舉之本機檔（
    `server/config.json`、`server/data/*.db*`、`node_modules/`、`coverage/` 等）。
-   - **2026-12-13 第十五輪勘誤**：上述「每輪皆入庫並推送」於**本 clone 不成立**——此 clone（2026-12-13 11:26 自 `github.com/chuicb/BnB_TW_34` clone）的 `HEAD`＝`f31c03f`「Initial commit」，僅 33 個客戶端二進位為 tracked，`README.md`／`docs/`／`server/` 等全部為 untracked（`git status` 全 `??`）；先前各輪 commit 記錄（如 `dac068c` 等）不在本 clone 中。本輪無從恢復該歷史；文件中各輪 commit/CI 記錄屬**先前環境之歷史**。請使用者裁定是否要將本樹整體 commit 入庫。**本輪未 commit、未 push**。
+   - **2026-12-13 第十五輪勘誤**：上述「每輪皆入庫並推送」於**本 clone 原先不成立**——此 clone（2026-12-13 11:26 自 `github.com/chuicb/BnB_TW_34` clone）的 `HEAD`＝`f31c03f`「Initial commit」，僅 33 個客戶端二進位為 tracked，`README.md`／`docs/`／`server/` 等全部為 untracked（`git status` 全 `??`）；先前各輪 commit 記錄不在本 clone 中。**結案（同日）**：`git fetch` 後確認遠端 `arena/4d7fcb9c-bnb-tw-34` 實為完整歷史（178 commits，頂端 `dac068c` 第十三輪）；本樹工作成果以僅九檔差分 **`c753996`** 入庫並推送（`dac068c..c753996`；`da46cb3` 全量 import 暫存 commit 未推送，其樹與 `c753996` 相同）。**CI run `49108394024` success（build-and-test）**。
 8. **Docker build 未實際執行**：沙箱無 `docker` daemon；Dockerfile 為靜態審核＋測試 `Docker & doc parity` 斷言（
    `net.createConnection`／`030002b3`／`/health`，通過）＋
    `bun install --frozen-lockfile --production --dry-run` 驗證依賴解析（通過）＋`makeMultisvr.ts` CLI
