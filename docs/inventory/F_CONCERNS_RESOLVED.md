@@ -118,7 +118,6 @@
   房間綁定＋TTL sweep 已能剪枝端點，
   且 `sub_676292` 僅設 dead 標記、不清 endpoint，是否跨局重用 slot 未實機驗證，不在無實機驗證下注入新封包。
 
-
 ### F-15. `normIp` 未處理 IPv4-mapped IPv6 的十六進位雙元組形式（UDP relay 雙綁定受害）
 - 問題：部分 socket API 會以 `::ffff:hhhh:hhhh` 書寫 IPv4-mapped 位址（如 `::ffff:7f00:1` = `127.0.0.1`）；原 `normIp`
   僅剝去 `::ffff:` 前綴回傳 `7f00:1`，與 TCP `remoteAddress` 之間**形狀永遠不一致**（dotted 或 canonical dotte
@@ -167,6 +166,5 @@
   **36,275** 不變、test LOC **47,384→47,746**。
 - 延伸裁定：`util/net.ts` 剩餘 `33,72` 行（IPv6 bracket 邊界與萬用位址正規化的 catch 防禦）同類裁定——loopback
   無法觸發，未虛報覆蓋。
-
 
 ---

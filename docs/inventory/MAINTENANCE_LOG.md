@@ -2,6 +2,23 @@
 
 > 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 文件維護紀錄（`#147`–`#152`）。本文「本文件」皆指原文（即該索引檔）。
 
+## 文件維護紀錄（2026-12-12 md 重組＋server import 值循環清零；`d886fb8`／`8633efc`）
+
+- **範圍**：全庫 md 複核與整理（連結／孤立／空白行／標題層級／CJK 長行機械對帳）＋server 模組結構重構。**零行為變更；測試檔零變更；歷史戳記／版本／數值一字不改**（
+  最新現值以本條目與 `server/README.md` 之「Import-cycle cleanup」驗證區塊為準）。
+- **md 實測**：34 檔、336 條相對連結 **0 斷鏈**、**34／34 皆被引用（零孤立）**；空白行正規化（5 處 3+ 連續空行→2 行）；標題層級跳層 **0**；CJK 長行重排 1 處（whitespace-stripped
+  對帳 0 差異）。
+- **server 結構**：handlers import **value 循環 17 → 0**（含 re-export 邊複掃仍為 0）；`all-import` 7 條皆 type-only（`packArchive↔packSubformats`、`config/structs/database` 群）。新增 `src/protocol.ts`
+  （`PROTOCOL_VERSION=34` 葉模組，`config.ts` 改 re-export）、`handlers/inventorySync.ts`（S→C 196/198/256，自 `login.ts`）、`handlers/balancePush.ts`（S→C 281/199，自 `common.ts`）、
+  `handlers/roomBroadcast.ts`（S→C 85/105，自 `room.ts`）；`codec/clientLimits.ts` 擴充 TW v34 角色／道具 id 定義域（sanitize／isTwV34CoinRewardItem 等，註解保留原文）；`packArchive.ts`
+  deep-asset audit 改惰性 `await import("./packSubformats.ts")`；`TW_V34_BATTLE_BOMBER_SLOTS=8` 仍定義於 `game.ts`。
+- **相容 re-export**：`config.ts`→`PROTOCOL_VERSION`／`ipv4ToNetBytes`；`game.ts`→`isTwV34CoinRewardItem`；`room.ts`→`syncBattleRoomMaxPlayers`（`tests/e2e_server.test.ts` import 路徑不變）。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **452 pass／0 fail／2,325,956 expects／12 檔**（兩次本地重跑＋CI `49044820983`／`49045068776` success）；
+  coverage（lcov 重生）**94.54% line（23,815/25,190）／96.54% function（1,366/1,415）／files＝43**，lcov `DA:0` **1,375 行／21 檔**；src LOC **37,143**（**44 檔**）／test LOC **52,330**
+  （本條目以 `find … | xargs wc -l` 實測；前節 52,323 為不同計數法，歷史值保留）。
+- **文件同步**：`docs/packets/09_SERVER_ARCHITECTURE_NOTES.md` §5 目錄樹更新（`protocol.ts`／handlers 共用 helper／clientLimits 定義域，原 2026-12-10 戳保留）；root `README.md` 新增
+  「現況（`d886fb8` 整理後）」節（append-only）；`server/README.md` 新增「Import-cycle cleanup」驗證區塊；packets／audit 歷史戳記不動。
+
 ## 文件維護紀錄（2026-12-12 `#147`）
 
 - 各段落長行（>100 字元）依 CJK 句界重排為可讀段落；**內容逐 byte 保留**（以 whitespace 正規化對帳驗證，0

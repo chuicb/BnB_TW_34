@@ -842,8 +842,6 @@ files untouched — copy the client directory or run in an isolated folder):
    `npm view typescript dist-tags`: `latest` is `7.0.2`, `rc` is `7.1.1-rc`; no newer stable `7.1.x`
    exists yet).
 
-
-
 Phase 170 applies the same Bula sub-tile-to-parent conversion with or without map assets, using
 stock `26×45` sub-tile bounds when no grid is available. This fixes inconsistent relay and scoring
 coordinates. **Timeout settlement is exact**, not an approximation: the server per-team parent-tile

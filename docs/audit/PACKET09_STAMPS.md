@@ -130,7 +130,6 @@
 > HTTP 埠）於載入期即拋 `RangeError`（舊版於 `Bun.listen`/`Bun.udpSocket` 時才丟不透明 `EADDRINUSE`）；
 > `bun test --coverage` 全檔 **95.68% line / 93.51% function**（config.ts 100% line）。
 
-
 ### #83（2026-12-11）
 
 > **2026-12-11 現行數值覆核（`#83`，超越上段；本段落 `#83` 當時值為 48,817／93.47% function，現行值見下 `#84` 段）：** 外部化鍵數不變；`/metrics` 仍為 **40 項 = 31
