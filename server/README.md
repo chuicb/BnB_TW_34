@@ -492,7 +492,8 @@ bun run start       # Launch all 6 services
 - **Stream round-trip**: `mapListStream` (12 maps, hash `0x1554d7e8`) and `itemCatalogStream`
   (40 items, hash `0xc63be1de`) — encode→decode streamHash identical.
 - `check-config config.example.json` → `Config OK` (`fxAssets: OK (12/12)`).
-- **Zero src / zero test changes**; `bun test` **469 pass / 2,337,554 expects** (16th-round value).
+- **Zero src / zero test changes**; `bun test` **469 pass / 2,337,554 expects** — re-run locally before commit: **469 pass / 0 fail / 2,337,554 expects** (`tsc --noEmit` clean).
+- **Landed**: commit `7a13717` pushed; CI run `49115584474` **success**.
 - **Honesty (unchanged)**: Docker daemon not run (no docker CLI in sandbox); Windows CA.exe not
   click-tested; no LICENSE file; official operations data is reconstruction/demo; no claim of
   "sanitizing the official binaries" — this round verified structural/CRC/decode consistency only.

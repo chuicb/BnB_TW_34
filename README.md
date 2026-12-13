@@ -178,7 +178,8 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **`csysstr.ssd` 實解（閉環第十四輪證據鏈）**：`LoadingChannelInfo`（byte offset 44083）→ CP950 **「頻道連線中請稍候…」**；`LobbyButton` → 前往大廳；`LoggedInLoginServer` → 連線中——與實機截圖及 docs 宣告逐字一致。
 - **串流 round-trip**：`mapListStream`（12 地圖，hash `0x1554d7e8`）與 `itemCatalogStream`（40 項，hash `0xc63be1de`）encode→decode hash 完全一致。
 - **`check-config config.example.json`** → `Config OK`（`fxAssets OK (12/12)`）。
-- **零 src／零 test 變更**；`bun test` **469 pass／2,337,554 expects**（第十六輪實跑值，本輪未動程式碼）。
+- **零 src／零 test 變更**；`bun test` **469 pass／2,337,554 expects**（第十六輪實跑值；第十七輪入庫前於本機重跑亦 **469 pass／0 fail／2,337,554 expects**）。
+- **入庫**：commit `7a13717` 已推送；CI run `49115584474` **success**。
 - **仍不變**：Docker daemon 未實跑（沙箱無 docker CLI）；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範；官方二進位「消毒驗證」不宣稱。
 
 ## 現況（2026-12-13，第十六輪 DA:0 補測＋活體冒煙重驗）

@@ -11,6 +11,7 @@
 - **設定覆核**：`check-config config.example.json` → `Config OK`（`fxAssets: OK (12/12)`、`shopItems: 42 (+2)`、`packages: 3 bundles / 7 entries`、`quests: 13 (+1)`）。
 - **倉庫衛生**：`.gitattributes`（binary 標記 exe/dll/ssd/idx/idd/zip/fft/bik/asi/des）、`.dockerignore`（排除 node_modules/tests/coverage/data/*.db/.env* 但保留 .env.example）覆核正確；tracked 憑證樣式 0；`bun audit` 0 漏洞／28 packages（第十六輪重跑，本輪無依賴變更不重跑）。
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **469 pass／0 fail／2,337,554 expects／13 檔**（本輪無 src／test 變更）；DA:0 維持 **1,371 行／21 檔**。
+- **入庫**：commit `7a13717` 已推送至 `arena/4d7fcb9c-bnb-tw-34`；CI run `49115584474` **success**（唯一 annotation：`actions/checkout` 以 Node.js 24 強制執行，無錯誤）。
 - **變更檔案**：`docs/inventory/MAINTENANCE_LOG.md`、`README.md`、`server/README.md`。**零 src／零 test 變更**。
 - **誠實聲明（不變）**：Docker daemon 未實跑（沙箱無 docker CLI）；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範；**不宣稱**「官方二進位已通過消毒驗證」——本輪覆核的是檔案結構/ CRC/ 解碼一致性。
 
