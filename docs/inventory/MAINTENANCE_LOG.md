@@ -2,6 +2,15 @@
 
 > 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 文件維護紀錄（`#147`–`#152`）。本文「本文件」皆指原文（即該索引檔）。
 
+## 文件維護紀錄（2026-12-13 第十六輪：DA:0 補測（S→C 196 溢出守衛）＋全新活體冒煙 7/7＋供應鏈/機密/鎖檔新鮮複核）
+- **觸發**：使用者再次重申同一四類竭盡式指令。本輪新角度＝**活體冒煙（真實啟動伺服器＋UDP/TCP/HTTP 探測＋SIGTERM 停機）**＋供應鏈機器複核＋DA:0 最後一個可達的小缺口補測——非紙上談兵。
+- **實作（Phase 229，`tests/defensive_branches.test.ts`）**：新增「S→C 196 full inventory overflow guard」——實庫（`GameDatabase(":memory:")`）建帳號、插入 2 件 `custom_text` 33,000 字元之物品（各 est 66,024 B），以假 world/session（`db`＋捕獲 `logger.warn`＋捕獲 `send`）驅動 `sendFullInventory()`，斷言：① 恰好 1 個 S→C 196 封包；② 恰好 1 次 `inventory.truncated` warn（`total > sent`、`sent > 0`）；③ 封包內 itemCnt 與 warn 之 `sent` 一致。**效果**：`handlers/inventorySync.ts` 之 DA:0 6 行**全覆蓋**；測試總數 **468→469**、expects **2,337,545→2,337,554**；DA:0 全量 **1,378→1,371 行／21 檔**（協定層防禦臂 525→519）。
+- **活體冒煙（全新實例，ports `19300`-`19306`，臨時 DB `0600` 已刪）**：UDP probe `030002b3` **OK**；`tcp-login` `ver=34 ssdSync=[192,2,1,51]`；`tcp-channel`／`tcp-shop`／`tcp-square` `ver=0/34 isLogin=false`；`/health` **HTTP 200 (36B)**；`/metrics` 帶 Bearer **HTTP 200 (1363B)**（`catalogItems:40`、`catalogMaps:12`、5 個頻道、`udpProbeReplies:1`、`tcpConnectionsAccepted:5`）；**匿名 `/metrics` → 401**；SIGTERM → 日誌 `server.stopping signal=SIGTERM`、**所有 TCP 埠釋出**、程序乾淨結束（19300/19302/19303/19304/19306 全關閉）。
+- **供應鏈新鮮複核**：`bun audit` → **0 漏洞／28 packages**；`rm -rf node_modules && bun install --frozen-lockfile` → **8 packages** 成功（鎖檔可重現）。
+- **機密機器掃描（`git grep`）**：`BEGIN PRIVATE KEY`／`AKIA…`／`ghp_`／`github_pat_`／`xox[baprs]-`／`sk_live_` — 命中僅為歷史稽核文件**引述掃描樣式本身**與 `.env.example` 官方範本，**0 真憑證**；tracked 檔**不含** `node_modules/`／`coverage/`／`.env`／`*.db*`（`.gitignore` 覆蓋）；tracked 文字絕對路徑 0。
+- **複核結論**：`tsc --noEmit` **0 錯誤**；`bun test` **469 pass／0 fail／2,337,554 expects／13 檔**（~87 s）；`bun test --coverage` 實跑（見上）。**Docker daemon 仍未實跑（沙箱無 docker CLI）；Windows CA.exe 仍未實機點按驗證；無 LICENSE；官方營運資料為重建/示範**——皆不變。
+- **變更檔案**：`server/tests/defensive_branches.test.ts`、`README.md`、`server/README.md`、`docs/inventory/MAINTENANCE_LOG.md`。**無 src 變更**。入庫／CI 結果於推送後回填。
+
 ## 文件維護紀錄（2026-12-13 第十五輪：竭盡式四類全庫複核重驗＋DA:0 全量枚舉與新增 1 斷言＋機器連結稽核＋Git 事實勘誤）
 - **觸發**：使用者重申「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分，竭盡所能把它們全都徹底弄清楚並仔細實作完整，完畢後再確認是否真的完整且無誤無疑慮並做整理」。本輪為**逐一複核輪**（新角度＝覆蓋率 DA:0 全量枚舉分類＋文件機器連結稽核＋git 事態勘誤），非新功能輪。
 - **實作（小）**：`tests/defensive_branches.test.ts`「weighted pool validation rejects invalid item ids and oversized pools」追加 1 條斷言——`validateAndResolveWeightedPool("gachaPool", [{ itemId: 8001, weight: 1 }], …)` 必拋 `package wrapper itemId 8001 cannot be placed directly in prize pool`（8001/8002 為內建禮包 wrapper；補齊 `catalogs.ts`「prize pool 不得直接放 package wrapper」分支之斷言缺口）。**無 src 變更**；測試總數不變（468）、expects **2,337,544 → 2,337,545**。

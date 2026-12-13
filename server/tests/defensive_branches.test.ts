@@ -677,3 +677,50 @@ describe("Phase 228: oversized S->C packets are dropped loudly, never silently",
     expect(() => session.send(w)).not.toThrow();
   });
 });
+
+describe("Phase 229: S->C 196 full inventory overflow guard", () => {
+  test("oversized inventories are truncated to budget with a warn (never an oversized packet)", async () => {
+    const db = new GameDatabase(":memory:", { seedWelcomeCoupon: false });
+    try {
+      const { account, character } = await db.createAccount("inv_trunc", "pw-12345678", "inv_trunc", 0);
+      const before = db.getInventory(character.id, { excludeExpired: true, now: Date.now() });
+      const starterCount = before.length;
+      // Two items with 33,000-byte custom_text each (est 24 + 2*33,000 = 66,024 per item)
+      // exceed MAX_RX_PACKET_LEN (131,070 B) together with starter items -> truncation must fire.
+      db.addInventoryItem(character.id, 1001, 1, 0, "A".repeat(33_000));
+      db.addInventoryItem(character.id, 1001, 1, 0, "B".repeat(33_000));
+      const all = db.getInventory(character.id, { excludeExpired: true, now: Date.now() });
+      expect(all.length).toBe(starterCount + 2);
+
+      const warns: Array<{ event: string; fields?: Record<string, unknown> }> = [];
+      const sent: Uint8Array[] = [];
+      const fakeWorld = {
+        db,
+        logger: { warn: (event: string, fields?: Record<string, unknown>) => warns.push({ event, fields }) },
+      } as unknown as import("../src/state/world.ts").WorldState;
+      const fakeSession = {
+        players: [{ character, account } as unknown as import("../src/net/session.ts").ClientSession["players"][number]],
+        send: (w: import("../src/codec/packet.ts").PacketWriter) => sent.push(w.toBytes()),
+      } as unknown as import("../src/net/session.ts").ClientSession;
+
+      const { sendFullInventory } = await import("../src/handlers/inventorySync.ts");
+      sendFullInventory(fakeWorld, fakeSession);
+
+      expect(sent.length).toBe(1);
+      const trunc = warns.find((w) => w.event === "inventory.truncated");
+      expect(trunc).toBeDefined();
+      expect(trunc!.fields!.total).toBe(all.length);
+      expect(trunc!.fields!.sent as number).toBeLessThan(all.length);
+      expect(trunc!.fields!.sent as number).toBeGreaterThan(0);
+
+      // Decode the emitted S->C 196 and confirm its item count matches the logged `sent`.
+      const r = new PacketReader(sent[0]!.slice(2), 3); // strip 2-byte opcode header; mode 3 wire decode
+      expect(r.u8()).toBe(1); // playerCnt
+      const cnt = r.u32();
+      expect(cnt).toBe(trunc!.fields!.sent as number);
+      expect(cnt).toBeGreaterThan(0);
+    } finally {
+      db.close();
+    }
+  });
+});

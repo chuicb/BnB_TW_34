@@ -21,7 +21,7 @@
 ```bash
 cd server
 bun install
-bun test            # 468 pass / 0 fail / 2,337,545 expects / 13 檔（2026-12-13 第十五輪實跑值；assert 數會隨文件一致性檢核而變動）
+bun test            # 469 pass / 0 fail / 2,337,554 expects / 13 檔（2026-12-13 第十六輪實跑值；assert 數會隨文件一致性檢核而變動）
 bun run typecheck   # tsc --noEmit（strict）
 bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 ```
@@ -167,6 +167,16 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **測試同步**：`crypto_codec` Phase 38（checked/exactMatches 19→40）、e2e Phase 21/26/34/38/77/214 斷言與硬編碼餘額跟價重算；**468 pass／0 fail／2,331,598 expects／13 檔**（~81 s）；`tsc --noEmit` 0 錯誤。
 - **文件**：`server/README.md` 目錄行同步（40 種＋重建/示範聲明）；`MAINTENANCE_LOG.md` 第十三輪條目（含 ItemAttr 格式修訂說明——先前反推有誤，實測為檔頭 3×int32＋記錄 A×12＋記錄 B×116 恰好消耗 8569 B）。
 - **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker daemon 未實跑／**官方商城價格與描述均為重建/示範值、統一低價**／無 LICENSE 檔）不變——見下節。
+
+## 現況（2026-12-13，第十六輪 DA:0 補測＋活體冒煙重驗）
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 第十六輪條目）。
+
+- **實作**：Phase 229 測試「S→C 196 full inventory overflow guard」（`defensive_branches.test.ts`）——實庫實插兩件 33,000 字元 `custom_text` 物品，驗證封包 itemCnt 與 `inventory.truncated` warn 之 `sent` 一致。**`inventorySync.ts` DA:0 全數覆蓋**；**469** pass／0 fail／expects **2,337,554**。
+- **活體冒煙（全新實例 ports `19300`-`19306`，臨時 DB `0600` 已刪）**：UDP probe `030002b3` OK／4×TCP Connect（login `ssdSync=[192,2,1,51]`）／`/health` 200 (36B)／`/metrics` Bearer 200 (1363B)（`catalogItems:40`）／匿名 `/metrics` **401**／SIGTERM 乾淨停機（所有 TCP 埠釋出）。
+- **供應鏈**：`bun audit` **0 漏洞／28 packages**；`rm -rf node_modules && bun install --frozen-lockfile` 重裝 **8 packages** 成功。
+- **機密掃描**：`git grep`（私鑰／AKIA／ghp_／xox*／sk_live_）僅歷史文件引述、**0 真憑證**；tracked 檔無 node_modules/coverage/.env/db。
+- **仍不變**：Docker daemon 未實跑（沙箱無 docker CLI）；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範。DA:0 剩餘 **1,371 行／21 檔**（皆 CLI 進入、畸形輸入防禦臂、或標注之不可達防禦臂）。
 
 ## 現況（2026-12-13，第十五輪 竭盡式四類全庫複核重驗）
 

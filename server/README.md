@@ -20,6 +20,7 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
 | [Verification status (2026-12-13 twelfth round)](#verification-status-2026-12-13-twelfth-round-dockerfile-healthcheck-and-env-example-hardening) | 第十二輪（HEALTHCHECK／.env.example） |
 | [Verification status (2026-12-13 thirteenth round built-in shop catalog rebuild)](#verification-status-2026-12-13-thirteenth-round-built-in-shop-catalog-rebuild) | 第十三輪（商城目錄重建擴充） |
 | [Verification status (2026-12-13 fourteenth round loading-channel-info fix)](#verification-status-2026-12-13-fourteenth-round-loading-channel-info-fix) | 第十四輪（實機登入後 LoadingChannelInfo 根因修復） |
+| [Verification status (2026-12-13 sixteenth round live smoke and DA:0 top-up test)](#verification-status-2026-12-13-sixteenth-round-live-smoke-and-da0-top-up-test) | 第十六輪（DA:0 補測＋活體冒煙 7/7／供應鏈複核） |
 | [Generating a Local `multisvr.ssd`](#generating-a-local-multisvrssd) | 多伺服器端點檔再生方式 |
 | [Environment Variables](#environment-variables) | 全部 `BNB_*` 變數與預設值（Docker 覆蓋標注） |
 | [Docker Deployment](#docker-deployment) | 非 root／read-only／cap_drop 部署 |
@@ -472,6 +473,27 @@ bun run start       # Launch all 6 services
 - **Still true (unchanged)**: no Windows `CA.exe` run; Docker daemon unavailable (not claimed);
   official shop catalog/prices **never shipped with the client** — names/prices above are
   reconstruction/demo values; no LICENSE file.
+
+### Verification status (2026-12-13 sixteenth round live smoke and DA:0 top-up test)
+
+- **Test added (Phase 229, `tests/defensive_branches.test.ts`)**: `S→C 196 full inventory overflow guard` —
+  two seeded items with 33,000-char `custom_text` (est 66,024 B each) drive `sendFullInventory()` past
+  the per-player budget; asserts exactly one emitted packet whose item count equals the logged
+  `inventory.truncated` `sent`, and `sent < total` with `sent > 0`. `handlers/inventorySync.ts` is now
+  fully covered (DA:0 6 → 0); suite **468 → 469 pass / 0 fail / expects 2,337,545 → 2,337,554**; DA:0
+  total **1,378 → 1,371 lines / 21 files**.
+- **Live smoke (fresh instance, ports `19300`-`19306`; temp DB `0600` deleted after)**: UDP probe
+  `030002b3` OK; all four TCP services answer Connect (`login` advertises `ssdSync=[192,2,1,51]`);
+  `/health` **HTTP 200 (36 B)**; `/metrics` with Bearer **HTTP 200 (1363 B)** (`catalogItems:40`,
+  5 channels, `udpProbeReplies:1`); **anonymous `/metrics` → 401**; SIGTERM → `server.stopping` logged
+  and all TCP ports released, process exits cleanly.
+- **Supply chain re-verified fresh**: `bun audit` **0 vulnerabilities / 28 packages**;
+  `rm -rf node_modules && bun install --frozen-lockfile` reinstalls **8 packages** cleanly.
+- **Secret scan (`git grep`)**: `BEGIN PRIVATE KEY` / `AKIA…` / `ghp_` / `github_pat_` / `xox*` /
+  `sk_live_` — only historical doc citations of the scan patterns themselves; **0 real credentials**;
+  no tracked `node_modules/`, `coverage/`, `.env`, or `*.db*`.
+- **Unchanged claims**: Docker daemon unavailable (no docker CLI in this sandbox); Windows CA.exe not
+  click-tested; no LICENSE file; official operations data remains reconstruction/demo.
 
 ### Verification status (2026-12-13 fourteenth round LoadingChannelInfo fix)
 
