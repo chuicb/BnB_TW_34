@@ -24,6 +24,7 @@ import { ENC_STR_KEY_PASS, ENC_STR_KEY_USER, loadConfig, PROTOCOL_VERSION } from
 import { startBnbServer, type RunningServer } from "../src/server.ts";
 import { runSmokeProbe } from "../src/tools/smokeProbe.ts";
 import { GameDatabase, PERMANENT_BAN_SENTINEL_MS } from "../src/db/database.ts";
+import { syncCharacterCustomTitle } from "../src/handlers/shop.ts";
 
 interface ReceivedPacket {
   isConnect: boolean;
@@ -238,6 +239,20 @@ function seedLoginFailures(srv: RunningServer, count: number): void {
     "127.0.0.1",
     Array.from({ length: count }, () => Date.now()),
   );
+}
+
+/**
+ * Mutate the runtime shop catalog so `itemId` becomes a self-referencing package root whose
+ * expansion always throws ("package cycle detected"). The merge-time/boot-time catalog validation
+ * cannot produce this state (startup would reject it), so the corruption is injected post-boot —
+ * the same "runtime catalog desync" that a hand-edited `world.packageMap` would exhibit.
+ */
+function injectBrokenPackage(srv: RunningServer, itemId: number): void {
+  const target = srv.world.packageMap as unknown as Map<
+    number,
+    Array<{ packageItemId: number; childItemId: number; repeatCount: number; flags: number }>
+  >;
+  target.set(itemId, [{ packageItemId: itemId, childItemId: itemId, repeatCount: 1, flags: 0 }]);
 }
 
 describe("Phase 231g: handler/server-level DA:0 arms", () => {
@@ -1876,3 +1891,513 @@ describe("Phase 231k: third batch of deterministic DA:0 arms (invite fallback & 
  * handleCoupleReply (line ~494) is unreachable deterministically — socket close / return-to-select-server
  * paths synchronously delete outbound proposals from all other sessions first.
  * See docs/inventory/I_ENV_LIMITS.md (DA:0 裁定, social.ts). */
+
+describe("Phase 232: shop/common/room/game A 類 DA:0 arms (deterministic)", () => {
+  let t: TestServer;
+  beforeEach(async () => {
+    t = await startSrv();
+  });
+  afterEach(async () => {
+    await t.cleanup();
+  });
+
+  test("buying a category 38 item with 4 remaining bytes consumes the style u32 and reports S->C 200 u8 0", async () => {
+    await t.cleanup();
+    t = await startSrv({
+      extraShopItems: [
+        {
+          itemId: 9903,
+          category: 38,
+          name: "異色稱號測試券",
+          resourceName: "Icon/Set_defaulticon",
+          desc: "category 38 purchase parse arm",
+          price: 1,
+          currency: "lucci",
+          quantity: 1,
+          days: 0,
+          marketable: false,
+          sellBackLucci: 0,
+        },
+      ],
+    });
+    const { authKey, nickname } = await loginOneP(t.srv, "da0m_cat38");
+    const ch = await authChannel(t.srv, authKey, nickname);
+    const w = PacketWriter.withOpcode(273, 2);
+    w.u32(9903);
+    w.u32(0); // ignored periodOrOpt
+    w.u32(777); // presence matters only via remaining >= 4 (style u32 consumed here)
+    ch.send(w);
+    const p200 = await ch.waitOpcode(200);
+    expect(p200.reader.u8()).toBe(0); // success — the cat-38 arm was consumed without desync
+    ch.close();
+  });
+
+  test("buying an item whose package DAG throws at expansion time replies S->C 200 u8 1 (ErrorBuying)", async () => {
+    await t.cleanup();
+    t = await startSrv({
+      extraShopItems: [
+        {
+          itemId: 9902,
+          category: 10,
+          name: "壞禮包",
+          resourceName: "Icon/Set_defaulticon",
+          desc: "runtime-broken package arm",
+          price: 1,
+          currency: "lucci",
+          quantity: 1,
+          days: 0,
+          marketable: false,
+          sellBackLucci: 0,
+        },
+      ],
+    });
+    injectBrokenPackage(t.srv, 9902);
+    const { authKey, nickname } = await loginOneP(t.srv, "da0m_buybad");
+    const ch = await authChannel(t.srv, authKey, nickname);
+    const w = PacketWriter.withOpcode(273, 2);
+    w.u32(9902);
+    w.u32(0);
+    ch.send(w);
+    const p200 = await ch.waitOpcode(200);
+    expect(p200.reader.u8()).toBe(1); // ErrorBuying — purchase aborted before any balance/inventory mutation
+    const chRow = t.srv.db.getCharacterByNickname(nickname)!;
+    expect(t.srv.db.getInventory(chRow.id).filter((r) => r.item_id === 9902)).toHaveLength(0);
+    expect(t.srv.db.getCharacterByNickname(nickname)!.lucci).toBe(50_000); // untouched
+    ch.close();
+  });
+
+  test("batch-editing a title ticket's custom text to empty clears the title via syncCharacterCustomTitle (titleTextCleared arm)", async () => {
+    const { authKey, nickname } = await loginOneP(t.srv, "da0m_emptytxt");
+    const ch = await authChannel(t.srv, authKey, nickname);
+    const chRow = t.srv.db.getCharacterByNickname(nickname)!;
+    const inv = t.srv.db.addInventoryItem(chRow.id, 3001, 1, 0, "舊稱號");
+    t.srv.db.db.query("UPDATE characters SET custom_title = ? WHERE id = ?").run("舊稱號", chRow.id);
+    await ch.waitOpcode(196); // drain the stale post-auth inventory push so the wait below is causally after CS 279
+    const w = PacketWriter.withOpcode(279, 2);
+    w.u8(0); // playerIdx
+    w.u8(1); // count
+    w.u32(3001); // item_id (batch update resolves by item_id first, then uid)
+    w.str(""); // clears custom_text -> titleTextCleared = true
+    ch.send(w);
+    await ch.waitOpcode(196);
+    expect(t.srv.db.getInventory(chRow.id).find((r) => r.uid === inv.uid)!.custom_text).toBe("");
+    expect(t.srv.db.getCharacterByNickname(nickname)!.custom_title).toBe("");
+    ch.close();
+  });
+
+  test("syncCharacterCustomTitle prefers the lowest equip_slot, then the newest uid at the same slot (bestEquipped tie-break arms)", async () => {
+    const { authKey, nickname } = await loginOneP(t.srv, "da0m_best");
+    const ch = await authChannel(t.srv, authKey, nickname);
+    const chRow = t.srv.db.getCharacterByNickname(nickname)!;
+    t.srv.db.addInventoryItem(chRow.id, 3001, 1, 0, "TITLE_SLOT5_A", 5);
+    t.srv.db.addInventoryItem(chRow.id, 3001, 1, 0, "TITLE_SLOT5_B", 5); // same slot, newer uid wins
+    t.srv.db.addInventoryItem(chRow.id, 3001, 1, 0, "TITLE_SLOT3", 3); // lower slot beats slot 5
+    const now = Date.now();
+    const changed = syncCharacterCustomTitle(t.srv.world, chRow.id, now);
+    expect(changed).toBe(true);
+    expect(t.srv.db.getCharacterByNickname(nickname)!.custom_title).toBe("TITLE_SLOT3");
+    ch.close();
+  });
+
+  test("gift-sending an item whose package DAG throws at expansion time replies S->C 238 u8 1 (hasNonGiftableChild arm)", async () => {
+    await t.cleanup();
+    t = await startSrv({
+      extraShopItems: [
+        {
+          itemId: 9902,
+          category: 10,
+          name: "壞禮包",
+          resourceName: "Icon/Set_defaulticon",
+          desc: "runtime-broken package arm",
+          price: 1,
+          currency: "lucci",
+          quantity: 1,
+          days: 0,
+          marketable: false,
+          sellBackLucci: 0,
+        },
+      ],
+    });
+    injectBrokenPackage(t.srv, 9902);
+    const sender = await loginOneP(t.srv, "da0m_giftbad_s");
+    const ch = await authChannel(t.srv, sender.authKey, sender.nickname);
+    const target = await loginOneP(t.srv, "da0m_giftbad_t");
+    const w = PacketWriter.withOpcode(283, 2);
+    w.u32(9902);
+    w.str(target.nickname);
+    w.str("hello");
+    ch.send(w);
+    const p238 = await ch.waitOpcode(238);
+    p238.reader.str(); // targetName
+    p238.reader.u32(); // shopItemId
+    p238.reader.oleDate(); // 8-byte OLE date — consume it so the trailing u8 err byte lands at offset 0
+    expect(p238.reader.u8()).toBe(1);
+    const targetRow = t.srv.db.getCharacterByNickname(target.nickname)!;
+    expect(t.srv.db.countUnclaimedGifts(targetRow.id)).toBe(0); // gift was never created
+    ch.close();
+  });
+
+  test("claiming a gift whose package DAG throws at expansion time is dropped silently (claimPendingGift catch arm)", async () => {
+    await t.cleanup();
+    t = await startSrv({
+      extraShopItems: [
+        {
+          itemId: 9902,
+          category: 10,
+          name: "壞禮包",
+          resourceName: "Icon/Set_defaulticon",
+          desc: "runtime-broken package arm",
+          price: 1,
+          currency: "lucci",
+          quantity: 1,
+          days: 0,
+          marketable: false,
+          sellBackLucci: 0,
+        },
+      ],
+    });
+    injectBrokenPackage(t.srv, 9902);
+    const { authKey, nickname } = await loginOneP(t.srv, "da0m_claimbad");
+    const ch = await authChannel(t.srv, authKey, nickname);
+    const chRow = t.srv.db.getCharacterByNickname(nickname)!;
+    const gift = t.srv.db.addGift(chRow.id, "someone", 9902, 1, "hello", 200, 0, 0);
+    const w = PacketWriter.withOpcode(289, 2);
+    w.u32(gift.id);
+    ch.send(w);
+    const p214 = await ch.waitOpcode(214);
+    expect(p214.reader.u32()).toBe(0); // rewardKind 0 no-op ack — never a fabricated Lucci grant
+    const inv = t.srv.db.getInventory(chRow.id).filter((r) => r.item_id === 9902);
+    expect(inv).toHaveLength(0);
+    const row = t.srv.db.db.query("SELECT claimed FROM gifts WHERE id = ?").get(gift.id) as { claimed: number };
+    expect(row.claimed).toBe(0); // still pending
+    ch.close();
+  });
+
+  test("redeeming a coupon whose package expansion throws replies S->C 205 u8 99 (ErrorCoupon)", async () => {
+    await t.cleanup();
+    t = await startSrv({
+      extraShopItems: [
+        {
+          itemId: 9902,
+          category: 10,
+          name: "壞禮包",
+          resourceName: "Icon/Set_defaulticon",
+          desc: "runtime-broken package arm",
+          price: 1,
+          currency: "lucci",
+          quantity: 1,
+          days: 0,
+          marketable: false,
+          sellBackLucci: 0,
+        },
+      ],
+    });
+    injectBrokenPackage(t.srv, 9902);
+    t.srv.db.db
+      .query(
+        "INSERT INTO coupons (code, item_id, quantity, days, max_uses, used_count, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run("BRKCPN1", 9902, 1, 0, 1000, 0, 0);
+    const { authKey, nickname } = await loginOneP(t.srv, "da0m_couponbad");
+    const ch = await authChannel(t.srv, authKey, nickname);
+    const w = PacketWriter.withOpcode(284, 2);
+    w.str("BRKCPN1");
+    ch.send(w);
+    const p205 = await ch.waitOpcode(205);
+    expect(p205.reader.u8()).toBe(99);
+    ch.close();
+  });
+
+  test("GM /give of an item whose package expansion throws replies with the 發放失敗：禮包 notice", async () => {
+    await t.cleanup();
+    t = await startSrv({
+      extraShopItems: [
+        {
+          itemId: 9902,
+          category: 10,
+          name: "壞禮包",
+          resourceName: "Icon/Set_defaulticon",
+          desc: "runtime-broken package arm",
+          price: 1,
+          currency: "lucci",
+          quantity: 1,
+          days: 0,
+          marketable: false,
+          sellBackLucci: 0,
+        },
+      ],
+    });
+    injectBrokenPackage(t.srv, 9902);
+    const gm = await loginOneP(t.srv, "da0m_gmbad");
+    const gmAcc = t.srv.db.findAccountByUsername("da0m_gmbad")!;
+    t.srv.db.setAccountGm(gmAcc.id, true);
+    const target = await loginOneP(t.srv, "da0m_gmbad_t");
+    const ch = await authChannel(t.srv, gm.authKey, gm.nickname);
+    const w = PacketWriter.withOpcode(364, 2);
+    w.str("/give");
+    w.str(`${target.nickname} 9902 1`);
+    ch.send(w);
+    const pkt = await ch.waitOpcode(21);
+    expect(pkt.reader.u8()).toBe(0);
+    expect(pkt.reader.str()).toContain("發放失敗：禮包 9902 定義無效");
+    const targetRow = t.srv.db.getCharacterByNickname(target.nickname)!;
+    expect(t.srv.db.getInventory(targetRow.id).filter((r) => r.item_id === 9902)).toHaveLength(0);
+    ch.close();
+  });
+
+  test("quest complete whose minMatches prerequisite is unmet does not pay out and answers S->C 248 with hasActive=0", async () => {
+    await t.cleanup();
+    t = await startSrv({
+      extraQuests: [{ questId: 9905, rewardLucci: 777, rewardExp: 0, minMatches: 3 }],
+    });
+    const { authKey, nickname } = await loginOneP(t.srv, "da0m_questmm");
+    const ch = await authChannel(t.srv, authKey, nickname);
+    const w = PacketWriter.withOpcode(44, 2);
+    w.u8(0); // playerIdx
+    w.u32(9905);
+    w.u32(0); // param
+    ch.send(w);
+    const p248 = await ch.waitOpcode(248);
+    const r = p248.reader;
+    expect(r.u8()).toBe(0); // replyIdx
+    expect(r.u32()).toBe(9905);
+    expect(r.u32()).toBe(0); // recordCnt
+    expect(r.u8()).toBe(0); // hasActive=0 — unmet prerequisite, no fabricated record
+    expect(t.srv.db.getCharacterByNickname(nickname)!.lucci).toBe(50_000); // not paid out
+    ch.close();
+  });
+
+  test("guild chat whose DB guild differs from the session cache is silently dropped (stale-membership arm)", async () => {
+    const { authKey, nickname } = await loginOneP(t.srv, "da0m_guildchat");
+    const ch = await authChannel(t.srv, authKey, nickname);
+    const guildName = "DA0MGC1";
+    const mk = PacketWriter.withOpcode(342, 2);
+    mk.str(nickname);
+    mk.str(guildName);
+    mk.str("intro");
+    mk.str("notice");
+    ch.send(mk);
+    const p296 = await ch.waitOpcode(296);
+    expect(p296.reader.u8()).toBe(1);
+    const chRow = t.srv.db.getCharacterByNickname(nickname)!;
+    const guildId = chRow.guild_id;
+    expect(guildId).toBeGreaterThan(0);
+    // Corrupt DB membership behind the session's back (e.g. external admin / kick desync)
+    t.srv.db.db.query("UPDATE characters SET guild_id = 999 WHERE id = ?").run(chRow.id);
+    const w = PacketWriter.withOpcode(47, 2);
+    w.u32(guildId); // the stale guildId the client would send from its cache
+    w.u8(1);
+    w.str("hello guild");
+    ch.send(w);
+    await expect(ch.waitOpcode(17, 700)).rejects.toThrow(/Timed out/); // never broadcast
+    ch.close();
+  });
+
+  test("match timeout auto-settles to a draw when every player is still alive (S->C 151, game.ts timer arm)", async () => {
+    await t.cleanup();
+    t = await startSrv({ economy: { matchTimeLimitSec: 5 } }); // floor is 5s; the arm fires at ~7s
+    const a = await loginOneP(t.srv, "da0m_toa");
+    const aCh = await authChannel(t.srv, a.authKey, a.nickname);
+    const b = await loginOneP(t.srv, "da0m_tob");
+    const bCh = await authChannel(t.srv, b.authKey, b.nickname);
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("");
+    mk.str("");
+    mk.u8(0); // gameMode 0 (classic BnB)
+    mk.u8(1); // pCnt
+    mk.u8(0); // slot 0
+    aCh.send(mk);
+    const okA = await aCh.waitOpcode(82);
+    expect(okA.reader.u8()).toBe(0);
+    const roomId = okA.reader.u16();
+    const roomKey = okA.reader.u32();
+    const join = PacketWriter.withOpcode(76, 2);
+    join.u16(roomId);
+    join.u32(roomKey);
+    join.u8(0); // not invited
+    join.u8(1); // pCnt
+    join.u8(0); // slot 0
+    bCh.send(join);
+    await bCh.waitOpcode(83);
+    const sg = PacketWriter.withOpcode(93, 2);
+    sg.u32(1); // resolvedMapId
+    sg.u32(0); // mapFlags
+    sg.u8(0);
+    sg.u32(1); // selectedMapId
+    aCh.send(sg);
+    await aCh.waitOpcode(115);
+    await bCh.waitOpcode(115);
+    aCh.send(PacketWriter.withOpcode(130, 2));
+    bCh.send(PacketWriter.withOpcode(130, 2));
+    await aCh.waitOpcode(137, 5000);
+    await bCh.waitOpcode(137, 5000);
+    const p151 = await aCh.waitOpcode(151, 15_000);
+    expect(p151.reader.u8()).toBe(0); // winTeam wire byte is 0 on a draw (isDraw gates client rendering)
+    p151.reader.u8(); // f1
+    expect(p151.reader.u8()).toBe(1); // isDraw flag = 1
+    aCh.close();
+    bCh.close();
+  }, 30_000);
+
+  test("joining a room with an AI slot delivers the AI occupancy as S->C 106 with the hostSlot and aiDifficulty (join fanout arm)", async () => {
+    const a = await loginOneP(t.srv, "da0m_aia");
+    const aCh = await authChannel(t.srv, a.authKey, a.nickname);
+    const b = await loginOneP(t.srv, "da0m_aib");
+    const bCh = await authChannel(t.srv, b.authKey, b.nickname);
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("");
+    mk.str("");
+    mk.u8(0); // gameMode 0
+    mk.u8(1); // pCnt
+    mk.u8(0); // slot 0
+    aCh.send(mk);
+    const okA = await aCh.waitOpcode(82);
+    expect(okA.reader.u8()).toBe(0);
+    const roomId = okA.reader.u16();
+    const roomKey = okA.reader.u32();
+    const ai = PacketWriter.withOpcode(89, 2);
+    ai.u8(0); // hostSlot (server ignores; emits authoritative room.hostSlot)
+    ai.u8(1); // targetSlot
+    ai.u8(3); // levelOrAction -> selectedChar + difficulty fallback
+    ai.u8(0); // teamOrPrev -> teamId 0; difficulty = levelOrAction (3)
+    aCh.send(ai);
+    await aCh.waitOpcode(106); // drain the creator's own broadcast so ordering is deterministic
+    const join = PacketWriter.withOpcode(76, 2);
+    join.u16(roomId);
+    join.u32(roomKey);
+    join.u8(0);
+    join.u8(1);
+    join.u8(0);
+    bCh.send(join);
+    await bCh.waitOpcode(83);
+    const p106 = await bCh.waitOpcode(106);
+    expect(p106.reader.u16()).toBe(1); // AI slot index
+    expect(p106.reader.u8()).toBe(1); // enabled
+    expect(p106.reader.u16()).toBe(0); // hostSlot of the room
+    expect(p106.reader.u16()).toBe(3); // aiDifficulty
+    aCh.close();
+    bCh.close();
+  });
+
+  test("joining a room whose every slot is closed replies S->C 83 u8 2 (CantJoinRoom/full arm, not a crash)", async () => {
+    const a = await loginOneP(t.srv, "da0m_fulla");
+    const aCh = await authChannel(t.srv, a.authKey, a.nickname);
+    const b = await loginOneP(t.srv, "da0m_fullb");
+    const bCh = await authChannel(t.srv, b.authKey, b.nickname);
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("");
+    mk.str("");
+    mk.u8(0);
+    mk.u8(1);
+    mk.u8(0);
+    aCh.send(mk);
+    const okA = await aCh.waitOpcode(82);
+    expect(okA.reader.u8()).toBe(0);
+    const roomId = okA.reader.u16();
+    const roomKey = okA.reader.u32();
+    for (let slot = 1; slot < 6; slot++) { // map 1 (Village10) has maxPlayers = 6 (verified in Fx.idd binary)
+      const close = PacketWriter.withOpcode(90, 2);
+      close.u8(((slot & 0x0f) << 4) | 1); // closedBit set
+      aCh.send(close);
+      await aCh.waitOpcode(109); // fanout confirms each close was applied before the join
+    }
+    const join = PacketWriter.withOpcode(76, 2);
+    join.u16(roomId);
+    join.u32(roomKey);
+    join.u8(0);
+    join.u8(1);
+    join.u8(0);
+    bCh.send(join);
+    const deny = await bCh.waitOpcode(83);
+    expect(deny.reader.u8()).toBe(2); // CantJoinRoom
+    aCh.close();
+    bCh.close();
+  });
+});
+
+describe("Phase 232b: gacha/egg-hammer netDelta=0 optimization arms (same-item ticket merge)", () => {
+  let t: TestServer;
+  afterEach(async () => {
+    await t.cleanup();
+  });
+
+  test("gacha spin whose prize is the ticket's own stackable item merges net 0 into the existing stack (S->C 255 u8 1)", async () => {
+    t = await startSrv({
+      economy: { stackConsumables: true },
+      extraShopItems: [
+        {
+          itemId: 9906,
+          category: 1, // consumable -> stackable when stackConsumables is on
+          role: "gacha_ticket",
+          name: "活動疊加票券",
+          resourceName: "Icon/Set_defaulticon",
+          desc: "same-item ticket merge arm",
+          price: 1,
+          currency: "lucci",
+          quantity: 1,
+          days: 0,
+          marketable: false,
+          sellBackLucci: 0,
+        },
+      ],
+      gachaPool: [{ itemId: 9906, weight: 1 }],
+    });
+    const { authKey, nickname } = await loginOneP(t.srv, "da0n_gachaeq");
+    const ch = await authChannel(t.srv, authKey, nickname);
+    const chRow = t.srv.db.getCharacterByNickname(nickname)!;
+    // Two stacks: one with qty 1 (the ticket consumed by the spin), one with qty 5 the prize merges into.
+    t.srv.db.addInventoryItem(chRow.id, 9906, 1, 0, "", 255);
+    t.srv.db.addInventoryItem(chRow.id, 9906, 5, 0, "", 255);
+    const w = PacketWriter.withOpcode(310, 2);
+    w.u32(9906); // ticket item_id
+    ch.send(w);
+    const p255 = await ch.waitOpcode(255);
+    expect(p255.reader.u8()).toBe(1); // success
+    expect(t.srv.db.getInventory(chRow.id)
+      .filter((r) => r.item_id === 9906)
+      .reduce((sum, r) => sum + r.quantity, 0)).toBe(6); // 6 tickets still held (1 consumed, 1 granted, merged)
+    ch.close();
+  });
+
+  test("surprise-egg hammer whose prize is the hammer's own stackable item merges net 0 (S->C 257 u8 1)", async () => {
+    t = await startSrv({
+      economy: { stackConsumables: true },
+      extraShopItems: [
+        {
+          itemId: 9907,
+          category: 1,
+          role: "egg_hammer",
+          name: "活動疊加榔頭",
+          resourceName: "Icon/Set_defaulticon",
+          desc: "same-item hammer merge arm",
+          price: 1,
+          currency: "lucci",
+          quantity: 1,
+          days: 0,
+          marketable: false,
+          sellBackLucci: 0,
+        },
+      ],
+      eggPool: [{ itemId: 9907, weight: 1 }],
+    });
+    const { authKey, nickname } = await loginOneP(t.srv, "da0n_eggeq");
+    const ch = await authChannel(t.srv, authKey, nickname);
+    const chRow = t.srv.db.getCharacterByNickname(nickname)!;
+    t.srv.db.addInventoryItem(chRow.id, 9907, 1, 0, "", 255); // the hammer consumed by the smash
+    t.srv.db.addInventoryItem(chRow.id, 9907, 5, 0, "", 255); // merge target for the prize
+    const w = PacketWriter.withOpcode(315, 2);
+    w.u8(0); // playerIdx
+    w.u32(1); // basketId
+    w.u32(9907); // hammerItemId
+    w.u32(1); // groupId
+    w.u32(1); // eggSlot (5 - remain)
+    ch.send(w);
+    const p257 = await ch.waitOpcode(257);
+    expect(p257.reader.u8()).toBe(1); // success
+    expect(t.srv.db.getInventory(chRow.id)
+      .filter((r) => r.item_id === 9907)
+      .reduce((sum, r) => sum + r.quantity, 0)).toBe(6);
+    ch.close();
+  });
+});
+
