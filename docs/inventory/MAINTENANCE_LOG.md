@@ -2,6 +2,22 @@
 
 > 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 文件維護紀錄（`#147`–`#152`）。本文「本文件」皆指原文（即該索引檔）。
 
+## 文件維護紀錄（2026-12-13 第十八輪：安全／供應鏈／git 歷史機密竭盡稽核 — 全綠，零缺陷）
+- **觸發**：使用者續令「繼續」。本輪新角度＝**把焦點移到「攻擊面」**：靜態安全掃描、git 全歷史（181 commits）機密掃描、CI/Dockerfile/docker-compose 供應鏈覆核——不重跑資產稽核，改問「這個 repo 有沒有可利用的東西」。
+- **原始碼靜態掃描（`server/src`，本輪實跑）**：`Math.random` **0 命中**；`eval(`／`new Function` **0 命中**（Phase 204 測試持續鎖定）；`child_process`／`exec*`／`spawn` **0 命中**（`re.exec` 正規式除外）。
+- **密碼學實作覆核**：密碼雜湊＝`Bun.password.hash`（**argon2id**，memory 4096 KiB→上限 1,048,576、time 1–20；`config.ts` 對 **< production baseline（19456 KiB／time 2）** 會印出明確警告——Dockerfile/compose 預設已為 19456/2）；metrics bearer token 以 **SHA-256 digest + `timingSafeEqual`** 比較（server.ts:398-411，防長度 oracle）；session `initKey`（0–15，對應 CPacketSocket `key < 16` 驗證）、`sessionKey`、房間 `randSeed`（`randomBytes(4)`）、暱稱 fallback 全部使用 **`crypto.getRandomValues`／`randomBytes`（CSPRNG，無時鐘依賴）**。
+- **速率限制/配額覆核**：per-IP 登入失敗窗口（`maxLoginFailsPerIp`）、註冊（`maxRegistersPerIp`）、重複檢查（`maxDupChecksPerIp`）、UDP probe（16,384 tracker 上限＋15 s sweeper）、UDP relay peers TTL、連線總數/每 IP 上限——皆外部化至 `rateLimits` 且有測試鎖定。
+- **git 全歷史機密掃描（`git grep -I` 遍歷 `git rev-list --all`，本輪實跑）**：`BEGIN PRIVATE KEY`／`AKIA[0-9A-Z]{16}`／`ghp_`／`github_pat_`／`xox[baprs]-`／`sk_live_`／`password|secret|token := "…"`（8+ 字元）——**0 真憑證**；命中全數為：① 歷史稽核文件引述掃描樣式本身（EXHAUSTIVE_INVENTORY 119、SERVER_AUDIT 82、FINAL_AUDIT_REPORT 82、其他 docs 多處）；② e2e 測試夾具（`smoke-secret-tok`／`wrong-token` 等測試專用假值）；③ `docker-compose.yml` 環境變數插值 `${BNB_METRICS_TOKEN:-}`（非真值）。歷史上曾出現的環境檔僅 `server/.env.example`（官方範本，add ×2，**實機 `.env` 從未入庫**）。
+- **CI（`.github/workflows/ci.yml`）覆核**：`permissions: contents: read`（最小權限）；`actions/checkout@11d5960...`（v4）與 `oven-sh/setup-bun@0c5077e...`（v2）**皆 pin 至完整 commit SHA**（附 tag 註記）；`persist-credentials: false`；`bun install --frozen-lockfile`＋`tsc --noEmit`＋完整 `bun test`＝CI 即本文全部驗證。唯一註記：runner 將 actions 的 Node.js 20 強制提升至 Node.js 24（annotation，非錯誤）。
+- **依賴與供應鏈**：runtime 依賴僅 `iconv-lite ^0.7.3`（零傳遞依賴）；devDeps：`@types/bun 1.4.5`、`typescript 7.1.1-rc`；`bun.lock` lockfileVersion 2 全數帶 **sha512 integrity hash**；`bun audit` **0 漏洞／28 packages**（第十六輪實跑）；無 install/postinstall 腳本；無 typosquat 樣式包名。
+- **容器供應鏈覆核**：Dockerfile＝non-root `bun` 使用者＋production argon2 baseline（19456/2）＋`bun install --frozen-lockfile --production`；docker-compose＝`read_only: true`、`no-new-privileges`、`cap_drop: ALL`、tmpfs `noexec,nosuid`、`pids_limit 256`、`mem_limit 512m`、資產唯讀掛載（`:ro`）。
+- **SSRF／檔案寫入面**：`fetch(` 僅出現於 smokeProbe（本機 metrics 自測）與伺服器端 incoming metrics handler；無對外請求路徑；檔案寫入全部位於 offline `adminCli`（操作員顯式指定路徑）與 DB 目錄建立（`mkdirSync recursive`＋`chmodSync` 0600）；請求路徑零檔案寫入。
+- **儲存庫完整性**：`git fsck --full` **乾淨**（無 dangling/corrupt 輸出）；`git ls-files -s` 無 `100755` 可執行檔；`.gitignore` 覆蓋 `node_modules/`、`*.db*`、`.env`、`config.json`、`coverage/`；`.gitattributes` binary 標記齊全（第十七輪確認）。
+- **無硬編碼公網 IP**：`src/` 唯一非私網樣式為 `makeMultisvr.ts` 用法範例 `10.0.0.1`（RFC1918，文件示意用途，非真實端點）。
+- **驗證（全新實跑）**：本輪零 src／零 test 變更；`bun test` **469 pass／0 fail／2,337,554 expects／13 檔**（第十七輪回填後於本機同版本再跑值一致）；DA:0 維持 **1,371 行／21 檔**。
+- **變更檔案**：`docs/inventory/MAINTENANCE_LOG.md`、`README.md`、`server/README.md`。**零 src／零 test 變更**。
+- **誠實聲明（不變）**：Docker daemon 未實跑（沙箱無 docker CLI）；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範；官方二進位「消毒驗證」不宣稱——本輪稽核的是**程式碼/歷史/供應鏈的攻擊面**，非二進位消毒。
+
 ## 文件維護紀錄（2026-12-13 第十七輪：二進位資產逐位複核＋`.ssd` Adler-32/`LoadingChannelInfo` 實解＋catalog 串流 round-trip — 全綠）
 - **觸發**：使用者續令「繼續」。本輪新角度＝**直接對根目錄真實 `.ssd`／`Fx.idx`／`Fx.idd.zip` 做密碼學與結構級覆核**，把先前各輪的「解密實測/CRC」宣告重新跑一次並記錄現值——非紙上對照。
 - **`adminCli inspect-assets --deep`（`assetsDir=..`＝repo root，2.4 s）全綠**：`DeepCrc` **12,351 outer OK（encrypted=576，fail=0）**；`DeepMaps` **570 full OK（fail=0，drops=6,812／fixed=3,852／paths=71／npcs=112／scripts=213 xmlOk=213）**；`minimaps` **570 OK**；`DeepSprites` **11,452 OK（frames=125,857／atlases=94,521；bgr24-rle:9,356，empty:6,241，rgb565-rle:78,924）**；`ogg` **275 OK（pages=5,514）**；`jpeg` **25/25**；`DeepTables` objLeaves **4,239**、mapTiles **973**、itemAttr **105/116**、fixedItems **40**、pack0001 **12 OK（inner=46）**、fonts **5**、ssd **4**；`ObjTables` CharTE **726（6d/720l）**、EmoTE **1,668（5d/1,663l）**；`ShopCheck` 40/40 exact、`MapCheck` 12 server maps 0 missing；`fxAssets: OK (12/12)`。

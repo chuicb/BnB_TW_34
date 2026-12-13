@@ -22,6 +22,7 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
 | [Verification status (2026-12-13 fourteenth round loading-channel-info fix)](#verification-status-2026-12-13-fourteenth-round-loading-channel-info-fix) | 第十四輪（實機登入後 LoadingChannelInfo 根因修復） |
 | [Verification status (2026-12-13 sixteenth round live smoke and DA:0 top-up test)](#verification-status-2026-12-13-sixteenth-round-live-smoke-and-da0-top-up-test) | 第十六輪（DA:0 補測＋活體冒煙 7/7／供應鏈複核） |
 | [Verification status (2026-12-13 seventeenth round real-asset bitwise re-verification)](#verification-status-2026-12-13-seventeenth-round-real-asset-bitwise-re-verification) | 第十七輪（真實 `.ssd`／`Fx` 覆核——CRC 12,351／570 地圖／LoadingChannelInfo 實解） |
+| [Verification status (2026-12-13 eighteenth round security and supply-chain audit)](#verification-status-2026-12-13-eighteenth-round-security-and-supply-chain-audit) | 第十八輪（安全/供應鏈/git 歷史竭盡稽核——0 缺陷／0 真憑證） |
 | [Generating a Local `multisvr.ssd`](#generating-a-local-multisvrssd) | 多伺服器端點檔再生方式 |
 | [Environment Variables](#environment-variables) | 全部 `BNB_*` 變數與預設值（Docker 覆蓋標注） |
 | [Docker Deployment](#docker-deployment) | 非 root／read-only／cap_drop 部署 |
@@ -474,6 +475,42 @@ bun run start       # Launch all 6 services
 - **Still true (unchanged)**: no Windows `CA.exe` run; Docker daemon unavailable (not claimed);
   official shop catalog/prices **never shipped with the client** — names/prices above are
   reconstruction/demo values; no LICENSE file.
+
+### Verification status (2026-12-13 eighteenth round security and supply-chain audit)
+
+- **Source attack-surface scan (`server/src`, re-run this round)**: `Math.random` / `eval(` /
+  `new Function` / `child_process` — **0 hits** (the Phase 204 guard test keeps them banned).
+- **Cryptography**: passwords via `Bun.password.hash` (**argon2id**; `config.ts` warns when below the
+  production baseline of 19456 KiB / time=2 — Dockerfile and compose ship exactly that baseline);
+  metrics bearer token compared as **SHA-256 digest + `timingSafeEqual`** (server.ts); session
+  `initKey` (0–15, matching the client's `key < 16` check), `sessionKey`, room `randSeed` and the
+  nickname fallback all use `crypto.getRandomValues` / `randomBytes` (CSPRNG, no clock dependence).
+- **Rate limits / quotas**: per-IP login-fail / register / dup-check windows, UDP probe tracker
+  capacity (16,384) with a 15 s unref'd sweeper, UDP relay peer TTL, global and per-IP connection
+  caps — all externalized in `rateLimits` and pinned by tests.
+- **Full git-history secret scan** (`git grep -I` over `git rev-list --all`, 181 commits): **0 real
+  credentials** — every hit is either a doc quoting the scan pattern, an e2e test fixture, or an env
+  interpolation (`${BNB_METRICS_TOKEN:-}`). The only env-like file ever added is
+  `server/.env.example` (the official template; add ×2 in history).
+- **CI / supply chain**: `permissions: contents: read`; `actions/checkout` and `oven-sh/setup-bun`
+  pinned to full commit SHAs (tag comments kept); `persist-credentials: false`; frozen lockfile.
+  Runtime deps: `iconv-lite` only (zero transitive deps); `bun.lock` (lockfileVersion 2) carries
+  **sha512 integrity for every package**; `bun audit` **0 vulnerabilities**; no install scripts.
+- **Containers**: Dockerfile runs as non-root `bun` with production argon2 defaults and
+  `--frozen-lockfile --production`; compose: `read_only`, `no-new-privileges`, `cap_drop: ALL`,
+  tmpfs `noexec,nosuid`, `pids_limit 256`, `mem_limit 512m`, read-only asset mounts.
+- **SSRF / file writes**: `fetch(` appears only in smokeProbe (local metrics self-test) and the
+  incoming metrics handler — no outbound request path; file writes exist only in offline
+  `adminCli` (operator-specified paths) and DB directory creation (`mkdirSync recursive`,
+  `chmodSync` 0600). Request path writes zero files.
+- **Repo integrity**: `git fsck --full` **clean**; no `100755` tracked files; `.gitignore` covers
+  `node_modules/`, `*.db*`, `.env`, `config.json`, `coverage/`; no hard-coded public IPs
+  (`10.0.0.1` in `makeMultisvr.ts` is an RFC1918 doc example).
+- **Zero src / zero test changes**; `bun test` **469 pass / 0 fail / 2,337,554 expects** (values
+  unchanged from the 16th/17th round); DA:0 stays at **1,371 lines / 21 files**.
+- **Honesty (unchanged)**: Docker daemon not run (no docker CLI); Windows CA.exe not click-tested;
+  no LICENSE; official operations data is reconstruction/demo; no claim of sanitizing the official
+  binaries — this round audited the **attack surface of code/history/supply chain**, not the binaries.
 
 ### Verification status (2026-12-13 seventeenth round real-asset bitwise re-verification)
 

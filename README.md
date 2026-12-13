@@ -168,6 +168,19 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **文件**：`server/README.md` 目錄行同步（40 種＋重建/示範聲明）；`MAINTENANCE_LOG.md` 第十三輪條目（含 ItemAttr 格式修訂說明——先前反推有誤，實測為檔頭 3×int32＋記錄 A×12＋記錄 B×116 恰好消耗 8569 B）。
 - **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker daemon 未實跑／**官方商城價格與描述均為重建/示範值、統一低價**／無 LICENSE 檔）不變——見下節。
 
+## 現況（2026-12-13，第十八輪 安全／供應鏈／git 歷史竭盡稽核 — 零缺陷）
+
+> 上節戳值保留不動；本節只追加本輪新角度（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 第十八輪條目）。
+
+- **原始碼攻擊面**：`Math.random`／`eval`／`new Function`／`child_process` **0 命中**；密碼＝argon2id（production baseline 19456 KiB／time 2，低於 baseline 會警告）；metrics token＝SHA-256 digest＋`timingSafeEqual`；session/房間 key 全部 CSPRNG。
+- **速率限制/配額**：per-IP 登入失敗／註冊／重複檢查窗口＋UDP probe 16,384-tracker 上限＋15 s sweeper＋連線總數/每 IP 上限，皆外部化且有測試鎖定。
+- **git 全歷史機密掃描（181 commits）**：0 真憑證——命中全數為 docs 引述樣式本身、e2e 測試假值、env 插值；歷史上僅 `server/.env.example`（官方範本）入庫。
+- **CI/供應鏈**：`permissions: contents: read`、actions pin 至完整 commit SHA、`persist-credentials: false`、`--frozen-lockfile`；runtime 依賴僅 `iconv-lite`（零傳遞依賴）；`bun.lock` 全帶 sha512 integrity；`bun install --frozen-lockfile` 重裝 8 packages OK；`bun audit` **0 漏洞**。
+- **容器**：Dockerfile non-root `bun`＋production argon2 baseline；compose `read_only`＋`cap_drop ALL`＋`no-new-privileges`＋tmpfs `noexec`＋資產唯讀掛載。
+- **SSRF/檔案寫入面**：`fetch(` 僅用於本機 metrics 自測與 incoming handler；檔案寫入僅 offline `adminCli`＋DB 目錄；請求路徑零寫入；`git fsck --full` 乾淨；無 `100755` tracked 檔；無硬編碼公網 IP。
+- **零 src／零 test 變更**；`bun test` **469 pass／2,337,554 expects**。
+- **不變**：Docker daemon 未實跑；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範。
+
 ## 現況（2026-12-13，第十七輪 真實資產逐位複核）
 
 > 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 第十七輪條目）。
