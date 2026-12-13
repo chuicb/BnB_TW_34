@@ -467,7 +467,12 @@ export class GameDatabase {
     now = Date.now(),
     twTzOffsetMs = TW_TZ_OFFSET_MS,
     stackableItemIds?: ReadonlySet<number>,
-  ): { summary: MaintenanceSummary; reclaimedSellerIds: number[]; prunedInventoryCharIds: number[] } {
+  ): {
+    summary: MaintenanceSummary;
+    reclaimedSellerIds: number[];
+    reclaimedItemsBySeller: Map<number, number[]>;
+    prunedInventoryCharIds: number[];
+  } {
     const reclaimed = this.reclaimExpiredMarketListingsDetailed(now, stackableItemIds, 10);
     const prunedInv = this.pruneExpiredInventoryDetailed(now);
     const expiredGiftsPruned = this.pruneExpiredGifts(now);
@@ -490,6 +495,7 @@ export class GameDatabase {
         walCheckpointed,
       },
       reclaimedSellerIds: reclaimed.sellerIds,
+      reclaimedItemsBySeller: reclaimed.itemsBySeller,
       prunedInventoryCharIds: prunedInv.charIds,
     };
   }
@@ -2178,13 +2184,14 @@ export class GameDatabase {
     now = Date.now(),
     stackableItemIds?: ReadonlySet<number>,
     maxBatches = 1,
-  ): { count: number; sellerIds: number[] } {
-    if (!Number.isFinite(now)) return { count: 0, sellerIds: [] };
+  ): { count: number; sellerIds: number[]; itemsBySeller: Map<number, number[]> } {
+    if (!Number.isFinite(now)) return { count: 0, sellerIds: [], itemsBySeller: new Map() };
     const safeNow = Math.trunc(now);
     const safeBatches = clampInt(maxBatches, 1, 1, 100);
     return this.db.transaction(() => {
       let count = 0;
       const sellerIds = new Set<number>();
+      const itemsBySeller = new Map<number, number[]>();
       let lastId = 0;
       for (let batch = 0; batch < safeBatches; batch++) {
         const expired = this.db
@@ -2218,12 +2225,15 @@ export class GameDatabase {
               Boolean(stackableItemIds?.has(l.item_id)),
             );
             sellerIds.add(l.seller_id);
+            const itemIds = itemsBySeller.get(l.seller_id);
+            if (itemIds) itemIds.push(l.item_id);
+            else itemsBySeller.set(l.seller_id, [l.item_id]);
             count++;
           }
         }
         if (expired.length < 1000) break;
       }
-      return { count, sellerIds: [...sellerIds] };
+      return { count, sellerIds: [...sellerIds], itemsBySeller };
     })();
   }
 

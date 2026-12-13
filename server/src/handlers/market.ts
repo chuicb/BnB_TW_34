@@ -10,6 +10,7 @@
  *   S->C 286 (sub_5DD92F): u16 cnt, cnt * MarketItem
  *   S->C 287 (sub_5E0CBA): i16 res (0=ok; -32=InsufficientLucci), u32 newPlayerLucci, u32 remainMarketLucci
  *   S->C 288 (sub_5E0DBC): i16 res (0=ok; -41/-43/-45), u32 itemId, u32 newBuyerLucci, raw(8) oleDate
+ *   S->C 289 (sub_4EA99E / sub_589C86): str nick, u32 cnt, cnt * u32 itemId (`UMItemExpired1`/`UMItemExpired2`)
  *   S->C 290 (sub_589F59): str sellerNick, u32 cnt, cnt * (u32 itemId, u32 price) (`UMItemSold1`)
  *   S->C 291 (sub_5DEC81): u32 cnt, cnt * u32 itemId (dynamic catalog +168=1 marketable override list)
  */
@@ -26,19 +27,64 @@ import { isTitleTicketDef, syncCharacterCustomTitle, syncOnlineCharacterInventor
 import { stripControlChars } from "../util/text.ts";
 
 /**
+ * Emit `S->C 289` to every online session of each seller whose expired auction listings were
+ * reclaimed (`str nick, u32 cnt, cnt * u32 itemId` — docs/packets/06 & 07; both entries
+ * 0x0121). The client dispatches 289 on every gameplay stage:
+ *   - default stage (CStage::sub_4E1393 `case 0x121`) -> sub_4EA99E
+ *   - CShopStageNew::sub_58BD9E (v3-289 == 0) -> sub_589C86
+ *   - CUserMarketStage (v3-289 == 0) -> sub_589C86
+ * Both client handlers walk the packet, look the seller up by `str nick`, clear the per-item
+ * "listed in auction" flag (`entry[+188] = 0`, sub_436822) on the caller's own inventory rows,
+ * and show a localized toast from csysstr.ssd:
+ *   cnt <= 5: UMItemExpired1 = "%s 拍賣中的\n<itemName>[<qty>] ... 道具的\n期限已滿."
+ *   cnt >  5: UMItemExpired2 = "%s 拍賣中的道具\n%d 個期限已滿."
+ * One u32 per expired listing (an auction listing is a single item row, even for stacks).
+ * The nick is the seller's current nickname — the client resolves the character by it.
+ */
+export function sendMarketExpiryNotice(
+  world: WorldState,
+  itemsBySeller: ReadonlyMap<number, number[]>,
+): number {
+  if (itemsBySeller.size === 0) return 0;
+  let notified = 0;
+  for (const [sellerId, itemIds] of itemsBySeller) {
+    const ownIds = itemIds.filter((id) => Number.isInteger(id) && id > 0);
+    if (ownIds.length === 0) continue;
+    const seller = world.db.getCharacterById(sellerId);
+    const nick = seller?.nickname ?? "";
+    for (const s of world.sessions) {
+      if (s.closed || !s.isAuthenticated) continue;
+      if (!s.players.some((pl) => pl.character.id === sellerId)) continue;
+      const w = PacketWriter.withOpcode(289, 3);
+      w.str(nick);
+      w.u32(ownIds.length);
+      for (const id of ownIds) w.u32(id);
+      s.send(w);
+      notified++;
+    }
+  }
+  return notified;
+}
+
+/**
  * Reclaim expired UserMarket listings across ALL sellers and push live `S->C 196` inventory
  * snapshots to every online seller whose expired listing was returned to inventory.
+ * Also mirrors CA.exe's UMItemExpired1/2 toast delivery (S->C 289) to every online session of the seller.
  */
 function reclaimAndSyncExpiredMarket(
   world: WorldState,
   now = Date.now(),
   excludeSession?: ClientSession,
 ): number {
-  const { count, sellerIds } = world.db.reclaimExpiredMarketListingsDetailed(now, world.stackableItemIds);
+  const { count, sellerIds, itemsBySeller } = world.db.reclaimExpiredMarketListingsDetailed(
+    now,
+    world.stackableItemIds,
+  );
   if (sellerIds.length > 0) {
     for (const sellerId of sellerIds) {
       syncOnlineCharacterInventory(world, sellerId, excludeSession);
     }
+    sendMarketExpiryNotice(world, itemsBySeller);
   }
   return count;
 }
@@ -49,7 +95,10 @@ export function handleMarketEnter(world: WorldState, session: ClientSession): vo
   if (!p) return;
   if (!world.allowQueryBurst(p.account.id)) return;
   const now = Date.now();
-  const { count: reclaimed, sellerIds } = world.db.reclaimExpiredMarketListingsDetailed(now, world.stackableItemIds);
+  const { count: reclaimed, sellerIds, itemsBySeller } = world.db.reclaimExpiredMarketListingsDetailed(
+    now,
+    world.stackableItemIds,
+  );
   const fresh = world.db.getCharacterById(p.character.id) ?? p.character;
   p.character = fresh;
 
@@ -77,6 +126,7 @@ export function handleMarketEnter(world: WorldState, session: ClientSession): vo
     for (const sellerId of sellerIds) {
       syncOnlineCharacterInventory(world, sellerId, callerAffected ? session : undefined);
     }
+    sendMarketExpiryNotice(world, itemsBySeller);
   }
 }
 

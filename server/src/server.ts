@@ -21,6 +21,7 @@ import { sendSystemNotice } from "./handlers/common.ts";
 import { broadcastRoomDelete, leaveCurrentRoom, sweepIdleRoomHosts } from "./handlers/room.ts";
 import { dispatchClientPacket } from "./handlers/router.ts";
 import { syncCharacterCustomTitle, syncOnlineCharacterInventory } from "./handlers/shop.ts";
+import { sendMarketExpiryNotice } from "./handlers/market.ts";
 import { abortIncomingCoupleProposals } from "./handlers/social.ts";
 import { leaveSquare, pruneExpiredDominoes } from "./handlers/square.ts";
 import { ClientSession, type ServiceKind, type SessionSocketData } from "./net/session.ts";
@@ -549,11 +550,8 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
         ? setInterval(() => {
             try {
               const now = Date.now();
-              const { summary, reclaimedSellerIds, prunedInventoryCharIds } = db.runMaintenanceWithAffected(
-                now,
-                undefined,
-                world.stackableItemIds,
-              );
+              const { summary, reclaimedSellerIds, reclaimedItemsBySeller, prunedInventoryCharIds } =
+                db.runMaintenanceWithAffected(now, undefined, world.stackableItemIds);
               world.metrics.maintenanceRuns++;
               const syncCharIds = new Set<number>([...reclaimedSellerIds, ...prunedInventoryCharIds]);
               for (const charId of prunedInventoryCharIds) {
@@ -561,6 +559,9 @@ export async function startBnbServer(config: ServerConfig): Promise<RunningServe
               }
               for (const charId of syncCharIds) {
                 syncOnlineCharacterInventory(world, charId);
+              }
+              if (reclaimedSellerIds.length > 0) {
+                sendMarketExpiryNotice(world, reclaimedItemsBySeller);
               }
               if (
                 summary.marketReclaimed > 0 ||

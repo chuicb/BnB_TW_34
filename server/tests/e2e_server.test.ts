@@ -39396,7 +39396,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(sellerHas1001).toBe(true);
       // Verify backward-compatible number contract on reclaimExpiredMarketListings & detailed helper
       expect(typeof srv143.db.reclaimExpiredMarketListings()).toBe("number");
-      expect(srv143.db.reclaimExpiredMarketListingsDetailed()).toEqual({ count: 0, sellerIds: [] });
+      expect(srv143.db.reclaimExpiredMarketListingsDetailed()).toEqual({ count: 0, sellerIds: [], itemsBySeller: new Map() });
 
       // 3) Custom title ticket lifecycle (`3001` category 36 AND `9901` role === "title_ticket")
       const buy3001 = PacketWriter.withOpcode(273, 3);
@@ -47146,3 +47146,127 @@ describe("Phase 42: exchange trade tax (S→C 129 case 14 ExLucciTax)", () => {
     }
   });
 });
+
+describe("Phase 228: UserMarket expired-listing push notice (S→C 289 UMItemExpired)", () => {
+  test("expired listings reclaimed on market browse push S→C 289 to every online session of the seller (channel & shop stages)", async () => {
+    const srv = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        publicIp: "127.0.0.1",
+        assetsDir: join(import.meta.dir, "..", ".."),
+      }),
+    );
+    try {
+      const drainPending = async (c: TestClient) => {
+        for (let i = 0; i < 64; i++) {
+          try {
+            await c.nextPacket(25);
+          } catch {
+            break;
+          }
+        }
+      };
+
+      // --- 1) Channel-stage seller: two expired listings -> one S->C 289 with both item ids ---
+      const seller = await loginAndEnterChannel(srv, "p228seller", "pw");
+      const browser = await loginAndEnterChannel(srv, "p228browser", "pw");
+      const ch = srv.db.getCharacterByNickname(seller.nickname)!;
+      const uidA = srv.db.addInventoryItem(ch.id, 1001, 2, 0, "", 0xff).uid; // needles stack (marketable)
+      const uidB = srv.db.addInventoryItem(ch.id, 2001, 1, 0, "", 0xff).uid; // water balloon (marketable)
+      const listA = srv.db.createMarketListing(ch.id, uidA, 500, 1, 0, 3)!;
+      const listB = srv.db.createMarketListing(ch.id, uidB, 600, 2, 0, 3)!;
+      expect(listA).not.toBeNull();
+      expect(listB).not.toBeNull();
+      for (const l of [listA, listB]) {
+        srv.db.db.query("UPDATE market_listings SET expires_at = ? WHERE id = ?").run(Date.now() - 5_000, l.id);
+      }
+      await drainPending(seller.chClient);
+      await drainPending(browser.chClient);
+
+      const browsePkt = PacketWriter.withOpcode(328, 3);
+      browsePkt.u8(1);
+      browsePkt.u8(0);
+      browsePkt.u16(0);
+      browsePkt.u8(0);
+      browser.chClient.send(browsePkt);
+      await browser.chClient.waitOpcode(283, 3000);
+
+      // Seller gets the live inventory snapshot first (S->C 196), then the expiry notice (S->C 289)
+      expect((await seller.chClient.waitOpcode(196, 3000)).opcode).toBe(196);
+      const exp1 = await seller.chClient.waitOpcode(289, 3000);
+      expect(exp1.reader.str()).toBe(ch.nickname);
+      expect(exp1.reader.u32()).toBe(2); // two expired listings -> two u32 itemIds
+      expect(exp1.reader.u32()).toBe(1001); // listing id ASC order (listA reclaimed first)
+      expect(exp1.reader.u32()).toBe(2001);
+      expect(exp1.reader.remaining).toBe(0);
+
+      // The browsing buyer must NOT receive the seller's expiry notice
+      const bNo = await browser.chClient.waitOpcode(289, 200).then(() => "packet", () => "timeout");
+      expect(bNo).toBe("timeout");
+
+      // Verify backward-compatible number contract on reclaimExpiredMarketListings & detailed helper
+      expect(typeof srv.db.reclaimExpiredMarketListings()).toBe("number");
+      expect(srv.db.reclaimExpiredMarketListingsDetailed()).toEqual({ count: 0, sellerIds: [], itemsBySeller: new Map() });
+
+      // --- 2) Shop/Market-stage seller: expiry notice reaches the shop socket too (client dispatches 289 on every gameplay stage) ---
+      const seller2 = await loginAndEnterChannel(srv, "p228shop", "pw");
+      const ch2 = srv.db.getCharacterByNickname(seller2.nickname)!;
+      const uidC = srv.db.addInventoryItem(ch2.id, 1004, 3, 0, "", 0xff).uid; // 超級香蕉 (marketable)
+      const listC = srv.db.createMarketListing(ch2.id, uidC, 700, 1, 0, 3)!;
+      srv.db.db.query("UPDATE market_listings SET expires_at = ? WHERE id = ?").run(Date.now() - 5_000, listC.id);
+
+      const shopCli = await TestClient.open(srv.ports.shopTcp);
+      try {
+        const s37 = PacketWriter.withOpcode(37, 2);
+        s37.u8(1); // destType 1 = shop
+        s37.u8(1); // count
+        s37.str("p228shop");
+        s37.u32(seller2.authKey);
+        s37.u8(0);
+        s37.u32(0);
+        shopCli.send(s37);
+        await shopCli.waitOpcode(198, 3000);
+        await drainPending(shopCli);
+        await drainPending(browser.chClient);
+        await drainPending(seller2.chClient);
+
+        const browse2 = PacketWriter.withOpcode(328, 3);
+        browse2.u8(1);
+        browse2.u8(0);
+        browse2.u16(0);
+        browse2.u8(0);
+        browser.chClient.send(browse2);
+        await browser.chClient.waitOpcode(283, 3000);
+
+        // Channel socket receives the push (all online sessions)
+        const expCh = await seller2.chClient.waitOpcode(289, 3000);
+        expect(expCh.reader.str()).toBe(ch2.nickname);
+        expect(expCh.reader.u32()).toBe(1);
+        expect(expCh.reader.u32()).toBe(1004);
+        expect(expCh.reader.remaining).toBe(0);
+
+        // Shop socket receives the same push (CShopStageNew handles 289 -> sub_589C86)
+        const expShop = await shopCli.waitOpcode(289, 3000);
+        expect(expShop.reader.str()).toBe(ch2.nickname);
+        expect(expShop.reader.u32()).toBe(1);
+        expect(expShop.reader.u32()).toBe(1004);
+        expect(expShop.reader.remaining).toBe(0);
+      } finally {
+        shopCli.close();
+      }
+
+      seller.chClient.close();
+      browser.chClient.close();
+      seller2.chClient.close();
+      await Bun.sleep(25);
+    } finally {
+      srv.stop();
+    }
+  });
+});
+
