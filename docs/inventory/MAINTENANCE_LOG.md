@@ -2,6 +2,16 @@
 
 > 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 文件維護紀錄（`#147`–`#152`）。本文「本文件」皆指原文（即該索引檔）。
 
+## 文件維護紀錄（2026-12-13 交易（Exchange）子系統協定對齊複核＋外部資產整體性加驗）
+- **觸發**：使用者第四次重申「再三交叉確認盤點全庫未知／有疑慮／硬編碼／缺失未實作之處」。本輪重點自全庫廣度掃描轉向交易（Exchange）子系統細粒度協定對齊，並補跑外部資產整體性檢查。
+- **交易子系統對照（`CA.exe.c` ↔ `docs/packets/06` ↔ `server/src/handlers/room.ts`）**：
+  - `sub_5C6916`（`S→C 129`）case→字串（`CA.exe.c:403022` 起逐 case 機器抽取）：`1 ExUnlocked`、`2 ExUnlockPlzInvite`、`3 ExUnlockWait`、`4 ExConfirm`、`5 ExWaitToConfirm`、`6 ExCanceled`、`7 ExReset`、`8 ExExchangePressed`、`9 ExWaitExchange`、**`10`＝開 `CExchangeSuccessDlg` 對話框（無字串）**、`11 ExLeaved`、`12 ExJoined`、`13 ExResetOnError`、`14 ExLucciTax`、`15 ExExceededLimit`、`16 ExAlreadyHave`、`17 ExIllegalLucci`、`18 FullOfItemBagOfOpposite`。伺服器僅送出 `4`/`6`/`10`，逐一對照行為一致（`10`→交換成功對話框路徑）。`docs/packets/06` 之 `129` 列已逐 case 重寫為完整列舉＋註明本私服僅送出 `4`/`6`/`10`。
+  - `sub_4D185E`（`S→C 76`，opcode 70 `C→S`）：case→字串為 `0 AskExIgnoreAll`、`1 AskExAnswerYes`、`2 AskExAnswerNo`、`4 NoAvailableExchangeSlot`、`5 AskExNoUser`、`6 AskExCantAsk`、`7 AskExCantEnter`、`8 AskExBusy`、`9 AskEx2PUser`（`9` 走 `dword_8D1928 != 0` → `AskEx2PUser`）。docs `05` 之 `76` 列已對齊：`9`＝`str name`（2PUser／`AskEx2PUser`），**字面記法已與二進位 format key 一致**。另以 `decodeSsdFile`＋`decodeCp950` 實解 `csysstr.ssd`：`AskEx2PUser`／`AskExBusy`／`AskExAnswerYes`／`ExUnlockPlzInvite`／`ExAlreadyHave`／`ExIllegalLucci`／`FullOfItemBagOfOpposite` 皆存在；`AskExIgnoreAll`／`AskExRespondDeny`／`NoAvailableExchangeSlot`／`ExExceededLimit` 在 `csysstr.ssd` 中**未命中**（可能為客戶端內部硬編碼或不同字串表來源；未予斷言，僅記錄實測）。
+- **外部資產整體性加驗**：`Fx.idd.zip` `unzip -t` **No errors detected**；根目錄 `csysstr.ssd`（82,481 B, adler32 `0xc240d0ce`）、`filterstr.ssd`（173 B, `0x76064a25`）、`fxdynimginfo.ssd`（166 B, `0x74e84256`）、`multisvr.ssd`（74 B, `0xcf451835`）經 `decodeSsdFile` **全數解碼成功**；`bun run make-multisvr -- --host 127.0.0.1 --port 3838` 重新產生 `data/multisvr.local.ssd` 與舊檔 **byte-exact**。
+- **供應鏈加驗**：`bun audit` → **No vulnerabilities found（28 packages）**；`git fsck --full` **無 dangling commit/tree 損壞**（僅 dangling blob，HEAD 與 branch 正常）。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **452 pass／0 fail／2,330,361 expects／12 檔**（90.0 s）；`protocol_inventory` 22 pass／908 expects；`check-config config.example.json` → **Config OK**。**工作樹變更：`docs/packets/05_SC_CONNECT_AND_COMMON.md`、`docs/packets/06_SC_LOBBY_ROOM_GAME.md`、`docs/inventory/MAINTENANCE_LOG.md`**。
+- **CI 預期**：此 docs-only 變更將以 docs commit 推送；真機 CA.exe 驗證仍缺（不宣稱）。
+
 ## 文件維護紀錄（2026-12-13 竭盡式全庫複核：未知／疑慮／硬編碼／缺失四類全量重驗）
 
 - **觸發**：使用者要求「再三交叉確認盤點全庫未知／有疑慮／硬編碼／缺失未實作之處，竭盡所能弄清楚並實作完整，完畢後確認完整無疑慮並整理」。本條目為逐類機器掃描＋源碼逐處複核之結果；**零行為變更**（僅 4 處註解補充，`git diff` 皆為註解行）。

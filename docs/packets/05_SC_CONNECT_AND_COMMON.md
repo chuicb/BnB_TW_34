@@ -318,7 +318,7 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 | `55` | `0x0037` | `sub_4C89B0` | `14 × u32` | 伺服器／頻道統計資訊 |
 | `56` | `0x0038` | `sub_4CD513` | `u32 a, u32 itemId, str userName, str extra` | 轉蛋／抽獎／喇叭全頻廣播 |
 | `74` | `0x004A` | `4CDD43` / `4CE82E` / `58F8E6` / `59E450` | `u8 found`, *`[if found!=0: str name, u8 state, u32 chId, str chName, u16 roomId, str roomTitle, u8 inSquare]`* | **查詢玩家位置結果（`/find`）** |
-| `76` | `0x004C` | `sub_4D185E` (`+344`) | `u8 subType`: `0`=`str name, u8 flag`（收到邀請 `AskExYesOrNo`）；`1,2,5,6,8,9`=`str name`（`1`=Yes、`2`=No、`5`=NoUser、`6`=CantAsk、`8`=Busy、`9`=2PUser）；`3`=`u16 roomId, u32 roomKey`；`4,7`=empty（`4`=NoAvailableExchangeSlot、`7`=CantEnter；**`4` 無 `str`！**） | **交易／好友邀請通知與結果**（對應 `C→S 70`） |
+| `76` | `0x004C` | `sub_4D185E` (`+344`) | `u8 subType`: `0`=`str name, u8 flag`（收到邀請 `AskExYesOrNo`）；`1,2,5,6,8,9`=`str name`（`1`=Yes、`2`=No、`5`=NoUser、`6`=CantAsk、`8`=Busy、`9`=2PUser／`AskEx2PUser`）；`3`=`u16 roomId, u32 roomKey`；`4,7`=empty（`4`=NoAvailableExchangeSlot、`7`=CantEnter；**`4` 無 `str`！**） | **交易／好友邀請通知與結果**（對應 `C→S 70`；case 9 走 `dword_8D1928 != 0` → `AskEx2PUser`） |
 | `80` | `0x0050` | `sub_4CAE54` | `u8 megaType, u8 lineCnt, lineCnt × str` | **大喇叭／巨型廣播**（對應 `C→S 72`） |
 | `122` | `0x007A` | `sub_4CD97D` | `u8 mode`（`0`=`str`, else `u16`）, `u16 val, u8 flag` | 房間／通行證升級提示 |
 | `194` | `0x00C2` | `sub_4CED17` (`Game`:`52217C`) | `u16 slot, u8 reason` | 異常程式衝突強制踢除通知（`BannedByHack`） |
