@@ -2,6 +2,20 @@
 
 > 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 文件維護紀錄（`#147`–`#152`）。本文「本文件」皆指原文（即該索引檔）。
 
+## 文件維護紀錄（2026-12-13 第十輪：GM/離線工具鏈深讀＋交易/聊天/IP 正規化/連線上限覆核；修正 1 項真實缺陷（reset-password 密碼強度政策旁路））
+- **觸發**：使用者繼續重申同一四類竭盡式盤點指令。本輪聚焦**前九輪未深讀的 adminCli/GM 離線工具鏈、交易結算原子性、入口/權限邊界**。
+- **修正（真實缺陷，已測）**：`adminCli reset-password <username> <newPassword>` 僅檢查上限 `MAX_PASSWORD_LEN`，**從未檢查最小長度**——GM 可將任一帳號密碼重設為 1 字元，低於伺服器登入/註冊強制的 `minPasswordLength`（Docker 預設 8），且繞過 `/lucci` 等 GM 指令的政策一致性。修正：重設前讀取 **與運行中伺服器一致的設定**（`loadConfig({})`＝`BNB_MIN_PASSWORD_LEN` env ＞ `BNB_CONFIG_FILE` `server.minPasswordLength` ＞ 內建預設，與登入/註冊路徑同一來源），低於政策即拒絕（`Password too short (min N characters per server policy)`）。HELP 文字同步標注。行為驗證：`tsc --noEmit` 0 錯誤；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（全量重跑，無回歸）。
+- **GM/離線 CLI 其餘命令覆核（無缺陷）**：`give-lucci`/`give-cash` 不限量（offline 修復工具之刻意設計；遊戲內 `/lucci` 有 `gmMaxGrantAmount` 上限，兩段邊界刻意不同）；`give-item` qty/days clamp（36500）；`ban` hours clamp（`MAX_BAN_HOURS`）；`send-memo` 控制字元過濾＋`MAX_MEMO_BODY_LEN`＋`maxMemosPerChar` 匣上限（`--force` 顯式覆寫）；`create-coupon`/`list-*` 皆界限化；`delete-account` 拒絕 guild master（須先 `disband-guild`）；`db-check` 跑 `PRAGMA integrity_check`/`foreign_key_check`；`backup` 走 `VACUUM INTO` 原子快照；**全命令參數化 SQL**（無字串拼接表名/值）。
+- **交易結算（C→S 100 Exchange）原子性覆核（無缺陷）**：offer 於 settlement 交易內**重新驗證**（item_id／stack 數量／未裝備／未過期／屬於賣方）；雙方 Lucci 餘額＋`MAX_U32` 上限檢查；先刪後加（delete-all-then-grant）避免堆疊併單災難；`maxInventoryItems` 上限檢查拋例外→整體 rollback；確認位元（confirm）於 offer 改變時重置（防 bait-and-switch）；Lucci 調整走 `adjustLucci`（`MIN/MAX(0)` 夾值）；**無 await 於交易內**（bun:sqlite 同步 → 交易序列化原子）。
+- **聊天/文字輸入管線覆核（無缺陷）**：所有廣播/聊天/megaphone/whisper 文字路徑皆過 `stripControlChars`＋長度 slice（`MAX_CHAT_TEXT_LEN`／`MAX_TARGET_NAME_LEN`／`MAX_BROADCAST_TEXT_LEN`）＋`filterChat`＋每帳戶滑動視窗限流；**昵稱含控制字元不可能存在**（註冊時拒絕）。
+- **IP 正規化（normIp）覆核（無缺陷）**：`::ffff:a.b.c.d` 與 `::ffff:hhhh:hhhh`（hex-pair）雙形展開、`[...]` 去括號、大小寫統一 → TCP（remoteAddress）↔ UDP（relay src 綁定）比對不可能因格式誤差放行或誤擋；`isLoopbackHost` 僅接受 `127.0.0.1`／`::1`／`localhost`。
+- **連線上限**：`maxConnections`（全域遍歷 session 計數）＋`maxConnectionsPerIp`（同 IP 遍歷計數，env `BNB_MAX_CONNECTIONS(_PER_IP)` 可調, 0=停用）於 `open` 即拒絕（`tcpConnectionsRejected` 指標＋立即 `socket.end()`）；`initKey` 強制 `& 0x0f`（CA.exe `key < 16` 硬約束）。
+- **指標/日誌/不可否認性**：Prometheus 輸出僅固定 `service` 標籤（4 值），**無使用者標籤→無基數爆炸、無 PII**；text 日誌對 string 值＋event 名做 `[\x00-\x1f\x7f]` 替換，JSON 日誌靠 `JSON.stringify` 逸出控制字元——**兩種格式皆無 log 注入單行污染**。
+- **影響面聲明**：本輪只動 **1 支源碼檔（`adminCli.ts`，防禦性檢查＋註解/HELP 文字）**；零測試變更；協定行為不變（admin CLI 為離線工具，非線協定）。`bun audit` 本輪實跑：**No vulnerabilities found（28 packages）**。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（~90 s）；`protocol_inventory` 22 pass／910 expects（隨全量套件）；前輪 CI 全綠（`64e6b3a`→`49071842486` success）。
+- **文件完整性（第十輪收尾機器檢核）**：tracked md **34 檔**；**127 檔案連結＋225 錨點連結＝352 條相對連結、0 斷鏈**（heading slug 規則重現回驗）。
+- **誠實聲明**：Docker 未實跑；Windows CA.exe 未實機驗證；官方營運資料為重建/示範；無 LICENSE——皆維持不變。
+
 ## 文件維護紀錄（2026-12-13 第九輪：全新克隆可重現性／測試穩定性／文件錯誤勘誤（34 vs 46）；零 src 缺陷）
 - **觸發**：使用者第九次重申同一四類竭盡式盤點指令。本輪刻意聚焦**最終可重現性／穩定性／自述一致性**三類前輪未深究的維度。
 - **全新檢查與結果**：

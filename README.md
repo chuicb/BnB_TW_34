@@ -120,9 +120,20 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 
 - **全新克隆可重現性**：`git clone --depth 1`（HEAD `3ba06ec`）→ `bun install --frozen-lockfile`（bun 輸出「Checked 8 installs across 29 packages」；lockfile 28 套件條目、全 integrity、全 npm registry）→ `tsc --noEmit` **0 錯誤** → `bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（克隆已刪除）。
 - **測試穩定性**：本次連續 2 次重跑（連同先前 5+ 次與 fresh clone）皆全綠；e2e 埠號全部 ephemeral，無固定埠依賴、無 flake 跡象。
-- **錯誤勘誤（誠實更正）**：「全庫 46 檔 md」係誤計入 `server/node_modules/` 12 個相依套件 README；以 `git ls-files '*.md'` tracked 口徑重測＝**34 檔 md；126 檔案連結＋224 錨點連結（共 350 條）0 斷鏈**（第九輪 tracked 口徑重測）；修正：`README.md` 第六輪節、`server/README.md` 第六輪節、`MAINTENANCE_LOG` 第六輪條目加「第九輪勘誤」註記。
+- **錯誤勘誤（誠實更正）**：「全庫 46 檔 md」係誤計入 `server/node_modules/` 12 個相依套件 README；以 `git ls-files '*.md'` tracked 口徑重測＝**34 檔 md；126 檔案連結＋224 錨點連結（共 350 條）0 斷鏈**（第九輪值；第十輪後為 352 條，亦 0 斷鏈）；修正：`README.md` 第六輪節、`server/README.md` 第六輪節、`MAINTENANCE_LOG` 第六輪條目加「第九輪勘誤」註記。
 - **其餘全新檢查（零缺陷）**：路由器 235 `case` 標籤 **0 重複**（`noFallthroughCasesInSwitch` 編譯期強制）；`clampInt`/`parseIntEnv`/`parseFloatEnv` NaN/Infinity 不可入庫；登入/註冊軌跡（每 IP 失敗視窗、dummy-hash 防枚舉、2P 先驗證再踢線、rename card 原子消耗＋回滾）複核一致；`setInterval` 全數 `unref()`；`check-config` → `Config OK`（`fxAssets` 12/12）；`.git` ≈107 MB（客戶端資產刻意入庫；garbage 0）。
 - **變更**：文件勘誤＋現況段（`README.md`、`server/README.md`、`MAINTENANCE_LOG.md`）。**零 `src/`、零 `tests/` 變更。**
+- **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker 未實跑／無 LICENSE 檔）不變——見下節。
+
+## 現況（2026-12-13，第十輪 GM/離線工具鏈深讀＋1 項真實修正）
+
+> 上節戳值保留不動；本節只追加本輪實測現值（第十輪聚焦 adminCli/GM 工具鏈、交易原子性、IP 正規化；詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 第十輪條目）。
+
+- **修正（真實缺陷）**：`adminCli reset-password` 過去只防過長（>128），未防過短——GM 可把帳號密碼重設為 1 字元，低於伺服器登入強制的 `minPasswordLength`（Docker 預設 8）。現已於重設前讀取與運行中伺服器一致的設定（`BNB_MIN_PASSWORD_LEN` ＞ `BNB_CONFIG_FILE` ＞ 預設）並拒絕低於政策的密碼。HELP 文字同步標注。
+- **無缺陷確認**：交易結算（C→S 100）於單一 SQLite 交易內重驗全部 offered 道具（item_id/數量/裝備/過期/所屬）＋雙方 Lucci 餘額與 `MAX_U32` 上限；先刪後加防堆疊併單；超過 `maxInventoryItems` → 整體 rollback；聊天/whisper/megaphone 全過 `stripControlChars`＋長度 slice＋滑動視窗限流；`normIp` 雙形 `::ffff:` 展開＋括號去除＋大小寫統一（TCP↔UDP 比對不可能因格式放行/誤擋）；`maxConnections`／`maxConnectionsPerIp` 於 `open` 即拒絕；Prometheus 僅固定 `service` 標籤（無 PII／無基數爆炸）；text/JSON 日誌皆防單行 log 注入。
+- **GM/離線工具其餘命令覆核**：`give-lucci` 刻意不限量（offline 修復工具；遊戲內 `/lucci` 有 `gmMaxGrantAmount` 上限）；`ban` hours clamp；`send-memo` 100 匣上限（`--force` 顯式）；`give-item`／`create-coupon` 皆 clamp；全命令參數化 SQL；`delete-account` 拒絕 guild master；`backup` 為 `VACUUM INTO` 原子快照。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（~88 s；全量重跑無回歸）；`bun audit` **0 漏洞／28 packages**；`protocol_inventory` 隨全量 22 pass／910 expects。
+- **變更**：`server/src/tools/adminCli.ts`（防禦性檢查＋HELP 註解）＋文件。協定行為不變。
 - **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker 未實跑／無 LICENSE 檔）不變——見下節。
 
 ## 現況與限制（誠實聲明）

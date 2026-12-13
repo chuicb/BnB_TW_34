@@ -124,7 +124,7 @@ Commands:
   ban <username> [--hours H]                         Ban account (omit --hours for permanent)
   unban <username>                                   Remove account ban
   set-gm <username> <0|1>                            Grant (1) or revoke (0) GM slash command privilege
-  reset-password <username> <newPassword>            Hash (Argon2id) and update account password
+  reset-password <username> <newPassword>            Hash (Argon2id) and update account password (enforces server minPasswordLength)
   delete-account <username> --confirm                Delete account & characters (refuses active guild masters)
   list-guilds [limit]                                List guilds with master, points & member count (max 500)
   disband-guild <guildId>                            Atomically disband a guild and clear member guild refs
@@ -1869,6 +1869,13 @@ export async function runAdminCommand(
       const newPw = positional[2];
       if (!username || !newPw) throw new Error("Usage: reset-password <username> <newPassword>");
       if (newPw.length > MAX_PASSWORD_LEN) throw new Error(`Password too long (max ${MAX_PASSWORD_LEN} characters)`);
+      // Enforce the server's own configured password policy (BNB_MIN_PASSWORD_LEN / BNB_CONFIG_FILE
+      // server.minPasswordLength — Docker default 8) so an operator cannot weaken an account below
+      // the floor the running server enforces at login/register time.
+      const minLen = loadConfig({}).minPasswordLength;
+      if (newPw.length < minLen) {
+        throw new Error(`Password too short (min ${minLen} characters per server policy)`);
+      }
       const acc = db.findAccountByUsername(username);
       if (!acc) throw new Error(`Account not found: ${username}`);
       await db.updatePassword(acc.id, newPw);

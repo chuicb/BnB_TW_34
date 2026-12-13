@@ -15,6 +15,7 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
 | [Verification status (2026-12-13 seventh round)](#verification-status-2026-12-13-seventh-round-fresh-angle-re-sweep) | 現值（464 pass／2,330,945 expects；第七輪：全新攻擊面重掃零缺陷＋docs/dockerignore；bun audit 0） |
 | [Verification status (2026-12-13 eighth round)](#verification-status-2026-12-13-eighth-round-fresh-angle-re-sweep) | 現值（464 pass／2,330,945 expects；第八輪：UDP 中繼／密鑰落盤／路由器機器審計／錨點 0 斷鏈；零 src 變更） |
 | [Verification status (2026-12-13 ninth round)](#verification-status-2026-12-13-ninth-round-fresh-clone-reproducibility-and-doc-errata) | 現值（464 pass／2,330,945 expects；第九輪：fresh clone 全綠＋文件錯誤勘誤 34 vs 46 md；零 src 變更） |
+| [Verification status (2026-12-13 tenth round)](#verification-status-2026-12-13-tenth-round-gm-offline-tooling-audit--reset-password-fix) | 現值（464 pass／2,330,945 expects；第十輪：adminCli reset-password 強制 minPasswordLength＋工具鏈/交易/IP 覆核） |
 | [Generating a Local `multisvr.ssd`](#generating-a-local-multisvrssd) | 多伺服器端點檔再生方式 |
 | [Environment Variables](#environment-variables) | 全部 `BNB_*` 變數與預設值（Docker 覆蓋標注） |
 | [Docker Deployment](#docker-deployment) | 非 root／read-only／cap_drop 部署 |
@@ -312,6 +313,36 @@ bun run start       # Launch all 6 services
   atomic rename-card consume + rollback); all `setInterval`s `unref()`'d;
   `bun run admin -- check-config config.example.json` → `Config OK` (`fxAssets` 12/12).
 - **Changes**: docs errata + status sections only. No `src/`, no `tests/`.
+- **Not verified (unchanged)**: no Windows `CA.exe` run, Docker image never built, no official
+  signature verification, no LICENSE file.
+
+### Verification status (2026-12-13 tenth round GM offline tooling audit + reset-password fix)
+
+- **Real fix**: `adminCli reset-password` enforced only the upper bound (`MAX_PASSWORD_LEN`) — a GM
+  could reset any account to a 1-char password, below the server's enforced `minPasswordLength`
+  (Docker default 8). It now loads the same config the running server uses
+  (`BNB_MIN_PASSWORD_LEN` env > `BNB_CONFIG_FILE` > built-in default) and rejects shorter passwords,
+  and the inline HELP text documents it.
+- **Verified clean**: trade settlement (C→S 100) re-verifies every offered item (item_id / stack qty /
+  not equipped / not expired / ownership) plus both Lucci balances and the `MAX_U32` cap inside one
+  synchronous SQLite transaction; delete-all-then-grant ordering avoids stack-merge loss; exceeding
+  `maxInventoryItems` throws and rolls the whole settlement back; chat/whisper/megaphone paths all go
+  through `stripControlChars` + length slice + per-account sliding-window rate limit; `normIp` expands
+  both IPv4-mapped forms (`::ffff:a.b.c.d` and `::ffff:hhhh:hhhh`), strips brackets, unifies case
+  (TCP↔UDP binding checks cannot diverge on format); `maxConnections` / `maxConnectionsPerIp` reject
+  in `open`; Prometheus output uses only the fixed 4-value `service` label (no PII, no cardinality
+  explosion); both log formats are safe against single-line log injection.
+- **adminCli audit**: `give-lucci` deliberately uncapped offline (in-game `/lucci` is capped by
+  `gmMaxGrantAmount` — the two boundaries are intentionally different); `ban` hours clamped;
+  `send-memo` 100-memo cap with explicit `--force`; `give-item`/`create-coupon` clamped; all commands
+  parameterized SQL; `delete-account` refuses guild masters; `backup` uses atomic `VACUUM INTO`.
+- **Docs integrity (post-round-10, canonical)**: 34 tracked .md files; **127 file links + 225 anchor
+  links = 352 relative-target links, 0 broken** (machine-checked against GitHub slug rules).
+- **Fresh verification**: `tsc --noEmit` **0 errors**; `bun test` **464 pass / 0 fail / 2,330,945
+  expects / 13 files** (full re-run, ~88 s, no regressions); `bun audit` **0 vulnerabilities
+  (28 packages)**.
+- **Changes**: `server/src/tools/adminCli.ts` (defense-in-depth check + HELP/comment) + docs.
+  Protocol behavior unchanged (offline tool, not the wire protocol).
 - **Not verified (unchanged)**: no Windows `CA.exe` run, Docker image never built, no official
   signature verification, no LICENSE file.
 
