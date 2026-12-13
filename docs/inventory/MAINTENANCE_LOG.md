@@ -466,3 +466,20 @@
   風險項目見本檔 §G #148 row 與 [`AUDIT_LOG.md`](../AUDIT_LOG.md) §C 第七十輪。
 - **CI**：commit `93b4d43`（feat，11 files／+131−31）→ **CI run 48984353975 success**；docs commit `2abb1b9` →
   **CI run 48986487294 success**。
+
+## 文件維護紀錄（2026-12-13 `#149`）
+
+- **`#149` 第二十一輪 — DA:0 補測 Phase 232／232b**：`tests/da0_handler_arms.test.ts` 新增 15 例確定性臂測試。
+  - Phase 232（12 例）：cat-38 購買殘餘 4 bytes（style u32 消費）；壞 package DAG 購買→S->C 200 u8 1；
+    壞 package 禮包→S->C 238 u8 1；壞 package coupon 兌換→S->C 205 u8 99；GM `/give` 壞 package→
+    發放失敗禮包 notice；claim 壞 package→靜默丟棄（S->C 214 u8 0／pending 保留）；稱號清空（custom_text=""
+    →custom_title 同步清除）；`syncCharacterCustomTitle` bestEquipped tie-break（低 equip_slot 優先／同槽 newest uid）；
+    `minMatches` 未達成→S->C 248 u8 0 hasActive=0（不發獎）；guild chat DB guild_id 與 session cache 不一致→靜默丟棄；
+    match timeout 自動平局結算（`matchTimeLimitSec:5`，S->C 151 isDraw=1）；AI 房間加入→S->C 106 AI occupancy fan-out；
+    全槽關閉→CantJoinRoom（S->C 83 u8 2）。
+  - Phase 232b（2 例）：gacha／surprise-egg hammer 同道具 stackable merge（netDelta=0，S->C 255／257 u8 1）。
+  - 壞 package 以 `injectBrokenPackage(srv, itemId)` 於 boot 後注入自我引用 packageMap 列（startup DAG 檢查無法產生此態）。
+- **驗證（全新實跑）**：`tsc --noEmit` 0 錯誤；`bun test` **751 pass／0 fail／2,338,903 expects／15 檔**；
+  coverage（lcov 重生、驗後刪）**98.25% line（25,184/25,632）／98.04% function（1,397/1,425）**；
+  DA:0 **489 → 448 行／20 檔**（-41：shop −9→9、common −4、room −8→23、game 局部；server.ts/udp.ts/tools 零變動）。
+- **CI**：commit `822ad2a` → **CI run 49179656973 success**。
