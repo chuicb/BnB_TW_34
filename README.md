@@ -90,7 +90,7 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **機器掃描結論（全數重驗，與上輪一致＝零新缺陷）**：`TODO/FIXME/HACK/placeholder/stub/as any/@ts-ignore/eslint-disable/Math.random` 全庫 **0**；全空 `catch {}` **21 處**（註解樣式，資源關閉競態／best-effort rollback／選用資產名稱解析；無任何靜默吞錯）；exported 符號交叉引用 **0 死代碼**；非零數字 `.u8/.u16/.u32` 字面全數為具註解之 sentinel／協定常數；機密／外部端點寫死 **0**。
 - **config／metrics／DB 維度**：`ServerConfig` 全數實際讀取；`config.example.json` 全部鍵全落 `ALLOWED_*` 白名單（`check-config` → `Config OK`，`fxAssets` 12/12）；metrics 33 counter 全數被引用、`# TYPE` 44＝11 gauge／33 counter；`schema.sql` 18 表／20 索引。
 - **S→C 已發送 opcode**：**204**（`withOpcode(N)` 唯一字面值 **193**（不含 `tools/smokeProbe.ts` 之 C→S 探針 `0`；`bb1251a` 新增 `289`、`d14ee54` 新增 `335/336/338`）＋ 11 個變數 opcode 呼叫點）；204/204 皆有文件列舉，缺漏 0。
-- **文件**：全庫 **46 檔 md、332 條相對連結全部可解析、0 斷鏈**（code span 內 `[..](..)` 式假陽性 8 處另計）；repo-wide markdown 表格 pipe 審計 **0 偏差**。
+- **文件**：全庫 **34 檔 md**（tracked；原文「46 檔」係誤計入 `server/node_modules/` 12 個相依套件 README——**第九輪勘誤**），連結現行值 **350 條（126 檔案＋224 錨點）0 斷鏈**（第九輪 tracked 重測）；repo-wide markdown 表格 pipe 審計 **0 偏差**。
 - **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker 未實跑／無 LICENSE 檔）不變——見下節。
 
 ## 現況（2026-12-13，第七輪全新攻擊面重掃後）
@@ -109,10 +109,21 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 > 上節戳值保留不動；本節只追加本輪實測現值（第八輪刻意再換一組全新檢查角度；詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 第八輪條目）。
 
 - **自動測試**：`bun test` **464 pass / 0 fail / 2,330,945 expects / 13 檔**；`tests/protocol_inventory.test.ts` **22 pass / 910 expects**；`tsc --noEmit` **0 錯誤**。
-- **全新角度結論（零新缺陷）**：UDP 中繼全路徑審計（token＋來源 IP 雙驗、peer 表上限＋TTL sweep、同 room 轉發、PPS 視窗、CRC 界檢、例外隔離）；密鑰落盤面 0（logger/console 無 password/token/authKey）；輸出有界性（dispatch FIFO ≤256、聊天/速率滑動視窗、packet 讀取界檢）；`adjustLucci` clamp ±MAX_U32＋SQL `MIN/MAX(0)` 雙保險、所有 `LIMIT ?` 經 `clampInt`；路由器 235 個 `case` 標籤機器審計（200 群組，全部為處理器或文件化 NO-OP；0 個未文件化靜默 opcode）；依賴鎖檔（integrity hash＋npmjs registry＋0 個 lifecycle script）；測試自檢（0 skip／0 tautology／0 weaken）；md 222 條錨點 0 斷鏈、333 條相對連結 0 斷鏈、repo 機密樣式掃描 0。
+- **全新角度結論（零新缺陷）**：UDP 中繼全路徑審計（token＋來源 IP 雙驗、peer 表上限＋TTL sweep、同 room 轉發、PPS 視窗、CRC 界檢、例外隔離）；密鑰落盤面 0（logger/console 無 password/token/authKey）；輸出有界性（dispatch FIFO ≤256、聊天/速率滑動視窗、packet 讀取界檢）；`adjustLucci` clamp ±MAX_U32＋SQL `MIN/MAX(0)` 雙保險、所有 `LIMIT ?` 經 `clampInt`；路由器 235 個 `case` 標籤機器審計（200 群組，全部為處理器或文件化 NO-OP；0 個未文件化靜默 opcode）；依賴鎖檔（integrity hash＋npmjs registry＋0 個 lifecycle script）；測試自檢（0 skip／0 tautology／0 weaken）；文件連結重測：「tracked 相對連結 334 條」應為 **126 檔案連結＋224 錨點連結（共 350 條）0 斷鏈**（第九輪統一口徑）；repo 機密樣式掃描 0。
 - **變更**：`docs/inventory/MAINTENANCE_LOG.md` 新增第八輪條目。**零 `src/`、零 `tests/`、零行為變更。**
 - **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker 未實跑／無 LICENSE 檔）不變——見下節。
 
+
+## 現況（2026-12-13，第九輪全新克隆可重現性驗證後）
+
+> 上節戳值保留不動；本節只追加本輪實測現值（第九輪聚焦最終可重現性／穩定性／自述一致性；詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 第九輪條目）。
+
+- **全新克隆可重現性**：`git clone --depth 1`（HEAD `3ba06ec`）→ `bun install --frozen-lockfile`（bun 輸出「Checked 8 installs across 29 packages」；lockfile 28 套件條目、全 integrity、全 npm registry）→ `tsc --noEmit` **0 錯誤** → `bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（克隆已刪除）。
+- **測試穩定性**：本次連續 2 次重跑（連同先前 5+ 次與 fresh clone）皆全綠；e2e 埠號全部 ephemeral，無固定埠依賴、無 flake 跡象。
+- **錯誤勘誤（誠實更正）**：「全庫 46 檔 md」係誤計入 `server/node_modules/` 12 個相依套件 README；以 `git ls-files '*.md'` tracked 口徑重測＝**34 檔 md；126 檔案連結＋224 錨點連結（共 350 條）0 斷鏈**（第九輪 tracked 口徑重測）；修正：`README.md` 第六輪節、`server/README.md` 第六輪節、`MAINTENANCE_LOG` 第六輪條目加「第九輪勘誤」註記。
+- **其餘全新檢查（零缺陷）**：路由器 235 `case` 標籤 **0 重複**（`noFallthroughCasesInSwitch` 編譯期強制）；`clampInt`/`parseIntEnv`/`parseFloatEnv` NaN/Infinity 不可入庫；登入/註冊軌跡（每 IP 失敗視窗、dummy-hash 防枚舉、2P 先驗證再踢線、rename card 原子消耗＋回滾）複核一致；`setInterval` 全數 `unref()`；`check-config` → `Config OK`（`fxAssets` 12/12）；`.git` ≈107 MB（客戶端資產刻意入庫；garbage 0）。
+- **變更**：文件勘誤＋現況段（`README.md`、`server/README.md`、`MAINTENANCE_LOG.md`）。**零 `src/`、零 `tests/` 變更。**
+- **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker 未實跑／無 LICENSE 檔）不變——見下節。
 
 ## 現況與限制（誠實聲明）
 

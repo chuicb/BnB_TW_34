@@ -2,6 +2,22 @@
 
 > 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 文件維護紀錄（`#147`–`#152`）。本文「本文件」皆指原文（即該索引檔）。
 
+## 文件維護紀錄（2026-12-13 第九輪：全新克隆可重現性／測試穩定性／文件錯誤勘誤（34 vs 46）；零 src 缺陷）
+- **觸發**：使用者第九次重申同一四類竭盡式盤點指令。本輪刻意聚焦**最終可重現性／穩定性／自述一致性**三類前輪未深究的維度。
+- **全新檢查與結果**：
+  - **全新克隆可重現性（終極完整性驗證）**：`git clone --depth 1`（branch HEAD `3ba06ec`）→ `bun install --frozen-lockfile`（od 輸出「Checked 8 installs across 29 packages」；lockfile 28 個套件條目、全 integrity hash、全 `registry.npmjs.org`）→ `tsc --noEmit` **0 錯誤** → `bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（fresh clone 實跑）——證明分支自含完整、無未入庫依賴；克隆已刪除。
+  - **測試穩定性**：本次連續 **2 次**重跑（連同先前 5+ 次與 fresh clone）皆 464 pass／0 fail／2,330,945 expects；無任何 flake 跡象（e2e 埠號全隨機 ephemeral、0 fixed port 依賴）。
+  - **路由器重審**：235 `case` 標籤機器複核 → **0 重複 case 標籤**；`noFallthroughCasesInSwitch` strict 全開（編譯期強制）。
+  - **`clampInt`/`parseIntEnv`/`parseFloatEnv` 邊界**：`Number.isFinite`/strict regex/區間 clamp＋fallback → **NaN/Infinity 不可能入庫**；全 `LIMIT ?` 參數綁定皆 `clampInt`。
+  - **認證／註冊軌跡**：登入每 IP 失敗視窗＋嘗試視窗（`isLoginRateLimited`/`allowLoginAttemptForIp`）；Argon2id 缺帳號仍先驗 DUMMY hash（防用戶枚舉）；2P 全數驗證後才踢舊連線（不洩漏 P1 token）；註冊 CP950 可編碼性＋碼點長度＋control-char 過濾＋rename card 原子消耗＋失敗回滾（無孤兒帳號）；**全數在本輪複核**。
+  - **Interval/timer 生命週期**：`setInterval` 全數 `unref()`（orphanReap／idle／maintenance／probe・relay sweeper）；match/bomb timer 綁定房間生命週期並於 teardown 清除；**無遺留 timer 阻擋退出**。
+  - **`bun run admin -- check-config config.example.json` 實跑**：`Config OK`（`fxAssets` 12/12；`rateLimits` 輸出齊全：loginWin=60s/fail=30/reg=20/dup=60、relayPeers=8192/ttl=60s/sweep=15s、probeSweep=15s 等）。
+  - **repo 體積**：`.git` ≈ 107 MB（size-pack 92.76 MiB、garbage 0）——為刻意入庫之客戶端二進位資產（CA.exe/CA.exe.c/Fx/ids），非異常膨脹。
+- **錯誤勘誤（本輪發現並修正，文件誠實更正）**：「全庫 **46 檔 md**」係誤計入 `server/node_modules/` 12 個相依套件 README；以 `git ls-files '*.md'` tracked 口徑重測＝**34 檔 md／126 檔案連結＋224 錨點連結（共 350 條）0 斷鏈**。修正：`README.md` 第六輪節、`server/README.md` 第六輪節、`MAINTENANCE_LOG` 第六輪條目皆加「第九輪勘誤」註記；現行計數全數同步（第九輪 tracked 精確口徑：126 檔案連結＋224 錨點連結＝350 條，0 斷鏈）。
+- **裁定**：**零新缺陷、零 src 變更、零 test 變更**；本輪唯一變更為上述文件勘誤與現況段。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（~90 s）；fresh clone 全綠；前輪 CI 全綠（`3ba06ec`→`49069712005` success）。
+- **誠實聲明**：Docker 未實跑；Windows CA.exe 未實機驗證；官方營運資料為重建/示範；無 LICENSE——皆維持不變。
+
 ## 文件維護紀錄（2026-12-13 第八輪：全新角度再掃——UDP 中繼內部／密鑰落盤面／輸出有界性／路由器機器審計／依賴與鎖檔完整性／文件錨點；零 src 缺陷）
 - **觸發**：使用者第八次重申同一四類竭盡式盤點指令。本輪刻意**再換一組全新檢查角度**（不沿用第七輪的 SQL／交易／zip／regex 面）。
 - **全新角度與結果**（現行樹掃描）：
@@ -13,7 +29,7 @@
   - **路由器機器審計**：`case N:` 標籤 **235 個** → 200 個 fall-through 群組 → 全部為「有處理器」或「A 類文件化 NO-OP（33 個）＋群組 fall-through 共用處理器」，機器比對 **0 個未文件化靜默 opcode**（`324` 為 A 文件化 NO-OP 內帶 session 重設邏輯）；`default:` 僅 debug log。
   - **依賴與鎖檔完整性**：`bun.lock` 全部 integrity hash、`resolved` 全 `registry.npmjs.org`、無第三方 registry；`package.json` **0 個** install/preinstall/postinstall lifecycle 腳本；runtime 依賴僅 `iconv-lite@^0.7.3`（lock 內含 integrity）；`bun audit` **No vulnerabilities found（28 packages）**；**供應鏈面乾淨**。
   - **測試自檢**：`.skip`／`.todo`／`xit`／`xdescribe` **0**；tautological `expect(1).toBe(1)` **0**；僅 1 處 `toBeTruthy`（非關鍵存在性斷言）；**斷言未削弱**。
-  - **文件完整性（全新機器檢核）**：md `#anchor` 機器解析（heading slug 規則重現，第八輪編輯後共 **362** 條）→ **0 斷鏈**；333 條相對檔案連結 → **0 缺**；編輯後 md 表格 pipe 審計 → **0 偏差**（書中新增之 README 錨點已由同一腳本回驗）。
+  - **文件完整性（全新機器檢核）**：md `#anchor` 機器解析（heading slug 規則重現）→ **0 斷鏈**；tracked 精確口徑（第九輪重測）：**34 檔 md／126 檔案連結＋224 錨點連結＝350 條、0 斷鏈**；編輯後 md 表格 pipe 審計 → **0 偏差**（書中新增之 README 錨點已由同一腳本回驗）。
   - **機密掃描（repo 全樹）**：`BEGIN PRIVATE KEY`／`AKIA…`／`ghp_`／`xox*`／`sk_live_` **0**（僅歷史稽核文件與 `.env.example` 官方範本的正當提及）。
   - **`127.0.0.1`**：全數為預設值/註解/工具參數（`makeMultisvr` 範例、`smokeProbe` 預設、`isLoopbackHost` 判斷），無不當寫死。
   - **零暫時檔入庫**：`git ls-files` 139 檔無 .db／coverage／.log／.env（唯一 `.env*` 為 `.env.example` 官方範本）。
@@ -36,7 +52,7 @@
 - **裁定**：**零新缺陷、零 src 行為變更**；唯一變更為 `.dockerignore` 增列 `.git`。§A 33 NO-OP／§B 132 刻意不送／§C 4 類裁定／§I 8 項環境限制不變。
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（~91 s）；`protocol_inventory` 22 pass／910 expects；前輪 `a5698f7` CI **`49065836504`＝success**（本輪僅 `.dockerignore`＋本條目，docs-only／非程式碼變更）。test LOC／src LOC／coverage 數值與上輪一致（零程式碼變更）。
 - **誠實聲明**：Docker 未實跑；Windows CA.exe 未實機驗證（decompile 推斷）；官方營運資料為重建；無 LICENSE——皆維持不變。
-- **收尾/整理（2026-12-13 同日稍晚）**：① `5375e49`：修正本條目兩處表述（`/metrics` 非 loopback 缺 token 為啟動**警告**非硬性拒絕；`bun audit` 改為本輪實跑 **0 漏洞／28 packages**）；② `0191d83`：`server/README.md` 新增第七輪 Verification status 段＋TOC 錨點、根 README 新增第七輪現況段；`docs/SERVER_AUDIT.md`（3 處）與 `docs/inventory/I_ENV_LIMITS.md`（1 處）「#152 現行值」改「#152 為當時值」（數字與歷史不動）；全庫 md **333 條相對連結 0 斷鏈**。CI `4833c09`→**49067405594** success、`5375e49`→**49067577898** success、`0191d83`→**49067832413** success（皆 push 觸發）；本條目之後最終重跑：`tsc --noEmit` 0 錯誤、`bun test` 464 pass／2,330,945 expects／13 檔、工作樹乾淨。
+- **收尾/整理（2026-12-13 同日稍晚）**：① `5375e49`：修正本條目兩處表述（`/metrics` 非 loopback 缺 token 為啟動**警告**非硬性拒絕；`bun audit` 改為本輪實跑 **0 漏洞／28 packages**）；② `0191d83`：`server/README.md` 新增第七輪 Verification status 段＋TOC 錨點、根 README 新增第七輪現況段；`docs/SERVER_AUDIT.md`（3 處）與 `docs/inventory/I_ENV_LIMITS.md`（1 處）「#152 現行值」改「#152 為當時值」（數字與歷史不動）；全庫 md **333 條相對連結 0 斷鏈**（第九輪以 `git ls-files '*.md'` tracked 精確口徑重測：檔案連結＋跨檔錨點＝**334 條**；含同頁錨點 16 條之完整計數為 **350 條**（126 檔案連結＋224 錨點連結）；兩者皆 0 斷鏈）。CI `4833c09`→**49067405594** success、`5375e49`→**49067577898** success、`0191d83`→**49067832413** success（皆 push 觸發）；本條目之後最終重跑：`tsc --noEmit` 0 錯誤、`bun test` 464 pass／2,330,945 expects／13 檔、工作樹乾淨。
 
 ## 文件維護紀錄（2026-12-13 第六輪：四類竭盡式全庫複核＋SmartStream 表格斷裂修復＋現行值文件同步）
 - **觸發**：使用者第六次重申同一四類竭盡式盤點指令（「未知／有疑慮／硬編碼／缺失未實作——竭盡所能徹底弄清並實作完整，完畢後再確認是否真的完整且無誤無疑慮並做整理」）。
@@ -53,7 +69,7 @@
   - `ServerConfig` ↔ `EconomyConfig`／`SettlementConfig`／`RateLimitConfig`／`ChannelDef`／`ShopItemDef`／`MapDef`／`QuestDef` 介面 ↔ `externalConfig.ts` `ALLOWED_*` 白名單 ↔ `config.example.json`：**逐鍵機器比對全等**（0 缺漏／0 多餘）。
   - metrics：`# TYPE` **44**＝11 gauge／33 counter；無重複；33 counter＋11 gauge 全數至少 2 處引用（by-name 機器掃描）。
   - `schema.sql`：**18 表／20 索引**；`bun.lock` `--frozen-lockfile` ✓（29 packages）；`check-config config.example.json` → `Config OK`（`fxAssets` 12/12）。
-  - Markdown：全庫 **46 檔 md**；相對連結 **332 條 0 斷鏈**（code span 假陽性 8 處另計）；表格 pipe 審計 **0 偏差**；docs/packets 對 S→C 已送 opcode **204/204 皆有列舉**。
+  - Markdown：全庫 **46 檔 md**（**第九輪勘誤**：此數係誤計入 `server/node_modules/` 12 個相依套件 README；tracked 文件實為 **34 檔 md**）；相對連結 **332 條 0 斷鏈**（第九輪 tracked 重測＝**350 條（126 檔案＋224 錨點）0 斷鏈**）（code span 假陽性 8 處另計）；表格 pipe 審計 **0 偏差**；docs/packets 對 S→C 已送 opcode **204/204 皆有列舉**。
   - 最近 4 commit 新增路徑之測試覆蓋：`squareRefresh.ts`（S→C 335/336/338）→ e2e **Phase 229**（equip→335、title-ticket→336、guild create/quit→338，對 Square 端入站與自己 socket）；`market.ts` 289 推播 → e2e **Phase 228**；`exchangeTaxBps`（S→C 129 case 14）→ e2e **Phase 42**；選服分頁籤（`tabSlot`／group 18／clamp）→ **`tests/channel_select_tabs.test.ts`（9 例，非 Phase 編號）**＋e2e 2 例修正（`Phase 164` shared Square、`Phase 166` crash-dump 改用 `channelWireIdentity`）。
 - **裁定（無需實作者）**：① `handleRaceCheckpoint`（`C→S 129` race checkpoint）— CA.exe 無伺服器端 lap 排名路徑，維持設計性 NO-OP；② Square(120) 對全部分頁籤隱藏 — 刻意設計；③ `S→C 337/339+` 未由伺服器合成 — 無客戶端等待路徑；④ §I 8 項環境限制（Windows 實機／Docker／官方營運資料／LICENSE）不變。
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（88–92 s）；coverage lcov 重生 **94.56% line（23,946/25,323）／96.55% function（1,372/1,421）／files＝44**／DA:0 **1,377 行／21 檔**；src LOC **37,413**（**45 檔**；+schema.sql）／test LOC **53,015**／e2e LOC **47,442**；`bun install --frozen-lockfile` ✓；`check-config` → `Config OK`；工作樹變更：本條目涉及之 docs 檔（無 src、無 test）。

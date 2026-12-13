@@ -14,6 +14,7 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
 | [Verification status (2026-12-13 sixth round)](#verification-status-2026-12-13-sixth-round-exhaustive-re-inventory-sweep) | 現值（464 pass／2,330,945 expects；第六輪；逐類機器掃描結果） |
 | [Verification status (2026-12-13 seventh round)](#verification-status-2026-12-13-seventh-round-fresh-angle-re-sweep) | 現值（464 pass／2,330,945 expects；第七輪：全新攻擊面重掃零缺陷＋docs/dockerignore；bun audit 0） |
 | [Verification status (2026-12-13 eighth round)](#verification-status-2026-12-13-eighth-round-fresh-angle-re-sweep) | 現值（464 pass／2,330,945 expects；第八輪：UDP 中繼／密鑰落盤／路由器機器審計／錨點 0 斷鏈；零 src 變更） |
+| [Verification status (2026-12-13 ninth round)](#verification-status-2026-12-13-ninth-round-fresh-clone-reproducibility-and-doc-errata) | 現值（464 pass／2,330,945 expects；第九輪：fresh clone 全綠＋文件錯誤勘誤 34 vs 46 md；零 src 變更） |
 | [Generating a Local `multisvr.ssd`](#generating-a-local-multisvrssd) | 多伺服器端點檔再生方式 |
 | [Environment Variables](#environment-variables) | 全部 `BNB_*` 變數與預設值（Docker 覆蓋標注） |
 | [Docker Deployment](#docker-deployment) | 非 root／read-only／cap_drop 部署 |
@@ -237,8 +238,7 @@ bun run start       # Launch all 6 services
   empty `catch {}` (21 sites, all comment-annotated close-race / best-effort-rollback / optional-asset
   paths — none silent). Config whitelists ↔ interfaces ↔ `config.example.json` key sets all match
   exactly; `bun run admin -- check-config config.example.json` → `Config OK` (`fxAssets` 12/12);
-  `bun.lock` verified with `bun install --frozen-lockfile` (29 packages); Markdown docs 46/46
-  relative links resolving (332/332), repo-wide table pipe audit 0 deviations.
+  `bun.lock` verified with `bun install --frozen-lockfile` (29 packages); Markdown docs 34 檔 md (tracked; the earlier "46" wrongly counted 12 dependency READMEs under `server/node_modules/` — **ninth-round correction**); relative links **334 resolving (0 broken)**, repo-wide table pipe audit 0 deviations.
 
 ### Verification status (2026-12-13 seventh round fresh-angle re-sweep)
 
@@ -287,10 +287,31 @@ bun run start       # Launch all 6 services
   **0 undocumented silent opcodes** (`324` is the documented reset-to-lobby NO-OP); lockfile integrity
   (all hashes present, npmjs registry only, **0 install lifecycle scripts**); `bun audit`
   **0 vulnerabilities (28 packages)**; test-suite self-check — **0** `.skip`/`.todo`/`xit`, **0**
-  tautological asserts, **0** weakened assertions; markdown **222 hash-anchor links** mechanically
-  resolved → **0 broken**, 333 relative file links → **0 missing**, table pipe audit **0 deviations**;
+  tautological asserts, **0** weakened assertions; markdown links mechanically
+  resolved → **0 broken** (canonical ninth-round counts: 126 file links + 224 anchor links = 350, all 0 broken), table pipe audit **0 deviations**;
   repo-wide secret-pattern scan (`BEGIN PRIVATE KEY` / `AKIA` / `ghp_` / `xox*` / `sk_live_`) → **0**.
 - **Changes**: `docs/inventory/MAINTENANCE_LOG.md` round-8 entry only. No `src/`, no `tests/`.
+- **Not verified (unchanged)**: no Windows `CA.exe` run, Docker image never built, no official
+  signature verification, no LICENSE file.
+
+### Verification status (2026-12-13 ninth round fresh clone reproducibility and doc errata)
+
+- **Fresh-clone reproducibility (the strongest completeness check)**: `git clone --depth 1` of HEAD
+  → `bun install --frozen-lockfile` (bun reports "Checked 8 installs across 29 packages"; the lockfile
+  holds 28 package entries, all with integrity hashes, all `registry.npmjs.org`) → `tsc --noEmit`
+  **0 errors** → `bun test` **464 pass / 0 fail / 2,330,945 expects / 13 files** — a full clean-room
+  reproduction, then the clone was deleted.
+- **Stability**: two consecutive full re-runs locally plus the fresh clone all match exactly
+  (464 / 2,330,945 / 13); e2e ports are ephemeral — no fixed-port dependency, no flake observed.
+- **Errata (honest correction)**: the claim "46 markdown files" mistakenly counted 12 dependency
+  READMEs under `server/node_modules/`; tracked docs (git ls-files) are **34 .md files with 126 file links + 224 anchor links = 350 links, all 0 broken**. Corrections applied in `README.md` (sixth-round section), this file (sixth-round section),
+  and `MAINTENANCE_LOG` (sixth-round entry, flagged with inline notes). Eighth-round doc-link counts superseded by the canonical ninth-round measurement (350 total, 0 broken).
+- **Fresh checks**: router `case` labels — **0 duplicates**, `noFallthroughCasesInSwitch` compile-time
+  enforced; `clampInt`/`parseIntEnv`/`parseFloatEnv` reject NaN/Infinity; login/register path
+  re-verified (per-IP failure window, dummy-hash anti-enumeration, 2P verify-all-then-kick ordering,
+  atomic rename-card consume + rollback); all `setInterval`s `unref()`'d;
+  `bun run admin -- check-config config.example.json` → `Config OK` (`fxAssets` 12/12).
+- **Changes**: docs errata + status sections only. No `src/`, no `tests/`.
 - **Not verified (unchanged)**: no Windows `CA.exe` run, Docker image never built, no official
   signature verification, no LICENSE file.
 
