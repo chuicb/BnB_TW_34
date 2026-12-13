@@ -63,6 +63,7 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **原始碼**：src LOC **37,143**（**44 檔**；test LOC 52,330）；server import value 循環（含 handlers）**0**；新增 `src/protocol.ts`、`handlers/inventorySync.ts`／`balancePush.ts`／`roomBroadcast.ts`，
   `codec/clientLimits.ts` 擴充 TW v34 id 定義域；`packArchive.ts` deep audit 惰性載入。
 - **文件**：全庫 **34 檔 md、336 連結 0 斷鏈、34/34 皆被引用（零孤立）**；歷史戳記不改寫。
+- **實機加驗**：`bun run admin -- check-config config.example.json` → `Config OK`（`fxAssets` 12/12）；實機冒煙 **7/7 PASS**（全新臨時實例，臨時 DB 已刪；`MAINTENANCE_LOG.md` 最新條目有完整埠號與明細）。
 - **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker 未實跑）不變——見下節。
 
 ## 現況與限制（誠實聲明）
