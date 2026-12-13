@@ -17,6 +17,7 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
 | [Verification status (2026-12-13 ninth round)](#verification-status-2026-12-13-ninth-round-fresh-clone-reproducibility-and-doc-errata) | 現值（464 pass／2,330,945 expects；第九輪：fresh clone 全綠＋文件錯誤勘誤 34 vs 46 md；零 src 變更） |
 | [Verification status (2026-12-13 tenth round)](#verification-status-2026-12-13-tenth-round-gm-offline-tooling-audit--reset-password-fix) | 現值（464 pass／2,330,945 expects；第十輪：adminCli reset-password 強制 minPasswordLength＋工具鏈/交易/IP 覆核） |
 | [Verification status (2026-12-13 eleventh round)](#verification-status-2026-12-13-eleventh-round-channel-list-wire-fix) | 現值（468 pass／2,330,974 expects；第十一輪：S→C 10 容量/社群錯位修正——MustMatchCommunity 公告根因） |
+| [Verification status (2026-12-13 twelfth round)](#verification-status-2026-12-13-twelfth-round-dockerfile-healthcheck-and-env-example-hardening) | 現值（468 pass／2,330,974 expects；第十二輪：HEALTHCHECK `/health` 探針錯誤處理修正＋.env.example 開發預設警示＋全庫再複核零新缺陷） |
 | [Generating a Local `multisvr.ssd`](#generating-a-local-multisvrssd) | 多伺服器端點檔再生方式 |
 | [Environment Variables](#environment-variables) | 全部 `BNB_*` 變數與預設值（Docker 覆蓋標注） |
 | [Docker Deployment](#docker-deployment) | 非 root／read-only／cap_drop 部署 |
@@ -384,6 +385,47 @@ bun run start       # Launch all 6 services
   signature verification, no LICENSE file. The fix is based on static decompile reading; no live
   client click-through was performed. Setting `community != 0` creates a client-side gate with no
   server-side grant path (documented); default config keeps every channel free-to-enter.
+
+### Verification status (2026-12-13 twelfth round Dockerfile healthcheck and env example hardening)
+
+- **Trigger**: twelfth re-application of the four-class inventory (unknown / suspicious / hardcoded /
+  missing) — this round focused on transport/ops surfaces not deep-read yet: the Dockerfile
+  `HEALTHCHECK` probe internals, `.env.example` drift against Dockerfile production defaults, shell-out
+  and write-path surfaces, and a postfix non-null assertion sweep.
+- **HEALTHCHECK fix (small, real)**: the embedded `bun -e` probe's `/health` `fetch` had no error
+  handling — when the metrics server is unreachable, `fetch` throws and the script dies with an
+  uncaught `TypeError` (Bun still exits nonzero, so Docker would mark the container unhealthy, but
+  with a stack trace and dependence on undocumented crash exit codes). Fixed to
+  `.catch(() => null)` with `!r || !r.ok` → clean `process.exit(1)`.
+- **Live re-verification (this round, real instance on high ports, metrics enabled)**: healthy
+  instance → **exit 0**; TCP closed → **exit 1**; UDP probe closed → **exit 1** (probe response
+  hex `030002b3` path exercised); metrics port closed → clean **exit 1** (no stack trace; previously
+  uncaught `TypeError` with exit 1). The earlier (2026-12-10) HEALTHCHECK script verification is
+  preserved in `docs/inventory/G_PHASE178_CHANGES.md` (change 62). Docker daemon is still
+  unavailable — `docker build` / compose startup are **not claimed**.
+- **.env.example**: added a "DEVELOPMENT defaults" warning header spelling out the contrast with the
+  production-grade defaults baked into `server/Dockerfile` (`BNB_MIN_PASSWORD_LEN=8`,
+  `BNB_ARGON2_MEMORY_KB=19456`, `BNB_ARGON2_TIME_COST=2`, `BNB_AUTO_REGISTER=false`,
+  `BNB_ALLOW_BEANFUN_AUTO_LOGIN=false`, `BNB_SEED_WELCOME_COUPON=false`); inline WARNINGs on
+  `BNB_AUTO_REGISTER=true` and `BNB_MIN_PASSWORD_LEN=1`; the duplicated `BNB_CHARGE_URL` comment
+  lines merged into one canonical line. **Zero behavior/config-key changes.**
+- **Full re-sweep (zero new defects; zero src/test behavior changes)**: no
+  `child_process`/`eval`/`new Function` call sites anywhere in `server/src`; `writeFileSync` is
+  confined to explicit output paths in `tools/adminCli.ts` and `tools/makeMultisvr.ts` (offline
+  tools, not wire-reachable); `compileChatFilter` is bounded (≤512 retained terms, ≤32 KiB
+  aggregate chars, `escapeRegExp`'d alternation) and every filter input is pre-sliced by length;
+  exactly two string-interpolated SQL sites exist, both guarded (`PRAGMA busy_timeout` via
+  `clampInt(100..60000)`; admin CLI `stats` table name via `/^[A-Za-z_][A-Za-z0-9_]*$/`); postfix
+  `.get(...)!` non-null assertions: **0** hits (~200 `x[i]!` sites are idiomatic under
+  `noUncheckedIndexedAccess`, byte-array indexing with known bounds or regex capture groups);
+  23 timers all carry try/catch (unref where applicable).
+- **Fresh verification**: `tsc --noEmit` **0 errors**; `bun test` **468 pass / 0 fail / 2,330,974
+  expects / 13 files**; `bun audit` **0 vulnerabilities (28 packages)**; changed files this round:
+  `server/Dockerfile`, `server/.env.example`, `README.md`, `server/README.md`,
+  `docs/inventory/MAINTENANCE_LOG.md`, `docs/inventory/I_ENV_LIMITS.md`.
+- **Not verified (unchanged)**: no Windows `CA.exe` run; Docker daemon unavailable (probe script
+  itself live-verified twice — 2026-12-10 and this round); no official signature verification; no
+  LICENSE file; official operations data remains reconstruction/demo.
 
 ### Square safety and known interoperability caveat
 

@@ -40,7 +40,10 @@ Argon2id 弱參），**無任何密鑰／憑證**；僅供對照，**已於 #72 
 8. **Docker build 未實際執行**：沙箱無 `docker` daemon；Dockerfile 為靜態審核＋測試 `Docker & doc parity` 斷言（
    `net.createConnection`／`030002b3`／`/health`，通過）＋
    `bun install --frozen-lockfile --production --dry-run` 驗證依賴解析（通過）＋`makeMultisvr.ts` CLI
-   實際產生並比對位元組（通過）；`docker build .` 與 compose 起服務須於具備 Docker 的環境驗證。
+   實際產生並比對位元組（通過）＋**2026-12-13 第十二輪腳本級重驗**：HEALTHCHECK 內嵌 `bun -e` 探針
+   （第十二輪已修正其 `/health` fetch 未捕獲例外路徑——改 `.catch(() => null)`＋`!r || !r.ok` clean exit 1）對真實實例實測——
+   健康 exit 0／TCP 關閉 exit 1／UDP probe 關閉 exit 1／metrics 關閉 clean exit 1（修正前 metrics 關閉＝未捕獲
+   `TypeError`＋exit 1）；`docker build .` 與 compose 起服務須於具備 Docker 的環境驗證。
 
 ---
 

@@ -2,6 +2,22 @@
 
 > 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 文件維護紀錄（`#147`–`#152`）。本文「本文件」皆指原文（即該索引檔）。
 
+## 文件維護紀錄（2026-12-13 第十二輪：Dockerfile HEALTHCHECK `/health` 探針錯誤處理修正＋.env.example 開發預設警示＋全庫再複核）
+- **觸發**：使用者第十二次重申同一四類竭盡式盤點指令。本輪刻意聚焦**運維/傳輸層面而先前各輪未深讀者**：Dockerfile HEALTHCHECK 內嵌探針的錯誤處理路徑、`.env.example` 與 Dockerfile production 預設的漂移、shell-out／寫檔呼叫面、後綴非空斷言全庫面。
+- **環境註記**：本沙箱先前遺失 `bun` 與 `node_modules`（image 重置後）；本輪以 `npm install -g bun@1.4.5`（`registry.npmjs.org`）重裝並 `bun install --frozen-lockfile`（8 packages，無 lockfile 變更）完備後重驗。
+- **修正（真實缺陷，小）**：Dockerfile HEALTHCHECK 內嵌 `bun -e` 探針之 `/health` `fetch` 無錯誤處理——metrics server 不可達時，`fetch` 丟出例外、未捕獲 `TypeError` 終止；Bun 當下仍以 exit 1 使 Docker 判定 unhealthy，但輸出含 stack trace，且依賴未文件化之 crash 退出碼。修正：`.catch(() => null)`＋`!r || !r.ok` → clean `process.exit(1)`。**原樣腳本實測（本次真實實例，2284x 埠段，metrics 22898）**：健康實例 **exit 0**；TCP 關閉（23999）**exit 1**；UDP probe 關閉 **exit 1**；metrics 埠關閉（23999）→ 修正後 clean **exit 1**（無 stack trace；修正前＝未捕獲 `TypeError`＋exit 1）。實例以 SIGTERM 乾淨停機；`docker build`/compose 仍**不宣稱**（無 docker daemon）。
+- **`.env.example`（文件化強化、零行為變更）**：檔頭新增「DEVELOPMENT defaults」警示區塊——明示其與 `server/Dockerfile` 生產預設（`BNB_MIN_PASSWORD_LEN=8`／`BNB_ARGON2_MEMORY_KB=19456`／`BNB_ARGON2_TIME_COST=2`／`BNB_AUTO_REGISTER=false`／`BNB_ALLOW_BEANFUN_AUTO_LOGIN=false`／`BNB_SEED_WELCOME_COUPON=false`）之對照；`BNB_AUTO_REGISTER` 與 `BNB_MIN_PASSWORD_LEN=1` 逐行補 WARNING；重複的 `BNB_CHARGE_URL` 兩行註解合併為單一正規行（內容不變）。行為與鍵集合不變（`Docker parity` 測試斷言的 `BNB_ORPHAN_REAP_INTERVAL_MS=15000` 與 `falls back to default ".."` 均未動）。
+- **全庫再複核（結果：零新缺陷；零 src/test 行為變更）**：
+  - **shell-out／動態碼面**：`child_process`／`spawn`／`exec*`／`eval`／`new Function` 呼叫點 **0**（命中僅為 `spawnCount` 變數名）；`writeFileSync` 僅 `tools/adminCli.ts`／`tools/makeMultisvr.ts` 明確 outPath（離線工具、非線纜可達）。
+  - **注入面**：SQL 字串插值僅 2 處且皆有防線（`busy_timeout` clamp 100..60000；adminCli `stats` 表名 `/^[A-Za-z_][A-Za-z0-9_]*$/`）；`new RegExp` 僅 `compileChatFilter`（≤512 terms／≤32 KiB／escaped alternation）且全部 filter 輸入先 strip+slice。
+  - **後綴非空斷言**：`.get(...)!` 型 **0** 命中；~200 處 `x[i]!` 皆陣列索引已知界限慣用（`noUncheckedIndexedAccess` 必要）——抽樣覆核 `net/session.ts:251`、`crypto/packSubformats.ts:215`（regex capture groups）皆安全。
+  - **定時器**：23 處 `setTimeout/setInterval` 全數有 try/catch；UDP sweep／orphan／idle／maintenance 均 `unref()`，match/bomb timer 綁房間生命週期並 teardown 清除。
+  - **指標/日誌**：無 password/token/authKey 落盤；Prometheus 僅固定 `service` 標籤（無 PII／無基數爆炸）——維持前輪結論。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **468 pass／0 fail／2,330,974 expects／13 檔**（~85 s）；`bun audit` **0 漏洞／28 packages**；文件完整性機器檢核見本條目末段。
+- **變更檔案**：`server/Dockerfile`、`server/.env.example`、`README.md`、`server/README.md`、`docs/inventory/MAINTENANCE_LOG.md`、`docs/inventory/I_ENV_LIMITS.md`。**協定、DB、src、tests 全數未動**。
+- **文件完整性（第十二輪機器檢核）**：tracked md **34 檔**；重寫連結稽核腳本（`git ls-files '*.md'`、跳過 code span／fenced block、相對路徑存在性＋錨點逐一比對）實測：**359 條相對連結（341 條含路徑／227 條含錨點／其中 209 條兼具）、0 斷鏈**。註：此口徑（唯一連結 union）與第十一輪「131 檔案＋226 錨點＝357」的計數法不同（該法為「含路徑者計一次＋含錨點者計一次」之類加總），本輪不強行對齊歷史口徑，兩套數字皆以「0 斷鏈」為共同結論。
+- **誠實聲明**：Docker daemon 未實跑（探針腳本級驗證：12/10 與本輪各一次）；Windows CA.exe 未實機驗證；官方營運資料為重建/示範；無 LICENSE——皆維持不變。
+
 ## 文件維護紀錄（2026-12-13 第十一輪：TW v34 選服對話框 MustMatchCommunity 公告根因修復——S→C 10 容量／社群 `u16` 欄位錯位）
 - **觸發**：使用者貼出 TW v34 選服畫面截圖——自由 tab（黃色 `ChannelExplain1` 橫幅＝「無差別頻道，任何人都可以自由的進入。」）列出自由頻道 1／自由頻道 2／激戰頻道 1，點進頻道時彈出公告「只有屬於同一個頻道才能進入喔！」（`MustMatchCommunity`，按鈕「關閉」）。判讀並處理該公告是否為伺服器實作缺陷。
 - **根因（CA.exe decompile 靜態確認）**：`sub_65CCC7`（`SmartStream` 解析）→ `sub_65D2A1`（自臨時表 `dword_8D275C` 逐頻道複製，S→C 10 收到後同路徑）→ `sub_65D144`：wire 位置 2 `u16` → `CChannelInfo+36884`（`sub_4C1229`；選服格人數條 `6×occ/capacity+1`、`occ ≥ capacity` 停用規則、以及 `sub_4C1457` 的 TooManyUser 進入檢查讀此值；佔用數來自 S→C 12 `sub_65D0EF`→`sub_65CFDB`，存 `CChannelInfo+24596`，ctor／`sub_65D144` 初值 −1）；wire 位置 5 `u16` → `CChannelInfo+73748`（受保護值，`sub_4C1255` 讀出，**社群限制**）：`sub_4C1457` 進入檢查僅容許 `(u8)community == 0`（無差別）或 `== sub_662573(玩家社群 byte)`，否則彈 MustMatchCommunity。本服舊編碼於位置 2 送內部 `id`（1..4）、位置 5 送 `maxUsers`（500/300，非 0）——TooManyUser 閘門與人數條以錯誤容量運作，且 MustMatchCommunity 閘門**對所有預設頻道永遠不通過** ⇒ 與截圖一致。Wire 內部 channel id 對選服無意義（C→S 5／S→C 7 用 `selectionGroup`＋同組零起始序號，`sub_65D050` 反查）。

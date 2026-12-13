@@ -136,6 +136,16 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **變更**：`server/src/tools/adminCli.ts`（防禦性檢查＋HELP 註解）＋文件。協定行為不變。
 - **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker 未實跑／無 LICENSE 檔）不變——見下節。
 
+## 現況（2026-12-13，第十二輪 Dockerfile HEALTHCHECK 強化＋.env.example 開發預設警示＋全庫再複核）
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 第十二輪條目）。
+
+- **Dockerfile HEALTHCHECK 修正（真實缺陷，小）**：內嵌 `bun -e` 探針之 `/health` fetch 先前無錯誤處理——當 metrics server 不可達時，fetch 丟出例外、以未捕獲 `TypeError` 終止（Bun 當下仍以 exit 1 判定失敗，但輸出含 stack trace，且依賴未文件化之 crash 退出碼）。已改為 `.catch(() => null)`＋`!r || !r.ok` → clean `process.exit(1)`。**原樣重驗（本次真實實例，2284x 埠段）**：健康實例 exit 0；TCP 關閉 exit 1；UDP probe 關閉 exit 1；metrics 埠關閉 → 修正後 clean exit 1（無 stack trace）。`docker build`/compose 仍不宣稱（sandbox 無 docker daemon）。
+- **`.env.example` 開發預設警示**：檔頭新增「DEVELOPMENT defaults」警示區塊——明示其與 `server/Dockerfile` 生產預設（`MIN_PASSWORD_LEN=8`／Argon2id `19456 KiB`/`2`／auto-register off／beanfun auto-login off／welcome coupon off）之對照；`BNB_AUTO_REGISTER`／`BNB_MIN_PASSWORD_LEN=1` 逐行補 WARNING；合併重複之 `BNB_CHARGE_URL` 註解。**零行為/設定鍵變更**。
+- **全庫再複核（零新缺陷、零 src/test 行為變更）**：無 shell-out／`eval`／`new Function` 呼叫點；`writeFileSync` 僅 admin CLI／`makeMultisvr` 明確 outPath；`compileChatFilter` 已界限（≤512 terms／≤32 KiB／escaped alternation）且所有 filter 輸入先 `stripControlChars`＋長度 slice；SQL 字串插值僅 2 處且皆有白名單/clamp 防線；後綴 `.get(...)!` 型非空斷言 **0** 命中（約 200 處 `x[i]!` 全數落在陣列索引已知界限之型別慣用，`noUncheckedIndexedAccess` 下必要）；定時器 23 處全數有 try/catch（可 unref 者皆 unref）。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **468 pass／0 fail／2,330,974 expects／13 檔**（~85 s）；`bun audit` **0 漏洞／28 packages**；本輪僅變更 `server/Dockerfile`、`server/.env.example`、`README.md`、`server/README.md`、`docs/inventory/MAINTENANCE_LOG.md`、`docs/inventory/I_ENV_LIMITS.md`。
+- **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker daemon 未實跑——僅腳本級驗證／官方營運資料為重建/示範／無 LICENSE 檔）不變——見下節。
+
 ## 現況（2026-12-13，第十一輪 S→C 10 頻道清單 wire 欄位錯位修正）
 
 > 上節戳值保留不動；本節只追加本輪實測現值（第十一輪：使用者回報 TW v34 選服對話框彈出「只有屬於同一個頻道才能進入喔！」（`MustMatchCommunity`）公告——根因為伺服器 S→C 10 頻道清單兩個 `u16` 欄位錯位；詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 第十一輪條目與 [`docs/packets/05_SC_CONNECT_AND_COMMON.md`](docs/packets/05_SC_CONNECT_AND_COMMON.md) 進入檢查鏈說明）。
