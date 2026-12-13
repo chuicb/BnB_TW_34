@@ -2,6 +2,18 @@
 
 > 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 文件維護紀錄（`#147`–`#152`）。本文「本文件」皆指原文（即該索引檔）。
 
+## 文件維護紀錄（2026-12-13 第十七輪：二進位資產逐位複核＋`.ssd` Adler-32/`LoadingChannelInfo` 實解＋catalog 串流 round-trip — 全綠）
+- **觸發**：使用者續令「繼續」。本輪新角度＝**直接對根目錄真實 `.ssd`／`Fx.idx`／`Fx.idd.zip` 做密碼學與結構級覆核**，把先前各輪的「解密實測/CRC」宣告重新跑一次並記錄現值——非紙上對照。
+- **`adminCli inspect-assets --deep`（`assetsDir=..`＝repo root，2.4 s）全綠**：`DeepCrc` **12,351 outer OK（encrypted=576，fail=0）**；`DeepMaps` **570 full OK（fail=0，drops=6,812／fixed=3,852／paths=71／npcs=112／scripts=213 xmlOk=213）**；`minimaps` **570 OK**；`DeepSprites` **11,452 OK（frames=125,857／atlases=94,521；bgr24-rle:9,356，empty:6,241，rgb565-rle:78,924）**；`ogg` **275 OK（pages=5,514）**；`jpeg` **25/25**；`DeepTables` objLeaves **4,239**、mapTiles **973**、itemAttr **105/116**、fixedItems **40**、pack0001 **12 OK（inner=46）**、fonts **5**、ssd **4**；`ObjTables` CharTE **726（6d/720l）**、EmoTE **1,668（5d/1,663l）**；`ShopCheck` 40/40 exact、`MapCheck` 12 server maps 0 missing；`fxAssets: OK (12/12)`。
+- **`.ssd` 檔頭／Adler-32 覆核（本輪重算）**：4 檔皆 `ssi1` magic＋Adler-32 相符——`csysstr.ssd`（fileAdler `0xc240d0ce`／streamHash `0xe734d04f`／rawLen 226,599）、`fxdynimginfo.ssd`（fileAdler `0x74e84256`／streamHash `0x84341a5`／rawLen 281）、`filterstr.ssd`（fileAdler `0x76064a25`／streamHash `0xe496d`／rawLen 410）、`multisvr.ssd`（fileAdler `0xcf451835`／streamHash `0xb99817e0`／rawLen 116）。
+- **`csysstr.ssd` 實解（本輪，閉環第十四輪證據鏈）**：byte offset **44083** 找到 `LoadingChannelInfo`，u32 LE 長度 18，CP950 解碼＝**「頻道連線中請稍候…」**（與實機截圖與 docs 宣告逐字一致）；鄰近交叉驗證：`LobbyButton` → 前往大廳、`LoggedInLoginServer` → 連線中。另：`CA.exe.c:212402` 已對應到字串樣式。
+- **catalog 串流 round-trip**：`encodeMapListStream(12 maps)` → `streamHash 0x1554d7e8`、encodedLen 919，decode 後 hash 完全相同；`encodeItemCatalogStream(40 items)` → `streamHash 0xc63be1de`，round-trip 相同——S→C 206/208 所需的 hash 路徑驗證一致。
+- **設定覆核**：`check-config config.example.json` → `Config OK`（`fxAssets: OK (12/12)`、`shopItems: 42 (+2)`、`packages: 3 bundles / 7 entries`、`quests: 13 (+1)`）。
+- **倉庫衛生**：`.gitattributes`（binary 標記 exe/dll/ssd/idx/idd/zip/fft/bik/asi/des）、`.dockerignore`（排除 node_modules/tests/coverage/data/*.db/.env* 但保留 .env.example）覆核正確；tracked 憑證樣式 0；`bun audit` 0 漏洞／28 packages（第十六輪重跑，本輪無依賴變更不重跑）。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **469 pass／0 fail／2,337,554 expects／13 檔**（本輪無 src／test 變更）；DA:0 維持 **1,371 行／21 檔**。
+- **變更檔案**：`docs/inventory/MAINTENANCE_LOG.md`、`README.md`、`server/README.md`。**零 src／零 test 變更**。
+- **誠實聲明（不變）**：Docker daemon 未實跑（沙箱無 docker CLI）；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範；**不宣稱**「官方二進位已通過消毒驗證」——本輪覆核的是檔案結構/ CRC/ 解碼一致性。
+
 ## 文件維護紀錄（2026-12-13 第十六輪：DA:0 補測（S→C 196 溢出守衛）＋全新活體冒煙 7/7＋供應鏈/機密/鎖檔新鮮複核）
 - **觸發**：使用者再次重申同一四類竭盡式指令。本輪新角度＝**活體冒煙（真實啟動伺服器＋UDP/TCP/HTTP 探測＋SIGTERM 停機）**＋供應鏈機器複核＋DA:0 最後一個可達的小缺口補測——非紙上談兵。
 - **實作（Phase 229，`tests/defensive_branches.test.ts`）**：新增「S→C 196 full inventory overflow guard」——實庫（`GameDatabase(":memory:")`）建帳號、插入 2 件 `custom_text` 33,000 字元之物品（各 est 66,024 B），以假 world/session（`db`＋捕獲 `logger.warn`＋捕獲 `send`）驅動 `sendFullInventory()`，斷言：① 恰好 1 個 S→C 196 封包；② 恰好 1 次 `inventory.truncated` warn（`total > sent`、`sent > 0`）；③ 封包內 itemCnt 與 warn 之 `sent` 一致。**效果**：`handlers/inventorySync.ts` 之 DA:0 6 行**全覆蓋**；測試總數 **468→469**、expects **2,337,545→2,337,554**；DA:0 全量 **1,378→1,371 行／21 檔**（協定層防禦臂 525→519）。

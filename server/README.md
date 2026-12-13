@@ -21,6 +21,7 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
 | [Verification status (2026-12-13 thirteenth round built-in shop catalog rebuild)](#verification-status-2026-12-13-thirteenth-round-built-in-shop-catalog-rebuild) | 第十三輪（商城目錄重建擴充） |
 | [Verification status (2026-12-13 fourteenth round loading-channel-info fix)](#verification-status-2026-12-13-fourteenth-round-loading-channel-info-fix) | 第十四輪（實機登入後 LoadingChannelInfo 根因修復） |
 | [Verification status (2026-12-13 sixteenth round live smoke and DA:0 top-up test)](#verification-status-2026-12-13-sixteenth-round-live-smoke-and-da0-top-up-test) | 第十六輪（DA:0 補測＋活體冒煙 7/7／供應鏈複核） |
+| [Verification status (2026-12-13 seventeenth round real-asset bitwise re-verification)](#verification-status-2026-12-13-seventeenth-round-real-asset-bitwise-re-verification) | 第十七輪（真實 `.ssd`／`Fx` 覆核——CRC 12,351／570 地圖／LoadingChannelInfo 實解） |
 | [Generating a Local `multisvr.ssd`](#generating-a-local-multisvrssd) | 多伺服器端點檔再生方式 |
 | [Environment Variables](#environment-variables) | 全部 `BNB_*` 變數與預設值（Docker 覆蓋標注） |
 | [Docker Deployment](#docker-deployment) | 非 root／read-only／cap_drop 部署 |
@@ -473,6 +474,28 @@ bun run start       # Launch all 6 services
 - **Still true (unchanged)**: no Windows `CA.exe` run; Docker daemon unavailable (not claimed);
   official shop catalog/prices **never shipped with the client** — names/prices above are
   reconstruction/demo values; no LICENSE file.
+
+### Verification status (2026-12-13 seventeenth round real-asset bitwise re-verification)
+
+- **`inspect-assets --deep` (assetsDir = repo root, ~2.4 s): all green** — DeepCrc **12,351 outer OK**
+  (576 encrypted, fail=0); DeepMaps **570 OK** (drops 6,812 / fixed 3,852 / paths 71 / npcs 112 /
+  scripts 213 xmlOk=213, fail=0), minimaps 570 OK; DeepSprites **11,452 OK** (frames 125,857,
+  atlases 94,521); OGG 275 OK (pages 5,514); JPEG 25/25; DeepTables objLeaves 4,239, mapTiles 973,
+  itemAttr 105/116, fixedItems 40, pack0001 **12 OK (inner=46)**, fonts 5, ssd 4; MapCheck 12 server
+  maps 0 missing; ShopCheck 40/40 exact; fxAssets OK (12/12).
+- **`.ssd` re-verification (recomputed this round)**: all four files pass `ssi1` magic + Adler-32 —
+  `csysstr.ssd` fileAdler `0xc240d0ce` / streamHash `0xe734d04f`; `fxdynimginfo.ssd` `0x74e84256` /
+  `0x84341a5`; `filterstr.ssd` `0x76064a25` / `0xe496d`; `multisvr.ssd` `0xcf451835` / `0xb99817e0`.
+- **`csysstr.ssd` decode (closing the 14th-round evidence chain)**: `LoadingChannelInfo` at byte
+  offset **44083**, u32-LE length 18, CP950 decodes to **「頻道連線中請稍候…」** (exactly the string on
+  the real client); neighbour keys: `LobbyButton` → 前往大廳, `LoggedInLoginServer` → 連線中.
+- **Stream round-trip**: `mapListStream` (12 maps, hash `0x1554d7e8`) and `itemCatalogStream`
+  (40 items, hash `0xc63be1de`) — encode→decode streamHash identical.
+- `check-config config.example.json` → `Config OK` (`fxAssets: OK (12/12)`).
+- **Zero src / zero test changes**; `bun test` **469 pass / 2,337,554 expects** (16th-round value).
+- **Honesty (unchanged)**: Docker daemon not run (no docker CLI in sandbox); Windows CA.exe not
+  click-tested; no LICENSE file; official operations data is reconstruction/demo; no claim of
+  "sanitizing the official binaries" — this round verified structural/CRC/decode consistency only.
 
 ### Verification status (2026-12-13 sixteenth round live smoke and DA:0 top-up test)
 
