@@ -2,6 +2,21 @@
 
 > 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 文件維護紀錄（`#147`–`#152`）。本文「本文件」皆指原文（即該索引檔）。
 
+## 文件維護紀錄（2026-12-13 實機登入「傳輸中」遮罩卡死 → `ErrBadNetwork` 根因修復；S→C 11 主動送出）
+
+- **實機回報**（3 張真實 CA.exe 截圖）：1P 登入畫面按「確認」後，「傳輸中」（`Dlg_LO-Wait`）遮罩倒數卡住（畫面 05→07），逾時後彈出「**公告：網路連線狀態不穩定**」並留在登入畫面；帳號在私服上可登入、TCP 握手與 `S→C 4` 皆正常送達。
+- **根因裁定（源碼逐行，TW v34 `nation=8`）**：客戶端全鏈路探測／`S→C 5`／`C→S 365` 皆 `HasFlag(25)`（`sub_6550AD`，TW 旗標集不含 25）閘控——遮罩**不依賴 UDP**；逾時訊息對照 `csysstr.ssd` 實測解密：顯示文字「網路連線狀態不穩定」＝ **`ErrBadNetwork`**（`case 5`：逾時且遮罩 `state != 1`）；`ErrNoUDP`＝「無法完成UDP設定」（`case 4`：遮罩 `state == 1` 逾時，本案未達）。遮罩狀態機（`sub_5D2D3C` → `sub_489587` 建罩、`sub_4894A8` 歸零 state、`sub_5D5042` 成功路徑呼叫 `sub_489435` state `0→2`、`CWaitForLoginDlg::sub_4894E5` 每幀 `>300 ms` 將 `1→3` 並 `vtable+152(this, 3)` 關罩）：
+  - `S→C 4`（`result=0`）→ `sub_5D346B` → `sub_489435(this+1508)`（state `0→2`）；
+  - **`S→C 11`（`sub_5D3AB8`）尾部 `if (this[1712]) sub_489452(this+1508)`（state `2→1`；`this+1712` 為登入中旗標，僅登入遮罩開啟時為 1）**；
+  - 遮罩 tick（>300 ms）→ `sub_48946F`（`1→3`）→ `vtable+152(this, 3)` → `CLoginStage` `case 3` → `sub_5D22BF` 進選服畫面。
+  私服此前**從未送出 `S→C 11`**（全域 grep 零命中），遮罩恆卡在 `state==2`，20 s 後（TW `sub_655101(4)==0` → `2000×10 ms`）走 `call(this, 5)` → `case 5` → `ErrBadNetwork`。截圖訊息與 state `!=1` 路徑完全吻合。
+- **`sub_655101` 定案**：`CA.exe` 原始位元組（RVA `0x255101`）＝ `e9 51 ff ff ff` ＝ **`jmp sub_655057`**（`RVA 0x255057`），故 `sub_655101(n) ≡ sub_655057(n) ≡ ((n & nation) != 0)`（`nation=8`：`sub_655101(1)==0`→無 `+684` 附加 byte；`sub_655101(4)==0`→20 s 逾時；`sub_655101(8)!=0`→讀 `badgeDefCount`）；`sub_655106 = !test`。`sub_6550AD`＝`std::map<int,int>` 查找（TW 35 鍵），`sub_655057`＝nation bitmask 測試。
+- **`S→C 4` 線路佈局複核**（`sub_5D5042` → `sub_5D346B`，逐行核對 `CA.exe.c`）：`u8 result(0)` → `u16`（`sub_66318F`→`+512`，本私服寫 `1`，非 0）→ `u8 playerCount`（對照 `sub_66249E(dword_8D1810)`）→ 每位玩家 `u32 f1、u32 f2、u16 f3、u16 f4、u32 f5、u32 f6=authKey、str nickname、u8 f8、str accountName、u32 f10、u8 f11、u16 f12=level、u8 f13` →（TW `HasFlag(30)`）`u16 guildState + u16 guildGrade` → `u32 guildId、u8、u8、u32、u8` → `u8 +288、u8 +292、u8 +356、u8 +368、u16 +512` → `u8 +680`（TW 不讀 `+684`）→ `u32 badgeDefCount`（`sub_6550AD(8)`，TW=啟）。本私服 `handleLoginAuth` 送出佈局與客戶端逐 byte 對齊（`tsc`＋ Phase 49 / `loginAndEnterChannel` 雙路線 `S→C 4` 解碼斷言全數通過）。
+- **修復**：`handleLoginAuth` 成功路徑於 `S→C 4` 之後、`sendServerList`（`S→C 10/12`）之前**主動送出 `S→C 11`**：`SmartStream` 內容 `str ""`（空公告）＋ `u16×3=0`＋ `u8 mode=0`＋ `u16 linkCount=0`＋ `u16 trailing=0`（`sub_5D3AB8` 逐欄對應：`str`→`sub_724C30`、`u16×3`→`sub_62790D(dword_8D2070,…)`、`u8 mode`（0 跳過 mode 1/2 分支）、`u16 linkCount`（0 跳過連結迴圈）、尾 `u16`（讀即棄））；封包層 `PacketWriter.withOpcode(11, 3)` ＋ `w.smartStream(...)`（`u32 len` + raw，Mode 3 XOR 幀）。空公告不向客戶端顯示任何內容，僅驅動遮罩 `2→1`。
+- **UDP 考察（全套）**：登入遮罩、探測（`op5`／`C→S 365`／`S→C 5`）、`loginPort+1` probe responder、Relay、`S→C 137/369`、`S→C 322/326`（`HasFlag(25)` 共用尾段 `sub_5CAF16`）——TW v34 全部無感（probe responder 已於 `#152` 實作並測試，TW 為 dormant-but-correct）。本輪未改任何 UDP 行為；`08_UDP_P2P_AND_SYNC.md` 不變。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **452 pass／0 fail／2,330,357 expects／12 檔**；`Phase 49`（inline 登入）與 `loginAndEnterChannel` 皆改為先消費並**完整解碼斷言** `S→C 11`（`decodeSmartStream`＋`SmartStreamReader`：`str ""`、`u16×3=0`、`u8 0`、`u16 linkCount=0`、`u16 trailing=0`、`remaining===0`）再 `waitOpcode(10/12)`；既有斷言零削弱。註：**本輪無法在此環境實跑真實客戶端**——正確性依據為源碼逐行對齊＋實機截圖錯誤訊息對照（`ErrBadNetwork`＝`case 5` 逾時路徑）；使用者需在真實客戶端上確認登入可進入選服畫面。
+- **文件同步**：`docs/packets/05_SC_CONNECT_AND_COMMON.md`（`S→C 4` 成功段補充 `S→C 11` 說明與遮罩狀態機；op11 列補「伺服器登入成功主動送出」）、`docs/packets/02_SHARED_STRUCTS.md`（op11 列同步）。
+
 ## 文件維護紀錄（2026-12-12 md 重組＋server import 值循環清零；`d886fb8`／`8633efc`）
 
 - **範圍**：全庫 md 複核與整理（連結／孤立／空白行／標題層級／CJK 長行機械對帳）＋server 模組結構重構。**零行為變更；測試檔零變更；歷史戳記／版本／數值一字不改**（

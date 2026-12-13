@@ -416,7 +416,7 @@ str lastLoginOrNote;
 | `1` | `sub_660D5A` | 是（`0`=無需更新，TW 為單流） | `multisvr.ssd` 登入伺服器端點表（**非** `filterstr.ssd`！） |
 | `2` | `sub_65814A` | 是（`1`=後接 stream） | `csysstr.ssd` UI 系統字串表 |
 | `10` | `sub_65CE39` | 是（`1`=後接 stream） | 伺服器／頻道清單表 |
-| `11` | `sub_5D3AB8` | 否（直接 stream） | 登入頁公告／活動視窗 |
+| `11` | `sub_5D3AB8` | 否（直接 stream） | 登入頁公告／活動視窗；伺服器於登入成功時主動送出（見 `05_SC_CONNECT_AND_COMMON.md`） |
 | `51` | `sub_64F1EA` | 是（`1`=後接 stream） | `filterstr.ssd` 髒話／敏感字過濾表 |
 | `61, 64` | `sub_61D6AF` → `61C007` | 否（直接 stream） | 商品主目錄（`FxItem`：`u16 count` + `count × (u32 itemId[+8], u8 cat[+20], str resKey[+32], u32 attr1[+56], u32 attr2[+68], u32 qty[+80], str dispName[+92], u16 minLv[+116], u8 cur[+140], u8 marketable[+168])`；`cat=34` 檢 `+56==0\|1`、`cat=10` 檢 `+68∈{1,4,6,7}`、`cat=20` 檢 `+68∈{0,1}`） |
 | `65` | `sub_4DB594` → `6182B2` | 否 | `fxstock.ini` 商場庫存／分類表（對應 `C→S 280`；`u16 count` + `count × ShopItem(sub_60C05D)`，經 `sub_60C3AB` → `sub_60B8BE`［主分頁 `0..4,6`］+ `sub_60B9BE`［子分頁］分入 `shelf[2]`［`0=Cash, 1=Lucci`，子陣列大小 `[8,3,5,7,7]`，`sub_617DFD`］） |

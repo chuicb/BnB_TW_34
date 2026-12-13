@@ -93,6 +93,12 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
     }
     ```
     成功後客戶端自動送出 **`C→S 9`**（請求伺服器清單）。
+    **伺服器亦會主動送出 `S→C 11`（登入公告，TW 為空公告）**——這是 `Dlg_LO-Wait`（「傳輸中」）
+    遮罩關閉的必要封包：`S→C 4` 使遮罩 state `0→2`（`sub_489435`），`S→C 11` 使 `2→1`
+    （`sub_5D3AB8` 尾部 `if (this[1712]) sub_489452`），每幀 tick（`CWaitForLoginDlg::sub_4894E5`，
+    >300 ms）再使 `1→3` 並關閉遮罩（result `3` → `CLoginStage` `case 3`）。未送 `S→C 11` 時遮罩恆卡在
+    `state==2`，20 s（TW，`sub_655101(4)==0`）逾時後走 `call(this, 5)` → `case 5` → `ErrBadNetwork`
+    （`網路連線狀態不穩定`）。
   - **非 `0` = 登入失敗**（對應 `csysstr.ssd`）：
     - 帳密錯誤 → `"ErrLoginNotRegistered"`
     - 已在線 → `"ErrLoginAlready"`（詢問是否踢下線，確認後送 `C→S 10`）
@@ -121,7 +127,7 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 |---|---|---|---|---|---|
 | `9` | `0x0009` | CStage | `sub_4DAA8D` → `sub_65879D` | `u32 offset` | **伺服器要求上傳客戶端崩潰傾印**：客戶端讀取 `<WindowsDir>\Crash_CA.dmp` 自 `offset` 起最多 `0x3E80` bytes，以 **C→S 8**（`u32 1`, `u32 size`, raw bytes）回傳；送完即 `DeleteFileA` 刪除傾印檔（`sub_65879D` L533739） |
 | `10` | `0x000A` | CStage | `sub_65D2A1` → `65CE39` | `u8 needUpdate`, *`[if != 0: SmartStream]`* | **伺服器／頻道清單**（後呼 `sub_661200`） |
-| `11` | `0x000B` | Login | `sub_5D3AB8` | `SmartStream`（內含 `str, u16, u16, u16, u8 mode, ...`） | 登入畫面公告／活動資訊 |
+| `11` | `0x000B` | Login | `sub_5D3AB8` | `SmartStream`（內含 `str, u16, u16, u16, u8 mode, ...`） | 登入畫面公告／活動資訊；**伺服器於登入成功時主動送出**（空公告：`str ""`、`u16×3=0`、`u8 mode=0`、`u16 linkCount=0`、`u16 trailing=0`；無前導 `u8`），驅動 `Dlg_LO-Wait` 遮罩 `state 2→1` 以關閉登入「傳輸中」視窗 |
 | `12` | `0x000C` | CStage / Login / SelectServer / Square | `65D0EF`, `5D24FD`, `5D7499`, `5E9BA6` | `u16 channelCount`, `channelCount × u16 userCount` | **各頻道即時在線人數更新** |
 | `13` | `0x000D` | CStage (`+192`) | `4DB6BE` / `4E31A0` | `u8 flag17` *(TW=啟)*, `u8 flag23` *(TW=啟)*, `u8 chFlagA`, `u8 chFlagB` | 頻道功能開關（轉蛋／市集／狀態） |
 

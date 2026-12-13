@@ -41,6 +41,7 @@ import { hasUnencodableCp950 } from "../codec/cp950.ts";
 import { normIp } from "../util/net.ts";
 import { sendSystemNotice } from "./common.ts";
 import { sanitizeTwV34CharId } from "../codec/clientLimits.ts";
+import { SmartStreamWriter } from "../codec/smartStream.ts";
 import { sendRoomListPage } from "./lobby.ts";
 import { leaveCurrentRoom } from "./room.ts";
 import { abortIncomingCoupleProposals } from "./social.ts";
@@ -472,7 +473,39 @@ export async function handleLoginAuth(
   w.u32(0); // badgeDefCount = 0 (no badges defined)
   session.send(w);
 
+  // S->C 11: login-announcement SmartStream — MUST follow S->C 4 so the client's
+  // "傳輸中" (Dlg_LO-Wait) modal can advance mask state 2 -> 1 and close cleanly.
+  sendLoginNotice(session);
+
   sendServerList(world, session, true);
+}
+
+/**
+ * S->C 11 (sub_5D3AB8): login-screen announcement ("登入公告") — REQUIRED for the real CA.exe TW v34 login flow.
+ * After the user confirms login the client shows the "傳輸中" (Dlg_LO-Wait) modal and blocks in a message loop
+ * (CPacketHandler vtable+132, entered from sub_5D2D3C with flag stage+1712=1). The mask advances only when,
+ * during that modal, packets arrive:
+ *   S->C 4 (result=0) -> sub_5D346B -> sub_489435 (mask state 0 -> 2)
+ *   S->C 11           -> sub_5D3AB8 -> sub_489452 (mask state 2 -> 1, only while flag 1712 != 0)
+ *   CWaitForLoginDlg::sub_4894E5 per-frame (>300 ms later): sub_48946F (state 1 -> 3) -> call(this, 3)
+ * Without S->C 11 the modal always ends in the 20 s / 120 s timeout (state != 1 -> call(this, 5)) and the
+ * client shows ErrBadNetwork ("網路連線狀態不穩定", csysstr.ssd "ErrBadNetwork" @ 0x6046).
+ * Payload (SmartStream raw, then R_stream framing): str title (strcpy_s into fixed 0x200 buffer via sub_62790D),
+ * u16, u16, u16, u8 mode (0 = no bitmap/button follow-up), u16 linkCount (0), u16 trailing. Empty title / zeros
+ * are fully valid and display nothing. Any content present is stored but never blocks the modal.
+ */
+function sendLoginNotice(session: ClientSession): void {
+  const notice = new SmartStreamWriter(32);
+  notice.str(""); // title — empty announcement (no content configured)
+  notice.u16(0); // app+1424 (sub_62790D)
+  notice.u16(0); // app+1428
+  notice.u16(0); // app+1432
+  notice.u8(0); // mode 0 (sub_5D3AB8: no str/str image sequence, no u16 for mode 2)
+  notice.u16(0); // linkCount (no link entries: sub_5D3AB8 skips the u8,u8,str loop entirely)
+  notice.u16(0); // trailing u16 (last read in sub_5D3AB8)
+  const w = PacketWriter.withOpcode(11, 3);
+  w.smartStream(notice.finish().encoded);
+  session.send(w);
 }
 
 /** sub_5D5042: 1=ErrLoginNotRegistered, 2=ErrLoginAlready, 3=ErrLoginUnknown. */

@@ -412,6 +412,20 @@ async function loginAndEnterChannel(
   expect(players.length).toBe(1);
   const { authKey, nickname } = players[0]!;
 
+  // S->C 11 (sub_5D3AB8, "登入公告"): closes the client's Dlg_LO-Wait "傳輸中" modal.
+  const p11 = await lc.waitOpcode(11);
+  const noticeStream = decodeSmartStream(p11.reader.smartStream());
+  expect(p11.reader.remaining).toBe(0);
+  const nsr = new SmartStreamReader(noticeStream.raw);
+  expect(nsr.str()).toBe("");
+  expect(nsr.u16()).toBe(0);
+  expect(nsr.u16()).toBe(0);
+  expect(nsr.u16()).toBe(0);
+  expect(nsr.u8()).toBe(0);
+  expect(nsr.u16()).toBe(0);
+  expect(nsr.u16()).toBe(0);
+  expect(nsr.remaining).toBe(0);
+
   // S->C 10 (sub_65CE39): u8 needUpdate + direct SmartStream (NO u32 ver!)
   const p10 = await lc.waitOpcode(10);
   expect(p10.reader.u8()).toBe(1);
@@ -12717,6 +12731,20 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         lcAuth.u32(ipv4ToHostU32("127.0.0.1"));
         loginOnlyCli.send(lcAuth);
         await loginOnlyCli.waitOpcode(4);
+        // S->C 11 (sub_5D3AB8, "登入公告"): advances the client's Dlg_LO-Wait mask
+        // state 2 -> 1 so the login modal closes (TW v34 real-client requirement).
+        const p11Notice = await loginOnlyCli.waitOpcode(11);
+        const noticeStream = decodeSmartStream(p11Notice.reader.smartStream());
+        expect(p11Notice.reader.remaining).toBe(0);
+        const nsr = new SmartStreamReader(noticeStream.raw);
+        expect(nsr.str()).toBe(""); // empty announcement (no content configured)
+        expect(nsr.u16()).toBe(0); // app+1424 (sub_62790D)
+        expect(nsr.u16()).toBe(0); // app+1428
+        expect(nsr.u16()).toBe(0); // app+1432
+        expect(nsr.u8()).toBe(0); // mode 0
+        expect(nsr.u16()).toBe(0); // linkCount 0
+        expect(nsr.u16()).toBe(0); // trailing u16
+        expect(nsr.remaining).toBe(0);
         await loginOnlyCli.waitOpcode(10);
         await loginOnlyCli.waitOpcode(12);
 
