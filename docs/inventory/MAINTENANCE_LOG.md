@@ -14,7 +14,8 @@
 - **SSRF／檔案寫入面**：`fetch(` 僅出現於 smokeProbe（本機 metrics 自測）與伺服器端 incoming metrics handler；無對外請求路徑；檔案寫入全部位於 offline `adminCli`（操作員顯式指定路徑）與 DB 目錄建立（`mkdirSync recursive`＋`chmodSync` 0600）；請求路徑零檔案寫入。
 - **儲存庫完整性**：`git fsck --full` **乾淨**（無 dangling/corrupt 輸出）；`git ls-files -s` 無 `100755` 可執行檔；`.gitignore` 覆蓋 `node_modules/`、`*.db*`、`.env`、`config.json`、`coverage/`；`.gitattributes` binary 標記齊全（第十七輪確認）。
 - **無硬編碼公網 IP**：`src/` 唯一非私網樣式為 `makeMultisvr.ts` 用法範例 `10.0.0.1`（RFC1918，文件示意用途，非真實端點）。
-- **驗證（全新實跑）**：本輪零 src／零 test 變更；`bun test` **469 pass／0 fail／2,337,554 expects／13 檔**（第十七輪回填後於本機同版本再跑值一致）；DA:0 維持 **1,371 行／21 檔**。
+- **驗證（全新實跑）**：本輪零 src／零 test 變更；`bun test` **469 pass／0 fail／2,337,554 expects／13 檔**（入庫前於本機重跑值一致）；`tsc --noEmit` 0 錯誤；DA:0 維持 **1,371 行／21 檔**。
+- **入庫**：commit `ed70ac8` 已推送至 `arena/4d7fcb9c-bnb-tw-34`；CI run `49118421140` **success**。
 - **變更檔案**：`docs/inventory/MAINTENANCE_LOG.md`、`README.md`、`server/README.md`。**零 src／零 test 變更**。
 - **誠實聲明（不變）**：Docker daemon 未實跑（沙箱無 docker CLI）；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範；官方二進位「消毒驗證」不宣稱——本輪稽核的是**程式碼/歷史/供應鏈的攻擊面**，非二進位消毒。
 

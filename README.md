@@ -178,7 +178,8 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **CI/供應鏈**：`permissions: contents: read`、actions pin 至完整 commit SHA、`persist-credentials: false`、`--frozen-lockfile`；runtime 依賴僅 `iconv-lite`（零傳遞依賴）；`bun.lock` 全帶 sha512 integrity；`bun install --frozen-lockfile` 重裝 8 packages OK；`bun audit` **0 漏洞**。
 - **容器**：Dockerfile non-root `bun`＋production argon2 baseline；compose `read_only`＋`cap_drop ALL`＋`no-new-privileges`＋tmpfs `noexec`＋資產唯讀掛載。
 - **SSRF/檔案寫入面**：`fetch(` 僅用於本機 metrics 自測與 incoming handler；檔案寫入僅 offline `adminCli`＋DB 目錄；請求路徑零寫入；`git fsck --full` 乾淨；無 `100755` tracked 檔；無硬編碼公網 IP。
-- **零 src／零 test 變更**；`bun test` **469 pass／2,337,554 expects**。
+- **零 src／零 test 變更**；`bun test` **469 pass／0 fail／2,337,554 expects**（入庫前本機重跑值一致）。
+- **入庫**：commit `ed70ac8` 已推送；CI run `49118421140` **success**。
 - **不變**：Docker daemon 未實跑；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範。
 
 ## 現況（2026-12-13，第十七輪 真實資產逐位複核）

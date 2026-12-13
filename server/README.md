@@ -506,8 +506,9 @@ bun run start       # Launch all 6 services
 - **Repo integrity**: `git fsck --full` **clean**; no `100755` tracked files; `.gitignore` covers
   `node_modules/`, `*.db*`, `.env`, `config.json`, `coverage/`; no hard-coded public IPs
   (`10.0.0.1` in `makeMultisvr.ts` is an RFC1918 doc example).
-- **Zero src / zero test changes**; `bun test` **469 pass / 0 fail / 2,337,554 expects** (values
-  unchanged from the 16th/17th round); DA:0 stays at **1,371 lines / 21 files**.
+- **Zero src / zero test changes**; `bun test` **469 pass / 0 fail / 2,337,554 expects** — re-run
+  locally before commit: identical result; `tsc --noEmit` clean; DA:0 stays at **1,371 lines / 21 files**.
+- **Landed**: commit `ed70ac8` pushed; CI run `49118421140` **success**.
 - **Honesty (unchanged)**: Docker daemon not run (no docker CLI); Windows CA.exe not click-tested;
   no LICENSE; official operations data is reconstruction/demo; no claim of sanitizing the official
   binaries — this round audited the **attack surface of code/history/supply chain**, not the binaries.
