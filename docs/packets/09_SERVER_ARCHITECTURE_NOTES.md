@@ -36,7 +36,7 @@
 > `codec/{cp950,packet,smartStream,structs}.ts`、`data/{catalogs,externalConfig}.ts`、
 > `db/{schema.sql,database.ts}`、`net/{session,udp}.ts`、`state/world.ts`、
 > `handlers/{router,login,lobby,common,room,game,shop,social,market,square}.ts`（`235` C→S `case`（
-> `router.ts`）/ `189` 個唯一靜態字面量 `withOpcode(N)`（S→C 實送共 **199** 個，另含 11 個變數 opcode 呼叫點：`login.ts`
+> `router.ts`）/ `194` 個唯一靜態字面量 `withOpcode(N)`（含 smokeProbe 之 C→S `0`，S→C 計 193 個；S→C 實送共 **204** 個，另含 11 個變數 opcode 呼叫點：`login.ts`
 > syncTable `192/2/1/51`、`social.ts` `301/302`、`square.ts` `344/345`、`session.ts` sendEmpty
 > `48/70/316`），含 `CShopStageNew` 離商場 `S→C 100` stage `11/12/16/17/18` 回房路由）、
 > `tools/{adminCli,makeMultisvr,smokeProbe}.ts`（44 項 WAL 離線／線上管理指令含嚴格 `--flag` 驗證、

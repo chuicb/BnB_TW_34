@@ -2,6 +2,19 @@
 
 > 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 文件維護紀錄（`#147`–`#152`）。本文「本文件」皆指原文（即該索引檔）。
 
+## 文件維護紀錄（2026-12-13 第十九輪：四類竭盡交叉對帳 — S→C 199→204／132→127 勘誤＋ItemAttr 105/116 全解＋Phase 230 鎖定）
+- **觸發**：使用者續令「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分——竭盡所能把它們全都徹底弄清楚並仔細實作完整——完畢後再確認是否真的完整且無誤無疑慮並做整理」。本輪新角度＝**以程式逐項比對文件宣稱與程式實況**（先前各輪多為人工口徑）。
+- **A 類（NO-OP 33）機器重驗**：`router.ts` `case` 共 **235**（`case N:` 全掃描去重）——與文件口徑 **235＝235** 精確相等 ✓；未識別 opcode 僅寫 debug log（`packet.unhandled`）不變。
+- **B 類（刻意不發送 S→C）勘誤——真實文件漂移，非行為變更**：多處「實送 **199**」／「不送 **132**」為第六輪前口徑。本輪以程式重算：`withOpcode(N)` 唯一字面值 **194**（含 smokeProbe C→S `0`；S→C 193）＋ 11 個變數呼叫點（`login.ts` syncTable `192/2/1/51`、`social.ts` `301/302`、`square.ts` sendDominoError `344/345`、`session.ts` sendEmpty `48/70/316`）＝ **204**；`emitted ∩ unused-54 = {35,36,37,197}` ✓（與文件宣稱逐字相等）；documented（`1..381` 扣 50 條零 dispatch 空號）＝ **331**；`documented − emitted` ＝ **127**（精確數值清單已寫入 `B_SC_NOT_SENT.md`，分類為 TW 停用旗標／KR-CN 專用／僅客戶端本地邏輯／SSO 金流依賴——全部有 dispatch 或 compat 註記支撐，非缺陷）。已同步：`packets/00_INDEX`（199→204）、`packets/09_SERVER_ARCHITECTURE_NOTES`（189／199→194／204）、`SERVER_AUDIT` 現行區、`EXHAUSTIVE_INVENTORY` 索引（132→127）、`B_SC_NOT_SENT.md`（全文重寫，含機器產生之 127 清單）、`SUMMARY.md`（132→127＋TS 37,413→37,767）、`server/README.md`（**199 distinct → 204 distinct**；e2e 期望值同步）。歷史戳記一律不改寫（第六輪及以前之 188/189/199/132/1,371 等數值為當時快照，保留）。
+- **Phase 230 新增守衛**（`tests/protocol_inventory.test.ts`）：機器重算並凍結——emitted **204**（193 字面＋11 變數，反向斷言兩集合不交叉）、documented **331**、`notSent` **127**（完整 127 數值清單凍結）、`emitted ∩ unused-54 = {35,36,37,197}`、負向控制 ×8（op 0／999／382／202／335／136…）。日後任何 opcode 增刪或文件漂移即測試紅。protocol_inventory 現 **23 pass／1,153 expects**。
+- **ItemAttr `105/116` 長期疑慮全解**（`inspect-assets --deep` 長期顯示 `itemAttr=105/116`，先前文件只寫數字不給原因）：本輪以 `export-asset Fx:Attr/ItemAttr --json` 實匯出解析表，逐筆 iconPath 對照 `Fx.idx` byLowerName——缺的恰好是 **`Icon/EventItem00`…`Icon/EventItem10`** 共 **11** 筆（對應 `Item/EventItem00..10`）：官方發布之 Fx pack **本就未附這 11 張事件道具圖示**（ItemAttr 表引用不存在之資源；TW v34 事件期道具）。`fixedItems` 40/40 全數解析；dropOverrides 無影響；伺服器商城為重建/示範、不依賴這 11 筆圖示之呈現。**結論：官方資料事實、非本專案缺陷；不臆造圖示；維持 105/116 並明文註記原因**（新增 `E_CONFIG_DATA_GAPS` row 8 與本條）。
+- **現行值區塊全面同步**（自 2026-12-13 第六輪起未更新，已有漂移）：`EXHAUSTIVE_INVENTORY`／`AUDIT_LOG`／`FINAL_AUDIT_REPORT`／`SERVER_AUDIT`／`SUMMARY`／`README` 快速開始改為——`bun test` **470 pass／0 fail／2,337,788 expects／13 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）**94.64% line（24,242/25,614）／96.55% function（1,373/1,422）／files＝44**；DA:0 **1,372 行／20 檔**；src **37,767 行／45 檔**；test LOC **53,231**（e2e LOC **47,460**）；prom **44 # TYPE**（11 gauge／33 counter）核對 ✓；`EXHAUSTIVE_INVENTORY` §統計總覽 S→C「已發送 204／不送 127」口徑一致。
+- **DA:0 重生測量**：**1,372 行／20 檔**（第十六輪值 1,371 行／21 檔；Δ=+1 行／−1 檔，本輪 src 零變更，量測方差；大宗＝adminCli 367／packSubformats 261／packArchive 131——皆離線工具與防禦臂，非請求路徑；請求路徑主力 handlers 全綠可控）。
+- **測試計數**：全量 **470 pass／0 fail／2,337,788 expects／13 檔**（較第十七/十八輪 +1 test／+234 expects，來源＝Phase 230）；`bun test --coverage --coverage-reporter=lcov` 重生 lcov。
+- **變更檔案**：`tests/protocol_inventory.test.ts`（Phase 230）、`tests/e2e_server.test.ts`（2 處文件期望值 `189`→`194`／`199`→`204`，不刪斷言）、上述 docs 11 檔。**零 src 變更**。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **470 pass／0 fail／2,337,788 expects**；`protocol_inventory` 23 pass。
+- **誠實聲明（不變）**：Docker daemon 未實跑（沙箱無 docker CLI）；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範；ItemAttr 11 筆 icon 為**官方 pack 事實**（不可補、不臆造）。
+
 ## 文件維護紀錄（2026-12-13 第十八輪：安全／供應鏈／git 歷史機密竭盡稽核 — 全綠，零缺陷）
 - **觸發**：使用者續令「繼續」。本輪新角度＝**把焦點移到「攻擊面」**：靜態安全掃描、git 全歷史（181 commits）機密掃描、CI/Dockerfile/docker-compose 供應鏈覆核——不重跑資產稽核，改問「這個 repo 有沒有可利用的東西」。
 - **原始碼靜態掃描（`server/src`，本輪實跑）**：`Math.random` **0 命中**；`eval(`／`new Function` **0 命中**（Phase 204 測試持續鎖定）；`child_process`／`exec*`／`spawn` **0 命中**（`re.exec` 正規式除外）。

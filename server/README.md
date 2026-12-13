@@ -23,6 +23,7 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
 | [Verification status (2026-12-13 sixteenth round live smoke and DA:0 top-up test)](#verification-status-2026-12-13-sixteenth-round-live-smoke-and-da0-top-up-test) | 第十六輪（DA:0 補測＋活體冒煙 7/7／供應鏈複核） |
 | [Verification status (2026-12-13 seventeenth round real-asset bitwise re-verification)](#verification-status-2026-12-13-seventeenth-round-real-asset-bitwise-re-verification) | 第十七輪（真實 `.ssd`／`Fx` 覆核——CRC 12,351／570 地圖／LoadingChannelInfo 實解） |
 | [Verification status (2026-12-13 eighteenth round security and supply-chain audit)](#verification-status-2026-12-13-eighteenth-round-security-and-supply-chain-audit) | 第十八輪（安全/供應鏈/git 歷史竭盡稽核——0 缺陷／0 真憑證） |
+| [Verification status (2026-12-13 nineteenth round four-category cross-reconciliation)](#verification-status-2026-12-13-nineteenth-round-four-category-cross-reconciliation) | 第十九輪（四類竭盡交叉對帳——S→C 204/127 勘誤＋ItemAttr 105/116 全解） |
 | [Generating a Local `multisvr.ssd`](#generating-a-local-multisvrssd) | 多伺服器端點檔再生方式 |
 | [Environment Variables](#environment-variables) | 全部 `BNB_*` 變數與預設值（Docker 覆蓋標注） |
 | [Docker Deployment](#docker-deployment) | 非 root／read-only／cap_drop 部署 |
@@ -99,7 +100,7 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
     12-field `306`, `298/299/301/302/303/304/309/310/311/312/314/315/316`)
 - **Authentic TW v34 Catalog, Reliability & Protocol Coverage**:
   - **235 C→S TCP opcodes** routed (**100% of active TW v34 ops**; the only 7 literal `CSendPacket`
-    opcodes omitted from `CA.exe` are non-TW/disabled: `264`, `312`, `365`, `378`, `385..387`) and **199
+    opcodes omitted from `CA.exe` are non-TW/disabled: `264`, `312`, `365`, `378`, `385..387`) and **204
     distinct S→C opcodes** emitted & verified against `CA.exe`, backed by **18 SQLite tables** (
     `bun:sqlite` WAL + Argon2id passwords via `Bun.password`, with secondary indexes and automatic
     schema migrations)
@@ -475,6 +476,35 @@ bun run start       # Launch all 6 services
 - **Still true (unchanged)**: no Windows `CA.exe` run; Docker daemon unavailable (not claimed);
   official shop catalog/prices **never shipped with the client** — names/prices above are
   reconstruction/demo values; no LICENSE file.
+
+### Verification status (2026-12-13 nineteenth round four-category cross-reconciliation)
+
+- **Trigger**: user instruction to re-cross-check *all* unknown/doubtful/hardcoded/missing parts, resolve them
+  completely, then confirm and organize. This round re-derived every documented count **programmatically**.
+- **C→S (re-verified)**: `router.ts` `case N:` scan → exactly **235**, matching documented口徑 (incl. reserved `CS 119`).
+- **S→C errata (real doc drift, no behavior change)**: several docs still said **199** emitted / **132** documented-not-sent.
+  Recomputed: `withOpcode(N)` unique literals = **194** (incl. smokeProbe's C→S `0`; S→C = 193) + 11 variable dispatch
+  sites (`login.ts` syncTable `192/2/1/51`, `social.ts` `301/302`, `square.ts` sendDominoError `344/345`,
+  `session.ts` sendEmpty `48/70/316`) = **204** emitted; `emitted ∩ unused-54 = {35,36,37,197}` (matches docs exactly);
+  documented = `1..381` − 50 zero client-dispatch slots = **331**; documented-not-sent = **127** (exact list frozen in
+  `docs/inventory/B_SC_NOT_SENT.md`). Synced: `packets/00_INDEX`, `packets/09_SERVER_ARCHITECTURE_NOTES`,
+  `SERVER_AUDIT` current block, `EXHAUSTIVE_INVENTORY` index, `SUMMARY.md`, this file's `**204 distinct S→C opcodes**`;
+  e2e doc-parity assertions updated (`189`→`194`, `199`→`204`) — no assertions removed. Historical stamps unchanged.
+- **Phase 230 (new guard, `protocol_inventory.test.ts`)**: machine-recomputes and freezes emitted=**204**,
+  documented=**331**, notSent=**127** (full list), `emitted ∩ unused-54 = {35,36,37,197}`, plus 8 negative controls —
+  any future opcode/doc drift fails loudly. `protocol_inventory`: **23 pass / 1,153 expects**.
+- **ItemAttr `105/116` (long-standing mystery) explained**: exported `Fx:Attr/ItemAttr` via `export-asset --json` and
+  checked every `iconPath` against `Fx.idx` — the only missing icons are **`Icon/EventItem00`…`Icon/EventItem10`**
+  (11 icons for TW v34 event items, absent from the official `Fx.idx`; the official ItemAttr table references
+  non-shipped resources). `fixedItems` resolve **40/40**; server shop catalog is reconstruction/demo and does not
+  depend on those 11 icons; **not a defect — icons cannot be fabricated**; documented in `E_CONFIG_DATA_GAPS` row 8.
+- **Current values re-synced everywhere (stale since 6th round)**: `bun test` **470 pass / 0 fail / 2,337,788 expects /
+  13 files**; `tsc --noEmit` **0 errors**; lcov regenerated: **94.64% line (24,242/25,614) / 96.55% function
+  (1,373/1,422) / 44 files**; DA:0 **1,372 lines / 20 files**; src LOC **37,767 / 45 files**; test LOC **53,231**
+  (e2e **47,460**); prom **44 `# TYPE`** (11 gauge / 33 counter) — all re-measured this round.
+- **Zero src changes**; only `protocol_inventory.test.ts` (Phase 230) and two e2e doc-parity expectation strings changed.
+- **Honesty (unchanged)**: Docker daemon not run; Windows CA.exe not click-tested; no LICENSE; official operations
+  data is reconstruction/demo; ItemAttr 11 missing icons are an **official pack fact**, not supplementable.
 
 ### Verification status (2026-12-13 eighteenth round security and supply-chain audit)
 

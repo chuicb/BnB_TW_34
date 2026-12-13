@@ -21,7 +21,7 @@
 ```bash
 cd server
 bun install
-bun test            # 469 pass / 0 fail / 2,337,554 expects / 13 檔（2026-12-13 第十六輪實跑值；assert 數會隨文件一致性檢核而變動）
+bun test            # 470 pass / 0 fail / 2,337,788 expects / 13 檔（2026-12-13 第十九輪實跑值；assert 數會隨文件一致性檢核而變動）
 bun run typecheck   # tsc --noEmit（strict）
 bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 ```
@@ -167,6 +167,19 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **測試同步**：`crypto_codec` Phase 38（checked/exactMatches 19→40）、e2e Phase 21/26/34/38/77/214 斷言與硬編碼餘額跟價重算；**468 pass／0 fail／2,331,598 expects／13 檔**（~81 s）；`tsc --noEmit` 0 錯誤。
 - **文件**：`server/README.md` 目錄行同步（40 種＋重建/示範聲明）；`MAINTENANCE_LOG.md` 第十三輪條目（含 ItemAttr 格式修訂說明——先前反推有誤，實測為檔頭 3×int32＋記錄 A×12＋記錄 B×116 恰好消耗 8569 B）。
 - **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker daemon 未實跑／**官方商城價格與描述均為重建/示範值、統一低價**／無 LICENSE 檔）不變——見下節。
+
+## 現況（2026-12-13，第十九輪 四類竭盡交叉對帳 — 204/127 勘誤＋ItemAttr 105/116 全解）
+
+> 上節戳值保留不動；本節只追加本輪新角度（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 第十九輪條目）。
+
+- **觸發**：使用者令「仔細再三交叉確認…盤點…竭盡所能徹底弄清楚並仔細實作完整…完畢後再確認並做整理」。本輪以**程式逐項比對文件宣稱與程式實況**。
+- **C→S 對帳**：`router.ts` `case` **235＝235**（機器重驗相等，含保留 CS 119）。
+- **S→C 勘誤（真實文件漂移）**：多處「實送 **199**」／「刻意不送 **132**」為過期口徑——本輪重算 `withOpcode(N)` 194（含 smokeProbe C→S `0`；S→C 193）＋11 變數呼叫點＝**204**；`emitted ∩ unused-54 = {35,36,37,197}`；documented 331 → 刻意不送＝**127**（精確清單見 [`docs/inventory/B_SC_NOT_SENT.md`](docs/inventory/B_SC_NOT_SENT.md)）。已同步 `00_INDEX`／`09_SERVER_ARCHITECTURE_NOTES`／`SERVER_AUDIT` 現行區／`EXHAUSTIVE_INVENTORY`／`SUMMARY`／`server/README`。歷史戳記一律不改寫。
+- **Phase 230 新增守衛**（`protocol_inventory.test.ts`）：機器重算並凍結 emitted=204／documented=331／notSent=**127**（全清單）＋負向控制——日後 opcode 或文件漂移即紅。
+- **ItemAttr `105/116` 長期疑慮全解**：機器查核 116 筆 icon——缺的恰好是 `Icon/EventItem00..10` 共 11 筆（官方 Fx.idx 未附事件道具圖示；對應 `Item/EventItem00..10`）；fixedItems 40/40 全數解析；伺服器商城為重建/示範、不依賴這 11 筆。**非缺陷、不臆造圖示**。
+- **現行值全面同步**（自第六輪未更新）：`bun test` **470 pass／0 fail／2,337,788 expects／13 檔**；`tsc --noEmit` **0 錯誤**；coverage **94.64% line（24,242/25,614）／96.55% function（1,373/1,422）／files＝44**；DA:0 **1,372 行／20 檔**；src **37,767／45 檔**；test LOC **53,231**（e2e **47,460**）；prom **44 # TYPE**（11 gauge／33 counter）。
+- **零 src／零 test 程式碼變更**（僅 `protocol_inventory.test.ts` 新增 Phase 230 與 e2e 兩處文件期望值改動；斷言未刪改語義）。
+- **不變**：Docker daemon 未實跑；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範。
 
 ## 現況（2026-12-13，第十八輪 安全／供應鏈／git 歷史竭盡稽核 — 零缺陷）
 

@@ -34,7 +34,7 @@ call-analysis-failed 樁；marker 口徑與 `docs/audit/FINAL_AUDIT_REPORT_STAMP
 > `CSessionStage::sub_4D9538`（`L192693`）136 分支 → `sub_62A5B7`（`u8 hostSlot` setter），僅 `CGameStage`/
 > `CPrepareStage`/`CExchangeStage` 鏈可達；三者皆**非**空號，Phase 177 初版此三項之「全無 dispatch」結論錯誤，已修正）。`S→C 28` 僅由
 > `CLobbyStage::sub_4EC102` 處理；`S→C 35/36/37` 及 `197` 列於空號（客戶端無分派），但**伺服器確實送出**四者作為相容 no-op ack（`35` 對
-> `C→S 34`、`36` 對 `C→S 35`、`37` 對 `C→S 36`、`197` 對市集儲存），文件化於 05／07 並計入逐 opcode 文件 **331** 與實送 **199**；
+> `C→S 34`、`36` 對 `C→S 35`、`37` 對 `C→S 36`、`197` 對市集儲存），文件化於 05／07 並計入逐 opcode 文件 **331** 與實送 **204**（2026-12-13 第十九輪機器重驗：`withOpcode(N)` 193 個唯一 S→C 字面值＋11 個變數呼叫點；`emitted ∩ unused-54 = {35,36,37,197}`；刻意不送＝331−204＝**127**，見 `docs/inventory/B_SC_NOT_SENT.md`）；
 > 54 空號扣除此四條後之**餘 50 條**（見 `docs/inventory/B_SC_NOT_SENT.md §B`）為零客戶端 dispatch、零伺服器送出、零逐列文件規格，`00_INDEX`
 > 不渲染其欄位規格。
 

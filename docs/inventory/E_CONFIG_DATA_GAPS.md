@@ -13,5 +13,6 @@
 | 5 | `assets/`、`server/assets/` 重複目錄（2026-12-10 前 untracked） | **已於 #72 刪除**；現行 repo 僅根目錄 loose `.ssd`，`docs/` 與 `*.md` 均已入庫並推送（見 #66 起 commit 鏈） |
 | 6 | `Dockerfile`／`docker-compose.yml`／`.env.example`／`bun.lock` 存在且與 README 一致；Dockerfile 不再依賴未追蹤 `data/multisvr.local.ssd`（build-time 產生）；`.gitignore` 納入 `server/config.json` 與 `server/data/multisvr.local.ssd` | 文件敘述屬實（2026-12-10 強化） |
 | 7 | 官方 570 地圖／Fx 資源為二進位資產 | 結構/表驗證（`#102`、`#142` `--deep` 0 errors）＋**2.5D 全量渲染已於 `#142` 實測完成**（570/570、0 missingSprites）；官方原版營運資料（catalogs/歷史經濟）仍為重建/示範，見 §C-8 |
+| 8 | `Attr/ItemAttr` 116 筆 icon 中 11 筆缺失（`Icon/EventItem00`…`Icon/EventItem10`，對應 `Item/EventItem00..10`） | **官方 Fx.idx 未附**（TW v34 事件道具；ItemAttr 表引用不存在資源）；`--deep` 計 `itemAttr=105/116`；`fixedItems` 40/40 全數解析、dropOverrides 無影響；商城為重建/示範、不依賴；**不臆造圖示**；2026-12-13 第十九輪機器逐筆查核定案（詳見 `MAINTENANCE_LOG.md` 第十九輪條目） |
 
 ---

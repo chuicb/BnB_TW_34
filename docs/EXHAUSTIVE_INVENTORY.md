@@ -1,13 +1,12 @@
 # 全量盤點：未知／有疑慮／硬編碼／缺失未實作清單（Phase 178，2026-12-10，本輪續：FK pragma 修復＋config 對稱覆核）　**（#142 續：全庫盤點收尾＋官方 570 地圖 2.5D 全量渲染實測；§C-14／§E-7／§I-3 關閉）**　**（#143 續：供應鏈／build／env 閉環機械複核）**　**（#144 續：倉庫衛生／分支全量對帳／二進位資產完整性閉環）**　**（#145 續：README env 表↔src 預設值三方核對＋docs § 交叉引用機械對帳）**　**（#146 續：DB schema↔查詢↔索引覆蓋盤點＋`idx_guilds_master_id` 補建）**　**（#147 續：DA:0 覆蓋率補測＋docs 重組）**　**（#148 續：全庫未知／疑慮／硬編碼／缺失未實作總查＋metrics／S→C 12 O(C×S)→O(S) 效能修正＋logger 繞過修正＋防禦縱深輸入消毒＋Phase 226 守衛）**　**（#149 續：殘留待辦收尾 — TW34 客戶端名稱 code point 計數＋CP950 可編碼性拒絕＋Phase 227 守衛）**　**（#150 續：靜默丟包可觀測性 — S→C 超載封包 `onOversizedPacketDropped` hook＋`bnb_oversized_packets_dropped_total`＋Phase 228 守衛）**　**（#151 續：殘留疑慮裁定 — 13 項逐一源碼佐證、零 src／零 test 變更）**　**（#152 續：Login UDP 窮盡盤點 — 未知／疑慮／硬編碼／缺失全量裁定＋Phase 227 實作／TW v34 Relay 端點源碼定案）**　**（2026-12-12 續：md 重組＋server import 值循環清零；現行值見 `inventory/MAINTENANCE_LOG.md` 最新條目）**　**（2026-12-13 續：第六輪竭盡式四類全庫複核＋`packets/02` SmartStream 表格斷裂修復＋現行值文件全面同步；現行值見上方）**
 
-> 現行值（2026-12-13 第六輪，見 [`docs/inventory/MAINTENANCE_LOG.md`](inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**；`tsc --noEmit` **0 錯誤**；src **37,413 行／45 檔**；test LOC **53,015**；prom 現行 **44** `# TYPE`（11 gauge／33 counter）。下方 `#152` 數值為當時記錄，保留不動。
+> 現行值（2026-12-13 第十九輪，見 [`docs/inventory/MAINTENANCE_LOG.md`](inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **470 pass／0 fail／2,337,788 expects／13 檔**；`tsc --noEmit` **0 錯誤**；src **37,767 行／45 檔**；test LOC **53,231**（e2e **47,460**）；coverage **94.64% line（24,242/25,614）／96.55% function（1,373/1,422）／files＝44**；lcov `DA:0` **1,372 行／20 檔**；prom 現行 **44** `# TYPE`（11 gauge／33 counter）。下方 `#152` 數值為當時記錄，保留不動。
 > **本文件怎麼讀**（2026-12-12 `#152` 整理；2026-12-13 現行值見前段）
 >
-> - **最新狀態先看這裡**：`bun test` → **464 pass／0 fail／2,330,945 expects／13 檔**（2026-12-13 第六輪實測含選服分頁籤（S→C 10）回歸）；`tsc --noEmit` **0 錯誤**；c
->   overage（lcov 重生）**94.56% line（23,946／25,323）／96.55% function（1,372／1,421）／files＝44**；lcov `DA:0` **1,377 行／21 檔**
->   （2026-12-13 第六輪重生；`#152` 為 94.43%／files＝38、`#150` 為 1,404／20、`#149` 為 1,398／20、`#146` 為 1,476／21）。src
->   **37,413 行／45 檔**；test LOC **53,015**（e2e LOC **47,442**）；prom 現行 **44** `# TYPE`（11 gauge／33 counter）；S→C 已發送
->   opcode **204**（unique literals 194 含 smokeProbe C→S `0`，S→C 193＋11 變數呼叫點；204/204 文件化）。實機冒煙 PASS（ports
+> - **最新狀態先看這裡**：`bun test` → **470 pass／0 fail／2,337,788 expects／13 檔**（2026-12-13 第十九輪實測；protocol_inventory 23 pass／1,153 expects，含 Phase 230 opcode 集合守衛）；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）**94.64% line（24,242／25,614）／96.55% function（1,373／1,422）／files＝44**；lcov `DA:0` **1,372 行／20 檔**
+>   （2026-12-13 第十九輪重生；第十六輪為 1,371／21、第六輪為 1,377／21、`#152` 為 94.43%／files＝38、`#150` 為 1,404／20、`#149` 為 1,398／20、`#146` 為 1,476／21）。src
+>   **37,767 行／45 檔**；test LOC **53,231**（e2e LOC **47,460**）；prom 現行 **44** `# TYPE`（11 gauge／33 counter）；S→C 已發送
+>   opcode **204**（unique literals 194 含 smokeProbe C→S `0`，S→C 193＋11 變數呼叫點；204/204 文件化；刻意不送＝331−204＝**127**，見 §B）。實機冒煙 PASS（ports
 >   `18850`-`18854`／`18870`-`18874`：probe `030005a6`→`030002b3`、`login_udp.port_mismatch` advisory 正確觸發／靜默、SIGTERM 乾淨停機、臨時 DB 已刪）為 `#152` 當時記錄，第六輪未重跑實機冒煙。
 > - **逐輪稽核紀錄**：`docs/AUDIT_LOG.md`（索引；§A＝`FINAL_AUDIT_REPORT.md` 戳記／§B＝`packets/09` 現行數值覆核戳記／§C＝
 >   `SERVER_AUDIT.md` 再驗段；Phase 166 → `#152`／第七十四輪，最新在各節最上）。
@@ -33,7 +32,7 @@
 - [歷史沿革（2026-12-10 原始盤點背景）](./inventory/HISTORY.md)
 - [統計總覽](./inventory/SUMMARY.md)
 - [A. 靜默 NO-OP 之 C→S opcode（33 個）— 全部有文件或註解理由](./inventory/A_NOOP_OPCODES.md)
-- [B. 文件有列、伺服器刻意不發送之 S→C opcode（132 個）](./inventory/B_SC_NOT_SENT.md)
+- [B. 文件有列、伺服器刻意不發送之 S→C opcode（127 個）](./inventory/B_SC_NOT_SENT.md)
 - [C. 缺失／未實作功能（外部限制或刻意決定，非遺漏）](./inventory/C_MISSING_FEATURES.md)
 - [D. 硬編碼值盤點 — 全部為精確二進位邊界或文件化常數](./inventory/D_HARDCODED.md)
 - [E. 設定／資料落差與暫存物（不入庫）](./inventory/E_CONFIG_DATA_GAPS.md)

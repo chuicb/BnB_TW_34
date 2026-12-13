@@ -1063,3 +1063,67 @@ test("Phase 207: router cross-service opcode scope is closed (no dead cases; LOG
   expect(PRE_AUTH.size).toBeGreaterThan(20);
   expect(parseCases("case 1:\ncase 2:")).toEqual([1, 2]);
 });
+
+// Global S->C emission-set guard (2026-12-13 第十九輪). Recomputes the full unique S->C
+// opcode set the server can emit and freezes it, together with the documented-but-not-sent
+// complement, so any drift — a new writer, a retired packet, a doc edit losing an opcode row —
+// fails loudly here instead of silently desynchronizing docs/inventory (§B "199 → 204" errata).
+// If this test fails intentionally, update docs/inventory/SUMMARY.md, B_SC_NOT_SENT.md,
+// docs/packets/00_INDEX.md, docs/packets/09_SERVER_ARCHITECTURE_NOTES.md, README/server/README
+// numbers IN THE SAME COMMIT.
+test("Phase 230: emitted S->C set is exactly 204 (193 literals + 11 variable dispatch); documented-not-sent complement frozen at 127", () => {
+  const root = join(import.meta.dir, "..", "..");
+  const srcDir = join(root, "server", "src");
+  const literals = new Set<number>();
+  for (const file of expandTsFiles(srcDir)) {
+    for (const m of readFileSync(file, "utf8").matchAll(/withOpcode\(\s*(\d+)/g)) {
+      const n = Number(m[1]);
+      if (n !== 0) literals.add(n); // op 0 = smokeProbe's C->S probe
+    }
+  }
+  expect(literals.size, "unique literal S->C opcodes (op 0 excluded)").toBe(193);
+  // Phase 197-verified variable-opcode writers. Keep in sync with that guard.
+  const variable = [192, 2, 1, 51, 301, 302, 344, 345, 70, 48, 316];
+  for (const n of variable) {
+    expect(literals.has(n), `variable-dispatch opcode ${n} must not also appear as a literal`).toBe(false);
+  }
+  const emitted = new Set<number>([...literals, ...variable]);
+  expect(emitted.size, "total emittable S->C opcodes").toBe(204);
+  // S->C 1..381 = 381 slots; 54 zero client-dispatch slots minus the 4 compat no-op acks
+  // the server intentionally sends (35/36/37 answer C->S 34/35/36; 197 answers market save).
+  const UNUSED_54 = [
+    3, 8, 29, 32, 34, 35, 36, 37, 38, 46, 49, 52, 54, 62, 63, 68, 71, 75, 77, 92, 93, 95, 96, 97, 98, 99, 101, 102, 134,
+    146, 150, 165, 166, 175, 195, 197, 209, 210, 216, 217, 218, 219, 223, 225, 236, 247, 265, 271, 307, 308, 321, 329,
+    360, 370,
+  ];
+  expect(new Set(UNUSED_54).size, "unused-54 must be unique").toBe(54);
+  const compat = [35, 36, 37, 197];
+  for (const n of compat) expect(UNUSED_54).toContain(n);
+  expect(UNUSED_54.filter((n) => emitted.has(n)).sort((a, b) => a - b), "emitted ∩ unused-54 must be exactly the compat acks").toEqual(compat);
+  const zeroDispatch = UNUSED_54.filter((n) => !compat.includes(n));
+  expect(zeroDispatch.length, "zero client-dispatch slots").toBe(50);
+  const documented = new Set<number>();
+  for (let n = 1; n <= 381; n++) if (!zeroDispatch.includes(n)) documented.add(n);
+  expect(documented.size, "documented per-opcode entries (382 slots − Connect − 50 zero-dispatch)").toBe(331);
+  for (const n of emitted) {
+    expect(documented.has(n), `emitted S->C ${n} must be inside the documented 331`).toBe(true);
+  }
+  const notSent = [...documented].filter((n) => !emitted.has(n)).sort((a, b) => a - b);
+  expect(notSent.length, "documented-but-not-sent S->C opcodes").toBe(127);
+  expect(notSent).toEqual([
+    9, 15, 26, 27, 28, 30, 31, 39, 40, 41, 42, 43, 44, 45, 47, 50, 53, 55, 56, 57, 58, 59, 60, 61, 67, 79, 81, 87, 88, 91,
+    116, 119, 120, 121, 122, 124, 125, 126, 127, 128, 131, 133, 135, 138, 141, 153, 159, 161, 162, 163, 164, 167, 168, 170,
+    177, 178, 187, 188, 189, 190, 191, 193, 194, 207, 211, 215, 220, 226, 227, 228, 229, 230, 232, 233, 234, 235, 237, 239,
+    241, 249, 260, 262, 264, 266, 267, 268, 269, 273, 274, 275, 276, 277, 317, 318, 319, 320, 322, 323, 324, 325, 326, 337,
+    349, 354, 355, 357, 358, 359, 361, 362, 363, 364, 365, 366, 367, 368, 369, 371, 372, 374, 375, 376, 377, 378, 379, 380,
+    381,
+  ]);
+  // Negative controls: the set arithmetic must detect both directions of drift.
+  expect(emitted.has(0)).toBe(false);
+  expect(documented.has(0)).toBe(false);
+  expect(emitted.has(999)).toBe(false);
+  expect(documented.has(382)).toBe(false);
+  expect(notSent).not.toContain(202); // zero-value billing probe IS emitted (C->S 281)
+  expect(notSent).not.toContain(335); // battle/inventory flow added post-#6th round
+  expect(UNUSED_54).not.toContain(136); // removed from zero-dispatch in Phase 177
+});

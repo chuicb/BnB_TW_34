@@ -1,6 +1,6 @@
 # BnB TW v34 Server: Final Source Code Audit Report
 
-> 現行值（2026-12-13 第六輪，見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**；`tsc --noEmit` **0 錯誤**；src **37,413 行／45 檔**／test LOC **53,015**。`#152` coverage 數值為當時記錄，保留不動。
+> 現行值（2026-12-13 第十九輪，見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **470 pass／0 fail／2,337,788 expects／13 檔**；`tsc --noEmit` **0 錯誤**；src **37,767 行／45 檔**／test LOC **53,231**（e2e LOC **47,460**）；coverage **94.64% line（24,242/25,614）／96.55% function（1,373/1,422）／files＝44**；DA:0 **1,372 行／20 檔**；S→C 實送 **204**（刻意不送＝**127**）。`#152` coverage 數值為當時記錄，保留不動。
 
 > **逐輪稽核戳記已整體移至 [`docs/AUDIT_LOG.md`](docs/audit/FINAL_AUDIT_REPORT_STAMPS.md) §A**（2026-12-10 續 → 2026-12-12 `#152`，
 > 最新在該檔最上方）。本檔保留 Phase 176／177 主體與現行結論；現行驗證數值見 `README.md` 現況段與 [`docs/EXHAUSTIVE_INVENTORY.md`](docs/EXHAUSTIVE_INVENTORY.md)

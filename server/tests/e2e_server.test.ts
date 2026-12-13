@@ -39706,8 +39706,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         "utf8",
       );
       expect(archDoc).toContain("Phase 145");
-      expect(archDoc).toContain("`189`");
-      expect(archDoc).toContain("**199**");
+      expect(archDoc).toContain("`194`");
+      expect(archDoc).toContain("**204**");
       expect(archDoc).toContain("C→S 5");
       expect(archDoc).toContain("C→S 37");
       const maxDocLine = Math.max(...archDoc.split("\n").map((l) => l.length));
