@@ -436,10 +436,16 @@ str lastLoginOrNote;
 
 ```text
 str  name;          // 頻道名（CP950）
-u16  id;            // 伺服器內部頻道 id（客戶端不顯示、不作為選服依據）
+u16  capacity;      // 頻道容量（Square 頻道送 Square 容量）→ CChannelInfo+36884（sub_4C1229）；
+                    // 選服格人數條 = 6 × (S→C 12 佔用數) / capacity + 1，佔用數 ≥ capacity 時格子停用（灰），
+                    // 且 sub_4C1457 進入檢查：佔用數 > capacity → TooManyUser 對話框。內部 channel id 不上 wire——
+                    // C→S 5／S→C 7 用 selectionGroup＋同組零起始序號（sub_65D050 反查）
 u8   channelType;   // sub_62132B（43..71 對戰、128 交易/聊天、1/10 一般、50/51 16+、80/81 擂台、120/121 競賽）
 u8   selectionGroup;// stored 值；可進入頻道必須為 18（客戶端格繪製要求 stored==18；sub_65D027 讀取時映為 10）
-u16  maxUsers;      // Square 頻道送 Square 容量
+u16  community;     // 社群限制（預設 0）→ CChannelInfo+73748（受保護值，sub_4C1255）；
+                    // sub_4C1457 進入檢查：低 byte == 0（任何人可進／無差別）或 == 玩家單一社群 byte
+                    // （sub_662573；玩家無社群或多於一個時為 0）方可進入，否則彈 MustMatchCommunity
+                    // 「只有屬於同一個頻道才能進入喔！」對話框
 u8   subTypeA;      // 目前恆送 0
 u8   subIdx;        // 選服分頁籤槽位（0=新手/1=自由/2=段位/3=特殊/4=活動）；客戶端只在相同槽位的分頁籤顯示此頻道
 u8   flag1;         // minLevel clamp u8（sub_4C1305 對戰類頻道等級檢查；本服送 minLevel）
@@ -449,6 +455,9 @@ u16  maxLevel;
 u8   flag3;         // 目前恆送 0
 u8   flag4;         // 必須為 0 才會被列入任何分頁籤
 ```
+
+S→C `12`（`sub_65D0EF`）送 `u16 chCnt, chCnt × u16 occupancy`（本服鉗制 0..127）→ 寫入各頻道 CChannelInfo+24596
+（受保護值，`sub_65CFDB`；ctor 初值 −1＝未知佔用），供人數條／TooManyUser 檢查使用。
 
 客戶端解析時的改寫規則：`subIdx ∈ [5,9] 且 stored selectionGroup == 10` → `selectionGroup = 18、subIdx %= 5`。
 詳見 `05_SC_CONNECT_AND_COMMON.md`「頻道 SmartStream」過濾鏈說明。

@@ -44089,14 +44089,14 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     try {
       const stream = new SmartStreamReader(decodeSmartStream(srv163.world.channelListStream.encoded).raw);
       expect(stream.u16()).toBe(4);
-      const maxUsers: number[] = [];
+      const capacities: number[] = [];
       for (let i = 0; i < 4; i++) {
-        stream.str(); stream.u16(); stream.u8(); stream.u8();
-        maxUsers.push(stream.u16());
+        stream.str(); capacities.push(stream.u16()); stream.u8(); stream.u8();
+        expect(stream.u16()).toBe(0); // community = 0 -> MustMatchCommunity gate passes
         stream.u8(); stream.u8(); stream.u8(); stream.u8();
         stream.u16(); stream.u16(); stream.u8(); stream.u8();
       }
-      expect(maxUsers[3]).toBe(209);
+      expect(capacities[3]).toBe(209);
       expect(srv163.world.getMetricsSnapshot().channels[3]!.maxUsers).toBe(209);
       // Multiple configured Square channels are one plaza, constrained by the smallest cap.
       cfg.channels.push({ ...cfg.channels[3]!, id: 100, maxUsers: 17 });
@@ -44694,14 +44694,16 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     try {
       const stream = new SmartStreamReader(decodeSmartStream(srv165.world.channelListStream.encoded).raw);
       expect(stream.u16()).toBe(5);
-      const rows: Array<{ id: number; type: number; group: number }> = [];
+      const rows: Array<{ capacity: number; type: number; group: number }> = [];
       for (let i = 0; i < 5; i++) {
-        stream.str(); const id = stream.u16(); const type = stream.u8(); const group = stream.u8();
-        stream.u16(); for (let j = 0; j < 4; j++) stream.u8();
-        stream.u16(); stream.u16(); stream.u8(); stream.u8(); rows.push({ id, type, group });
+        stream.str(); const capacity = stream.u16(); const type = stream.u8(); const group = stream.u8();
+        expect(stream.u16()).toBe(0); // community = 0 -> MustMatchCommunity gate passes
+        for (let j = 0; j < 4; j++) stream.u8();
+        stream.u16(); stream.u16(); stream.u8(); stream.u8(); rows.push({ capacity, type, group });
       }
       const virtual = rows[4]!;
-      expect(virtual.id).not.toBe(99);
+      const virtualCh = srv165.world.clientChannels[4]!;
+      expect(virtualCh.id).not.toBe(99);
       expect(virtual.type).toBe(120);
       const pl = await loginAndEnterChannel(srv165, "p165_default", "pass1234");
       clients.push(pl.chClient);
@@ -44713,13 +44715,13 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(sameGroup[ordinal]).toEqual(virtual); // emulate client sub_65D050
       expect(r.u32()).toBe(0x7f000001);
       expect(r.u16()).toBe(srv165.ports.squareTcp);
-      expect(srv165.world.authTokens.get(pl.authKey)!.targetChannelId).toBe(virtual.id);
+      expect(srv165.world.authTokens.get(pl.authKey)!.targetChannelId).toBe(virtualCh.id);
       const sq = await TestClient.open(srv165.ports.squareTcp);
       clients.push(sq);
       sq.send(PacketWriter.withOpcode(6, 2).u8(1).str(pl.nickname).u32(pl.authKey));
       await sq.waitOpcode(327);
       const session = srv165.world.findOnlineOnService(srv165.db.getCharacterByNickname(pl.nickname)!.id, "square")!;
-      expect([session.channelId, session.channelType]).toEqual([virtual.id, 120]);
+      expect([session.channelId, session.channelType]).toEqual([virtualCh.id, 120]);
       const chSession = srv165.world.findOnlineOnService(srv165.db.getCharacterByNickname(pl.nickname)!.id, "channel")!;
       sendChannelUserCounts(srv165.world, chSession);
       const counts = (await pl.chClient.waitOpcode(12)).reader;

@@ -136,6 +136,17 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **變更**：`server/src/tools/adminCli.ts`（防禦性檢查＋HELP 註解）＋文件。協定行為不變。
 - **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker 未實跑／無 LICENSE 檔）不變——見下節。
 
+## 現況（2026-12-13，第十一輪 S→C 10 頻道清單 wire 欄位錯位修正）
+
+> 上節戳值保留不動；本節只追加本輪實測現值（第十一輪：使用者回報 TW v34 選服對話框彈出「只有屬於同一個頻道才能進入喔！」（`MustMatchCommunity`）公告——根因為伺服器 S→C 10 頻道清單兩個 `u16` 欄位錯位；詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 第十一輪條目與 [`docs/packets/05_SC_CONNECT_AND_COMMON.md`](docs/packets/05_SC_CONNECT_AND_COMMON.md) 進入檢查鏈說明）。
+
+- **根因（CA.exe 逆向確認）**：`sub_65CCC7` 解析 S→C 10 → `sub_65D2A1` → `sub_65D144`：wire 位置 2 `u16` → `CChannelInfo+36884`（容量；選服格人數條／`occupancy >= capacity` 停用／TooManyUser 進入檢查）；wire 位置 5 `u16` → `CChannelInfo+73748`（**社群限制**；`sub_4C1457` 進入檢查僅容許 `(u8)community == 0` 或 `== sub_662573(玩家社群 byte)`，否則彈 MustMatchCommunity 對話框）。本服舊編碼於位置 2 送內部 `id`（1..4）、位置 5 送 `maxUsers`（500/300，非 0）——兩欄皆錯，且進入閘門永遠不通過——**所有預設頻道皆無法進入**。
+- **修正**：位置 2 送**容量**（`maxUsers`；Square 送 Square 容量 209）；位置 5 送 **`ChannelDef.community ?? 0`**（新增可選欄位，整數 0..65535，編碼器與 `BNB_CONFIG_FILE` `channels[]` 解析皆驗證；預設 0＝無差別，任何人可進）。Square fallback、C→S 5／S→C 7 選服路由（group＋序號）、S→C 12 佔用數鉗制（127）皆不變。
+- **測試**：`channel_select_tabs.test.ts` **+4 例**（預設 community=0／capacity=500/500/300/300／Square 209；顯式 community roundtrip；超界 community 拋錯；外部設定 community 解析與拒絕 65536）；2 例 e2e（Phase 163/165）同步更正。測試總數 **464 → 468 pass／2,330,974 expects**。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **468 pass／0 fail／2,330,974 expects／13 檔**（~88 s）；全新解碼實測 `encodeChannelListStream(buildClientChannels(loadConfig({}).channels))` → 5 筆、community 全 0、remaining=0；`bun audit` **0 漏洞／28 packages**；`docs` 分冊同步更新（02/05），完整性機器檢核（tracked 34 md；**131 檔案連結＋226 錨點連結＝357 條相對連結、0 斷鏈**，本輪全倉重測）。
+- **變更**：`server/src/data/catalogs.ts`、`server/src/config.ts`、`server/src/data/externalConfig.ts`、`server/tests/channel_select_tabs.test.ts`、`server/tests/e2e_server.test.ts`＋文件。協定變更：**位置 2/5 語義修正**（舊值錯誤，屬修復非破壞性變更——舊行為＝所有頻道無法進入）。
+- **誠實聲明**：Docker 未實跑；Windows CA.exe 未實機驗證（閘門依 decompile 靜態判讀）；官方營運資料為重建/示範；無 LICENSE——皆維持不變。修正未經實機點按驗證；`community != 0` 無伺服器端授予途徑（文件已註明）。
+
 ## 現況與限制（誠實聲明）
 
 - **無 Windows 實機驗證**：`CA.exe` 端對端渲染／GUI 行為未驗證；僅協定級與逆向靜態對照。

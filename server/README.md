@@ -16,6 +16,7 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
 | [Verification status (2026-12-13 eighth round)](#verification-status-2026-12-13-eighth-round-fresh-angle-re-sweep) | 現值（464 pass／2,330,945 expects；第八輪：UDP 中繼／密鑰落盤／路由器機器審計／錨點 0 斷鏈；零 src 變更） |
 | [Verification status (2026-12-13 ninth round)](#verification-status-2026-12-13-ninth-round-fresh-clone-reproducibility-and-doc-errata) | 現值（464 pass／2,330,945 expects；第九輪：fresh clone 全綠＋文件錯誤勘誤 34 vs 46 md；零 src 變更） |
 | [Verification status (2026-12-13 tenth round)](#verification-status-2026-12-13-tenth-round-gm-offline-tooling-audit--reset-password-fix) | 現值（464 pass／2,330,945 expects；第十輪：adminCli reset-password 強制 minPasswordLength＋工具鏈/交易/IP 覆核） |
+| [Verification status (2026-12-13 eleventh round)](#verification-status-2026-12-13-eleventh-round-channel-list-wire-fix) | 現值（468 pass／2,330,974 expects；第十一輪：S→C 10 容量/社群錯位修正——MustMatchCommunity 公告根因） |
 | [Generating a Local `multisvr.ssd`](#generating-a-local-multisvrssd) | 多伺服器端點檔再生方式 |
 | [Environment Variables](#environment-variables) | 全部 `BNB_*` 變數與預設值（Docker 覆蓋標注） |
 | [Docker Deployment](#docker-deployment) | 非 root／read-only／cap_drop 部署 |
@@ -346,6 +347,44 @@ bun run start       # Launch all 6 services
 - **Not verified (unchanged)**: no Windows `CA.exe` run, Docker image never built, no official
   signature verification, no LICENSE file.
 
+### Verification status (2026-12-13 eleventh round channel-list wire fix)
+
+- **Trigger**: user screenshot of the TW v34 select-server dialog — 自由 tab (yellow `ChannelExplain1`
+  banner = "無差別頻道，任何人都可以自由的進入。") listing 自由頻道 1/2 and 激戰頻道 1, and the
+  announcement dialog 「只有屬於同一個頻道才能進入喔！」 (`MustMatchCommunity`, close button) when
+  entering a channel.
+- **Root cause (verified against CA.exe decompile)**: `sub_65CCC7` parses the S→C 10 stream and
+  `sub_65D2A1` performs `sub_65D144` per entry: wire position 2 `u16` → `CChannelInfo+36884`
+  (`sub_4C1229`, capacity; occupancy bars, `occ >= capacity` cell-disable rule, and the `TooManyUser`
+  gate in `sub_4C1457`), wire position 5 `u16` → `CChannelInfo+73748` (protected value, `sub_4C1255`,
+  the **community restriction** the entry gate requires to be 0 or equal the player's single
+  community byte (`sub_662573`), else `MustMatchCommunity`). The encoder sent the internal channel
+  `id` (1..4) at position 2 and `maxUsers` (500/300) at position 5 — both gates fired wrongly.
+- **Fix**: position 2 now carries **capacity** (`maxUsers`; Square carries the Square capacity),
+  position 5 carries **`ChannelDef.community ?? 0`** (new optional key, integer 0..65535, validated
+  in the encoder and in `BNB_CONFIG_FILE` `channels[]` parsing — `ALLOWED_CHANNEL_KEYS` updated).
+  Zero server-side behavior change otherwise; C→S 5 / S→C 7 (group + ordinal) untouched; S→C 12
+  occupancy clamp (127) unchanged.
+- **Tests**: `tests/channel_select_tabs.test.ts` (+4 cases: default stream has community = 0 and
+  capacity 500/500/300/300 with Square 209 at position 2; explicit `community` round-trip; encoder
+  rejects out-of-range community; external config parses `community` and rejects 65536); two e2e
+  assertions that decoded the stream positionally (Phase 163 Square capacity, Phase 165 Square
+  redirect) updated to the corrected semantics. Test totals **464 → 468 pass / 2,330,974 expects**.
+- **Fresh verification**: `tsc --noEmit` **0 errors**; `bun test` **468 pass / 0 fail / 2,330,974
+  expects / 13 files** (full re-run, ~88 s); a fresh decode of the default channel table shows
+  `community = 0` for every entry (fields: capacity 500/500/300/300/209, remaining = 0);
+  `bun audit` **0 vulnerabilities (28 packages)**.
+- **Docs**: `docs/packets/02_SHARED_STRUCTS.md` (SmartStream 補註 field list + S→C 12 note),
+  `docs/packets/05_SC_CONNECT_AND_COMMON.md` (channel SmartStream notes; entry-gate chain in
+  `sub_4C1457` including MustMatchCommunity/TooManyUser; eleventh-round fix callout).
+- **Docs integrity (post-round-11, canonical)**: 34 tracked .md files; **131 file links + 226
+  anchor links = 357 relative-target links, 0 broken** (machine re-checked after the doc edits;
+  the earlier 352 count was measured before this round).
+- **Not verified (unchanged)**: no Windows `CA.exe` run, Docker image never built, no official
+  signature verification, no LICENSE file. The fix is based on static decompile reading; no live
+  client click-through was performed. Setting `community != 0` creates a client-side gate with no
+  server-side grant path (documented); default config keeps every channel free-to-enter.
+
 ### Square safety and known interoperability caveat
 
 Square uses client-safe visible slots `1..209`; a 2P session occupies one slot but counts two
@@ -359,6 +398,14 @@ never replaced by a new occupant as domino winner.
 **Channel wire mapping:** `channelType` is the gameplay type and `serverGroup` is the selection
 group; `C→S 5`, `S→C 7` and configured `S→C 373` use the group plus its zero-based ordinal, not
 `ChannelDef.id`. The client normalizes group `18` to `10`. Lists are limited to 1024 entries.
+The `S→C 10` wire carries **channel capacity** at the `u16` position right after the name (the
+client stores it at `CChannelInfo+36884` for the occupancy bars and the TooManyUser entry gate) and
+**`community`** (default `0` = anyone may enter) at the position after `serverGroup` (stored at
+`CChannelInfo+73748`, read by the MustMatchCommunity entry gate in `sub_4C1457`). An optional
+per-channel `community` key (0..65535) is accepted in `channels[]`; `0` is the only value with a
+server-side free-for-all path. Prior to the eleventh round the two fields were swapped in meaning
+(internal `id` as capacity, `maxUsers` as community), which made the client block every entry with
+the MustMatchCommunity announcement dialog.
 Multiple configured Square entries share the plaza while each session retains its selected type;
 player joins are serialized for the receiver’s type. This changes the wire protocol from earlier
 server versions. When no Square channel is configured and the list has fewer than 1024 entries, the

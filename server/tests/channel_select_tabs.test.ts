@@ -7,6 +7,14 @@
  * remapped selection group (sub_65D027, stored 18 -> wire 10) equals 10. The server sent
  * subIdx = i % 5 with serverGroup = 0, so no channel ever matched a tab.
  *
+ * Bug report (2026-12-13, second): entering any default channel popped
+ * "只有屬於同一個頻道才能進入喔！" (MustMatchCommunity). Root cause: the client stores the u16 at
+ * wire position 5 (S->C 10) as CChannelInfo+73748 — the community restriction read by the entry
+ * gate sub_4C1457 — while the server sent maxUsers there (500/300 != 0 and != player community).
+ * The u16 at wire position 2 is the channel capacity (CChannelInfo+36884): it feeds the occupancy
+ * bars and the TooManyUser gate, so sending the internal channel id there grayed cells. Fix:
+ * position 2 = capacity (`maxUsers`/square capacity), position 5 = `community` (default 0 = anyone).
+ *
  * These tests encode with encodeChannelListStream() and replay the client's filter rules to
  * prove the default channel set is visible in the expected tabs (and the Square fallback
  * stays hidden), plus guard the per-field invariants the client relies on.
@@ -17,6 +25,7 @@ import {
   channelWireIdentity,
   findChannelByWireIdentity,
 } from "../src/codec/channelIdentity.ts";
+import { MAX_SQUARE_PLAYER_SLOTS } from "../src/codec/clientLimits.ts";
 import {
   DEFAULT_CHANNEL_TAB_SLOT,
   encodeChannelListStream,
@@ -27,10 +36,10 @@ import { parseExternalConfigJson } from "../src/data/externalConfig.ts";
 
 interface DecodedChannelEntry {
   name: string;
-  id: number;
+  capacity: number;
   channelType: number;
   selectionGroup: number;
-  maxUsers: number;
+  community: number;
   subTypeA: number;
   subIdx: number;
   flag1: number;
@@ -50,10 +59,10 @@ function decodeChannelStream(channels: ChannelDef[]): DecodedChannelEntry[] {
   for (let i = 0; i < count; i++) {
     out.push({
       name: r.str(),
-      id: r.u16(),
+      capacity: r.u16(),
       channelType: r.u8(),
       selectionGroup: r.u8(),
-      maxUsers: r.u16(),
+      community: r.u16(),
       subTypeA: r.u8(),
       subIdx: r.u8(),
       flag1: r.u8(),
@@ -123,9 +132,10 @@ describe("S->C 10 select-server tab visibility (TW v34)", () => {
       expect(channelsInTab(entries, tab)).not.toContainEqual(square!);
     }
     // but the wire identity still resolves (Square stage routing via sub_65D050)
-    const wire = channelWireIdentity(clientChannels, square!.id)!;
+    const squareCh = clientChannels.find((ch) => ch.channelType === 120)!;
+    const wire = channelWireIdentity(clientChannels, squareCh.id)!;
     expect(wire.group).toBe(120);
-    expect(findChannelByWireIdentity(clientChannels, wire.group, wire.ordinal)?.id).toBe(square!.id);
+    expect(findChannelByWireIdentity(clientChannels, wire.group, wire.ordinal)?.id).toBe(squareCh.id);
   });
 
   test("battle channel wire identity uses the remapped group 10", () => {
@@ -213,6 +223,74 @@ describe("S->C 10 select-server tab visibility (TW v34)", () => {
         3842,
       ),
     ).toThrow(/tabSlot/);
+  });
+
+  test("wire position 2 carries channel capacity, position 5 carries community (0 = enterable)", () => {
+    const cfg = loadConfig({ metricsPort: -1, dbPath: ":memory:", assetsDir: "" });
+    const entries = decodeChannelStream(cfg.channels);
+    // default channels send community = 0 -> the MustMatchCommunity entry gate always passes
+    for (const entry of entries) {
+      expect(entry.community).toBe(0);
+    }
+    // capacity feeds the client's occupancy bars and the TooManyUser entry gate
+    expect(entries.map((e) => e.capacity)).toEqual([500, 500, 300, 300]);
+    const squareCaps = decodeChannelStream(buildClientChannels(cfg.channels, cfg.squarePort));
+    expect(squareCaps.find((e) => e.channelType === 120)!.capacity).toBe(MAX_SQUARE_PLAYER_SLOTS);
+    expect(squareCaps.find((e) => e.channelType === 120)!.community).toBe(0);
+  });
+
+  test("explicit community roundtrips through the encoder", () => {
+    const base: ChannelDef = {
+      id: 1,
+      name: "社群頻道",
+      serverGroup: 18,
+      channelType: 1,
+      maxUsers: 10,
+      community: 7,
+      minLevel: 0,
+      maxLevel: 999,
+      port: 3840,
+    };
+    const [entry] = decodeChannelStream([base]);
+    expect(entry!.community).toBe(7);
+    expect(entry!.capacity).toBe(10);
+  });
+
+  test("encoder rejects out-of-range community", () => {
+    const base: ChannelDef = {
+      id: 1,
+      name: "壞頻道",
+      serverGroup: 18,
+      channelType: 1,
+      maxUsers: 10,
+      minLevel: 0,
+      maxLevel: 999,
+      port: 3840,
+    };
+    expect(() => encodeChannelListStream([{ ...base, community: 65536 }])).toThrow(/community/);
+    expect(() => encodeChannelListStream([{ ...base, community: -1 }])).toThrow(/community/);
+    expect(() => encodeChannelListStream([{ ...base, community: 1.5 }])).toThrow(/community/);
+  });
+
+  test("external config parses community and rejects out-of-range values", () => {
+    const parsed = parseExternalConfigJson(
+      JSON.stringify({
+        channels: [{ id: 1, name: "甲", channelType: 1, maxUsers: 10, minLevel: 0, maxLevel: 999, community: 3 }],
+      }),
+      3840,
+      3842,
+    );
+    expect(parsed.channels![0]!.community).toBe(3);
+    expect(
+      () =>
+        parseExternalConfigJson(
+          JSON.stringify({
+            channels: [{ id: 1, name: "甲", channelType: 1, maxUsers: 10, minLevel: 0, maxLevel: 999, community: 65536 }],
+          }),
+          3840,
+          3842,
+        ),
+    ).toThrow(/community/);
   });
 
   test("stored group 10 channels stay visible but resolve consistently (visible-but-closed use)", () => {

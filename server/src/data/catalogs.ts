@@ -976,6 +976,17 @@ export const DEFAULT_CHANNEL_TAB_SLOT = 1;
 /**
  * Build S->C 10 channel list SmartStream matching CA.exe sub_65CCC7.
  *
+ * Wire semantics (verified against CA.exe sub_65CCC7 -> sub_65D2A1 -> sub_65D144 and the
+ * CChannelInfo accessors):
+ * - `u16 id` position: channel capacity; stored at CChannelInfo+36884 (sub_4C1229). The select-server
+ *   cell uses it for the occupancy bars (`6 * occupancy / capacity + 1`) and the `occupancy >= capacity`
+ *   disable rule; the entry gate sub_4C1457 fires TooManyUser when the S->C 12 occupancy exceeds it.
+ *   The client never uses the internal channel id for selection (C->S 5 uses selection group + ordinal).
+ * - `u16 community` position: stored at CChannelInfo+73748 (protected value, sub_4C1255). The entry gate
+ *   sub_4C1457 allows entry only when this byte is 0 (anyone may enter) or equals the player's single
+ *   community byte (sub_662573); otherwise it pops MustMatchCommunity. Normal channels MUST send 0.
+ * - S->C 12 (sub_65D0EF) stores per-channel occupancy at CChannelInfo+24596 (init -1 = unset).
+ *
  * Client-side rules this encoding must satisfy (see docs/packets/05, "頻道 SmartStream"):
  * - The select-server dialog only lists a channel in tab `t` when stored subIdx == t
  *   (sub_5D7483), stored selection group (after the sub_65D027 18->10 remap) is 10, and
@@ -998,13 +1009,19 @@ export function encodeChannelListStream(channels: ChannelDef[]): EncodedSmartStr
     if (!Number.isInteger(tabSlot) || tabSlot < 0 || tabSlot > 4) {
       throw new Error(`channel "${ch.name}": tabSlot must be an integer in [0, 4] (got ${String(ch.tabSlot)})`);
     }
+    const community = ch.community ?? 0;
+    if (!Number.isInteger(community) || community < 0 || community > 0xffff) {
+      throw new Error(`channel "${ch.name}": community must be an integer in [0, 65535] (got ${String(ch.community)})`);
+    }
     s.str(ch.name);
-    s.u16(ch.id);
+    // CChannelInfo+36884 (sub_4C1229): channel capacity (occupancy bars / TooManyUser gate).
+    s.u16(ch.isSquare ? squareCapacity : ch.maxUsers);
     // sub_65D2A1 -> sub_65D144 stores the first byte as the gameplay
     // channel type (sub_62132B) and the second as the selection group.
     s.u8(ch.channelType);
     s.u8(ch.serverGroup);
-    s.u16(ch.isSquare ? squareCapacity : ch.maxUsers);
+    // CChannelInfo+73748 (sub_4C1255): community restriction for the MustMatchCommunity entry gate.
+    s.u16(community);
     s.u8(0); // subTypeA
     s.u8(tabSlot); // subIdx: select-server tab slot (sub_5D7483 == tab index)
     // flag1/flag2: u8 level range for the client-side gray-out check (sub_4C1305, battle channel types only)

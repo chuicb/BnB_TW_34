@@ -225,6 +225,7 @@ const ALLOWED_CHANNEL_KEYS = new Set([
   "channelType",
   "tabSlot",
   "maxUsers",
+  "community",
   "minLevel",
   "maxLevel",
   "port",
@@ -578,6 +579,7 @@ function parseChannel(raw: unknown, idx: number, defaultChannelPort: number, def
   const minLevel = readInt(raw, "minLevel", 0, 999, p);
   const maxLevel = readInt(raw, "maxLevel", minLevel, 999, p);
   const tabSlot = readOptInt(raw, "tabSlot", 0, 4, p);
+  const community = readOptInt(raw, "community", 0, 65535, p);
   const port =
     raw.port === undefined
       ? isSquare
@@ -591,6 +593,7 @@ function parseChannel(raw: unknown, idx: number, defaultChannelPort: number, def
     serverGroup: readOptInt(raw, "serverGroup", 0, 255, p) ?? 18,
     channelType: readInt(raw, "channelType", 0, 255, p),
     ...(tabSlot !== undefined ? { tabSlot } : {}),
+    ...(community !== undefined ? { community } : {}),
     maxUsers: readInt(raw, "maxUsers", 1, isSquare ? MAX_SQUARE_PLAYER_SLOTS : 65535, p),
     minLevel,
     maxLevel,

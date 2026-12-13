@@ -211,11 +211,14 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 |---|---|---|---|---|---|
 | `357..359` | `0x165..0x167` | LoginChina | `5CF2CD, 5CF44A, 5D0728` | `357`: `u8 idx, 3×u8 coord`；`358`: `2×(u8 has, [u8, 3×u8])`；`359`: E-Key 挑戰 | CN 密保卡／E-Key 驗證請求 |
 
-> 頻道 SmartStream 每項 `name, u16 id` 後的兩個 `u8` 依 `sub_65D2A1 → sub_65D144` 分別是 **遊戲 channelType**
+> 頻道 SmartStream 每項 `name, u16 capacity` 後的兩個 `u8` 依 `sub_65D2A1 → sub_65D144` 分別是 **遊戲 channelType**
 > （
 > `sub_62132B`）及 **selectionGroup**（`sub_65D027`，`18` 映為 `10`）。`C→S 5`／`S→C 7` 使用 group 與同組零起始序
 > 號，由
-> `sub_65D050` 反查；非內部 id。`CChannelInfo::sub_65D3FB` 配置 1024 項，本服拒絕超過上限的設定。
+> `sub_65D050` 反查；非內部 id。位置 2 的 `u16` 是**頻道容量**（`CChannelInfo+36884`，`sub_4C1229`）：選服格人數條、
+> `occupancy >= capacity` 停用規則、以及進入檢查的 TooManyUser 閘門皆讀此值（佔用數來自 S→C 12，存於
+> `CChannelInfo+24596`，初值 −1）。位置 5 的 `u16` 是**社群限制**（`CChannelInfo+73748`，`sub_4C1255`）：
+> 詳見下方進入檢查鏈。`CChannelInfo::sub_65D3FB` 配置 1024 項，本服拒絕超過上限的設定。
 >
 > **選服對話框（`CSelectServerStage`）頻道格過濾鏈**（TW v34，`HasFlag(8)` → 4 個分頁籤：`新手`／`自由`／`段位`／`特殊`；`HasFlag(5)` → 5 個，加 `活動`）：
 > - SmartStream 解析（`sub_65CCC7`）會把 `(subIdx ∈ [5,9] 且 group == 10)` 改寫為 `group = 18、subIdx %= 5`；
@@ -228,9 +231,19 @@ u8   isLoginServer;     // 1 = Login 伺服器；0 = Channel/Shop/Market/Square
 >   對本機角色做等級過濾（僅 `channelType ∈ [50,65]∪{70}`，即 `sub_4C0F35`）。
 > - 分頁籤說明文字 = `ChannelExplain%d`（`dword_8D606C` 無關，csysstr.ssd）：`0`=新手專用（10級以下）、`1`=自由（任何人）、
 >   `2`=段位（16級以上）、`3`=特殊、`4`=活動專用。
+> - **進入檢查鏈（`sub_4C1457`，點選頻道格／`C→S 5` 前與 `C→S 5` 發送端 `sub_4C22B6` 共用）**：① `stored group == 18`
+>   （或 `sub_663141(dword_8D1790) != 0` 全域模式）否則 GoToSlowChannel；② 逐一比對玩家各社群等級（`sub_676BEA`）
+>   落在 `[minLevel, maxLevel]`（`sub_4C12C3`／`sub_4C12D9` ← `minLevel`／`maxLevel` u16）否則 UpperLevelOnly／LowerLevelOnly；
+>   ③ `sub_4C0F35(subTypeA)`（`channelType ∈ [50,65]∪{70}`，即 16+/天梯類）時先過 `sub_4C1305`（flag1／flag2 等級閘）；
+>   ④ **佔用數 > capacity → TooManyUser 對話框**；⑤ **`(u8)community == 0` 或 `(u8)community == sub_662573(玩家社群 byte)`**
+>   方可進入，否則彈 **MustMatchCommunity**「只有屬於同一個頻道才能進入喔！」對話框。
 > - **本服編碼（`encodeChannelListStream`）**：`subIdx = ChannelDef.tabSlot ?? 1`（自由），`serverGroup` 預設頻道送 `18`
 >   （可進入），Square fallback（祕密花園，`serverGroup = 120`）對所有分頁籤不可見（僅供 `sub_65D050` 反查 Square stage 路由）；
->   `flag1`／`flag2` = `minLevel`／`maxLevel` clamp u8；`flag4 = 0`。
+>   位置 2 `u16` = **容量**（`maxUsers`／Square 容量；**非**內部 channel id——內部 id 不上 wire），位置 5 `u16` =
+>   **`ChannelDef.community ?? 0`**（無差別頻道必須為 0，否則客戶端彈 MustMatchCommunity 而無法進入；本服無社群模型，
+>   非 0 值沒有伺服器端授予途徑，請謹慎設定）；`flag1`／`flag2` = `minLevel`／`maxLevel` clamp u8；`flag4 = 0`。
+>   **2026-12-13 修正**：先前位置 2 送內部 `id`（1..4，使佔用數 ≥ id、格子停用）、位置 5 送 `maxUsers`（500/300 ≠ 0 →
+>   MustMatchCommunity 對話框擋住所有進入）——兩欄錯位，已修正並補回歸測試。
 
 ---
 

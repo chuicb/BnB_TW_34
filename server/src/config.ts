@@ -51,7 +51,21 @@ export interface ChannelDef {
    * serverGroup 10/18 and flag4 == 0). Defaults to 1 (自由).
    */
   tabSlot?: number;
+  /**
+   * Channel capacity sent at the S->C 10 `u16 capacity` position (CChannelInfo+36884, sub_4C1229).
+   * The TW v34 client uses it for the occupancy bars, the `occupancy >= capacity` cell-disable rule
+   * and the TooManyUser entry gate (sub_4C1457). Real occupancy enforcement stays server-side
+   * (C->S 5 checks); S->C 12 occupancy is clamped to 127 client-side.
+   */
   maxUsers: number;
+  /**
+   * Community restriction sent at the S->C 10 `u16 community` position (CChannelInfo+73748, sub_4C1255).
+   * The TW v34 entry gate (sub_4C1457) allows entry only when this byte is 0 (anyone may enter — 無差別)
+   * or equals the player's single community byte (sub_662573); otherwise the client pops
+   * MustMatchCommunity. Defaults to 0. NOTE: the server has no community model — a non-zero value makes
+   * the channel joinable only by clients whose local community byte matches, with no server-side grant path.
+   */
+  community?: number;
   minLevel: number;
   maxLevel: number;
   /** Port hosting this channel TCP endpoint. */
