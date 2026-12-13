@@ -104,9 +104,13 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
     decoupled orphan-room reaper (default 15s; `BNB_ORPHAN_REAP_INTERVAL_MS`, `0` = disabled)
   - 12 maps across 11 authentic TW v34 map themes & CP950 descriptions extracted from `csysstr.ssd` (
     `Village`, `Patrit`, `Forest`, `Factory`, `Mine`, `Ice`, `Ocean`, `Desert`, `Camp`, `Cemetery`,
-    `Cookie`) + 19 shop items across `CA.exe` item categories (
-    `1, 9, 10, 11, 13, 15, 17, 20, 34, 36, 37, 39`, incl. starter bundle `8001` mapped in
-    `packagemap.ini`, guild mark `3002`, guild limit `3004`, and egg hammer `4002`)
+    `Cookie`) + 40 shop items across `CA.exe` item categories (
+    `1, 9, 10, 11, 13, 15, 17, 20, 34, 36, 37, 39`, incl. starter bundle `8001` & attack bundle `8002` mapped in
+    `packagemap.ini`, guild mark `3002`, guild limit `3004`, and egg hammer `4002`).
+    The built-in shelf is a **reconstruction/demo catalog** — the official TW v34 price list never
+    shipped with the client, so every entry is uniformly priced for local/test play (Lucci items at
+    **100 Lucci** with **50 Lucci** sell-back, Cash items at **10 cash**, no sell-back) and uses
+    real `Fx.idx` resource keys; treat names/prices as engineering placeholders, not official values)
   - Dynamic `C→S 0` `.ssd` diff-sync (`S→C 192` `fxdynimginfo.ssd`, `S→C 2` `csysstr.ssd`, `S→C 1`
     `multisvr.ssd`, `S→C 51` `filterstr.ssd`) when a client reports a mismatched non-zero hash
   - Local `data/multisvr.local.ssd` (`127.0.0.1:3838`, `25 B`, Adler-32 `0x0a8101b1`) for testing
@@ -426,6 +430,46 @@ bun run start       # Launch all 6 services
 - **Not verified (unchanged)**: no Windows `CA.exe` run; Docker daemon unavailable (probe script
   itself live-verified twice — 2026-12-10 and this round); no official signature verification; no
   LICENSE file; official operations data remains reconstruction/demo.
+
+### Verification status (2026-12-13 thirteenth round built-in shop catalog rebuild)
+
+- **Scope (user-selected)**: expand the built-in `DEFAULT_SHOP_ITEMS` shelf — rebuild a complete
+  shop, 20–40 items, CP950-safe names, uniformly low prices (reconstruction/demo, prices carry no
+  official source). Lucci items: **100 Lucci** with **50 Lucci** sell-back; Cash items: **10 cash**,
+  no sell-back; the two bundles (`8001`/`8002`) are 100 Lucci, `marketable: false`, no sell-back;
+  test-friendly.
+- **Official basis (real decryption, re-verified this round)**: `Attr/ItemAttr` inside
+  `Fx.idx` + `Fx.idd.zip` (no `Fx.idd`; `readPackEntriesRaw` + `decryptPackEntry`, `PACK_KEY_FX`),
+  8,569 bytes, CRC `0x26e0660c` OK (matches `inspect-assets`). Measured layout (earlier inference
+  was wrong, corrected): 3×int32 header (`countA=60, 0, n=12`), 12 Ship records (id 1–12, ends at
+  byte 631), then 116 drop-item records to exact EOF (`s1` resource key, `s2` display key,
+  3×u32 flags, 5×u32 tail). It supplies official English resource keys and attribute flags as
+  naming/category guidance — **it contains no authoritative price data**; `f0/f1/tail` semantics
+  (suspected price/limit/sort) are unconfirmed and not claimed.
+- **Catalog rebuild (`src/data/catalogs.ts`)**: `DEFAULT_SHOP_ITEMS` **19 → 40** (21 new: `1006`
+  Item/Trap, `1007` Item/Oxygen, `1011` Item/ItemEnergy, `1015` Item/Drill, `1016` Item/Nitro,
+  `1017` Item/SpringG, `1020` Item/ChristmasTree, `2004` Item/Hollow, `2005` Item/Skeleton0,
+  `5003` Item/RedDevil, `5004` Item/GreenDevil, `5005` Item/SuperMan, `6002` Item/Airship,
+  `6003` Item/Owl, `6004` Item/Turtle1, `6007` Item/RailCar, `6008` Item/Chicken, `6009` Item/Kart,
+  `6010` Item/Tank, `7002` Item/ItemPandaEvent, `8002` attack bundle); `DEFAULT_SHOP_PACKAGES`
+  gains `8002 → 1001/1003/1006` (5 entries across 2 built-in bundles). Every `resourceName` is an
+  exact match against `Fx.idx` (**40/40**, `inspect-assets` / `check-config` live output).
+  Categories stay inside the `sub_60B8BE`/`sub_60B9BE` valid set (in-game shelf visibility). Fx.idx
+  icon audit found no new product sprites under `Icon/` (13 entries only); product icons use
+  `Item/*` keys.
+- **Test sync**: `crypto_codec` Phase 38 (`checked`/`exactMatches` 19→40); e2e Phase 21 (bundle buy
+  deduction 1200→100), Phase 26 (`DEFAULT_SHOP_ITEMS.length` 19→40), Phase 34 (`pkgCnt` 4→7;
+  `check-config` summary `shopItems 42 (+2 override/extra)`, `packages 3 bundles / 7 entries`),
+  Phase 38 (`ShopCheck` 40 exact), Phase 77 (cross-service SC 199/281 balances recomputed to
+  1090/1080/1070/1020/19,900/19,800/19,700/19,750), Phase 214 (guild-mark buy 150→10 cash).
+  No assertion was weakened — all are catalog/price-consistent recalculations.
+- **Fresh verification**: `tsc --noEmit` **0 errors**; `bun test` **468 pass / 0 fail / 2,331,598
+  expects / 13 files** (~81 s); `inspect-assets` live output `ShopCheck : 40 shop resourceNames
+  checked (exact=40, prefixed=0, missing=0)` and `AttrTables: bombers=16, ships=12, dropItems=116`;
+  `check-config config.example.json` → `Config OK` (`shopItems: 42 (+2 override/extra)`).
+- **Still true (unchanged)**: no Windows `CA.exe` run; Docker daemon unavailable (not claimed);
+  official shop catalog/prices **never shipped with the client** — names/prices above are
+  reconstruction/demo values; no LICENSE file.
 
 ### Square safety and known interoperability caveat
 

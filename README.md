@@ -21,7 +21,7 @@
 ```bash
 cd server
 bun install
-bun test            # 464 pass / 0 fail / 2,330,945 expects / 13 檔（2026-12-13 第六輪；#152 為 452 pass / 2,325,956 expects）
+bun test            # 468 pass / 0 fail / 2,331,598 expects / 13 檔（2026-12-13 第十三輪；#152 為 452 pass / 2,325,956 expects）
 bun run typecheck   # tsc --noEmit（strict）
 bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 ```
@@ -156,6 +156,17 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **468 pass／0 fail／2,330,974 expects／13 檔**（~88 s）；全新解碼實測 `encodeChannelListStream(buildClientChannels(loadConfig({}).channels))` → 5 筆、community 全 0、remaining=0；`bun audit` **0 漏洞／28 packages**；`docs` 分冊同步更新（02/05），完整性機器檢核（tracked 34 md；**131 檔案連結＋226 錨點連結＝357 條相對連結、0 斷鏈**，本輪全倉重測）。
 - **變更**：`server/src/data/catalogs.ts`、`server/src/config.ts`、`server/src/data/externalConfig.ts`、`server/tests/channel_select_tabs.test.ts`、`server/tests/e2e_server.test.ts`＋文件。協定變更：**位置 2/5 語義修正**（舊值錯誤，屬修復非破壞性變更——舊行為＝所有頻道無法進入）。
 - **誠實聲明**：Docker 未實跑；Windows CA.exe 未實機驗證（閘門依 decompile 靜態判讀）；官方營運資料為重建/示範；無 LICENSE——皆維持不變。修正未經實機點按驗證；`community != 0` 無伺服器端授予途徑（文件已註明）。
+
+## 現況（2026-12-13，第十三輪 內建商城目錄重建擴充——40 種道具全上架＋統一低價（重建/示範））
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 第十三輪條目）。
+
+- **範圍（使用者選定）**：擴充內建目錄＝重建完整商城，**20~40 種**、CP950 安全字串、價格標注重建；定價＝**全部統一低價**（可單賣 Lucci 100／sell-back 50；Cash 10／無 sell-back；禮包 100 lucci／不可交易）。
+- **官方依據**：解密 `Fx.idx`＋`Fx.idd.zip` 內嵌 `Attr/ItemAttr`（8,569 B、CRC `0x26e0660c` 通過；記錄 A×12＝Ship id 1–12、記錄 B×116＝掉落/道具表）——提供官方英文資源鍵與屬性旗標，作為商品命名/分類依據；**價格無權威來源**，`f0/f1/tail` 語義未確認，不宣稱官方定價。
+- **目錄重建（`server/src/data/catalogs.ts`）**：`DEFAULT_SHOP_ITEMS` **19 → 40 種**（新增 21 種，含新禮包 `8002`「爆發力禮包」，`DEFAULT_SHOP_PACKAGES` 5 entries）；全部 `resourceName` 對 `Fx.idx` **exact match 40/40**（`inspect-assets`／`check-config` 實測）；類別維持 `sub_60B8BE/60B9BE` 有效集合；季節/特殊道具（`1020 Item/ChristmasTree`、`1017 Item/SpringG` 等）以真實資源鍵命名。
+- **測試同步**：`crypto_codec` Phase 38（checked/exactMatches 19→40）、e2e Phase 21/26/34/38/77/214 斷言與硬編碼餘額跟價重算；**468 pass／0 fail／2,331,598 expects／13 檔**（~81 s）；`tsc --noEmit` 0 錯誤。
+- **文件**：`server/README.md` 目錄行同步（40 種＋重建/示範聲明）；`MAINTENANCE_LOG.md` 第十三輪條目（含 ItemAttr 格式修訂說明——先前反推有誤，實測為檔頭 3×int32＋記錄 A×12＋記錄 B×116 恰好消耗 8569 B）。
+- **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker daemon 未實跑／**官方商城價格與描述均為重建/示範值、統一低價**／無 LICENSE 檔）不變——見下節。
 
 ## 現況與限制（誠實聲明）
 

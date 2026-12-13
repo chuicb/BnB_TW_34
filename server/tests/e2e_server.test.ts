@@ -2823,7 +2823,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
 
     // Check authentic TW v34 shop items (incl. 8001 Starter Bundle, 3004 Guild Limit, 4002 Egg Hammer) decode cleanly
     const itemRaw = decodeSmartStream(srv.world.itemCatalogStream.encoded).raw;
-    expect(new SmartStreamReader(itemRaw).u16()).toBe(19);
+    expect(new SmartStreamReader(itemRaw).u16()).toBe(40);
 
     const c = await TestClient.open(srv.ports.loginTcp);
     const sync = PacketWriter.withOpcode(0, 2);
@@ -5298,7 +5298,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     expect(after1002).toBe(before1002 + SHOP_ITEM_MAP.get(1002)!.quantity);
     expect(srv.db.getInventory(ch1.id).some((r) => r.item_id === 8001)).toBe(false);
     const chSess1 = srv.world.findOnlineOnService(ch1.id, "channel")!;
-    expect(chSess1.primary!.character.lucci).toBe(beforeLucci - 1200);
+    expect(chSess1.primary!.character.lucci).toBe(beforeLucci - 100);
 
     // 5) CS 283 gift updates cached cash/lucci on BOTH shop and channel sessions
     const lucciPreGift = chSess1.primary!.character.lucci;
@@ -6545,8 +6545,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       expect(saw).toBe(false);
     };
 
-    // 1) Catalog metadata invariants: 19 items, 2003 cat=10, guild tickets 3002(attr1=0)/3004(attr1=2), ASCII resourceName
-    expect(DEFAULT_SHOP_ITEMS.length).toBe(19);
+    // 1) Catalog metadata invariants: 40 items, 2003 cat=10, guild tickets 3002(attr1=0)/3004(attr1=2), ASCII resourceName
+    expect(DEFAULT_SHOP_ITEMS.length).toBe(40);
     expect(SHOP_ITEM_MAP.get(2003)?.category).toBe(10);
     expect(SHOP_ITEM_MAP.get(3002)?.category).toBe(39);
     expect(SHOP_ITEM_MAP.get(3002)?.attr1).toBe(0);
@@ -8635,7 +8635,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         catalogMaps: number;
         counters: { matchesStarted: number; matchesSettled: number; marketTaxCollectedLucci: number };
       };
-      expect(mJson.catalogItems).toBe(DEFAULT_SHOP_ITEMS.length + cfgFromExample.extraShopItems.length); // 19 default + config.example.json (9001, 9002)
+      expect(mJson.catalogItems).toBe(DEFAULT_SHOP_ITEMS.length + cfgFromExample.extraShopItems.length); // 40 default + config.example.json (9001, 9002)
       expect(mJson.catalogMaps).toBe(13); // 12 default + 999
       expect(mJson.counters.matchesStarted).toBe(1);
       expect(mJson.counters.matchesSettled).toBe(1);
@@ -8739,8 +8739,8 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     // (3) adminCli check-config validates config.example.json offline without creating any DB file
     const checkSummary = runCheckConfig(join(import.meta.dir, "..", "config.example.json"));
     expect(checkSummary).toContain("Config OK");
-    expect(checkSummary).toContain("shopItems     : 21 (+2 override/extra)");
-    expect(checkSummary).toContain("packages      : 2 bundles / 4 entries (+2 override/extra)");
+    expect(checkSummary).toContain("shopItems     : 42 (+2 override/extra)");
+    expect(checkSummary).toContain("packages      : 3 bundles / 7 entries (+2 override/extra)");
     expect(checkSummary).toContain("quests        : 13 (+1 override/extra)");
     expect(await runAdminCommand(srv.db, ["check-config", join(import.meta.dir, "..", "config.example.json")])).toContain("Config OK");
 
@@ -8804,7 +8804,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       const pkgRaw = decodeSmartStream(p66.reader.smartStream()).raw;
       const pkgReader = new SmartStreamReader(pkgRaw);
       const pkgCnt = pkgReader.u16();
-      expect(pkgCnt).toBe(4);
+      expect(pkgCnt).toBe(7);
       const pkgPairs: Array<[number, number]> = [];
       for (let i = 0; i < pkgCnt; i++) {
         const pid = pkgReader.u32();
@@ -10512,7 +10512,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       // (8) CLI inspect-assets reports ShopCheck advisory summary with ok=true
       const insp = await runInspectAssets(join(import.meta.dir, "..", ".."));
       expect(insp.ok).toBe(true);
-      expect(insp.output).toContain("ShopCheck : 19 shop resourceNames checked (exact=19, prefixed=0, missing=0)");
+      expect(insp.output).toContain("ShopCheck : 40 shop resourceNames checked (exact=40, prefixed=0, missing=0)");
       const chk = runCheckConfig(join(import.meta.dir, "..", "config.example.json"));
       expect(chk).toContain("listDays=3d");
       expect(chk).toContain("gacha=50C qmark=500L brick=10L");
@@ -20814,55 +20814,55 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
         }
         expect(shopCashPkts).toEqual([1100]);
 
-        // 2b) CS 273 Buy on Channel: Cash item 2002 (120 cash, 30d) -> SC 199; Lucci item 2001 (2000 lucci, 30d) -> SC 281
+        // 2b) CS 273 Buy on Channel: Cash item 2002 (10 cash, 30d) -> SC 199; Lucci item 2001 (100 lucci, 30d) -> SC 281
         const buyCash = PacketWriter.withOpcode(273, 2); buyCash.u32(2002); buyCash.u32(0);
         a.chClient.send(buyCash);
         expect((await a.chClient.waitOpcode(200)).reader.u8()).toBe(0);
-        expect(await waitCash(shopA)).toBe(980);
+        expect(await waitCash(shopA)).toBe(1090);
 
         const buyLucci = PacketWriter.withOpcode(273, 2); buyLucci.u32(2001); buyLucci.u32(0);
         a.chClient.send(buyLucci);
         expect((await a.chClient.waitOpcode(200)).reader.u8()).toBe(0);
-        expect((await shopA.waitOpcode(281)).reader.u32()).toBe(18_000);
+        expect((await shopA.waitOpcode(281)).reader.u32()).toBe(19_900);
 
-        // 2c) CS 283 Gift on Channel: Cash gift 2002 (-120 cash) -> SC 199; Lucci gift 1001 (-500 lucci) -> SC 281
+        // 2c) CS 283 Gift on Channel: Cash gift 2002 (-10 cash) -> SC 199; Lucci gift 1001 (-100 lucci) -> SC 281
         const giftCash = PacketWriter.withOpcode(283, 2);
         giftCash.u32(2002); giftCash.str("p77_b"); giftCash.str("hi cash");
         a.chClient.send(giftCash);
         await a.chClient.waitOpcode(238);
-        expect(await waitCash(shopA)).toBe(860);
+        expect(await waitCash(shopA)).toBe(1080);
 
         const giftLucci = PacketWriter.withOpcode(283, 2);
         giftLucci.u32(1001); giftLucci.str("p77_b"); giftLucci.str("hi lucci");
         a.chClient.send(giftLucci);
         await a.chClient.waitOpcode(238);
-        expect((await shopA.waitOpcode(281)).reader.u32()).toBe(17_500);
+        expect((await shopA.waitOpcode(281)).reader.u32()).toBe(19_800);
 
-        // 2d) CS 285 Extend on Channel: Cash item 2002 (-120 cash) -> SC 199; Lucci item 2001 (-2000 lucci) -> SC 281
+        // 2d) CS 285 Extend on Channel: Cash item 2002 (-10 cash) -> SC 199; Lucci item 2001 (-100 lucci) -> SC 281
         const inv2002 = srv77.db.getInventoryByItemId(chA.id, 2002)!;
         const inv2001 = srv77.db.getInventoryByItemId(chA.id, 2001)!;
         const extCash = PacketWriter.withOpcode(285, 2); extCash.u32(inv2002.uid);
         a.chClient.send(extCash);
         expect((await a.chClient.waitOpcode(200)).reader.u8()).toBe(2);
-        expect(await waitCash(shopA)).toBe(740);
+        expect(await waitCash(shopA)).toBe(1070);
 
         const extLucci = PacketWriter.withOpcode(285, 2); extLucci.u32(inv2001.uid);
         a.chClient.send(extLucci);
         expect((await a.chClient.waitOpcode(200)).reader.u8()).toBe(2);
-        expect((await shopA.waitOpcode(281)).reader.u32()).toBe(15_500);
+        expect((await shopA.waitOpcode(281)).reader.u32()).toBe(19_700);
 
-        // 2e) CS 286 Sell on Channel: Lucci item 2001 (+1000 lucci) -> SC 281
+        // 2e) CS 286 Sell on Channel: Lucci item 2001 (+50 lucci) -> SC 281
         const sell = PacketWriter.withOpcode(286, 2); sell.u32(inv2001.item_id); sell.u32(inv2001.uid);
         a.chClient.send(sell);
         expect((await a.chClient.waitOpcode(212)).reader.u8()).toBe(0);
-        expect((await shopA.waitOpcode(281)).reader.u32()).toBe(16_500);
+        expect((await shopA.waitOpcode(281)).reader.u32()).toBe(19_750);
 
         // 2f) CS 310 Gacha on Channel: cash draw (-50 cash) -> SC 199; ticket draw (4001) -> no spurious SC 199
         const gCash = PacketWriter.withOpcode(310, 2); gCash.u32(0);
         a.chClient.send(gCash);
         expect((await a.chClient.waitOpcode(255)).reader.u8()).toBe(1);
-        expect(await waitCash(shopA)).toBe(690);
-        expect(srv77.db.getAccountById(accA.id)!.cash_balance).toBe(690);
+        expect(await waitCash(shopA)).toBe(1020);
+        expect(srv77.db.getAccountById(accA.id)!.cash_balance).toBe(1020);
 
         srv77.db.addInventoryItem(chA.id, 4001, 1, 0);
         await drain(shopA);
@@ -46855,7 +46855,7 @@ describe("TW v34 client text caps (Phase 196)", () => {
       expect(guildRow).not.toBeNull();
       expect(guildRow!.mark).toBe(0);
 
-      // (3) Master buy: S->C 200 status 0; guilds.mark updated to 4242; cash deducted by price 150
+      // (3) Master buy: S->C 200 status 0; guilds.mark updated to 4242; cash deducted by price 10
       const buy2 = PacketWriter.withOpcode(273, 2);
       buy2.u32(3002);
       buy2.u32(0); // periodOrOpt (ignored)
@@ -46865,7 +46865,7 @@ describe("TW v34 client text caps (Phase 196)", () => {
       expect(ok200.u8()).toBe(0);
       const after = srv.db.db.query("SELECT mark FROM guilds WHERE id = ?").get(guildRow!.id) as { mark: number };
       expect(after.mark).toBe(4242);
-      expect(srv.db.getAccountById(accId)!.cash_balance).toBe(cashAfterGm - 150);
+      expect(srv.db.getAccountById(accId)!.cash_balance).toBe(cashAfterGm - 10);
     } finally {
       a.chClient.close();
     }

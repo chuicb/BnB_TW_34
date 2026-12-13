@@ -813,9 +813,9 @@ describe("Pack archive (.idx / .idd / .idd.zip) decoder (CA.exe sub_6FBE50 / sub
       CharTE: charIdx,
       EmoTE: emoIdx,
     });
-    expect(sc.checked).toBe(19);
-    // All 19 built-in shop items match real Fx.idx keys exactly (#1001 Item/Niddle, #1002 Item/Shield, #1003 Item/Dart)
-    expect(sc.exactMatches).toBe(19);
+    expect(sc.checked).toBe(40);
+    // All 40 built-in shop items match real Fx.idx keys exactly (#1001 Item/Niddle, #1002 Item/Shield, #1003 Item/Dart)
+    expect(sc.exactMatches).toBe(40);
     expect(sc.prefixedMatches).toEqual([]);
     expect(sc.missingResources).toEqual([]);
 
