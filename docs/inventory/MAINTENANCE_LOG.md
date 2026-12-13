@@ -14,7 +14,7 @@
   deep-asset audit 改惰性 `await import("./packSubformats.ts")`；`TW_V34_BATTLE_BOMBER_SLOTS=8` 仍定義於 `game.ts`。
 - **相容 re-export**：`config.ts`→`PROTOCOL_VERSION`／`ipv4ToNetBytes`；`game.ts`→`isTwV34CoinRewardItem`；`room.ts`→`syncBattleRoomMaxPlayers`（`tests/e2e_server.test.ts` import 路徑不變）。
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **452 pass／0 fail／2,325,956 expects／12 檔**（兩次本地重跑＋CI `49044820983`／`49045068776` success）；
-  `bun run admin -- check-config config.example.json` → `Config OK`（`fxAssets` **12/12 maps & themes present in Fx.idx`）；**實機冒煙 7/7 PASS**（全新臨時實例，
+  `bun run admin -- check-config config.example.json` → `Config OK`（`fxAssets` **12/12 maps & themes present in Fx.idx**）；**實機冒煙 7/7 PASS**（全新臨時實例，
   ports `18890`-`18894`／`18901`，`BNB_DB_PATH` 指向臨時 DB 並於驗後刪除：UDP `030002b3`／TCP login `ver=34`＋`ssdSync=[192,2,1,51]`／channel·shop·square `ver=34`／`/health` 200／`/metrics` 200）；
   coverage（lcov 重生）**94.54% line（23,815/25,190）／96.54% function（1,366/1,415）／files＝43**，lcov `DA:0` **1,375 行／21 檔**；src LOC **37,143**（**44 檔**）／test LOC **52,330**
   （本條目以 `find … | xargs wc -l` 實測；前節 52,323 為不同計數法，歷史值保留）。
