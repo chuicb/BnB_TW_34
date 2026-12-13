@@ -13,6 +13,7 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
 | [Verification status (2026-12-13)](#verification-status-2026-12-13-exhaustive-re-inventory-sweep) | 上輪現值（453 pass／2,330,515 expects；第五輪） |
 | [Verification status (2026-12-13 sixth round)](#verification-status-2026-12-13-sixth-round-exhaustive-re-inventory-sweep) | 現值（464 pass／2,330,945 expects；第六輪；逐類機器掃描結果） |
 | [Verification status (2026-12-13 seventh round)](#verification-status-2026-12-13-seventh-round-fresh-angle-re-sweep) | 現值（464 pass／2,330,945 expects；第七輪：全新攻擊面重掃零缺陷＋docs/dockerignore；bun audit 0） |
+| [Verification status (2026-12-13 eighth round)](#verification-status-2026-12-13-eighth-round-fresh-angle-re-sweep) | 現值（464 pass／2,330,945 expects；第八輪：UDP 中繼／密鑰落盤／路由器機器審計／錨點 0 斷鏈；零 src 變更） |
 | [Generating a Local `multisvr.ssd`](#generating-a-local-multisvrssd) | 多伺服器端點檔再生方式 |
 | [Environment Variables](#environment-variables) | 全部 `BNB_*` 變數與預設值（Docker 覆蓋標注） |
 | [Docker Deployment](#docker-deployment) | 非 root／read-only／cap_drop 部署 |
@@ -270,6 +271,28 @@ bun run start       # Launch all 6 services
   The sixth-round runs (`49065836504` on `a5698f7`, `49067405594` covers seventh) — all green.
 - **Not verified (unchanged)**: no Windows `CA.exe` run/machine, Docker image never built (no
   docker in this environment), no official signature verification, no LICENSE file.
+
+### Verification status (2026-12-13 eighth round fresh-angle re-sweep)
+
+- **Fresh re-verification**: `tsc --noEmit` **0 errors**; `bun test` **464 pass / 0 fail /
+  2,330,945 expects / 13 files**; `tests/protocol_inventory.test.ts` **22 pass / 910 expects**.
+- **Eighth-round fresh angles (zero source defects, no code changes)**: full `net/udp.ts` audit
+  (auth-token + source-IP dual verification, bounded peer table with TTL sweep, same-room forwarding,
+  per-IP PPS window, CRC bounds checks, per-frame exception isolation); secrets-at-rest scan of every
+  logger/console call — **0** password/token/authKey paths; bounded-output audit (dispatch FIFO queue
+  `MAX_DISPATCH_QUEUE_DEPTH=256`, sliding-window chat/social rate limits, `PacketReader` bounds check →
+  `malformedPackets`); `adjustLucci` clamped to ±`MAX_U32` with SQL `MIN/MAX(0)` double-guard, every
+  bound `LIMIT ?` parameter goes through `clampInt`; **router machine audit** — 235 `case` labels in
+  200 fall-through groups, all handled or documented A-class NO-OPs (incl. group fall-throughs),
+  **0 undocumented silent opcodes** (`324` is the documented reset-to-lobby NO-OP); lockfile integrity
+  (all hashes present, npmjs registry only, **0 install lifecycle scripts**); `bun audit`
+  **0 vulnerabilities (28 packages)**; test-suite self-check — **0** `.skip`/`.todo`/`xit`, **0**
+  tautological asserts, **0** weakened assertions; markdown **222 hash-anchor links** mechanically
+  resolved → **0 broken**, 333 relative file links → **0 missing**, table pipe audit **0 deviations**;
+  repo-wide secret-pattern scan (`BEGIN PRIVATE KEY` / `AKIA` / `ghp_` / `xox*` / `sk_live_`) → **0**.
+- **Changes**: `docs/inventory/MAINTENANCE_LOG.md` round-8 entry only. No `src/`, no `tests/`.
+- **Not verified (unchanged)**: no Windows `CA.exe` run, Docker image never built, no official
+  signature verification, no LICENSE file.
 
 ### Square safety and known interoperability caveat
 

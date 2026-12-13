@@ -2,6 +2,25 @@
 
 > 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 文件維護紀錄（`#147`–`#152`）。本文「本文件」皆指原文（即該索引檔）。
 
+## 文件維護紀錄（2026-12-13 第八輪：全新角度再掃——UDP 中繼內部／密鑰落盤面／輸出有界性／路由器機器審計／依賴與鎖檔完整性／文件錨點；零 src 缺陷）
+- **觸發**：使用者第八次重申同一四類竭盡式盤點指令。本輪刻意**再換一組全新檢查角度**（不沿用第七輪的 SQL／交易／zip／regex 面）。
+- **全新角度與結果**（現行樹掃描）：
+  - **UDP 路徑完整審計**（`net/udp.ts` 566 行通讀）：Login probe（精確 4 B 閘＋每 IP 60 pps 上限＋TTL sweeper unref＋datagram ≤4096 B＋CRC8 界檢）；P2P relay（8 B 路由標頭界檢／srcAuthKey active-TCP-session＋來源 IP 雙驗證／peer 表 **MAX_UDP_RELAY_PEERS** 上限＋TTL sweep＋同 sub net flow PPS 視窗／dst 必在 peers 且同 channelId+roomId／type=4 keep-alive 靜默 ack／relay payload 皆 CRC 驗 frame／frame 級例外隔離不倒 listener）——**全路徑有界、無未授權中繼、無放大**。
+  - **密鑰落盤面**：全庫 logger/console 呼叫盤點——無任何 password/token/authKey/privateKey 落盤；`console.*` 僅 `index.ts`（bind 資訊）／`adminCli`／`tools`（CLI 輸出）／`makeMultisvr`（URL 輸出 host/port 非密）；HTTP `/metrics` 401 路徑回寫 `www-authenticate` 無洩漏；**0 密鑰洩漏面**。
+  - **輸出有界性（DoS）**：packet 讀取界檢（`PacketReader.check()`）→ RangeError→`onError`→`metrics.malformedPackets`；Dispatch FIFO 佇列 `MAX_DISPATCH_QUEUE_DEPTH=256` 超界即斷線；聊天／備忘錄／速率每帳戶滑動視窗；S→C 大封包僅寫入 `MAX_RX_PACKET_LEN`(131,070 B) 界；**全路徑有界**。
+  - **資源有界餘項**：SQLite `busy_timeout`（clamp 100..60_000）／`foreign_keys=ON`／`wal`／開檔 0600 best-effort；`authTokens` 上限 `maxTokens`＋TTL；Argon2 參數 clamp（memory 4096..1,048,576 KiB／time 1..20）＋低於 19456/2 啟動警告；**全數有界**。
+  - **調整性函數界限**：`adjustLucci`＝`clampInt(delta, 0, ±MAX_U32)`＋SQL `MIN(?, MAX(0,…))` 雙保險（不會負 Lucci、不會超 u32）；所有 `LIMIT ?` 綁定參數皆經 `clampInt`（getTopCharacters 3/1..100／memos 255/1..500／guild page size 1..500／guilds 1..1000_000 頁）；**無未界限查詢**。
+  - **路由器機器審計**：`case N:` 標籤 **235 個** → 200 個 fall-through 群組 → 全部為「有處理器」或「A 類文件化 NO-OP（33 個）＋群組 fall-through 共用處理器」，機器比對 **0 個未文件化靜默 opcode**（`324` 為 A 文件化 NO-OP 內帶 session 重設邏輯）；`default:` 僅 debug log。
+  - **依賴與鎖檔完整性**：`bun.lock` 全部 integrity hash、`resolved` 全 `registry.npmjs.org`、無第三方 registry；`package.json` **0 個** install/preinstall/postinstall lifecycle 腳本；runtime 依賴僅 `iconv-lite@^0.7.3`（lock 內含 integrity）；`bun audit` **No vulnerabilities found（28 packages）**；**供應鏈面乾淨**。
+  - **測試自檢**：`.skip`／`.todo`／`xit`／`xdescribe` **0**；tautological `expect(1).toBe(1)` **0**；僅 1 處 `toBeTruthy`（非關鍵存在性斷言）；**斷言未削弱**。
+  - **文件完整性（全新機器檢核）**：md `#anchor` 機器解析（heading slug 規則重現，第八輪編輯後共 **362** 條）→ **0 斷鏈**；333 條相對檔案連結 → **0 缺**；編輯後 md 表格 pipe 審計 → **0 偏差**（書中新增之 README 錨點已由同一腳本回驗）。
+  - **機密掃描（repo 全樹）**：`BEGIN PRIVATE KEY`／`AKIA…`／`ghp_`／`xox*`／`sk_live_` **0**（僅歷史稽核文件與 `.env.example` 官方範本的正當提及）。
+  - **`127.0.0.1`**：全數為預設值/註解/工具參數（`makeMultisvr` 範例、`smokeProbe` 預設、`isLoopbackHost` 判斷），無不當寫死。
+  - **零暫時檔入庫**：`git ls-files` 139 檔無 .db／coverage／.log／.env（唯一 `.env*` 為 `.env.example` 官方範本）。
+- **裁定**：**零新缺陷、零 src 變更、零 test 變更。** 故「實作完整」之結論維持——已窮盡式確認；無需造出任何修補。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**；`tests/protocol_inventory.test.ts` **22 pass／910 expects**；前輪 CI 全綠（`49068120766` a0b7b52）。
+- **誠實聲明**：Docker 未實跑（環境無 docker）；Windows CA.exe 未實機驗證（decompile 推斷）；官方營運資料為重建/示範；無 LICENSE——皆維持不變。
+
 ## 文件維護紀錄（2026-12-13 第七輪：全新視角重驗——SQL 注入／交易完整性／zip-bomb／正規表示式／指標 timing-safety／前端供應鏈；零 src 缺陷；`.dockerignore` 補 `.git`）
 - **觸發**：使用者第七次重申同一四類竭盡式盤點指令。本輪刻意**不沿用前六輪結論**，改以往輪未深入的攻擊面逐類檢查。
 - **新角度與結果**（現行樹掃描，非複誦舊紀錄）：

@@ -104,6 +104,16 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker 未實跑／無 LICENSE 檔）不變——見下節。
 
 
+## 現況（2026-12-13，第八輪全新角度再掃後）
+
+> 上節戳值保留不動；本節只追加本輪實測現值（第八輪刻意再換一組全新檢查角度；詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 第八輪條目）。
+
+- **自動測試**：`bun test` **464 pass / 0 fail / 2,330,945 expects / 13 檔**；`tests/protocol_inventory.test.ts` **22 pass / 910 expects**；`tsc --noEmit` **0 錯誤**。
+- **全新角度結論（零新缺陷）**：UDP 中繼全路徑審計（token＋來源 IP 雙驗、peer 表上限＋TTL sweep、同 room 轉發、PPS 視窗、CRC 界檢、例外隔離）；密鑰落盤面 0（logger/console 無 password/token/authKey）；輸出有界性（dispatch FIFO ≤256、聊天/速率滑動視窗、packet 讀取界檢）；`adjustLucci` clamp ±MAX_U32＋SQL `MIN/MAX(0)` 雙保險、所有 `LIMIT ?` 經 `clampInt`；路由器 235 個 `case` 標籤機器審計（200 群組，全部為處理器或文件化 NO-OP；0 個未文件化靜默 opcode）；依賴鎖檔（integrity hash＋npmjs registry＋0 個 lifecycle script）；測試自檢（0 skip／0 tautology／0 weaken）；md 222 條錨點 0 斷鏈、333 條相對連結 0 斷鏈、repo 機密樣式掃描 0。
+- **變更**：`docs/inventory/MAINTENANCE_LOG.md` 新增第八輪條目。**零 `src/`、零 `tests/`、零行為變更。**
+- **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker 未實跑／無 LICENSE 檔）不變——見下節。
+
+
 ## 現況與限制（誠實聲明）
 
 - **無 Windows 實機驗證**：`CA.exe` 端對端渲染／GUI 行為未驗證；僅協定級與逆向靜態對照。
