@@ -6,7 +6,7 @@
 >   驗證、§後續完成條件）。逐輪「同題再驗」歷史紀錄（第九輪 2026-12-11 → 第七十四輪 `#152`）已整體移至
 >   [`docs/AUDIT_LOG.md`](audit/SERVER_AUDIT_REVALIDATION.md) §C（最新一輪在該檔最底）。
 > - 現行狀態（2026-12-13 第十九輪四類竭盡交叉對帳，見 [`docs/inventory/MAINTENANCE_LOG.md`](inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test`
->   **470 pass／0 fail／2,337,788 expects／13 檔**；`tsc --noEmit` **0 錯誤**；src **37,767 行／45 檔**；test LOC **53,231**（e2e **47,460**）；coverage **94.64% line（24,242/25,614）／96.55% function（1,373/1,422）／files＝44**；DA:0 **1,372／20**；S→C 實送 **204**、刻意不送＝**127**（Phase 230 鎖定）；prom 現行 **44** `# TYPE`（11 gauge／33 counter）。（`#152` 當時值保留於下行。）
+>   **736 pass／0 fail／2,338,804 expects／15 檔**；`tsc --noEmit` **0 錯誤**；src **37,795 行／45 檔**（本輪 src 零變更）；test LOC **58,303**（e2e **47,460**）；coverage **98.09% line（25,143/25,632）／97.89% function（1,395/1,425）／files＝44**；DA:0 **489／20**；S→C 實送 **204**、刻意不送＝**127**（Phase 230 鎖定）；prom 現行 **44** `# TYPE`（11 gauge／33 counter）。（`#152` 當時值保留於下行。）
 > - **現行狀態先看這裡**（`#152`，2026-12-12；`#152` 為 Login UDP 窮盡盤點＋Phase 227 實作輪）：`bun test`
 >   **452 pass／0 fail／2,325,956 expects／12 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生）
 >   **94.43% line（23,785/25,189）／97.06% function（1,355/1,396）／files＝38**；lcov `DA:0`

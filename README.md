@@ -21,7 +21,7 @@
 ```bash
 cd server
 bun install
-bun test            # 470 pass / 0 fail / 2,337,788 expects / 13 檔（2026-12-13 第十九輪實跑值；assert 數會隨文件一致性檢核而變動）
+bun test            # 736 pass / 0 fail / 2,338,804 expects / 15 檔（2026-12-13 第二十輪實跑值；assert 數會隨文件一致性檢核而變動）
 bun run typecheck   # tsc --noEmit（strict）
 bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 ```
@@ -177,7 +177,7 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **S→C 勘誤（真實文件漂移）**：多處「實送 **199**」／「刻意不送 **132**」為過期口徑——本輪重算 `withOpcode(N)` 194（含 smokeProbe C→S `0`；S→C 193）＋11 變數呼叫點＝**204**；`emitted ∩ unused-54 = {35,36,37,197}`；documented 331 → 刻意不送＝**127**（精確清單見 [`docs/inventory/B_SC_NOT_SENT.md`](docs/inventory/B_SC_NOT_SENT.md)）。已同步 `00_INDEX`／`09_SERVER_ARCHITECTURE_NOTES`／`SERVER_AUDIT` 現行區／`EXHAUSTIVE_INVENTORY`／`SUMMARY`／`server/README`。歷史戳記一律不改寫。
 - **Phase 230 新增守衛**（`protocol_inventory.test.ts`）：機器重算並凍結 emitted=204／documented=331／notSent=**127**（全清單）＋負向控制——日後 opcode 或文件漂移即紅。
 - **ItemAttr `105/116` 長期疑慮全解**：機器查核 116 筆 icon——缺的恰好是 `Icon/EventItem00..10` 共 11 筆（官方 Fx.idx 未附事件道具圖示；對應 `Item/EventItem00..10`）；fixedItems 40/40 全數解析；伺服器商城為重建/示範、不依賴這 11 筆。**非缺陷、不臆造圖示**。
-- **現行值全面同步**（自第六輪未更新）：`bun test` **470 pass／0 fail／2,337,788 expects／13 檔**；`tsc --noEmit` **0 錯誤**；coverage **94.64% line（24,242/25,614）／96.55% function（1,373/1,422）／files＝44**；DA:0 **1,372 行／20 檔**；src **37,767／45 檔**；test LOC **53,231**（e2e **47,460**）；prom **44 # TYPE**（11 gauge／33 counter）。
+- **現行值全面同步**（第二十輪重生）：`bun test` **736 pass／0 fail／2,338,804 expects／15 檔**；`tsc --noEmit` **0 錯誤**；coverage **98.09% line（25,143/25,632）／97.89% function（1,395/1,425）／files＝44**；DA:0 **489 行／20 檔**；src **37,795／45 檔**（本輪 src 零變更）；test LOC **58,303**（e2e **47,460**）；prom **44 # TYPE**（11 gauge／33 counter）。
 - **零 src／零 test 程式碼變更**（僅 `protocol_inventory.test.ts` 新增 Phase 230 與 e2e 兩處文件期望值改動；斷言未刪改語義）。
 - **入庫**：commit `193d1af` 已推送；CI run `49121178399` **success**。
 - **不變**：Docker daemon 未實跑；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範。

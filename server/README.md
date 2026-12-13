@@ -498,10 +498,10 @@ bun run start       # Launch all 6 services
   (11 icons for TW v34 event items, absent from the official `Fx.idx`; the official ItemAttr table references
   non-shipped resources). `fixedItems` resolve **40/40**; server shop catalog is reconstruction/demo and does not
   depend on those 11 icons; **not a defect — icons cannot be fabricated**; documented in `E_CONFIG_DATA_GAPS` row 8.
-- **Current values re-synced everywhere (stale since 6th round)**: `bun test` **470 pass / 0 fail / 2,337,788 expects /
-  13 files**; `tsc --noEmit` **0 errors**; lcov regenerated: **94.64% line (24,242/25,614) / 96.55% function
-  (1,373/1,422) / 44 files**; DA:0 **1,372 lines / 20 files**; src LOC **37,767 / 45 files**; test LOC **53,231**
-  (e2e **47,460**); prom **44 `# TYPE`** (11 gauge / 33 counter) — all re-measured this round.
+- **Current values re-measured (20th round)**: `bun test` **736 pass / 0 fail / 2,338,804 expects / 15 files**;
+  `tsc --noEmit` **0 errors**; lcov regenerated: **98.09% line (25,143/25,632) / 97.89% function (1,395/1,425) /
+  44 files**; DA:0 **489 lines / 20 files**; src LOC **37,795 / 45 files** (no src changes this round); test LOC
+  **58,303** (e2e **47,460**); prom **44 `# TYPE`** (11 gauge / 33 counter).
 - **Zero src changes**; only `protocol_inventory.test.ts` (Phase 230) and two e2e doc-parity expectation strings changed.
 - **Landed**: commit `193d1af` pushed; CI run `49121178399` **success**.
 - **Honesty (unchanged)**: Docker daemon not run; Windows CA.exe not click-tested; no LICENSE; official operations

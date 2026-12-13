@@ -18,9 +18,9 @@
 > `94.42%（23,748/25,152）／97.06% function（1,353/1,394）`，實測為
 > `94.43%（23,785/25,189）／97.06%（1,355/1,396）`，已於本輪統一勘誤；更早戳記之數值原樣保留（歷史快照）。
 >
-> 現行值（2026-12-13 第十九輪，見 [`inventory/MAINTENANCE_LOG.md`](./inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **470 pass／0 fail／2,337,788 expects／13 檔**；`tsc --noEmit` **0 錯誤**。下方 `#152` coverage 數值為當時記錄，保留不動。
-> 現行值速覽（2026-12-13 第十九輪，lcov 重生）：`bun test` **470 pass／0 fail／2,337,788 expects／13 檔**；`tsc --noEmit` **0 錯誤**；
-> coverage **94.64% line（24,242/25,614）／96.55% function（1,373/1,422）／files＝44**（DA:0 **1,372**／20——第十九輪 src 零變更，Phase 230 為 test-only；Δ 為測量方差±1）。
+> 現行值（2026-12-13 第二十輪，見 [`inventory/MAINTENANCE_LOG.md`](./inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **736 pass／0 fail／2,338,804 expects／15 檔**；`tsc --noEmit` **0 錯誤**。下方 `#152` coverage 數值為當時記錄，保留不動。
+> 現行值速覽（2026-12-13 第二十輪，lcov 重生）：`bun test` **736 pass／0 fail／2,338,804 expects／15 檔**；`tsc --noEmit` **0 錯誤**；src **37,795 行／45 檔**；test LOC **58,303**（e2e **47,460**）；
+> coverage **98.09% line（25,143/25,632）／97.89% function（1,395/1,425）／files＝44**（DA:0 **489**／20——第二十輪 Phase 231i/231j/231k 新增 40 條確定性測試；src 零變更；Δ＝−41；第十九輪文件值 1,372 與本 clone 重生實測 530 不一致，本輪起以重生 lcov 為準）。
 > 權威總覽見 [`docs/EXHAUSTIVE_INVENTORY.md`](./EXHAUSTIVE_INVENTORY.md) 統計總覽與 §H；盤點主體 §A–§I 同頁；
 > `#152` 明細見 [`inventory/G_PHASE178_CHANGES.md`](./inventory/G_PHASE178_CHANGES.md)「變更 152」段、`README.md`
 >  現況段與 [`docs/SERVER_AUDIT.md`](./SERVER_AUDIT.md) 逐項追蹤（

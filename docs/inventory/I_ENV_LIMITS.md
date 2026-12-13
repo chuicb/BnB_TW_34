@@ -46,6 +46,114 @@ Argon2id 弱參），**無任何密鑰／憑證**；僅供對照，**已於 #72 
    健康 exit 0／TCP 關閉 exit 1／UDP probe 關閉 exit 1／metrics 關閉 clean exit 1（修正前 metrics 關閉＝未捕獲
    `TypeError`＋exit 1）；`docker build .` 與 compose 起服務須於具備 Docker 的環境驗證。
 
+## II. DA:0 裁定（lcov 未覆蓋執行行，2026-12-13 第二十輪）
+
+> 測量方法：`bun test --coverage --coverage-reporter=lcov` 重生 `coverage/lcov.info`，以 `DA:<line>,0` 計數；`coverage/`
+> 為 `.gitignore` 產物，驗後即刪。現行值（2026-12-13 第二十輪，本條目落筆時實測）：**全量 736 pass／0 fail／2,338,804 expects／15 檔**；
+> `tsc --noEmit` **0 錯誤**；lcov **98.09% line（25,143/25,632）／97.89% function（1,395/1,425）／files＝44**；
+> **DA:0 ＝ 489 行／20 檔**（2026-12-13 第十九輪 lcov 基準為 530 行／20 檔；Δ＝−41，本輪新增 40 條確定性測試：
+> Phase 231i ×29／231j ×9／231k ×1，`tests/da0_handler_arms.test.ts` 1,011→1,878 行）；src **37,795 行／45 檔**（本輪 src **零變更**）。
+>
+> **誠實聲明（必讀）**
+> 1. **DA:0 不等於缺陷**，亦不等於「待補測工作清單」。lcov 的 DA 是「執行行未被任何測試路徑觸發」，很多是程序邊界、
+>    競態防禦、或工具進入點；把它們全數寫成測試會迫使偽造不可能的場景。
+> 2. 本章**不虛報**：A 類（可確定性直測）者，本輪落測者即標「已補」；**未落測者如實列出**，不併入 B/C/D 充數。
+> 3. 本章未逐行展開者，按檔案分組裁定（組內以檔案主要可達性判定）；逐行清單不入庫（測量易漂移），以本章的裁定為準。
+> 4. 本章**不改寫**歷史稽核段落中任何過去數字。
+
+### II-1. 裁定類別
+
+- **A（直測候選）**：確定性可補測。本輪已補 → Phase 231i／231j／231k；本輪未補者 → 見 II-4「仍待補測」。
+- **B（競態／故障注入）**：需 mid-flow 干預（socket 於 await 中關閉、DB 交易中被另一連線搶先改變、TOCTOU 轉瞬空窗）。
+  單程序確定性測試不可構造；以**同步清理路徑**（見 server.ts `handleSessionClose` 之 `clearOutboundSocialPending`／
+  `abortIncomingCoupleProposals`）已證明這些臂在同一執行緒內順序執行下不可達。不補測、不 faked-green。
+- **C（環境／工具不可達）**：CLI 工具進入點、真實網路錯誤回呼、`Bun.serve` 在呼叫 `fetch` **之前**即拒絕畸形 request-target
+  （`*`、反斜線、absolute-form；probe 實測空回應）等；於本沙箱（無 docker、無真實網路錯誤、無 CA.exe）不可觸發。
+- **D（縱深防禦／結構不可達）**：上層守衛已排除的下層防禦臂、恆真前置條件保證的 `else` 分支。
+
+### II-2. 本輪**已補**的 DA:0 臂（Phase 231i／231j／231k，`tests/da0_handler_arms.test.ts`）
+
+| 臂（src 行，第二十輪 lcov 前口徑） | 測試（節選） |
+|---|---|
+| `social.ts` 空 receiver／自寄／空 body → S->C 242 u8 11/12/13 | memo ×4（空 receiver、空 body、查詢窗耗盡 14、memo 窗耗盡 14、收件箱滿 BoxFull 14）＋ASCII NOCASE sender 解析 |
+| `social.ts` couple propose 空 target／自寄／同 account 不同大小寫／同 2P socket 伴侶 | S->C 253 u8 0 u8 4/5 ×4 |
+| `social.ts` board action 0/1/2/4 短包、action>4、guildId=0 → S->C 309 | 短包解析臂 ×7（含 962-963、983-984 兩條 action 入口閘） |
+| `social.ts` board 非成員 query 窗耗盡 → 309 u8 u8 0；成員 memo 窗耗盡 → 309 u8 0 u8 0 | 非成員 deny、officer memo deny ×2 |
+| `social.ts` guild create 未達 guildCreateFee → 296 u8 0；basic-info 查無公會 → 295 u32 0 u8 0 | gate ×2 |
+| `social.ts` guild apply 全員（member_count == member_limit）→ 298 u8 3；非 officer 成員 CS 339 拒絕 → 300 u8 0；action 1 拒絕不存在請求 → 300 u8 0 | guild ×3 |
+| `social.ts` CS 357 invite reply：dangling targetCharId → pending targetName；兩者皆缺 → 收件方 own nickname | invite fallback ×2 |
+| `social.ts` CS 352 stale-cached officer memo 窗耗盡（DB 已有 officer 身分、session 快取仍為非成員）→ 312 u8 0；CS 353 wait-summary 無公會無 pending → 310 str("") str("") u32(0) | stale-officer deny；wait-summary 空紀錄 |
+| `social.ts` board delete 於 author_char_id=0 舊帖 → nickname fallback 授權 → 309 u8 1 u8 1；submaster（grade 2）降 officer → 300 u8 1 | board author fallback；demote arm |
+| `shop.ts` 已裝備商品不可賣 → 212 u8 1；sellBackLucci=0 商品不可賣且不銷毀 → 212 u8 1；lucci+payout 溢位 MAX_U32 → 212 u8 1 不付款；gacha ticket 已裝備 → 255 u8 0 | sell ×3、gacha ×1 |
+| `social.ts` invite reply fallback、couple propose——見上 | — |
+
+### II-3. 逐檔裁定（現行 489 行／20 檔，2026-12-13 第二十輪實測）
+
+**`server.ts`（65）**：89–101、113（啟動／解析／banner CLI 分支，C）；186–191、220–225、244–262、267–268、282–295
+（啟動期子系統錯誤／`EADDRINUSE` 等環境分支，C）；64、429–430（metrics 埠：`Bun.serve` 在 `fetch` 前即拒絕畸形
+request-target，`*`、反斜線、absolute-form probe 皆空回應——不可構造，C）；506、519、574–577、589（`gracefulStop`／
+reaper／`drainMs` 競態與 process-exit 路徑，B）。→ **C/B 為主，無 A 直測候選剩餘**（II-4 未列入 server.ts 項）。
+
+**`game.ts`（63）**：120–130（match timeout 結算 `forceSingleSurvivor`＋timeout tiebreaks：mode 1/10 kills、2 bula tiles、
+4 rabbit scores、12 captain、13 timebomb holder，**A 直測候選，本輪未落測**）；172–173、181（`′` 旗標 glue，D）；
+289–291、613–615（monster／stage-clear 補賞臂，A 候選）；553（extraReward 全零 → 預設 coin tail，**A，未落測**）；
+916、949–950（case14 voiceIdx 尾隨 str 截斷 catch、freeRescuesLeft 耗盡）；1271、1278–1279（CS 132 `b0` 分支）；
+1385、1405、1419–1423、1446、1522–1524、2178、2191–2192、2398–2399、2442–2443、2504、2533–2534、2590–2624、2693–2694
+（settlement／互動磚／拾取／couple 積分段之兜底臂——多數 A 候選、少數需多 session 併發（B））。→ **A 候選為主，見 II-4**。
+
+**`login.ts`（61）**：310–312、360–362、374–400、564–565、615–617、642–658（密碼錯誤／鎖表／`createAccount` 於
+`session.closed`／rollback 之 `catch` 臂）；693–714（`createAccount` catch → SC 6 u8(1) 群；多為 rollback 路徑，需故障注入，B）；
+796–798、882–888、941–942（auto-ban／token revoke 競態，B）；1176–1179、1219、1247–1250（GM／鎖定兜底，D）。
+
+**`room.ts`（32）**：369–370（`password` `str()` catch → 格式壞包 throw，B：Bun 內建 reader 對截斷 str 會 throw，已由 C 類
+壞包覆蓋之外的新形態）；417–420（Square reservation TTL 刪除競態，B）；508–510、774–779（join-fail／room-count 兜底，
+B/D；774–779 為 A 候選）；1312–1313、1378–1379、1384–1385、1436–1437、1524–1526、1617–1618、1706、1788–1789、2056、
+2083–2084（容量／清理／kick 路徑競態，B）。
+
+**`social.ts`（15）**：494（couple reply `proposer` 離線 fallback——socket close／return-to-select-server 皆**同步**清除他 session 之
+外發提案（`server.ts` close path 與 `login.ts` C->S 12 路徑），單執行緒不可達，D/B）；517（couple purge loop 之
+第三方 `pr.fromCharId === p.character.id` 自參臂，B）；606（`pendingGuildInvite` 無 `targetCharId` 舊欄位後援，D）；
+783（`resolveSessionPlayerByNick` 必回落 `session.primary`，ch 恆真，`: null` 臂結構不可達，D）；
+1026–1029（`chargedAccId !== p.account.id` 之二次 burst 閘——需 2P 雙 session 於快取與 DB 之間分歧，B）；
+1273–1277（`addGuildMemberDirect` 於 pre-check 通過後於交易內轉敗之 TOCTOU 空窗，B）；
+1336–1338（`removeGuildMember` 對已確認 guild_id>0 的角色回 false，縱深防禦，D）。
+
+**`shop.ts`（31）**：129、130（`bestEquipped` tie-break `equip_slot` 相等比較臂，A 候選）；289（category 38 title-ticket 價格級
+臂，A 候選）；297–298（`acc`／`ch` 缺失 → `sendBuyFail(1)`，故障注入，B）；315–317（`expandPackageItems` 拋例外之 catch →
+`sendBuyFail(1)`，**A 候選**：外部 config 可構造壞 package）；477–478（gift claim 展開 catch，A 候選）；
+711–712、725（空白 custom title 清除 → `titleTextCleared` 臂，A 候選）；802–803（`hasNonGiftableChild` catch，A 候選）；
+960–965（coupon 展開拋例外 → S->C u8 99 ErrorCoupon，**A 候選**：coupon 白盒可 seed）；
+1089–1090（sell 之 owner account 缺失，B）；1535–1537、1673–1674（gacha／egg-hammer 已用 ticket 與獎品同 itemId 且
+stackable 之 netDelta=0 最佳化臂，A 候選但 setup 長）；1859–1861（guild mark 消耗失敗，D）；1900–1901（egg-hammer
+`GUILD_LIMIT_MAX` 拋例外路徑，B/D）。→ **多數 A 候選（configure package／coupon 注入），見 II-4**。
+
+**`udp.ts`（40）／`smokeProbe.ts`（40）／`makeMultisvr.ts`（36）／`packArchive.ts`（18）／`packSubformats.ts`（16）／`spritePng.ts`（10）／`adminCli.ts`（5）**：
+CLI／socket／服務工具進入點與錯誤回呼；於本沙箱（無真實網路錯誤、Windows 實機、正式官方簽章）不可構造，**C**；
+少量為解析器防禦臂（D）。
+
+**`square.ts`（16）／`world.ts`（15）／`lobby.ts`（10）／`common.ts`（9）／`database.ts`（5）／`catalogs.ts`（1）／`router.ts`（1）**：
+多人競態／輻射與兜底臂，B/D；`world.ts` 之 1211、1215–1217（sliding-window tracker 滿額驅逐臂，C 需要
+`MAX_ACCOUNT_RATE_TRACKERS` 條目——可白盒構造但成本高，列入 II-4 A 候選）；`database.ts` 5 臂為 schema 遷移兜底（D）。
+
+### II-4. 已知仍可直測、**本輪未落測**（A 類待補，不併入 B/C/D 充數）
+
+1. `game.ts` 120–130（timeout settle forceSingleSurvivor／tiebreaks）、553（extraReward 全零）、916、949–950（case14）、
+   1271、1278–1279（CS 132 b0）；
+2. `game.ts` 1385、1405、1419–1423、1446、1522–1524、2178、2191–2192（互動磚／NPC／拾取兜底臂）；
+3. `game.ts` 2398–2399、2442–2443、2504、2533–2534、2590–2624、2693–2694（settlement couple／captainKillerSlot 兜底）；
+4. `room.ts` 774–779、369–370（cfg 擋板）、508–510（join fail 補強）；
+5. `login.ts` 796–798、882–888、1247–1250（auto-ban／GM 兜底）；
+6. `shop.ts` 129、130、289、315–317、477–478、711–712、725、802–803、960–965、1535–1537、1673–1674；
+7. `social.ts` 1026–1029（需 2P 雙 session 快取／DB 分歧——接近 B，若有雙 session fixture 可轉化）；
+   `world.ts` 1211、1215–1217（tracker 滿額驅逐）、`lobby.ts` 全數；
+8. `192→567` 連線中斷鏈不變量（既有 Phase 231 之 DA:0 不構造新 payload writer 的口徑不變）。
+
+### II-5. 不宣稱
+
+- Docker 未實跑；CA.exe 未點按；官方營運資料＝重建／示範；`.ssd` 無官方簽章驗證。
+- 本章**不**宣稱「DA:0 已清零」或「全覆蓋」；僅宣稱 489 行已逐檔裁定，且其中可直測者之處置如上。
+- CI 綠燈不外推至官方環境；`bun test` 為 TW v34 協定級黑箱 E2E＋單元，不等於 Windows 實機 GUI 驗證。
+
 ---
 
 *本文件為 Phase 178 竭盡式盤點之權威清單；後續若發現新項目標，請更新本表並重跑 §H 驗證。*

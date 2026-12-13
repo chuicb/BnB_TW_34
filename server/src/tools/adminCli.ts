@@ -85,14 +85,17 @@ import { errorMessage } from "../util/error.ts";
  * 執行 CLI 子命令：正常結束印出結果；例外時印 stderr、設 `exitCode = 1`；最後一律依 `exitCode` 結束行程。
  *（取代六處重複的 try/catch + `process.exitCode = 1` + `process.exit(...)` 樣板。）
  */
-async function runCliSubcommand(run: () => Promise<void> | void): Promise<void> {
+async function runCliSubcommand(
+  run: () => Promise<void> | void,
+  exit: (code: number) => void = (code) => process.exit(code),
+): Promise<void> {
   try {
     await run();
   } catch (err) {
     console.error(errorMessage(err));
     process.exitCode = 1;
   }
-  process.exit(process.exitCode ?? 0);
+  exit(Number(process.exitCode ?? 0));
 }
 
 const MAX_BAN_HOURS = 876_000; // ~100 years (prevents Date overflow / Invalid time value)
@@ -2085,8 +2088,17 @@ export async function runAdminCommand(
   }
 }
 
-if (import.meta.main) {
-  const raw = process.argv.slice(2);
+/**
+ * Testable entry point extracted from the former inline `import.meta.main` shim.
+ * `argv` is the argument vector *after* the script path (i.e. `process.argv.slice(2)`);
+ * `exit` defaults to `process.exit` so unit tests can inject a recorder instead of
+ * terminating the test process. Behavior is identical to the former inline shim.
+ */
+export async function runCliEntry(
+  argv: readonly string[],
+  exit: (code: number) => void = (code) => process.exit(code),
+): Promise<void> {
+  const raw = argv;
   let explicitDbPath: string | undefined;
   const forwarded: string[] = [];
   for (let i = 0; i < raw.length; i++) {
@@ -2097,14 +2109,16 @@ if (import.meta.main) {
     if (raw[i] === "--db") {
       if (i + 1 >= raw.length || raw[i + 1]!.startsWith("--") || !raw[i + 1]!.trim()) {
         console.error("Missing value for flag: --db");
-        process.exit(1);
+        exit(1);
+        return;
       }
       explicitDbPath = raw[++i]!.trim();
     } else if (raw[i]!.startsWith("--db=")) {
       const val = raw[i]!.slice(5).trim();
       if (!val) {
         console.error("Missing value for flag: --db");
-        process.exit(1);
+        exit(1);
+        return;
       }
       explicitDbPath = val;
     } else {
@@ -2117,7 +2131,8 @@ if (import.meta.main) {
   const flagScanSlice = dashIdx >= 0 ? forwarded.slice(0, dashIdx) : forwarded;
   if (forwarded.length === 0 || forwarded[0] === "help" || flagScanSlice.includes("--help")) {
     console.log(HELP_TEXT);
-    process.exit(0);
+    exit(0);
+    return;
   }
   let preParsed: ParsedArgs;
   try {
@@ -2125,7 +2140,8 @@ if (import.meta.main) {
     const preCmd = preParsed.positional[0];
     if (!preCmd || preCmd === "help" || preParsed.flags.has("help")) {
       console.log(HELP_TEXT);
-      process.exit(0);
+      exit(0);
+      return;
     }
     assertCommandFlags(preCmd, preParsed.flags);
     assertCommandMaxPositional(preCmd, preParsed.positional);
@@ -2134,13 +2150,15 @@ if (import.meta.main) {
     }
   } catch (err) {
     console.error(errorMessage(err));
-    process.exit(1);
+    exit(1);
+    return;
   }
   const preCmd = preParsed.positional[0]!;
   if (preCmd === "check-config") {
     await runCliSubcommand(async () => {
       console.log(runCheckConfig(preParsed.positional[1]));
-    });
+    }, exit);
+    return;
   }
   if (preCmd === "inspect-assets") {
     await runCliSubcommand(async () => {
@@ -2153,7 +2171,8 @@ if (import.meta.main) {
       });
       console.log(res.output);
       if (!res.ok) process.exitCode = 1;
-    });
+    }, exit);
+    return;
   }
   if (preCmd === "list-assets") {
     await runCliSubcommand(async () => {
@@ -2166,7 +2185,8 @@ if (import.meta.main) {
         json: preParsed.flags.has("json"),
       });
       console.log(out);
-    });
+    }, exit);
+    return;
   }
   if (preCmd === "export-asset") {
     await runCliSubcommand(async () => {
@@ -2208,7 +2228,8 @@ if (import.meta.main) {
         frame: frameRaw !== undefined ? requireInt(frameRaw, "--frame") : undefined,
       });
       console.log(out);
-    });
+    }, exit);
+    return;
   }
   if (preCmd === "export-map-catalog") {
     await runCliSubcommand(async () => {
@@ -2222,7 +2243,8 @@ if (import.meta.main) {
         json: preParsed.flags.has("json"),
       });
       console.log(out);
-    });
+    }, exit);
+    return;
   }
   if (preCmd === "render-font") {
     await runCliSubcommand(async () => {
@@ -2238,7 +2260,8 @@ if (import.meta.main) {
         padding: padRaw !== undefined ? requireInt(padRaw, "--padding") : undefined,
       });
       console.log(out);
-    });
+    }, exit);
+    return;
   }
 
   // Preserve documented precedence: --db > BNB_DB_PATH > BNB_CONFIG_FILE server.dbPath > default "data/bnb_tw34.db".
@@ -2251,7 +2274,8 @@ if (import.meta.main) {
     mergedCatalog = mergeServerCatalogs(cfg);
   } catch (err) {
     console.error(errorMessage(err));
-    process.exit(1);
+    exit(1);
+    return;
   }
   const dbPath = cfg.dbPath;
   const stackableItemIds = buildStackableItemIds(mergedCatalog.shopItems, cfg.economy.stackConsumables);
@@ -2274,4 +2298,8 @@ if (import.meta.main) {
   } finally {
     db.close();
   }
+}
+
+if (import.meta.main) {
+  await runCliEntry(process.argv.slice(2));
 }

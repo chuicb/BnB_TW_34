@@ -16,8 +16,9 @@
 本文件原為 **TypeScript 7.1 + Bun 1.4.5 + `bun:sqlite`** 重寫 `BnB TW v34` 伺服器的實作藍圖與防雷手冊。
 
 > **實作狀態同步（Phase 154）**：`server/` 已完整實作並通過 `tsc --noEmit` 與全套自動化測試；實際檔案與 Schema 以程式碼為準：
-> - **SQLite 共 18 張表、20 個索引（`schema.sql` 定義；另由 `runMigrations()` 補建 `idx_reports_target_char_id` 與
-> `idx_reports_reporter_id`（後者以 `hasColumn("reports","reporter_id")` 防護最舊版 `reports` 缺欄）共 22 個執行期索引，
+> - **SQLite 共 18 張表、19 個索引（`schema.sql` 定義；另由 `runMigrations()` 補建 `idx_reports_target_char_id`、
+> `idx_reports_reporter_id`（以 `hasColumn("reports","reporter_id")` 防護最舊版 `reports` 缺欄）與 `idx_gifts_claimed_expire`
+> （2026-12-13 起自 `schema.sql` 移至 `runMigrations()`：讓缺 `expire_at` 的最舊版 `gifts` 表先由 ALTER 補欄再建索引，否則啟動即 `no such column: expire_at`）共 22 個執行期索引，
 > 並記錄 `schema_meta.schema_version = 3`）**（`server/src/db/schema.sql`，啟用 `WAL` + `synchronous = NORMAL`
 > + `foreign_keys = ON`；`#121` 新增 `idx_guild_requests_char_id`／`idx_coupon_redemptions_account_id` 兩個
 > FK-cascade 支援索引——覆蓋 `guild_requests(PK guild_id, char_id)` 與

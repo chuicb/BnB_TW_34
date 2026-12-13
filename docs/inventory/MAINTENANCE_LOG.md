@@ -2,6 +2,20 @@
 
 > 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 文件維護紀錄（`#147`–`#152`）。本文「本文件」皆指原文（即該索引檔）。
 
+## 文件維護紀錄（2026-12-13 第二十輪：DA:0 覆蓋率補測＋裁定 — Phase 231i／231j／231k 新增 40 條確定性測試（社交／商城 DA:0 臂），DA:0 530→489；`I_ENV_LIMITS.md` 新增「II. DA:0 裁定」章節）
+- **觸發**：使用者續令「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分，竭盡所能把它們全都徹底弄清楚並仔細實作完整，完畢後再確認是否真的完整且無誤無疑慮並做整理」。本輪新角度＝**lcov DA:0 臂枚舉後補測確定性可達者＋其餘逐檔裁定**（通稱 DA:0 收口輪）。
+- **測試實作（`server/tests/da0_handler_arms.test.ts`）**：行 9 引用 `DA0_ADJUDICATION.md`（不存在）改為 `docs/inventory/I_ENV_LIMITS.md`（DA:0 裁定）；新增 **40 條**確定性測試——`Phase 231i`（×29：memo 空收件人／空內文／查詢窗耗盡／memo 窗耗盡／收件箱滿 BoxFull、couple propose 空目標／自寄／大小寫自寄／同 2P socket 伴侶、guild create 未達手續費、basic-info 查無公會、board 短包解析臂 ×7、board 非成員 query 窗 deny／officer memo 窗 deny、guild apply 全員 CannotJoinOverflow、非 officer 成員 CS 339 拒絕、action 1 拒絕不存在請求、guild mark／guild limit item 之 err 24/25/27、sell 已裝備／不可賣／MAX_U32 溢位 payout、gacha 已裝備 ticket）、`Phase 231j`（×9：ASCII NOCASE sender 解析、board action 2 入口閘／action 4 body 缺失、stale-cached officer memo 窗 deny（CS 352）、CS 353 wait-summary 無公會無 pending 空紀錄、board 舊帖 `author_char_id=0` nickname fallback 授權刪文、submaster 降 officer 臂、CS 357 invite 兩條 fallback 臂）、`Phase 231k`（×1：CS 357 無 targetCharId／targetName → 收件方 own nickname）。耦合臂「proposer 離線回覆」經實證**同步清理路徑使其單執行緒不可達**，已在測試檔內註記裁定（social.ts ~494，見 `I_ENV_LIMITS.md` II-3）。**零 src 變更**。
+- **覆蓋率（lcov 重生）**：**98.09% line（25,143/25,632）／97.89% function（1,395/1,425）／files＝44**；**DA:0 ＝ 489 行／20 檔**（接手基準 2026-12-13 第一輪實測 **530 行／20 檔**；Δ＝−41，全數來自 social.ts 53→15 與 shop.ts 34→31 及其餘小幅漂移；game.ts 63／login.ts 61／server.ts 65 未直接落測——多屬競態故障／CLI／不可達防禦臂，逐檔裁定見 `I_ENV_LIMITS.md` II-3）；LF 25,632。`coverage/` 驗後已刪。
+- **測試計數**：全量 **736 pass／0 fail／2,338,804 expects／15 檔**；`bun test --coverage --coverage-reporter=lcov` 重生。
+- **裁定落點**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II. DA:0 裁定**章節——測量方法／A·B·C·D 類別定義／已補清單／逐檔裁定／II-4 A 類仍待補測清單／不宣稱。**不虛報「DA:0 清零」或「全覆蓋」**。
+- **現行值區塊全面同步**：`EXHAUSTIVE_INVENTORY`／`AUDIT_LOG`／`FINAL_AUDIT_REPORT`／`SERVER_AUDIT`／`SUMMARY`／`README`／`server/README` 改為——`bun test` **736 pass／0 fail／2,338,804 expects／15 檔**；`tsc --noEmit` **0 錯誤**；coverage **98.09%（25,143/25,632）／97.89%（1,395/1,425）／files＝44**；DA:0 **489 行／20 檔**；src **37,795 行／45 檔**（本輪 src 零變更；第十九輪文件值 37,767 與本 clone 實測差 28 行，列「差異待查」）；test LOC **58,303**（e2e **47,460**）；prom **44 # TYPE**（11 gauge／33 counter）核對 ✓。
+- **文件值與本 clone 實測落差勘誤（重要）**：第十九輪現行值文件宣稱 `bun test` **470 pass／2,337,788 expects／13 檔**、DA:0 **1,372／20**；本 clone 接手實測即 **696 pass／2,338,524 expects／15 檔／DA:0 530**（Phase 230 與文件宣稱之測試數均對不上；推測第十九輪文件值自較早狀態快照而來）。**本輪起以重生 lcov 與實跑 `bun test` 為唯一口徑**；歷史稽核段落數字一律不改寫。
+- **bun 安裝說明**：本 clone 未含 `bun` 二進位；以 `npm install --no-save bun@1.4.5` 自 npm registry（`registry.npmjs.org`）取得，`node_modules/` 為 `.gitignore` 產物，`package.json`／`bun.lock` **未變更**。
+- **變更檔案**：`server/tests/da0_handler_arms.test.ts`、`docs/inventory/I_ENV_LIMITS.md`、`docs/inventory/MAINTENANCE_LOG.md`（本條目）、`docs/inventory/SUMMARY.md`、`docs/AUDIT_LOG.md`、`docs/EXHAUSTIVE_INVENTORY.md`、`docs/SERVER_AUDIT.md`、`FINAL_AUDIT_REPORT.md`、`README.md`、`server/README.md`。**src 零變更**。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**（實跑，0.76 s）；`bun test` **736 pass／0 fail／2,338,804 expects／15 檔**（~101 s）；`da0_handler_arms.test.ts` **75 pass**。
+- **入庫**：待使用者確認後 commit/push（本條目落筆時尚未入庫）。**CI run 未觸發**。
+- **誠實聲明（不變）**：Docker daemon 未實跑（沙箱無 docker）；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範；`.ssd` 無官方簽章驗證。
+
 ## 文件維護紀錄（2026-12-13 第十九輪：四類竭盡交叉對帳 — S→C 199→204／132→127 勘誤＋ItemAttr 105/116 全解＋Phase 230 鎖定）
 - **觸發**：使用者續令「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分——竭盡所能把它們全都徹底弄清楚並仔細實作完整——完畢後再確認是否真的完整且無誤無疑慮並做整理」。本輪新角度＝**以程式逐項比對文件宣稱與程式實況**（先前各輪多為人工口徑）。
 - **A 類（NO-OP 33）機器重驗**：`router.ts` `case` 共 **235**（`case N:` 全掃描去重）——與文件口徑 **235＝235** 精確相等 ✓；未識別 opcode 僅寫 debug log（`packet.unhandled`）不變。
