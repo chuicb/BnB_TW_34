@@ -17,6 +17,7 @@
 - **裁定**：**零新缺陷、零 src 行為變更**；唯一變更為 `.dockerignore` 增列 `.git`。§A 33 NO-OP／§B 132 刻意不送／§C 4 類裁定／§I 8 項環境限制不變。
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（~91 s）；`protocol_inventory` 22 pass／910 expects；前輪 `a5698f7` CI **`49065836504`＝success**（本輪僅 `.dockerignore`＋本條目，docs-only／非程式碼變更）。test LOC／src LOC／coverage 數值與上輪一致（零程式碼變更）。
 - **誠實聲明**：Docker 未實跑；Windows CA.exe 未實機驗證（decompile 推斷）；官方營運資料為重建；無 LICENSE——皆維持不變。
+- **收尾/整理（2026-12-13 同日稍晚）**：① `5375e49`：修正本條目兩處表述（`/metrics` 非 loopback 缺 token 為啟動**警告**非硬性拒絕；`bun audit` 改為本輪實跑 **0 漏洞／28 packages**）；② `0191d83`：`server/README.md` 新增第七輪 Verification status 段＋TOC 錨點、根 README 新增第七輪現況段；`docs/SERVER_AUDIT.md`（3 處）與 `docs/inventory/I_ENV_LIMITS.md`（1 處）「#152 現行值」改「#152 為當時值」（數字與歷史不動）；全庫 md **333 條相對連結 0 斷鏈**。CI `4833c09`→**49067405594** success、`5375e49`→**49067577898** success、`0191d83`→**49067832413** success（皆 push 觸發）；本條目之後最終重跑：`tsc --noEmit` 0 錯誤、`bun test` 464 pass／2,330,945 expects／13 檔、工作樹乾淨。
 
 ## 文件維護紀錄（2026-12-13 第六輪：四類竭盡式全庫複核＋SmartStream 表格斷裂修復＋現行值文件同步）
 - **觸發**：使用者第六次重申同一四類竭盡式盤點指令（「未知／有疑慮／硬編碼／缺失未實作——竭盡所能徹底弄清並實作完整，完畢後再確認是否真的完整且無誤無疑慮並做整理」）。
