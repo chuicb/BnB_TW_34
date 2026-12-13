@@ -93,6 +93,17 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **文件**：全庫 **46 檔 md、332 條相對連結全部可解析、0 斷鏈**（code span 內 `[..](..)` 式假陽性 8 處另計）；repo-wide markdown 表格 pipe 審計 **0 偏差**。
 - **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker 未實跑／無 LICENSE 檔）不變——見下節。
 
+## 現況（2026-12-13，第七輪全新攻擊面重掃後）
+
+> 上節戳值保留不動；本節只追加本輪實測現值（刻意不沿用前六輪結論，改以往輪未深入之攻擊面逐類重掃；詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 第七輪條目）。
+
+- **自動測試**：`bun test` **464 pass / 0 fail / 2,330,945 expects / 13 檔**（本輪零測試碼變更，重跑確認）；`tests/protocol_inventory.test.ts` **22 pass / 910 expects**；`tsc --noEmit` **0 錯誤**。
+- **供應鏈**：**本輪實跑 `bun audit` → No vulnerabilities found（28 packages）**；CI `4833c09`／`5375e49` 皆 `success`（runs `49067405594`／`49067577898`）。
+- **全新角度掃描結論（零 src 缺陷）**：SQL 注入 0（`ORDER BY` 白名單／`${table}` 識別字守衛／LIKE `escapeLike`／`json_each(?)` 參數化）；Lucci/Cash 扣款 17 處呼叫點全數位於 `db.transaction` 內（餘為 GM 管理員路徑）；zip/pack 解壓上限齊全（`maxOutputLength`／中央目錄 16 MiB／member 256 MiB）；regex 巢狀量詞 **0**；`/metrics` 授權＝SHA-256＋`timingSafeEqual`（loopback 預設；非 loopback 缺 token 為啟動警告、非硬性拒絕——如實描述）；全空 `catch {}` **21 處、無註解 0、靜默 0**；線協定遮罩常數與 `CA.exe.c` 逐一對照一致（`0xA569`/`0x5A`/`0x96CA5395`/`0x71B18589`／`MAX_RX_PACKET_LEN=0x1FFFE`）。
+- **變更**：`server/.dockerignore` 新增 `.git`；`docs/` 兩處「#152 現行值」舊標改「#152 為當時值」（數字與歷史保留）；`MAINTENANCE_LOG` 新增第七輪條目（並修正該條目兩處表述）。**零 `src/`、零 `tests/` 變更。**
+- **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker 未實跑／無 LICENSE 檔）不變——見下節。
+
+
 ## 現況與限制（誠實聲明）
 
 - **無 Windows 實機驗證**：`CA.exe` 端對端渲染／GUI 行為未驗證；僅協定級與逆向靜態對照。

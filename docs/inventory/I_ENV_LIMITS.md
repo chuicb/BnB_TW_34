@@ -10,7 +10,7 @@
    §G-30）。
    `tsc --noEmit` 亦通過。
 2. **無 Windows 實機**：CA.exe 端對端渲染／GUI 行為未驗證；僅逆向＋協定級 E2E（`e2e_server.test.ts`，46,993 行；
-   `#152` 現行值）覆蓋。
+   `#152` 為當時值；現行值見 `docs/inventory/MAINTENANCE_LOG.md` 最新條目）覆蓋。
 3. **官方營運資料**：catalogs 為重建/示範；`.ssd` 官方簽章驗證不存在（僅 CRC/表結構）；
    **570 地圖 2.5D 全量渲染已於 `#142` 實測完成**（570/570、0
    missingSprites、9,958 sprite 解析、3,852 固定道具全部繪製、0 failures）；官方營運資料（catalogs 為重建/示範；`.ssd`

@@ -12,6 +12,7 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
 | [Verification status](#verification-status-2026-12-12-152) | 現行測試／覆蓋率／DA:0 數值（逐輪歷史見 `docs/AUDIT_LOG.md`） |
 | [Verification status (2026-12-13)](#verification-status-2026-12-13-exhaustive-re-inventory-sweep) | 上輪現值（453 pass／2,330,515 expects；第五輪） |
 | [Verification status (2026-12-13 sixth round)](#verification-status-2026-12-13-sixth-round-exhaustive-re-inventory-sweep) | 現值（464 pass／2,330,945 expects；第六輪；逐類機器掃描結果） |
+| [Verification status (2026-12-13 seventh round)](#verification-status-2026-12-13-seventh-round-fresh-angle-re-sweep) | 現值（464 pass／2,330,945 expects；第七輪：全新攻擊面重掃零缺陷＋docs/dockerignore；bun audit 0） |
 | [Generating a Local `multisvr.ssd`](#generating-a-local-multisvrssd) | 多伺服器端點檔再生方式 |
 | [Environment Variables](#environment-variables) | 全部 `BNB_*` 變數與預設值（Docker 覆蓋標注） |
 | [Docker Deployment](#docker-deployment) | 非 root／read-only／cap_drop 部署 |
@@ -237,6 +238,38 @@ bun run start       # Launch all 6 services
   exactly; `bun run admin -- check-config config.example.json` → `Config OK` (`fxAssets` 12/12);
   `bun.lock` verified with `bun install --frozen-lockfile` (29 packages); Markdown docs 46/46
   relative links resolving (332/332), repo-wide table pipe audit 0 deviations.
+
+### Verification status (2026-12-13 seventh round fresh-angle re-sweep)
+
+- **Fresh verification pass (not a restatement of the sixth round)**: `tsc --noEmit` **0 errors**;
+  `bun test` **464 pass / 0 fail / 2,330,945 expects / 13 files** (unchanged values, re-run fresh);
+  `bun test tests/protocol_inventory.test.ts` **22 pass / 910 expects**; `bun audit`
+  **No vulnerabilities found (28 packages, this round, not a carried-over claim)**.
+- **Fresh-angle sweep results** (this round deliberately checked angles not re-audited before,
+  zero source defects found): SQL injection surface (all interpolated template-SQL sites are
+  switch-whitelisted `marketOrderClause` literals or identifier-guarded like `${table}` in
+  `adminCli stats` / `hasColumn`; LIKE wildcards via `escapeLike`; `json_each(?)` parameterized) —
+  **0 injectable sites**; Lucci/Cash mutation call-sites — all multi-write paths inside
+  `db.transaction` (shop purchase / gift / renewal / trade settlement / wedding-ring / guild /
+  quest reward / megaphone), remaining GM/admin paths are single-row GM grants — **0 unsafe
+  non-transactional money writes**; smart-stream/pack decompression — `maxOutputLength` bound,
+  ZIP central-directory 16 MiB cap, member 256 MiB cap — **bounded**; catastrophic-backtracking
+  regex scan (nested quantifiers) — **0**; `/metrics` Bearer — SHA-256 digest + `timingSafeEqual`
+  (non-loopback without `BNB_METRICS_TOKEN` surfaces as a startup *warning* via
+  `collectInsecureConfigWarnings`, deliberately advisory, not a hard reject); empty `catch {}`
+  systematic scan across `src/` — **21 sites, 0 commentless, 0 silent** (the six sites called out
+  in prior-round review notes — `db/database.ts:321,515`, `handlers/game.ts:553,916,1266,1385` —
+  each carry an explanatory comment); wire constants cross-checked against `CA.exe.c`
+  (`0xA569`/`0x5A`/`0x96CA5395`/`0x71B18589` masks at `CA.exe.c:670173..670298`,
+  `MAX_RX_PACKET_LEN=0x1FFFE` at `446385`/`764148`).
+- **Changes**: docs-only — `docs/inventory/MAINTENANCE_LOG.md` round-7 entry (+two table-value
+  corrections in that entry), `server/.dockerignore` additionally excludes `.git`,
+  dated `#152` stamps in `docs/SERVER_AUDIT.md` and `docs/inventory/I_ENV_LIMITS.md` re-labeled
+  from 「現行值」to 「當時值」 (numbers unchanged, history preserved). No `src/` or `tests/` changes.
+- **CI**: commits `4833c09` and `5375e49` both `success` (runs `49067405594`, `49067577898`).
+  The sixth-round runs (`49065836504` on `a5698f7`, `49067405594` covers seventh) — all green.
+- **Not verified (unchanged)**: no Windows `CA.exe` run/machine, Docker image never built (no
+  docker in this environment), no official signature verification, no LICENSE file.
 
 ### Square safety and known interoperability caveat
 

@@ -391,7 +391,7 @@ only ack。
 
 > **現行值（2026-12-12 對帳）**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，
 > 保留不改；現行為
-> **452 pass / 0 fail / 2,325,956 expects / 12 檔**（`#152` 現行值；`#118` 305 pass／78,950 expects／4 檔為先前當時值，
+> **452 pass / 0 fail / 2,325,956 expects / 12 檔**（`#152` 為當時值；現行值見檔首段與 `docs/inventory/MAINTENANCE_LOG.md` 最新條目；`#118` 305 pass／78,950 expects／4 檔為先前當時值，
 > 下文 round 段落的 244 為當輪當時值，
 > 保留不改）（見 `README.md`／`docs/inventory/H_REVERIFICATION.md`；§H 亦有對照註記）。
 ## Phase 177 驗證
@@ -412,7 +412,7 @@ only ack。
 
 > **現行值（2026-12-12 對帳）**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，
 > 保留不改；現行為
-> **452 pass / 0 fail / 2,325,956 expects / 12 檔**（`#152` 現行值；`#118` 305 pass／78,950 expects／4 檔為先前當時值，
+> **452 pass / 0 fail / 2,325,956 expects / 12 檔**（`#152` 為當時值；現行值見檔首段與 `docs/inventory/MAINTENANCE_LOG.md` 最新條目；`#118` 305 pass／78,950 expects／4 檔為先前當時值，
 > 下文 round 段落的 244 為當輪當時值，
 > 保留不改）（見 `README.md`／`docs/inventory/H_REVERIFICATION.md`；§H 亦有對照註記）。
 ## Phase 176 驗證
@@ -427,7 +427,7 @@ only ack。
 
 > **現行值（2026-12-12 對帳）**：下列 221 pass / 0 fail / 48,758 expects / 3 檔為 Phase 174/176/177 當時之歷史記錄，
 > 保留不改；現行為
-> **452 pass / 0 fail / 2,325,956 expects / 12 檔**（`#152` 現行值；`#118` 305 pass／78,950 expects／4 檔為先前當時值，
+> **452 pass / 0 fail / 2,325,956 expects / 12 檔**（`#152` 為當時值；現行值見檔首段與 `docs/inventory/MAINTENANCE_LOG.md` 最新條目；`#118` 305 pass／78,950 expects／4 檔為先前當時值，
 > 下文 round 段落的 244 為當輪當時值，
 > 保留不改）（見 `README.md`／`docs/inventory/H_REVERIFICATION.md`；§H 亦有對照註記）。
 ## Phase 174 / 175 驗證
