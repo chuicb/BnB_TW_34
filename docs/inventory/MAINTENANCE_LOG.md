@@ -9,9 +9,9 @@
   - **交易完整性（金流/道具）**：逐個核對 17 處 `adjustLucci`/`adjustCash` 呼叫點——商店購買（shop.ts 交易包覆）、禮物購買（交易包覆）、續期（交易包覆）、售出回收（交易包覆）、qmark（交易包覆）、交易結算含交易稅（room.ts 交易包覆）、結婚戒指費用／公會建立／任務獎勵／megaphone（皆 `db.transaction` 包覆）；餘 GM `/lucci`（管理員指令，記 log）與 game brick 獎勵（單筆加點、無跨列相依）可接受；**未發現非交易多筆寫入**。
   - **zip/pack bomb**：`SmartStreamReader` inflate 以 `maxOutputLength` 綁定預期 rawLen；pack ZIP central directory 16 MiB 上限、member uncompressed 256 MiB 上限、slice 總量上限、stored/deflate 路徑皆逐段驗長；**無未限制解壓路徑**。
   - **Catastrophic regex backtracking**：全庫 regex 巢狀量詞啟發式掃描（`(...+)+` 類）→ **0**。
-  - **/metrics Bearer 驗證**：SHA-256 digest＋`timingSafeEqual`；非 loopback 未設 token 直接啟動失敗（守衛存在）；**timing-safe**。
+  - **/metrics Bearer 驗證**：SHA-256 digest＋`timingSafeEqual`；非 loopback 未設 `BNB_METRICS_TOKEN` 會在啟動安全警告清單被列出（`collectInsecureConfigWarnings`，advisory 非硬性拒絕——誠實區分）；**timing-safe**。
   - **綁定/輸入消毒**：`MAX_RX_PACKET_LEN=0x1FFFE` 與 CA.exe.c（`446385`、`764148`；`0xA569`/`0x5A`/`0x96CA5395`/`0x71B18589` 遮罩逐一在 `CA.exe.c:670173..670298` 核對一致）；`PacketReader` 每次讀取界檢（RangeError→`onError`→`malformedPackets`，session 不當機）；`str()` 超 `0x7fff` 走 u16(0) 安全降級；CP950 字串全量 length-prefix。
-  - **CI/供應鏈**：CI workflow 兩支 action 皆 pin commit SHA＋least-privilege `contents:read`＋frozen lockfile＋timeout；`bun audit` 前紀錄為 0 漏洞（29 packages）；`.gitattributes` 標記全部二進位資產與 text eol=lf；`.gitignore` 覆蓋 node_modules／coverage／*.db／.env；**本輪新增**：`server/.dockerignore` 補 `.git`（build context 縮減＋避免 git 目錄進入 daemon context；Dockerfile 本來就只 COPY 明列檔案，行為不變）。
+  - **CI/供應鏈**：CI workflow 兩支 action 皆 pin commit SHA＋least-privilege `contents:read`＋frozen lockfile＋timeout；**本輪實跑 `bun audit`：No vulnerabilities found（28 packages）**；`.gitattributes` 標記全部二進位資產與 text eol=lf；`.gitignore` 覆蓋 node_modules／coverage／*.db／.env；**本輪新增**：`server/.dockerignore` 補 `.git`（build context 縮減＋避免 git 目錄進入 daemon context；Dockerfile 本來就只 COPY 明列檔案，行為不變）。
   - **容器**：compose `read_only`＋`no-new-privileges`＋`cap_drop ALL`＋tmpfs；`/app/data` 為 bind mount（`./data`，UID 1000 權限註明於註解）故唯讀 rootfs 下 SQLite 仍可寫；Docker 仍**未實跑**（本環境無 docker 指令），不宣稱。
   - **TypeScript**：`strict`＋`noUnusedLocals`＋`noUncheckedIndexedAccess` 全開，`tsc --noEmit` 0 錯誤。
 - **裁定**：**零新缺陷、零 src 行為變更**；唯一變更為 `.dockerignore` 增列 `.git`。§A 33 NO-OP／§B 132 刻意不送／§C 4 類裁定／§I 8 項環境限制不變。
