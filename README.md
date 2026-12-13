@@ -21,7 +21,7 @@
 ```bash
 cd server
 bun install
-bun test            # 453 pass / 0 fail / 2,330,515 expects / 12 檔（2026-12-13 第五輪；#152 為 452 pass / 2,325,956 expects）
+bun test            # 464 pass / 0 fail / 2,330,945 expects / 13 檔（2026-12-13 第六輪；#152 為 452 pass / 2,325,956 expects）
 bun run typecheck   # tsc --noEmit（strict）
 bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 ```
@@ -77,6 +77,20 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **config／metrics／DB 維度**：`ServerConfig` 51 鍵全數實際讀取；`config.example.json` 全部鍵全落 `ALLOWED_*` 白名單（`check-config` → `Config OK`，`fxAssets` 12/12；`economy` 現行 41 鍵含新增 `exchangeTaxBps`，`protocol_inventory` 守衛逐鍵機械驗證白名單收錄）；metrics 33 counter 全數有 `metrics.<name>` 命中、`# TYPE` 44＝11 gauge／33 counter（Phase 186 守衛）；`schema.sql` 18 表／20 索引。
 - **文件**：全庫 34 檔 md、342 條相對連結全部可解析、34/34 被引用（零孤立）；coupon `S→C 205` 錯誤碼已對照 `CA.exe.c` `sub_588A62` 逐 case→字串映射完整化註解（`99=ErrorCoupon`），行為不變。
 - **修正**：4 處註解補充（`shop.ts` coupon 錯誤碼文件／`lobby.ts` `sub_4D185E case 5`／`room.ts` `sub_5C6916 case 6`／`social.ts` memo-list `code==15`）；**新增缺陷 0**。
+- **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker 未實跑／無 LICENSE 檔）不變——見下節。
+
+## 現況（2026-12-13，第六輪竭盡式全庫複核＋選服分頁籤修復後）
+
+> 上節戳值保留不動；本節只追加本輪實測現值（未知／疑慮／硬編碼／缺失未實作四類全量重驗；詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目）。
+
+- **自動測試**：**464 pass / 0 fail / 2,330,945 expects / 13 檔**（`tsc --noEmit` 0 錯誤；13 檔與上輪 `4c4c701` 一致，本輪零測試碼變更，僅重跑確認）。
+- **測試覆蓋率**（本輪 lcov 重生）：**94.56% line（23,946/25,323）／96.55% function（1,372/1,421）／files＝44**；lcov `DA:0` **1,377 行／21 檔**。
+- **原始碼**：src LOC **37,413**（**45 檔**；test LOC **53,015**，e2e LOC **47,442**）；`bun install --frozen-lockfile` ✓（29 packages）。
+- **修復**：① `docs/packets/02_SHARED_STRUCTS.md` 上輪新增區塊被插入 SmartStream 表格中間導致表格斷裂——已移至文末獨立節並將表格復原為完整連續表格；② 同 commit 系列內 `4c4c701`（選服分頁籤）未同步的現行值文件區塊全部更新。
+- **機器掃描結論（全數重驗，與上輪一致＝零新缺陷）**：`TODO/FIXME/HACK/placeholder/stub/as any/@ts-ignore/eslint-disable/Math.random` 全庫 **0**；全空 `catch {}` **21 處**（註解樣式，資源關閉競態／best-effort rollback／選用資產名稱解析；無任何靜默吞錯）；exported 符號交叉引用 **0 死代碼**；非零數字 `.u8/.u16/.u32` 字面全數為具註解之 sentinel／協定常數；機密／外部端點寫死 **0**。
+- **config／metrics／DB 維度**：`ServerConfig` 全數實際讀取；`config.example.json` 全部鍵全落 `ALLOWED_*` 白名單（`check-config` → `Config OK`，`fxAssets` 12/12）；metrics 33 counter 全數被引用、`# TYPE` 44＝11 gauge／33 counter；`schema.sql` 18 表／20 索引。
+- **S→C 已發送 opcode**：**204**（`withOpcode(N)` 唯一字面值 **193**（不含 `tools/smokeProbe.ts` 之 C→S 探針 `0`；`bb1251a` 新增 `289`、`d14ee54` 新增 `335/336/338`）＋ 11 個變數 opcode 呼叫點）；204/204 皆有文件列舉，缺漏 0。
+- **文件**：全庫 **46 檔 md、332 條相對連結全部可解析、0 斷鏈**（code span 內 `[..](..)` 式假陽性 8 處另計）；repo-wide markdown 表格 pipe 審計 **0 偏差**。
 - **其餘聲明**（Windows CA.exe 無實機驗證／官方 SSO／金流／Docker 未實跑／無 LICENSE 檔）不變——見下節。
 
 ## 現況與限制（誠實聲明）

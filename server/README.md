@@ -10,7 +10,8 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
 | [Features](#features) | 協定實作、6 個網路服務、目錄與可靠性現況（逐功能對應） |
 | [Quick Start](#quick-start) | 安裝、測試、型別檢查、啟動 |
 | [Verification status](#verification-status-2026-12-12-152) | 現行測試／覆蓋率／DA:0 數值（逐輪歷史見 `docs/AUDIT_LOG.md`） |
-| [Verification status (2026-12-13)](#verification-status-2026-12-13-exhaustive-re-inventory-sweep) | 現值（453 pass／2,330,515 expects；含 Phase 42 交換稅例；逐類機器掃描結果） |
+| [Verification status (2026-12-13)](#verification-status-2026-12-13-exhaustive-re-inventory-sweep) | 上輪現值（453 pass／2,330,515 expects；第五輪） |
+| [Verification status (2026-12-13 sixth round)](#verification-status-2026-12-13-sixth-round-exhaustive-re-inventory-sweep) | 現值（464 pass／2,330,945 expects；第六輪；逐類機器掃描結果） |
 | [Generating a Local `multisvr.ssd`](#generating-a-local-multisvrssd) | 多伺服器端點檔再生方式 |
 | [Environment Variables](#environment-variables) | 全部 `BNB_*` 變數與預設值（Docker 覆蓋標注） |
 | [Docker Deployment](#docker-deployment) | 非 root／read-only／cap_drop 部署 |
@@ -211,6 +212,31 @@ bun run start       # Launch all 6 services
 - Metrics dimension: all 33 counters are referenced; `# TYPE` lines = 44 (11 gauges + 33 counters).
 - Notes: `bun.lock` verified with `bun install --frozen-lockfile` (29 packages); Markdown docs 34/34
   referenced with all relative links resolving; no `LICENSE` file ships in the repo (owner's call).
+
+### Verification status (2026-12-13, sixth-round exhaustive re-inventory sweep)
+
+- **464 pass / 0 fail / 2,330,945 expects / 13 files** (`bun test`, fresh re-run this round;
+  `tsc --noEmit` 0 errors; zero test-code changes vs the previous round's `4c4c701`).
+  This round was a full re-verification of the four categories (unknown / concerning /
+  hardcoded / missing-unimplemented) plus a docs repair: `docs/packets/02_SHARED_STRUCTS.md`
+  had its new select-server field-order block inserted in the middle of the SmartStream table
+  (breaking the table); the block was moved to a dedicated trailing section and the table
+  restored to a single contiguous table. No source behavior changed.
+- **lcov regenerated** (`--coverage-reporter=lcov`): **94.56% line (23,946/25,323) / 96.55% function
+  (1,372/1,421) / files = 44**; `DA:0` 1,377 lines / 21 files.
+- src LOC **37,413** (**45** .ts files) / test LOC **53,015** (e2e LOC **47,442**); prom metrics
+  still **44** `# TYPE` lines (11 gauges + all 33 counters referenced).
+- S→C opcodes sent: **204** (unique `withOpcode(N)` literals **193**, excluding `tools/smokeProbe.ts`'s
+  C→S probe `0` — `bb1251a` added `289`, `d14ee54` added `335/336/338` — plus the 11 variable call-site
+  opcodes); 204/204 are enumerated in `docs/packets/` (0 missing).
+- Mechanical sweep results (all re-verified, zero findings): `TODO/FIXME/HACK/placeholder/stub`,
+  `as any` / `@ts-ignore` / `eslint-disable`, `Math.random`, hardcoded external hosts/keys/passwords,
+  dead exports (cross-referenced src↔src＋tests), uncommented non-zero numeric `.u8/.u16/.u32` sentinels,
+  empty `catch {}` (21 sites, all comment-annotated close-race / best-effort-rollback / optional-asset
+  paths — none silent). Config whitelists ↔ interfaces ↔ `config.example.json` key sets all match
+  exactly; `bun run admin -- check-config config.example.json` → `Config OK` (`fxAssets` 12/12);
+  `bun.lock` verified with `bun install --frozen-lockfile` (29 packages); Markdown docs 46/46
+  relative links resolving (332/332), repo-wide table pipe audit 0 deviations.
 
 ### Square safety and known interoperability caveat
 

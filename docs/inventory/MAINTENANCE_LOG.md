@@ -2,6 +2,27 @@
 
 > 拆分自 [`../EXHAUSTIVE_INVENTORY.md`](../EXHAUSTIVE_INVENTORY.md) 文件維護紀錄（`#147`–`#152`）。本文「本文件」皆指原文（即該索引檔）。
 
+## 文件維護紀錄（2026-12-13 第六輪：四類竭盡式全庫複核＋SmartStream 表格斷裂修復＋現行值文件同步）
+- **觸發**：使用者第六次重申同一四類竭盡式盤點指令（「未知／有疑慮／硬編碼／缺失未實作——竭盡所能徹底弄清並實作完整，完畢後再確認是否真的完整且無誤無疑慮並做整理」）。
+- **修復（文件結構）**：`docs/packets/02_SHARED_STRUCTS.md` 上輪（`4c4c701`）新增的「`S→C 10 頻道大項目欄位序`＋客戶端改寫規則」區塊被插入在 SmartStream 表（`| S→C Opcode | 處理函式 | …`）的 `| 10 |` 與 `| 11 |` 列之間，導致表格斷裂（後續列不再渲染為表格）。本輪將該區塊移至文末獨立節（`## SmartStream 表補註：\`10\` 伺服器／頻道清單表欄位序`），表格復原為單一連續表格；repo-wide markdown 表格 pipe 審計 **0 偏差**。
+- **修復（文件現行值）**：`4c4c701`（選服分頁籤）與 `d14ee54`（Square 335/336/338）、`bb1251a`（市集到期 289）未同步現行值區塊——已全部更新：README 快速開始與新增「現況（2026-12-13，第六輪…）」節、`docs/AUDIT_LOG.md`、`docs/EXHAUSTIVE_INVENTORY.md` 頂部現行值、`docs/SERVER_AUDIT.md`、`FINAL_AUDIT_REPORT.md`（3 處）、`server/README.md`（TOC＋新增 Verification status sixth-round 節）、`docs/inventory/SUMMARY.md`（TS 檔/行 39/36,907→45/37,413；S→C 已發送 199→**204**＝unique literals **194**（含 smokeProbe `0`；S→C 193）＋11 變數呼叫點；204/204 皆文件化）。歷史戳記一律不改寫。
+- **機器全量重驗（現行樹，全部重跑而非沿用舊結論）**：
+  - 疑慮語彙／禁用語彙（`TODO|FIXME|HACK|XXX|placeholder|stub|notImplemented|tbd|workaround|未確認|疑似|存疑|待確認`）：src＋tests **0** 真實命中（命中皆為協定欄位名／正規字面）。
+  - `as any`／`@ts-ignore`／`@ts-expect-error`／`eslint-disable`：**0**（僅 `protocol_inventory.test.ts` 守衛 regex 字面）。
+  - `Math.random`：src **0**（僅 `crypto_codec.test.ts`／`protocol_inventory.test.ts` 測試內用於守衛斷言，CSPRNG-only 設計不變）。
+  - 全空 `catch {}`（單層大括號掃描）：**21 處**全數為註解標注之資源關閉競態／best-effort rollback／選用資產名稱解析／fatal 退出路徑——無任何靜默吞錯（上輪記載「58 處皆有處置」，本輪以機器計數精確化區分「全空」與「有 body」）。
+  - exported 符號機器交叉引用（src↔src＋tests）：**0** 個僅定義未引用。
+  - 非零數字 `.u8/.u16/.u32(<n>)` 字面：逐處複核皆為具註解 sentinel／協定常數（coupon `99=ErrorCoupon`、memo `14/15`、social `10/11/12/14/15`、shop `17/27`、room trade `10`）。
+  - 硬編碼外部端點／機密：**0**（僅 loopback 預設；`BNB_*` 環境覆寫；`.env.example` 53 個唯一 `BNB_*` 鍵涵蓋全部公開變數，`BNB_PUBLIC_HOST` 為註解化 legacy 別名保留）。
+  - `ServerConfig` ↔ `EconomyConfig`／`SettlementConfig`／`RateLimitConfig`／`ChannelDef`／`ShopItemDef`／`MapDef`／`QuestDef` 介面 ↔ `externalConfig.ts` `ALLOWED_*` 白名單 ↔ `config.example.json`：**逐鍵機器比對全等**（0 缺漏／0 多餘）。
+  - metrics：`# TYPE` **44**＝11 gauge／33 counter；無重複；33 counter＋11 gauge 全數至少 2 處引用（by-name 機器掃描）。
+  - `schema.sql`：**18 表／20 索引**；`bun.lock` `--frozen-lockfile` ✓（29 packages）；`check-config config.example.json` → `Config OK`（`fxAssets` 12/12）。
+  - Markdown：全庫 **46 檔 md**；相對連結 **332 條 0 斷鏈**（code span 假陽性 8 處另計）；表格 pipe 審計 **0 偏差**；docs/packets 對 S→C 已送 opcode **204/204 皆有列舉**。
+  - 最近 4 commit 新增路徑之測試覆蓋：`squareRefresh.ts`（S→C 335/336/338）→ e2e **Phase 229**（equip→335、title-ticket→336、guild create/quit→338，對 Square 端入站與自己 socket）；`market.ts` 289 推播 → e2e **Phase 228**；`exchangeTaxBps`（S→C 129 case 14）→ e2e **Phase 42**；選服分頁籤（`tabSlot`／group 18／clamp）→ **`tests/channel_select_tabs.test.ts`（9 例，非 Phase 編號）**＋e2e 2 例修正（`Phase 164` shared Square、`Phase 166` crash-dump 改用 `channelWireIdentity`）。
+- **裁定（無需實作者）**：① `handleRaceCheckpoint`（`C→S 129` race checkpoint）— CA.exe 無伺服器端 lap 排名路徑，維持設計性 NO-OP；② Square(120) 對全部分頁籤隱藏 — 刻意設計；③ `S→C 337/339+` 未由伺服器合成 — 無客戶端等待路徑；④ §I 8 項環境限制（Windows 實機／Docker／官方營運資料／LICENSE）不變。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（88–92 s）；coverage lcov 重生 **94.56% line（23,946/25,323）／96.55% function（1,372/1,421）／files＝44**／DA:0 **1,377 行／21 檔**；src LOC **37,413**（**45 檔**；+schema.sql）／test LOC **53,015**／e2e LOC **47,442**；`bun install --frozen-lockfile` ✓；`check-config` → `Config OK`；工作樹變更：本條目涉及之 docs 檔（無 src、無 test）。
+- **CI 預期**：本輪 docs-only commit 推送後 `build-and-test` 應綠（前輪 `4c4c701` CI run `49063754515` success）；真機 CA.exe 驗證仍缺（不宣稱）；Docker 仍不宣稱；無 LICENSE 不變。
+
 ## 文件維護紀錄（2026-12-13 第五輪：補齊交易稅（ExLucciTax）實作＋文件全面同步）
 - **觸發**：使用者第五次重申同一四類竭盡式盤點指令。本輪自「文件對齊」進至「缺失未實作」修補：`S→C 129` case 14（`ExLucciTax`）此前為**客戶端已支援但伺服器從不送出**的協定訊息——已完整實作。
 - **協定事實（源碼逐字核對）**：`CA.exe.c` `sub_5C6916` case 14（`CA.exe.c:403459` 起）依序讀取 `str name`（`sub_723680` → `sub_7231A0`，u16 長度前綴字串）＋ `u32 amount`（`sub_722990`）＋ `u32 tax`，`v62 - v63` 作為第三個 `%d` 引數由客戶端自算。`csysstr.ssd` 實解確認 `ExLucciTax` 存在（`@22696`）。
