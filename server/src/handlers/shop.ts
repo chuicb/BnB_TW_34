@@ -62,6 +62,7 @@ import {
 } from "./inventorySync.ts";
 import { codePointLength, containsControlChars, MAX_CHAT_TEXT_LEN, MAX_TARGET_NAME_LEN, TW34_NAME_MAX, stripControlChars } from "../util/text.ts";
 import { hasUnencodableCp950 } from "../codec/cp950.ts";
+import { pushSquareAvatarRefresh } from "./squareRefresh.ts";
 
 /** True when a catalog item is a custom user-title ticket (`category === 36` or `role === "title_ticket"`). */
 export function isTitleTicketDef(def: { category: number; role?: string } | undefined): boolean {
@@ -146,6 +147,7 @@ export function syncCharacterCustomTitle(
   if (ch.custom_title === nextTitle && ch.title_style === nextStyle) return false;
   world.db.updateCharacterProfile(charId, { customTitle: nextTitle, titleStyle: nextStyle });
   world.syncCharacterCache(charId);
+  pushSquareAvatarRefresh(world, charId, now);
   return true;
 }
 
@@ -607,6 +609,7 @@ export function handleSaveEquipment(world: WorldState, session: ClientSession, r
   session.send(w);
   if (equipChanged) {
     syncSiblingInventory(world, p.character.id, session);
+    pushSquareAvatarRefresh(world, p.character.id);
   }
 
   // Real CA.exe CShopStageNew::sub_584313 (L350723) expects S->C 100 (sub_584602, L350887):

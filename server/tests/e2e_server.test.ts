@@ -47270,3 +47270,171 @@ describe("Phase 228: UserMarket expired-listing push notice (S→C 289 UMItemExp
   });
 });
 
+
+describe("Phase 229: Square live avatar refresh pushes (S→C 335 appearance / 336 title / 338 guild)", () => {
+  test("equipment, title-ticket and guild-create changes on the Square broadcast refresh pushes to all Square sessions", async () => {
+    const srv = await startBnbServer(
+      loadConfig({
+        dbPath: ":memory:",
+        loginPort: 0,
+        channelPort: 0,
+        shopPort: 0,
+        squarePort: 0,
+        udpRelayPort: 0,
+        publicIp: "127.0.0.1",
+        assetsDir: join(import.meta.dir, "..", ".."),
+      }),
+    );
+    try {
+      const drainPending = async (c: TestClient) => {
+        for (let i = 0; i < 96; i++) {
+          try {
+            await c.nextPacket(25);
+          } catch {
+            break;
+          }
+        }
+      };
+      const p1 = await loginAndEnterChannel(srv, "p229a", "pw");
+      const p2 = await loginAndEnterChannel(srv, "p229b", "pw");
+      const ch1 = srv.db.getCharacterByNickname(p1.nickname)!;
+      const ch1CharId = ch1.char_id;
+
+      const sqAuth = (name: string, key: number) => {
+        const w = PacketWriter.withOpcode(6, 2);
+        w.u8(1);
+        w.str(name);
+        w.u32(key);
+        return w;
+      };
+      // p1 enters square
+      const sq1 = await TestClient.open(srv.ports.squareTcp);
+      sq1.send(sqAuth("p229a", p1.authKey));
+      await sq1.waitOpcode(327, 3000);
+      sq1.send(PacketWriter.withOpcode(366, 2));
+      const p328 = await sq1.waitOpcode(328, 3000);
+      expect(p328.reader.u16()).toBe(1);
+      const slot1 = p328.reader.u16();
+
+      // p2 enters square -> sq1 notified of join
+      const sq2 = await TestClient.open(srv.ports.squareTcp);
+      sq2.send(sqAuth("p229b", p2.authKey));
+      await sq2.waitOpcode(327, 3000);
+      const p330 = await sq1.waitOpcode(330, 3000);
+      p330.reader.u16(); // slot of p2 (not needed here)
+      sq2.send(PacketWriter.withOpcode(366, 2));
+      await sq2.waitOpcode(328, 3000);
+      await drainPending(sq1);
+      await drainPending(sq2);
+      await drainPending(p1.chClient);
+      await drainPending(p2.chClient);
+
+      // --- 1) Equip 5001 (hat) into slot 2 -> sq2 receives 335 + 336 + 338 ---
+      srv.db.addInventoryItem(ch1.id, 5001, 1);
+      const hatUid = srv.db.getInventory(ch1.id).find((it) => it.item_id === 5001)!.uid;
+      const eq = PacketWriter.withOpcode(277, 2);
+      eq.u8(0); // saveMode
+      eq.u8(0); // playerIdx
+      eq.u16(1); // dirtyCnt
+      eq.u8(2); // equip slot
+      eq.u32(hatUid);
+      p1.chClient.send(eq);
+      await p1.chClient.waitOpcode(197, 3000);
+
+      const r335 = await sq2.waitOpcode(335, 3000);
+      expect(r335.reader.u16()).toBe(slot1);
+      expect(r335.reader.u8()).toBe(ch1CharId & 0xff);
+      expect(r335.reader.u16()).toBe(0); // SlotAccessory unknownHeader
+      expect(r335.reader.u8()).toBe(0); // shortsLen
+      expect(r335.reader.u8()).toBeGreaterThanOrEqual(1); // equipsLen (hat + maybe others)
+      const firstEquipItemId = r335.reader.u32();
+      expect(firstEquipItemId).toBe(5001);
+      expect(r335.reader.u32()).toBe(2); // paramA = equip slot
+      r335.reader.u32(); // paramB = flags
+      // shorts/equips/accessories tails vary with equip state; just ensure the packet parses cleanly
+      expect(r335.reader.remaining).toBeGreaterThanOrEqual(7);
+
+      const r336 = await sq2.waitOpcode(336, 3000);
+      expect(r336.reader.u16()).toBe(slot1);
+      expect(r336.reader.str()).toBe(""); // no title yet
+      expect(r336.reader.u32()).toBe(0);
+      expect(r336.reader.remaining).toBe(0);
+
+      const r338 = await sq2.waitOpcode(338, 3000);
+      expect(r338.reader.u16()).toBe(slot1);
+      expect(r338.reader.u32()).toBe(0); // no guild
+      expect(r338.reader.str()).toBe("");
+      expect(r338.reader.remaining).toBe(0);
+
+      // p1's own square socket also receives the refresh (idempotent re-apply)
+      expect((await sq1.waitOpcode(335, 3000)).opcode).toBe(335);
+      await drainPending(sq1);
+      await drainPending(sq2);
+      await drainPending(p1.chClient);
+
+      // --- 2) Buy a 3001 title ticket with custom text -> title sync path pushes 336 with the title ---
+      const buy = PacketWriter.withOpcode(273, 3);
+      buy.u32(3001);
+      buy.u32(0);
+      buy.str("爆爆王");
+      p1.chClient.send(buy);
+      await p1.chClient.waitOpcode(200, 3000);
+      await p1.chClient.waitOpcode(196, 3000);
+      const t336 = await sq2.waitOpcode(336, 3000);
+      expect(t336.reader.u16()).toBe(slot1);
+      expect(t336.reader.str()).toBe("爆爆王");
+      expect(t336.reader.u32()).toBeGreaterThanOrEqual(1); // title style
+      expect(t336.reader.remaining).toBe(0);
+      await drainPending(sq1);
+      await drainPending(sq2);
+      await drainPending(p1.chClient);
+
+      // --- 3) Guild create -> 338 carries the new guild id + name to square peers ---
+      expect(srv.db.getCharacterByNickname(p1.nickname)!.guild_id).toBe(0);
+      // buy a guild-mark ticket (3002) so the guild create fee + mark are affordable/valid
+      srv.db.addInventoryItem(ch1.id, 3002, 1);
+      const mk = PacketWriter.withOpcode(342, 2); // C->S 342 MakeGuild
+      mk.str(p1.nickname);
+      mk.str("爆王家族");
+      mk.str(""); // intro
+      mk.str(""); // notice
+      mk.str("BWK"); // tag
+      mk.u32(0); // optMark = 0 (no mark)
+      p1.chClient.send(mk);
+      const r296 = await p1.chClient.waitOpcode(296, 3000);
+      expect(r296.reader.u8()).toBe(1); // MakeGuildSuccess
+      expect(r296.reader.str()).toBe("爆王家族"); // guild name (sub_5AEFAE R_strNew(name))
+      const newGuildId = r296.reader.u32();
+      expect(newGuildId).toBeGreaterThan(0);
+      expect(r296.reader.remaining).toBe(0);
+      const g338 = await sq2.waitOpcode(338, 3000);
+      expect(g338.reader.u16()).toBe(slot1);
+      expect(g338.reader.u32()).toBe(newGuildId);
+      expect(g338.reader.str()).toBe("爆王家族");
+      expect(g338.reader.remaining).toBe(0);
+
+      // --- 4) Quitting the guild clears the tag again (338 with guild_id 0) ---
+      const quit = PacketWriter.withOpcode(341, 2); // C->S 341 ConfirmQuit
+      quit.str(p1.nickname);
+      quit.u32(newGuildId);
+      // Master cannot quit own guild (disbands); use a different peer flow instead:
+      // just verify disband pushes 338 with 0 for ALL former members.
+      p1.chClient.send(quit);
+      const r299 = await p1.chClient.waitOpcode(299, 3000);
+      expect(r299.reader.u32()).toBe(1); // GuildQuitSuccess (disband)
+      const g338b = await sq2.waitOpcode(338, 3000);
+      expect(g338b.reader.u16()).toBe(slot1);
+      expect(g338b.reader.u32()).toBe(0);
+      expect(g338b.reader.str()).toBe("");
+      expect(g338b.reader.remaining).toBe(0);
+
+      sq1.close();
+      sq2.close();
+      p1.chClient.close();
+      p2.chClient.close();
+      await Bun.sleep(25);
+    } finally {
+      srv.stop();
+    }
+  });
+});

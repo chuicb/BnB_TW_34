@@ -57,6 +57,7 @@ import type { WorldState } from "../state/world.ts";
 import { pushShopLucci } from "./balancePush.ts";
 import { codePointLength, MAX_CHAT_TEXT_LEN, MAX_GUILD_BOARD_POST_LEN, MAX_GUILD_NOTICE_BODY_LEN, MAX_GUILD_NOTICE_TITLE_LEN, MAX_MEMO_BODY_LEN, MAX_TARGET_NAME_LEN, stripControlChars, TW34_NAME_MAX } from "../util/text.ts";
 import { hasUnencodableCp950 } from "../codec/cp950.ts";
+import { pushSquareAvatarRefresh } from "./squareRefresh.ts";
 
 /**
  * Resolve the acting local player on a 1P/2P session from a client-supplied nickname.
@@ -688,6 +689,7 @@ export function handleGuildCreate(world: WorldState, session: ClientSession, r: 
     pushShopLucci(world, p.character.id, freshCreator.lucci);
   }
   clearPendingGuildInvitesForChar(world, p.character.id);
+  pushSquareAvatarRefresh(world, p.character.id);
   // sub_5AEFAE: if (R_u8 != 0) { R_strNew(name); R_u32(guildId); MakeGuildSuccess }
   w.u8(1);
   w.str(created.name);
@@ -1122,6 +1124,7 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
       if (approved) {
         ok = true;
         world.syncCharacterCache(approved.id);
+        pushSquareAvatarRefresh(world, approved.id);
         clearPendingGuildInvitesForChar(world, approved.id);
         const chSess = world.findOnlineOnService(approved.id, "channel");
         if (chSess && !chSess.closed && chSess.channelId > 0 && g) {
@@ -1190,6 +1193,7 @@ export function handleGuildMemberAction(world: WorldState, session: ClientSessio
       if (removed) {
         ok = true;
         world.syncCharacterCache(removed.id);
+        pushSquareAvatarRefresh(world, removed.id);
         clearPendingGuildInvitesFromChar(world, removed.id, guildId);
         const chSess = world.findOnlineOnService(removed.id, "channel");
         if (chSess && !chSess.closed && chSess.channelId > 0) {
@@ -1274,6 +1278,7 @@ export function handleGuildApply(world: WorldState, session: ClientSession, r: P
     }
     clearPendingGuildInvitesForChar(world, fresh.id);
     world.syncCharacterCache(fresh.id);
+    pushSquareAvatarRefresh(world, fresh.id);
     w.u8(1); // GuildJoinSuccess
     w.u8(playerIdx);
     w.str(g.name);
@@ -1319,6 +1324,7 @@ export function handleGuildQuit(world: WorldState, session: ClientSession, r: Pa
     const memberIds = world.db.disbandGuild(guildId);
     clearPendingGuildInvitesForGuild(world, guildId);
     for (const mid of memberIds) {
+      pushSquareAvatarRefresh(world, mid);
       world.syncCharacterCache(mid);
       if (mid !== fresh.id) {
         const memberSess = world.findOnlineOnService(mid, "channel");
@@ -1332,6 +1338,7 @@ export function handleGuildQuit(world: WorldState, session: ClientSession, r: Pa
       return;
     }
     world.syncCharacterCache(fresh.id);
+    pushSquareAvatarRefresh(world, fresh.id);
     clearPendingGuildInvitesFromChar(world, fresh.id, guildId);
   }
   w.u32(1); // GuildQuitSuccess
