@@ -1018,3 +1018,19 @@
 - **紀錄**：本輪曾誤植外文他語詞 1 處（F-26），已同輪修正；計數類宣稱一律以實跑為準。
 - **驗證**：docs-only；`bun test` 850 pass／0 fail／2,339,686 expects／15 檔（與 `#176`／`#177` 一致）。
 - run `49334041148`（`6bc38f1`，2026-12-14）：in_progress → 完成後實查為 success（#177 精度修正入庫後 CI 全綠）。
+
+## 文件維護紀錄（2026-12-14 `#177` 後續複核 — 第三次（同日；read-only；docs-only））
+
+**觸發**：「繼續」竭盡式盤點之下一角度——Docker Compose 全量、src 硬編碼 URL／IP、admin 工具實跑、md anchor 第三次全量複核（含 code-span 剝離）。**零 src／零 test 變更；tracked 144 不變。**
+
+| 類別 | 查核（全新實跑） | 結果 |
+|---|---|---|
+| 有疑慮 | **`server/docker-compose.yml` 全文** | `read_only: true`／`no-new-privileges`／`cap_drop: ALL`／tmpfs `noexec,nosuid`（16m）／`pids_limit: 256`／`mem_limit: 512m`；env 全 production-safe 預設（`BNB_AUTO_REGISTER=false`、`BNB_MIN_PASSWORD_LEN=8`、Argon2id 19456/2、`BNB_METRICS_PORT=-1`），`.env` 覆寫路徑明示；`volumes` 僅 `./data` 與 4 個 client 資產 ro 掛載；metrics 埠對外口徑（`0.0.0.0:9100`）有註解 ✓ |
+| 有疑慮 | **`server/.dockerignore`** | 排除 `node_modules`／`.git`／`.env*`／`config.json`／`coverage`／`data/*.db*`；`!.env.example` 明確豁免範本 ✓ |
+| 未知 | **`server/config.example.json`** | JSON 解析 ✓；`admin -- check-config` 實跑 **exit 0**：`fxAssets: OK (12/12 maps & themes present in Fx.idx)`、channels 4、maps 12(+0)、shopItems 42(+2)、rates/settlement 全列 ✓（只驗證不落 DB） |
+| 未知 | **src 硬編碼 URL／IP** | `http(s)://` 唯一命中＝`src/util/net.ts:38` 之**註解**；非 loopback IP 唯一命中＝`src/tools/makeMultisvr.ts:167` 之 **`[--entry]` 用法註解**（`10.0.0.1/2` 範例）；`console.*` 僅 CLI tools 與 `util/logger.ts`；0 外部主機硬編碼 ✓ |
+| 未知 | **md anchor／相對連結（第三次全量複核，剝離 code spans 後）** | 36 md、**395 候選、0 斷鏈**（原始 regex 420 命中中 9 個為 code-span 內 `[+188](0=min,1=max)`／`vt[+100](v7)` 式偽呼叫，`G_PHASE178_CHANGES.md:435/937` 已記同型假陽性）✓ |
+| 未知 | **編輯檔衛生** | 尾端換行 ✓、BOM **0**、CR 行 **0**、trailing-ws 行 **0** ✓ |
+| 有疑慮 | **`git fsck`（複核）** | exit 0；兩 dangling blob 皆良性（見前條，未入庫） |
+
+- **備註**：全數通過；本輪僅 docs 落記。`bun test` 850 pass（與 `#176`／`#177` 一致；CI gate 亦重跑）。

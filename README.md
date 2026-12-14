@@ -267,6 +267,7 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **官方 33 個二進位與 src／tests／lockfile byte-identity**：與 `#176` 一致，空 diff ✓。
 - **驗證（docs-only；本輪無碼變更）**：`bun test` **850 pass／2,339,686 expects／15 檔**（`#176` 後重跑一致）。**tracked 144 不變。**
 - **`#177` 精度修正與補充盤點（同日，`F-27`）**：F-26／README／server README「3 處描述性 Gmail 字樣／246 commits」→ **5 處／250 commits（`4b6b7fb` 實測；`4df590f` 自身敘述列入計數）**；`@gmail.com` 位址全歷史 0；機密樣式掃描（KEY block／`ghp_`／`AKIA`／`xox`／`github_pat_`／URL `user:pass@host`／高熵賦值）→ **0 真憑證**（僅歷史文件引述與測試夾具）；CI least-privilege（`contents: read`）＋釘 SHA＋`persist-credentials: false` ✓；編輯器殘留／非 ASCII 檔名／symlink／bidi 控制字元 → **0**。詳見 `docs/inventory/F_CONCERNS_RESOLVED.md` `F-27`。
+- **`#177` 後續複核（同日第三次，read-only）**：`docker-compose.yml` 全文衛生（`read_only`／`cap_drop: ALL`／`no-new-privileges`／tmpfs `noexec`／`pids_limit`／`mem_limit`；env 全 production-safe；僅 `./data`＋4 client 資產 ro 掛載）✓；`.dockerignore` 排除 `.env*`（`!.env.example` 豁免）✓；`config.example.json` JSON 解析 ✓＋`admin check-config` **實跑 exit 0**（`fxAssets: OK (12/12 maps & themes present in Fx.idx)`；channels 4／maps 12／shopItems 42(+2)）✓；src 硬編碼 URL／非 loopback IP 唯文件註解，`console.*` 僅 CLI／logger ✓；md anchor／連結第三次複核（剝離 code spans）：36 md、**395 候選、0 斷鏈** ✓；編輯檔尾端 LF／無 BOM／無 CR ✓；`git fsck` exit 0。詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) `#177` 後續複核。
 - **未變更／需您裁決**：`master` 不動（個 Gmail 仍存在其中）；Dependabot alerts 未啟用；PVR 未啟用（403）；LICENSE 不加（您裁決）；GitHub 快取舊 SHA 仍存在。
 
 ## 現況（2026-12-14，`#176` 第二十六輪：改寫＋機械替換後全量完整性覆驗（零 src／零 test 邏輯變更））
