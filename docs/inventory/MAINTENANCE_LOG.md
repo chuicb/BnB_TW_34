@@ -606,7 +606,7 @@
   - HEAD `02d7b1c`（含 `#161`／`#162` 純文件輪）全新實跑：`rm -rf coverage && bun test --coverage --coverage-reporter=lcov` → **845 pass／0 fail／2,339,471 expects／15 檔**（142.5 s）；`tsc --noEmit` **0 錯誤**；lcov **99.08% line（25,395/25,632）／files＝44**；DA:0 **237 行／15 檔**（逐檔分佈 server 45／udp 40／smokeProbe 40／makeMultisvr 36／packArchive 18／packSubformats 16／square 12／spritePng 10／login 6／social 4／adminCli 4／game 2／shop 2／catalogs 1／router 1）——與 `#158` 記錄**完全一致**。
   - **結論**：`#161`／`#162` 純文件變更未造成任何數值漂移；`coverage/` 驗後即刪；工作樹乾淨。0 A 類、0 行未裁定（裁定窮盡，不宣稱清零）之結論不變。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#163`。
-- **CI**：commit → 推送後回填 run id。
+- **CI**：run `49260508362` **success**（2m 左右）；HEAD `3537f42`。
 
 - **`#163` 回填（docs-only）**：`4ea7470`（覆驗確認入庫；**CI run 49205883097 success**）。
 
