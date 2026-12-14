@@ -548,3 +548,12 @@
 - **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-10**（237 行／15 檔逐檔裁定；494/770-771 A→D、1029 A→C；歷史數字保留不動）。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#158`。
 - **CI**：commit `b75d97a` → **CI run 49200297448 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
+
+## 文件維護紀錄（2026-12-05 `#159`）
+
+- **`#159` 第三十五輪 — UDP relay 509/511-512 臂覆核（src/tests 零變更，純裁定）**
+  - II-8「A/B 待驗證」之 `udp.ts` `509`／`511-512`（`relayOneFrame` 外層 catch）經覆核為 **D**：MTUDPBase 線上硬上限 254 B ⇒ inner payload ≤ 246 B，對端 re-encode 恆不拋；`relayOneFrame` 其餘路徑僅 Map/token/gauge 操作，無外部可注入例外；`sock.send` 回 boolean 不拋（throw 臂由內層 501-504 接住）。實證：300 B inner payload 在**測試側**的外層 `encodeMtUdpFrame` 即先拋 RangeError——協議層不存在可誘發該臂的 datagram；不保留測試（不虛標）。
+  - **驗證**：`tsc --noEmit` **0 錯誤**；`bun test` 維持 **845 pass／0 fail**；DA:0 **237 行／15 檔**基準不變（未重跑 coverage，本輪無碼變更）。
+- **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-11**；歷史數字保留不動。
+- **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#159`。
+- **CI**：docs-only commit → 推送後回填 run id。

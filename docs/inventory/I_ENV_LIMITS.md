@@ -389,3 +389,18 @@ CLI／socket／服務工具進入點與錯誤回呼；於本沙箱（無真實�
 - **合計 237 行／15 檔逐檔裁定完畢。** II-4 補充第 12 項（square 506 已落測；770-771 改 D；1029 改 C）與
   第 11 項 social（1026/1028-1029 已落測；494 改 D）於本節結案；其餘項次不變。
 - 本章**不**宣稱「DA:0 已清零」；現行 237 行已更新裁定如上；歷史數字（489/448/391/349/308/294/282/269/241）一律保留不動。
+
+### II-11. 現況更新（2026-12-05，`#159` UDP relay 臂覆核；src/tests 零變更，純裁定）
+
+- **`udp.ts` `509`／`511-512`（`relayOneFrame` 外層 catch → `drop()`＋`udpSocketErrors++`）→ D（本輪覆核，修正 II-8「A/B 待驗證」列）**：
+  - MTUDPBase 線上協議硬上限 254 B，relay 可解碼的 frameInner 至多 254 B；剝除 8 B 路由頭後 inner payload ≤ 246 B，
+    對端 `encodeMtUdpFrame` 恆不超限，RangeError 分支不可達。
+  - `relayOneFrame` 其餘路徑僅為 Map 迭代、`normIp`、metrics gauge、`world.getValidAuthToken`（記憶體 token 表）與
+    `findRoomForAuthKey`（session/room Map 掃描），皆無外部可注入的 throw；`sock.send` 依 Bun 語義回 boolean 不拋
+    （其 throw 臂另由內層 501-504 接住）。
+  - 實證：以 inner payload=300 B 定向 B 之套件構造後發覺**外層 wrapper 自身先於任何斷言失敗**（encodeMtUdpFrame 在
+    測試側即拋 308>254 RangeError）——即「relay 收到可誘發該臂的 datagram」在協議層不存在。本輪未保留任何測試
+    （不虛標覆蓋不可構造的臂），`tests/` 零變更（`tsc --noEmit` 0 錯誤）。
+- **驗證**：`tsc --noEmit` 0 錯誤；`bun test` 維持 **845 pass／0 fail**（本輪無程式碼變更，未重跑 coverage；
+  DA:0 **237 行／15 檔**基準沿用 II-10）。歷史數字一律保留不動。
+- II-4 補充第 10 項（udp 509/511-512）**結案：D，不列入 A 待補**。
