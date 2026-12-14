@@ -965,7 +965,7 @@ test("Phase 206: router switch has no duplicate case labels and no out-of-range 
 
 // Cross-service opcode-scope guard: `src/handlers/router.ts` gates every C->S opcode through
 // `isOpcodeAllowedForService` + PRE_AUTH before the switch. A regression here (dead case,
-// LOGIN_ONLY leaking ont​o non-login services, SQUARE_ONLY leaking into login, or a pre-auth
+// LOGIN_ONLY leaking onto non-login services, SQUARE_ONLY leaking into login, or a pre-auth
 // opcode without a switch branch) would mean handlers silently unreachable or reachable in the
 // wrong pre-auth context — none of which the compiler can see. Re-derives the four sets and the
 // case list from router.ts text and locks the closure properties.

@@ -185,3 +185,9 @@
 - **`.gitattributes` 未宣告 `*.sql`／`*.example`／`.dockerignore` 為 `text eol=lf`**：Windows `core.autocrlf=true` 檢出可能引入 CRLF（`.env.example` 值尾 `\r` 有真實解析風險；`.editorconfig` 宣稱 LF everywhere）。**修復**：補齊三條規則；141 檔全數被涵蓋；repo 內文字檔 0 CR 位元組。
 - **8 個零引用官方客戶端二進位用途未知**（`DWK.dll`／`Mss32.dll`／`NDA.dll`／`NPA.dll`／`WFC.exe`／`dbghelp.dll`／`ijl15.dll`／`mssogg.asi`，全庫 0 提及）：**修復**＝新增 [`TRACKED_ASSETS.md`](./TRACKED_ASSETS.md)——141 檔全量 SHA-256＋根目錄 39 檔逐一用途裁定（PE 版本資源字串＋`CA.exe.c` 交叉引用；Miles Sound System 7.0s／Intel JPEG Library／Microsoft dbghelp／INCA GameGuard／Nexon Messenger 2004 等有證據者明確標示；`DWK.dll`／`NDA.dll`／`NPA.dll`／`WFC.exe`／`mssogg.asi`【推定】／`Patcher.exe` 標「不臆測」）；`Fx.idd.zip` `testzip()` 完整性 PASS；文件記載尺寸核對全數吻合（`CharTE.idd`／`Fx.idd.zip`／`CxUni*.fft`×4／`d3dx9_30.dll`）。
 - **現行值文件降級**：`FINAL_AUDIT_REPORT.md`／`docs/AUDIT_LOG.md` 兩處「現行值（2026-12-13 第二十輪）」改標「上一現值參考（保留不動）」並置入 `#168` 現行值（歷史數字不動）。
+
+### F-19. `#170` 第二十輪（2026-12-05）
+
+- **`server/tests/protocol_inventory.test.ts:968` 含 U+200B（ZERO WIDTH SPACE）**：註解 `ont␣o`（「onto」中混入不可見字元）——隱寫掃描發現、**已移除**（非字串、非語意；非方向控制符，無 Trojan Source 風險；惟不可見字元不應入庫）。修復後**全 repo 文字檔 0 隱寫字元**。
+- **docs 引用 commit SHA 全量核對（112 筆含 a–f 者）**：104 筆存在於 git 歷史；8 筆假陽性（2 probe packet bytes／4 GitHub action 釘選 SHA／1 md5／1 文件明記之未推送暫存 commit `da46cb3`）——**0 缺失引用**。
+- **其餘新角度全綠**：md 現行值跨檔一致（`#168` 口徑）、md 表格 pipe 審計 0 偏差（2 筆 `\|` 刻意轉義假陽性）、35 md 檔 0 orphan、`git check-ignore` 0 矛盾、npm registry 對照（`iconv-lite` 0.7.3＝latest 無可升；`typescript` 7.1.1-rc 刻意釘選超前 stable）；測試執行不污染 repo（`coverage/` 驗後即刪）。

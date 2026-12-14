@@ -788,3 +788,25 @@
 - **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證（選地圖疑義之根本確認仍需使用者於實機點按）；Docker daemon 未實跑（沙箱無 docker；僅靜態對帳＋HEALTHCHECK 常數守門測試）；無 LICENSE；官方營運資料為重建/示範；「用途未經本倉庫獨立確認」清單（`DWK.dll`／`NDA.dll`／`NPA.dll`／`WFC.exe`／`mssogg.asi`／`Patcher.exe`）僅記錄可觀測特徵，**不宣稱其功能**。
 - **變更**：`docs/inventory/TRACKED_ASSETS.md`（**新增**，141 檔用途盤點）、`.gitattributes`（+3 規則）、README（`Map/*` 勘誤＋快速開始現行值＋`#169` 現況段＋稽核與盤點列表）、`docs/EXHAUSTIVE_INVENTORY.md`（分檔數 12→13＋結構＋目錄）、`docs/inventory/SUMMARY.md`（統計表 +1 列）、`docs/AUDIT_LOG.md`／`FINAL_AUDIT_REPORT.md`（現行值置換＋第二十輪降級）、`docs/inventory/F_CONCERNS_RESOLVED.md`（F-18）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）。**src／tests 零變更**。
 - **CI**：run `49283246492` **success**（HEAD `7511f35`，2m36s created→updated；type-check strict＋850 tests 全綠）。
+
+## 文件維護紀錄（2026-12-05 `#170` — 第二十輪：隱寫／參照完整性新角度掃描（1 項真實修正：測試註解 U+200B））
+
+**使用者指示（第二十度）**：「繼續」——延續第四類竭盡盤點，改用先前未用過的機器角度：**隱寫 Unicode（bidi／zero-width／BOM）、docs 引用 commit SHA 存在性、md 現行值跨檔一致性、表格 pipe 審計、md orphan 偵測、tracked↔ignored 矛盾、test 執行是否污染 repo**。
+
+**本輪方法（全新實跑）**：見各列；**src 零變更**；tests 1 註解字元修正（U+200B 移除，語意零變更）。
+
+| 類別 | 掃描／查核（新角度） | 結果 |
+|---|---|---|
+| 未知 | **隱寫 Unicode 掃描**（tracked 全部文字檔：U+200B/200C/200D/2060/FEFF BOM、雙向控制符 U+202A–E／U+2066–69／U+200E–F、行/段分隔符 U+2028–29） | **1 項命中 → 已修復**：`server/tests/protocol_inventory.test.ts:968` 註解 `ont\u200bo`（「onto」中誤植零寬空格）——**測試註解、非字串、非語意**；已移除（全檔 0 隱寫字元；repo 全文字檔復掃 **CLEAN**）。非 Trojan Source：僅 RLM/LRO 類方向符為 0；U+200B 為視覺不可見雜訊，惟仍屬不應入庫字元 |
+| 未知 | **docs 引用 commit SHA 存在性全量核對**（` `[0-9a-f]{7,40}` ` 去重 112 筆，含 a–f 者） | **104 筆存在於 git history**；其餘 8 筆全為**非 commit 字串之既知假陽性**：`030002b3`／`030005a6`＝probe packet bytes；`0c5077e5…`／`11d5960a…`＝CI 釘選的 GitHub action commit SHA（`actions/checkout`／`setup-bun`，非本倉庫 commit）；`4e1c25676a29b336c8c0bbf9ee9a9d76`＝md5（multisvr.local.ssd 重現性比對值）；`da46cb3`＝文件明記「暫存之全量 import 樹，未推送」（`README` DA:0 段已載明）——**0 個真正的缺失引用**；純數字候選（GitHub run id／port／bytes）不列入 commit 口徑 |
+| 未知 | **md 現行值跨檔一致性**（`850 pass`、`2,339,686 expects`、`37,882`、`25,439/25,676`／`25,440/25,676`、`204`／`127`） | 全數一致（`#168` 現行值區塊；`#169`／`#170` 新條目引用同值；第二十輪舊值僅存於明示「保留不動」之歷史段） |
+| 硬編碼 | **md 表格 pipe 審計**（全表頭↔列一致；剝除 inline code span 口徑） | **0 偏差**；唯一 2 筆命中為刻意 `\|` 轉義（`docs/packets/08_UDP_P2P_AND_SYNC.md:311`、`server/README.md:750`，皆為 cell 內「或」之 GFM 轉義）——非缺陷 |
+| 缺失未實作 | **md orphan 偵測**（35 檔，每檔至少被 1 個其他 md 引用） | **0 orphan**（`docs/inventory/D_HARDCODED.md`／`E_CONFIG_DATA_GAPS.md`／`HISTORY.md`／`docs/audit/CLOSING_152.md` 各 1 處引用＝索引可達，非孤兒） |
+| 有疑慮 | **tracked↔gitignore 矛盾**（`git check-ignore` 逐檔） | **0 矛盾**；**測試執行污染檢查**：全量 `bun test --coverage` 後 `git status` 僅含預期變更（`server/coverage/` 為 gitignore 產物且驗後已刪） |
+| 觀察 | **npm registry 對照**（允許清單內 registry.npmjs.org） | `iconv-lite` latest＝**0.7.3**（與現行 `^0.7.3` 一致，無新版可升）；`typescript` latest＝7.0.2（本倉庫刻意釘選 **7.1.1-rc**，CI 全綠——RC 超前 stable，屬刻意選擇，**不降級**） |
+| 未知 | 全新實跑覆蓋（tests 註解修正後） | `tsc --noEmit` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（~162 s）；lcov **99.08% line（25,440/25,676）／files＝44**；`DA:0` **236 行／15 檔**（`server.ts` 44，同 `#169` 重生值）；`coverage/` 驗後即刪；md 連結＋錨點複掃 **0 斷鏈**（35 檔） |
+
+**誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證；Docker daemon 未實跑；無 LICENSE；官方營運資料為重建/示範；本輪對 `tests/protocol_inventory.test.ts` 的修改**僅移除 1 個零寬空格字元（註解內）**，無行為變更——測試數／expects／coverage 與 `#169` 逐位一致。
+
+- **變更**：`server/tests/protocol_inventory.test.ts`（註解 1 字元移除）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）、`docs/inventory/F_CONCERNS_RESOLVED.md`（F-19）、README／server README（`#170` 現況段）。
+- **CI**：commit → 推送後回填 run id。

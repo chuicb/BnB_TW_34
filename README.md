@@ -243,6 +243,15 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **誠實聲明**：本輪**仍未在真實 Windows CA.exe 上點按驗證**；正確性依據為二進位逐行對照＋協定級 e2e。請在真實客戶端確認進入大廳後該 no-button 對話框消失；Docker 未實跑；無 LICENSE；官方營運資料仍為重建/示範。另：工作樹既有文件戳值 `2,331,598 expects` 與本次實跑 `2,337,544` 相差不一致，本輪僅確認當前全綠；未將該落差歸因於本次修復（本次程式改動本身只新增十餘個斷言）。
 - **變更**：`server/src/handlers/login.ts`、`server/tests/e2e_server.test.ts`、`docs/packets/05_SC_CONNECT_AND_COMMON.md`、`docs/packets/06_SC_LOBBY_ROOM_GAME.md`、README/server README/`MAINTENANCE_LOG.md`。**2026-12-13 已併第十五輪一併以 `c753996` 入庫並推送；CI run `49108394024` success**。
 
+## 現況（2026-12-05，`#170` 第二十輪：隱寫 Unicode／docs commit-SHA 存在性等新角度掃描）
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-19`）。
+
+- **新角度機器掃描全新實跑（src 零變更）**：**隱寫 Unicode**（tracked 文字檔全文）發現 **1 項並已修復**——`server/tests/protocol_inventory.test.ts:968` 測試註解誤植 U+200B（「onto」）；復掃全 repo **0 隱寫字元／0 BOM／0 非 UTF-8**。**docs 引用 commit SHA 存在性全量核對**（112 筆含 a–f 者）：104 筆存在；8 筆皆為既知假陽性（2 probe packet bytes／4 GitHub action 釘選 SHA／1 md5／1 文件明記未推送暫存 commit `da46cb3`）——**0 缺失引用**。
+- **其餘新角度全綠**：md 現行值跨檔一致（`#168` 口徑，15 處）；md 表格 pipe 審計 **0 偏差**（2 筆 `\|` 刻意轉義為假陽性）；35 檔 md **0 orphan**；`git check-ignore` **0 矛盾**；npm registry 對照（`iconv-lite` **0.7.3**＝latest；`typescript` 7.1.1-rc 為刻意釘選、超前 stable，不降級）；測試執行不污染 repo。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（tests 僅 1 註解字元修正，數值與 `#169` 逐位一致）；lcov **99.08% line（25,440/25,676）／files＝44**；`DA:0` **236／15 檔**（`server.ts` 44，同 `#169` 重生值）；`coverage/` 驗後即刪；md 連結＋錨點複掃 **0 斷鏈**。
+- **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證；Docker daemon 未實跑；無 LICENSE。
+
 ## 現況（2026-12-05，`#169` 第十九輪：追蹤檔案用途盤點＋零引用官方二進位裁定＋`.gitattributes` 補齊＋現行值文件勘誤）
 
 > 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/inventory/TRACKED_ASSETS.md`](docs/inventory/TRACKED_ASSETS.md)）。
