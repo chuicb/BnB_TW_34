@@ -460,7 +460,7 @@ u32  z36;           // +224  恆 0
 //     +228 u8 derived(modeFlags/10==1)；+232 theme 資源 handle（由客戶端自行裝入）
 ```
 
-> **實測教訓（2026-12-05，`#167`）**：TW v34 全新帳號在選地圖畫面呈現**整個清單空白**的根因＝此 entry 三處同時為 0：`themeType: 1..10`（tier 不符 → `sub_50BADE` 整列剔除）、`+152 flagA: 0`（無 MapGroupVisible bypass）、`+205 enabled: 0`（`sub_50A11E` 硬性拒絕）。修復＝`DEFAULT_MAPS` 12 筆 `themeType` → `0`、`encodeMapListStream` `+152` → `1`、`+205` → `1`（`+153`／`+204` 維持 0）。空 `Fx.idd` **不是**成因（清單繪製不依賴 `Map/*` 圖素；該檔僅進入地圖時需要）——`Fx.idd.zip` 已隨附於 repo 供離線稽核與實機解壓。
+> **實測教訓（2026-12-14，`#167`）**：TW v34 全新帳號在選地圖畫面呈現**整個清單空白**的根因＝此 entry 三處同時為 0：`themeType: 1..10`（tier 不符 → `sub_50BADE` 整列剔除）、`+152 flagA: 0`（無 MapGroupVisible bypass）、`+205 enabled: 0`（`sub_50A11E` 硬性拒絕）。修復＝`DEFAULT_MAPS` 12 筆 `themeType` → `0`、`encodeMapListStream` `+152` → `1`、`+205` → `1`（`+153`／`+204` 維持 0）。空 `Fx.idd` **不是**成因（清單繪製不依賴 `Map/*` 圖素；該檔僅進入地圖時需要）——`Fx.idd.zip` 已隨附於 repo 供離線稽核與實機解壓。
 
 ---
 

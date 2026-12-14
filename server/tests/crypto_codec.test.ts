@@ -2404,7 +2404,7 @@ test("Phase 212: Mode 0 Connect frame contract (encode + decode + codec state ma
 });
 
 /**
- * Regression (2026-12-05, `#167`): the select-map screen rendered a completely blank list for
+ * Regression (2026-12-14, `#167`): the select-map screen rendered a completely blank list for
  * fresh TW v34 accounts. Root cause: the S->C 206 map SmartStream entry failed all three
  * client visibility gates — `+4 themeType` must equal the account permission bucket
  * (sub_50BADE; 0 for normal accounts via sub_5093F0), `+152 flagA` must be in {1,5,6,7}

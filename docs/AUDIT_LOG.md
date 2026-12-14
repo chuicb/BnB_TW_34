@@ -18,9 +18,10 @@
 > `94.42%（23,748/25,152）／97.06% function（1,353/1,394）`，實測為
 > `94.43%（23,785/25,189）／97.06%（1,355/1,396）`，已於本輪統一勘誤；更早戳記之數值原樣保留（歷史快照）。
 >
-> 現行值（2026-12-05 `#168`，見 [`inventory/MAINTENANCE_LOG.md`](./inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**；`tsc --noEmit` **0 錯誤**。下方 `#152` coverage 數值為當時記錄，保留不動。
-> 現行值速覽（2026-12-05 `#168`，lcov 重生）：`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**；`tsc --noEmit` **0 錯誤**；src **37,882 行／45 檔**；test LOC **62,099**；
+> 現行值（2026-12-14 `#168`，見 [`inventory/MAINTENANCE_LOG.md`](./inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**；`tsc --noEmit` **0 錯誤**。下方 `#152` coverage 數值為當時記錄，保留不動。
+> 現行值速覽（2026-12-14 `#168`，lcov 重生）：`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**；`tsc --noEmit` **0 錯誤**；src **37,882 行／45 檔**；test LOC **62,099**；
 > coverage **99.08% line（25,439/25,676）／files＝44**；lcov `DA:0` **237 行／15 檔**（0 A 類、0 未裁定；裁定窮盡，不宣稱清零）。
+> **`#174` 日期戳勘誤（2026-12-14）**：本檔所有 `2026-12-05` 輪次戳已全改為 `2026-12-14`（git author date 佐證）；歷史數字與 CI run id 不動。詳見 `inventory/MAINTENANCE_LOG.md` `#174`。
 > 上一現值參考（2026-12-13 第二十輪，保留不動）：`bun test` **736 pass／0 fail／2,338,804 expects／15 檔**；src **37,795 行／45 檔**；coverage **98.09% line（25,143/25,632）／97.89% function（1,395/1,425）／files＝44**；DA:0 **489／20**。
 > 權威總覽見 [`docs/EXHAUSTIVE_INVENTORY.md`](./EXHAUSTIVE_INVENTORY.md) 統計總覽與 §H；盤點主體 §A–§I 同頁；
 > `#152` 明細見 [`inventory/G_PHASE178_CHANGES.md`](./inventory/G_PHASE178_CHANGES.md)「變更 152」段、`README.md`
@@ -260,9 +261,9 @@
 
 ---
 
-### E. `#153`–`#161` DA:0 裁定輪（2026-12-05；本索引補記，無對應 audit 分檔條目）
+### E. `#153`–`#161` DA:0 裁定輪（2026-12-14；本索引補記，無對應 audit 分檔條目）
 
-> 本段為 2026-12-05 補記的索引入口；完整內容見 [`inventory/MAINTENANCE_LOG.md`](inventory/MAINTENANCE_LOG.md)
+> 本段為 2026-12-14 補記的索引入口；完整內容見 [`inventory/MAINTENANCE_LOG.md`](inventory/MAINTENANCE_LOG.md)
 > `#153`–`#161` 與 [`inventory/I_ENV_LIMITS.md`](inventory/I_ENV_LIMITS.md) §II-6～§II-12。歷史分檔 §A–§D 保留不動。
 
 - `#153` — 第二十二輪 DA:0 補測 Phase 233/233a/233b/233c（+23 例；DA:0 448→391）— MAINTENANCE_LOG `#153`

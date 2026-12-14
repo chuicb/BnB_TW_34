@@ -5,7 +5,7 @@
 > - 本文件為 Phase 166–177「缺口與硬編碼盤點」**主體**（§範圍與結論、§逐項追蹤 38 項審查清單、§Phase 166–177
 >   驗證、§後續完成條件）。逐輪「同題再驗」歷史紀錄（第九輪 2026-12-11 → 第七十四輪 `#152`）已整體移至
 >   [`docs/AUDIT_LOG.md`](audit/SERVER_AUDIT_REVALIDATION.md) §C（最新一輪在該檔最底）。
-> - 現行狀態（2026-12-05 `#168`，見 [`docs/inventory/MAINTENANCE_LOG.md`](inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test`
+> - 現行狀態（2026-12-14 `#168`，見 [`docs/inventory/MAINTENANCE_LOG.md`](inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test`
 >   **850 pass／0 fail／2,339,686 expects／15 檔**；`tsc --noEmit` **0 錯誤**；src **37,882 行／45 檔**；test LOC **62,099**；coverage **99.08% line（25,439/25,676）／files＝44**；lcov `DA:0` **237 行／15 檔**（0 A 類、0 未裁定；**不宣稱清零**；本輪 instrumentation 落點 server.ts 回到 45，與 `#164` 一致；`#166` 記 236 為當時值保留）；S→C 實送 **204**、刻意不送＝**127**（Phase 230 鎖定）；prom 現行 **44** `# TYPE`（11 gauge／33 counter）＋ **44** `# HELP`。（`#152` 及 2026-12-13 第十九輪當時值保留於下行。）
 >   上一現值參考（2026-12-13 第十九輪，保留不動）：`bun test` **736 pass／0 fail／2,338,804 expects／15 檔**；src **37,795 行／45 檔**；test LOC **58,303**；coverage **98.09% line（25,143/25,632）／files＝44**；DA:0 **489／20**。（`#165` 商場主連線 TCP 修復後為 846 pass／2,339,559 expects／DA:0 237 行／15 檔；`#166` Prometheus HELP 補齊後為 25,440/25,676、DA:0 236（當時值）；`#167` `S→C 206` 選地圖清單空白修復後為 849 pass／2,339,681／37,878 行／62,085 LOC；`#168` 四類盤點第十八輪後為上行現值。）
 > - **現行狀態先看這裡**（`#152`，2026-12-12；`#152` 為 Login UDP 窮盡盤點＋Phase 227 實作輪）：`bun test`

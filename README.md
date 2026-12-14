@@ -21,7 +21,7 @@
 ```bash
 cd server
 bun install
-bun test            # 850 pass / 0 fail / 2,339,686 expects / 15 檔（2026-12-05 `#168` 現行值；assert 數會隨文件一致性檢核而變動）
+bun test            # 850 pass / 0 fail / 2,339,686 expects / 15 檔（2026-12-14 `#168` 現行值；assert 數會隨文件一致性檢核而變動）
 bun run typecheck   # tsc --noEmit（strict）
 bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 ```
@@ -243,7 +243,7 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **誠實聲明**：本輪**仍未在真實 Windows CA.exe 上點按驗證**；正確性依據為二進位逐行對照＋協定級 e2e。請在真實客戶端確認進入大廳後該 no-button 對話框消失；Docker 未實跑；無 LICENSE；官方營運資料仍為重建/示範。另：工作樹既有文件戳值 `2,331,598 expects` 與本次實跑 `2,337,544` 相差不一致，本輪僅確認當前全綠；未將該落差歸因於本次修復（本次程式改動本身只新增十餘個斷言）。
 - **變更**：`server/src/handlers/login.ts`、`server/tests/e2e_server.test.ts`、`docs/packets/05_SC_CONNECT_AND_COMMON.md`、`docs/packets/06_SC_LOBBY_ROOM_GAME.md`、README/server README/`MAINTENANCE_LOG.md`。**2026-12-13 已併第十五輪一併以 `c753996` 入庫並推送；CI run `49108394024` success**。
 
-## 現況（2026-12-05，`#173` 第二十三輪：供應鏈溯源／完整性全量重驗＋跨平台檔名稽核（零 src／零 test 變更））
+## 現況（2026-12-14，`#173` 第二十三輪：供應鏈溯源／完整性全量重驗＋跨平台檔名稽核（零 src／零 test 變更））
 
 > 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-22`、[`docs/inventory/TRACKED_ASSETS.md`](docs/inventory/TRACKED_ASSETS.md) §C-1）。
 
@@ -255,7 +255,20 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **驗證（全新實跑；docs-only）**：`bun run typecheck` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（156.0 s）。**src／tests／官方二進位零變更。**
 - **未變更（不虛標）**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑（僅靜態覆核）；無 LICENSE；Dependabot 未觸發（`#172`）；git 歷史個 Gmail 未改寫（**需您明確指示**才處理）。
 
-## 現況（2026-12-05，`#172` 第二十二輪：供應鏈自動化補強——CI `bun audit` 閘＋Dependabot（零 src／零 test 變更））
+## 現況（2026-12-14，`#174` 第二十四輪：`.git` 重建修復＋`#174` 無效量測重跑＋日期戳全庫勘誤（零 src／零 test 邏輯變更））
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目 `#174` 與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-23`）。
+
+- **`.git` 重建事件結案（本輪前提）**：本機 clone 曾被重建為僅 `f31c03f`（Initial commit）之 shallow——tracked 僅 33 個官方二進位、其餘全 untracked、HEAD 降級——已以 `git reset --mixed origin/arena/4d7fcb9c-bnb-tw-34` 復原為 `9cd110a`（tracked **143**、工作樹乾淨、`git log` 恢復 `9cd110a→7c54fbe` 鏈；工作樹與 origin 位元組一致、備份覆核）。**`#174` 首輪量測全面作廢**（實際掃了 0 個文字檔），修復後全面重跑。
+- **日期戳全庫勘誤（新角度核心）**：`#153`–`#173` 全數輪次實際落地 2026-12-14（`git log --format=%cI` 逐輪可證；文件最早入庫 2026-12-10 `ca2ce29`）——舊戳 `2026-12-05` 為 session 誤認「今天是 2026-12-05」（該日僅 Initial commit）。本輪 15 個檔之 **93 處** `2026-12-05` 全面修正（僅保留 `e2e_server.test.ts` fixture `2026-12-05T12:34:56.789Z`）；Phase 177 兩處里程碑戳改 `2026-12-10/11` 並註明佐證；`packets/09`「四個階段的功能已於 2026-12-05 前全部實作」→「2026-12-10 前（`ca2ce29`）」——舊句與 git 史實矛盾（Initial commit 零原始碼）。**歷史數字／CI run id 不動。**
+- **action SHA 釘選驗證（新角度）**：`actions/checkout` `v4` tag→`11d5960a…`＝ci.yml 釘選 SHA ✓；`oven-sh/setup-bun` `v2` tag→`0c5077e5…`＝ci.yml 釘選 SHA ✓（GitHub API 實測，逐字一致）。
+- **docker-compose ↔ Dockerfile EXPOSE 對齊**：兩者六端口逐項一致（`3838/tcp`、`3839/udp`、`3840–3842/tcp`、`3850/udp`；metrics 預設停用）✓。
+- **secrets／高熵掃描重跑（修復後有效）**：JWT／PEM／`ghp_`／`xox`／`AKIA`／`eyJ` **0 命中**；高熵 token 148 筆全為 `sbox.ts` Blowfish S-box 常數與文件 action SHA 註解——**0 秘密**；`bun.lock` `sha512-` 28/28、全預設 registry ✓。雙跑 `bun test` 皆 **850 pass／2,339,686 expects／15 檔** ✓。
+- **`TRACKED_ASSETS.md` §C 算式過期勘誤**：「其餘 102 檔（`docs/` 30）」→ **104 檔（`docs/` 31）**（143−39＝104）。
+- **驗證（全新實跑；docs＋1 行測試註解）**：`tsc --noEmit` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（159.5 s；expects 與 `#171`–`#173` 逐位一致）。**src／tests 邏輯零變更；官方二進位零變更；143 檔不變。**
+- **未變更／未裁決（不擅自決定）**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；無 LICENSE；無 security policy（public repo）；Dependabot 未觸發；git 歷史個 Gmail 未改寫（**需您明確指示**）；本輪曾誤建 `SECURITY.md` 後**已撤回**——是否入庫及 LICENSE 與否由您裁決（見 `#174` 待裁決清單）。
+
+## 現況（2026-12-14，`#172` 第二十二輪：供應鏈自動化補強——CI `bun audit` 閘＋Dependabot（零 src／零 test 變更））
 
 > 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-21`）。
 
@@ -266,7 +279,7 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **驗證（全新實跑）**：`bun run typecheck` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（156 s）。本輪 push 將是新 `bun audit` 步驟的首次線上實跑（clean tree 預期 success）。
 - **追蹤檔再次漂移（推送後複核發現並勘誤）**：`.github/dependabot.yml` 入庫使追蹤檔 **142→143**（`#171` 才剛修完 141→142）；現行值文件全數同步（`EXHAUSTIVE_INVENTORY`／`SUMMARY`／`TRACKED_ASSETS`＋本段＋`server/README.md`／`F-21`／`MAINTENANCE_LOG` 勘誤）；此漂移為**本輪推送後才複核發現**，已誠實補記——凡新增追蹤檔的輪次，都必須同步現行值文件。
 
-## 現況（2026-12-05，`#171` 第二十一輪：fresh-clone 可重現性驗證通過＋git 歷史隱私疑慮記錄）
+## 現況（2026-12-14，`#171` 第二十一輪：fresh-clone 可重現性驗證通過＋git 歷史隱私疑慮記錄）
 
 > 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-20`）。
 
@@ -277,7 +290,7 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **npm registry 對照**：`iconv-lite` latest＝**0.7.3**；`typescript` **7.1.1-rc** 為刻意釘選（超前 stable 7.0.2）——不降級。
 - **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證；Docker daemon 未實跑；無 LICENSE。
 
-## 現況（2026-12-05，`#170` 第二十輪：隱寫 Unicode／docs commit-SHA 存在性等新角度掃描）
+## 現況（2026-12-14，`#170` 第二十輪：隱寫 Unicode／docs commit-SHA 存在性等新角度掃描）
 
 > 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-19`）。
 
@@ -286,7 +299,7 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（tests 僅 1 註解字元修正，數值與 `#169` 逐位一致）；lcov **99.08% line（25,440/25,676）／files＝44**；`DA:0` **236／15 檔**（`server.ts` 44，同 `#169` 重生值）；`coverage/` 驗後即刪；md 連結＋錨點複掃 **0 斷鏈**。
 - **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證；Docker daemon 未實跑；無 LICENSE。
 
-## 現況（2026-12-05，`#169` 第十九輪：追蹤檔案用途盤點＋零引用官方二進位裁定＋`.gitattributes` 補齊＋現行值文件勘誤）
+## 現況（2026-12-14，`#169` 第十九輪：追蹤檔案用途盤點＋零引用官方二進位裁定＋`.gitattributes` 補齊＋現行值文件勘誤）
 
 > 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/inventory/TRACKED_ASSETS.md`](docs/inventory/TRACKED_ASSETS.md)）。
 
@@ -298,7 +311,7 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **驗證（全新實跑）**：見 `docs/inventory/MAINTENANCE_LOG.md` `#169` 條目（本輪 src／tests **零變更**）。
 - **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證；Docker daemon 未實跑；無 LICENSE。
 
-## 現況（2026-12-05，`#168` 四類竭盡盤點第十八輪：機器掃描全綠＋新角度 4 項實測發現修復）
+## 現況（2026-12-14，`#168` 四類竭盡盤點第十八輪：機器掃描全綠＋新角度 4 項實測發現修復）
 
 > 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-17`）。
 
@@ -309,7 +322,7 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **變更**：`server/README.md`、`server/src/data/externalConfig.ts`（註解）、`server/tests/e2e_server.test.ts`、`docs/inventory/F_CONCERNS_RESOLVED.md`、`docs/inventory/MAINTENANCE_LOG.md`、README／`docs/EXHAUSTIVE_INVENTORY.md`／`docs/SERVER_AUDIT.md`／`docs/inventory/SUMMARY.md`（現行值）。
 - **CI**：run `49278396015` **success**（HEAD `c57f50f`，2m35s）。
 
-## 現況（2026-12-05，`#167` 選地圖畫面清單空白根因修復）
+## 現況（2026-12-14，`#167` 選地圖畫面清單空白根因修復）
 
 > 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/packets/02_SHARED_STRUCTS.md`](docs/packets/02_SHARED_STRUCTS.md) §13「206 地圖清單表欄位序與客戶端可見性閘門」）。
 
@@ -321,17 +334,17 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **變更**：`server/src/data/catalogs.ts`、`server/tests/crypto_codec.test.ts`（`Phase 238` ×3）、`docs/packets/02_SHARED_STRUCTS.md`、`docs/inventory/MAINTENANCE_LOG.md`、README／server README／`docs/EXHAUSTIVE_INVENTORY.md`／`docs/SERVER_AUDIT.md`（現行值）。
 - **CI**：run `49273690926` **success**（HEAD `8036dc4`，2m16s）。
 
-## 現況（2026-12-05，`#155`–`#160` DA:0 裁定輪）
+## 現況（2026-12-14，`#155`–`#160` DA:0 裁定輪）
 
 > 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/I_ENV_LIMITS.md`](docs/inventory/I_ENV_LIMITS.md) §II-7～§II-12 與 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) `#155`–`#160`）。
 
 - **src 零變更**：本段全部輪次僅 `tests/da0_handler_arms.test.ts`（現 **184 例**）＋ docs 變更；src 維持 **37,795 行／45 檔**，test **61,914 行**。
 - **驗證（最終實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **845 pass／0 fail／2,339,471 expects／15 檔**；`bun --coverage` **99.08% line（25,395/25,632）／files＝44**（驗後 `coverage/` 已刪）。
-- **覆驗（`#163`，2026-12-05；HEAD `02d7b1c` 全新重跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **845 pass／0 fail／2,339,471 expects／15 檔**（142.5 s）；lcov **99.08% line（25,395/25,632）／files＝44**；DA:0 **237 行／15 檔**逐檔分佈與 `#158` 完全一致（server 45／udp 40／smokeProbe 40／makeMultisvr 36／packArchive 18／packSubformats 16／square 12／spritePng 10／login 6／social 4／adminCli 4／game 2／shop 2／catalogs 1／router 1）；`coverage/` 驗後即刪；`#161`／`#162` 純文件輪無漂移。
-- **竭盡式四類全庫複核（`#164`，2026-12-05；HEAD `56922fa`；環境重建後全新實跑）**：TODO/FIXME/`as any`/ts-ignore/空 catch **0**；靜默 catch 79 處逐一歸因全為刻意；switch default **8/8**；`process.env` config.ts 外僅 4 處刻意且有註解、**51 個 `BNB_*` 全有文件記載**；`bun audit` **0 漏洞**；md 相對連結 **0 斷鏈**；`tsc --noEmit` **0 錯誤**；`bun test` **845 pass／0 fail／2,339,471 expects**；lcov **99.08% line／files＝44**；DA:0 **237 行／15 檔**（分佈不變）；**零 src 變更**。本輪含 `.git` 重建為淺 clone 之修復紀實（141/141 檔 byte-exact 比對＋`reset --mixed`）。
-- **商場進不去修復（`#165`，2026-12-05）**：根因＝TW v34 主連線 TCP 共用（Login/Channel/Game/Shop/Market）與本服 ACL 封鎖 C→S 37 衝突；`router.ts` gate 放寬（channel/square rides 37，與 CS 6 同認證語義）、新增 e2e 回歸測試；**846 pass／2,339,559 expects；99.08% line／DA:0 237 行／15 檔不變**；Phase 32 (8)/Phase 207 依新語義更新。CI run `49256795811` **success**（HEAD `233d3df`）。
+- **覆驗（`#163`，2026-12-14；HEAD `02d7b1c` 全新重跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **845 pass／0 fail／2,339,471 expects／15 檔**（142.5 s）；lcov **99.08% line（25,395/25,632）／files＝44**；DA:0 **237 行／15 檔**逐檔分佈與 `#158` 完全一致（server 45／udp 40／smokeProbe 40／makeMultisvr 36／packArchive 18／packSubformats 16／square 12／spritePng 10／login 6／social 4／adminCli 4／game 2／shop 2／catalogs 1／router 1）；`coverage/` 驗後即刪；`#161`／`#162` 純文件輪無漂移。
+- **竭盡式四類全庫複核（`#164`，2026-12-14；HEAD `56922fa`；環境重建後全新實跑）**：TODO/FIXME/`as any`/ts-ignore/空 catch **0**；靜默 catch 79 處逐一歸因全為刻意；switch default **8/8**；`process.env` config.ts 外僅 4 處刻意且有註解、**51 個 `BNB_*` 全有文件記載**；`bun audit` **0 漏洞**；md 相對連結 **0 斷鏈**；`tsc --noEmit` **0 錯誤**；`bun test` **845 pass／0 fail／2,339,471 expects**；lcov **99.08% line／files＝44**；DA:0 **237 行／15 檔**（分佈不變）；**零 src 變更**。本輪含 `.git` 重建為淺 clone 之修復紀實（141/141 檔 byte-exact 比對＋`reset --mixed`）。
+- **商場進不去修復（`#165`，2026-12-14）**：根因＝TW v34 主連線 TCP 共用（Login/Channel/Game/Shop/Market）與本服 ACL 封鎖 C→S 37 衝突；`router.ts` gate 放寬（channel/square rides 37，與 CS 6 同認證語義）、新增 e2e 回歸測試；**846 pass／2,339,559 expects；99.08% line／DA:0 237 行／15 檔不變**；Phase 32 (8)/Phase 207 依新語義更新。CI run `49256795811` **success**（HEAD `233d3df`）。
 
-- **`#166` 全庫再盤點與 Prometheus HELP 補齊（2026-12-05）**：四類（未知／有疑慮／硬編碼／缺失未實作）再機器複核——TODO/FIXME/`as any`/ts-ignore/空 catch **0**；`adminCli stats` 之 SQL identifier 已有 `/^[A-Za-z_][A-Za-z0-9_]*$/` 防護；`.env.example` ↔ src 53 個真實 `BNB_*` env **0 缺 0 多**（56 個 token − 3 個 TS 常數 `BNB_ANIM_TICK_MS`／`BNB_ITEM_ANIM_TICKS`／`BNB_PLAYER_COLORS`）；documented opcode ↔ router case **234/234**；`prom` 44 `# TYPE` ＋ **新增 44 `# HELP`**（`formatPrometheusMetrics`；e2e 斷言 HELP 44 條、且 HELP/TYPE 指標名集合一致）；README `#164` 條目重複句勘誤。**現行值**：`bun test` **846 pass／0 fail／2,339,561 expects／15 檔**；coverage **99.08% line（25,440/25,676）／files＝44**；lcov `DA:0` **236 行／15 檔**（server.ts 45→**44**；其餘逐檔不變；不宣稱清零）；src **37,847 行／45 檔**；test LOC **61,967**；`bun audit` **0 漏洞**（28 packages）。CI run `49260508362` **success**（HEAD `3537f42`）。
+- **`#166` 全庫再盤點與 Prometheus HELP 補齊（2026-12-14）**：四類（未知／有疑慮／硬編碼／缺失未實作）再機器複核——TODO/FIXME/`as any`/ts-ignore/空 catch **0**；`adminCli stats` 之 SQL identifier 已有 `/^[A-Za-z_][A-Za-z0-9_]*$/` 防護；`.env.example` ↔ src 53 個真實 `BNB_*` env **0 缺 0 多**（56 個 token − 3 個 TS 常數 `BNB_ANIM_TICK_MS`／`BNB_ITEM_ANIM_TICKS`／`BNB_PLAYER_COLORS`）；documented opcode ↔ router case **234/234**；`prom` 44 `# TYPE` ＋ **新增 44 `# HELP`**（`formatPrometheusMetrics`；e2e 斷言 HELP 44 條、且 HELP/TYPE 指標名集合一致）；README `#164` 條目重複句勘誤。**現行值**：`bun test` **846 pass／0 fail／2,339,561 expects／15 檔**；coverage **99.08% line（25,440/25,676）／files＝44**；lcov `DA:0` **236 行／15 檔**（server.ts 45→**44**；其餘逐檔不變；不宣稱清零）；src **37,847 行／45 檔**；test LOC **61,967**；`bun audit` **0 漏洞**（28 packages）。CI run `49260508362` **success**（HEAD `3537f42`）。
 - **DA:0 裁定窮盡**：lcov `DA:0` **237 行／15 檔，0 行 A 類、0 行未裁定**（489→448→391→349→308→294→282→269→241→237 演進；每行皆落測或歸入 B/C/D，詳見 I_ENV_LIMITS §II-3～§II-12）。**不宣稱清零**。
 - **新增守衛（`tests/da0_handler_arms.test.ts` Phase 234g–237）**：room eviction/vote-kick 空目標、C→S 101 超限吞包、mapDefMap 清空 fallback、exchange title-ticket/ExLucciTax 全鏈、`allocateAuthKey` 碰撞/64 次耗盡 throw、`createRoom` 通道滿額→reaper 回收復用、`Fx.idx` 不可讀 fallback、GM `/give` days=0 子項、guild mark/limit 券 tx 失敗→353/356 u8 27、guild open-join tx 失敗→298 u8 3、退會 `removeGuildMember` 失敗→299 u32 0、domino **head** 爆破臂、stale-cache board 靜默/309 u8 0、strictMapTileValidation 空 `Fx.idx` 啟動降級、oversized packet drop metric、non-RangeError handler→`handlerErrors++`、admin `delete-account` fall-through。
 - **裁定更正（誠實揭露）**：`adminCli 1901`（A→D，上層通用 arity 閘先拒絕）、`square.ts 770-771`（A→D，size≥64 閘＋65-bound id scan 數學不可達）、`social.ts 494`（A→D，leaveChannel/close 同步清提案 entry）、`square.ts 1029`（A→C，join 330 自我描述分歧不可構造；語義等價 inline twin 231-233 已覆蓋）、`udp.ts 509/511-512`（A/B→D，MTUDPBase 254B 硬上限）、`smokeProbe.ts 209-210`（A→D，Mode-0 Connect 前僅能 decode Connect）。

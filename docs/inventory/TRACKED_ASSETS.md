@@ -1,4 +1,4 @@
-# 追蹤檔案用途盤點（`#169`，2026-12-05）
+# 追蹤檔案用途盤點（`#169`，2026-12-14）
 
 > 先前所有文件核對只證明「文件提到的檔案存在」；本檔補齊反向證明：**追蹤的檔案各自是什麼、為何追蹤**（本檔入庫後 142 個；`#171` fresh clone 覆驗 142/142 全 mode `100644`；`#172` 再入庫 `.github/dependabot.yml` 後現行 **143**）。
 > 生成方式（`#169` 全新實跑）：`git ls-files -s`（141 檔全 mode `100644`；0 執行位元、0 零位元組；`#171` fresh clone 覆驗擴及 **142 檔**；`#172` 再入庫 `.github/dependabot.yml`，現行 **143**）＋ `sha256sum` ＋ PE 版本資源字串（`strings -e l`）＋ `CA.exe.c` 交叉引用 ＋ 文件尺寸核對。
@@ -100,13 +100,13 @@ fcf700fc9c5e05c34c688b7bfad4b2f37f95c2a9afb5ef4e8ce8a30bd92d501e  .gitattributes
 f5b251297d36f483e33aedf591b35c19809093bcce665a148225afb9ea56f83d  .editorconfig
 ```
 
-其餘 102 檔（`server/` 71、`docs/` 30、`.github/workflows/ci.yml` 1；`#172` 起 `.github/dependabot.yml` 入庫，以新 F 節裁定、合計現行 143 檔），為倉庫自有源碼／測試／文件／CI，完整性由 git 內容定址保證（`git fsck` exit 0）；如需複核：
+其餘 **104** 檔（`server/` 71、`docs/` **31**、`.github/` **2**（`workflows/ci.yml`＋`dependabot.yml`；`#172` 入庫）），為倉庫自有源碼／測試／文件／CI，合計 `39 + 104` ＝ **143** 檔（`#174` 覆核；原檔寫「102／docs/ 30」為 `#169` 時點之過期算式，已勘誤），完整性由 git 內容定址保證（`git fsck` exit 0）；如需複核：
 
 ```bash
 git ls-files -z | xargs -0 sha256sum
 ```
 
-## C-1. `#173` 全量重驗（2026-12-05）
+## C-1. `#173` 全量重驗（2026-12-14）
 
 對本節記載的 39 檔重新逐位元計算 SHA-256：**36/39 與記載值完全一致**（其中 **33 個官方客戶端二進位／資產全部 bit-perfect**——`CA.exe`／`CA.exe.c`／`CharTE`／`EmoTE`／`Fx.idd.zip`／`Fx.idx`／`Cx*.fft`／`csysstr.ssd`／`multisvr.ssd` 等，含 2 組同內容異名 `CxUni*.fft`，以及官方隨附之 Nexon/INCA/RAD 元件；僅 `PACKET_PROTOCOL.md`／`.gitignore`／`.editorconfig` 3 個倉庫自有文字檔一併位元一致）；**3 檔因已記載輪次的文件／設定變更而更新記載值**：
 
@@ -132,7 +132,14 @@ git ls-files -z | xargs -0 sha256sum
 
 根目錄官方客戶端二進位／資產僅為逆向與互通性研究目的追蹤於本倉庫；重新散布前請自行評估當地法律（無 LICENSE；見 README「現況與限制」）。
 
-## F. `#172` 附記（2026-12-05）
+## F. `#172` 附記（2026-12-14）
 
 - **新增追蹤檔 `.github/dependabot.yml`**（GitHub Actions 供應鏈自動化：週更 SHA 釘選＋tag 註解同步 bump；`open-pull-requests-limit: 5`；僅 `github-actions` ecosystem）。用途＝CI 供應鏈維護，非遊戲資產；內容以文字檔直接入庫，本表未另列 SHA-256（無官方資產意義；以 `git show e3e7cac:.github/dependabot.yml` 可取）。
 - **追蹤檔現行總數：142（`#171` 後）＋1＝143**；本檔覆蓋範圍自動涵蓋新檔（本節即為其用途裁定）。
+
+## G. `#174` 勘誤（2026-12-14）
+
+- **日期戳全庫勘誤**：`#153`–`#173` 各輪 `2026-12-05` 輪次戳全改為 `2026-12-14`（git author date 佐證：各輪 commit 皆落在 2026-12-14；文件最早入庫 2026-12-10 `ca2ce29`）；保留唯一例外 `server/tests/e2e_server.test.ts` `2026-12-05T12:34:56.789Z`（fixture）。`FINAL_AUDIT_REPORT.md` Phase 177 兩處里程碑戳→`2026-12-10/11`（行內註明佐證、非逐位實測）；`docs/packets/09_SERVER_ARCHITECTURE_NOTES.md`「四個階段的功能已於 2026-12-05 前全部實作」→「2026-12-10 前（`ca2ce29`）」。詳見 `MAINTENANCE_LOG.md` `#174`／`F_CONCERNS_RESOLVED.md` `F-23`。
+- **§C 算式過期修正**：「其餘 102 檔（`docs/` 30）」→ **104 檔（`docs/` 31、`.github/` 2）**（143−39＝104；2026-12-14 `#174` 實測覆核；`#169` 時點之算式已過期）。
+- **`.git` 重建事件結案（非本檔變更，附記）**：本機 clone 曾被重建為 `f31c03f` 基底 shallow（tracked 僅 33 二進位、其餘 untracked）；已 `git reset --mixed origin/arena/4d7fcb9c-bnb-tw-34` 復原 `9cd110a`（tracked **143**、工作樹乾淨、位元組比對一致）。本檔 SHA-256 基準值自 `#169` 起未因二進位資產變動而改寫。
+- **現行追蹤檔總數**：**143**（`#174` 無新增；`git ls-files | wc -l` 覆核）。

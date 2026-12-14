@@ -1,6 +1,6 @@
 # BnB TW v34 Server: Final Source Code Audit Report
 
-> 現行值（2026-12-05 `#168`，見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**；`tsc --noEmit` **0 錯誤**；src **37,882 行／45 檔**；test LOC **62,099**；coverage **99.08% line（25,439/25,676）／files＝44**；DA:0 **237 行／15 檔**（0 A 類、0 未裁定，不宣稱清零）；S→C 實送 **204**（刻意不送＝**127**）。`#152` coverage 數值為當時記錄，保留不動。
+> 現行值（2026-12-14 `#168`，見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**；`tsc --noEmit` **0 錯誤**；src **37,882 行／45 檔**；test LOC **62,099**；coverage **99.08% line（25,439/25,676）／files＝44**；DA:0 **237 行／15 檔**（0 A 類、0 未裁定，不宣稱清零）；S→C 實送 **204**（刻意不送＝**127**）。`#152` coverage 數值為當時記錄，保留不動。
 > 上一現值參考（2026-12-13 第二十輪，保留不動）：`bun test` **736 pass／0 fail／2,338,804 expects／15 檔**；`tsc --noEmit` **0 錯誤**；src **37,795 行／45 檔**；test LOC **58,303**（e2e LOC **47,460**）；coverage **98.09% line（25,143/25,632）／97.89% function（1,395/1,425）／files＝44**；DA:0 **489 行／20 檔**。
 
 > **逐輪稽核戳記已整體移至 [`docs/AUDIT_LOG.md`](docs/audit/FINAL_AUDIT_REPORT_STAMPS.md) §A**（2026-12-10 續 → 2026-12-12 `#152`，
@@ -90,7 +90,7 @@ real client. The bogus bytes were removed; `S→C 4` now terminates as
 `…globalFlag680, u32 badgeDefCount` exactly as documented in
 `docs/packets/05_SC_CONNECT_AND_COMMON.md` and verified by `parseSc4LoginOk` (`remaining === 0`).
 
-## 6. Phase 177 — Full Unknown/Doubtful Inventory Cross-Check (2026-12-05)
+## 6. Phase 177 — Full Unknown/Doubtful Inventory Cross-Check (2026-12-10/11; date originally mis-stamped 2026-12-05 — see `#174` errata)
 
 The follow-up mandate was to exhaustively re-audit the codebase for unknown, doubtful, hardcoded,
 and unimplemented parts, fix everything, then re-verify. Key outcomes (all verified byte-for-byte
@@ -191,7 +191,7 @@ syncTable `192/2/1/51`, `social.ts` replyOpcode `301/302`, `square.ts` sendDomin
 `session.ts` sendEmpty `48/70/316`) for **199 unique S→C opcodes emitted**) found no missing rows,
 no nonexistent handler references, and `emitted − documented = ∅` against 331 documented S→C rows.
 
-**Dispatch coverage analysis (final cross-check, 2026-12-05):** all 15 stage dispatchers + the 5
+**Dispatch coverage analysis (final cross-check, 2026-12-10/11 — originally mis-stamped 2026-12-05; see `#174` errata):** all 15 stage dispatchers + the 5
 global sub-dispatchers were extracted programmatically (opcode variable tracked through subtract
 chains and switches) and every S→C opcode `1..381` was classified dispatched vs. un-dispatched.
 Findings: (1) the `LABEL_152` fan-out is not a no-op — it forwards every opcode to up to 5 global

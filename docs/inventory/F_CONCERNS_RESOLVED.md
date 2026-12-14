@@ -169,7 +169,7 @@
 
 ---
 
-### F-17. `#168` 新角度回驗四項（皆已修復；2026-12-05，HEAD `c132c7d`＋本輪）
+### F-17. `#168` 新角度回驗四項（皆已修復；2026-12-14，HEAD `c132c7d`＋本輪）
 
 - **`server/README.md` 導覽列錨點斷鏈**：連結 `#verification-status-2026-12-13-fourteenth-round-loading-channel-info-fix` 指向不存在的 GitHub slug（實際 heading `### Verification status (2026-12-13 fourteenth round LoadingChannelInfo fix)` → slug `…-loadingchannelinfo-fix`；GitHub slugify 不按大小寫斷詞）。**修復**：錨點改為 `#verification-status-2026-12-13-fourteenth-round-loadingchannelinfo-fix`；全庫 34 檔 md 錨點機器複掃 **0** 斷鏈（僅此 1 處；前輪「0 斷鏈」僅查檔案路徑未查錨點）。
 - **Docker HEALTHCHECK probe 常數無測試守門**：`Dockerfile` HEALTHCHECK 以字面值內嵌 `Buffer.from([3,0,5,0xa6])` 與期望回歸 `030002b3`（來源 `src/net/udp.ts` `LOGIN_PROBE_REQUEST/RESPONSE`），Docker 內無法 import TS → 字面值複製無漂移保護。**修復**：`tests/e2e_server.test.ts` 新增 Phase 123 延伸測試——自 `LOGIN_PROBE_REQUEST/RESPONSE` 推導比對 Dockerfile（`parseInt(token, 0)` 解析字面 radix；anti-vacuous 長度斷言），drift 即測試紅。
@@ -178,7 +178,7 @@
 
 - 追蹤檔行號/內容引用漂移政策：今後所有 docs 中 `src/...:LINE` 引用皆以「當時 HEAD」為準，跨 commit 不更新；本條為勘誤紀錄。
 
-### F-18. `#169` 第十九輪四項（皆已修復；2026-12-05）
+### F-18. `#169` 第十九輪四項（皆已修復；2026-12-14）
 
 - **`README.md` 快速開始現行值漂移**：指示 fresh clone 使用者期待 `bun test`＝「736 pass／2,338,804 expects（2026-12-13 第二十輪實跑值）」——與 `#168` 現行值（850 pass／2,339,686 expects）不符，違反「README 僅保留現行值」。**修復**：同步為 `#168` 實跑值。
 - **`README.md` 目錄結構 `Map/*` 宣稱入庫但實際 0 個 Map 檔追蹤**：原始客戶端 `Map/` 圖素從未入庫（官方客戶端自備；`Fx.idd.zip` 內含 `Fx.idd`）。**修復**：註明「不入庫」。
@@ -186,20 +186,20 @@
 - **8 個零引用官方客戶端二進位用途未知**（`DWK.dll`／`Mss32.dll`／`NDA.dll`／`NPA.dll`／`WFC.exe`／`dbghelp.dll`／`ijl15.dll`／`mssogg.asi`，全庫 0 提及）：**修復**＝新增 [`TRACKED_ASSETS.md`](./TRACKED_ASSETS.md)——141 檔全量 SHA-256＋根目錄 39 檔逐一用途裁定（PE 版本資源字串＋`CA.exe.c` 交叉引用；Miles Sound System 7.0s／Intel JPEG Library／Microsoft dbghelp／INCA GameGuard／Nexon Messenger 2004 等有證據者明確標示；`DWK.dll`／`NDA.dll`／`NPA.dll`／`WFC.exe`／`mssogg.asi`【推定】／`Patcher.exe` 標「不臆測」）；`Fx.idd.zip` `testzip()` 完整性 PASS；文件記載尺寸核對全數吻合（`CharTE.idd`／`Fx.idd.zip`／`CxUni*.fft`×4／`d3dx9_30.dll`）。
 - **現行值文件降級**：`FINAL_AUDIT_REPORT.md`／`docs/AUDIT_LOG.md` 兩處「現行值（2026-12-13 第二十輪）」改標「上一現值參考（保留不動）」並置入 `#168` 現行值（歷史數字不動）。
 
-### F-19. `#170` 第二十輪（2026-12-05）
+### F-19. `#170` 第二十輪（2026-12-14）
 
 - **`server/tests/protocol_inventory.test.ts:968` 含 U+200B（ZERO WIDTH SPACE）**：註解 `ont␣o`（「onto」中混入不可見字元）——隱寫掃描發現、**已移除**（非字串、非語意；非方向控制符，無 Trojan Source 風險；惟不可見字元不應入庫）。修復後**全 repo 文字檔 0 隱寫字元**。
 - **docs 引用 commit SHA 全量核對（112 筆含 a–f 者）**：104 筆存在於 git 歷史；8 筆假陽性（2 probe packet bytes／4 GitHub action 釘選 SHA／1 md5／1 文件明記之未推送暫存 commit `da46cb3`）——**0 缺失引用**。
 - **其餘新角度全綠**：md 現行值跨檔一致（`#168` 口徑）、md 表格 pipe 審計 0 偏差（2 筆 `\|` 刻意轉義假陽性）、35 md 檔 0 orphan、`git check-ignore` 0 矛盾、npm registry 對照（`iconv-lite` 0.7.3＝latest 無可升；`typescript` 7.1.1-rc 刻意釘選超前 stable）；測試執行不污染 repo（`coverage/` 驗後即刪）。
 
-### F-20. `#171` 第二十一輪（2026-12-05）
+### F-20. `#171` 第二十一輪（2026-12-14）
 
 - **fresh clone 可重現性驗證（新角度，全綠）**：本地 `git clone --no-hardlinks`（HEAD `7d1ff40`）→ `git fsck` exit 0 → 142 檔 → `bun install` → `tsc --noEmit` 0 錯誤 → `bun test` **850 pass／2,339,686 expects／15 檔**（157.5 s）→ `git status` 乾淨——倉庫從提交狀態完整自足。
 - **追蹤檔 141→142 漂移（新發現並修復）**：`TRACKED_ASSETS.md` 入庫使總數 141→142；`TRACKED_ASSETS.md`／`SUMMARY.md`／README／`EXHAUSTIVE_INVENTORY.md` 現況口徑全數同步為 142（歷史當時值保留）；fresh clone 覆驗 142/142 全 mode `100644`、0 零位元組、0 執行位元。
 - **絕對路徑／個資掃描**：tracked 檔 0 真命中（`docs/inventory/G_PHASE178_CHANGES.md:1256` 為描述掃描本身之假陽性）；**git 歷史含 1 筆個人 Gmail**（`bd30d9b`，`chuicb <kaokaocc@gmail.com>`）——**未擅自改寫歷史**；建議使用者以 `git filter-repo --mailmap` 將 `kaokaocc@gmail.com` 換成 GitHub noreply（`364932275+chuicb@users.noreply.github.com`）並 force push（**破壞性，需使用者明確指示**；GitHub 亦可能快取舊 commit 連結）。
 - **觀察（非缺陷）**：`CA.exe.c` 含官方伺服器 IP `203.141.248.38`（隨官方客戶端散布之公開資料；本專案不連線使用）；`f31c03f` noreply ID `314798627+chuccb` 與現行 ID 不同（非個資）。
 
-### F-21. `#172` 第二十二輪（2026-12-05）
+### F-21. `#172` 第二十二輪（2026-12-14）
 
 - **CI 缺少 `bun audit` 閘門（新發現並修復）**：`.github/workflows/ci.yml` 於 `bun install --frozen-lockfile` 之後、type-check 之前新增 `Audit dependencies` 步驟——「0 漏洞」從本地文件宣稱變成 CI build gate。**雙態實證**：乾淨樹 `bun audit` exit 0；`/tmp` 含已知漏洞 fixture（`lodash@4.17.11`）列出 6 個 advisory（1 critical／3 high／2 moderate）且 exit 1（Docker/CI 守衛由 e2e 覆蓋不受影響）。
 - **無 Dependabot（新發現並修復）**：新增 `.github/dependabot.yml`——僅 `github-actions` ecosystem、weekly、`open-pull-requests-limit: 5`；兩顆 actions 皆 SHA 釘選＋tag 註解，Dependabot 會一起 bump；PR 不自動合併，由 CI 把關。**誠實限制**：設定尚未實際觸發過（首次 PR 最遲一個週期後出現），未經實測；npm/bun ecosystem **未宣告**（不引入無法驗證的自動 PR 流）。
@@ -212,7 +212,7 @@
 
 - **追蹤檔再次漂移 142→143**：`#172` 入庫 `.github/dependabot.yml` 後現行 143 檔——`#172` 初版未及記載（推送後以 `git ls-files | wc -l` 複核才發現）。現行值文件已全數同步（`EXHAUSTIVE_INVENTORY`／`SUMMARY`→**143/143**／`TRACKED_ASSETS`＝A 段註＋新增「F. #172 附記」／README／server/README／本檔／`MAINTENANCE_LOG`）；歷史當時值（141／142）不改。此為第二次追蹤檔漂移（`#171` 曾修 141→142）——往後新增追蹤檔之輪次須同輪同步現行值文件。
 
-### F-22. `#173` 第二十三輪（2026-12-05）
+### F-22. `#173` 第二十三輪（2026-12-14）
 
 - **`bun.lock` 溯源稽核（全綠）**：28 個 package entry 全數含 `sha512-` 完整性雜湊；`resolved` 全為預設 registry.npmjs.org（0 非預設主機、0 git/file/tarball 依賴）；直接依賴 `iconv-lite ^0.7.3`＋dev exact pin（`@types/bun 1.4.5`／`typescript 7.1.1-rc`）；21 個 OS-scoped 平台件為 typescript 原生安裝常態；`--frozen-lockfile` 無漂移。
 - **依賴授權清單（全 permissive）**：MIT ×6（`@types/bun`／`@types/node`／`bun-types`／`iconv-lite`／`safer-buffer`／`undici-types`）＋Apache-2.0 ×2（`typescript`／`@typescript/typescript-linux-x64`）；無 copyleft／無 NOASSERTION。
@@ -220,3 +220,16 @@
 - **跨平台檔名／連結／行尾稽核（全綠）**：Windows 非法字元／尾端點空格／保留裝置名 **0**；最長路徑 46 字元；`git ls-files -s` 非 100644 **0**；無 `.gitmodules`／`core.hooksPath`；`git ls-files --eol` `i/lf` 110＋`i/-text` 33（0 crlf/mixed）；tracked 文字檔尾端空白僅 `CA.exe.c` 2 行（`// [PyClassInformer]` 自動註解——刻意保留，不修改參考文件）；`git ls-files -i -c --exclude-standard`＝**0**。
 - **驗證（全新實跑）**：`bun run typecheck` 0 錯誤；`bun test` **850 pass／2,339,686 expects／15 檔**（156.0 s）。本輪新增追蹤檔 **0**（143 不變）——`#172` 教訓落實為輪次動作（同輪 `git ls-files | wc -l` 複核）。
 - **未變更**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；無 LICENSE；Dependabot 未觸發；git 歷史個 Gmail 未改寫（**需使用者明確指示**）。
+
+### F-23. `#174` 第二十四輪（2026-12-14）
+
+- **工作區 `.git` 重建事件（本輪前提，已結案）**：本機 clone 曾被重建為僅 `f31c03f`（Initial commit）為基底之 shallow、`git ls-files` 僅 33 個官方二進位、其餘全 untracked——`#174` 首輪量測**全面無效**（secrets／entropy／eol／UTF-8 掃描實際掃了 0 個文字檔）。以備份 `/tmp/pre-repair-*.md` 驗證工作樹位元組一致後，`git reset --mixed origin/arena/4d7fcb9c-bnb-tw-34` 復原為 `9cd110a`（tracked 143、工作樹乾淨）；修復後全量量測重跑見 `MAINTENANCE_LOG.md` `#174`。
+- **日期戳全庫勘誤（93 處 → 現 2026-12-14）**：`#153`–`#173` 全數輪次實際落地於 2026-12-14（`git log --format=%cI` 全列可證；`#164`–`#173` 首輪 commit 皆在 2026-12-14T03:30–14:06），舊戳 `2026-12-05` 為 session 誤認「今天是 2026-12-05」所致（Initial commit 確為 2026-12-05T13:19+08:00，但其後零文件入庫）。本輪將 15 個檔的 `2026-12-05` **全部**改為 `2026-12-14`（保留之例外僅：`server/tests/e2e_server.test.ts` `2026-12-05T12:34:56.789Z` 測試 fixture，任意固定過去日期、與輪次無關）；`FINAL_AUDIT_REPORT.md` Phase 177 兩處里程碑戳改為 `2026-12-10/11` 並註明原戳誤植；`docs/packets/09_SERVER_ARCHITECTURE_NOTES.md`「四個階段的功能已於 2026-12-05 前全部實作」改為 `2026-12-10 前（首個含完整實作之 commit `ca2ce29`）`——舊句與 git 史實矛盾（Initial commit 僅含 33 個二進位、零原始碼）。本檔其餘 `2026-12-05` 戳記隨掃描一併修正。**歷史數字與 CI run id 不動。**
+- **`TRACKED_ASSETS.md` §C 算式過期勘誤**：「其餘 102 檔（server/ 71、docs/ 30…）」→ **104 檔（docs/ 31）**（143−39＝104；`docs/` 現為 31 檔）。
+- **action SHA 釘選驗證（新角度）**：GitHub API 實測 `actions/checkout` 之 `v4` tag 指向 commit `11d5960a326750d5838078e36cf38b85af677262`（與 ci.yml 釘選 SHA 逐字一致；commit date 2026-07-16、「backport fixes to releases-v4 (#2524)」）；`oven-sh/setup-bun` 之 `v2` tag 指向 `0c5077e51419868618aeaa5fe8019c62421857d6`（與 ci.yml 釘選 SHA 逐字一致；2026-03-14、release v2.2.0）——**釘選 SHA 即目前 release tag，Dependabot bump 會連同 tag 註解一起列入 PR** ✓。
+- **docker-compose ↔ Dockerfile EXPOSE 對齊**：Dockerfile `EXPOSE 3838/tcp 3839/udp 3840/tcp 3841/tcp 3842/tcp 3850/udp` 與 compose `ports` 映射六端口 **逐項一致**（含 metrics 非預設停用、`BNB_METRICS_PORT=-1` 不佔 EXPOSE）✓。
+- **secrets／高熵掃描重跑（修復後有效）**：JWT／PEM／`ghp_`／`xox`／`AKIA`／`eyJ` 樣式 **0 命中**；高熵 token（len≥48、>4.5 bits/char）148 筆全為 `server/src/crypto/sbox.ts`（Blowfish S-box 演算法常數，非密鑰）與文件內 action SHA 釘選註解——**0 秘密**；`bun.lock` `sha512-` integrity 28/28、`resolved` 全預設 registry（0 非預設主機）。
+- **雙跑可重現性**：`bun test` 連跑兩次皆 **850 pass／0 fail／2,339,686 expects／15 檔**（160.9 s／161.4 s）；日期戳掃描後第三次重跑結果不變（159.5 s）——expects 與 `#171`–`#173` 逐位一致。
+- **UTF-8／BOM／Windows 合法性重驗（修復後有效）**：143 追蹤檔中 33 個二進位非 UTF-8（預期）、其餘全通過 strict UTF-8；BOM **0**；Windows 非法字元／尾端點空格／保留裝置名 **0**；最長路徑 46 字元；`.ts` 檔 tab 縮排 **0**；尾端空白僅 `CA.exe.c` 2 行（刻意保留）。
+- **驗證（全新實跑）**：`bun run typecheck` 0 錯誤；`bun test` **850 pass／2,339,686 expects／15 檔**。本輪**無新增追蹤檔**（143 不變）；src／tests 邏輯零變更（僅測試註解日期戳）。
+- **未變更／未裁決（不擅自決定）**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；無 LICENSE；無 security policy（public repo 無 SECURITY.md）；bd30d9b 個 Gmail 未改寫（**需使用者明確指示**）；private vulnerability reporting 未啟用（repo 設定，需管理者）。本輪曾誤建 `SECURITY.md` 後**已撤回**——security policy 是否入庫屬使用者決定（見 `#174` 待裁決清單）。

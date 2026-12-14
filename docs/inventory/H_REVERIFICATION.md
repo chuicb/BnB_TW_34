@@ -228,7 +228,7 @@
   **570/570 成功、0 missingSprites、0 failures、9,958 次 sprite 解析、3,852 固定道具全部繪製（510.7 s）**；
   `--all-maps` 570/570 CRC/parse OK；`--deep` 0 errors／0 warnings
 
-### 測試套件（`#154` 第三十輪全量複驗，2026-12-05）
+### 測試套件（`#154` 第三十輪全量複驗，2026-12-14）
 
 - **方法**：`rm -rf coverage && bun test --coverage --coverage-reporter=lcov` 全新實跑；`tsc --noEmit`；
   `coverage/` 驗後即刪；`git status --short` 確認僅預期檔案變更
@@ -239,7 +239,7 @@
   src 零變更）；game.ts 16、login.ts 6、room.ts 12、square.ts 13、social.ts 15、shop.ts 7、world.ts 6 為現行裁定
   剩餘（詳見 `I_ENV_LIMITS.md` §II-6）
 
-### 測試套件（`#155`–`#160` 第三十一～第三十六輪複驗，2026-12-05）
+### 測試套件（`#155`–`#160` 第三十一～第三十六輪複驗，2026-12-14）
 
 - **方法**：`rm -rf coverage && bun test --coverage --coverage-reporter=lcov` 全新實跑（×3：#156/#157/#158）；
   `tsc --noEmit`；`coverage/` 驗後即刪；`git status --short` 確認僅預期檔案變更。
@@ -251,7 +251,7 @@
   **DA:0 現存 237 行：0 行 A 類、0 行未裁定**（逐行裁定見 `I_ENV_LIMITS.md` §II-3～§II-12；
   A 類待補清單已於 `#160` 全數落測或改判 B/C/D）；裁定窮盡，**不宣稱 DA:0 清零**。
 
-### 測試套件（`#163` 全新重跑複驗，2026-12-05）
+### 測試套件（`#163` 全新重跑複驗，2026-12-14）
 
 - **方法**：`rm -rf coverage && bun test --coverage --coverage-reporter=lcov` 全新實跑（HEAD `02d7b1c`）；`tsc --noEmit`；`coverage/` 驗後即刪；`git status --short` 確認工作樹乾淨。
 - **結果**：`tsc --noEmit` **0 錯誤**；`bun test` **845 pass／0 fail／2,339,471 expects／15 檔**；
@@ -259,20 +259,20 @@
   （server.ts 45／udp.ts 40／smokeProbe.ts 40／makeMultisvr.ts 36／packArchive.ts 18／packSubformats.ts 16／square.ts 12／spritePng.ts 10／login.ts 6／social.ts 4／adminCli.ts 4／game.ts 2／shop.ts 2／catalogs.ts 1／router.ts 1）。
   `#161`／`#162` 為純文件輪，無碼變更——本次重跑**確認基準值未漂移**（不變動歷史裁定；0 A 類、0 未裁定；不宣稱清零）。
 
-### 測試套件（`#164` 竭盡式四類全庫複核＋覆驗，2026-12-05）
+### 測試套件（`#164` 竭盡式四類全庫複核＋覆驗，2026-12-14）
 
 - HEAD `56922fa` 全新實跑（環境重建後）：`tsc --noEmit` **0 錯誤**；`bun test --coverage` **845 pass／0 fail／2,339,471 expects／15 檔**；
   lcov **99.08% line（25,395/25,632）／files＝44**；DA:0 **237 行／15 檔**（分佈同 `#158`／`#163`）。`coverage/` 驗後即刪。
 - 四類機器複核（TODO/FIXME/XXX/HACK=0、`as any`/ts-ignore=0、空 catch=0、靜默 catch 逐一歸因＝全刻意、switch default 8/8、JSON.parse 有 guard ×2、
   非空斷言 23 處全先界限檢查、`process.env` config.ts 外僅 4 處刻意且有註解、env 交叉核對 undocumented＝0）——**零 src 變更**；`bun audit` **0 漏洞**；md 相對連結 **0 斷鏈**。
 
-### 測試套件（`#165` 商城共用主連線修復＋覆驗，2026-12-05）
+### 測試套件（`#165` 商城共用主連線修復＋覆驗，2026-12-14）
 
 - HEAD `707b6e8` 基礎上 src 修復（`router.ts` ACL gate）＋ e2e 回歸測試新增 1 例：`tsc --noEmit` **0 錯誤**；
   全新實跑 `bun test --coverage` → **846 pass／0 fail／2,339,559 expects／15 檔**；
   lcov **99.08% line（25,395/25,632）／files＝44**；DA:0 **237 行／15 檔**（與 `#158`／`#163`／`#164` 分佈一致）。`coverage/` 驗後即刪。
 
-### 測試套件（`#166` Prometheus HELP 補齊＋全庫再盤點，2026-12-05）
+### 測試套件（`#166` Prometheus HELP 補齊＋全庫再盤點，2026-12-14）
 
 - HEAD `bffbe93` 基礎上 src 變更僅 `state/world.ts`（+44 `# HELP` 指標描述；零邏輯改動）＋ e2e 斷言（HELP==44、HELP/TYPE 名集合一致）：`tsc --noEmit` **0 錯誤**；
   全新實跑 `bun test --coverage` → **846 pass／0 fail／2,339,561 expects／15 檔**；
