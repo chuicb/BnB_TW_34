@@ -1035,3 +1035,15 @@
 
 - **備註**：全數通過；本輪僅 docs 落記。`bun test` 850 pass（與 `#176`／`#177` 一致；CI gate 亦重跑）。
 - run `49335600488`（`a4be8aa`，2026-12-14）：第三次複核入庫後 CI 查核為 success（CI 全綠連續）。
+
+## 文件維護紀錄（2026-12-14 `#177` 後續複核 — 第四段（同日；fresh-clone 遠端複驗，read-only））
+
+**觸發**：「繼續」竭盡式盤點之下一角度——自 GitHub 以 HTTPS `git clone --single-branch --branch arena/4d7fcb9c-bnb-tw-34` 重建全新 clone，完整驗證「提交狀態可獨立重現」。**零 src／零 test 變更；tracked 144 不變；clone 驗後已刪除。**
+
+- **clone 目標**：`arena/4d7fcb9c-bnb-tw-34` @ **`5ce05c6`**（含第三次複核 docs 入庫後之尖端）
+- **fsck**：exit 0（fresh objects 無 dangling）
+- **tracked**：**144**；工作樹 `git status` 0 變更
+- **官方資產 SHA-256（clone vs 工作樹，逐位元一致）**：`CA.exe`＝`f11287744a295710554eb480e221963443e6dd76002c7414a1e57d2eb7b0b14f`、`Fx.idx`＝`6908c82f…`、`CharTE.idd`＝`43266e92…`、`EmoTE.idd`＝`df0b5123…`（diff 空）
+- **gmail 字面掃描（clone 內全新 grep）**：僅文件敘述性提及（README 12／MAINTENANCE_LOG 18／F-26/F-27 等）；**0 個個人 Gmail 位址**
+- **建置與測試（clone 內全新重跑）**：`bun install --frozen-lockfile`（8 packages，無漂移）→ `tsc --noEmit` **0 錯誤** → `bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（160.6 s）
+- **結論**：倉庫自提交狀態可完整重現（install→typecheck→test 全綠）；無環境相依、無提交缺口。

@@ -171,3 +171,4 @@ git ls-files -z | xargs -0 sha256sum
 - **tracked 總數**：**144**（不變）。
 
 - **`#177` 精度修正（`F-27`）**：Gmail 描述性字樣計數 3→5（`7034945f`×2／`0b635b6`×1／`4df590f`×2）；`@gmail.com` 位址全歷史 0；250 commits（`4b6b7fb` 實測）。tracked **144** 不變。
+- **`#177` fresh-clone（`5ce05c6`）官方資產逐位元一致**：`CA.exe` `f1128774…`／`Fx.idx` `6908c82f…`／`CharTE.idd` `43266e92…`／`EmoTE.idd` `df0b5123…` 與工作樹 diff 空。
