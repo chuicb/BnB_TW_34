@@ -646,3 +646,5 @@
 **覆驗（#164）**：`rm -rf coverage && bun test --coverage --coverage-reporter=lcov` → **845 pass／0 fail／2,339,471 expects／15 檔**；lcov **99.08%（25,395/25,632）／files＝44**；DA:0 **237 行／15 檔**（逐檔與 #158/#163 分佈完全一致：server 45/udp 40/smokeProbe 40/makeMultisvr 36/packArchive 18/packSubformats 16/square 12/spritePng 10/login 6/social 4/adminCli 4/game 2/shop 2/catalogs 1/router 1）；`coverage/` 驗後即刪；工作樹乾淨。不宣稱清零；0 A 類、0 未裁定。
 - **號次註記**：本輪編號 `#164`。
 - **CI**：commit → 推送後回填 run id。
+
+- **`#164` 回填（docs-only）**：`6f2efe8`（四類複核紀錄入庫；**CI run 49215887421 success**）。
