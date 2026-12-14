@@ -258,3 +258,10 @@
   lcov **99.08% line（25,395/25,632）／files＝44**；DA:0 **237 行／15 檔**逐檔分佈與 `#158` 記錄**完全一致**
   （server.ts 45／udp.ts 40／smokeProbe.ts 40／makeMultisvr.ts 36／packArchive.ts 18／packSubformats.ts 16／square.ts 12／spritePng.ts 10／login.ts 6／social.ts 4／adminCli.ts 4／game.ts 2／shop.ts 2／catalogs.ts 1／router.ts 1）。
   `#161`／`#162` 為純文件輪，無碼變更——本次重跑**確認基準值未漂移**（不變動歷史裁定；0 A 類、0 未裁定；不宣稱清零）。
+
+### 測試套件（`#164` 竭盡式四類全庫複核＋覆驗，2026-12-05）
+
+- HEAD `56922fa` 全新實跑（環境重建後）：`tsc --noEmit` **0 錯誤**；`bun test --coverage` **845 pass／0 fail／2,339,471 expects／15 檔**；
+  lcov **99.08% line（25,395/25,632）／files＝44**；DA:0 **237 行／15 檔**（分佈同 `#158`／`#163`）。`coverage/` 驗後即刪。
+- 四類機器複核（TODO/FIXME/XXX/HACK=0、`as any`/ts-ignore=0、空 catch=0、靜默 catch 逐一歸因＝全刻意、switch default 8/8、JSON.parse 有 guard ×2、
+  非空斷言 23 處全先界限檢查、`process.env` config.ts 外僅 4 處刻意且有註解、env 交叉核對 undocumented＝0）——**零 src 變更**；`bun audit` **0 漏洞**；md 相對連結 **0 斷鏈**。

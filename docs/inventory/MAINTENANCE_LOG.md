@@ -609,3 +609,40 @@
 - **CI**：commit → 推送後回填 run id。
 
 - **`#163` 回填（docs-only）**：`4ea7470`（覆驗確認入庫；**CI run 49205883097 success**）。
+
+## 文件維護紀錄（2026-12-05 `#164` — 竭盡式四類全庫複核（零 src 變更）＋環境重建事件）
+
+**環境重建事件（誠實揭露）**：本輪開場發現工作樹 `.git` 被平台重建為**淺 clone**（僅含 `f31c03f` 33 個二進位資產；所有程式碼/docs 檔案皆為 untracked；本機分支錯指 `f31c03f`）。完整診斷後：
+- 遠端 `origin/arena/4d7fcb9c-bnb-tw-34` 仍完整（`56922fa`）；以 `git hash-object` 逐檔比對，**141/141 檔與工作樹 byte-exact 一致**（108 個非資產檔＋33 個 `f31c03f` 資產），`git ls-files --others` 無多餘檔案；
+- 修復：`git fetch --unshallow origin` → `git reset --mixed 56922fa`（索引重建、**工作樹零改動**）→ `--set-upstream-to=origin/arena/4d7fcb9c-bnb-tw-34`；現 `git status` clean、歷史完整；
+- Bun runtime 不在 PATH：`npm install -g bun@1.4.5`（registry.npmjs.org）＋ `bun install --frozen-lockfile` 後重驗：`tsc --noEmit` **0 錯誤**、`bun test` **845 pass／0 fail／2,339,471 expects／15 檔**。
+
+**竭盡式四類機器複核＋逐項源碼查核（`#164`，HEAD `56922fa`）結果：**
+
+| 類別 | 掃描 | 結果 |
+|---|---|---|
+| 未知 | TODO/FIXME/XXX/HACK/WIP（word-boundary） | **0** |
+| 未知 | `not[- ]implemented`／`unimplemented`／`placeholder` | **0** |
+| 未知 | `@ts-ignore`／`@ts-expect-error`／`as any`／`as unknown as`／顯式 `: any` | **0**（文件舊稱 0 屬實） |
+| 未知 | 測試 `.skip`／`.todo`／`describe.skip` | **0** |
+| 有疑慮 | 79 個無 log/throw/send 的 catch → 逐一歸因 | **全為刻意**（teardown close-race／deep 驗證器 errors.push／best-effort rollback／CLI console.error／協定失敗→送錯誤封包（spot-check login 657／shop 1900／room 2047 確認會送 S→C 錯誤）；**0 靜默吞錯** |
+| 有疑慮 | 非空斷言 `!.` | 23 處全部為**先界限檢查後索引**慣用法（`noUncheckedIndexedAccess` 下安全） |
+| 有疑慮 | `switch` 無 `default:` | **8/8 皆有 default**（`noFallthroughCasesInSwitch`＋`strict`） |
+| 有疑慮 | `JSON.parse` 無 try | **0**（2 處全部有 try/guard：externalConfig 741、smokeProbe 300） |
+| 有疑慮 | 固定 `while (true)` | 2 處（framing.ts:303 有 break／packSubformats.ts:2024 LCID `lcid===0` 終止＋全界限拋錯）✓ |
+| 有疑慮 | `process.env` 直讀（config.ts 外） | 4 處全為**刻意且有註解**（udp.ts logStandaloneWarn 之 BNB_LOG_FORMAT standalone fallback；smokeProbe env DI 預設參數；adminCli 兩處 BNB_CONFIG_FILE bootstrap）；其餘 **51** 個 BNB_* 全經 config 集中且**文件全數有記**（交叉核對 undocumented＝0） |
+| 有疑慮 | 空 catch／`catch {}` | **0**；`void` 2 處（shop periodOrOpt 刻意忽略客戶端工期、安全裁定；index.ts gracefulStop fire-and-forget 含 catch/finally）刻意 |
+| 硬編碼 | 密鑰/Token/密碼字樣字面值（src） | **0**；git ls-files 無 `.env`/`.pem`/`.key`/憑證 |
+| 硬編碼 | 外部網址/IP | 全為文件化 config 預設（`127.0.0.1` bind、makeMultisvr `3838` 工具預設、loopback IPv6）；URL 全為模板/註解 |
+| 硬編碼 | 依賴風險 | `bun audit` **0 漏洞／28 packages**；`iconv-lite` 唯一生產依賴且確實使用（cp950.ts）；CI 最小權限＋actions commit-pinned＋frozen lockfile |
+| 缺失未實作 | 全 src 無 unimplemented/placeholder 入口；§C 缺失均為**外部限制或刻意決定**（見 C_MISSING_FEATURES.md）；`process.exit` 僅 index.ts（main）；`console.*` 僅 index.ts 啟動橫幅與 CLI 工具 | ✓ |
+| 缺失未實作 | `console.error` 路徑（CLI tools）皆帶訊息+退出碼；smokeProbe HTTP 失敗如實回報 | ✓ |
+| 指標宣稱核對 | README「prom 現行 44 `# TYPE`」 | **屬實**（`grep -c '# TYPE' src/metrics.ts`＝44） |
+| 指標宣稱核對 | tsconfig strict 全套（noUnusedLocals/noUnusedParameters/noUncheckedIndexedAccess/noFallthroughCasesInSwitch/noImplicitOverride） | **屬實**（tsconfig.json 核對） |
+| 文件測試 | 34 個 md 之相對連結 | **0 斷鏈**（8 個 `](…)` 命中全為 code span 內欄位標注假陽性，G_PHASE178_CHANGES.md 已記載同類） |
+
+**結論：四類均無需要 src／tests 修改的新缺陷；本輪零碼變更。**（舊有 86_400_000 直寫 vs packet.ts 之 OLE 常數等屬**風格不一致、非缺陷**，刻意不 churn。）
+
+**覆驗（#164）**：`rm -rf coverage && bun test --coverage --coverage-reporter=lcov` → **845 pass／0 fail／2,339,471 expects／15 檔**；lcov **99.08%（25,395/25,632）／files＝44**；DA:0 **237 行／15 檔**（逐檔與 #158/#163 分佈完全一致：server 45/udp 40/smokeProbe 40/makeMultisvr 36/packArchive 18/packSubformats 16/square 12/spritePng 10/login 6/social 4/adminCli 4/game 2/shop 2/catalogs 1/router 1）；`coverage/` 驗後即刪；工作樹乾淨。不宣稱清零；0 A 類、0 未裁定。
+- **號次註記**：本輪編號 `#164`。
+- **CI**：commit → 推送後回填 run id。
