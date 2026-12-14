@@ -169,3 +169,5 @@ git ls-files -z | xargs -0 sha256sum
 - **master 分歧定量**：merge-base `f31c03f`；arena +249；master 獨有 5 commits（其中 **4 含個 Gmail**：`2e223b4`／`41ba289`／`46bfaf2`／`bd30d9b`；`af379bd` 為 noreply）——**master 未改寫**（未指示）。
 - **供應鏈重跑**：`bun audit` 0 vulnerabilities；`--frozen-lockfile` 無漂移。
 - **tracked 總數**：**144**（不變）。
+
+- **`#177` 精度修正（`F-27`）**：Gmail 描述性字樣計數 3→5（`7034945f`×2／`0b635b6`×1／`4df590f`×2）；`@gmail.com` 位址全歷史 0；250 commits（`4b6b7fb` 實測）。tracked **144** 不變。

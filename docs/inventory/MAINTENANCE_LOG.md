@@ -992,8 +992,8 @@
 
 | 類別 | 查核（全新實跑） | 結果 |
 |---|---|---|
-| 未知 | **全歷史 commit message 全文掃描**（`git log %B` × 246 commits） | 個 Gmail 位址 **0 命中**；僅 3 處描述性 `Gmail` 字樣（`#171`／`#172`／`#175` 相關敘述），無位址 |
-| 未知 | **全歷史作者／提交者身分 census** | `364932275+chuicb@users.noreply.github.com`（author 246／committer 242）、`314798627+chuccb@users.noreply.github.com` ×1（author／committer）、`arena-agent@localhost` ×3（author／committer）、`noreply@github.com` ×4（committer；master web-flow）——**0 個 Gmail 網域位址**（總歷史 250 commits） |
+| 未知 | **全歷史 commit message 全文掃描**（`git log %B`；`4b6b7fb` 實測 250 commits） | 個 Gmail 位址 **0 命中**；5 處描述性 `Gmail` 字樣（`7034945f`×2、`0b635b6`×1、`4df590f`×2——#177 提交自身亦撰寫該字樣，計數經本輪以逐 commit 實測修正），無位址 |
+| 未知 | **全歷史作者／提交者身分 census**（查核時點 `4b6b7fb`，全歷史 250 commits） | `364932275+chuicb@users.noreply.github.com`（author 246／committer 242）、`314798627+chuccb@users.noreply.github.com` ×1（author／committer）、`arena-agent@localhost` ×3（author／committer）、`noreply@github.com` ×4（committer；master web-flow）——**0 個 Gmail 網域位址** |
 | 未知 | **`master` 分歧定量** | merge-base(HEAD, master)＝`f31c03f`；arena 領先 **249** commits；**master 獨有 5 commits**：`2e223b4`（#1）、`41ba289`（#2）、`46bfaf2`（#3）、`af379bd`、`bd30d9b`（#5）——其內容皆已以改寫形式存在於 arena 歷史（merge `2679cc93` 帶入改寫後 master 線）。**master 本身仍含個 Gmail 於 4 commits 之 author 欄**（`2e223b4`／`41ba289`／`46bfaf2`／`bd30d9b`；`af379bd` 為 noreply）——全倉庫清除需您指示改寫 master |
 | 有疑慮 | **GitHub Dependabot alerts** | **disabled**（"Dependabot alerts are disabled for this repository"；需 Settings → Code security 啟用；admin 權限） |
 | 有疑慮 | **GitHub vulnerability-alerts API** | **403**（session token 非 admin scope）——無法讀寫 |
@@ -1008,3 +1008,12 @@
 - **變更**：`docs/inventory/MAINTENANCE_LOG.md`（本條目）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**F-26**）、`docs/inventory/TRACKED_ASSETS.md`（新增 §J）、`docs/inventory/SUMMARY.md`（+`#177` 列）、`README.md`／`server/README.md`（`#177` 現況段／段落）。**src／tests／二進位／lockfile 零變更；歷史數字／CI run id 不動。**
 - run `49329439836`（`4df590f`，2026-12-14）：當時於 in_progress，完成後實查為 success（CI 全綠連續）。
 - `git fsck` 備註（`#177`）：工作樹全新 fsck 通過，兩筆 dangling blob 皆**良性、從未入庫**——`dff3fd1…`＝`#174` 撤回 SECURITY.md v1；`1113b586…`（211,483 B，1008 行）＝`#20` 輪「文件維護紀錄（#147–#152）」拆分前之 EXHAUSTIVE_INVENTORY 維護紀錄舊快照（`--find-object` 於全部歷史 0 命中）。
+
+## 文件維護紀錄（2026-12-14 `#177` 修正 — Precision audit follow-up（同日；docs-only））
+
+**觸發**：「繼續」竭盡式盤點之下一角度——提交 `#177` 後對自身宣稱值再核對、並補掃 CI／Dockerfile／機密樣式／檔名清潔度。**零 src／零 test 變更；tracked 144 不變。**
+
+- **勘誤**：`3 處描述性 Gmail 字樣／246 commits` → **5 處／250 commits（`4b6b7fb`）**；F-26／README／server README 同步；`4df590f` 自身 2 處列入計數。
+- **新角度全綠**：機密樣式掃描（KEY block／ghp_／AKIA／xox／github_pat_／URL creds／高熵賦值）＝**0 真憑證**（僅歷史文件引述與測試夾具）；`.env*` 僅 `.env.example`（官方範本，dev 預設標注）；Dockerfile 生產基線 ✓；ci.yml 最小權限＋釘 SHA＋`persist-credentials: false` ✓；dependabot.yml 僅 github-actions、不 auto-merge（從未觸發）✓；編輯器殘留／非 ASCII 檔名／symlink／bidi 控制字元＝**0**；`TODO/FIXME/XXX/HACK`（src＋tests）＝**0**；`as any`（src）＝**0**；`/home/` 絕對路徑命中全為文件**自我引述**（假陽性）。
+- **紀錄**：本輪曾誤植外文他語詞 1 處（F-26），已同輪修正；計數類宣稱一律以實跑為準。
+- **驗證**：docs-only；`bun test` 850 pass／0 fail／2,339,686 expects／15 檔（與 `#176`／`#177` 一致）。
