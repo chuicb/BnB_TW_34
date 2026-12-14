@@ -1047,3 +1047,4 @@
 - **gmail 字面掃描（clone 內全新 grep）**：僅文件敘述性提及（README 12／MAINTENANCE_LOG 18／F-26/F-27 等）；**0 個個人 Gmail 位址**
 - **建置與測試（clone 內全新重跑）**：`bun install --frozen-lockfile`（8 packages，無漂移）→ `tsc --noEmit` **0 錯誤** → `bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（160.6 s）
 - **結論**：倉庫自提交狀態可完整重現（install→typecheck→test 全綠）；無環境相依、無提交缺口。
+- run `49337630968`（`948195d`，2026-12-14）：in_progress → 完成後實查為 success。備註：`948195d` commit 訊息中「850 pass/16s」為筆誤（實為 **160.6 s**；文件記載為準）。
