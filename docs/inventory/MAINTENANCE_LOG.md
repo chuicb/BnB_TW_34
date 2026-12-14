@@ -558,3 +558,13 @@
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#159`。
 - **CI**：docs-only commit `142a0c4` → **CI run 49200732833 success**（`build-and-test`；
   註：`5507217` 的 CI run 49200627494 因 `142a0c4` 推送而被自動取消，其內容已由本 run 的 checkout 涵蓋）。
+
+## 文件維護紀錄（2026-12-05 `#160`）
+
+- **`#160` 第三十六輪 — A 類待補清單結案覆核（src/tests 零變更，純裁定）**
+  - `smokeProbe.ts` `209-210`（"expected Mode-0 Connect frame first"）→ **D（結構不可達）**：`ClientFrameCodec` 未建 sessionKey 前僅能 decode Mode-0 Connect（Mode-3 位元組停在 rxBuf 或拋 FramingError 被 probe 內層 try 接住），Connect 解出後立即 break，同批次無第二個 decode；Mode-3 幀到達時 `connectChecked` 已為 true。既有 5 個 fake-server 臂覆蓋全數可構造形態；II-4 補充第 14 項結案為 D（不虛標）。
+  - **II-4 及其補充（#156-#159）A 類待補清單至此全數結案**：game/room/login/shop/social/world/lobby/server/udp/square/adminCli/smokeProbe 各項均已落測或改判 B/C/D；DA:0 現存 **237 行／15 檔，0 行 A 類、0 行未裁定**（裁定窮盡，非清零）。
+  - **驗證**：`tsc --noEmit` **0 錯誤**；`bun test` 維持 **845 pass／0 fail／2,339,471 expects**；DA:0 **237 行／15 檔**基準沿用 #158（未重跑 coverage，本輪無碼變更）。
+- **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-12**；歷史數字保留不動。
+- **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#160`。
+- **CI**：docs-only commit → 推送後回填 run id。
