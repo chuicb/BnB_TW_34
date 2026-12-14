@@ -271,3 +271,11 @@
 - **清潔度／完整性補掃（全綠）**：編輯器殘留（`*~`／`.swp`／`.bak`／`.orig`／`.tmp`／`.rej`／`.DS_Store`／`Thumbs.db`）→ **0**；非 ASCII 檔名 → **0**；`git ls-files -s` mode `120000`（symlink）→ **0**；含 bidi／format 控制字元（`U+202A–202E`／`U+2066–2069`／`U+200B`／`U+200E/F`／BOM `U+FEFF`／`U+2028/29`）之 tracked 文字檔 → **0**（Python 逐檔 UTF-8 解碼掃描，33 二進位豁免）；絕對路徑 `/home/user|`/Users/` → 僅 2 處文件**引述掃描本身**（假陽性）；`TODO|FIXME|XXX|HACK`（src＋tests）→ **0**；`as any`（src）→ **0**；tracked 文字檔缺尾端換行 → **0**（`#173` 已掃）。
 - **錯誤紀錄**：本輪曾誤植外文詞彙「সন্দেহ」於 F-26 一處，已同輪修正。**歷史 doc 數字漂移（246 vs 250）即屬同類「記載與實測脫節」**——今後引用計數一律以實跑為準。
 - **官方資產不變**：本輪零 src／零 test／零二進位變更；tracked **144** 不變；`git status` 乾淨。
+
+### F-28. `#177` 第五段（2026-12-14）— GitHub 端唯讀盤點＋全歷史機密重掃
+
+- **GitHub 唯讀盤點**：repo meta＝description 空、`repositoryTopics` null、license none（維持您裁決「不加 LICENSE」）、**非 fork**、public、issues／**wiki／projects** 皆 enabled——**wiki 於公開 repo 之攻擊面**（公共 wiki 任何登入帳號可編輯），**本 session 未動設定，建議您於 Settings 關閉 wiki／projects（如未使用）**。0 個 release；issues 0；open PR 0；歷史 PR 5 筆（`#1`／`#2`／`#3`／`#5` merged=2026-12-09、`#4` CLOSED 未 merge——對應工作以 `af379bd` 落地）；作者皆＝`chuicb`；**分支保護（branch protection）查詢 403**（`Resource not accessible by integration`）——**狀態未知**，無法確認 required reviews／防強推設定。
+- **全歷史機密重掃（`git rev-list --all` × `git grep -I`，2026-12-14 實跑，~62 s）**：模式 `BEGIN (RSA|EC|OPENSSH|DSA|PGP)? PRIVATE KEY`／`ghp_…{20+}`／`github_pat_…{20+}`／`AKIA[0-9A-Z]{16}`／`xox[baprs]-…`／`sk_live_…`／`kaokaocc`——命中 **2750** 處，**全數位於 11 個文件**（`docs/inventory/G_PHASE178_CHANGES.md` 609／`MAINTENANCE_LOG.md` 471／`docs/EXHAUSTIVE_INVENTORY.md` 468／`server/README.md` 312／`docs/audit/SERVER_AUDIT_REVALIDATION.md` 203／`docs/audit/FINAL_AUDIT_REPORT_STAMPS.md` 203／`docs/SERVER_AUDIT.md` 182／`FINAL_AUDIT_REPORT.md` 164／`F_CONCERNS_RESOLVED.md` 48／`docs/AUDIT_LOG.md` 48／`README.md` 42）——皆為稽核文件**引述掃描樣式本身**；**src／tests／CI／config 側 0 命中**；`kaokaocc` 全歷史 **0 命中**。
+- **tracked 隱藏檔清點**：`.editorconfig`／`.gitattributes`／`.github/dependabot.yml`／`.github/workflows/ci.yml`／`.gitignore`／`server/.dockerignore`／`server/.env.example`——僅預期檔 7 個；**資料庫／WAL／log 檔 0**；mode 非 `100644` **0**；markdown 表格 pipe 審計（edited docs，剝 inline code）**0 偏差**。
+- **官方資產不變**：本輪零 src／零 test／零二進位變更；tracked **144** 不變。
+- **需您裁決**：wiki／projects enable 與否；branch protection 是否已設（403，未知）；其餘同 `F-26`（master 改寫／併入、PVR、Dependabot alerts、刪除備份分支）。

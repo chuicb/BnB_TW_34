@@ -1048,3 +1048,20 @@
 - **建置與測試（clone 內全新重跑）**：`bun install --frozen-lockfile`（8 packages，無漂移）→ `tsc --noEmit` **0 錯誤** → `bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（160.6 s）
 - **結論**：倉庫自提交狀態可完整重現（install→typecheck→test 全綠）；無環境相依、無提交缺口。
 - run `49337630968`（`948195d`，2026-12-14）：in_progress → 完成後實查為 success。備註：`948195d` commit 訊息中「850 pass/16s」為筆誤（實為 **160.6 s**；文件記載為準）。
+
+## 文件維護紀錄（2026-12-14 `#177` 第五段 — GitHub 端唯讀盤點＋全歷史機密重掃（read-only；docs-only；零 src／零 test））
+
+**觸發**：「繼續」竭盡式盤點之下一角度——GitHub repo 端（PR／issue／release／meta／wiki／projects）＋`git rev-list --all` 全歷史機密重掃。**不動任何 repo 設定。**
+
+| 類別 | 查核（全新實跑） | 結果 |
+|---|---|---|
+| 未知 | **repo 中繼資料** | description 空、topics null、LICENSE none（維持您裁決）、非 fork、public；issues／**wiki**／**projects** 皆 enabled——wiki 於公開 repo 之攻擊面一併載明，**未動設定** |
+| 未知 | **releases／issues** | releases **0**；issues 全部狀態 **0**；open PR **0** |
+| 有疑慮 | **歷史 PR（5 筆）** | `#1`（2026-12-09）、`#2`（18:38）、`#3`（19:09）、`#5`（19:56）merged；`#4` CLOSED 未 merge（對應工作以 `af379bd` 落地）；作者皆 `chuicb` |
+| 有疑慮 | **branch protection（arena＋master）** | **403**（`Resource not accessible by integration`）——狀態未知，僅記錄，勿代為設定 |
+| 未知 | **全歷史機密重掃**（`git rev-list --all` × `git grep -I`，2026-12-14） | 命中 2750 處，**全數為 11 個文件引述掃描樣式本身**；src／tests／CI／config **0 命中**；`kaokaocc` **0 命中** |
+| 未知 | **tracked 隱藏檔清點** | 僅預期 7 檔（`.editorconfig`／`.gitattributes`／`.github/*×2`／`.gitignore`／`.dockerignore`／`.env.example`）；db／wal／log **0**；非 `100644` **0** |
+| 未知 | **markdown 表格 pipe 審計**（本輪編輯之 4 個 inventory md，剝 inline code） | **0 偏差** |
+
+- **結論**：倉庫端無機密、無意外文件類、無非預期 PR/issue 內容；wiki/projects 攻擊面與 branch protection 未知狀態皆**已載明、待您 Settings 裁決**。
+- **tracked 144 不變**；`git status` 乾淨；`bun test` 850 pass（CI gate 亦重跑）。
