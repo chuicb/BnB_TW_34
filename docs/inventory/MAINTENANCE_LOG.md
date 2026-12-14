@@ -494,4 +494,4 @@
   - **移除不可測臂**：brick C->S 134 out-of-bounds（`metrics.mapTileRejected` 實測 0→0，與預期不符；fixture `assetsDir:""` 使 `mapDestructibleGrids` 為空，未硬修）。
 - **驗證（全新實跑）**：`tsc --noEmit` 0 錯誤；`bun test` **774 pass／0 fail／2,339,043 expects／15 檔**；coverage（lcov 重生、驗後刪）**98.47% line（25,241/25,632）／98.04% function（1,397/1,425）／files＝44**；DA:0 **448 → 391 行／19 檔**（-57：game 27／room 16／square 16／social 15／lobby 10／shop 7／world 6／packArchive 18／packSubformats 16／spritePng 10／server.ts 65／login 61／udp 40／smokeProbe 40／makeMultisvr 36／adminCli 5／catalogs 1／common 1／router 1）。
 - **號次註記**：本檔 `#149`／`#150` 已各存在兩筆（2026-12-12 與 2026-12-13，為既有撞號，未改寫歷史）；本輪以 `#153` 避免三度撞號。`#149`／`#150`／`#151`／`#152` 原始條目內文一律不動。
-- **CI**：commit `TBA` → CI run `TBA`。
+- **CI**：commit `b387362` → **CI run 49183362763 success**。
