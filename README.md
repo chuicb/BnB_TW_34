@@ -252,7 +252,8 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **修復（最小）**：`DEFAULT_MAPS` 12 筆 `themeType` → **`0`**；`encodeMapListStream` `+152` → **`1`**、`+205` → **`1`**（`+153 flagB`、`+204 reqLevel` 維持 0；`1` 不觸發 `sub_5099B6`/`sub_5096C1` premium/special 檢查，且起戰前驗證路徑 `!sub_509870` 跳過 maxPlayers 比較）。`+228` derived 維持 modeFlags=0 ⇒ 0。
 - **驗證（全新實跑，環境重建後）**：`tsc --noEmit` **0 錯誤**；`bun test` **849 pass／0 fail／2,339,681 expects／15 檔**（新增 `tests/crypto_codec.test.ts` `Phase 238` 3 例守衛 206 可見性閘門）；`bun audit` **0 漏洞**（28 packages）；coverage（lcov 重生、驗後即刪）**99.08% line（25,439/25,676）／files＝44**、lcov `DA:0` **237 行／15 檔**（與 `#164` 分佈一致；`#166` 的 236 為當時值保留，不改歷史）；src **37,878 行／45 檔**；test LOC **62,085**。述詞模擬（`sub_50BADE`／`sub_509870`／`sub_50983F`／`sub_509F1A`）：全新一般帳號視角 **12/12 可見**（修復前 0/12）。另：沙箱 `.git` 淺 clone 索引僅認 33 個二進位、`server/` 全數 untracked——本輪已以 `git fetch` + `git reset --mixed 569b151` 重建（工作樹零改動、僅 `catalogs.ts` 為修復）；解壓驗證用 `Fx.idd`（113,797,734 B）已刪；`bun install` 補齊 `node_modules`（本輪初 `bun test` 中斷：`iconv-lite` 缺失，19/14/14，不計為修復結論）。
 - **誠實聲明**：本輪**仍未在真實 Windows CA.exe 上點按驗證**；正確性依據為二進位逐行對照＋協定級 e2e＋述詞模擬。請在真實客戶端確認選地圖畫面出現 12 筆地圖。Docker 未實跑；無 LICENSE。
-- **變更**：`server/src/data/catalogs.ts`、`docs/packets/02_SHARED_STRUCTS.md`、`docs/inventory/MAINTENANCE_LOG.md`、README／server README／`docs/EXHAUSTIVE_INVENTORY.md`／`docs/SERVER_AUDIT.md`（現行值）。
+- **變更**：`server/src/data/catalogs.ts`、`server/tests/crypto_codec.test.ts`（`Phase 238` ×3）、`docs/packets/02_SHARED_STRUCTS.md`、`docs/inventory/MAINTENANCE_LOG.md`、README／server README／`docs/EXHAUSTIVE_INVENTORY.md`／`docs/SERVER_AUDIT.md`（現行值）。
+- **CI**：run `49273690926` **success**（HEAD `8036dc4`，2m16s）。
 
 ## 現況（2026-12-05，`#155`–`#160` DA:0 裁定輪）
 
