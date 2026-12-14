@@ -1105,3 +1105,21 @@
 
 - **tracked 148**；`git status` 乾淨；官方資產／src／tests／lockfile **零變更**。
 - run `49353405005`（`6020c7f`，2026-12-14）：in_progress → 完成後實查為 success（#177 第七段入庫後 CI 全綠；148 檔）。
+
+## 文件維護紀錄（2026-12-14 `#177` 第八段 — 公開面盤點＋fresh-clone 終驗（read-only；docs-only））
+
+**觸發**：「繼續」——`31a6bdd` 入庫後之最終覆驗：fresh-clone 重現＋GitHub 公開面（remote branches／PR refs／wiki／projects／keys／actions permissions）唯讀盤點。
+
+| 類別 | 查核 | 結果 |
+|---|---|---|
+| 未知 | **遠端 refs**（`git ls-remote`） | arena＝`31a6bdd`＝本地 HEAD ✓；master＝`bd30d9b`（未動）✓；`refs/pull/1..5/head` 作者經 API 全 noreply ✓（`e19e4fc`／`b62f818`／`fb7e26d`／`d323de6` 僅遠端存在；`af379bd` 存在於 master） |
+| 未知 | **arena 領先數** | `origin/master..HEAD`＝**264** commits |
+| 未知 | **wiki** | wiki.git → **Repository not found**——無已發佈頁面（攻擊面實際為空；啟用旗標待您 Settings 裁決） |
+| 未知 | **projects** | REST 404（classic projects 無內容） |
+| 未知 | **actions/permissions、webhooks、deploy keys** | 全 **403**（admin 需要；未知；未動） |
+| 未知 | **annotations 404** | 端點路徑不符；CI 全綠不受影響（已知 annotation＝runner Node 20→24 提示，非錯誤） |
+| 未知 | **fresh-clone 終驗**（HTTPS @ `31a6bdd`） | fsck **0 dangling**→tracked **148**→4 新檔齊→install（無漂移）→tsc **0**→`bun test` **850 pass／2,339,686 expects／15 檔**（157.1 s）→clone 已刪 |
+| 未知 | **`git for-each-ref`（本地）** | 僅 `arena/*`／`master`／remotes；0 其他分支 |
+
+- **結論**：公開面盤點完畢；fresh-clone 終驗全綠；無新暴露面；個人 Gmail 風險面＝`master` 4 commits（您裁決不動）＋GitHub 快取（不可移除）——已記載。
+- **tracked 148**；`git status` 乾淨；官方資產／src／tests／lockfile **零變更**。

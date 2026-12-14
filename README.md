@@ -431,3 +431,14 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **community profile（default＝master）**：health **0%** 不變（master 不動，您裁決）；arena 側已齊備，併入後即達標。`issues/templates` REST 端點不存在（404，僅記錄）。
 - **`/tmp` 清理**：`pre-repair-README.md`／`origin-README.md`（各含個 Gmail ×2）、`pre-rewrite-log.txt`（改寫前 SHA/subject dump，同 `/tmp/sha-map.txt` 類）、`dangling_1113b586.md`、`ws_sha.txt`、**`/tmp/rewrite`（340 MB；改寫後 clone，實測 0 個人 Gmail、身分全 noreply，與遠端冗餘）**——/tmp 400+ MB → **22 MB**。保留：`filterrepo/`（`filter-repo` 工具，如您日後指示改寫 master 備用）、清單類 txt（無個人資料）、`bnb-noassets-*`（出處不明，未刪）、平台目錄（未動）。
 - **tracked 148**；工作樹乾淨；官方資產／src／tests／lockfile **零變更**。
+
+## 現況（2026-12-14，`#177` 第八段：公開面盤點＋fresh-clone 終驗 HEAD `31a6bdd`（read-only；docs-only））
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) `#177` 第八段與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-31`）。**本輪零 src／零 test 變更。**
+
+- **遠端 refs 盤點**：`arena/4d7fcb9c-bnb-tw-34`＝`31a6bdd`＝本地 HEAD ✓；`master`＝`bd30d9b`（未動）；`refs/pull/1..5/head`＝`e19e4fc`／`b62f818`／`fb7e26d`／`af379bd`／`d323de6`，**作者經 API 驗證全為 GitHub noreply**（無個人 Gmail）；`e19e4fc`／`b62f818`／`fb7e26d`／`d323de6` 僅遠端存在（PR 紀錄，無法刪除、亦無個資）。arena 領先 master **264** commits。
+- **wiki**：`wiki.git` → **Repository not found**——**無任何已發佈頁面**（公共 wiki 攻擊面實際為空；旗標是否關閉仍待您 Settings 裁決）。
+- **projects**：REST 404（classic projects 無內容）。
+- **actions/permissions、webhooks、deploy keys**：全 **403**（admin 需要；未知，未動）。`annotations` 端點 404（路徑不符；僅記錄）。
+- **fresh-clone 終驗（HTTPS，`--single-branch` @ `31a6bdd`）**：`git fsck` **0 dangling** → tracked **148** → 4 個 community health 檔齊 ✓ → `bun install --frozen-lockfile` → `tsc --noEmit` **0 錯誤** → `bun test` **850 pass／2,339,686 expects／15 檔**（157.1 s）→ clone 驗後已刪。
+- **結論**：公開面盤點完畢；fresh-clone 終驗全綠；**無任何個人 Gmail 新暴露面**；剩餘風險＝`master` 4 commits（您裁決不動）＋GitHub 快取（不可移除）。

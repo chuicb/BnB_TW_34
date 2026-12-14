@@ -298,3 +298,14 @@
 - **`gh api repos/.../issues/templates` → 404**（該 REST 端點不存在；記此避免誤用；以 contents API 逐檔驗證為準）。
 - **`/tmp` 工作階段產物清理**（本輪執行；裁決之延伸類項）：刪除 `pre-repair-README.md`／`origin-README.md`（**各含個 Gmail 2 次**，改寫前 README 快照）、`pre-rewrite-log.txt`（改寫前 SHA/subject dump，同 `/tmp/sha-map.txt` 之類）、`dangling_1113b586.md`（本輪提取之懸垂 blob 檢視副本）、`ws_sha.txt`、`/tmp/rewrite`（340 MB；改寫後 clone，實測 **0** 個人 Gmail、身分全 noreply；與遠端 arena 完全冗餘）——/tmp 餘 **22 MB**。保留：`filterrepo/`（工具本體，如您日後指示改寫 master 備用）、`pre-repair-TRACKED_ASSETS.md` 及 `eol*.txt`／`all-paths.txt`／`d1205.txt`（清單類，無個人資料）、`bnb-noassets-*`（出處不明，未刪）、`arena-*`／`node-compile-cache`／`systemd-private-*`（平台所屬，未動）。
 - **tracked 148**；`git status` 乾淨；官方資產／src／tests／lockfile 零變更。
+
+### F-31. `#177` 第八段（2026-12-14）— 公開面盤點＋fresh-clone 終驗（HEAD `31a6bdd`）
+
+- **遠端分支／HEAD**：`refs/heads/arena/4d7fcb9c-bnb-tw-34`＝`31a6bdd…`＝本地 HEAD ✓；`master`＝`bd30d9b…`（未動）；`origin/HEAD`→master。arena 領先 master **264** commits（自 `#177` 當時 249 起算＋15 個本輪 commit）。PR refs `refs/pull/1..5/head`＝`e19e4fc`／`b62f818`／`fb7e26d`／`af379bd`／`d323de6`——**作者經 API 驗證全為 `364932275+chuicb@users.noreply.github.com`**（PR refs 非個人 Gmail）；其中 `e19e4fc`／`b62f818`／`fb7e26d`／`d323de6` 本地不存在（僅 GitHub PR 紀錄；無法也不需刪除）。
+- **wiki**：`git ls-remote https://github.com/chuicb/BnB_TW_34.wiki.git` → **Repository not found**——**wiki 無任何已發佈頁面**（公共 wiki 攻擊面實際為空；wiki 啟用旗標仍需您於 Settings 關閉與否裁決）。
+- **projects**：REST `repos/…/projects` → **404**（classic projects 不存在／未啟用；無內容可盤）。
+- **actions/permissions、webhooks、deploy keys**：全 **403**（admin 權限需求，未知；未動）。
+- **annotations API**：`/actions/runs/{id}/annotations` → **404**（端點路徑不符；僅記錄——CI 全綠不受影響；已知唯一 annotation 為 runner Node 20→24 提升提示，非錯誤）。
+- **fresh-clone 終驗（HTTPS，`--single-branch` @ `31a6bdd`）**：`git fsck` **0 dangling**；tracked **148**；4 個 community health 檔齊 ✓ → `bun install --frozen-lockfile`（8 packages，無漂移）→ `tsc --noEmit` **0 錯誤** → `bun test` **850 pass／2,339,686 expects／15 檔**（157.1 s）→ clone 驗後已刪。**與 `#177` 第四段同方法於現行 HEAD 重跑，全綠**。
+- **本地 refs**：僅 `arena/*` 與 `master`（＋`origin/HEAD`）；無其他分支。`git fsck` exit 0（2 個已記錄良性 dangling blob 不變）。
+- **結論**：arena 分支之公開面（remote branches、PR refs、wiki、projects、keys）已盤點完畢；無任何個人 Gmail 暴露面新增；個人資料風險僅存在於 **`master` 4 個 commit**（您裁決不動）與 GitHub 快取（不可移除）——已全數如實記載。
