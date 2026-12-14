@@ -309,3 +309,12 @@
 - **fresh-clone 終驗（HTTPS，`--single-branch` @ `31a6bdd`）**：`git fsck` **0 dangling**；tracked **148**；4 個 community health 檔齊 ✓ → `bun install --frozen-lockfile`（8 packages，無漂移）→ `tsc --noEmit` **0 錯誤** → `bun test` **850 pass／2,339,686 expects／15 檔**（157.1 s）→ clone 驗後已刪。**與 `#177` 第四段同方法於現行 HEAD 重跑，全綠**。
 - **本地 refs**：僅 `arena/*` 與 `master`（＋`origin/HEAD`）；無其他分支。`git fsck` exit 0（2 個已記錄良性 dangling blob 不變）。
 - **結論**：arena 分支之公開面（remote branches、PR refs、wiki、projects、keys）已盤點完畢；無任何個人 Gmail 暴露面新增；個人資料風險僅存在於 **`master` 4 個 commit**（您裁決不動）與 GitHub 快取（不可移除）——已全數如實記載。
+
+### F-32. `#177` 第九段（2026-12-14）— 四類竭盡再盤點之源碼深掃＋`.gitignore` 缺口修補
+
+- **未知／缺失（已補實）**：`.gitignore` 缺三類規則——① `.env.*`（原僅有 `server/.env`，`server/.env.production`／`server/.env.local` 等皆**未被忽略**，有誤 commit 真密鑰風險）；② `server/data/*.db-journal`（SQLite 回滾日誌；`-wal`／`-shm` 原已覆蓋）；③ `*.pem`／`*.key`／`*.p12`／`*.pfx`（本地 TLS 材料）。**已修補**；`.env.example` 以 `!.env.example` 例外保留追蹤（`check-ignore` 實跑：`server/.env.example`／`.env.example` 皆未被忽略、`git ls-files -i -c --exclude-standard` **0**）；tracked **148** 不變；`.gitignore` 記載 SHA-256 已於 §C 重蓋（`1d30a667…` ← `b629567a…`）；`.gitattributes` 未動。
+- **有疑慮（全綠）**：Prometheus 指標標籤——唯一 label＝`service`（login/channel/shop/square 四個**固定值**），**無 user-controlled label**（無 IP／username／path labels）→ 無 cardinality bomb ✓；`/metrics` 僅經 Bearer token＋常數時間比較＋`no-store`//`nosniff`（`#172` 已驗）✓。
+- **有疑慮（全綠）**：`setInterval` ×8（`server.ts` 6、`udp.ts` 2）——伺服模式事件迴圈刻意常駐，`SIGTERM/SIGINT` 走 `gracefulStop`→`process.exit(0)`，不懸置 ✓；`unhandledRejection` handler（`index.ts:125`）記錄並計數 ✓。
+- **硬編碼（全綠）**：`Buffer.allocUnsafe` **0**；`Math.random`（src）**0**（CSPRNG＝`crypto.getRandomValues`/`randomBytes` ×2）；SQL 字串插值僅 `adminCli stats` 1 處，上有 `^[A-Za-z_][A-Za-z0-9_]*$` 識別碼閘（RangeError 拒絕）＋註解 ✓；loose `==` 命中**全為註解／base64**；`parseInt` 皆帶 radix 16 ✓；`JSON.parse` 僅 2 處且皆 try/catch 包裹 ✓；`process.env` 於 src 外 `config.ts` 僅 4 處（`udp.ts` log format、`adminCli`×2 config path、`smokeProbe` env 參數）且全有註解 ✓；`err.message` 送上 wire **0**；log 呼叫中 PII 關鍵字 **0**；測試 `.only/.skip/fit/xit` **0**。
+- **缺失未實作（盤點裁定）**：頂層 `new Map/Set` 約 70 處全數枚舉——auth-token／rate-limit／UDP probe／UDP relay／孤兒房間等**皆有 orphan reaper 掃除**（`BNB_ORPHAN_REAP_INTERVAL_MS`，預設 15s，`gapless` 測試守衛）；`externalConfig.ts` validation maps 為常數表；`adminCli` 為一次性 CLI。本輪**無新未實作項**；world.ts 之 session/room/match 狀態機由 e2e 847+ 案例與 `gracefulStop` 路徑覆蓋，不宣稱全部 Map 逐一經本輪通讀（誠實界限）。
+- **錯誤紀錄**：無。Markdown anchor／LF／BOM 複掃全綠（見 MAINTENANCE_LOG 第九段）。

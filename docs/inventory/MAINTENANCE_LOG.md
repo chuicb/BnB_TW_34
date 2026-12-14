@@ -1124,3 +1124,23 @@
 - **結論**：公開面盤點完畢；fresh-clone 終驗全綠；無新暴露面；個人 Gmail 風險面＝`master` 4 commits（您裁決不動）＋GitHub 快取（不可移除）——已記載。
 - **tracked 148**；`git status` 乾淨；官方資產／src／tests／lockfile **零變更**。
 - run `49356374087`（`70a14d1`，2026-12-14）：in_progress → 完成後實查為 success（#177 第八段入庫後 CI 全綠；148 檔）。
+
+## 文件維護紀錄（2026-12-14 `#177` 第九段 — 四類竭盡再盤點：源碼深掃＋`.gitignore` 缺口修補（src 零變更；docs＋`.gitignore`））
+
+**觸發**：使用者完整重述竭盡式盤點指令——再掃一輪**先前未覆蓋之源碼攻擊面**，修補 `.gitignore` 實測缺口。
+
+| 類別 | 查核 | 結果 |
+|---|---|---|
+| 缺失未實作 | **`.gitignore` 覆蓋缺口** | ① 原僅 `server/.env` → 補 `.env`／`.env.*`（`!.env.example` 例外，實測 `server/.env.example` 未被忽略）；② 補 `server/data/*.db-journal`；③ 補 `*.pem`／`*.key`／`*.p12`／`*.pfx`；`git ls-files -i -c --exclude-standard` **0**；tracked **148** 不變；`.gitignore` SHA-256 記載值於 `TRACKED_ASSETS` §C 重蓋（`1d30a667…`） |
+| 有疑慮 | **Prometheus 標籤基數** | 唯一 label `service`＝login/channel/shop/square **固定四值**；無 user-controlled label ✓ |
+| 有疑慮 | **`setInterval` ×8** | server 模式刻意常駐；SIGTERM/SIGINT→`gracefulStop`→`process.exit(0)`；`unhandledRejection` handler ✓；0 需改 |
+| 硬編碼 | **`Buffer.allocUnsafe`／`Math.random`（src）** | **0**／**0** ✓ |
+| 硬編碼 | **SQL 插值** | `adminCli.ts:1488`（`stats`）上有 `^[A-Za-z_][A-Za-z0-9_]*$` 識別碼閘＋RangeError ✓ |
+| 硬編碼 | **`parseInt` radix／`JSON.parse` 防護** | 全帶 radix 16；`JSON.parse` 僅 2 處且皆 try/catch ✓ |
+| 硬編碼 | **`process.env`（src）** | 僅 `config.ts` 之外 4 處（`udp.ts` log format／`adminCli`×2／`smokeProbe`）且皆有註解 ✓ |
+| 有疑慮 | **loose `==`／`err.message`→wire／log PII／測試 `.only/.skip`** | **0**／**0**／**0**／**0** ✓ |
+| 未知 | **Map/Set 枚舉（約 70 處）＋reaper 覆蓋** | auth-token／rate-limit／UDP probe／relay／孤兒房等皆有 orphan reaper（預設 15 s）；externalConfig 為常數表；CLI 一次性——0 新未實作項 |
+| 未知 | **缺失：`.gitignore` 環境檔** | 已修補（見上）✓ |
+
+- **界限（誠實）**：頂層 Map/Set 全數枚舉通過 reaper／設計覆蓋檢查，但 world.ts 會話狀態 Map 未逐一通讀——以 e2e 全綠與 `gracefulStop` 路徑為據，不宣稱逐行審計。
+- **驗證**：docs+`.gitignore`；`bun test` 850 pass（CI gate 亦重跑）；`tsc --noEmit` 0；官方資產／src／tests／lockfile **零變更**；tracked **148**。

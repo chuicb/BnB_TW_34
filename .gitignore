@@ -3,8 +3,12 @@ node_modules/
 server/data/*.db
 server/data/*.db-wal
 server/data/*.db-shm
+server/data/*.db-journal
 server/dist/
-server/.env
+# Env files — never commit real env; keep only the official template tracked
+.env
+.env.*
+!.env.example
 *.log
 .DS_Store
 server/config.json
@@ -14,3 +18,8 @@ server/config.json
 *.swo
 Thumbs.db
 coverage/
+# TLS key material — local dev/ops artifacts, never commit
+*.pem
+*.key
+*.p12
+*.pfx

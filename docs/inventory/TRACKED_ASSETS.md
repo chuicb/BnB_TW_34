@@ -52,7 +52,7 @@
 | `README.md` | 本倉庫文件 | **【倉庫自有】**繁中說明（目錄結構／快速開始／歷輪現況／誠實聲明） |
 | `PACKET_PROTOCOL.md` | 本倉庫文件 | **【倉庫自有】**封包協定總表（C→S 235／S→C 332 口徑） |
 | `FINAL_AUDIT_REPORT.md` | 本倉庫文件 | **【倉庫自有】**Phase 176／177 稽核總報告主體（逐輪戳記移至 `docs/AUDIT_LOG.md` §A） |
-| `.gitignore` | 本倉庫設定 | **【倉庫自有】**忽略規則（`/Fx.idd`、`server/config.json`、`coverage/` 等） |
+| `.gitignore` | 本倉庫設定 | **【倉庫自有】**忽略規則（`/Fx.idd`、`server/config.json`、`coverage/`、`.env`／`.env.*`＋`!.env.example`、`server/data/*.db-journal`、`*.pem`／`*.key`／`*.p12`／`*.pfx` 等；`#177` 第九段補強） |
 | `.gitattributes` | 本倉庫設定 | **【倉庫自有】**行尾／二進位宣告（`#169` 補齊 `*.sql`／`*.example`／`.dockerignore` LF 宣告） |
 | `.editorconfig` | 本倉庫設定 | **【倉庫自有】**編輯器一致性（LF／UTF-8／2 空格） |
 
@@ -95,7 +95,7 @@ f6c695636ac68ce48ce7436e741c68c6eecf24f0d574a2b610e4426bea38adac  WFC.exe
 29c6a3b59e6726e7063ad28bccf24cc586b480d5ab3e8e1a14632aeee3bca373  README.md
 4e0c99c12b511f3660c1bb5ba992423dac9c0ce493da5df8c57b49628130f7f0  PACKET_PROTOCOL.md
 ddefd9e38a12d96471f43701dde9e75b878d86a67c4c5330af9ee90a4be91e13  FINAL_AUDIT_REPORT.md
-b629567a418e374e5d79fbbd78c805a644afe515a2ef5dd8fb284090b37b3cf5  .gitignore
+1d30a667c419467c65535803514cbb00d4731d457f5d3f5f6fd629e88b97660b  .gitignore
 fcf700fc9c5e05c34c688b7bfad4b2f37f95c2a9afb5ef4e8ce8a30bd92d501e  .gitattributes
 f5b251297d36f483e33aedf591b35c19809093bcce665a148225afb9ea56f83d  .editorconfig
 ```
@@ -154,6 +154,7 @@ git ls-files -z | xargs -0 sha256sum
 
 ## I. `#176` 改寫後完整性覆驗（2026-12-14）
 
+- **`.gitignore` 記載值重蓋（`#177` 第九段，2026-12-14）**：`1d30a667…` ← 原 `b629567a…`（本輪新增 `.env`／`.env.*`（`!.env.example` 例外）／`server/data/*.db-journal`／`*.pem`／`*.key`／`*.p12`／`*.pfx` 規則）。
 - **記載 SHA-256 重驗**：對本檔 §C 記載之 39 根目錄檔重新計算——**37 一致**（33 個官方客戶端檔案＋`PACKET_PROTOCOL.md`／`.gitignore`／`.gitattributes`／`.editorconfig`）；**2 檔因 `#174`／`#175` 之編輯與日期勘誤而重蓋記載值**：
   - `README.md` → `29c6a3b59e6726e7063ad28bccf24cc586b480d5ab3e8e1a14632aeee3bca373`
   - `FINAL_AUDIT_REPORT.md` → `ddefd9e38a12d96471f43701dde9e75b878d86a67c4c5330af9ee90a4be91e13`
@@ -185,3 +186,9 @@ git ls-files -z | xargs -0 sha256sum
 - tracked 144 → **148**（top-level **40→41**（`CONTRIBUTING.md`）、`.github/` **2→5**（+PR template、+2 issue templates）；其餘 104 不變）。
 - CODE_OF_CONDUCT／LICENSE **未加**（政策文本，維護者裁決）。
 - 備份分支 `backup/pre-mailmap-823c161` 與 `/tmp/{sha-map,mailmap}.txt` 已依您指示**刪除**。
+
+## L. `#177` 第九段 `.gitignore` 缺口修補（2026-12-14）
+
+- 新增忽略規則：`.env`／`.env.*`（`!.env.example` 例外保留追蹤）、`server/data/*.db-journal`、`*.pem`／`*.key`／`*.p12`／`*.pfx`。
+- `.gitignore` 記載 SHA-256 已重蓋為 `1d30a667c419467c65535803514cbb00d4731d457f5d3f5f6fd629e88b97660b`（原 `b629567a…`，本輪編輯）；`.gitattributes` 不變。
+- tracked **148** 不變；`git ls-files -i -c --exclude-standard` **0**；`.env.example`（root／server）皆可追蹤。

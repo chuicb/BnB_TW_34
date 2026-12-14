@@ -442,3 +442,12 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **actions/permissions、webhooks、deploy keys**：全 **403**（admin 需要；未知，未動）。`annotations` 端點 404（路徑不符；僅記錄）。
 - **fresh-clone 終驗（HTTPS，`--single-branch` @ `31a6bdd`）**：`git fsck` **0 dangling** → tracked **148** → 4 個 community health 檔齊 ✓ → `bun install --frozen-lockfile` → `tsc --noEmit` **0 錯誤** → `bun test` **850 pass／2,339,686 expects／15 檔**（157.1 s）→ clone 驗後已刪。
 - **結論**：公開面盤點完畢；fresh-clone 終驗全綠；**無任何個人 Gmail 新暴露面**；剩餘風險＝`master` 4 commits（您裁決不動）＋GitHub 快取（不可移除）。
+
+## 現況（2026-12-14，`#177` 第九段：四類竭盡再盤點之源碼深掃＋`.gitignore` 缺口修補（docs＋`.gitignore`；零 src／零 test））
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) `#177` 第九段與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-32`）。**tracked 148；官方資產／src／tests／lockfile 零變更。**
+
+- **新發現並已補實（缺失）**：`.gitignore` 缺三類規則——① `.env.*`（原僅 `server/.env`；`server/.env.production`／`.local` 未忽略，有誤提交真密鑰風險）→ 補 `.env`／`.env.*`（`!.env.example` 例外，實測 `.env.example` 仍可追蹤）；② `server/data/*.db-journal`；③ `*.pem`／`*.key`／`*.p12`／`*.pfx`。`git ls-files -i -c --exclude-standard` **0**；`.gitignore` 記載 SHA-256（TRACKED_ASSETS §C）已重蓋為 `1d30a667…`。
+- **源碼深掃全綠**：`Buffer.allocUnsafe` **0**；`Math.random`（src）**0**（一律 CSPRNG）；SQL 插值僅 `adminCli stats` 且上有 `^[A-Za-z_][A-Za-z0-9_]*$` 識別碼閘（RangeError）✓；loose `==` 全為註解／base64；`parseInt` 皆帶 radix 16；`JSON.parse` 僅 2 處且皆 try/catch；`process.env` 於 src 僅 4 處且有註解；`err.message`→wire **0**；log PII **0**；測試 `.only/.skip/fit/xit` **0**。
+- **疑慮裁定**：Prometheus 唯一 label `service`＝login/channel/shop/square **固定四值**（無 user-controlled）→ 無 cardinality bomb ✓；`setInterval` ×8（伺服模式刻意常駐；`SIGTERM/SIGINT`→`gracefulStop`→`process.exit(0)`；`unhandledRejection` 有 handler）✓；Map/Set 約 70 處枚舉——auth-token／rate-limit／UDP probe／relay／孤兒房皆有 orphan reaper（預設 15 s）；`externalConfig` 常數表；CLI 一次性——**0 新未實作項**。
+- **界限（誠實）**：world.ts 會話狀態 Map 未逐一通讀（以 e2e 全綠與 `gracefulStop` 路徑為據）；不宣稱逐行審計。
