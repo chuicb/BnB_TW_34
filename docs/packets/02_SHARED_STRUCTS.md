@@ -430,6 +430,40 @@ str lastLoginOrNote;
 
 ---
 
+## SmartStream 表補註：`206` 地圖清單表欄位序與客戶端可見性閘門
+
+**S→C `206` 地圖目錄 entry 欄位序**（`sub_50BBA1` 讀序＝本服 `encodeMapListStream` 寫序；236-byte entry）：
+
+```text
+u32  id;            // +0
+u8   themeType;     // +4  客戶端可見性 tier（非圖形 theme；圖形 theme 走 themeFile）——sub_50BADE 只保留
+                    //     entry+4 == CDynamicMapMan+72（帳號權限桶；一般帳號==0，sub_5093F0 設置，
+                    //     僅 entry+228==1 時有 premium/GM bypass）；非 0 即整個 entry 對一般帳號隱藏
+str  name;          // +8..+79（inline 固定長）
+str  desc;          // +80..+151（inline 固定長）
+u8   flagA;         // +152  sub_509870：值 ∈ {1,5,6,7} 時繞過 MapGroupVisible registry 閘門
+                    //     （sub_50AF68；全新安裝所有群組皆 hidden ⇒ 無 non-zero bypass 則永遠空白）。
+                    //     本服送 1（不觸發 sub_5099B6／sub_5096C1 premium/special 檢查，且
+                    //     CPrepareStage 起戰前驗證路徑 `!sub_509870` 為真時跳過 maxPlayers 比較）
+u8   flagB;         // +153  子型別；110/180/245 為特殊（sub_5099DC）；本服送 0（sub_5098DB 要求 +153==0）
+str  fileName;      // +156  Map/<fileName>
+str  themeFile;     // +180  Map/<fileName>Newmap_Icon 等（select-screen 圖示來源）
+u8   reqLevel;      // +204  0 = 無等級需求
+u8   enabled;       // +205  sub_50983F —— sub_50A11E 正常大廳可見性閘門：==0 時無條件拒絕 entry
+u32  rgbColor;      // +208
+u8   modeFlags;     // +212  本服全 0；derived +228 = (modeFlags/10==1) ? 1 : 0（sub_50BADE bypass 用）
+u8   minPlayers;    // +213  sub_50A11E 亦要求 != 2
+u8   maxPlayers;    // +214
+u32  z34;           // +216  恆 0
+u8   b35;           // +220  恆 0
+u32  z36;           // +224  恆 0
+//     +228 u8 derived(modeFlags/10==1)；+232 theme 資源 handle（由客戶端自行裝入）
+```
+
+> **實測教訓（2026-12-05，`#167`）**：TW v34 全新帳號在選地圖畫面呈現**整個清單空白**的根因＝此 entry 三處同時為 0：`themeType: 1..10`（tier 不符 → `sub_50BADE` 整列剔除）、`+152 flagA: 0`（無 MapGroupVisible bypass）、`+205 enabled: 0`（`sub_50A11E` 硬性拒絕）。修復＝`DEFAULT_MAPS` 12 筆 `themeType` → `0`、`encodeMapListStream` `+152` → `1`、`+205` → `1`（`+153`／`+204` 維持 0）。空 `Fx.idd` **不是**成因（清單繪製不依賴 `Map/*` 圖素；該檔僅進入地圖時需要）——`Fx.idd.zip` 已隨附於 repo 供離線稽核與實機解壓。
+
+---
+
 ## SmartStream 表補註：`10` 伺服器／頻道清單表欄位序
 
 **S→C `10` 頻道大項目的欄位序**（`sub_65CCC7` 讀序＝本服 `encodeChannelListStream` 寫序）：

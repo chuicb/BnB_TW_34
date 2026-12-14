@@ -92,6 +92,7 @@ import {
   applyCompiledChatFilter,
   compileChatFilter,
   containsChatFilterMatch,
+  encodeMapListStream,
 } from "../src/data/catalogs.ts";
 import { decodeMtUdpFrame, decodeMtUdpFrames, decodeMtUdpFramesDetailed, encodeMtUdpFrame, LOGIN_PROBE_REQUEST, LOGIN_PROBE_RESPONSE } from "../src/net/udp.ts";
 import { buildMultiSvrSsd, parseMultiSvrSsd } from "../src/tools/makeMultisvr.ts";
@@ -2400,4 +2401,121 @@ test("Phase 212: Mode 0 Connect frame contract (encode + decode + codec state ma
   // next S->C Mode 3 packet uses the NEW key and scSeq advanced by exactly SEQ_STEP
   const m3 = codec.encodeServerPacket(new Uint8Array([0xaa]));
   expect(m3[0]).toBe(computeLeadByte(SC_LEAD_BASE, (INITIAL_SEQ + SEQ_STEP) >>> 0, 77));
+});
+
+/**
+ * Regression (2026-12-05, `#167`): the select-map screen rendered a completely blank list for
+ * fresh TW v34 accounts. Root cause: the S->C 206 map SmartStream entry failed all three
+ * client visibility gates — `+4 themeType` must equal the account permission bucket
+ * (sub_50BADE; 0 for normal accounts via sub_5093F0), `+152 flagA` must be in {1,5,6,7}
+ * (sub_509870 bypasses the sub_50AF68 MapGroupVisible registry gate, which hides every
+ * group on fresh installs), and `+205 enabled` must be non-zero (sub_50983F, the normal-lobby
+ * gate inside sub_50A11E). `Fx.idd` is NOT involved (list painting never reads Map/*).
+ * These tests pin the encoder bytes and replay the client gates byte-exactly.
+ */
+describe("Phase 238: S->C 206 map-list client visibility gates (blank map list fix)", () => {
+  interface DecodedMapEntry {
+    id: number;
+    themeType: number;
+    name: string;
+    desc: string;
+    flagA: number;
+    flagB: number;
+    fileName: string;
+    themeFile: string;
+    reqLevel: number;
+    enabled: number;
+    rgbColor: number;
+    modeFlags: number;
+    minPlayers: number;
+    maxPlayers: number;
+  }
+
+  function decodeMapStream(maps: typeof DEFAULT_MAPS): DecodedMapEntry[] {
+    const enc = encodeMapListStream(maps);
+    const { raw } = decodeSmartStream(enc.bytes);
+    const r = new SmartStreamReader(raw);
+    const count = r.u16();
+    const out: DecodedMapEntry[] = [];
+    for (let i = 0; i < count; i++) {
+      out.push({
+        id: r.u32(),
+        themeType: r.u8(),
+        name: r.str(),
+        desc: r.str(),
+        flagA: r.u8(),
+        flagB: r.u8(),
+        fileName: r.str(),
+        themeFile: r.str(),
+        reqLevel: r.u8(),
+        enabled: r.u8(),
+        rgbColor: r.u32(),
+        modeFlags: r.u8(),
+        minPlayers: r.u8(),
+        maxPlayers: r.u8(),
+      });
+      r.u32(); // z34
+      r.u8(); // b35
+      r.u32(); // z36
+    }
+    expect(r.remaining).toBe(0);
+    return out;
+  }
+
+  test("DEFAULT_MAPS encode with all three gates open (fresh normal account sees 12/12)", () => {
+    const entries = decodeMapStream(DEFAULT_MAPS);
+    expect(entries.length).toBe(DEFAULT_MAPS.length);
+    for (const e of entries) {
+      expect(e.themeType).toBe(0); // sub_50BADE: equals the normal-account permission bucket
+      expect([1, 5, 6, 7]).toContain(e.flagA); // sub_509870: MapGroupVisible bypass
+      expect(e.flagA).toBe(1); // must not trip sub_5099B6/sub_5096C1 premium/special checks
+      expect(e.flagB).toBe(0); // sub_5098DB (+153==0) / sub_5099DC (not 110/180/245)
+      expect(e.reqLevel).toBe(0); // no level requirement to select
+      expect(e.enabled).not.toBe(0); // sub_50983F via sub_50A11E
+      expect(e.enabled).toBe(1);
+      expect(e.modeFlags).not.toBe(2); // sub_509B02 (battle-flood cap branch not tripped)
+      expect(e.minPlayers).not.toBe(2); // sub_50A11E also requires +213 != 2
+    }
+    // Replay the client gates for a fresh normal account (permission bucket 0, all MapGroups
+    // hidden, level 1): entry visible iff all of the following hold.
+    const visible = entries.filter((e) => {
+      const derived228 = Math.floor(e.modeFlags / 10) === 1 ? 1 : 0;
+      const themePass = e.themeType === 0 && (e.themeType !== 0 || derived228 !== 1); // sub_50BADE
+      const groupBypass = [1, 5, 6, 7].includes(e.flagA); // sub_509870
+      const premiumClear = !([0xfe, 0xfc, 0xf8, 0xfd].includes(e.flagB) || e.flagA === 6); // sub_5096C1/sub_5099B6
+      const lobbyPass = premiumClear && e.enabled !== 0 && e.minPlayers !== 2; // sub_50A11E
+      const flagsPass = e.modeFlags !== 2 && e.reqLevel <= 1; // sub_509B02 / reqLevel <= player level
+      return themePass && groupBypass && lobbyPass && flagsPass;
+    });
+    expect(visible.length).toBe(entries.length);
+  });
+
+  test("negative controls: old bytes (themeType!=0, flagA==0, enabled==0) list nothing", () => {
+    const entries = decodeMapStream(DEFAULT_MAPS);
+    const visible = (e: (typeof entries)[number]): boolean => {
+      const derived228 = Math.floor(e.modeFlags / 10) === 1 ? 1 : 0;
+      const themePass = e.themeType === 0 && (e.themeType !== 0 || derived228 !== 1);
+      const groupBypass = [1, 5, 6, 7].includes(e.flagA);
+      const lobbyPass = e.enabled !== 0 && e.minPlayers !== 2;
+      return themePass && groupBypass && lobbyPass && e.modeFlags !== 2;
+    };
+    // as-encoded: all visible
+    expect(entries.filter(visible).length).toBe(entries.length);
+    // replay with the pre-#167 bytes: every gate fails closed
+    const oldTheme = entries.map((e) => ({ ...e, themeType: 1 }));
+    const oldFlagA = entries.map((e) => ({ ...e, flagA: 0 }));
+    const oldEnabled = entries.map((e) => ({ ...e, enabled: 0 }));
+    expect(oldTheme.filter(visible).length).toBe(0);
+    expect(oldFlagA.filter(visible).length).toBe(0);
+    expect(oldEnabled.filter(visible).length).toBe(0);
+  });
+
+  test("DEFAULT_MAPS wire size is stable (12 entries, rawLen 1418, non-zero streamHash)", () => {
+    const enc = encodeMapListStream(DEFAULT_MAPS);
+    const { raw, streamHash } = decodeSmartStream(enc.bytes);
+    expect(enc.compressed).toBe(true);
+    expect(streamHash).not.toBe(0);
+    expect(raw.length).toBe(1418); // 12 fixed-layout entries; guards accidental field growth
+    expect(new SmartStreamReader(raw).u16()).toBe(12);
+  });
 });

@@ -706,3 +706,27 @@
 **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test --coverage --coverage-reporter=lcov` → **846 pass／0 fail／2,339,561 expects／15 檔**；coverage **99.08% line（25,440/25,676）／files＝44**；lcov `DA:0` **236 行／15 檔**（server.ts 45→**44**；其餘逐檔不變；0 A 類、0 未裁定，**不宣稱清零**）；`coverage/` 驗後即刪；src **37,847 行／45 檔**；test LOC **61,967**；prom **44 `# TYPE`＋44 `# HELP`**。
 
 - **CI**：commit → 推送後回填 run id。
+## 文件維護紀錄（2026-12-05 `#167` — 選地圖畫面清單空白根因修復（`S→C 206` 可見性閘門三位元組））
+
+**使用者回報**：實機（TW v34，`bun run` 啟動）全新帳號進入選地圖畫面，**清單一片空白**；環境無 `Fx.idd`（僅 `Fx.idd.zip`）。重現＝選地圖畫面／blank_list／無 `Fx.idd`／bun 啟動。
+
+**根因（CA.exe 逆向逐行對照，非缺 Fx.idd）**：`Fx.idd` 僅供進入地圖時裝入 `Map/*` 圖素；清單繪製不經過它，空檔不是成因（`unzip -t Fx.idd.zip` 完整；`unzip -n` 解壓 113,797,734 B 只為驗證）。`S→C 206` map SmartStream 的 entry（`sub_50BBA1` 解析）有三道**全部必須通過**的客戶端可見性閘門，而本服此前三處皆錯：
+
+| 欄位 | 閘門（CA.exe） | 舊值 | 新值 |
+|---|---|---|---|
+| `+4` `themeType`（`DEFAULT_MAPS` 12 筆） | `sub_50BADE`：只保留 `entry+4 == CDynamicMapMan+72`（一般帳號權限桶＝`0`，`sub_5093F0`；僅 `entry+228==1` 可 premium bypass） | `1..10`（會把全部一般帳號的 entry 剔除） | **`0`**（全部 12 筆；`id=1` 原為 0 不變） |
+| `+152` `flagA` | `sub_509870`：值 ∈ {1,5,6,7} 繞過 `sub_50AF68` 的 MapGroupVisible registry 閘門（全新安裝各群組全 hidden ⇒ 無 bypass 永遠空白）；`1` 不觸發 `sub_5099B6`/`sub_5096C1` premium/special 檢查，且 `CPrepareStage` 起戰前驗證路徑 `!sub_509870` 跳過 maxPlayers 比較 | `0` | **`1`** |
+| `+205` `enabled` | `sub_50983F`：`sub_50A11E` 正常大廳可見性閘門，==0 時無條件拒絕 | `0` | **`1`** |
+| `+153` `flagB`、`+204` `reqLevel` | `sub_5099DC`（special 110/180/245）、`sub_509F1A`（reqLevel 閘） | `0` | `0`（維持） |
+
+**修復**：`server/src/data/catalogs.ts` — `MapDef.themeType` 註解改寫（可見性 tier 語意）、`DEFAULT_MAPS` 12 筆 `themeType` → `0`、`encodeMapListStream` `+152` → `1`／`+205` → `1`，註解附完整依據。**協議文件**：`docs/packets/02_SHARED_STRUCTS.md` §13 新增「206 地圖清單表欄位序與客戶端可見性閘門」與本條目交叉引用。
+
+**驗收口徑與模擬驗證**：以臨時腳本（用後即刪）依 `sub_50BADE`/`sub_509870`/`sub_50983F`/`sub_509F1A`/`sub_509B02` 述詞逐位元組解碼 `encodeMapListStream(DEFAULT_MAPS)` 的輸出——全新一般帳號視角 **12/12 可見**（修復前 0/12）。
+
+**環境修復（同輪）**：沙箱 `.git` 再度為 f31c03f 淺 clone 且索引只認 33 個二進位、`server/` 全數 untracked；`git fetch origin arena/4d7fcb9c-bnb-tw-34`（FETCH_HEAD=`569b151`）後工作樹與 `569b151` 逐檔比對，僅 `catalogs.ts` 為本輪修復（+48/−17），`git reset --mixed FETCH_HEAD` 重建索引（零工作樹改動、無任何 local commit 獨有內容丟失）。**`Fx.idd`（解壓產物，113,797,734 B）已刪**（`.gitignore` 已有 `/Fx.idd`；多數測試直接串流 `Fx.idd.zip`；刪除以符合 e2e Phase 146 斷言 `existsSync(repoRoot/Fx.idd) === false`）。`bun install` 補齊 `node_modules`（iconv-lite 等 8 套件；此前 `bun test` 整包中斷、僅 33 tests 跑完，19 pass/14 fail/14 errors——**不計為修復結論**）。
+
+**驗證（全新實跑，環境重建後）**：`tsc --noEmit` **0 錯誤**；`bun test` **849 pass／0 fail／2,339,681 expects／15 檔**（repair 後全綠，含 e2e Phase 146 恢復 pass；另新增 `tests/crypto_codec.test.ts` `Phase 238` 3 例守衛 206 可見性閘門：bytes 斷言＋fresh-install 述詞重放 12/12 可見＋負向控制 0/12＋rawLen 1418 鎖定）；`bun audit` **0 漏洞**（28 packages）；coverage（lcov 重生、驗後即刪）**99.08% line（25,439/25,676）／files＝44**、lcov `DA:0` **237 行／15 檔**（本輪逐檔：server 45／udp 40／smokeProbe 40／makeMultisvr 36／packArchive 18／packSubformats 16／square 12／spritePng 10／login 6／social 4／adminCli 4／game 2／shop 2／catalogs 1／router 1——與 `#164` 分佈一致；`#166` 記 236（server 44），本輪 instrumentation 落點 server 回到 45，如實記錄，不改歷史數字）；src **37,878 行／45 檔**（`catalogs.ts` +31）；test LOC **62,085**（+118：`Phase 238` 守衛）。
+
+- **誠實聲明**：本輪**仍未在真實 Windows CA.exe 上點按驗證**；正確性依據為二進位逐行對照（`sub_50BBA1`/`sub_50BADE`/`sub_50AF68`/`sub_50A11E`/`sub_509870`/`sub_50983F`/`sub_5093F0`/`sub_5099DC`/`sub_5098DB`/`sub_509F1A`，CA.exe.c）＋協定級 e2e＋述詞模擬。請在真實客戶端確認進入房間/大廳後選地圖畫面出現 12 筆地圖。Docker 未實跑；無 LICENSE。
+- **變更**：`server/src/data/catalogs.ts`、`docs/packets/02_SHARED_STRUCTS.md`、`docs/inventory/MAINTENANCE_LOG.md`、README（本輪現況段）、`docs/EXHAUSTIVE_INVENTORY.md`／`docs/SERVER_AUDIT.md`（現行值）、`server/README.md`（導覽列）。
+- **CI**：commit → 推送後回填 run id。

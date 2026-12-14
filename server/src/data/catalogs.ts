@@ -96,6 +96,13 @@ export function loadClientSsdAssets(
 export interface MapDef {
   id: number;
   code: number;
+  /**
+   * Client visibility tier (entry offset +4, NOT the graphic theme — the graphic theme is `themeFile`).
+   * CA.exe `sub_50BADE` keeps an entry only when `entry+4 == CDynamicMapMan+72` — the sync value set
+   * from the account permission bucket (`sub_5093F0`; normal accounts get 0) with a premium/GM bypass
+   * only when `entry+228 == 1`. Non-zero values hide the map from normal accounts entirely.
+   * Keep 0 for all regular maps; `themeFile` (graphic theme, `Map/` icon via `Theme/<themeFile>Newmap_Icon`) is unaffected.
+   */
   themeType: number;
   name: string;
   desc: string;
@@ -215,7 +222,12 @@ export const DEFAULT_QUESTS: QuestDef[] = [
   { questId: 777, rewardLucci: 300, rewardExp: 50 },
   { questId: 1234, rewardLucci: 300, rewardExp: 50 },
 ];
-/** Authentic TW v34 map themes matching keys & descriptions in csysstr.ssd. */
+/**
+ * Regular TW v34 maps. `themeType` is 0 for every entry on purpose: the client keeps only
+ * entries whose theme byte equals the account permission bucket (0 for normal accounts —
+ * CA.exe `sub_50BADE` / `sub_5093F0`), so a non-zero value hides the map from normal rooms.
+ * The graphic theme is `themeFile` (used for `Map/<fileName>` and the select-screen icon).
+ */
 export const DEFAULT_MAPS: MapDef[] = [
   {
     id: 1,
@@ -234,7 +246,7 @@ export const DEFAULT_MAPS: MapDef[] = [
   {
     id: 2,
     code: 2,
-    themeType: 1,
+    themeType: 0,
     name: "海盜 14",
     desc: "海盜船長所建造的海盜船，屋子裡充滿了很多的寶物",
     fileName: "Patrit14",
@@ -248,7 +260,7 @@ export const DEFAULT_MAPS: MapDef[] = [
   {
     id: 3,
     code: 3,
-    themeType: 1,
+    themeType: 0,
     name: "海盜 01",
     desc: "海盜船長所建造的海盜船，屋子裡充滿了很多的寶物",
     fileName: "Patrit01",
@@ -262,7 +274,7 @@ export const DEFAULT_MAPS: MapDef[] = [
   {
     id: 4,
     code: 4,
-    themeType: 2,
+    themeType: 0,
     name: "森林 07",
     desc: "這裡是位於爆爆村西邊一大片繁茂的森林，有美麗的花朵及翠綠的樹木。",
     fileName: "Forest07",
@@ -276,7 +288,7 @@ export const DEFAULT_MAPS: MapDef[] = [
   {
     id: 5,
     code: 5,
-    themeType: 3,
+    themeType: 0,
     name: "工廠 01",
     desc: "製作各種水球的工廠喔！經過水溝時會突然跳出水柱，要小心唷！",
     fileName: "Factory01",
@@ -290,7 +302,7 @@ export const DEFAULT_MAPS: MapDef[] = [
   {
     id: 6,
     code: 6,
-    themeType: 4,
+    themeType: 0,
     name: "礦山 01",
     desc: "位於爆爆村東方，可以挖掘寶石的地方",
     fileName: "Mine01",
@@ -304,7 +316,7 @@ export const DEFAULT_MAPS: MapDef[] = [
   {
     id: 7,
     code: 7,
-    themeType: 5,
+    themeType: 0,
     name: "冰原 01",
     desc: "位於爆爆村上方，是個冰天雪地，沒什麼人敢接近的地方！",
     fileName: "Ice01",
@@ -318,7 +330,7 @@ export const DEFAULT_MAPS: MapDef[] = [
   {
     id: 8,
     code: 8,
-    themeType: 6,
+    themeType: 0,
     name: "海洋 01",
     desc: "爆爆村南方的熱帶海洋，是個消暑的好去處",
     fileName: "Ocean01",
@@ -332,7 +344,7 @@ export const DEFAULT_MAPS: MapDef[] = [
   {
     id: 9,
     code: 9,
-    themeType: 7,
+    themeType: 0,
     name: "沙漠 01",
     desc: "這裡是靠近小鎮的一個沙漠地圖，來好好的享受涼爽的綠洲和酷熱的沙漠囉.",
     fileName: "Desert01",
@@ -346,7 +358,7 @@ export const DEFAULT_MAPS: MapDef[] = [
   {
     id: 10,
     code: 10,
-    themeType: 8,
+    themeType: 0,
     name: "營地 01",
     desc: "在野戰營地丟水球時要特別小心，一旦水球碰到尖銳的物品可是會立刻爆炸的啊~~",
     fileName: "Camp01",
@@ -360,7 +372,7 @@ export const DEFAULT_MAPS: MapDef[] = [
   {
     id: 11,
     code: 11,
-    themeType: 9,
+    themeType: 0,
     name: "墓仔埔 01",
     desc: "有幽靈出沒的墓仔埔，在這陰森的墓仔埔要多加小心，千萬不要被幽靈碰到啊",
     fileName: "Cemetery01",
@@ -374,7 +386,7 @@ export const DEFAULT_MAPS: MapDef[] = [
   {
     id: 12,
     code: 12,
-    themeType: 10,
+    themeType: 0,
     name: "蛋糕店 01",
     desc: "聽說繁榮村莊附近新開幾家的糕點店唷!裡面有一堆很好吃的餅乾和蛋糕!!",
     fileName: "Cookie01",
@@ -1332,7 +1344,26 @@ export function encodeChannelListStream(channels: ChannelDef[]): EncodedSmartStr
   return s.finish(true);
 }
 
-/** Build S->C 206 map table SmartStream matching CA.exe sub_50BBA1. */
+/**
+ * Build S->C 206 map table SmartStream matching CA.exe sub_50BBA1.
+ *
+ * 236-byte entry field map (offsets verified against the sub_50BBA1 parser locals &
+ * sub_50A89F copy list): +0 u32 id, +4 u8 themeType, +8..+79 name (inline), +80..+151 desc (inline),
+ * +152 u8 flagA, +153 u8 flagB, +156 fileName CString, +180 themeFile CString, +204 u8 reqLevel,
+ * +205 u8 enabled, +208 u32 rgbColor, +212 u8 modeFlags, +213 u8 minPlayers, +214 u8 maxPlayers,
+ * +216 u32 z34, +220 u8 b35, +224 u32 z36, +228 u8 derived(modeFlags/10==1), +232 theme resource handle.
+ *
+ * Two flags are REQUIRED to be non-zero or the client renders an empty select list:
+ *   - +205 (`enabled`): `sub_50983F` — the normal-lobby visibility gate in `sub_50A11E`
+ *     rejects the entry when it is 0, regardless of the theme group state.
+ *   - +152 (`flagA`): `sub_509870` — when in {1,5,6,7}, bypasses the `MapGroupVisible`
+ *     registry gate in `sub_50AF68` (fresh installs have every group hidden, so without this
+ *     bypass no map is ever listed). `1` is safe: it does not trip the `sub_5099B6` /
+ *     `sub_5096C1` premium- or special-map checks, and the pre-start validation path
+ *     (CA.exe CPrepareStage, `!sub_509870` branch) skips the maxPlayers comparison for it.
+ * +153/+204 stay 0 (flagB != 120 and reqLevel == 0 keep the entry selectable);
+ * modeFlags/minPlayers/maxPlayers and the trailing zeros follow DEFAULT_MAPS.
+ */
 export function encodeMapListStream(maps: MapDef[] = DEFAULT_MAPS): EncodedSmartStream {
   const s = new SmartStreamWriter(1024);
   const count = Math.min(0xffff, maps.length);
@@ -1343,12 +1374,12 @@ export function encodeMapListStream(maps: MapDef[] = DEFAULT_MAPS): EncodedSmart
     s.u8(m.themeType);
     s.str(m.name);
     s.str(m.desc);
-    s.u8(0);
-    s.u8(0);
+    s.u8(1); // +152 flagA (must be in {1,5,6,7} for the client to list regular maps)
+    s.u8(0); // +153 flagB (!= 120 keeps sub_509F1A happy)
     s.str(m.fileName);
     s.str(m.themeFile);
-    s.u8(0);
-    s.u8(0);
+    s.u8(0); // +204 reqLevel (0 = no requirement)
+    s.u8(1); // +205 enabled (must be non-zero for the normal-lobby visibility gate)
     s.u32(m.rgbColor);
     s.u8(m.modeFlags);
     s.u8(m.minPlayers);

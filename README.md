@@ -243,6 +243,17 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **誠實聲明**：本輪**仍未在真實 Windows CA.exe 上點按驗證**；正確性依據為二進位逐行對照＋協定級 e2e。請在真實客戶端確認進入大廳後該 no-button 對話框消失；Docker 未實跑；無 LICENSE；官方營運資料仍為重建/示範。另：工作樹既有文件戳值 `2,331,598 expects` 與本次實跑 `2,337,544` 相差不一致，本輪僅確認當前全綠；未將該落差歸因於本次修復（本次程式改動本身只新增十餘個斷言）。
 - **變更**：`server/src/handlers/login.ts`、`server/tests/e2e_server.test.ts`、`docs/packets/05_SC_CONNECT_AND_COMMON.md`、`docs/packets/06_SC_LOBBY_ROOM_GAME.md`、README/server README/`MAINTENANCE_LOG.md`。**2026-12-13 已併第十五輪一併以 `c753996` 入庫並推送；CI run `49108394024` success**。
 
+## 現況（2026-12-05，`#167` 選地圖畫面清單空白根因修復）
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/packets/02_SHARED_STRUCTS.md`](docs/packets/02_SHARED_STRUCTS.md) §13「206 地圖清單表欄位序與客戶端可見性閘門」）。
+
+- **實機回報**：TW v34 全新帳號進入選地圖畫面，**清單一片空白**（重現＝選地圖畫面／blank_list／無 `Fx.idd`／`bun run` 啟動）。
+- **根因（CA.exe 逆向，非伺服器設定缺漏、非 `Fx.idd` 缺失）**：`S→C 206` map SmartStream entry 有三道客戶端可見性閘門同時不成立——`+4 themeType: 1..10`（`sub_50BADE` 只保留 `entry+4 == CDynamicMapMan+72`＝一般帳號權限桶 `0`；非 0 整列剔除）、`+152 flagA: 0`（`sub_50AF68` MapGroupVisible registry 閘門，全新安裝各群組全 hidden；`sub_509870` ∈ {1,5,6,7} 才繞過）、`+205 enabled: 0`（`sub_50A11E` 正常大廳閘門，`sub_50983F` 硬性拒絕）。`Fx.idd` 僅供進入地圖時裝入 `Map/*` 圖素，清單繪製不依賴它。
+- **修復（最小）**：`DEFAULT_MAPS` 12 筆 `themeType` → **`0`**；`encodeMapListStream` `+152` → **`1`**、`+205` → **`1`**（`+153 flagB`、`+204 reqLevel` 維持 0；`1` 不觸發 `sub_5099B6`/`sub_5096C1` premium/special 檢查，且起戰前驗證路徑 `!sub_509870` 跳過 maxPlayers 比較）。`+228` derived 維持 modeFlags=0 ⇒ 0。
+- **驗證（全新實跑，環境重建後）**：`tsc --noEmit` **0 錯誤**；`bun test` **849 pass／0 fail／2,339,681 expects／15 檔**（新增 `tests/crypto_codec.test.ts` `Phase 238` 3 例守衛 206 可見性閘門）；`bun audit` **0 漏洞**（28 packages）；coverage（lcov 重生、驗後即刪）**99.08% line（25,439/25,676）／files＝44**、lcov `DA:0` **237 行／15 檔**（與 `#164` 分佈一致；`#166` 的 236 為當時值保留，不改歷史）；src **37,878 行／45 檔**；test LOC **62,085**。述詞模擬（`sub_50BADE`／`sub_509870`／`sub_50983F`／`sub_509F1A`）：全新一般帳號視角 **12/12 可見**（修復前 0/12）。另：沙箱 `.git` 淺 clone 索引僅認 33 個二進位、`server/` 全數 untracked——本輪已以 `git fetch` + `git reset --mixed 569b151` 重建（工作樹零改動、僅 `catalogs.ts` 為修復）；解壓驗證用 `Fx.idd`（113,797,734 B）已刪；`bun install` 補齊 `node_modules`（本輪初 `bun test` 中斷：`iconv-lite` 缺失，19/14/14，不計為修復結論）。
+- **誠實聲明**：本輪**仍未在真實 Windows CA.exe 上點按驗證**；正確性依據為二進位逐行對照＋協定級 e2e＋述詞模擬。請在真實客戶端確認選地圖畫面出現 12 筆地圖。Docker 未實跑；無 LICENSE。
+- **變更**：`server/src/data/catalogs.ts`、`docs/packets/02_SHARED_STRUCTS.md`、`docs/inventory/MAINTENANCE_LOG.md`、README／server README／`docs/EXHAUSTIVE_INVENTORY.md`／`docs/SERVER_AUDIT.md`（現行值）。
+
 ## 現況（2026-12-05，`#155`–`#160` DA:0 裁定輪）
 
 > 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/I_ENV_LIMITS.md`](docs/inventory/I_ENV_LIMITS.md) §II-7～§II-12 與 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) `#155`–`#160`）。
