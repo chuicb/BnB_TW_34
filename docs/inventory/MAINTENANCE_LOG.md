@@ -596,7 +596,7 @@
   - **保留不動**：`#156`／`#157`／`#158` 原條目文字（歷史戳值，含 `5eedb1e` commit message「+7 tests」）；均以本條目與 §II-13 為準。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#162`。
 - **驗證**：`tsc --noEmit` **0 錯誤**（未跑 coverage，無碼變更；`bun test` 維持 **845 pass／0 fail** — 純文件變更未重跑）。
-- **CI**：commit → 推送後回填 run id。
+- **CI**：run `49256795811` **success**（2m 左右，與既有 baselines 一致）；HEAD `233d3df`。
 
 - **`#162` 回填（docs-only）**：`609254b`（§II-13 勘誤入庫；**CI run 49203348625 success**）。
 
