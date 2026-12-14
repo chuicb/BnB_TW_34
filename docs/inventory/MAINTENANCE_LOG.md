@@ -577,4 +577,5 @@
   - `docs/inventory/H_REVERIFICATION.md` §測試套件新增「#155–#160 第三十一～三十六輪複驗」條目（98.95 → 99.06 → 99.08% line 演進；DA:0 282→237）。
   - **驗證**：`tsc --noEmit` **0 錯誤**（文件變更未重跑 coverage）；`bun test` 維持 **845 pass／0 fail**。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#161`。
-- **CI**：docs-only commit → 推送後回填 run id。
+- **CI**：docs-only commit `3fbebe3` → **CI run 49202165140 success**（`build-and-test`；
+  註：`842f0f1` 的 CI run 49201496989 success 為回填 commit 的獨立執行）。
