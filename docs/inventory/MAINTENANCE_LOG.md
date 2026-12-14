@@ -961,3 +961,5 @@
 **驗證（收尾實跑；`#175` 全部編輯完成後最新一次）**：`bun run typecheck` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（158.8 s；expects 與 `#171`–`#173` 逐位一致）；src／tests **零變更**（僅 `#174` 之測試註解日期戳）；官方二進位零變更。
 
 **附記（`#175` 收尾補正）**：追蹤文件中原載之完整個 Gmail 位址（`#171`–`#174` 各舊條目與本條目初稿）已全數統一改為 `<redacted-gmail>`（5 檔：`README.md`／`server/README.md`／`docs/inventory/F_CONCERNS_RESOLVED.md`／`docs/inventory/MAINTENANCE_LOG.md`／`docs/inventory/TRACKED_ASSETS.md`）——**改寫歷史之目的不應被現行樹重新暴露該位址**；歷史聲明中之「未改寫（需使用者明確指示）」同步作廢，見本條目 `②`。改寫依據 `/tmp/mailmap.txt` 與對照表 `/tmp/sha-map.txt` 保留於本機工作階段（不入庫）；改寫前完整歷史本地備份＝分支 `backup/pre-mailmap-823c161`（未推送）。
+- **CI**：run `49324171170` **success**（HEAD `0b635b6`，2026-12-14T15:37:57Z→15:40:35Z＝2m38s；build-and-test 全綠；唯一 annotation：Node.js 20 deprecation 警告，非錯誤）。
+- **CI 續（#175 收尾時補記）**：docs-only 回填 commit 本身不再遞迴回填（`c132c7d` 先例）；其 CI run 仍 watch 確認 success 為準。
