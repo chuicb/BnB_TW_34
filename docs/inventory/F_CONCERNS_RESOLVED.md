@@ -287,3 +287,14 @@
 - **tracked：144→148**；官方資產／src／tests／lockfile **零變更**；README／`server/README.md`／SUMMARY（+第六段列）／TRACKED_ASSETS（新增 §K）／EXHAUSTIVE_INVENTORY（近況指針＋2 處 144→148）同輪同步。
 - **設計依據（why these four, not more）**：community profile 所需之 CONTRIBUTING／issue templates／PR template 全為**可檢驗的工程事實**，採用風險趨近於零；**CODE_OF_CONDUCT 屬行為政策**（含檢舉通道與執法承諾），**LICENSE 屬授權宣告**——皆由維護者一人裁決、非工程文件，故**不代為採用**；merge 至 master 之權同樣保留給您。wiki／projects 攻擊面與 branch protection 未知狀態維持已記載（需 Settings admin）。
 - **注意**：本輪刪除之備份分支為改寫前歷史之唯一本地留存（`#175` 至 `#177` 期間用以驗證 `823c161→7b5772e` tree 等價性）；其刪除由您明示授權，且遠端從未存在該分支。GitHub 端叢集快取／舊 SHA 仍不可移除（不變）。
+
+### F-30. `#177` 第七段（2026-12-14）— 入庫後收尾覆驗＋`/tmp` 工作階段產物清理
+
+- **遠端存在性（arena 分支，`b553233` 後）**：`CONTRIBUTING.md`（3,554 B）／`PULL_REQUEST_TEMPLATE.md`（1,378 B）／`ISSUE_TEMPLATE/bug_report.md`（848 B）／`feature_request.md`（487 B）——contents API  sizes 與本地逐位一致。
+- **屬性複核**：`git check-attr text eol` 4 新檔皆 `text=set`、`eol=lf`；全庫 `git ls-files --eol`＝`i/lf` **115**＋`i/-text` **33**＝**148**✓；`git ls-files -s` **148×100644** ✓。
+- **YAML 實跑解析**（pyyaml，`/tmp` 臨時安裝後即刪）：`ci.yml`（top keys `name`／`on`／`permissions`／`concurrency`／`jobs`；`on`→`True` 屬 YAML 1.1 慣例，GitHub Actions 以字串鍵解析，非缺陷）、`dependabot.yml`、2 個 issue template frontmatter（labels `bug`／`enhancement`、name/about 解析正確）——全數通過。
+- **anchor 複掃（新檔入庫後）**：40 md／403 候選連結／**0 斷鏈** ✓。
+- **community profile（default branch＝`master`）**：health **0%** 不變（master 未動——您裁決「只動 arena」；arena 側已齊備 README／SECURITY／CONTRIBUTING／PR template／issue templates，併入 master 後即達標）。
+- **`gh api repos/.../issues/templates` → 404**（該 REST 端點不存在；記此避免誤用；以 contents API 逐檔驗證為準）。
+- **`/tmp` 工作階段產物清理**（本輪執行；裁決之延伸類項）：刪除 `pre-repair-README.md`／`origin-README.md`（**各含個 Gmail 2 次**，改寫前 README 快照）、`pre-rewrite-log.txt`（改寫前 SHA/subject dump，同 `/tmp/sha-map.txt` 之類）、`dangling_1113b586.md`（本輪提取之懸垂 blob 檢視副本）、`ws_sha.txt`、`/tmp/rewrite`（340 MB；改寫後 clone，實測 **0** 個人 Gmail、身分全 noreply；與遠端 arena 完全冗餘）——/tmp 餘 **22 MB**。保留：`filterrepo/`（工具本體，如您日後指示改寫 master 備用）、`pre-repair-TRACKED_ASSETS.md` 及 `eol*.txt`／`all-paths.txt`／`d1205.txt`（清單類，無個人資料）、`bnb-noassets-*`（出處不明，未刪）、`arena-*`／`node-compile-cache`／`systemd-private-*`（平台所屬，未動）。
+- **tracked 148**；`git status` 乾淨；官方資產／src／tests／lockfile 零變更。

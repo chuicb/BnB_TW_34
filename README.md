@@ -419,3 +419,15 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **tracked：144→148**；官方資產／src／tests／lockfile **零變更**；表單與連結已隨提交同過 md anchor／LF／BOM 複掃（0 斷鏈）。
 - **歷史條目保留**：`#175`／`#176`／`#177` 各條目中「備份分支保留」為**歷史當時值**，不改；現況以本節為準（備份已依您指示刪除）。
 - **仍需您裁決／Settings 操作（不變）**：PVR 啟用（403）；Dependabot alerts 啟用（disabled）；wiki／projects 如未使用建議關閉（公共 wiki 攻擊面）；branch protection 是否已設（403，未知）；CoC 採用與否；arena→master 合併時機（您現指示不動 master）。
+
+## 現況（2026-12-14，`#177` 第七段：入庫後收尾覆驗＋`/tmp` 清理（read-only；docs-only））
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) `#177` 第七段與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-30`）。**本輪零 src／零 test 變更。**
+
+- **遠端覆驗（arena 分支，`b553233` 後）**：contents API 逐檔確認 4 個 community health 檔存在且大小與本地逐位一致 ✓。
+- **eol／mode 複核**：4 新檔 `check-attr` → `text=set`／`eol=lf`；全庫 `i/lf` **115**＋`i/-text` **33**＝**148**；modes 148×`100644` ✓。
+- **YAML 實跑解析**：`ci.yml`／`dependabot.yml`／2 個 issue template frontmatter 全解析（`on`→`True` 屬 YAML 1.1 慣例，GitHub Actions 為字串鍵，非缺陷）✓。
+- **md anchor 複掃**：40 md／403 候選連結／**0 斷鏈** ✓；present-tense `144` 殘留：**0**（全數歸位 148；剩餘皆歷史當時值）✓。
+- **community profile（default＝master）**：health **0%** 不變（master 不動，您裁決）；arena 側已齊備，併入後即達標。`issues/templates` REST 端點不存在（404，僅記錄）。
+- **`/tmp` 清理**：`pre-repair-README.md`／`origin-README.md`（各含個 Gmail ×2）、`pre-rewrite-log.txt`（改寫前 SHA/subject dump，同 `/tmp/sha-map.txt` 類）、`dangling_1113b586.md`、`ws_sha.txt`、**`/tmp/rewrite`（340 MB；改寫後 clone，實測 0 個人 Gmail、身分全 noreply，與遠端冗餘）**——/tmp 400+ MB → **22 MB**。保留：`filterrepo/`（`filter-repo` 工具，如您日後指示改寫 master 備用）、清單類 txt（無個人資料）、`bnb-noassets-*`（出處不明，未刪）、平台目錄（未動）。
+- **tracked 148**；工作樹乾淨；官方資產／src／tests／lockfile **零變更**。

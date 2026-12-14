@@ -1086,3 +1086,21 @@
 - **結論**：裁決已全數落地；coC／LICENSE／wiki／projects／branch protection／PVR／Dependabot／master 合併等**一切仍待您裁決**（詳 README `#177` 第六段「仍需您裁決」清單）。
 - **tracked 148**；`git status` 乾淨（本輪提交後）；`bun test` 未重跑（零碼變更；CI gate 重跑）。
 - run `49351043733`（`b553233`，2026-12-14）：in_progress → 完成後實查為 success（#177 第六段入庫後 CI 全綠；148 檔）。
+
+## 文件維護紀錄（2026-12-14 `#177` 第七段 — 入庫後收尾覆驗＋`/tmp` 清理（read-only 驗證；僅 arena 分支落文；docs-only））
+
+**觸發**：「繼續」——第六段入庫後全面覆驗、並按您裁決之精神清理 `/tmp` 個人資料／改寫前殘留。
+
+| 類別 | 查核 | 結果 |
+|---|---|---|
+| 未知 | **遠端 4 新檔存在性**（contents API，arena 分支） | sizes 3554／1378／848／487 與本地一致 ✓ |
+| 未知 | **`check-attr text eol`（4 新檔）** | 全 `text=set`／`eol=lf` ✓ |
+| 未知 | **全庫 eol 重新計數** | `i/lf` **115**＋`i/-text` **33**＝148 ✓；modes 148×`100644` ✓ |
+| 未知 | **YAML 實跑解析** | ci.yml／dependabot.yml／2 個 issue template frontmatter 全解析 ✓（`on`→`True` 為 YAML 1.1 慣例，非缺陷） |
+| 未知 | **md anchor 複掃**（新檔入庫後） | 40 md／403 候選／**0 斷鏈** ✓ |
+| 未知 | **community profile（default=master）** | **0%** 不變（master 不動——您裁決；arena 側齊備） |
+| 未知 | **issues/templates REST** | 404（端點不存在；僅記錄，勿再試） |
+| 有疑慮 | **`/tmp` 清理** | 刪：`pre-repair-README.md`／`origin-README.md`（各含個 Gmail ×2）、`pre-rewrite-log.txt`（改寫前 dump）、`dangling_1113b586.md`、`ws_sha.txt`、**`/tmp/rewrite`（340 MB；改寫後 clone，實測 0 個人 Gmail、身分全 noreply；與遠端冗餘）**；保留：`filterrepo/`（改寫 master 備用工具）、清單類 txt（無個人資料）、`bnb-noassets-*`（出處不明，未刪）、平台目錄（未動）——**/tmp 400+ MB → 22 MB** |
+| 未知 | **present-tense `144` 殘留掃描** | 全數歸位：剩餘 `144` 皆為歷史輪次當時值；現行值一致為 **148** ✓ |
+
+- **tracked 148**；`git status` 乾淨；官方資產／src／tests／lockfile **零變更**。
