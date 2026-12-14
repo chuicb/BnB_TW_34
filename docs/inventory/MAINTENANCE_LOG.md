@@ -831,4 +831,4 @@
 
 - **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證；Docker daemon 未實跑；無 LICENSE；官方營運資料為重建/示範；**git 歷史個 Gmail 未更動**——修復需使用者明確指示（`git filter-repo --mailmap` 換成 noreply＋force push），本輪僅記錄與建議；noreply 身分無個資疑慮。
 - **變更**：`docs/inventory/TRACKED_ASSETS.md`（A 段註＋生成方式註）、`docs/inventory/SUMMARY.md`（覆核列）、`README.md`（現況 `#171` 段＋兩處 142 口徑＋`.gitattributes` 條目註）、`docs/EXHAUSTIVE_INVENTORY.md`（索引兩處 141→142 註）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**新增 `F-20`**）、`server/README.md`（`#171` fresh-clone 段落）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）。**src／tests／二進位零變更**。
-- **CI**：commit → 推送後回填 run id。
+- **CI**：run `49291579213` **success**（HEAD `24574bd`，2026-12-14T12:58:05Z→13:00:39Z＝2m34s；type-check strict＋850 tests 全綠；唯一 annotation：Node.js 20 deprecation 警告（actions/checkout 被強制跑 Node 24，非錯誤））。
