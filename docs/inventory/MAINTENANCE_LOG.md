@@ -787,4 +787,4 @@
 
 - **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證（選地圖疑義之根本確認仍需使用者於實機點按）；Docker daemon 未實跑（沙箱無 docker；僅靜態對帳＋HEALTHCHECK 常數守門測試）；無 LICENSE；官方營運資料為重建/示範；「用途未經本倉庫獨立確認」清單（`DWK.dll`／`NDA.dll`／`NPA.dll`／`WFC.exe`／`mssogg.asi`／`Patcher.exe`）僅記錄可觀測特徵，**不宣稱其功能**。
 - **變更**：`docs/inventory/TRACKED_ASSETS.md`（**新增**，141 檔用途盤點）、`.gitattributes`（+3 規則）、README（`Map/*` 勘誤＋快速開始現行值＋`#169` 現況段＋稽核與盤點列表）、`docs/EXHAUSTIVE_INVENTORY.md`（分檔數 12→13＋結構＋目錄）、`docs/inventory/SUMMARY.md`（統計表 +1 列）、`docs/AUDIT_LOG.md`／`FINAL_AUDIT_REPORT.md`（現行值置換＋第二十輪降級）、`docs/inventory/F_CONCERNS_RESOLVED.md`（F-18）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）。**src／tests 零變更**。
-- **CI**：commit → 推送後回填 run id。
+- **CI**：run `49283246492` **success**（HEAD `7511f35`，2m36s created→updated；type-check strict＋850 tests 全綠）。
