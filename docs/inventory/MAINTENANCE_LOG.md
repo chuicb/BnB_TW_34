@@ -538,3 +538,13 @@
 - **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-9**（241 行／15 檔逐檔裁定；adminCli 1901 A→D 更正；歷史數字保留不動）。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#157`。
 - **CI**：commit `5eedb1e` → **CI run 49199498342 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
+
+## 文件維護紀錄（2026-12-05 `#158`）
+
+- **`#158` 第三十四輪 — DA:0 補測 Phase 237（`tests/da0_handler_arms.test.ts` 新增 4 例；全檔現 **185 例**；src 零變更）**
+  - Phase 237（4 例，white-box）：domino **head** 爆破臂（placed (5,3)、extend → head (6,3)、bomb 落在 head 格 → S→C 348 chainId 吻合；square.ts 506）；square 328 snapshot **內聯** DB fallback（`sp.charId` 白箱改為他合法 charId → find miss → `getCharacterById` hit → snapshot 含 2 筆 entry；231-233）；stale-cached board DELETE＋`maxWritesPerWindow=1` 先耗用 token → **靜默 return**（social.ts 1026）；同 fixture 之 POST＋`maxMemosPerWindow=1` → **S→C 309 u8 0 u8 0**（1028-1029）。
+  - **更正（本輪覆核）**：`square.ts` `770-771`（dominoId===0）→ **D**（738-741 size≥64 閘先行＋65-bound id scan，數學不可達）；`social.ts` `494` → **D**（`handleLeaveChannel`/close 同步清除提案 entry，單執行緒不可達，與既有 "Adjudicated, not tested" 註記一致）；`social.ts` `1026/1028-1029` 落測消化；`square.ts` `1029` → **C**（join 330 自我描述分歧注入不可構造；語義等價 inline twin 231-233 已覆蓋）。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **845 pass／0 fail／2,339,471 expects／15 檔**；coverage（lcov 重生、驗後刪）**99.08% line（25,395/25,632）／files＝44**；DA:0 **241 → 237 行／15 檔**（square 13→12、social 7→4）。
+- **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-10**（237 行／15 檔逐檔裁定；494/770-771 A→D、1029 A→C；歷史數字保留不動）。
+- **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#158`。
+- **CI**：commit `<pending>` → 推送後回填 run id。

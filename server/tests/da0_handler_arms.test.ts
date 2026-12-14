@@ -5049,3 +5049,129 @@ describe("Phase 236: DA:0 殘行白盒補測 II（server bootstrap / dispatch / 
   });
 
 });
+
+describe("Phase 237: DA:0 殘行白盒補測 III（domino head 爆破臂、board 二次 burst 閘、square DB 回退）", () => {
+  let t: TestServer;
+  beforeEach(async () => {
+    t = await startSrv();
+  });
+  afterEach(async () => {
+    await t.cleanup();
+  });
+
+  test("bomb detonating on a domino chain's HEAD tile ignites it via the head arm (square.ts 504-507)", async () => {
+    const a = await loginOneP(t.srv, "da0z_hm");
+    const sqA = await authSquare(t.srv, a.authKey, a.nickname);
+    const b = await loginOneP(t.srv, "da0z_hm2");
+    const sqB = await authSquare(t.srv, b.authKey, b.nickname);
+    const place = PacketWriter.withOpcode(375, 2);
+    place.u16(0); // client slotIdx (authoritative squareSlot used)
+    place.u8(5); // tileX
+    place.u8(3); // tileY
+    sqA.send(place);
+    const r346 = (await sqA.waitOpcode(346, 4000)).reader;
+    const chainId = r346.u32();
+    const ext = PacketWriter.withOpcode(376, 2);
+    ext.u16(0); // client slotIdx
+    ext.u32(chainId);
+    ext.u8(6); // tileX (+1 from head) -> dir 2
+    ext.u8(3); // tileY
+    sqA.send(ext);
+    await sqA.waitOpcode(347, 4000); // link recorded; head is now (6,3)
+    const bm = PacketWriter.withOpcode(369, 2);
+    bm.u16(0); // client slotIdx
+    bm.u32(9001); // clientBombId
+    bm.u8(3); // tileY
+    bm.u8(6); // tileX — the HEAD tile, not the origin (5,3)
+    bm.u8(0); // bombStyle
+    bm.u8(0); // flagsAndPower
+    sqA.send(bm);
+    await sqA.waitOpcode(340, 4000);
+    await sqB.waitOpcode(339, 5000);
+    const r348 = (await sqB.waitOpcode(348, 5000)).reader;
+    expect(r348.u16()).toBe(1); // exactly one ignited chain
+    expect(r348.u32()).toBe(chainId);
+    sqA.close();
+    sqB.close();
+  }, 15_000);
+
+  test("square snapshot entry whose session lost the character falls back to DB and is still emitted (inline fallback, square.ts 230-233; buildSquarePlayerPacket twin at 1029 not reachable)", async () => {
+    const a = await loginOneP(t.srv, "da0z_fb");
+    const sqA = await authSquare(t.srv, a.authKey, a.nickname);
+    const b = await loginOneP(t.srv, "da0z_fb2");
+    const sqB = await authSquare(t.srv, b.authKey, b.nickname);
+    await loginOneP(t.srv, "da0z_fbx"); // a third character that is NOT in any square slot
+    const xRow = t.srv.db.getCharacterByNickname("da0z_fbx")!;
+    const sessA = [...t.srv.world.sessions].find(
+      (s) => s.service === "square" && s.primary?.character.nickname === a.nickname,
+    )!;
+    t.srv.world.squarePlayers.get(sessA.squareSlot)!.charId = xRow.id; // find() misses, DB hits
+    sqB.send(PacketWriter.withOpcode(366, 2));
+    const r = (await sqB.waitOpcode(328, 4000)).reader;
+    expect(r.u16()).toBe(2); // both entries serialized (the fallback arm kept sessA's entry)
+    sqA.close();
+    sqB.close();
+  });
+
+  test("stale-cached board DELETE with an exhausted write window is silently dropped (social.ts 1024-1027)", async () => {
+    await t.cleanup();
+    t = await startSrv({ rateLimits: { maxWritesPerWindow: 1 } });
+    const master = await loginOneP(t.srv, "da0z_dm");
+    const chM = await authChannel(t.srv, master.authKey, master.nickname);
+    const mk = PacketWriter.withOpcode(342, 2);
+    mk.str(master.nickname);
+    mk.str("DA0ZDEL");
+    mk.str("intro");
+    mk.str("notice");
+    chM.send(mk);
+    const p296 = await chM.waitOpcode(296);
+    expect(p296.reader.u8()).toBe(1);
+    p296.reader.str();
+    const gid = p296.reader.u32();
+    const member = await loginOneP(t.srv, "da0z_db");
+    const chB = await authChannel(t.srv, member.authKey, member.nickname);
+    const memberChar = t.srv.db.getCharacterByNickname(member.nickname)!;
+    expect(t.srv.db.addGuildMemberDirect(gid, memberChar.id)).not.toBeNull(); // DB member; B's session cache stays stale (guild_id=0)
+    expect(t.srv.world.allowWriteBurst(memberChar.account_id)).toBe(true); // spend the only write token
+    const w = PacketWriter.withOpcode(338, 2);
+    w.u8(1); // action 1 = delete post
+    w.u32(gid);
+    w.u32(4242); // postId (never reached — burst gate fires first)
+    chB.send(w);
+    await expect(chB.waitOpcode(309, 600)).rejects.toThrow(); // silent drop, no S->C 309
+    chM.close();
+    chB.close();
+  });
+
+  test("stale-cached board POST with an exhausted memo window fails with S->C 309 u8 0 u8 0 (social.ts 1027-1030)", async () => {
+    await t.cleanup();
+    t = await startSrv({ rateLimits: { maxMemosPerWindow: 1 } });
+    const master = await loginOneP(t.srv, "da0z_pm");
+    const chM = await authChannel(t.srv, master.authKey, master.nickname);
+    const mk = PacketWriter.withOpcode(342, 2);
+    mk.str(master.nickname);
+    mk.str("DA0ZPOST");
+    mk.str("intro");
+    mk.str("notice");
+    chM.send(mk);
+    const p296 = await chM.waitOpcode(296);
+    expect(p296.reader.u8()).toBe(1);
+    p296.reader.str();
+    const gid = p296.reader.u32();
+    const member = await loginOneP(t.srv, "da0z_pb");
+    const chB = await authChannel(t.srv, member.authKey, member.nickname);
+    const memberChar = t.srv.db.getCharacterByNickname(member.nickname)!;
+    expect(t.srv.db.addGuildMemberDirect(gid, memberChar.id)).not.toBeNull(); // DB member; session cache stale
+    expect(t.srv.world.allowMemoBurst(memberChar.account_id)).toBe(true); // spend the only memo token
+    const w = PacketWriter.withOpcode(338, 2);
+    w.u8(0); // action 0 = post
+    w.u32(gid);
+    w.str("hello board");
+    chB.send(w);
+    const p309 = await chB.waitOpcode(309, 4000);
+    expect(p309.reader.u8()).toBe(0); // action echo
+    expect(p309.reader.u8()).toBe(0); // ok = false
+    chM.close();
+    chB.close();
+  });
+});

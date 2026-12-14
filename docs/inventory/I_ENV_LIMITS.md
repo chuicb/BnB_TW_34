@@ -353,3 +353,39 @@ CLI／socket／服務工具進入點與錯誤回呼；於本沙箱（無真實�
   13 中 adminCli 1851 三項**已落測消化**；補充第 10/12/14 與 11 之 social 494/1026/1028-1029、13 之 adminCli 1901
   （改列 D）、以及 II-4 既有各項**仍未落測**。
 - 本章**不**宣稱「DA:0 已清零」；現行 241 行已更新裁定如上；歷史數字（489/448/391/349/308/294/282/269）一律保留不動。
+
+### II-10. 現況更新（2026-12-05，`#158` Phase 237 實測）
+
+> 覆蓋率口徑隨補測演進（#157 241 行／15 檔 → 本輪實測）：DA:0 **237 行／15 檔（本輪實測）**；
+> 測試 **841 → 845 pass／0 fail**；expects **2,339,432 → 2,339,471**；15 檔；`tsc --noEmit` **0 錯誤**；
+> lcov **99.08% line（25,395/25,632）／files＝44**（驗後 `coverage/` 已刪）。src **零變更**（本輪
+> `tests/da0_handler_arms.test.ts` 新增 **4 例**；全檔現 **185 例**）。
+
+- **`square.ts` 13 → 12 行**：
+  - 已落測：`506`（**domino head 爆破臂**：先以 C→S 375 放鏈 (5,3)、C→S 376 延伸至 head=(6,3)，再以 C→S 369
+    炸彈引爆 **head 格** → `chain.startX !== tileX` 落到右運算元 → 鏈引爆，S→C 348 `chainId` 吻合）；
+    `253-254` 未動（D，現行 serializer 無法產生 >131,070 B entry）；`527`／`529-534` 未動（C）。
+  - **更正（本輪覆核，修正 II-8 誤列）**：`770-771`（`dominoId === 0` → SC 344(4)）**數學不可達**——上層
+    `world.squareDominoes.size >= MAX_DOMINO_CHAINS(64)` 閘（738-741，已覆蓋）先行返回，而 id 搜尋迴圈上界
+    為 65（`i <= MAX_DOMINO_CHAINS`），size < 64 時 65 個連續候選中至少 2 個空缺，`dominoId` 恆非 0 → **D 級**，
+    不列入 A 待補，測試不寫此臂（虛標不可）。
+  - 仍存：`1029`（`buildSquarePlayerPacket` 內聯 fallback）——**僅於 join 330 自我描述且 `session.players` 與
+    `sp.charId` 分歧時觸發**；join 序列化只描述加入者本人，分歧需在 register 與序列化之間注入 charId 替換，
+    單執行緒不可構造 → **C 級**（白盒成本過高）。語義等價的內聯 fallback（`handleSquareSyncRequest` 231-233，
+    S→C 328 snapshot）**已由本輪測試覆蓋**（mutation `sp.charId = <其他合法 charId>` → find miss → DB hit →
+    snapshot 仍含 2 筆 entry）。
+- **`social.ts` 7 → 4 行**：
+  - 已落測：`1026`（stale-cached 非成員、DB 實為成員之 board **DELETE**，`maxWritesPerWindow=1` 且先耗用唯一
+    write token → `allowWriteBurst` false → **靜默 return，無 S→C 309**）；`1028-1029`（同 fixture、**POST**，
+    `maxMemosPerWindow=1` 先耗用 memo token → **S→C 309 u8(0) u8(0)**）。
+  - **更正（本輪覆核，修正 II-8 誤列）**：`494`（couple reply，`proposer` 不在 active gameplay →
+    `prop.fromPlayerIdx` 回退）**結構不可達**——`handleLeaveChannel`（C→S 12）與 socket close 皆**同步**執行
+    `abortIncomingCoupleProposals`＋`clearOutboundSocialPending`，清空所有他方 session 上的外發提案 entry；
+    單執行緒下 B 的 `pendingProposals` entry 在 A 脫離 gameplay 的同一事件循環內即被刪除，reply 於到達 494
+    之前即返回 → **D 級**（與 tests 內既有 "Adjudicated, not tested" 註記一致）。`517`／`606`／`783` 沿用 II-8
+    （B／D／D）。
+- **其餘檔案**零變動（packArchive 18、packSubformats 16、spritePng 10、catalogs 1、game 2、login 6、router 1、
+  shop 2、udp 40、server 45、adminCli 4、makeMultisvr 36、smokeProbe 40）。
+- **合計 237 行／15 檔逐檔裁定完畢。** II-4 補充第 12 項（square 506 已落測；770-771 改 D；1029 改 C）與
+  第 11 項 social（1026/1028-1029 已落測；494 改 D）於本節結案；其餘項次不變。
+- 本章**不**宣稱「DA:0 已清零」；現行 237 行已更新裁定如上；歷史數字（489/448/391/349/308/294/282/269/241）一律保留不動。
