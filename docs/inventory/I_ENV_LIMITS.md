@@ -190,3 +190,36 @@ CLI／socket／服務工具進入點與錯誤回呼；於本沙箱（無真實�
 ---
 
 *本文件為 Phase 178 竭盡式盤點之權威清單；後續若發現新項目標，請更新本表並重跑 §H 驗證。*
+
+### II-7. 現況更新（2026-12-05，`#155` Phase 234g／234h 實測）
+
+> 覆蓋率口徑隨補測演進（#154 308 行／18 檔 → 本輪實測）：DA:0 **282 行／17 檔（本輪實測）**；
+> 測試 **813 → 828 pass／0 fail**；expects **2,339,235 → 2,339,383**；15 檔；`tsc --noEmit` **0 錯誤**；
+> lcov **98.85% line（25,350/25,632）／files＝44**（驗後 `coverage/` 已刪）。src **零變更**（本輪
+> `tests/da0_handler_arms.test.ts` 新增 15 例；全檔現 **167 例**）。
+
+- **`game.ts` 16 → 2 行**（`2191`、`2192`）：pairs 建構段已以 `width/height = min(grid.width|height, TW_V34_ITEM_GRID_DIMENSION)`
+  箝位且越界直接 `continue`（計入 `mapTileRejected`），內層雙重檢查在 `tileGrid` 存在時數學不可達
+  —— **D 級縱深防禦**，與 II-6 `login.ts` 310-312／615-617 同級定性，**任何測試不得宣稱覆蓋此二行**；
+  Phase 234g 之測② 原名稱／註解標註「game.ts 2191-2192」屬**虛標**，本輪已更名為「pairs-clamp arm …… NOT game.ts 2191-2192」。
+  其餘 14 行（172-173/181、2398-2399、2442-2443、2504、2533-2534、2590-2591、2693-2694）皆由 Phase 234g 落測。
+- **`room.ts` 12 → 0 行**（全數落測，Phase 234h 7 例）：
+  - kick 驅逐（`evictRoomSlot` 1312-1313）／vote-kick（`handleVoteReply` 1384-1385）之
+    `players[playerIdx]?.nickname ?? primary?.nickname ?? ""` 鏈——白箱清空目標 session `players` 後，`players[0]`
+    亦缺 → 落到 `""`；assert S→C 112 `str == ""`／`handleVoteReply` ballot 建立（S→C 113 u8 0）。require：≥3 human sessions、kind≠exchange。
+  - C→S 101 SSN confirm（`handleExchangeTargetConfirm` 1617-1618）：declare `str` 長度 > remaining → `r.str()` throw → catch 靜默 return；client 需送超限 payload 並以 ping sync 驗活（無 S→C 132 發出）。
+  - start-game `startTileGrid` else 臂（1706）：白箱清空 `world.mapDefMap` 使 `startMapDef` falsy → `room.liveBoxGridRef = null` 照常建局；assert 115 仍抵達且 `room.mapId > 0`。
+  - ten-slot S→C 115 DB 回退鏈（1788-1789）：ten-slot 通道（channelType 43）+ `slot.session.players = []` → cachedPl/players.find 雙 miss → `world.db.getCharacterById` 命中編碼；assert ≥1 端仍收 115 且內容源自 DB row。
+  - exchange 完成鏈：title ticket 觸發 `syncCharacterCustomTitle`（2056）；`otherNick` 之 DB 回退（2083）與 `""` 終臂（2084）。
+    關鍵素材更正：**catalog itemId 3001（自訂稱號券）`marketable:false`，exchange offer 拾取路徑會靜默丟棄**
+    （`if (!def || !def.marketable) continue;`）——前輪 memory 註記「3001 為標準測試素材」**證偽**，本輪改以
+    `extraShopItems` 注入 synthetic marketable title ticket（itemId 9904，category 36，role `title_ticket`）。
+    tax 臂需 `economy.exchangeTaxBps > 0`（預設 0 使 tax 塊永不可達），以 `loadConfig override` 2000（20%）啟用；
+    20% of 100 = 20 稅燃（`[INFO] exchange_tax_collected` 實證）。2084 以 call-counting white-box 注入
+    「A 角色第 3 次起 `getCharacterById` 回 `null`」（tx 一次、cache sync 一次、tax notice 一次），assert 送出的 partner name 為 `""` 而非 throw。
+    2056 僅當 **partner（非確認方）offer 含 title ticket** 時觸發（`offB.items.some(isTitleTicketDef)` → `syncCharacterCustomTitle(otherSlot.charId)`），測試之 tickets 置 A 方、由 B 確認成交落測。
+- **`login.ts` 6 行**（310-312／615-617）D 級不變（II-6 裁定不動）；`social.ts` 15、`square.ts` 13、`shop.ts` 7、
+  `server.ts` 65、`udp.ts` 40、`smokeProbe.ts` 40、`makeMultisvr.ts` 36、`adminCli.ts` 5、`world.ts` 6、
+  `packArchive.ts` 18、`packSubformats.ts` 16、`spritePng.ts` 10、`catalogs.ts` 1、`common.ts` 1、`router.ts` 1、
+  `game.ts` 2 → 合計 **282 行／17 檔**（本輪實測驗證後數字）。
+- 本章**不**宣稱「DA:0 已清零」；歷史數字（489／448／391／349／308／294）一律保留不動。

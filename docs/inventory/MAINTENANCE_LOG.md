@@ -507,3 +507,15 @@
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **813 pass／0 fail／2,339,235 expects／15 檔**；coverage（lcov 重生、驗後刪）**98.80% line（25,324/25,632）／files＝44**；DA:0 **391 → 349 → 308 行／18 檔**（−141：login 61→6［310-312／615-617 為數學/結構不可達 D 級，如實列於 `I_ENV_LIMITS.md` §II-6］、lobby 10→0、game 16 不變、room 12 不變）。
 - **號次註記**：`#149`／`#150` 撞號史保留（未改寫）；本輪編號 `#154`（`#153` 為前一輪）。
 - **CI**：commit `d58d619` → **CI run 49192259693 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
+
+## 文件維護紀錄（2026-12-05 `#155`）
+
+- **`#155` 第三十一輪 — DA:0 補測 Phase 234g／234h（`tests/da0_handler_arms.test.ts` 全 white-box；src 零變更）**：
+  - Phase 234g（8 例）：ground-item tracker 滿員驅逐最舊 101→探針回繞取首個空 slot 1（S→C 172 objId=1，非 250，實測修正）；brick reward 越界拒絕於 pairs-clamp 段（`mapTileRejected` 遞增；名稱已標明 **NOT** game.ts 2191-2192）；settle slots 截斷 < 5（kind:0 placeholders，2398-2399）；slot 指向已刪角色（kind:0，2442-2443）；Kart coupleNutral coupleLosePoints（2504）；captain-mode 無 recorded captain kill→最高擊殺回退（2533-2534）；settle 清除 pending matchForceReturnTimer（2590-2591）；ten-slot prepare-room DB 字元回退（game.ts 2693-2694）。
+  - Phase 234h（7 例）：kick 空目標名稱（room.ts 1312-1313）；vote-kick 空目標名稱＋ballot 建立（1384-1385）；C→S 101 SSN 宣告長度超限吞包（1617-1618）；start-game mapDefMap 清空→`startTileGrid` else 臂（1706）；ten-slot S→C 115 players 清空→DB 字元回退（1788-1789）；exchange 完成：partner 端 title ticket → `syncCharacterCustomTitle`（2056）＋ ExLucciTax otherNick DB 回退 str==DB nickname（2083）；DB row 白箱缺失→partner name==""（2084）。
+- **修正（Phase 234g 測② 撤標）**：原名稱／註解宣稱覆蓋「game.ts 2191-2192」屬**虛標**；2191/2192 為 pairs-clamp 之下層重複防線＝D 級數學不可達。測試已更名，**2191-2192 不再被任何測試宣稱覆蓋**。
+- **素材更正（feeds future rounds）**：catalog itemId **3001（自訂稱號券）`marketable:false`**，exchange offer 路徑靜默丟棄（`marketable` 檢查）；白箱測改以 `extraShopItems` 注入 synthetic marketable title ticket（itemId **9904**，category 36，role `title_ticket`）觸發 `isTitleTicketDef`。前輪 memory「3001 標準素材」已證偽。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **828 pass／0 fail／2,339,383 expects／15 檔**；coverage（lcov 重生、驗後刪）**98.85% line（25,350/25,632）／files＝44**；DA:0 **308 → 294 → 282 行／17 檔**（−26：game 14、room 12→0；`room.ts` 達 **1,536/1,536 行全覆蓋**；`game.ts` 餘 2191/2192 D 級）。
+- **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-7**（實測數字與 2191-2192／3001 兩項裁定；歷史數字 489/448/391/349/308/294 保留不動）。
+- **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#155`。
+- **CI**：commit `<待回填>` → CI run `<待回填>`（待 CI 綠後回填）。

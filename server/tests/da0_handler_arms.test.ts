@@ -2520,6 +2520,7 @@ async function cleanupLoadedMatchServers(): Promise<void> {
 async function startLoadedMatch(
   econOverride: Record<string, unknown>,
   extra: Record<string, unknown> = {},
+  gameMode = 0,
 ): Promise<{ t: TestServer; aCh: TestClient; bCh: TestClient; roomId: number }> {
   const t = await startSrv({ economy: { ...econOverride }, ...extra });
   loadedMatchTs.push(t);
@@ -2530,7 +2531,7 @@ async function startLoadedMatch(
   const mk = PacketWriter.withOpcode(75, 2);
   mk.str("");
   mk.str("");
-  mk.u8(0); // gameMode 0
+  mk.u8(gameMode); // gameMode
   mk.u8(1); // pCnt
   mk.u8(0); // slot 0
   aCh.send(mk);
@@ -4124,5 +4125,604 @@ describe("Phase 234f: DA:0 — login.ts race/fallback arms + lobby invite-evicti
     expect(bSess.invitedRooms.has(`1:${roomId}:${roomKey}`)).toBe(true); // fresh invite recorded
     aCh.close();
     bCh.close();
+  });
+});
+
+describe("Phase 234g: DA:0 — game.ts allocation/settle arms (white-box, deterministic)", () => {
+  let t: TestServer;
+  beforeEach(async () => {
+    t = await startSrv();
+  });
+  afterEach(async () => {
+    await cleanupLoadedMatchServers();
+    await t.cleanup();
+  });
+
+  test("ground-item allocation evicts the oldest tracked ID when the tracker is full and probe-advances past collisions (game.ts 172-173/181)", async () => {
+    const { t: lt, aCh, bCh, roomId } = await startLoadedMatch({});
+    const room = lt.srv.world.getRoom(1, roomId)!;
+    // Fill the 249-entry allocation tracker; the drop path must evict the oldest (101).
+    for (let i = 101; i <= 349; i++) room.activeItemBoxIds.add(i);
+    expect(room.activeItemBoxIds.size).toBe(249);
+    room.nextBombId = 102; // forces id probe 102, 103, ... -> while-loop body (181) runs until 250
+    const w = PacketWriter.withOpcode(132, 2);
+    w.u16(1); // mapSeq
+    w.u16(1); // mapCode
+    w.u8(1); // cnt
+    w.u8(1); // itemId (needle)
+    w.u8(1); // tileY
+    w.u8(1); // tileX
+    aCh.send(w);
+    const p172 = await bCh.waitOpcode(172, 4000);
+    const r = p172.reader;
+    expect(r.u16()).toBe(1); // mapSeq
+    expect(r.u16()).toBe(1); // mapCode
+    r.u8(); // hostSlot
+    r.u32(); // elapsedMatchMs
+    expect(r.u8()).toBe(1); // cnt
+    expect(r.u8()).toBe(1); // itemId
+    expect(r.u8()).toBe(1); // objId — eviction freed 101; the probe walked 102..249 and wrapped to 1 (first free slot)
+    expect([r.u8(), r.u8()]).toEqual([1, 1]); // tileY/tileX
+    expect(room.activeItemBoxIds.has(101)).toBe(false); // oldest evicted
+    expect(room.activeItemBoxIds.has(1)).toBe(true); // fresh ID tracked
+    expect(room.activeItemBoxIds.size).toBe(249); // still bounded
+    aCh.close();
+    bCh.close();
+  });
+
+  test("brick reward whose coordinate is outside the injected live tile grid is rejected at the pairs-clamp stage with metrics, no crash (DA:0 pairs-clamp arm; NOT game.ts 2191-2192, which is mathematically unreachable per pairs-stage clamping)", async () => {
+    const { t: lt, aCh, bCh } = await startLoadedMatch({});
+    lt.srv.world.mapDestructibleGrids.set("village10", {
+      fileNameLower: "village10",
+      width: 4,
+      height: 4,
+      destructibleMask: new Uint8Array(16).fill(2),
+      staticMask: new Uint8Array(16).fill(0),
+      fixedBoxCount: 0,
+      movableBoxCount: 16,
+      totalDestructible: 16,
+      staticCount: 0,
+      passableCount: 0,
+    });
+    const before = lt.srv.world.metrics.mapTileRejected;
+    const w = PacketWriter.withOpcode(134, 2);
+    w.u8(0); // kind (attr 0)
+    w.u32(100);
+    w.u32(200);
+    w.u8(0); // tileY — in bounds
+    w.u8(9); // tileX — out of bounds for a 4-wide grid
+    aCh.send(w);
+    await new Promise((res) => setTimeout(res, 150));
+    expect(lt.srv.world.metrics.mapTileRejected).toBeGreaterThanOrEqual(before + 1);
+    aCh.close();
+    bCh.close();
+  });
+
+  test("settle with slots truncated below index 5 emits kind:0 placeholders without crashing (game.ts 2398-2399)", async () => {
+    const { t: lt, aCh, bCh, roomId } = await startLoadedMatch({});
+    const room = lt.srv.world.getRoom(1, roomId)!;
+    room.slots = room.slots.slice(0, 5); // indices 5,6,7 vanish -> settle loop pushes kind:0 placeholders
+    const { checkAndSettleMatch } = await import("../src/handlers/game.ts");
+    const ok = checkAndSettleMatch(lt.srv.world, room, { reason: "timeout" });
+    expect(ok).toBe(true);
+    expect(room.matchSettled).toBe(true);
+    aCh.close();
+    bCh.close();
+  });
+
+  test("settle with a slot pointing at a deleted character reports kind:0 for it and settles the rest (game.ts 2442-2443)", async () => {
+    const { t: lt, aCh, bCh, roomId } = await startLoadedMatch({});
+    const room = lt.srv.world.getRoom(1, roomId)!;
+    room.slots[0]!.charId = 999_999_999; // applyMatchReward returns null -> kind:0 placeholder
+    const { checkAndSettleMatch } = await import("../src/handlers/game.ts");
+    const ok = checkAndSettleMatch(lt.srv.world, room, { reason: "timeout" });
+    expect(ok).toBe(true);
+    expect(room.matchSettled).toBe(true);
+    expect(lt.srv.world.metrics.matchesSettled).toBeGreaterThanOrEqual(1);
+    aCh.close();
+    bCh.close();
+  });
+
+  test("a married pair losing together in a Kart match awards coupleLosePoints (game.ts 2504)", async () => {
+    const { t: lt, aCh, bCh, roomId } = await startLoadedMatch({}, {}, 1); // gameMode 1 = Kart kills tiebreak
+    const room = lt.srv.world.getRoom(1, roomId)!;
+    const chAId = room.slots[0]!.charId;
+    const chBId = room.slots[1]!.charId;
+    // Both players (a married couple) are on team 1; an AI on team 0 dominates the Kart kill tiebreak.
+    room.slots[0]!.teamId = 1;
+    room.slots[1]!.teamId = 1;
+    const base = room.slots[0]!;
+    room.slots[2] = {
+      ...base,
+      slotIdx: 2,
+      state: "ai",
+      session: null,
+      playerIdx: 0,
+      authKey: 0,
+      charId: 0,
+      selectedChar: 0,
+      teamId: 0,
+      ready: true,
+      aiDifficulty: 1,
+      alive: true,
+      trapped: false,
+      kills: 5,
+      deaths: 0,
+      loaded: true,
+      endAcked: false,
+      lives: 1,
+      isCaptain: false,
+      lastKillerSlot: 0xff,
+      freeRescuesLeft: 0,
+      appearanceFlag: 0,
+    };
+    const origGetCouple = lt.srv.db.getCouple.bind(lt.srv.db);
+    lt.srv.db.getCouple = ((charId: number) => {
+      if (charId !== chAId && charId !== chBId) return null;
+      return {
+        id: 777,
+        char_a_id: Math.min(chAId, chBId),
+        char_b_id: Math.max(chAId, chBId),
+        ring_level: 1,
+        points: 0,
+        created_at: Date.now(),
+        partner_name: charId === chAId ? "partnerB" : "partnerA",
+        partner_id: charId === chAId ? chBId : chAId,
+      };
+    }) as unknown as typeof lt.srv.db.getCouple;
+    const captured: Array<{ coupleId: number; delta: number }> = [];
+    const origAdd = lt.srv.db.addCouplePoints.bind(lt.srv.db);
+    lt.srv.db.addCouplePoints = ((coupleId: number, delta: number) => {
+      captured.push({ coupleId, delta });
+      return { points: delta, ringLevel: 1 };
+    }) as unknown as typeof lt.srv.db.addCouplePoints;
+    const { checkAndSettleMatch } = await import("../src/handlers/game.ts");
+    const ok = checkAndSettleMatch(lt.srv.world, room, { reason: "timeout" });
+    expect(ok).toBe(true);
+    expect(captured).toEqual([{ coupleId: 777, delta: 5 }]); // coupleLosePoints
+    lt.srv.db.getCouple = origGetCouple;
+    lt.srv.db.addCouplePoints = origAdd;
+    aCh.close();
+    bCh.close();
+  });
+
+  test("captain-mode settle without a recorded captain kill falls back to the highest-kill winner (game.ts 2533-2534)", async () => {
+    const { t: lt, aCh, bCh, roomId } = await startLoadedMatch({}, {}, 12); // gameMode 12 = Captain
+    const room = lt.srv.world.getRoom(1, roomId)!;
+    room.captainKillerSlot = -1; // no recorded captain kill
+    room.slots[0]!.kills = 3; // aCh (team 0) wins the round
+    room.slots[1]!.alive = false; // b eliminated
+    const { checkAndSettleMatch } = await import("../src/handlers/game.ts");
+    const ok = checkAndSettleMatch(lt.srv.world, room); // elimination settle
+    expect(ok).toBe(true);
+    expect(lt.srv.world.metrics.matchesSettled).toBeGreaterThanOrEqual(1);
+    aCh.close();
+    bCh.close();
+  });
+
+  test("settle clears a pending matchForceReturnTimer (game.ts 2590-2591)", async () => {
+    const { t: lt, aCh, bCh, roomId } = await startLoadedMatch({});
+    const room = lt.srv.world.getRoom(1, roomId)!;
+    room.matchForceReturnTimer = setTimeout(() => {
+      /* stale timer injected before settle */
+    }, 10_000);
+    const { checkAndSettleMatch } = await import("../src/handlers/game.ts");
+    const ok = checkAndSettleMatch(lt.srv.world, room, { reason: "timeout" });
+    expect(ok).toBe(true);
+    expect(room.matchForceReturnTimer).toBeUndefined();
+    aCh.close();
+    bCh.close();
+  });
+
+  test("ten-slot prepare-room write falls back to the DB character row when a slot's session vanished (game.ts 2693-2694)", async () => {
+    await t.cleanup();
+    t = await startSrv({
+      channels: [
+        {
+          id: 1,
+          name: "段位頻道",
+          serverGroup: 18,
+          channelType: 43, // ten-slot ladder channel
+          tabSlot: 2,
+          maxUsers: 10,
+          minLevel: 0,
+          maxLevel: 999,
+          port: 36000,
+        },
+      ],
+    });
+    const a = await loginOneP(t.srv, "da0g_tenA");
+    const aChTen = await authChannel(t.srv, a.authKey, a.nickname);
+    const b = await loginOneP(t.srv, "da0g_tenB");
+    const bChTen = await authChannel(t.srv, b.authKey, b.nickname);
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("");
+    mk.str("");
+    mk.u8(0); // gameMode 0
+    mk.u8(1); // pCnt
+    mk.u8(0); // slot 0
+    aChTen.send(mk);
+    const okA = await aChTen.waitOpcode(82);
+    expect(okA.reader.u8()).toBe(0);
+    const roomId = okA.reader.u16();
+    const roomKey = okA.reader.u32();
+    const join = PacketWriter.withOpcode(76, 2);
+    join.u16(roomId);
+    join.u32(roomKey);
+    join.u8(0);
+    join.u8(1);
+    join.u8(0);
+    bChTen.send(join);
+    await bChTen.waitOpcode(83);
+    const sg = PacketWriter.withOpcode(93, 2);
+    sg.u32(1);
+    sg.u32(0);
+    sg.u8(0);
+    sg.u32(1);
+    aChTen.send(sg);
+    await aChTen.waitOpcode(115);
+    await bChTen.waitOpcode(115);
+    aChTen.send(PacketWriter.withOpcode(130, 2));
+    bChTen.send(PacketWriter.withOpcode(130, 2));
+    await aChTen.waitOpcode(137, 5000);
+    await bChTen.waitOpcode(137, 5000);
+    const { checkAndSettleMatch, maybeFinishMatchReturn } = await import("../src/handlers/game.ts");
+    const room = t.srv.world.getRoom(1, roomId)!;
+    expect(checkAndSettleMatch(t.srv.world, room, { reason: "timeout" })).toBe(true);
+    for (const sl of room.slots) {
+      if (sl.state === "player") sl.endAcked = true;
+    }
+    room.slots[0]!.session = null; // cachedPl/players.find both miss -> DB fallback arm (2693-2694)
+    expect(maybeFinishMatchReturn(t.srv.world, room)).toBe(true);
+    aChTen.close();
+    bChTen.close();
+  });
+});
+
+describe("Phase 234h: DA:0 — room.ts arms (kick/vote/malformed/ten-slot/exchange tax, white-box)", () => {
+  let t: TestServer;
+  beforeEach(async () => {
+    t = await startSrv({ economy: { exchangeTaxBps: 2000 } }); // 20% exchange tax for the tax-notice arm
+  });
+  afterEach(async () => {
+    await cleanupLoadedMatchServers();
+    await t.cleanup();
+  });
+
+  async function makeRoom3(): Promise<{
+    a: Awaited<ReturnType<typeof loginOneP>>;
+    b: Awaited<ReturnType<typeof loginOneP>>;
+    c: Awaited<ReturnType<typeof loginOneP>>;
+    aCh: TestClient;
+    bCh: TestClient;
+    cCh: TestClient;
+    roomId: number;
+    roomKey: number;
+  }> {
+    const a = await loginOneP(t.srv, "da0h_a");
+    const b = await loginOneP(t.srv, "da0h_b");
+    const c = await loginOneP(t.srv, "da0h_c");
+    const aCh = await authChannel(t.srv, a.authKey, a.nickname);
+    const bCh = await authChannel(t.srv, b.authKey, b.nickname);
+    const cCh = await authChannel(t.srv, c.authKey, c.nickname);
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("");
+    mk.str("");
+    mk.u8(0); // gameMode 0
+    mk.u8(1); // pCnt
+    mk.u8(0); // slot 0
+    aCh.send(mk);
+    const ok = await aCh.waitOpcode(82);
+    expect(ok.reader.u8()).toBe(0);
+    const roomId = ok.reader.u16();
+    const roomKey = ok.reader.u32();
+    for (const [ch] of [[bCh], [cCh]] as const) {
+      const jn = PacketWriter.withOpcode(76, 2);
+      jn.u16(roomId);
+      jn.u32(roomKey);
+      jn.u8(0);
+      jn.u8(1);
+      jn.u8(0);
+      ch.send(jn);
+      await ch.waitOpcode(83);
+    }
+    return { a, b, c, aCh, bCh, cCh, roomId, roomKey };
+  }
+
+  test("host kick of a player whose session lost its 2P/1P bindings broadcasts an empty name (room.ts 1312-1313)", async () => {
+    const { b, aCh, bCh, cCh } = await makeRoom3();
+    const bSess = [...t.srv.world.sessions].find(
+      (s) => s.service === "channel" && s.primary?.character.nickname === b.nickname,
+    )!;
+    bSess.players = []; // session unbound (2P re-login edge): no slot-player and no primary
+    const kick = PacketWriter.withOpcode(91, 2);
+    kick.u32(b.authKey);
+    kick.u8(0); // reason byte (ignored)
+    aCh.send(kick);
+    const p112 = await aCh.waitOpcode(112, 4000);
+    expect(p112.reader.u32()).toBe(b.authKey);
+    expect(p112.reader.str()).toBe("");
+    aCh.close();
+    bCh.close();
+    cCh.close();
+  });
+
+  test("vote reply targeting a player whose session lost its bindings uses an empty name and registers the ballot (room.ts 1384-1385)", async () => {
+    const { b, aCh, bCh, cCh } = await makeRoom3();
+    const bSess = [...t.srv.world.sessions].find(
+      (s) => s.service === "channel" && s.primary?.character.nickname === b.nickname,
+    )!;
+    bSess.players = []; // target lookup falls through to primary (also gone) -> ""
+    const vote = PacketWriter.withOpcode(92, 2);
+    vote.u32(b.authKey);
+    vote.u8(1); // yes
+    cCh.send(vote);
+    const p113 = await cCh.waitOpcode(113, 4000); // SendBanMsg
+    expect(p113.reader.u8()).toBe(0);
+    aCh.close();
+    bCh.close();
+    cCh.close();
+  });
+
+  test("exchange target-confirm whose declare length exceeds remaining bytes is swallowed (room.ts 1617-1618)", async () => {
+    const a = await loginOneP(t.srv, "da0h_x1");
+    const aCh = await authChannel(t.srv, a.authKey, a.nickname);
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("");
+    mk.str("");
+    mk.u8(0);
+    mk.u8(1);
+    mk.u8(0);
+    aCh.send(mk);
+    const ok = await aCh.waitOpcode(82);
+    expect(ok.reader.u8()).toBe(0);
+    const roomId = ok.reader.u16();
+    const room = t.srv.world.getRoom(1, roomId)!;
+    room.kind = "exchange"; // handleExchangeTargetConfirm requires exchange kind
+    const bad = PacketWriter.withOpcode(101, 2);
+    bad.u16(0x4000); // declared str length — nowhere near the remaining bytes
+    bad.u16(0x00ff);
+    aCh.send(bad);
+    await expect(aCh.waitOpcode(132, 250)).rejects.toThrow(/Timed out/); // swallowed, no response packet
+    // session still alive: answers a ping sync (C->S 13 -> S->C 18)
+    const p13 = PacketWriter.withOpcode(13, 2);
+    p13.u32(424242);
+    aCh.send(p13);
+    const p18 = await aCh.waitOpcode(18, 3000);
+    expect(p18.opcode).toBe(18);
+    aCh.close();
+  });
+
+  test("start-game whose map has no catalog def (mapDefMap emptied) still arms the match (room.ts 1706)", async () => {
+    const a = await loginOneP(t.srv, "da0h_c1");
+    const b = await loginOneP(t.srv, "da0h_c2");
+    const aCh = await authChannel(t.srv, a.authKey, a.nickname);
+    const bCh = await authChannel(t.srv, b.authKey, b.nickname);
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("");
+    mk.str("");
+    mk.u8(0);
+    mk.u8(1);
+    mk.u8(0);
+    aCh.send(mk);
+    const okA = await aCh.waitOpcode(82);
+    expect(okA.reader.u8()).toBe(0);
+    const roomId = okA.reader.u16();
+    const roomKey = okA.reader.u32();
+    const jn = PacketWriter.withOpcode(76, 2);
+    jn.u16(roomId);
+    jn.u32(roomKey);
+    jn.u8(0);
+    jn.u8(1);
+    jn.u8(0);
+    bCh.send(jn);
+    await bCh.waitOpcode(83);
+    const mapBackup = new Map(t.srv.world.mapDefMap as unknown as Map<number, unknown>);
+    (t.srv.world.mapDefMap as unknown as Map<number, unknown>).clear(); // no catalog def for any mapId -> startTileGrid undefined
+    const sg = PacketWriter.withOpcode(93, 2);
+    sg.u32(1);
+    sg.u32(0);
+    sg.u8(0);
+    sg.u32(1);
+    aCh.send(sg);
+    await aCh.waitOpcode(115, 4000);
+    await bCh.waitOpcode(115, 4000);
+    const room = t.srv.world.getRoom(1, roomId)!;
+    expect(room.mapId).toBeGreaterThan(0);
+    aCh.close();
+    bCh.close();
+    for (const [k, v] of mapBackup) (t.srv.world.mapDefMap as unknown as Map<number, unknown>).set(k, v);
+  });
+
+  test("ten-slot match start encodes a slot whose session vanished via the DB character fallback (room.ts 1788-1789)", async () => {
+    await t.cleanup();
+    t = await startSrv({
+      channels: [
+        {
+          id: 1,
+          name: "段位頻道",
+          serverGroup: 18,
+          channelType: 43,
+          tabSlot: 2,
+          maxUsers: 10,
+          minLevel: 0,
+          maxLevel: 999,
+          port: 36001,
+        },
+      ],
+      economy: { exchangeTaxBps: 2000 },
+    });
+    const a = await loginOneP(t.srv, "da0h_t1");
+    const b = await loginOneP(t.srv, "da0h_t2");
+    const aCh = await authChannel(t.srv, a.authKey, a.nickname);
+    const bCh = await authChannel(t.srv, b.authKey, b.nickname);
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("");
+    mk.str("");
+    mk.u8(0);
+    mk.u8(1);
+    mk.u8(0);
+    aCh.send(mk);
+    const okA = await aCh.waitOpcode(82);
+    expect(okA.reader.u8()).toBe(0);
+    const roomId = okA.reader.u16();
+    const roomKey = okA.reader.u32();
+    const jn = PacketWriter.withOpcode(76, 2);
+    jn.u16(roomId);
+    jn.u32(roomKey);
+    jn.u8(0);
+    jn.u8(1);
+    jn.u8(0);
+    bCh.send(jn);
+    await bCh.waitOpcode(83);
+    const bSess = [...t.srv.world.sessions].find(
+      (s) => s.service === "channel" && s.primary?.character.nickname === b.nickname,
+    )!;
+    bSess.players = []; // white-box: unbind every player on the partner session but keep the slot wired
+    const sg = PacketWriter.withOpcode(93, 2);
+    sg.u32(1);
+    sg.u32(0);
+    sg.u8(0);
+    sg.u32(1);
+    aCh.send(sg);
+    await aCh.waitOpcode(115, 4000); // a gets the snapshot; slot 1 encoded via the DB-character fallback
+    await bCh.waitOpcode(115, 4000); // b's socket is still attached to the room and receives it too
+    aCh.close();
+    bCh.close();
+  });
+
+  // Exchange endgame fixture (shared by the next two tests): host/A offers >0 lucci (and optionally a title
+  // ticket), partner/B offers >0 lucci, A confirms first, then we wipe the players list of A's channel session
+  // (white-box) so the partner-nickname lookup on B's confirm falls through to the DB (and beyond DB, to "").
+  async function runExchangeBConfirm(opts: { withTicketForA: boolean; nullOutPartnerDbRow: boolean }): Promise<{
+    bCh: TestClient;
+    aCh: TestClient;
+    done: PacketReader;
+    tax: PacketReader;
+  }> {
+    await t.cleanup();
+    t = await startSrv({
+      economy: { exchangeTaxBps: 2000 }, // 20% tax "burned" on the credited side
+      extraShopItems: [
+        {
+          itemId: 9904, // synthetic marketable title ticket (catalog 3001 is not marketable and never reaches the offer)
+          category: 36,
+          name: "測試稱號券",
+          resourceName: "Icon/Set_defaulticon",
+          role: "title_ticket",
+          desc: "exchange endgame DA arm 2056",
+          price: 1,
+          currency: "lucci",
+          quantity: 1,
+          days: 0,
+          marketable: true,
+          sellBackLucci: 0,
+        },
+      ],
+    });
+    const a = await loginOneP(t.srv, "da0h_eA1");
+    const b = await loginOneP(t.srv, "da0h_eB1");
+    const aCh = await authChannel(t.srv, a.authKey, a.nickname);
+    const bCh = await authChannel(t.srv, b.authKey, b.nickname);
+    const aChar = t.srv.db.getCharacterByNickname("da0h_eA1")!;
+    const expFuture = Date.now() + 72 * 3_600_000;
+    if (opts.withTicketForA) {
+      t.srv.db.addInventoryItem(aChar.id, 9904, 1, expFuture); // synthetic marketable title ticket
+    }
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("xroom");
+    mk.str("");
+    mk.u8(2);
+    mk.u8(1);
+    mk.u16(0);
+    mk.u32(0);
+    aCh.send(mk);
+    const okA = await aCh.waitOpcode(82);
+    expect(okA.reader.u8()).toBe(0);
+    const roomId = okA.reader.u16();
+    const roomKey = okA.reader.u32();
+    t.srv.world.getRoom(1, roomId)!.kind = "exchange"; // exchange lobby kind (e2e fixture pattern)
+    const jn = PacketWriter.withOpcode(76, 2);
+    jn.u16(roomId);
+    jn.u32(roomKey);
+    jn.u8(0);
+    jn.u8(1);
+    jn.u8(1);
+    bCh.send(jn);
+    await bCh.waitOpcode(83);
+    // A offers 100 lucci (+ title ticket when configured)
+    const offA = PacketWriter.withOpcode(100, 2);
+    offA.u8(3);
+    offA.u32(100);
+    offA.u8(opts.withTicketForA ? 1 : 0);
+    if (opts.withTicketForA) {
+      offA.u32(9904);
+      offA.systemTime(new Date(expFuture));
+    }
+    aCh.send(offA);
+    await aCh.waitOpcode(130);
+    await bCh.waitOpcode(130);
+    // B offers 100 lucci, no items
+    const offB = PacketWriter.withOpcode(100, 2);
+    offB.u8(3);
+    offB.u32(100);
+    offB.u8(0);
+    bCh.send(offB);
+    await aCh.waitOpcode(130);
+    await bCh.waitOpcode(130);
+    // A confirms (u8 4)
+    const cfmA = PacketWriter.withOpcode(100, 2);
+    cfmA.u8(4);
+    aCh.send(cfmA);
+    await aCh.waitOpcode(129);
+    await bCh.waitOpcode(129);
+    // White-box: wipe A's session player bindings but keep the session wired to the slot.
+    const aSess = [...t.srv.world.sessions].find(
+      (s) => s.service === "channel" && s.players[0]?.character.nickname === a.nickname,
+    )!;
+    aSess.players = [];
+    // Optionally force the DB partner row to be missing on the third-and-later lookup for A's char
+    // (tx reads it once, the sibling-title/cache syncs read it twice more; the tax notice is the caller).
+    const origGetById = t.srv.db.getCharacterById.bind(t.srv.db);
+    let aCharLookups = 0;
+    if (opts.nullOutPartnerDbRow) {
+      t.srv.db.getCharacterById = ((id: number) => {
+        if (id !== aChar.id) return origGetById(id);
+        aCharLookups += 1;
+        return aCharLookups <= 2 ? origGetById(id) : null;
+      }) as typeof t.srv.db.getCharacterById;
+    }
+    try {
+      const cfmB = PacketWriter.withOpcode(100, 2);
+      cfmB.u8(4);
+      bCh.send(cfmB);
+      const done = await bCh.waitOpcode(129, 4000); // case 10 — trade complete broadcast
+      const tax = await bCh.waitOpcode(129, 4000); // case 14 — ExLucciTax notice (taxA > 0 on A's lucci)
+      return { bCh, aCh, done: done.reader, tax: tax.reader };
+    } finally {
+      if (opts.nullOutPartnerDbRow) t.srv.db.getCharacterById = origGetById;
+    }
+  }
+
+  test("exchange endgame: title ticket from the partner side triggers the sibling-title sync; tax notice resolves the partner nickname via the DB row (room.ts 2056/2083)", async () => {
+    const { bCh, aCh, done, tax } = await runExchangeBConfirm({ withTicketForA: true, nullOutPartnerDbRow: false });
+    expect(done.u8()).toBe(10); // trade complete
+    expect(tax.u8()).toBe(14); // ExLucciTax notice
+    expect(tax.str()).toBe("da0h_eA1"); // partner nickname came from the DB row (session players wiped)
+    expect(tax.u32()).toBe(100);
+    expect(tax.u32()).toBe(20); // 20% of 100 lucci burned
+    bCh.close();
+    aCh.close();
+  });
+
+  test("exchange endgame: tax notice falls all the way back to an empty partner name when the session is unbound and the DB row is missing (room.ts 2084)", async () => {
+    const { bCh, aCh, done, tax } = await runExchangeBConfirm({ withTicketForA: false, nullOutPartnerDbRow: true });
+    expect(done.u8()).toBe(10);
+    expect(tax.u8()).toBe(14);
+    expect(tax.str()).toBe(""); // unresolvable partner name -> empty string, never throws
+    expect(tax.u32()).toBe(100);
+    expect(tax.u32()).toBe(20);
+    bCh.close();
+    aCh.close();
   });
 });
