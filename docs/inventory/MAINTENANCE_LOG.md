@@ -983,3 +983,5 @@
 
 - **誠實聲明**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；Dependabot 未觸發；`master` 仍含改寫前 `bd30d9b`（**未指示，不擅自改寫**）；GitHub 仍快取改寫前 SHA 連結；private vulnerability reporting 未啟用（`#175` 403，需您於 Settings → Security 啟用）；LICENSE 維持無。
 - **變更**：`docs/inventory/MAINTENANCE_LOG.md`（本條目）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**F-25**）、`docs/inventory/TRACKED_ASSETS.md`（§C 2 處記載值更新＋新增 §I）、`docs/inventory/SUMMARY.md`（+`#176` 列）、`README.md`／`server/README.md`（`#176` 現況段／段落）。**src／tests／二進位零變更；歷史數字／CI run id 不動。**
+- **CI**：run `49327140161` **success**（HEAD `dbce1f6`，2026-12-14T15:51:32Z→15:54:00Z＝2m28s；build-and-test 全綠；唯一 annotation：Node.js 20 deprecation 警告，非錯誤）。
+- **CI 續（#176 收尾時補記）**：docs-only 回填 commit 本身不再遞迴回填（`c132c7d` 先例）；其 CI run 仍 watch 確認 success 為準。
