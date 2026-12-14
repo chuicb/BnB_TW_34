@@ -858,3 +858,4 @@
 - **誠實聲明**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑（Dockerfile／compose／healthcheck 僅靜態覆核＋e2e 常數守衛）；無 LICENSE；git 歷史個 Gmail 未改寫（**需使用者明確指示**）；Dependabot 未實測、首次 PR 依週期觸發；CI `bun audit` 的「有漏洞時 fail」路徑僅以本地 fixture 實證，**未於線上真實失敗過**。
 - **變更**：`.github/workflows/ci.yml`（+`Audit dependencies` 步驟）、`.github/dependabot.yml`（**新增**）、`README.md`（`#172` 現況段）、`server/README.md`（`#172` 段落）、`docs/inventory/SUMMARY.md`（+`CI 供應鏈閘` 列）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**F-21**）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）。**src／tests／二進位零變更。**
 - **CI**：run `49296110325` **success**（HEAD `9edc545`，2026-12-14T13:22:06Z→13:24:46Z＝2m40s；含新 `Audit dependencies` 步驟線上首次實跑 ✓；type-check strict＋850 tests 全綠；唯一 annotation：Node.js 20 deprecation 警告，非錯誤）。
+- **CI 續（#172 收尾時補記）**：docs-only 回填 commit `87095da` → run `49296681903` **success**（HEAD `87095da`，2026-12-14T13:25:08Z→13:27:47Z＝2m39s）。#172 於 `87095da` 正式閉環；本回填 commit 本身不再遞迴回填（`c132c7d` 先例；其 run 仍 watch 確認 success）。
