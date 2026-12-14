@@ -17,5 +17,6 @@
 | Markdown 表格偏差 | **0** | repo-wide pipe 審計 |
 | `as any` / `@ts-ignore` / TODO | **0** | src 與 tests 全文 |
 | 寫死的憑證/金鑰/密碼 | **0** | 全文掃描 |
+| 追蹤檔案用途裁定（`#169`） | **141 / 141** | 根目錄 39 檔逐一用途＋SHA-256 見 [`TRACKED_ASSETS.md`](./TRACKED_ASSETS.md)；141 檔全 mode `100644`、0 執行位元、0 零位元組；`git fsck` exit 0 |
 
 ---

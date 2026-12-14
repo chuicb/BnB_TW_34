@@ -762,3 +762,29 @@
 - **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證；Docker daemon 未實跑（僅 Dockerfile/compose/CI 靜態對帳＋HEALTHCHECK 常數守門測試）；無 LICENSE；`CxUni*.fft` 重複內容組為官方套件事實，未動。
 - **變更**：`server/README.md`（錨點修復＋`extraMaps[]` 欄位語意區塊）、`server/src/data/externalConfig.ts`（註解）、`server/tests/e2e_server.test.ts`（Phase 123 延伸 Docker HEALTHCHECK 漂移守門）、`docs/inventory/F_CONCERNS_RESOLVED.md`（F-17）、README／server README／`docs/EXHAUSTIVE_INVENTORY.md`／`docs/SERVER_AUDIT.md`／`docs/inventory/SUMMARY.md`（現行值）。
 - **CI**：run `49278396015` **success**（HEAD `c57f50f`，2m35s；type-check strict＋850 tests 全綠）。
+
+## 文件維護紀錄（2026-12-05 `#169` — 第十九輪：追蹤檔案用途盤點（零引用官方二進位裁定）＋`.gitattributes` 補齊＋現行值文件勘誤（零 src／零 tests 變更））
+
+**使用者指示（第十九度）**：「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分；竭盡所能把它們全都徹底弄清楚並仔細實作完整；完畢後再確認是否真的完整且無誤無疑慮並做整理。」
+
+**本輪方法（全新實跑；新角度）**：從「文件指路人→檔案存在」反查為「**追蹤的每個檔案各自是什麼**」——`git ls-files` 全量 141 檔逐檔用途裁定；並重跑前輪四類機器掃描（全綠、零變更）。**本輪 src／tests 零變更。**
+
+| 類別 | 掃描／查核 | 結果 |
+|---|---|---|
+| 未知 | **8 個零引用官方客戶端二進位**（`DWK.dll`／`Mss32.dll`／`NDA.dll`／`NPA.dll`／`WFC.exe`／`dbghelp.dll`／`ijl15.dll`／`mssogg.asi`，全庫 0 提及；先前所有輪次未曾裁定） | **全數裁定**（`strings -e l` PE 版本資源＋`CA.exe.c` 交叉引用）：`Mss32.dll`＝Miles Sound System 7.0s ©1991-2006 RAD Game Tools、`ijl15.dll`＝Intel JPEG Library ©1998-2001 Intel、`dbghelp.dll`＝Microsoft Corporation（Windows 除錯輔助庫）——已證實；`DWK.dll`（僅 `InstallDWK`/`UninstallDWK` 間接關聯）／`NDA.dll`（NDA 1.0.0.1 ©2002，CompanyName 空白）／`NPA.dll`（MSAA ©2002）／`WFC.exe`（MSAA，無版本資源值）／`mssogg.asi`（【推定】Miles OGG 外掛，無版本字串）／`Patcher.exe`（版本資源鍵存在、值無法區分 `NewPatcher.exe` 職責）——**無證據者明確標「不臆測」**；完整 39 根目錄檔案用途＋SHA-256 見新檔 `docs/inventory/TRACKED_ASSETS.md`（含 `nm.bik`＝開場 Bink 影片、`CharTE`/`EmoTE`＝角色／表情貼圖包、`multisvr.ssd` 9 處引用等已證實項） |
+| 未知 | `git ls-files -s` 模式／零位元組／執行位元；`git fsck`；`Fx.idd.zip` 完整性 | 141 檔全 mode `100644`；0 執行位元；0 零位元組；`git fsck` **exit 0**；`python zipfile.testzip()` **PASS**（entry `Fx.idd` 113,797,734 B） |
+| 硬編碼 | 文件記載尺寸（`CharTE.idd`／`Fx.idd.zip`／`CxUni*.fft`×4／`d3dx9_30.dll`） | **全數吻合**（58,602,212／55,842,724／2,949,107×4／2,388,176 B）；`CxUni.fft`≡`CxUniGulim.fft`、`CxUniBold.fft`≡`CxUniGulimBold.fft`（sha256 完全一致，`#168` 記錄之官方同內容異名） |
+| 缺失未實作 | **`.gitattributes` 未宣告三類追蹤文字檔** | **新發現並修復**：`*.sql`／`*.example`／`.dockerignore` 補 `text eol=lf`（此前全庫 3 個追蹤檔無行尾宣告；Windows `core.autocrlf=true` 可能引入 CRLF，`.env.example` 值尾 `\r` 有解析風險）；修復後 141 檔全數被涵蓋；repo 內文字檔 **0 CR 位元組** |
+| 缺失未實作 | **README 目錄結構宣稱 `Map/*` 入庫** | 實際 **0 個 Map 檔追蹤**。**修復**：註明不入庫（官方客戶端自備；`Fx.idd.zip` 內含 `Fx.idd`） |
+| 有疑慮 | **現行值文件漂移**（fresh clone 指引） | **新發現並修復**：README 快速開始 `bun test` 仍寫「736 pass／2,338,804 expects（第二十輪）」→ 同步 `#168` 現行值（**850 pass／2,339,686 expects**）；`FINAL_AUDIT_REPORT.md`／`docs/AUDIT_LOG.md` 兩處「現行值（2026-12-13 第二十輪）」降級為「上一現值參考（保留不動）」，置入 `#168` 現行值（歷史數字不動） |
+| 缺失未實作 | `Map/*` 圖素 | 仍不入庫（官方客戶端自備；`Fx.idd` 僅供進入地圖時裝入 `Map/` 圖素，**清單繪製不依賴**——`#167` 根因分析）；運算子如需可自行自 `Fx.idd.zip` 解壓（README 記載） |
+| 觀察 | docs 中路徑引用核對 | 1,057 處 `src/`／`tests/`／`server/` 路徑引用全量核對——僅 3 類既知（`server/config.json` 使用者本機 gitignored、`src/metrics.ts` 已於 `#168` 記錄勘誤、`tests/crypto.test.ts` 舊計畫已刪除項），**0 個未解釋缺失引用**；`metrics` 定義現於 `src/state/world.ts`（44 `# TYPE` ✓） |
+| 觀察 | 索引重複定義 | `schema.sql`（19）與 `database.ts`（5）索引 2 組內容完全相同（`idx_characters_exp_wins`／`idx_guilds_points`，皆 `IF NOT EXISTS`）——刻意雙保險（legacy DB upgrade），非缺陷，**不 churn** |
+| 有疑慮 | Docker／CI／compose | `oven/bun:1.4.5-slim` pin tag；CI action 全 pin commit SHA、`contents: read`、frozen lockfile；compose 非 root／read_only／cap_drop ALL——**0 新發現** |
+| 未知 | md 連結＋錨點（本輪新文件加入後重掃） | **0 斷鏈**（`#169` 新增 TRACKED_ASSETS.md 後 34→35 檔；數字見 README `#168` 戳記更新） |
+
+**驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test --coverage --coverage-reporter=lcov` → **850 pass／0 fail／2,339,686 expects／15 檔**（167.6 s）；lcov **99.08% line（25,440/25,676）／files＝44**；`DA:0` **236 行／15 檔**（`server.ts` 44；其餘逐檔分佈與 `#167`/`#168` 一致：adminCli 4／catalogs 1／game 2／login 6／makeMultisvr 36／packArchive 18／packSubformats 16／router 1／shop 2／smokeProbe 40／social 4／spritePng 10／square 12／udp 40——`#166` 同記 236／server.ts 44；`#167`/`#168` 的 237／server.ts 45 為當時插樁落點，236↔237 為插樁邊界取整差，**不改寫歷史**）；`coverage/` 驗後即刪；`bun audit` **0 漏洞**（28 packages）；`git fsck` exit 0；src **37,882 行／45 檔**（零變更）；test LOC **62,099**（零變更）。
+
+- **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證（選地圖疑義之根本確認仍需使用者於實機點按）；Docker daemon 未實跑（沙箱無 docker；僅靜態對帳＋HEALTHCHECK 常數守門測試）；無 LICENSE；官方營運資料為重建/示範；「用途未經本倉庫獨立確認」清單（`DWK.dll`／`NDA.dll`／`NPA.dll`／`WFC.exe`／`mssogg.asi`／`Patcher.exe`）僅記錄可觀測特徵，**不宣稱其功能**。
+- **變更**：`docs/inventory/TRACKED_ASSETS.md`（**新增**，141 檔用途盤點）、`.gitattributes`（+3 規則）、README（`Map/*` 勘誤＋快速開始現行值＋`#169` 現況段＋稽核與盤點列表）、`docs/EXHAUSTIVE_INVENTORY.md`（分檔數 12→13＋結構＋目錄）、`docs/inventory/SUMMARY.md`（統計表 +1 列）、`docs/AUDIT_LOG.md`／`FINAL_AUDIT_REPORT.md`（現行值置換＋第二十輪降級）、`docs/inventory/F_CONCERNS_RESOLVED.md`（F-18）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）。**src／tests 零變更**。
+- **CI**：commit → 推送後回填 run id。

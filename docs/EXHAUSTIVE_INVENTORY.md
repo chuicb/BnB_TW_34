@@ -11,9 +11,10 @@
 >   `18850`-`18854`／`18870`-`18874`：probe `030005a6`→`030002b3`、`login_udp.port_mismatch` advisory 正確觸發／靜默、SIGTERM 乾淨停機、臨時 DB 已刪）為 `#152` 當時記錄，第六輪未重跑實機冒煙。
 > - **逐輪稽核紀錄**：`docs/AUDIT_LOG.md`（索引；§A＝`FINAL_AUDIT_REPORT.md` 戳記／§B＝`packets/09` 現行數值覆核戳記／§C＝
 >   `SERVER_AUDIT.md` 再驗段；Phase 166 → `#152`／第七十四輪，最新在各節最上）。
-> - **本文件結構**（2026-12-12 拆分為本索引＋ `docs/inventory/` 12 個分檔）：
+> - **本文件結構**（2026-12-12 拆分為本索引＋ `docs/inventory/` 13 個分檔）：
 >   - 現行值速覽與更新紀錄 → [`inventory/MAINTENANCE_LOG.md`](./inventory/MAINTENANCE_LOG.md)（`#147`–`#152`，最新在上方）
 >   - 歷史沿革（2026-12-10 原始盤點背景）→ [`inventory/HISTORY.md`](./inventory/HISTORY.md)
+>   - 追蹤檔案用途盤點（141 檔逐一裁定＋根目錄官方資產 SHA-256；`#169` 新增）→ [`inventory/TRACKED_ASSETS.md`](./inventory/TRACKED_ASSETS.md)
 >   - 統計總覽 → [`inventory/SUMMARY.md`](./inventory/SUMMARY.md)
 >   - 盤點分類 → §A（靜默 NO-OP）＝[`inventory/A_NOOP_OPCODES.md`](./inventory/A_NOOP_OPCODES.md)／§B（文件列但不發送）
 >     ＝[`inventory/B_SC_NOT_SENT.md`](./inventory/B_SC_NOT_SENT.md)／§C（缺失／刻意）
@@ -31,6 +32,7 @@
 
 - [文件維護紀錄（`#147`–`#152`，最新在上方）](./inventory/MAINTENANCE_LOG.md)
 - [歷史沿革（2026-12-10 原始盤點背景）](./inventory/HISTORY.md)
+- [追蹤檔案用途盤點（141 檔逐一裁定＋根目錄官方資產 SHA-256）](./inventory/TRACKED_ASSETS.md)
 - [統計總覽](./inventory/SUMMARY.md)
 - [A. 靜默 NO-OP 之 C→S opcode（33 個）— 全部有文件或註解理由](./inventory/A_NOOP_OPCODES.md)
 - [B. 文件有列、伺服器刻意不發送之 S→C opcode（127 個）](./inventory/B_SC_NOT_SENT.md)

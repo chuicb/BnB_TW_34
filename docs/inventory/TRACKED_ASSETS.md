@@ -1,0 +1,124 @@
+# 追蹤檔案用途盤點（`#169`，2026-12-05）
+
+> 先前所有文件核對只證明「文件提到的檔案存在」；本檔補齊反向證明：**追蹤的 141 個檔案各自是什麼、為何追蹤**。
+> 生成方式（`#169` 全新實跑）：`git ls-files -s`（141 檔全 mode `100644`；0 執行位元、0 零位元組）＋ `sha256sum` ＋ PE 版本資源字串（`strings -e l`）＋ `CA.exe.c` 交叉引用 ＋ 文件尺寸核對。
+> **本專案不產生、不修改任何官方二進位**；下表裁定僅依倉庫內可驗證證據，凡無證據者明確標示「不臆測」。
+
+## A. 機器實證（`#169`）
+
+- `git ls-files -s`：**141 檔全數 mode 100644**；0 執行位元；0 零位元組；`git fsck` **exit 0**。
+- `Fx.idd.zip` 完整性：`python zipfile.testzip()` → **PASS**（單一 entry `Fx.idd`，解壓後 113,797,734 B）。
+- `CxUni.fft`≡`CxUniGulim.fft`、`CxUniBold.fft`≡`CxUniGulimBold.fft`（sha256 完全一致；官方套件同內容異名，不刪不改——`#168` 記錄）。
+- 文件記載尺寸核對全數吻合：`CharTE.idd` 58,602,212 B／`Fx.idd.zip` 55,842,724 B／`CxUni*.fft` 2,949,107 B ×4／`d3dx9_30.dll` 2,388,176 B。
+- `Cx*.fft` 內部字形與授權條款未經本倉庫獨立驗證（見下表【間接】列）。
+
+## B. 根目錄 39 檔用途裁定
+
+| 檔案 | 大小 | 用途裁定（證據） |
+|---|---:|---|
+| `CA.exe` | 5,244,882 B | **【已證實】**TW v34 官方客戶端本體（`sub_*` 逆向基準；全庫 849 處引用）。本專案不修改、不產生 |
+| `CA.exe.c` | 反編譯參考碼 | **【已證實】**IDA Hex-Rays v9.5.0.261026 反編譯輸出——逆向證據主文件（286 處 docs／src／tests 引用） |
+| `CharTE.idd` | 58,602,212 B | **【已證實】**角色貼圖包。`CA.exe.c:104913` 註冊 `ObjectTable/CharTEObjectTable`；`CA.exe.c:489230` 以 `sub_6FD940` 驗證 `CharTE` 存在；文件記載尺寸全數吻合 |
+| `CharTE.idx` | 187,784 B | **【已證實】**CharTE 索引（同上證據鏈） |
+| `EmoTE.idd` | 86,922,520 B | **【已證實】**表情貼圖包。`CA.exe.c:104912` `ObjectTable/EmoTEObjectTable`；`CA.exe.c:489231` `EmoTE` 驗證；docs 尺寸吻合 |
+| `EmoTE.idx` | 157,672 B | **【已證實】**EmoTE 索引（同上證據鏈） |
+| `Fx.idx` | 206,159 B | **【已證實】**特效／圖像 pack 索引。`export-asset`/`check-config` 校驗對象；`Fx:Attr/ItemAttr` 表來源（11 筆官方未附事件圖示為官方事實，見 `E_CONFIG_DATA_GAPS` row 8） |
+| `Fx.idd.zip` | 55,842,724 B | **【已證實】**Fx pack（zip 單一 entry `Fx.idd` 113,797,734 B；`#169` 以 `python zipfile.testzip()` 完整性 PASS；文件記載尺寸吻合） |
+| `CxDefault.fft` | 278,144 B | **【間接】**Nexon BnB 預設點陣字型（Cx*.fft 字族其一）；本倉庫無獨立證據驗證內部字形與授權條款 |
+| `CxUni.fft` | 2,949,107 B | **【間接】**Nexon Uni 字型；與 `CxUniGulim.fft` **sha256 完全一致**（官方套件同內容異名事實，`#168` 記錄） |
+| `CxUniGulim.fft` | 2,949,107 B | **【間接】**同上（≡ CxUni.fft） |
+| `CxUniBold.fft` | 2,949,107 B | **【間接】**Nexon Uni Bold 字型；≡ `CxUniGulimBold.fft`（同內容異名） |
+| `CxUniGulimBold.fft` | 2,949,107 B | **【間接】**同上（≡ CxUniBold.fft） |
+| `csysstr.ssd` | 82,481 B | **【已證實】**官方系統字串資產（`CA.exe.c` 1 處引用；伺服器 `BNB_ASSETS_DIR` 預設掛載之一；`server/README` 與 `check-config` 涵蓋） |
+| `filterstr.ssd` | 173 B | **【已證實】**官方過濾字串資產（`CA.exe.c` 1 處引用；同上掛載） |
+| `fxdynimginfo.ssd` | 166 B | **【間接】**動態圖像資訊（`CA.exe.c` 2 處引用；同上掛載） |
+| `multisvr.ssd` | 74 B | **【已證實】**多伺服器清單資產（`CA.exe.c` 9 處引用；伺服器 `C→S 0` 熱同步來源、`S→C 1` 由 runtime config 再生；`makeMultisvr` 工具可重建本機版） |
+| `binkw32.dll` | 358,963 B | **【版本資源】**Bink and Smacker 1.5J，©1994-2002 RAD Game Tools, Inc.；`CA.exe.c:490656/490662` 自 System/Windows 目錄載入；開場動畫 `nm.bik` 播放器 |
+| `nm.bik` | 445,876 B | **【已證實】**開場 Bink 影片（`CA.exe.c:168181` `BinkOpen("nm.bik", 0)`＋`BinkOpenDirectSound`） |
+| `d3dx9_30.dll` | 2,388,176 B | **【版本資源】**Microsoft Corporation（DirectX 9 D3DX，檔名 `d3dx9_30`＝DirectX SDK 2005/2006 系列）；文件記載尺寸吻合 |
+| `Mss32.dll` | 381,952 B | **【版本資源】**Miles Sound System 7.0s，©1991-2006 RAD Game Tools, Inc.（版本字串明確含 `Miles Sound System`） |
+| `mssogg.asi` | 99,840 B | **【推定】**`.asi`＝Miles Sound System 外掛架構（與 `Mss32.dll` 同族）；`mssogg` 命名慣例對應 OGG Vorbis 外掛；**本體無任何可辨識版本字串——推定非證實** |
+| `ijl15.dll` | 352,256 B | **【版本資源】**Intel JPEG Library，©1998-2001 Intel Corporation |
+| `dbghelp.dll` | 1,038,848 B | **【版本資源】**Microsoft Corporation（Windows 除錯輔助庫；含 `SOFTWARE\Microsoft\Windows NT\CurrentVersion\Hotfix` 字串） |
+| `GameGuard.des` | 276,673 B | **【版本資源】**INCA Internet Co., Ltd.，GameGuard，2000-2008；`CA.exe.c:519026` 註冊機碼 `SOFTWARE\INCAInternet\nProtectGameGuard\Update`；`server/README` 記載客戶端啟動探測；本倉庫不散布客戶端、不繞過反作弊 |
+| `DWK.dll` | 49,152 B | **【間接】**`CA.exe.c` 有 `InstallDWK`/`UninstallDWK` 呼叫點（如 194618／195226／534316 行）；**本體無版本資源、全名與確切功能未經本倉庫獨立確認——不臆測** |
+| `NDA.dll` | 102,400 B | **【版本資源】**VS_VERSION_INFO：`NDA` 1.0.0.1，©2002，**CompanyName 空白**；確切功能未經本倉庫獨立確認——不臆測 |
+| `NPA.dll` | 286,720 B | **【版本資源】**`Copyright (C) 2002`；內嵌 MSAA（`IAccessible`）UI 元件特徵；確切功能未經本倉庫獨立確認——不臆測 |
+| `nmco3.dll` | 319,488 B | **【版本資源】**Nexon，"NexonMessenger Dynamic Link Library"，©2004；`docs/packets/09_SERVER_ARCHITECTURE_NOTES.md`：Nexon Messenger 為獨立外部行程通訊，非核心遊戲 TCP 協定；`server/README` 記載客戶端啟動探測 |
+| `NMCOSrv.exe` | 761,856 B | **【版本資源】**Nexon，"NexonMessenger Core"，©2004；`server/README` 記載客戶端啟動探測 NMCOSrv.exe／nmco3.dll；非本伺服器協定的一部分 |
+| `WFC.exe` | 225,280 B | **【特徵僅】**內嵌 MSAA（`IAccessible`）UI 元件特徵字串；無版本資源值；用途未經本倉庫獨立確認——不臆測 |
+| `Patcher.exe` | 2,334,720 B | **【部分】**VS_VERSION_INFO 鍵存在（`ProductName`／`FileDescription` 等）；Nexon 更新體系成員（對照 `NewPatcher.exe`）；與 `NewPatcher.exe` 的職責分工無倉庫內直接證據——不臆測 |
+| `NewPatcher.exe` | 712,704 B | **【版本資源】**Nexon Corporation ©2005，產品 `NGLC_Nexon`（"Nexon Game Launcher"，內部名 `NGLC_Nexon.exe`）；`CA.exe.c` 7 處引用；`Patcher.exe` 的父行程／啟動器角色無直接證據，不臆測 |
+| `README.md` | 本倉庫文件 | **【倉庫自有】**繁中說明（目錄結構／快速開始／歷輪現況／誠實聲明） |
+| `PACKET_PROTOCOL.md` | 本倉庫文件 | **【倉庫自有】**封包協定總表（C→S 235／S→C 332 口徑） |
+| `FINAL_AUDIT_REPORT.md` | 本倉庫文件 | **【倉庫自有】**Phase 176／177 稽核總報告主體（逐輪戳記移至 `docs/AUDIT_LOG.md` §A） |
+| `.gitignore` | 本倉庫設定 | **【倉庫自有】**忽略規則（`/Fx.idd`、`server/config.json`、`coverage/` 等） |
+| `.gitattributes` | 本倉庫設定 | **【倉庫自有】**行尾／二進位宣告（`#169` 補齊 `*.sql`／`*.example`／`.dockerignore` LF 宣告） |
+| `.editorconfig` | 本倉庫設定 | **【倉庫自有】**編輯器一致性（LF／UTF-8／2 空格） |
+
+## C. 完整 SHA-256（根目錄 39 檔）
+
+```
+f11287744a295710554eb480e221963443e6dd76002c7414a1e57d2eb7b0b14f  CA.exe
+78786f2acc1a0fb887e5d9c229558f0257b58ead9b8fb22ffbc1c753b3eab2b3  CA.exe.c
+43266e92321d546c6512a3df37db86b5b99487f31aa1057198b915121da98e42  CharTE.idd
+a50710813e59ddba14e51348517f6d0f8a34e3be4a5dbb0ad01ffc2cee02bace  CharTE.idx
+df0b51231f2884a0421a4e9f2e74a02d4e8407940ab2695e3f3698e01f3cd29d  EmoTE.idd
+8bbbd055f469a039c43910157041e90b7dc7314e9c8d4577e116d1fb0201a8f4  EmoTE.idx
+6908c82f101b8e1e6f9fbc7daf731648aa9e97f4aafa567ba7fdb108f8a24f19  Fx.idx
+c8aee9bf23e338d7d114b2633ba8850b38ae180c27e10e9ec2be58a974f75241  Fx.idd.zip
+8e957031e2e7827de0bf071ca9ffe0550105bb3f75011160d23afe6f43cd81b0  CxDefault.fft
+b878dcf9cfdf95c9d49faa941dccac27f14a568dacb485c02fcbe8ab79b58e82  CxUni.fft
+b878dcf9cfdf95c9d49faa941dccac27f14a568dacb485c02fcbe8ab79b58e82  CxUniGulim.fft
+e5b2077211e3ec219919514a9dbe3a243ca550f2ccd66c929435bce1f0bd4840  CxUniBold.fft
+e5b2077211e3ec219919514a9dbe3a243ca550f2ccd66c929435bce1f0bd4840  CxUniGulimBold.fft
+791955204189af1f9b61a1fb15e0c110dd9b90acafd7330fa892c07a25d0a975  csysstr.ssd
+14ebc9792c94096cc4101a73eab2f6f67db80256b364e9fe13020e8dfd2e3ef0  filterstr.ssd
+510f9fce0c68e6607acfb64f481cf93b2ad0ca8df5b9b84a32eb9b88c59bbfb3  fxdynimginfo.ssd
+268d32282fb1c4823ff344b06be61ec2b4f9c5062dea0546c595f4ed125f538d  multisvr.ssd
+892a51c4056efcb22297a3b44a3491e3f5888f28b08ed1b17030f24acffedb44  binkw32.dll
+d42f9a126dcb27831c9adec7bbaf2251b75574b0d9664cf9c822ddd9cc09f33b  nm.bik
+5edeed79f2359527a55b8189cfa8b9b121cd608d44eead905a0f3436938ad532  d3dx9_30.dll
+5cafd1f6910e6eddaacf6b33cc42ea93e2835e61dc9cb91c6f8aca79f6a02e9b  Mss32.dll
+6e9189f85f7049e4b5475d597a89039d516c2682bf7dc04b6003c5cebbae10f4  mssogg.asi
+41d37bfb0a39017497e0aa373dc01f71ac9c5046c75f7cd269bee52112a5f3a1  ijl15.dll
+72877fb0af03745e2a78414ddaa05f1871703ad4c0d16d43d4ae62971ff52f0b  dbghelp.dll
+39e3337aa4713d9d8c691ef4bd3b28e37f61d104df93709fdcf42dc2a68834d3  GameGuard.des
+9a0ca695977270208ec37ef67db248341a85a6c1d2801d37e20025a4131d60c0  DWK.dll
+c88ace56c1c8ae81c8f5f84cba01209dec8f3b19dbaa343657a8cbdadf6881e4  NDA.dll
+dfe0cf5f7eedc9a76deb1456ab8a3bdea1331ede86053895043f5531237598d7  NPA.dll
+2a05a1c5ea954af63a1047a1d3e7750216bc43d843bf57f8247cc43b4e48c27b  nmco3.dll
+986804e6cb2766726af25bd59b38d8fe1309812f51ca24ab713f5c6fd1ec6700  NMCOSrv.exe
+f6c695636ac68ce48ce7436e741c68c6eecf24f0d574a2b610e4426bea38adac  WFC.exe
+594fa43f962e9bd1f661f8488d105dbc4aa2e9dc11a8295838afbe7fed9b24c1  Patcher.exe
+08a1d08ea0bdb79dffa83302647f7ebc79e8aa14d890ca4ab7695431e6f18b4c  NewPatcher.exe
+abf33a5141f8ac558aad360e44733f34308f08cba341c58c5015a5661198bcb7  README.md
+4e0c99c12b511f3660c1bb5ba992423dac9c0ce493da5df8c57b49628130f7f0  PACKET_PROTOCOL.md
+a306324162c8307b00c494edd1894568bd2af97fb0d5c9b7959fbfde16525211  FINAL_AUDIT_REPORT.md
+b629567a418e374e5d79fbbd78c805a644afe515a2ef5dd8fb284090b37b3cf5  .gitignore
+9b3fda03d7589215e0d1904ecdfedc5791bf02e27719631d4972dcddebe7155c  .gitattributes
+f5b251297d36f483e33aedf591b35c19809093bcce665a148225afb9ea56f83d  .editorconfig
+```
+
+其餘 102 檔（`server/` 71、`docs/` 30、`.github/workflows/ci.yml` 1）合計 6,095,308 B，為倉庫自有源碼／測試／文件／CI，完整性由 git 內容定址保證（`git fsck` exit 0）；如需複核：
+
+```bash
+git ls-files -z | xargs -0 sha256sum
+```
+
+## D. 「用途未經本倉庫獨立確認」檔案（不臆測原則）
+
+以下官方客戶端隨附檔案在倉庫內**無直接證據**證明其確切功能；僅記錄可觀測特徵，不下未經證據支持的結論：
+
+- `DWK.dll`——`InstallDWK`/`UninstallDWK` 呼叫點存在；本體無版本資源。
+- `NDA.dll`——版本資源 `NDA` 1.0.0.1（©2002），`CompanyName` 空白。
+- `NPA.dll`——MSAA UI 元件特徵（©2002）。
+- `WFC.exe`——MSAA UI 元件特徵；無版本資源值。
+- `mssogg.asi`——僅【推定】為 Miles OGG 外掛（無版本字串）。
+- `Patcher.exe`——版本資源鍵存在但值無法區分與 `NewPatcher.exe` 之職責分工。
+
+以上皆為官方客戶端運行期隨附檔案；本專案**不修改、不依賴、不重新散布**它們，亦不宣稱其功能。對實機行為有疑義時，以使用者本機官方客戶端安裝目錄中的同名檔案 `sha256sum` 比對為準（本表 B/C 節即為比對基準）。
+
+## E. 法律與散布
+
+根目錄官方客戶端二進位／資產僅為逆向與互通性研究目的追蹤於本倉庫；重新散布前請自行評估當地法律（無 LICENSE；見 README「現況與限制」）。

@@ -177,3 +177,11 @@
 - **`catalogs.ts` 行號漂移勘誤**：`#167` 起 `catalogs.ts` +31 行，`SERVER_AUDIT_REVALIDATION`／`G_PHASE178_CHANGES`／`PACKET09_STAMPS` 引用之 `catalogs.ts:757`／`:1206`／`:687-980` 等基於 `#167` 前狀態；**歷史行號不改寫**（引用段為當時紀錄）。另記錄觀察：`CxUni.fft`≡`CxUniGulim.fft`、`CxUniBold.fft`≡`CxUniGulimBold.fft`（官方套件同內容異名，不刪不改）。
 
 - 追蹤檔行號/內容引用漂移政策：今後所有 docs 中 `src/...:LINE` 引用皆以「當時 HEAD」為準，跨 commit 不更新；本條為勘誤紀錄。
+
+### F-18. `#169` 第十九輪四項（皆已修復；2026-12-05）
+
+- **`README.md` 快速開始現行值漂移**：指示 fresh clone 使用者期待 `bun test`＝「736 pass／2,338,804 expects（2026-12-13 第二十輪實跑值）」——與 `#168` 現行值（850 pass／2,339,686 expects）不符，違反「README 僅保留現行值」。**修復**：同步為 `#168` 實跑值。
+- **`README.md` 目錄結構 `Map/*` 宣稱入庫但實際 0 個 Map 檔追蹤**：原始客戶端 `Map/` 圖素從未入庫（官方客戶端自備；`Fx.idd.zip` 內含 `Fx.idd`）。**修復**：註明「不入庫」。
+- **`.gitattributes` 未宣告 `*.sql`／`*.example`／`.dockerignore` 為 `text eol=lf`**：Windows `core.autocrlf=true` 檢出可能引入 CRLF（`.env.example` 值尾 `\r` 有真實解析風險；`.editorconfig` 宣稱 LF everywhere）。**修復**：補齊三條規則；141 檔全數被涵蓋；repo 內文字檔 0 CR 位元組。
+- **8 個零引用官方客戶端二進位用途未知**（`DWK.dll`／`Mss32.dll`／`NDA.dll`／`NPA.dll`／`WFC.exe`／`dbghelp.dll`／`ijl15.dll`／`mssogg.asi`，全庫 0 提及）：**修復**＝新增 [`TRACKED_ASSETS.md`](./TRACKED_ASSETS.md)——141 檔全量 SHA-256＋根目錄 39 檔逐一用途裁定（PE 版本資源字串＋`CA.exe.c` 交叉引用；Miles Sound System 7.0s／Intel JPEG Library／Microsoft dbghelp／INCA GameGuard／Nexon Messenger 2004 等有證據者明確標示；`DWK.dll`／`NDA.dll`／`NPA.dll`／`WFC.exe`／`mssogg.asi`【推定】／`Patcher.exe` 標「不臆測」）；`Fx.idd.zip` `testzip()` 完整性 PASS；文件記載尺寸核對全數吻合（`CharTE.idd`／`Fx.idd.zip`／`CxUni*.fft`×4／`d3dx9_30.dll`）。
+- **現行值文件降級**：`FINAL_AUDIT_REPORT.md`／`docs/AUDIT_LOG.md` 兩處「現行值（2026-12-13 第二十輪）」改標「上一現值參考（保留不動）」並置入 `#168` 現行值（歷史數字不動）。

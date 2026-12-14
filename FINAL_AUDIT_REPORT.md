@@ -1,6 +1,7 @@
 # BnB TW v34 Server: Final Source Code Audit Report
 
-> 現行值（2026-12-13 第二十輪，見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **736 pass／0 fail／2,338,804 expects／15 檔**；`tsc --noEmit` **0 錯誤**；src **37,795 行／45 檔**（本輪 src 零變更）／test LOC **58,303**（e2e LOC **47,460**）；coverage **98.09% line（25,143/25,632）／97.89% function（1,395/1,425）／files＝44**；DA:0 **489 行／20 檔**；S→C 實送 **204**（刻意不送＝**127**）。`#152` coverage 數值為當時記錄，保留不動。
+> 現行值（2026-12-05 `#168`，見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目）：`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**；`tsc --noEmit` **0 錯誤**；src **37,882 行／45 檔**；test LOC **62,099**；coverage **99.08% line（25,439/25,676）／files＝44**；DA:0 **237 行／15 檔**（0 A 類、0 未裁定，不宣稱清零）；S→C 實送 **204**（刻意不送＝**127**）。`#152` coverage 數值為當時記錄，保留不動。
+> 上一現值參考（2026-12-13 第二十輪，保留不動）：`bun test` **736 pass／0 fail／2,338,804 expects／15 檔**；`tsc --noEmit` **0 錯誤**；src **37,795 行／45 檔**；test LOC **58,303**（e2e LOC **47,460**）；coverage **98.09% line（25,143/25,632）／97.89% function（1,395/1,425）／files＝44**；DA:0 **489 行／20 檔**。
 
 > **逐輪稽核戳記已整體移至 [`docs/AUDIT_LOG.md`](docs/audit/FINAL_AUDIT_REPORT_STAMPS.md) §A**（2026-12-10 續 → 2026-12-12 `#152`，
 > 最新在該檔最上方）。本檔保留 Phase 176／177 主體與現行結論；現行驗證數值見 `README.md` 現況段與 [`docs/EXHAUSTIVE_INVENTORY.md`](docs/EXHAUSTIVE_INVENTORY.md)
