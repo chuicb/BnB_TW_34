@@ -1144,3 +1144,4 @@
 
 - **界限（誠實）**：頂層 Map/Set 全數枚舉通過 reaper／設計覆蓋檢查，但 world.ts 會話狀態 Map 未逐一通讀——以 e2e 全綠與 `gracefulStop` 路徑為據，不宣稱逐行審計。
 - **驗證**：docs+`.gitignore`；`bun test` 850 pass（CI gate 亦重跑）；`tsc --noEmit` 0；官方資產／src／tests／lockfile **零變更**；tracked **148**。
+- run `49360600331`（`9a12bed`，2026-12-14）：in_progress → 完成後實查為 **success**（#177 第九段入庫後 CI 全綠；148 檔）。
