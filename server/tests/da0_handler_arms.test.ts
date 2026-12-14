@@ -12,7 +12,7 @@
  * no external network, no official asset mutation, no invented operational data.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
@@ -25,6 +25,8 @@ import { startBnbServer, type RunningServer } from "../src/server.ts";
 import { runSmokeProbe } from "../src/tools/smokeProbe.ts";
 import { GameDatabase, PERMANENT_BAN_SENTINEL_MS } from "../src/db/database.ts";
 import { syncCharacterCustomTitle } from "../src/handlers/shop.ts";
+import { WorldState, loadFxMapIndexTable } from "../src/state/world.ts";
+import type { ClientSession } from "../src/net/session.ts";
 
 interface ReceivedPacket {
   isConnect: boolean;
@@ -4724,5 +4726,193 @@ describe("Phase 234h: DA:0 — room.ts arms (kick/vote/malformed/ten-slot/exchan
     expect(tax.u32()).toBe(20);
     bCh.close();
     aCh.close();
+  });
+});
+
+describe("Phase 235: DA:0 殘行白盒補測（state/world arms 與 guild 券 tx 失敗臂）", () => {
+  let t: TestServer;
+  beforeEach(async () => {
+    t = await startSrv();
+  });
+  afterEach(async () => {
+    await t.cleanup();
+  });
+
+  test("allocateAuthKey skips a key already carried by a session player, then allocates a unique one (world.ts 725-731)", () => {
+    const fake = {
+      authTokens: new Set<number>(),
+      sessions: [
+        { players: [{ authKey: 0x0badc0de }] } as unknown as ClientSession,
+      ],
+    } as unknown as WorldState;
+    const orig = crypto.getRandomValues.bind(crypto);
+    const keys = [0x0badc0de, 0x1234abc0];
+    let call = 0;
+    crypto.getRandomValues = ((buf: Uint32Array) => {
+      buf[0] = keys[Math.min(call++, keys.length - 1)]!;
+      return buf;
+    }) as typeof crypto.getRandomValues;
+    try {
+      expect(WorldState.prototype.allocateAuthKey.call(fake)).toBe(0x1234abc0);
+      expect(call).toBe(2);
+    } finally {
+      crypto.getRandomValues = orig;
+    }
+  });
+
+  test("allocateAuthKey throws after 64 attempts when the CSPRNG yields only zero keys (world.ts 733)", () => {
+    const fake = {
+      authTokens: new Set<number>(),
+      sessions: [],
+    } as unknown as WorldState;
+    const orig = crypto.getRandomValues.bind(crypto);
+    crypto.getRandomValues = ((buf: Uint32Array) => {
+      buf[0] = 0;
+      return buf;
+    }) as typeof crypto.getRandomValues;
+    try {
+      expect(() => WorldState.prototype.allocateAuthKey.call(fake)).toThrow(
+        "Failed to allocate unique CSPRNG authKey",
+      );
+    } finally {
+      crypto.getRandomValues = orig;
+    }
+  });
+
+  test("createRoom reclaims a stale 0-player room via the reaper when the channel is full (world.ts 1493-1501)", async () => {
+    await t.cleanup();
+    t = await startSrv({ economy: { maxRoomsPerChannel: 1 } });
+    const first = t.srv.world.createRoom({
+      channelId: 2,
+      channelType: 10,
+      kind: "battle",
+      title: "full_chan",
+      password: "",
+      gameMode: 0,
+      roomOption: 0,
+      mapId: 1,
+    });
+    expect(first).toBeTruthy();
+    first!.createdAt = Date.now() - 120_000; // stale empty room -> reaped on the full-channel path
+    const second = t.srv.world.createRoom({
+      channelId: 2,
+      channelType: 10,
+      kind: "battle",
+      title: "full_chan_2",
+      password: "",
+      gameMode: 0,
+      roomOption: 0,
+      mapId: 1,
+    });
+    expect(second).toBeTruthy();
+    expect(second!.roomId).toBe(first!.roomId); // slot reclaimed, not leaked
+  });
+
+  test("loadFxMapIndexTable returns an empty map when Fx.idx is unreadable (corrupt/fs error -> fallback, world.ts 1746)", () => {
+    const assets = mkdtempSync(join(tmpdir(), "bnb-fxidx-"));
+    try {
+      mkdirSync(join(assets, "Fx.idx")); // existsSync passes, read throws (EISDIR) -> catch arm
+      const out = loadFxMapIndexTable(assets);
+      expect(out.size).toBe(0);
+    } finally {
+      rmSync(assets, { recursive: true, force: true });
+    }
+  });
+
+  test("GM /give of a package whose single child has days=0 grants the child with expire_ms = 0 (common.ts 825)", async () => {
+    await t.cleanup();
+    t = await startSrv({
+      extraShopItems: [
+        {
+          itemId: 9908,
+          category: 3,
+          name: "零期限測試藥水",
+          resourceName: "Icon/Set_defaulticon",
+          desc: "package child with days=0",
+          price: 1,
+          currency: "lucci",
+          quantity: 1,
+          days: 0,
+          marketable: false,
+          sellBackLucci: 0,
+        },
+        {
+          itemId: 9909,
+          category: 10,
+          name: "零期限禮包測試",
+          resourceName: "Icon/Set_defaulticon",
+          desc: "package root with non-expiring child",
+          price: 1,
+          currency: "lucci",
+          quantity: 1,
+          days: 0,
+          marketable: false,
+          sellBackLucci: 0,
+        },
+      ],
+      extraPackages: [{ packageItemId: 9909, childItemId: 9908, repeatCount: 1, flags: 0 }],
+    });
+    const gm = await loginOneP(t.srv, "da0w_gmexp0");
+    const gmAcc = t.srv.db.findAccountByUsername("da0w_gmexp0")!;
+    t.srv.db.setAccountGm(gmAcc.id, true);
+    const target = await loginOneP(t.srv, "da0w_exp0t");
+    const ch = await authChannel(t.srv, gm.authKey, gm.nickname);
+    const w = PacketWriter.withOpcode(364, 2);
+    w.str("/give");
+    w.str(`${target.nickname} 9909`); // no daysRaw; child keeps its own days=0 -> expireMs 0
+    ch.send(w);
+    await ch.waitOpcode(21);
+    const tRow = t.srv.db.getCharacterByNickname(target.nickname)!;
+    const childRow = t.srv.db.getInventory(tRow.id).find((r) => r.item_id === 9908);
+    expect(childRow).toBeTruthy();
+    expect(childRow!.expire_ms).toBe(0);
+    ch.close();
+  });
+
+  test("handleUseGuildMarkItem reports UseInvalidItem (S->C 353 u8(27)) when the consuming transaction fails (shop.ts 1858-1862)", async () => {
+    const a = await loginOneP(t.srv, "da0w_mark");
+    const ch = await authChannel(t.srv, a.authKey, a.nickname);
+    const mk = PacketWriter.withOpcode(342, 2);
+    mk.str(a.nickname);
+    mk.str("DA0MARK");
+    mk.str("intro");
+    mk.str("notice");
+    ch.send(mk);
+    const p296 = await ch.waitOpcode(296);
+    expect(p296.reader.u8()).toBe(1);
+    const aRow = t.srv.db.getCharacterByNickname(a.nickname)!;
+    t.srv.db.addInventoryItem(aRow.id, 3002, 1, 0); // guild_mark ticket (3002, category 39)
+    t.srv.db.consumeOneInventoryItem = () => false; // tx cannot consume -> updated=false arm
+    const w = PacketWriter.withOpcode(377, 2);
+    w.u32(3002);
+    w.u32(7); // markCode
+    ch.send(w);
+    const p353 = await ch.waitOpcode(353);
+    expect(p353.reader.u8()).toBe(27);
+    ch.close();
+  });
+
+  test("handleUseGuildLimitItem reports UseInvalidItem (S->C 356 u8(27)) when the expand step hits GUILD_LIMIT_MAX (shop.ts 1897-1907)", async () => {
+    const a = await loginOneP(t.srv, "da0w_limit");
+    const ch = await authChannel(t.srv, a.authKey, a.nickname);
+    const mk = PacketWriter.withOpcode(342, 2);
+    mk.str(a.nickname);
+    mk.str("DA0LIMIT");
+    mk.str("intro");
+    mk.str("notice");
+    ch.send(mk);
+    const p296 = await ch.waitOpcode(296);
+    expect(p296.reader.u8()).toBe(1);
+    const aRow = t.srv.db.getCharacterByNickname(a.nickname)!;
+    t.srv.db.addInventoryItem(aRow.id, 3004, 1, 0); // guild_limit ticket (3004, category 39)
+    // Runtime desync the CLI/DB cannot produce at boot: member_limit is still < max,
+    // yet expandGuildMemberLimit reports failure -> GUILD_LIMIT_MAX is thrown inside the tx -> catch arm.
+    t.srv.db.expandGuildMemberLimit = () => null;
+    const w = PacketWriter.withOpcode(383, 2);
+    w.u32(3004);
+    ch.send(w);
+    const p356 = await ch.waitOpcode(356);
+    expect(p356.reader.u8()).toBe(27);
+    ch.close();
   });
 });

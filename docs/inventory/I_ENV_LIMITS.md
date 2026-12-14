@@ -223,3 +223,96 @@ CLI／socket／服務工具進入點與錯誤回呼；於本沙箱（無真實�
   `packArchive.ts` 18、`packSubformats.ts` 16、`spritePng.ts` 10、`catalogs.ts` 1、`common.ts` 1、`router.ts` 1、
   `game.ts` 2 → 合計 **282 行／17 檔**（本輪實測驗證後數字）。
 - 本章**不**宣稱「DA:0 已清零」；歷史數字（489／448／391／349／308／294）一律保留不動。
+
+### II-8. 現況更新（2026-12-05，`#156` Phase 235 實測）
+
+> 覆蓋率口徑隨補測演進（#155 282 行／17 檔 → 本輪實測）：DA:0 **269 行／15 檔（本輪實測）**；
+> 測試 **828 → 835 pass／0 fail**；expects **2,339,383 → 2,339,408**；15 檔；`tsc --noEmit` **0 錯誤**；
+> lcov **98.95% line（25,363/25,632）／files＝44**（驗後 `coverage/` 已刪）。src **零變更**（本輪
+> `tests/da0_handler_arms.test.ts` 新增 **7 例**；全檔現 **174 例**）。
+
+- **`world.ts` 6 → 0 行（全數消化）**：
+  - `727-728`（`sessions` 內既有玩家帶 `authKey` 碰撞 → `inUse=true;break`）：white-box 腳本化
+    `crypto.getRandomValues` 序列（0x0badc0de → 0x1234abc0），前者被假 session 占用，斷言第二次發 key 回傳後者、呼叫次數＝2。
+  - `733`（64 次 CSPRNG 全產生 0 key → `throw new Error("Failed to allocate unique CSPRNG authKey")`）：white-box
+    patch `getRandomValues` 恆 0（0 → `continue` 臂一併覆蓋），`WorldState.prototype.allocateAuthKey.call(fake)` 斷言 throw。
+  - `1498-1499`（通道滿額 → `reapOrphanRooms(60_000)` 收回 stale 0-player 房間 → **第二次掃描命中 slot**）：
+    `startSrv({ economy: { maxRoomsPerChannel: 1 } })`，先建 battle 房間並 `createdAt -= 120_000`，再建房斷言 roomId 復用回 1。
+  - `1746`（`Fx.idx` 讀取 throw → catch → 回傳空表，callers 依賴 pre-defined `MapDef.fxMapIdx`）：對 `assetsDir`
+    放一個名為 `Fx.idx` 的**目錄**（`existsSync` 通過、`readFileCappedSync` 拋 EISDIR），斷言回傳空 Map。
+- **`common.ts` 1 → 0 行**：`825`（package 子項 `days=0` 且 `/give` 未給 `daysRaw` → `expireMs = 0` 臂）——GM `/give`
+  9909→9908(days=0) 無 daysRaw，斷言 child `expire_ms === 0`。
+- **`shop.ts` 7 → 2 行**：
+  - 已落測：`1859-1861`（C→S 377 `handleUseGuildMarkItem`：`consumeOneInventoryItem` white-box stub→false →
+    tx 回 false → **S→C 353 u8(27)** UseInvalidItem，不消耗、不成敗時回落 0）；`1900-1901`（C→S 383
+    `handleUseGuildLimitItem`：`expandGuildMemberLimit` stub→null → tx 內拋 `GUILD_LIMIT_MAX` → **catch 臂** →
+    `expanded=false` → S→C 356 u8(27)；member_limit 仍小於 `guildMaxMemberLimit`，`!expanded` 臂經 catch 而非 `return false` 進入）。
+  - 仍存：`1089-1090`（生效中續費為 cash 幣種之**第二個**帳號於 tx 後 `getAccountById` 回 null →
+    `handleQueryBalance` 回退；account 列消失只能經 FK cascade，現行 schema 不可產生 → **D 級縱深防禦**）。
+- **`server.ts` 65 → 64 行**：1 行隨 Phase 235 新測之 socket drain/close 路徑附帶消化，**未刻意針對、亦未指名宣稱**；
+  其餘裁定（64 行）如下（號次沿用 II-3）：
+  - `64`（`ignoreCloseRace` catch，shutdown close race）→ C；`89-96`（`strictMapTileValidation`＋損毀 `Fx.idx` →
+    啟動照常、warn 降級）→ **A 候選**（`startSrv({ strictMapTileValidation: true, assetsDir: <含損毀 Fx.idx 目錄> })` 可直測）；
+    `99-101`（`WorldState` ctor 拋錯 → db.close＋rethrow）→ C（無注入 hook）；`113`（`rejectConnection` `socket.end()` 拋錯，
+    close race）→ C；`186-191`（`onOversizedPacketDropped` → `oversizedPacketsDropped++`＋warn）→ **A 候選**（white-box stub
+    `session.codec.encodeServerPacket` 使其 throw，斷言 metric 與 warn 事件；payload 需 >131,070 B 或直接 stub）；
+    `220-225`（framing error → cleanup → `cleanupSession` 再拋 → `tcp.framing_cleanup_error`）→ C；`244`（非 RangeError handler
+    例外 → `handlerErrors++`）→ **A 候選**（stub 任一 handler 路徑 DB 拋錯即可，如 guild op 內 `db.getGuildById`→throw）；
+    `252-262`（`enqueueDispatch` 回 false → `cleanupSession`＋break；`MAX_DISPATCH_QUEUE_DEPTH=256` 觸頂或 session 已關閉）→ C/B
+    （需派發深度 256 觸頂且 handler 掛起）；`267-268`（`drain` → `flushPending`）、`282-295`（`close`/`error` 事件雜項與
+    cleanup 再拋）→ B/C；`429-430`（metrics `Bun.serve` 在 `fetch` 前即拒絕畸形 request-target）→ C（probe 實測空回應，不可構造）；
+    `506`／`519`／`574-577`／`589`（reaper／gracefulStop／`drainMs` 競態與 process-exit）→ B。→ **A 候選 3 群（89-96、186-191、244），見 II-4 補充**。
+- **`udp.ts` 40 行**（沿用 II-3 定性，補充可達性註記）：`29-31`（world-less standalone logger fallback）→ C；
+  `140-141`／`331-332`（kernel `flags.truncated` MSG_TRUNC）→ C；`196-197`（world 存在之 probe reply 成功計數）
+  → **A 候選**（`loginUdpPort` 送 `LOGIN_PROBE_REQUEST` 應答 → `udpProbeReplies`＝1；待落測）；`199-200`
+  （`sock.send` 拋錯 → `udpSocketErrors++`）→ C；`204`／`206-210`（probe `error` 事件）→ C；`234-235`（probe sweep catch）→ D；
+  `497-503`（relay reply-fail／`sock.send` throw → `drop()`＋`udpSocketErrors++`）→ B/C；`509`／`511-512`（`relayOneFrame` catch →
+  drop＋`udpSocketErrors++`）→ A/B（大 inner payload 誘發 `encodeMtUdpFrame` RangeError 大概率可達，需 relay 整合 fixture，**待驗證**）；
+  `516`／`518-522`（relay `error` 事件）→ C；`542`／`544-548`（relay sweep catch；內部僅 Map 操作與 logger，不會拋）→ D。
+- **`social.ts` 15 行**：`494`（couple reply，`proposer` 不在 active gameplay → `prop.fromPlayerIdx` 回退）→ **A 候選**（channel 端
+  雙人 couple 協議 fixture；既有 couple 測試皆於 match 內，故此臂未觸發）；`517`（purge loop 第三方自參臂
+  `pr.fromCharId === p.character.id`）→ B（需多 session/2P fixture）；`606`（`pendingGuildInvite` 無 `targetCharId` 舊欄位後援——
+  現行路徑恆寫 `targetCharId`）→ D；`783`（`ch` falsy → `: null`——`resolveSessionPlayerByNick` 恆回落 `session.primary`）→ D；
+  `1026`（`isDelete` 且 `allowWriteBurst` 耗盡靜默 return）→ **A 候選**（`maxWritesPerWindow=1`，board delete 臂）；
+  `1028-1029`（`allowMemoBurst` 耗盡 → `sendReply(false)`＋return）→ **A 候選**；`1273-1277`（open recruitment join，
+  `addGuildMemberDirect` 於 pre-check 後 tx 內轉敗 → **S→C 298 u8 3** CannotJoinOverflow）→ **A 候選**（stub `addGuildMemberDirect`→null，同 234h call-counting 模式）；
+  `1336-1338`（非 master `removeGuildMember` 回 false → `w.u32(0)`）→ **A 候選**（stub `removeGuildMember`→false）。
+- **`square.ts` 13 行**：`253-254`（`measured.length + 4 > MAX_RX_PACKET_LEN` → `session.close()`；現行 serializer 無法產生此大包，
+  「fail closed if a FUTURE serializer violates that」）→ D；`506`（domino ignite **head 臂**：blast 命中 `headX/headY` 而非
+  `startX/startY`）→ **A 候選**（多格 domino＋爆破落在 head tile；既有 domino 測試只命中 start 臂與 1 格 domino）；
+  `527`／`529-534`（fuse timer 內例外 → `square_bomb_detonate_failed` warn；需於 broadcast/ignite 段注入例外）→ C；
+  `770-771`（domino id 空間全占 → `sendDominoError(344, 4)`）→ **A 候選**（預填 `world.squareDominoes` 256 筆占滿 id 空間後建
+  domino，斷言 SC 344 u8 4）；`1029`（`sp.session.players` 無 charId → `world.db.getCharacterById` 回退）→ **A 候選**（白箱清空
+  session players 後觸發 square broadcast）。
+- **`game.ts` 2 行**（`2191-2192`）：D 級不變（II-7 裁定不動），**任何測試不得宣稱覆蓋此二行**。
+- **`login.ts` 6 行**（`310-312`／`615-617`）：D 級不變（II-6 裁定不動）。
+- **`packArchive.ts` 18 行**（`725`／`755`／`792`／`964-966`／`1045-1046`／`1064`／`1447-1448`／`1489-1495`）：ZIP short-read／
+  slice 複製失敗／缺 prefetched payload 等**損毀 fixture** 臂 → B（合成壞 ZIP/壞 slice 可達，成本中，列入補測清單）。
+- **`packSubformats.ts` 16 行**（`82-83`／`89`／`163`／`188`／`347`／`1151`／`1643`／`2229`／`2704`／`2707`／`2716`／
+  `3190-3192`／`3261`）：損毀資產 fixture 臂 → B（`1643` 為 `tl.steps` 空 → `?? 0` 臂；`3261` 為 `.ssd` 超 `MAX_SSD_FILE_BYTES` 讀取上限，
+  合成超大檔可達）。
+- **`spritePng.ts` 10 行**（`1233-1241`／`1267`）：Layered Sprite v2 else 臂／零幀 throw → B（需合成 v2 幀表 fixture）。
+- **`adminCli.ts` 5 行**：`1000`（Fx 渲染 short-read）→ B；`1486`（`stats` 識別子注入防禦——CLI 表名為內建清單，無法從參數注入）→ D；
+  `1851`（`delete-account` 不存在用戶 → `Account not found`）→ **A 候選**；`1901`（`list-coupon-redemptions` positional>2 → usage throw）→ **A 候選**；
+  `2304`（`import.meta.main` CLI 入口）→ D。
+- **`makeMultisvr.ts` 36 行**（`159-185`／`188`／`191-200`）與 **`smokeProbe.ts` 40 行**（`132`／`180`／`196-197`／`209-210`／`241-242`／`264-265`／`470-501`）：
+  全部為 `import.meta.main` CLI 入口與其內 socket close-race／write<0／error 事件 → C/D；`209-210`（非 Connect 首幀 → `done(false, ...)`）為 **B 候選**
+  （白盒假 server 回非 Connect Mode-0 幀可構造）；`196-197`（settled 後再 open 重入）→ B（時序競態）。
+- **`catalogs.ts` 1 行**（`1044`）：`totalWeight > MAX_WEIGHTED_POOL_TOTAL`——單筆 1e6 × 256 筆遠小於上限，數學不可達 → D。
+- **`router.ts` 1 行**（`52`）：`isOpcodeAllowedForService` 尾端 fall-through；`ServiceKind` 封閉 union 四者皆已 return，且函式未 export → D。
+
+**合計 269 行／15 檔逐檔裁定完畢。** A 類待補（本輪未落測、不併入 B/C/D 充數）見 II-4 補充。
+
+### II-4 補充（2026-12-05，`#156` 新增 A 類待補清單）
+
+除 II-4 既有各項（`game.ts` 互動磚/拾取/settlement couple 兜底、`room.ts` 774-779 等、`shop.ts` 315-317 等、
+`social.ts` 1026-1029、`world.ts` 1211/1215-1217）外，本輪逐行看碼新增以下 A 候選（**皆未落測**）：
+
+9. `server.ts` 89-96（損毀 `Fx.idx`＋`strictMapTileValidation`）、186-191（stub `encodeServerPacket` throw → oversized drop metric）、244（stub DB throw → `handlerErrors++`）；
+10. `udp.ts` 196-197（probe 應答成功計數）；509/511-512（大 inner payload 誘發 `encodeMtUdpFrame` RangeError，待驗證）；
+11. `social.ts` 494（channel couple 回覆）、1026、1028-1029（board delete/memo burst 耗盡）、1273-1277（`addGuildMemberDirect` stub→null）、1336-1338（`removeGuildMember` stub→false）；
+12. `square.ts` 506（domino head 爆破臂）、770-771（domino id 空間塞滿→SC 344:4）、1029（session players 清空→DB 回退）；
+13. `adminCli.ts` 1851（delete-account 不存在用戶）、1901（list-coupon-redemptions positional>2）；
+14. `smokeProbe.ts` 209-210（白盒假 server 非 Connect 首幀）。
+
+本章**不**宣稱「DA:0 已清零」；現行 269 行已更新裁定如上；歷史數字（489/448/391/349/308/294/282）一律保留不動。

@@ -519,3 +519,13 @@
 - **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-7**（實測數字與 2191-2192／3001 兩項裁定；歷史數字 489/448/391/349/308/294 保留不動）。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#155`。
 - **CI**：commit `bc06a9e` → **CI run 49195247719 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
+
+## 文件維護紀錄（2026-12-05 `#156`）
+
+- **`#156` 第三十二輪 — DA:0 補測 Phase 235（`tests/da0_handler_arms.test.ts` 新增 7 例；全檔現 **174 例**；src 零變更）**
+  - Phase 235（7 例，white-box）：`allocateAuthKey` session-player 碰撞跳過（world.ts 727-728；`getRandomValues` 腳本序列 0x0badc0de→0x1234abc0）；`allocateAuthKey` 64 次全 0 key → throw（733）；`createRoom` 通道滿額 → `reapOrphanRooms(60_000)` 收回 stale 0-player 房間 → 第二次掃描復用 slot 1（1498-1499；`maxRoomsPerChannel:1`）；`loadFxMapIndexTable` `Fx.idx` 為目錄（EISDIR）→ catch → 空表（1746）；GM `/give` 9909→9908(days=0) 無 daysRaw → child `expire_ms === 0`（common.ts 825）；guild mark 377 `consumeOneInventoryItem` stub→false → S→C 353 u8 27（shop.ts 1859-1861）；guild limit 383 `expandGuildMemberLimit` stub→null → tx 內 `GUILD_LIMIT_MAX` → catch → S→C 356 u8 27（1900-1901；member_limit 未達 max，`!expanded` 經 catch 進入）。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **835 pass／0 fail／2,339,408 expects／15 檔**；coverage（lcov 重生、驗後刪）**98.95% line（25,363/25,632）／files＝44**；DA:0 **282 → 269 行／15 檔**（−13：world 6→0、common 1→0、shop 7→2、server 65→64［1 行隨新測 drain/close 路徑附帶消化，未刻意針對］）。
+- **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-8**（269 行／15 檔逐檔裁定；II-4 補充 A 類待補清單項次 9-14；歷史數字 489/448/391/349/308/294/282 保留不動）。
+- **註記**：`server/coverage/` 為未追蹤 lcov 產物，已於 commit 前 `rm -rf`。`II-4` 既有項（game/room/shop/social/world A 候選）本輪未落測，不外推為「已消化」。
+- **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#156`。
+- **CI**：commit `<pending>` → 推送後回填 run id。
