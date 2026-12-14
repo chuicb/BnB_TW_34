@@ -1007,3 +1007,4 @@
 - **誠實聲明**：master 個 Gmail 未改寫（未指示；4 commits，詳上表）；Dependabot alerts 未啟用（disabled，需 admin）；vulnerability-alerts 403；PVR 未啟用（403）；LICENSE 不加（您裁決）；community profile 0%（預設分支缺口，需您裁決併分支）；Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；Dependabot 未觸發（config 從未被實際觸發過）；GitHub 快取舊 SHA 仍存在；本地備份分支 `backup/pre-mailmap-823c161` 仍含改寫前位址（**建議您刪除**）。
 - **變更**：`docs/inventory/MAINTENANCE_LOG.md`（本條目）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**F-26**）、`docs/inventory/TRACKED_ASSETS.md`（新增 §J）、`docs/inventory/SUMMARY.md`（+`#177` 列）、`README.md`／`server/README.md`（`#177` 現況段／段落）。**src／tests／二進位／lockfile 零變更；歷史數字／CI run id 不動。**
 - run `49329439836`（`4df590f`，2026-12-14）：當時於 in_progress，完成後實查為 success（CI 全綠連續）。
+- `git fsck` 備註（`#177`）：工作樹全新 fsck 通過，兩筆 dangling blob 皆**良性、從未入庫**——`dff3fd1…`＝`#174` 撤回 SECURITY.md v1；`1113b586…`（211,483 B，1008 行）＝`#20` 輪「文件維護紀錄（#147–#152）」拆分前之 EXHAUSTIVE_INVENTORY 維護紀錄舊快照（`--find-object` 於全部歷史 0 命中）。
