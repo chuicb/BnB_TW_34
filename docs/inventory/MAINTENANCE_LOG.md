@@ -1017,3 +1017,4 @@
 - **新角度全綠**：機密樣式掃描（KEY block／ghp_／AKIA／xox／github_pat_／URL creds／高熵賦值）＝**0 真憑證**（僅歷史文件引述與測試夾具）；`.env*` 僅 `.env.example`（官方範本，dev 預設標注）；Dockerfile 生產基線 ✓；ci.yml 最小權限＋釘 SHA＋`persist-credentials: false` ✓；dependabot.yml 僅 github-actions、不 auto-merge（從未觸發）✓；編輯器殘留／非 ASCII 檔名／symlink／bidi 控制字元＝**0**；`TODO/FIXME/XXX/HACK`（src＋tests）＝**0**；`as any`（src）＝**0**；`/home/` 絕對路徑命中全為文件**自我引述**（假陽性）。
 - **紀錄**：本輪曾誤植外文他語詞 1 處（F-26），已同輪修正；計數類宣稱一律以實跑為準。
 - **驗證**：docs-only；`bun test` 850 pass／0 fail／2,339,686 expects／15 檔（與 `#176`／`#177` 一致）。
+- run `49334041148`（`6bc38f1`，2026-12-14）：in_progress → 完成後實查為 success（#177 精度修正入庫後 CI 全綠）。
