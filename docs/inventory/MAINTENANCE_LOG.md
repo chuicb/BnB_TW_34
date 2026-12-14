@@ -547,4 +547,4 @@
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **845 pass／0 fail／2,339,471 expects／15 檔**；coverage（lcov 重生、驗後刪）**99.08% line（25,395/25,632）／files＝44**；DA:0 **241 → 237 行／15 檔**（square 13→12、social 7→4）。
 - **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-10**（237 行／15 檔逐檔裁定；494/770-771 A→D、1029 A→C；歷史數字保留不動）。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#158`。
-- **CI**：commit `<pending>` → 推送後回填 run id。
+- **CI**：commit `b75d97a` → **CI run 49200297448 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
