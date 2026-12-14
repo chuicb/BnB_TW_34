@@ -506,4 +506,4 @@
   - **移除/修正**：`restoreChannels` 未用 helper 刪除（`tsc --noEmit` TS6133）；初版 channel square-deny 測試期望 SC 14 但被 `defaultBattleCh` fallback 解救 → 改為全頻道 `isSquare=true`（fallback 亦 square）才觸發 1176-1179；rename-2P-card test 初版 expect SC 6 u8 1 但 parse 呼叫 `getCharacterByNickname` 於 `createAccount` 的 null 返回（未 await）→ 改為 `const { character }` destructure＋await。
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **813 pass／0 fail／2,339,235 expects／15 檔**；coverage（lcov 重生、驗後刪）**98.80% line（25,324/25,632）／files＝44**；DA:0 **391 → 349 → 308 行／18 檔**（−141：login 61→6［310-312／615-617 為數學/結構不可達 D 級，如實列於 `I_ENV_LIMITS.md` §II-6］、lobby 10→0、game 16 不變、room 12 不變）。
 - **號次註記**：`#149`／`#150` 撞號史保留（未改寫）；本輪編號 `#154`（`#153` 為前一輪）。
-- **CI**：commit 之後 `gh pr checks`／run 狀態於推送後查核；SSOT 以本檔後續條目或 git log 為準。
+- **CI**：commit `d58d619` → **CI run 49192259693 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
