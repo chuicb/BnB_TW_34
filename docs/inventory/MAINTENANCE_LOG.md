@@ -963,3 +963,23 @@
 **附記（`#175` 收尾補正）**：追蹤文件中原載之完整個 Gmail 位址（`#171`–`#174` 各舊條目與本條目初稿）已全數統一改為 `<redacted-gmail>`（5 檔：`README.md`／`server/README.md`／`docs/inventory/F_CONCERNS_RESOLVED.md`／`docs/inventory/MAINTENANCE_LOG.md`／`docs/inventory/TRACKED_ASSETS.md`）——**改寫歷史之目的不應被現行樹重新暴露該位址**；歷史聲明中之「未改寫（需使用者明確指示）」同步作廢，見本條目 `②`。改寫依據 `/tmp/mailmap.txt` 與對照表 `/tmp/sha-map.txt` 保留於本機工作階段（不入庫）；改寫前完整歷史本地備份＝分支 `backup/pre-mailmap-823c161`（未推送）。
 - **CI**：run `49324171170` **success**（HEAD `0b635b6`，2026-12-14T15:37:57Z→15:40:35Z＝2m38s；build-and-test 全綠；唯一 annotation：Node.js 20 deprecation 警告，非錯誤）。
 - **CI 續（#175 收尾時補記）**：docs-only 回填 commit 本身不再遞迴回填（`c132c7d` 先例）；其 CI run 仍 watch 確認 success 為準。
+
+## 文件維護紀錄（2026-12-14 `#176` — 第二十六輪：改寫＋機械替換後全量完整性覆驗（docs-only；零 src／零 test 邏輯變更））
+
+**使用者指示（第二十六次）**：「繼續」——延續竭盡式盤點；本輪專門覆驗 `#175` 兩項手術（歷史改寫＋548 處 SHA 機械替換）後的倉庫完整性，並完成尚未跑的機械檢查。
+
+| 類別 | 查核（全新實跑） | 結果 |
+|---|---|---|
+| 未知 | `git fsck` | **exit 0**；唯一 dangling blob `dff3fd164c7a84f84f8a52b6cd13def86b831112`（1,787 B）＝`#174` 撤回之 SECURITY.md v1 ——**已確認非缺陷**，從未入庫、任何 clone 不受影響 |
+| 未知 | 行尾稽核（144 檔） | `i/lf` **111**＋`i/-text` **33**＝144；**0 crlf／0 mixed** |
+| 未知 | modes／零位元組／ignore 矛盾 | 全 `100644`；**0** 零位元組；`git ls-files -i -c --exclude-standard`＝**0** |
+| 未知 | UTF-8／BOM／尾端空白／Windows 檔名 | 非 UTF-8 僅 33 二進位（預期）；BOM **0**；尾端空白僅 `CA.exe.c` 2 行（刻意保留）；非法字元／保留裝置名／尾端點空格 **0**（最長路徑 46） |
+| 未知 | **anchor 覆核**（548 處 SHA 替換後） | 36 md 檔以 **GitHub 相容 slugger** 全量檢查——**0 斷鏈**；`#168` 所查 anchor 類問題在替換後保持全綠；初驗以自製 slugger 誤報 2 筆 CJK anchor（`_` 處理差異），**非文件缺陷**、已改用正確演算法清零；相對連結重掃 **0** 真斷鏈 |
+| 未知 | **官方 33 個二進位 SHA-256 重驗** | §C 39 筆記載值重算 → **37 一致**（33 官方＋4 倉庫自有文字檔）；**2 處重蓋記載值**：`README.md`（→`29c6a3b5…`）、`FINAL_AUDIT_REPORT.md`（→`ddefd9e3…`）——兩檔於 `#174`／`#175` 有編輯，記載值早於現值；**官方資產 0 位元變更**；記載值已同步 `TRACKED_ASSETS.md` §C＋新增 §I |
+| 未知 | **src／tests／lockfile byte-identity** | `git diff 823c161..HEAD -- server/src server/tests server/bun.lock server/package.json CA.exe Fx.idx .github`＝**空** |
+| 缺失未實作 | **現行值中 `143`  present-tense 殘留** | 全庫重掃——**0 命中**（所有 `143` 皆為歷史輪次歸屬或數值如 25,143/37,143/1,143 rows 等）；tracked **144** 不變 |
+
+**驗證（全新實跑；docs-only）**：`bun run typecheck` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（expects 與 `#171`–`#173` 逐位一致）；**src／tests 邏輯零變更**；官方二進位零變更；tracked **144** 不變。
+
+- **誠實聲明**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；Dependabot 未觸發；`master` 仍含改寫前 `bd30d9b`（**未指示，不擅自改寫**）；GitHub 仍快取改寫前 SHA 連結；private vulnerability reporting 未啟用（`#175` 403，需您於 Settings → Security 啟用）；LICENSE 維持無。
+- **變更**：`docs/inventory/MAINTENANCE_LOG.md`（本條目）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**F-25**）、`docs/inventory/TRACKED_ASSETS.md`（§C 2 處記載值更新＋新增 §I）、`docs/inventory/SUMMARY.md`（+`#176` 列）、`README.md`／`server/README.md`（`#176` 現況段／段落）。**src／tests／二進位零變更；歷史數字／CI run id 不動。**

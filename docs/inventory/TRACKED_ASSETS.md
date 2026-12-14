@@ -92,9 +92,9 @@ dfe0cf5f7eedc9a76deb1456ab8a3bdea1331ede86053895043f5531237598d7  NPA.dll
 f6c695636ac68ce48ce7436e741c68c6eecf24f0d574a2b610e4426bea38adac  WFC.exe
 594fa43f962e9bd1f661f8488d105dbc4aa2e9dc11a8295838afbe7fed9b24c1  Patcher.exe
 08a1d08ea0bdb79dffa83302647f7ebc79e8aa14d890ca4ab7695431e6f18b4c  NewPatcher.exe
-8cefabde3d106b62a84565f04a023e705230ac8f151a314ebbec4094d810bd7d  README.md
+29c6a3b59e6726e7063ad28bccf24cc586b480d5ab3e8e1a14632aeee3bca373  README.md
 4e0c99c12b511f3660c1bb5ba992423dac9c0ce493da5df8c57b49628130f7f0  PACKET_PROTOCOL.md
-bb40603f1688ddf2cd6d3d56f2cb95c4412cfa18c289470abf445bef08986a97  FINAL_AUDIT_REPORT.md
+ddefd9e38a12d96471f43701dde9e75b878d86a67c4c5330af9ee90a4be91e13  FINAL_AUDIT_REPORT.md
 b629567a418e374e5d79fbbd78c805a644afe515a2ef5dd8fb284090b37b3cf5  .gitignore
 fcf700fc9c5e05c34c688b7bfad4b2f37f95c2a9afb5ef4e8ce8a30bd92d501e  .gitattributes
 f5b251297d36f483e33aedf591b35c19809093bcce665a148225afb9ea56f83d  .editorconfig
@@ -151,3 +151,14 @@ git ls-files -z | xargs -0 sha256sum
 - **文件 SHA 參照全自動對齊**：舊→新對照表（按 tree＋message＋author date 逐對驗證，246/246 配對）於 17 個追蹤文件中遞迴替換 **548 處**（前綴長度 7–40；最長優先）；測試零參照（expects 不變）；**`ca2ce29`、`f31c03f` 因不在 `bd30d9b` 之後代，SHA 不變**；`.github/`／Dockerfile 等無 SHA 參照；`CA.exe.c` 排除（僅掃描文件類文字檔）。
 - **現行追蹤檔總數**：**144**（root 40＋其餘 104；`#175`）。
 - **誠實限制**：GitHub 仍快取改寫前 commit／CI run 之舊 SHA（run `49319225015` 等紀錄頁顯示舊 SHA，無法移除）；改寫前之 CI 全綠紀錄與改寫後 tip `7b5772e` 之 CI **run `49322413187` success**（2m31s）並存；本地備份分支 `backup/pre-mailmap-823c161` 保留改寫前尖端（未推送；如需回滾以此為準）。
+
+## I. `#176` 改寫後完整性覆驗（2026-12-14）
+
+- **記載 SHA-256 重驗**：對本檔 §C 記載之 39 根目錄檔重新計算——**37 一致**（33 個官方客戶端檔案＋`PACKET_PROTOCOL.md`／`.gitignore`／`.gitattributes`／`.editorconfig`）；**2 檔因 `#174`／`#175` 之編輯與日期勘誤而重蓋記載值**：
+  - `README.md` → `29c6a3b59e6726e7063ad28bccf24cc586b480d5ab3e8e1a14632aeee3bca373`
+  - `FINAL_AUDIT_REPORT.md` → `ddefd9e38a12d96471f43701dde9e75b878d86a67c4c5330af9ee90a4be91e13`
+  （**官方資產 0 位元變更**；`#173` 記載之「36/39」同型時點差異，性質相同）
+- **144 檔衛生重驗**：modes 全 `100644`；`i/lf` **111**＋`i/-text` **33**＝144（0 crlf／0 mixed）；strict UTF-8 通過（非 UTF-8 僅 33 二進位、預期）；BOM **0**；Windows 非法檔名／尾端點空格／保留裝置名 **0**（最長路徑 46）；`git ls-files -i -c --exclude-standard`＝**0**；零位元組 **0**；尾端空白僅 `CA.exe.c` 2 行（刻意保留）。
+- **anchor 覆核**：36 md 檔以 GitHub 相容 slugger 全量檢查——**0 斷鏈**（初驗以自製 slugger 誤報 2 筆 CJK anchor，係 `_` 處理差異；改用正確演算法後全綠）；相對連結重掃 **0** 真斷鏈。
+- **src／tests／lockfile／官方二進位 byte-identity**：`git diff 823c161..HEAD -- server/src server/tests server/bun.lock server/package.json CA.exe Fx.idx .github` ＝**空**（`#175` 以來僅文件差異）。
+- **現行追蹤檔總數**：**144**（`SECURITY.md` 計入；root **40**＋其餘 **104**）。

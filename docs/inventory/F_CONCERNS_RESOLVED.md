@@ -243,3 +243,13 @@
 - **Phase 177 里程碑日期**：沿用 `2026-12-10/11`（您裁決「可以接受」）。
 - **驗證（全新實跑）**：改寫後 tip `7b5772e` 於 GitHub CI **run `49322413187` success**（2026-12-14T15:30:00Z→15:32:31Z＝2m31s；build-and-test 全綠）；本地 `git fsck` 乾淨（僅 1 個 benign dangling blob `dff3fd1…`，同 `#112` 先例）；本地備份分支 `backup/pre-mailmap-823c161` 保留改寫前尖端（未推送）；工作樹已同步至 `7b5772e`（零差異）；`git ls-files | wc -l`＝**144**（本輪新增 `SECURITY.md` 1 檔）。
 - **未變更／侷限**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；Dependabot 未觸發；**GitHub 仍快取改寫前 commit／CI run 之舊 SHA 連結**（run `49319225015` 等紀錄頁顯示舊 SHA，GitHub 歷史紀錄無法移除）；`master` 個 Gmail 未改寫（未指示）。
+
+### F-25. `#176` 第二十六輪（2026-12-14）— 改寫＋機械替換後全量覆驗
+
+- **dangling blob 識別（非缺陷）**：`dff3fd164c7a84f84f8a52b6cd13def86b831112`（1,787 B）＝`#174` 撤回之 SECURITY.md v1，從未入庫、不影響任何 clone；`git fsck` exit 0。
+- **144 檔衛生重驗全綠**：modes 全 `100644`；`i/lf` **111**＋`i/-text` **33**＝144（0 crlf／0 mixed）；strict UTF-8 ✓（僅 33 二進位豁免）；BOM **0**；Windows 非法檔名／尾端點空格／保留裝置名 **0**；`--exclude-standard` 矛盾 **0**；零位元組 **0**；尾端空白僅 `CA.exe.c` 2 行（刻意保留）。
+- **anchor 覆核**：548 處 SHA 機械替換後，36 md 檔以 GitHub 相容 slugger 全量檢查——**0 斷鏈**（初驗之 2 筆「斷鏈」為自製 slugger 之 `_` 處理差異造成，非文件缺陷）；相對路徑連結 **0** 真斷鏈。
+- **33 個官方二進位 SHA-256 重驗**：39 筆記載值重算 → **37 一致**；**2 處重蓋記載值**（`README.md` → `29c6a3b…`、`FINAL_AUDIT_REPORT.md` → `ddefd9e3…`；兩檔於 `#174`／`#175` 有編輯，記載值早於現值）——**官方資產 0 位元變更**；記載值已同步至 `TRACKED_ASSETS.md` §C（新增 §I 註記）。
+- **byte-identity**：`git diff 823c161..HEAD -- server/src server/tests server/bun.lock server/package.json CA.exe Fx.idx .github`＝**空**——改寫與文件替換未觸碰任何程式碼、測試、依賴或官方資產。
+- **驗證（全新實跑；docs-only）**：`bun run typecheck` 0 錯誤；`bun test` **850 pass／2,339,686 expects／15 檔**。tracked **144** 不變。
+- **未變更／侷限**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；Dependabot 未觸發；`master` 仍含改寫前 `bd30d9b`（未指示，不擅自改寫）；GitHub 仍快取改寫前 SHA 連結；private vulnerability reporting 未啟用（`403`，需您於 Settings 啟用）；LICENSE 維持無。

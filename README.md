@@ -255,6 +255,17 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **驗證（全新實跑；docs-only）**：`bun run typecheck` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（156.0 s）。**src／tests／官方二進位零變更。**
 - **未變更（不虛標）**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑（僅靜態覆核）；無 LICENSE；Dependabot 未觸發（`#172`）；git 歷史個 Gmail 未改寫（**需您明確指示**才處理）。
 
+## 現況（2026-12-14，`#176` 第二十六輪：改寫＋機械替換後全量完整性覆驗（零 src／零 test 邏輯變更））
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目 `#176` 與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-25`）。
+
+- **追蹤檔完整性重驗（144 檔）**：modes 全 `100644`；`i/lf` **111**＋`i/-text` **33**＝144（**0 crlf／0 mixed**）；strict UTF-8 通過（非 UTF-8 僅 33 二進位，預期）；BOM **0**；Windows 非法檔名／尾端點空格／保留裝置名 **0**（最長路徑 46）；`--exclude-standard` 矛盾 **0**；零位元組 **0**；尾端空白僅 `CA.exe.c` 2 行（刻意保留）；`git fsck` exit **0**（僅 1 個 benign dangling blob `dff3fd1…`——已確認為 `#174` 撤回之 SECURITY.md v1，從未入庫、不影響任何 clone）。
+- **anchor 機械覆核（548 處 SHA 替換後）**：36 md 檔以 GitHub 相容 slugger 全量檢查——**0 斷鏈**（首輪以自製 slugger 誤報 2 筆，係 `_` 處理差異所致；改用正確演算法後全綠）。相對路徑連結重掃 **0** 真斷鏈。
+- **官方 33 個二進位 SHA-256 重驗**：39 筆記載值重算——**37 一致**（33 官方＋`PACKET_PROTOCOL.md`／`.gitignore`／`.gitattributes`／`.editorconfig`）；**2 處重蓋記載值**（`README.md`、`FINAL_AUDIT_REPORT.md`——兩檔於 `#174`／`#175` 有編輯與日期勘誤，記載值早於現值；官方資產 **0 位元變更**）。見 `TRACKED_ASSETS.md` §I／§C。
+- **src／tests／lockfile／官方二進位 byte-identity**：`git diff 823c161..HEAD -- server/src server/tests server/bun.lock server/package.json CA.exe Fx.idx .github`＝**空**（改寫後至今工作樹僅文件差異）。
+- **驗證（全新實跑；docs-only）**：`bun run typecheck` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**。**src／tests 邏輯零變更；官方二進位零變更；tracked 144 不變。**
+- **未變更**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；Dependabot 未觸發；`master` 仍含改寫前 `bd30d9b`（未指示不改寫）；GitHub 仍快取改寫前 SHA 連結；private vulnerability reporting 未啟用（`403`，需您於 Settings 啟用）。
+
 ## 現況（2026-12-14，`#175` 第二十五輪：git 歷史個 Gmail 改寫＋SECURITY.md 入庫＋SHA 參照全自動對齊（使用者明確指示））
 
 > 上節戳值保留不動；本節為使用者裁決事項之執行輪（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目 `#175` 與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-24`）。
