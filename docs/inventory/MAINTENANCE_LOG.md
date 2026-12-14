@@ -528,4 +528,4 @@
 - **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-8**（269 行／15 檔逐檔裁定；II-4 補充 A 類待補清單項次 9-14；歷史數字 489/448/391/349/308/294/282 保留不動）。
 - **註記**：`server/coverage/` 為未追蹤 lcov 產物，已於 commit 前 `rm -rf`。`II-4` 既有項（game/room/shop/social/world A 候選）本輪未落測，不外推為「已消化」。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#156`。
-- **CI**：commit `<pending>` → 推送後回填 run id。
+- **CI**：commit `aa31234` → **CI run 49198714065 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
