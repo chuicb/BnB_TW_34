@@ -12,7 +12,7 @@
  * no external network, no official asset mutation, no invented operational data.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
@@ -4915,4 +4915,137 @@ describe("Phase 235: DA:0 殘行白盒補測（state/world arms 與 guild 券 tx
     expect(p356.reader.u8()).toBe(27);
     ch.close();
   });
+});
+
+describe("Phase 236: DA:0 殘行白盒補測 II（server bootstrap / dispatch / guild tx failure / admin CLI）", () => {
+  let t: TestServer;
+  beforeEach(async () => {
+    t = await startSrv();
+  });
+  afterEach(async () => {
+    await t.cleanup();
+  });
+
+  test("strictMapTileValidation with an unreadable Fx.idx boots anyway (warn fallback, server.ts 89-96)", async () => {
+    await t.cleanup();
+    const assets = mkdtempSync(join(tmpdir(), "bnb-strict-"));
+    try {
+      writeFileSync(join(assets, "Fx.idx"), new Uint8Array(0)); // parsePackIndex throws "Pack index too short"
+      writeFileSync(join(assets, "Fx.idd"), new Uint8Array(0));
+      t = await startSrv({ strictMapTileValidation: true, assetsDir: assets });
+      expect(t.srv.world.mapDestructibleGrids.size).toBe(0); // fell back, server still serves
+    } finally {
+      rmSync(assets, { recursive: true, force: true });
+    }
+  });
+
+  test("oversized S->C payload is dropped and counted (server.ts 185-191 via session.send hook)", async () => {
+    const a = await loginOneP(t.srv, "da0y_big");
+    const ch = await authChannel(t.srv, a.authKey, a.nickname);
+    const sess = [...t.srv.world.sessions].find((s) => s.service === "channel" && !s.closed)!;
+    sess.codec.encodeServerPacket = () => {
+      throw new Error("simulated >131070-byte payload");
+    };
+    sess.send(PacketWriter.withOpcode(196, 3)); // hook fires, no crash, session survives
+    expect(t.srv.world.metrics.oversizedPacketsDropped).toBe(1);
+    expect(sess.closed).toBe(false);
+    ch.close();
+  });
+
+  test("non-RangeError handler exception increments handlerErrors without killing the session (server.ts 244-250)", async () => {
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    t.srv.db.verifyLogin = (() => {
+      throw new Error("boom");
+    }) as unknown as typeof t.srv.db.verifyLogin;
+    const auth = PacketWriter.withOpcode(2, 2);
+    auth.u8(1);
+    auth.encStr("da0y_err", ENC_STR_KEY_USER);
+    auth.encStr(TEST_PASSWORD, ENC_STR_KEY_PASS);
+    auth.raw(new Uint8Array(16));
+    auth.u32(0);
+    auth.u32(0x7f000001);
+    lc.send(auth);
+    const deadline = Date.now() + 3_000;
+    while (t.srv.world.metrics.handlerErrors === 0 && Date.now() < deadline) {
+      await Bun.sleep(10);
+    }
+    expect(t.srv.world.metrics.handlerErrors).toBeGreaterThanOrEqual(1);
+    lc.close();
+  });
+
+  test("guild open-recruitment apply reports CannotJoinOverflow (S->C 298 u8 3) when addGuildMemberDirect fails inside the tx (social.ts 1272-1277)", async () => {
+    const a = await loginOneP(t.srv, "da0y_gm");
+    const chA = await authChannel(t.srv, a.authKey, a.nickname);
+    const mk = PacketWriter.withOpcode(342, 2);
+    mk.str(a.nickname);
+    mk.str("DA0OPEN");
+    mk.str("intro");
+    mk.str("notice");
+    chA.send(mk);
+    const p296 = await chA.waitOpcode(296);
+    expect(p296.reader.u8()).toBe(1);
+    const guildRow = t.srv.db.db
+      .query("SELECT id FROM guilds WHERE name = ?")
+      .get("DA0OPEN") as { id: number };
+    t.srv.db.db.query("UPDATE guilds SET join_mode = 1 WHERE id = ?").run(guildRow.id);
+    const b = await loginOneP(t.srv, "da0y_ap");
+    const chB = await authChannel(t.srv, b.authKey, b.nickname);
+    t.srv.db.addGuildMemberDirect = () => null; // pre-check passes, tx fails -> 298 u8 3
+    const w = PacketWriter.withOpcode(340, 2);
+    w.str(b.nickname);
+    w.u32(guildRow.id);
+    chB.send(w);
+    const p298 = await chB.waitOpcode(298);
+    expect(p298.reader.u8()).toBe(3);
+    chA.close();
+    chB.close();
+  });
+
+  test("guild quit by a non-master member reports failure (S->C 299 u32 0) when removeGuildMember returns false (social.ts 1335-1338)", async () => {
+    const a = await loginOneP(t.srv, "da0y_gm2");
+    const chA = await authChannel(t.srv, a.authKey, a.nickname);
+    const mk = PacketWriter.withOpcode(342, 2);
+    mk.str(a.nickname);
+    mk.str("DA0QUIT");
+    mk.str("intro");
+    mk.str("notice");
+    chA.send(mk);
+    const p296 = await chA.waitOpcode(296);
+    expect(p296.reader.u8()).toBe(1);
+    const guildRow = t.srv.db.db
+      .query("SELECT id FROM guilds WHERE name = ?")
+      .get("DA0QUIT") as { id: number };
+    t.srv.db.db.query("UPDATE guilds SET join_mode = 1 WHERE id = ?").run(guildRow.id);
+    const b = await loginOneP(t.srv, "da0y_qm");
+    const chB = await authChannel(t.srv, b.authKey, b.nickname);
+    const w = PacketWriter.withOpcode(340, 2);
+    w.str(b.nickname);
+    w.u32(guildRow.id);
+    chB.send(w);
+    await chB.waitOpcode(298); // joined (u8 1 expected for open recruitment)
+    t.srv.db.removeGuildMember = (() => null) as unknown as typeof t.srv.db.removeGuildMember; // tx says removal impossible -> 299 u32 0
+    const q = PacketWriter.withOpcode(341, 2);
+    q.str(b.nickname);
+    q.u32(guildRow.id);
+    chB.send(q);
+    const p299 = await chB.waitOpcode(299);
+    expect(p299.reader.u32()).toBe(0);
+    chA.close();
+    chB.close();
+  });
+
+  test("admin delete-account: deleteAccount tx failure after lookup falls through to 'Account not found' (adminCli.ts 1851)", async () => {
+    const { runAdminCommand } = await import("../src/tools/adminCli.ts");
+    const db = new GameDatabase(":memory:", { seedWelcomeCoupon: false });
+    try {
+      await db.createAccount("da0y_del", "pw-12345678", "da0y_del", 0);
+      db.deleteAccount = (() => ({ ok: false, reason: "not_found" })) as unknown as typeof db.deleteAccount;
+      await expect(runAdminCommand(db, ["delete-account", "da0y_del", "--confirm"])).rejects.toThrow(
+        "Account not found: da0y_del",
+      );
+    } finally {
+      db.close();
+    }
+  });
+
 });

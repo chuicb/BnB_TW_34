@@ -263,8 +263,8 @@ CLI／socket／服務工具進入點與錯誤回呼；於本沙箱（無真實�
     cleanup 再拋）→ B/C；`429-430`（metrics `Bun.serve` 在 `fetch` 前即拒絕畸形 request-target）→ C（probe 實測空回應，不可構造）；
     `506`／`519`／`574-577`／`589`（reaper／gracefulStop／`drainMs` 競態與 process-exit）→ B。→ **A 候選 3 群（89-96、186-191、244），見 II-4 補充**。
 - **`udp.ts` 40 行**（沿用 II-3 定性，補充可達性註記）：`29-31`（world-less standalone logger fallback）→ C；
-  `140-141`／`331-332`（kernel `flags.truncated` MSG_TRUNC）→ C；`196-197`（world 存在之 probe reply 成功計數）
-  → **A 候選**（`loginUdpPort` 送 `LOGIN_PROBE_REQUEST` 應答 → `udpProbeReplies`＝1；待落測）；`199-200`
+  `140-141`／`331-332`（kernel `flags.truncated` MSG_TRUNC）→ C；`196-197`（world 存在時 `sock.send` 回 false →
+  `udpSocketErrors++`；`if (sent)` 成功臂 194-195 已由 e2e UDP probe 測試覆蓋）→ C（OS 拒發不可構造）；`199-200`
   （`sock.send` 拋錯 → `udpSocketErrors++`）→ C；`204`／`206-210`（probe `error` 事件）→ C；`234-235`（probe sweep catch）→ D；
   `497-503`（relay reply-fail／`sock.send` throw → `drop()`＋`udpSocketErrors++`）→ B/C；`509`／`511-512`（`relayOneFrame` catch →
   drop＋`udpSocketErrors++`）→ A/B（大 inner payload 誘發 `encodeMtUdpFrame` RangeError 大概率可達，需 relay 整合 fixture，**待驗證**）；
@@ -309,10 +309,47 @@ CLI／socket／服務工具進入點與錯誤回呼；於本沙箱（無真實�
 `social.ts` 1026-1029、`world.ts` 1211/1215-1217）外，本輪逐行看碼新增以下 A 候選（**皆未落測**）：
 
 9. `server.ts` 89-96（損毀 `Fx.idx`＋`strictMapTileValidation`）、186-191（stub `encodeServerPacket` throw → oversized drop metric）、244（stub DB throw → `handlerErrors++`）；
-10. `udp.ts` 196-197（probe 應答成功計數）；509/511-512（大 inner payload 誘發 `encodeMtUdpFrame` RangeError，待驗證）；
+10. `udp.ts` 509/511-512（大 inner payload 誘發 `encodeMtUdpFrame` RangeError，待驗證）；（196-197 經覆核為 `sock.send` 回 false 之 OS 拒發臂，不可構造，已改列 C，不列入 A 待補）
 11. `social.ts` 494（channel couple 回覆）、1026、1028-1029（board delete/memo burst 耗盡）、1273-1277（`addGuildMemberDirect` stub→null）、1336-1338（`removeGuildMember` stub→false）；
 12. `square.ts` 506（domino head 爆破臂）、770-771（domino id 空間塞滿→SC 344:4）、1029（session players 清空→DB 回退）；
 13. `adminCli.ts` 1851（delete-account 不存在用戶）、1901（list-coupon-redemptions positional>2）；
 14. `smokeProbe.ts` 209-210（白盒假 server 非 Connect 首幀）。
 
 本章**不**宣稱「DA:0 已清零」；現行 269 行已更新裁定如上；歷史數字（489/448/391/349/308/294/282）一律保留不動。
+
+### II-9. 現況更新（2026-12-05，`#157` Phase 236 實測）
+
+> 覆蓋率口徑隨補測演進（#156 269 行／15 檔 → 本輪實測）：DA:0 **241 行／15 檔（本輪實測）**；
+> 測試 **835 → 841 pass／0 fail**；expects **2,339,408 → 2,339,432**；15 檔；`tsc --noEmit` **0 錯誤**；
+> lcov **99.06% line（25,391/25,632）／files＝44**（驗後 `coverage/` 已刪）。src **零變更**（本輪
+> `tests/da0_handler_arms.test.ts` 新增 **7 例**；全檔現 **181 例**）。
+
+- **`server.ts` 64 → 45 行（−19）**：
+  - 已落測：`89-96`（`strictMapTileValidation: true`＋空 `Fx.idx`（0 B→`Pack index too short` throw）＋空 `Fx.idd` →
+    `loadMapDestructibleGrids` 拋錯 → **catch → warn 降級**，server 照常啟動、`mapDestructibleGrids.size === 0`）；
+    `185-191`（white-box stub `session.codec.encodeServerPacket` 使其 throw → `session.send` 靜默吞包 →
+    `onOversizedPacketDropped` 鉤子 → `metrics.oversizedPacketsDropped === 1`、warn `net.packet_too_large_dropped`、session 不關閉）；
+    `244-250`（white-box stub `db.verifyLogin` 拋非 RangeError → `onError` 非 RangeError 臂 → `handlerErrors++`、
+    error log `packet.handler_error`、session 不關閉；輪詢 `world.metrics.handlerErrors` 至 ≥1）。
+  - 其餘 45 行裁定沿用 II-8（64→C/B/A′）中未落測者：`64`（C）、`99-101`（C）、`113`（C）、`220-225`（C）、
+    `252-262`（C/B）、`267-268`（B/C）、`282-295`（B/C）、`429-430`（C）、`506`／`519`／`574-577`／`589`（B）。
+    （本檔 −19 ≈ 89-96(8)＋186-191(6)＋244-250 區(4)＋1 行 drain/close 隨附——un-instrumented bookkeeping。）
+- **`social.ts` 15 → 7 行（−8）**：
+  - 已落測：`1273-1277`（guild open recruitment（`join_mode=1`）申請，white-box stub `addGuildMemberDirect`→null →
+    tx 回 null → **S→C 298 u8(3)** CannotJoinOverflow）；`1336-1338`（非 master 成員退會，white-box stub
+    `removeGuildMember`→null → **S→C 299 u32(0)** guildId 回落 0）。
+  - 仍存 7 行：`494`／`517`／`606`／`783`（II-8 裁定不變）、`1026`／`1028-1029`（A 候選，未落測）。
+- **`adminCli.ts` 5 → 4 行（−1）**：
+  - 已落測：`1851`（`delete-account`：white-box stub `deleteAccount`→`{ok:false, reason:"not_found"}`（繞過
+    `guild_master` 特判）→ 落到尾端 `Account not found: <username>` throw；驗證 TOCTOU 後備路徑）。
+  - **更正（本輪實測發現，修正 II-8 誤列）**：`1901`（`list-coupon-redemptions` positional>2 內層 throw）**結構不可達**——
+    上層通用 arity 閘（`COMMAND_MAX_POSITIONAL["list-coupon-redemptions"] = 2`，`Too many arguments for ...`）先行拒絕，
+    內層 `positional.length > 2` 永不可為真 → **D 級死碼**。II-8 曾將其列為 A 候選，屬誤判，本節予以更正；
+    該行不再列入 A 待補，測試不保留（實測確認 generic 閘訊息為 `Too many arguments for 'list-coupon-redemptions'`）。
+  - 仍存 4 行：`1000`（B）、`1486`（D）、`1901`（D，本節更正）、`2304`（D）。
+- **其餘檔案**（packArchive 18、packSubformats 16、spritePng 10、catalogs 1、game 2、login 6、router 1、
+  shop 2、square 13、udp 40、makeMultisvr 36、smokeProbe 40）裁定沿用 II-8，零變動。
+- **合計 241 行／15 檔逐檔裁定完畢。** II-4 補充第 9（server 89-96/186-191/244）、11（social 1273-1277/1336-1338）、
+  13 中 adminCli 1851 三項**已落測消化**；補充第 10/12/14 與 11 之 social 494/1026/1028-1029、13 之 adminCli 1901
+  （改列 D）、以及 II-4 既有各項**仍未落測**。
+- 本章**不**宣稱「DA:0 已清零」；現行 241 行已更新裁定如上；歷史數字（489/448/391/349/308/294/282/269）一律保留不動。

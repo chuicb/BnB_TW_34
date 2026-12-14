@@ -529,3 +529,12 @@
 - **註記**：`server/coverage/` 為未追蹤 lcov 產物，已於 commit 前 `rm -rf`。`II-4` 既有項（game/room/shop/social/world A 候選）本輪未落測，不外推為「已消化」。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#156`。
 - **CI**：commit `aa31234` → **CI run 49198714065 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
+
+## 文件維護紀錄（2026-12-05 `#157`）
+
+- **`#157` 第三十三輪 — DA:0 補測 Phase 236（`tests/da0_handler_arms.test.ts` 新增 7 例；全檔現 **181 例**；src 零變更）**
+  - Phase 236（7 例，white-box）：strictMapTileValidation＋空 `Fx.idx`/`Fx.idd` → 啟動 warn 降級（server.ts 89-96）；stub `codec.encodeServerPacket` 拋錯 → oversized drop metric＋warn、session 存活（185-191）；stub `db.verifyLogin` 拋非 RangeError → `handlerErrors++`（244-250）；guild open recruitment apply 且 `addGuildMemberDirect`→null → S→C 298 u8 3（social.ts 1272-1277）；非 master 退會且 `removeGuildMember`→null → S→C 299 u32 0（1336-1338）；`delete-account` tx 失敗（stub `deleteAccount`→`{ok:false, reason:"not_found"}`）→ `Account not found` throw（adminCli.ts 1851）；**（第 8 例 list-coupon-redemptions 1901 實測後撤除——generic arity 閘 `COMMAND_MAX_POSITIONAL[list-coupon-redemptions]=2` 先行拒絕，1901 為 D 級死碼，已於 I_ENV_LIMITS II-9 更正 II-8 誤判）**。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **841 pass／0 fail／2,339,432 expects／15 檔**；coverage（lcov 重生、驗後刪）**99.06% line（25,391/25,632）／files＝44**；DA:0 **269 → 241 行／15 檔**（−28：server 64→45、social 15→7、adminCli 5→4）。
+- **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-9**（241 行／15 檔逐檔裁定；adminCli 1901 A→D 更正；歷史數字保留不動）。
+- **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#157`。
+- **CI**：commit `<pending>` → 推送後回填 run id。
