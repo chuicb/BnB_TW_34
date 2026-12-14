@@ -50,7 +50,7 @@
 >   `login_udp.port_mismatch` warn）。**實機冒煙 PASS**（ports `18850`-`18854`／`18870`-`18874`：probe
 >   `030005a6`→
 >   `030002b3`；advisory 於 `BNB_LOGIN_UDP_PORT=18899`（loginPort=18870）正確 warn、預設對齊 +1 靜默；SIGTERM
->   乾淨停機；臨時 DB 已刪）；**CI** commit `644fb30` → run `48995874835` success。明細見
+>   乾淨停機；臨時 DB 已刪）；**CI** commit `e85f7fc` → run `48995874835` success。明細見
 >   [`docs/AUDIT_LOG.md`](audit/SERVER_AUDIT_REVALIDATION.md) §C 第七十四輪、`docs/packets/08_UDP_P2P_AND_SYNC.md` §3.0–3.6／§6.
 >   1／§6.4。
 

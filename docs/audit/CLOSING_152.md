@@ -19,8 +19,8 @@
 >  戳記範圍 `#82`–`#151`→`#82`–`#152`；⑥ `README.md`／`server/README.md`／`EXHAUSTIVE_INVENTORY.md` 之 #152 驗證數值同步（README
 >  覆核段已改為 18850→**18870** 勘誤）；⑦ 相位編號撞號註記：`e2e_server.test.ts` 之「Phase 227」（Login UDP，`#152`）與 `defensive_branches.test.ts`
 >  之「Phase 227」（TW34 名稱 code point，`#149`）為**同號不同檔、不同輪**，已於 README／server/README 註記；⑧ `#149` Phase 227（TW34 名稱）與 `#152`（Login UDP）
-> 在 `EXHAUSTIVE_INVENTORY.md` §H「Phase 227」字樣之交叉引用仍指向 `#149` 段，與測試檔案為準。**本輪 §D 不新增／不修改任何 src 行為；CI 覆核以上述 `644fb30` 為準；
-> 本文件從 `origin/arena/4d7fcb9c-bnb-tw-34`（＝`644fb30`）分支基礎上追加 docs-only 收尾。**
+> 在 `EXHAUSTIVE_INVENTORY.md` §H「Phase 227」字樣之交叉引用仍指向 `#149` 段，與測試檔案為準。**本輪 §D 不新增／不修改任何 src 行為；CI 覆核以上述 `e85f7fc` 為準；
+> 本文件從 `origin/arena/4d7fcb9c-bnb-tw-34`（＝`e85f7fc`）分支基礎上追加 docs-only 收尾。**
 > **2026-12-12 22:0x UTC 文件收尾後實機覆核（docs-only 追加，補充之前 ⑥ 佐證）**：
 > 新一例臨時實例（ports `28850`-`28854`／metrics `28860`，`BNB_LOGIN_UDP_PORT=28851` ＝ loginPort+1 對齊靜默路徑）重跑 `smokeProbe --json` → **7/7
 >  PASS**（`udp-probe:28851 030002b3 OK`、`tcp-login ver=34 ssdSync=[192,2,1,51]`、`http-health 200（36B）`、`http-metrics 200（1362B）`）

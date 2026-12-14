@@ -19,7 +19,7 @@
 > ；coverage（lcov 重生）**94.43% line／97.06% function／files＝38**；DA:0 **1,404／20**（不變）；src LOC **37,010→37,077**
 > ／test LOC **52,195→52,323**。SQLite 口徑不變：**18 表／20 個 file-level `CREATE INDEX`／22 個執行期 `idx_*`**。
 > **實機冒煙 PASS**（全新臨時實例 ports `18850`-`18854`／`18870`-`18874`，2026-12-12：probe `030005a6`→`030002b3`；
-> `login_udp.port_mismatch` advisory 觸發／預設靜默；SIGTERM 乾淨停機；臨時 DB 已刪）。**CI**：commit `644fb30`
+> `login_udp.port_mismatch` advisory 觸發／預設靜默；SIGTERM 乾淨停機；臨時 DB 已刪）。**CI**：commit `e85f7fc`
 > （feat）→ **CI run 48995874835 success**。
 
 ### #151（2026-12-12）
@@ -68,7 +68,7 @@
 > churn）。**驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **445 pass／0 fail／2,325,920 expects／12 檔**
 > ；coverage（lcov 重生）**94.44% line（23,740/25,138）／97.13% function（1,353/1,393）／files＝38**；DA:0 **1,398 行／20 檔**
 > （不變）；src LOC **36,983**／test LOC **52,132**。SQLite 口徑不變：**18 表／20 個 file-level `CREATE INDEX`／22 個執行期 `idx_*`**
-> 。**實機冒煙 7/7 PASS**（全新臨時實例 ports `35990`-`35994`／metrics `35996`，2026-12-12）。**CI**：commit `d2bf7ff`
+> 。**實機冒煙 7/7 PASS**（全新臨時實例 ports `35990`-`35994`／metrics `35996`，2026-12-12）。**CI**：commit `235bd60`
 > （feat）→ **CI run 48987466653 success**。
 
 ### #148（2026-12-12）
@@ -83,8 +83,8 @@
 > ／files＝38**
 > ；DA:0 **1,398 行／20 檔**；src LOC **36,958**（本輪有 src 變更）／test LOC **52,107**。SQLite 口徑不變：**18 表／20 個 file-level `CREATE INDEX`／22
 >  個執行期 `idx_*`**
-> 。**實機冒煙 7/7 PASS**（全新臨時實例 ports `34990`-`34995`／metrics `34996`，2026-12-12）。**CI**：commit `93b4d43`
-> （feat）→ **CI run 48984353975 success**；docs commit `2abb1b9` → **CI run 48986487294 success**。
+> 。**實機冒煙 7/7 PASS**（全新臨時實例 ports `34990`-`34995`／metrics `34996`，2026-12-12）。**CI**：commit `7b54475`
+> （feat）→ **CI run 48984353975 success**；docs commit `e8c94e6` → **CI run 48986487294 success**。
 
 ### #147（2026-12-12）
 
@@ -198,7 +198,7 @@
 > 7/7 PASS**（ports `31990`-`31995`／metrics `32000`；anon `/metrics` **401**；Bearer prom 恰 **43**
 > `# TYPE`；DB `0600`；SIGTERM 乾淨停機）。**真變更＝schema.sql +1 索引＋test 斷言 3 處；零 src TS 變更**。**CI**：co
 > mmit
-> `22a8b31`（9 files／+37−12）→ **CI run 48969531018 success**
+> `6d1d976`（9 files／+37−12）→ **CI run 48969531018 success**
 
 ### 第六十七輪（2026-12-12）
 
@@ -212,7 +212,7 @@
 > **17 files／1,146 rows／0 broken**；
 > **實機冒煙 7/7 PASS**（ports `30990`-`30995`／metrics `31000`；anon `/metrics` **401**；Bearer prom 恰
 > **43**
-> `# TYPE`；DB `0600`）。**0 src／0 test 變更**。**CI**：commit `a25855a`（7 files／+29−10）→ **CI run
+> `# TYPE`；DB `0600`）。**0 src／0 test 變更**。**CI**：commit `500d3a7`（7 files／+29−10）→ **CI run
 > 48967138997 success**。
 
 ### 第六十六輪（2026-12-12）
@@ -225,7 +225,7 @@
 > 工作樹無散落工件；⑦ `tsc` **0 錯誤**；`bun test` 新鮮重跑 **331 pass／2,325,321 expects／5 檔**；audit.py
 > **17
 > files／1,145 rows／0 broken**；**實機冒煙 7/7 PASS**（ports `29990`-`29995`／metrics `30000`；anon `/metrics`
-> **401**；Bearer prom 恰 **43** `# TYPE`；DB `0600`）。**0 src／0 test 變更**。**CI**：commit `fc8f450`（7
+> **401**；Bearer prom 恰 **43** `# TYPE`；DB `0600`）。**0 src／0 test 變更**。**CI**：commit `fd40990`（7
 > files／+29−10）→ **CI run 48966307052 success**。
 
 ### 第六十五輪（2026-12-12）
@@ -243,7 +243,7 @@
 > **331 pass／2,325,321 expects／5 檔**；
 > audit.py **17 files／1,144 rows／0 broken**；**實機冒煙 7/7 PASS**（ports `28990`-`28995`／metrics `29000`；
 > anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`；DB `0600`）。**0 src／0 test 變更**；Docker daemon
-> 不存在——HEALTHCHECK 未經 daemon 實跑（**不宣稱**）。**CI**：commit `9baca91`（7 files／+31−10）→
+> 不存在——HEALTHCHECK 未經 daemon 實跑（**不宣稱**）。**CI**：commit `c2a9eab`（7 files／+31−10）→
 > **CI run 48965634798
 > success**。
 
@@ -261,7 +261,7 @@
 > files／1,143 rows／0 broken**；**實機冒煙 7/7 PASS**（ports `27990`-`27995`／metrics `28000`；anon
 > `/metrics`
 > **401**；Bearer prom 恰 **43** `# TYPE`；DB `0600`）。**0 src／0 test 變更**；剩餘未知全為環境性／設計性——**不宣稱完成**。
-> **CI**：commit `1b90bb5`（7 files／+29−11）→ **CI run 48964436404 success**。
+> **CI**：commit `a657cc9`（7 files／+29−11）→ **CI run 48964436404 success**。
 
 ### 第六十三輪（2026-12-12）
 
@@ -274,7 +274,7 @@
 > #141／Mode 1 #140／Mode 2/3 #138）。**0 真缺陷、src 零變更**；**新增 Phase 212 守衛**；
 > **331 pass / 2,325,321 expects
 > / 5 檔**；coverage **93.01% line（23,352/25,107）／96.03% function／files＝38**（framing.ts 228/234＝97.44%
-> line）；**實機冒煙 7/7 PASS**（ports `26990`-`26995`／metrics `27000`）；**CI**：commit `d82e74e`（7
+> line）；**實機冒煙 7/7 PASS**（ports `26990`-`26995`／metrics `27000`）；**CI**：commit `8a0d5c5`（7
 > files／+126−6）→ **CI run 48962217304 success**。
 
 ### 第六十二輪（2026-12-12）
@@ -288,7 +288,7 @@
 > **FAIL** → 還原 → **PASS**）；誠實註記：Phase 211 原為 #139 初稿誤列、已依一輪一角度紀律回退，本輪正式落地。
 > **0 真缺陷、src 零變更**；**新增
 > Phase 211 守衛**；**330 pass / 2,323,025 expects / 5 檔**；coverage **93.00% line（23,350/25,107）／96.03%
-> function／files＝38**；**實機冒煙 7/7 PASS**（ports `25990`-`25995`／metrics `26000`）；**CI**：commit `5c2ea53`
+> function／files＝38**；**實機冒煙 7/7 PASS**（ports `25990`-`25995`／metrics `26000`）；**CI**：commit `03513ac`
 > （7 files／+82−6）→ **CI run 48961098669 success**。
 
 ### 第六十一輪（2026-12-12）
@@ -304,7 +304,7 @@
 > FAIL** → 還原 → **PASS**）；誠實註記：同輪誤列 Phase 211（Mode 1 CRC-32 encoder）
 > 已依一輪一角度紀律**整體回退**。**0 真缺陷、src
 > 零變更**；**329 pass / 2,322,941 expects / 5 檔**；coverage **92.96% line（23,339/25,107）／96.03%
-> function／files＝38**；**實機冒煙 7/7 PASS**（ports `24990`-`24995`／metrics `25000`）；**CI**：commit `4cbf7ec`
+> function／files＝38**；**實機冒煙 7/7 PASS**（ports `24990`-`24995`／metrics `25000`）；**CI**：commit `e55d410`
 > （7 files／+207−5）→ **CI run 48959505695 success**。
 
 ### 第六十輪（2026-12-12）
@@ -320,7 +320,7 @@
 > **FAIL** → 還原 → **PASS**）；誠實註記 15-bit mask 注入小 payload 不可觀測、未作負向控制。
 > **0 真缺陷、src 零變更**；**新增 Phase 209
 > 守衛**；**320 pass / 2,322,457 expects**；coverage **92.95% line**；**實機冒煙 7/7 PASS**（ports `23990`-
-> `23995`／metrics `24000`）；**CI**：commit `a10eeea`（7 files／+166−6）→ **CI run 48957552408 success**。
+> `23995`／metrics `24000`）；**CI**：commit `92ce638`（7 files／+166−6）→ **CI run 48957552408 success**。
 
 ### 第五十九輪（2026-12-12）
 
@@ -333,7 +333,7 @@
 > expects**）；④ metrics prom **cardinality 恆定**（純數字＋4 靜態 service label）。**0 真缺陷、src 零變更**；
 > **319 pass /
 > 2,321,173 expects**；coverage 不變；**實機冒煙 7/7 PASS**（ports `22990`-`22995`／metrics `23000`）；**CI**：
-> commit `db020a5`（7 files／+97−6）→ **CI run 48956375491 success**。
+> commit `04e27f5`（7 files／+97−6）→ **CI run 48956375491 success**。
 
 ### 第五十八輪（2026-12-12）
 
@@ -350,7 +350,7 @@
 > ／雙端 token／同房間／TTL
 > sweep）。**0 真缺陷、src 零變更**；**新增 Phase 207 守衛**；**318 pass / 79,284 expects**；coverage 不變；
 > **實機冒煙 7/7
-> PASS**（ports `21990`-`21995`／metrics `22000`）；**CI**：commit `e4e7056`（7 files／+133−5）→ **CI run
+> PASS**（ports `21990`-`21995`／metrics `22000`）；**CI**：commit `8f25869`（7 files／+133−5）→ **CI run
 > 48955210314 success**。
 
 ### 第五十七輪（2026-12-12）
@@ -366,8 +366,8 @@
 > `readFileCappedSync` stat-先-讀（14 站、0 每封包）；⑪ `PacketWriter.zeros()`＝測試專用（非死碼）。
 > **0 新問題／0 src／0 test
 > 變更**；**實機冒煙 7/7 PASS**（ports `20990`-`20995`／metrics `21000`；anon `/metrics` 401）；**CI**：
-> `aff54ba` →
-> 48953783415；backfill `7ccc043` → **48954079122 success**。
+> `2d5e89f` →
+> 48953783415；backfill `1bca1c4` → **48954079122 success**。
 
 ### #134（2026-12-12）
 
@@ -382,7 +382,7 @@
 > 206 守衛**（router dispatcher 完整性：無重複 case 且 ≤ 394；注入式負向控制紅→綠）；⑭ **驗證**：`tsc` **0 錯誤**；`bun test` **317
 > pass / 0 fail / 79,172 expects / 4 檔**；coverage（lcov 重生）**92.91% line／96.03% function／files＝38**；src
 > LOC **36,907**／test LOC 49,719→**49,757**。⑮ **實機冒煙 7/7 PASS**（ports `19990`-`19995`／metrics `20000`）
-> 。⑯ 剩餘未知全為環境性／設計性，非缺失；**真變更＝0 src 檔（僅測試 +38 行）**。⑰ **CI**：commit `aff54ba`（7 files／+73−5）→ **CI run
+> 。⑯ 剩餘未知全為環境性／設計性，非缺失；**真變更＝0 src 檔（僅測試 +38 行）**。⑰ **CI**：commit `2d5e89f`（7 files／+73−5）→ **CI run
 > 48953783415 success**。
 
 ### #133（2026-12-12）
@@ -400,7 +400,7 @@
 > **驗證**：`tsc` **0 錯誤**；`bun test` **316 pass / 0 fail / 79,164 expects / 4 檔**；coverage（lcov 重生）
 > **92.91% line／96.03% function／files＝38**；src LOC **36,907**／test LOC 49,666→**49,719**。⑭ **實機冒煙 7/7
 > PASS**（ports `19980`-`19985`／metrics `19991`）。⑮ 剩餘未知全為環境性／設計性，非缺失；**真變更＝測試 1 檔（+53 行）；src 未動**。⑯
-> **CI**（commit a3391cb；run 48952426515）success。
+> **CI**（commit 62aec85；run 48952426515）success。
 
 ### #132（2026-12-12）
 
@@ -416,9 +416,9 @@
 > **0 錯誤**；`bun test` **315 pass / 0 fail / 79,125 expects / 4 檔**；coverage（lcov 重生）**92.91%
 > line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**；src LOC **36,907**／test LOC
 > 49,610→**49,666**（e2e **46,687**）。⑤ **實機冒煙 7/7 PASS**（ports `19960`-`19965`／metrics `19971`）。⑥
-> 剩餘未知全為環境性／設計性，非缺失；**真變更＝src net.ts ×2（符號替換）＋測試 1 檔（+56 行）**。⑦ **CI**（commit 7d21c9e（run 48950398291）
-> ＋ 96c198e（48950616920）＋ 814c15e（48950767396）＋ 55d66db（48951073077）＋ e706087（48951200250）＋
-> a3391cb（48952426515）全 success。⑧ **收尾複核（續，2026-12-12）**：「帶入待察」2 項結案（`catalogs.ts:1206` RegExp
+> 剩餘未知全為環境性／設計性，非缺失；**真變更＝src net.ts ×2（符號替換）＋測試 1 檔（+56 行）**。⑦ **CI**（commit 592bbcc（run 48950398291）
+> ＋ b0526c8（48950616920）＋ 2a5e885（48950767396）＋ df62204（48951073077）＋ 6cb6df4（48951200250）＋
+> 62aec85（48952426515）全 success。⑧ **收尾複核（續，2026-12-12）**：「帶入待察」2 項結案（`catalogs.ts:1206` RegExp
 > 逃逸全覆蓋＋無量詞分支＝ReDoS 面 0；`packSubformats.ts:2365` `1 << col` col<bitsW≤16 安全；legacy FFT 解析期 glyphHeight
 > 1..32＋body 不溢位 EOF）；allocation 尺寸界全有界（framing 256 KiB／131,070 B；UDP datagram 上界；`PacketReader.check`
 > underflow RangeError）；0 無界遞迴（walk／dfsCycle 環偵測＋depth/items 雙上界）；sync I/O 僅啟動/CLI/工具路徑；SQL 208
@@ -444,7 +444,7 @@
 > ／files＝38**；src LOC **36,907**（不變）／test LOC 49,574→**49,610**（e2e **46,687**）。⑧ **實機冒煙 7/7
 > PASS**（ports `19940`-`19945`／metrics `19951`）。⑨ 剩餘未知全為環境性／設計性，非缺失；**真變更＝測試 1 檔（+36 行）**。⑩
 > **CI run
-> `48947743510`（commit `0992f90`，branch `arena/4d7fcb9c-bnb-tw-34`）success**。
+> `48947743510`（commit `1f0f253`，branch `arena/4d7fcb9c-bnb-tw-34`）success**。
 
 ### #130（2026-12-12）
 
@@ -459,7 +459,7 @@
 > **驗證**：`tsc` **0 錯誤**；`bun test` **313 pass / 0 fail / 79,097 expects / 4 檔**；coverage（lcov 重生）
 > **92.91% line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**；src LOC **36,907**／test LOC
 > **49,527→49,574**（e2e **46,687**）。⑨ **實機冒煙 7/7 PASS**（ports `19930`-`19935`／metrics `19941`）。⑩
-> 剩餘未知全為環境性／設計性，非缺失；**真變更＝測試 1 檔（+47 行）**。⑪ **CI `48946191585`（commit `b6e1556`）success**。
+> 剩餘未知全為環境性／設計性，非缺失；**真變更＝測試 1 檔（+47 行）**。⑪ **CI `48946191585`（commit `109fc0d`）success**。
 
 ### #129（2026-12-12）
 
@@ -480,7 +480,7 @@
 > **0 錯誤**；`bun test` **312 pass / 0 fail / 79,094 expects / 4 檔**；coverage（lcov 重生）**92.92%
 > line（23,329/25,107）／96.10% function（1,331/1,385）／files＝38**；src LOC **36,907**／test LOC
 > **49,479→49,527**（e2e **46,687**）。⑧ **實機冒煙 7/7 PASS**（ports `19920`-`19925`／metrics `19931`）。⑨
-> 剩餘未知全為環境性／設計性，非缺失；**真變更＝測試 1 檔（+48 行）**。⑩ **CI `48941017973`（commit `db49bc8`）success**。
+> 剩餘未知全為環境性／設計性，非缺失；**真變更＝測試 1 檔（+48 行）**。⑩ **CI `48941017973`（commit `6a45630`）success**。
 
 ### #128（2026-12-12）
 
@@ -498,7 +498,7 @@
 > line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**；src LOC **36,907**／test LOC
 > **49,437→49,479**（e2e **46,687**）。⑨ **實機冒煙 7/7 PASS**（ports `19900`-`19904`／metrics `19911`）。⑩
 > 剩餘未知全為環境性／設計性，非缺失；**真變更＝測試 1 檔（+42 行）**。⑪
-> **CI `48938634399`（commit `1af27da`）success**（push 後回填）。
+> **CI `48938634399`（commit `4bd6cbf`）success**（push 後回填）。
 
 ### #127（2026-12-12）
 
@@ -513,7 +513,7 @@
 > 錯誤**；`bun test` **310 pass / 0 fail / 79,071 expects / 4 檔**；coverage（lcov 重生）**92.91%
 > line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**；src LOC **36,907**／test LOC
 > **49,390→49,437**（e2e **46,687**）。⑨ **實機冒煙 7/7 PASS**（ports `19800`-`19804`／metrics `19811`）。⑩
-> 剩餘未知全為環境性／設計性，非缺失；**真變更＝測試 1 檔（+47 行）**。⑪ **CI `48936990601`（commit `1a0d264`）success**（push 後回填）。
+> 剩餘未知全為環境性／設計性，非缺失；**真變更＝測試 1 檔（+47 行）**。⑪ **CI `48936990601`（commit `40018e8`）success**（push 後回填）。
 
 ### #126（2026-12-12）
 
@@ -533,7 +533,7 @@
 > 錯誤**；`bun test` **309 pass / 0 fail / 79,058 expects / 4 檔**；coverage（lcov 重生）**92.91%
 > line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**；src LOC **36,907**／test LOC
 > **49,362→49,390**（e2e **46,687**）。⑭ **實機冒煙 7/7 PASS**（ports `19700`-`19704`／metrics `19711`）。⑮
-> 剩餘未知全為環境性／設計性，非缺失；**真變更＝測試 1 檔（+28 行）**。⑯ **CI `48934818305`（commit `513f966`）success**（push 後回填）。
+> 剩餘未知全為環境性／設計性，非缺失；**真變更＝測試 1 檔（+28 行）**。⑯ **CI `48934818305`（commit `b6757f8`）success**（push 後回填）。
 
 ### #125（2026-12-12）
 
@@ -562,7 +562,7 @@
 > 錯誤**；`bun test` **308 pass / 0 fail / 79,054 expects / 4 檔**；coverage（lcov 重生）**92.91%
 > line（23,328/25,107）／96.03% function（1,330/1,385）／files＝38**（純測試變更不變）；src LOC **36,907**／test LOC
 > **49,303→49,362**（e2e **46,687**）。⑩ **實機冒煙 7/7 PASS**（ports `19600`-`19604`／metrics `19611`）。⑪
-> 剩餘未知全為環境性／設計性，非缺失；**真變更＝測試 1 檔（+59 行），零 src／零協定／零行為變更**。⑫ **CI `48933166512`（commit `f384c1e`）
+> 剩餘未知全為環境性／設計性，非缺失；**真變更＝測試 1 檔（+59 行），零 src／零協定／零行為變更**。⑫ **CI `48933166512`（commit `eb02ec1`）
 > success**（push 後回填）。
 
 ### #124（2026-12-12）
@@ -597,7 +597,7 @@
 > **401**、Bearer prom 恰 **43** `# TYPE`、`/health` 36/91 B、SIGTERM 乾淨停機、臨時 DB 已刪；fresh DB
 > `integrity_check=ok`／`fk_check` 空／`schema_version=3`／**21** `idx_*`／19 表。⑪
 > 剩餘未知全為環境性／設計性，非缺失；**真變更＝2
-> 檔 2 處**（死欄位刪除＋S→C 327 構造行），零行為變更。⑫ **CI `48930868718`（commit `1bde4ce`）success**。
+> 檔 2 處**（死欄位刪除＋S→C 327 構造行），零行為變更。⑫ **CI `48930868718`（commit `f02e452`）success**。
 
 ### #123（2026-12-12）
 
@@ -628,13 +628,13 @@
 > **200**（1,335 B）、Bearer prom 恰 **43** `# TYPE`、anon `/health` **36 B**、Bearer `/health` **91 B**；
 > SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪；fresh DB `integrity_check=ok`／`fk_check` 空／`schema_meta schema_version=3`
 > ／**21** `idx_*`。⑧ 剩餘未知全為環境性／設計性，非缺失；真變更＝2 檔（`packet.ts`＋`ci.yml`）。⑨ **CI `48926526179`（commit
-> `4444301`）success**（`build-and-test` 全綠；push 後回填）。
+> `dfb6a3f`）success**（`build-and-test` 全綠；push 後回填）。
 
 ### #122（2026-12-12）
 
 > **2026-12-12 現行數值覆核（`#122`，超越上段）：** 同題再驗（第四十四輪；
 > 新角度＝**客戶端 CCtrlEdit/CCtrlMultiEdit
-> 欄位寬度證據閉環＋入站封包有界性終局裁決＋SQL 全量重比對**；Phase 196（`7c19ee7`）一併補登；**零 src／零 test 變更**）。① **兩個 vftable slot
+> 欄位寬度證據閉環＋入站封包有界性終局裁決＋SQL 全量重比對**；Phase 196（`3df870e`）一併補登；**零 src／零 test 變更**）。① **兩個 vftable slot
 > 全讀出**：`CCtrlEditORG` VA `0x008296DC`／`CCtrlMultiEditIME` VA `0x00829C58`（RVA `0x4296DC`／`0x429C58`），
 > 各 8 slot 皆 CObject/CWnd/CCtrlWnd 基底虛擬＋IME `HIMC` 存取器——**無 maxLen 虛擬**；客戶端字數上限僅由提交虛擬依 `sub_46E5DC`
 > （內層物件 vftable offset `204`）長度比較強制（對話框專屬）。② **表單守衛窮舉**：角色建立／改名系＋房間資訊修改系（`CCreateDlg sub_48A5CB`／Renew
@@ -647,7 +647,7 @@
 > **BBS／公告
 > client↔server 對等（維持）**：客戶端 `sub_5B62E8` body **≥4**／`sub_5B8F9E` 標題 **≥1**・內文 **≥1**＋curse
 > `sub_64F450`；伺服器 `handleGuildBoardAction` body≥1、title/body 至少一非空、curse 以 `world.filterChat`
-> **遮罩而非拒絕**——刻意設計差異，真上限 72／40／200 已於 `7c19ee7` 對齊，**拒絕式對等不實作**。⑤ **入站字串終局裁決**：**222 處 `r.str()`
+> **遮罩而非拒絕**——刻意設計差異，真上限 72／40／200 已於 `3df870e` 對齊，**拒絕式對等不實作**。⑤ **入站字串終局裁決**：**222 處 `r.str()`
 > 全數有界**（`u16` 長度前綴 ≤65,535 B＋`MAX_RX_BUFFER_BYTES=262,144`（`framing.ts:34`）／
 > `MAX_RX_PACKET_LEN=131,070`（`framing.ts:33`）超限 `FramingError` 斷線＋`PacketReader.str()` 逐段 `check()`）
 > ——無無界配置路徑，例外上界者（lobby 155／219、common 241／286／606–607、login ~20 處、room 268／271 等）為語意放行；title/password
@@ -655,11 +655,11 @@
 > `INSERT INTO`／`UPDATE` **70 條** vs `schema.sql` **0 違例**。⑦ **驗證**：`tsc --noEmit` **0 錯誤**；`bun test`
 > **307 pass / 0 fail / 79,018 expects / 4 檔**；coverage（lcov 重算）**92.91% line（23,325/25,104）／96.03%
 > function（1,330/1,385）／files＝38** 不變；src LOC **36,901**（39 檔；`+21`＝`util/text.ts` Phase 196 裁決常數）
-> ／test LOC **49,303**（e2e **46,687**）；`7c19ee7` commit message 內 `78,018` 為誤植（實測 **79,018**）。⑧ **實機冒煙
+> ／test LOC **49,303**（e2e **46,687**）；`3df870e` commit message 內 `78,018` 為誤植（實測 **79,018**）。⑧ **實機冒煙
 > 7/7 PASS**（全新臨時實例 ports `19310-19315`／metrics `19321`）：UDP `030002b3`、4×TCP ver=34、anon `/metrics`
 > **401**、Bearer **200**（1,335 B）、Bearer prom 恰 **43** `# TYPE`、anon `/health` **36 B**、Bearer
 > `/health`（含 4 營運欄位）；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪；fresh DB `integrity_check=ok`／`fk_check` 空／
-> `schema_version=3`／**21** `idx_*`。⑨ 剩餘未知全為環境性／設計性，非缺失。⑩ **CI `48922913741`（commit `b1245e9`）
+> `schema_version=3`／**21** `idx_*`。⑨ 剩餘未知全為環境性／設計性，非缺失。⑩ **CI `48922913741`（commit `d0f61fc`）
 > success**（`build-and-test` 全綠）。
 
 ### #121（2026-12-12）
@@ -684,7 +684,7 @@
 > **401**、Bearer **200**（prom 1336 B）、prom 恰 **43** `# TYPE`、anon `/health` **36 B**、Bearer `/health`
 > **91 B**；SIGTERM 乾淨停機、埠全關閉、臨時 DB 已刪、DB `0600`／`integrity_check=ok`／`fk_check` 空／`schema_version=3`、
 > 19 表（含 sqlite_sequence）、fresh DB **21** `idx_*`；另實測最舊 `reports` 形狀 legacy DB → 20 `idx_*`、
-> `idx_reports_reporter_id` 正確跳過）。⑥ 剩餘未知全為環境性／設計性，非缺失。⑦ **CI `48914221799`（`3efb6ff`）success**。
+> `idx_reports_reporter_id` 正確跳過）。⑥ 剩餘未知全為環境性／設計性，非缺失。⑦ **CI `48914221799`（`e00fc1e`）success**。
 
 ### #120（2026-12-12）
 
@@ -707,7 +707,7 @@
 > line（23,323/25,102）／96.03% function（1,330/1,385）／files＝38**（text.ts 100/100）；src LOC
 > **36,874**／39
 > 檔；markdown **1,120 rows / 0 unclosed**；links **0 斷鏈**。剩餘未知全為環境性／設計性，非缺失。
-> **CI `48908860966`（`cc1a580`
+> **CI `48908860966`（`2e3734d`
 > ）success。**
 
 ### #119（2026-12-12）
@@ -728,7 +728,7 @@
 > B**、prom **43** `# TYPE`；SIGTERM 乾淨停機、臨時 DB 已刪、DB `0600`）；另記未設 token 之 localhost 實測 anon `/metrics`
 > **200**（loopback 設計性開放）。⑥ **本輪 0 src／0 test 變更**；`tsc` **0 錯誤**；測試 **305 pass / 0 fail / 78,950
 > expects / 4 檔**（連續 3 次全綠，值不變）；coverage **92.91% line / 96.10% function**（23,311/25,089；files=37；
-> functions 1,331/1,385）。剩餘未知全為環境性／設計性，非缺失。**CI `48905402479`（`7c3717c`）success。**
+> functions 1,331/1,385）。剩餘未知全為環境性／設計性，非缺失。**CI `48905402479`（`f81b34a`）success。**
 
 ### #118（2026-12-11）
 
@@ -753,7 +753,7 @@
 > coverage
 > **92.91% line / 96.10% function**（23,311/25,089；files=37；functions 1,331/1,385）；`net/udp.ts` **89.2%
 > line（307/344）／90.9% function（20/22）**；src LOC **36,843**／test LOC **49,169**；markdown 表格 **1,118
-> rows / 0 issues**。剩餘未知全為環境性／設計性，非缺失。**CI `48902988217`（`f505158`）success。**
+> rows / 0 issues**。剩餘未知全為環境性／設計性，非缺失。**CI `48902988217`（`dd09589`）success。**
 
 ### #117（2026-12-11）
 
@@ -775,7 +775,7 @@
 > `sqlite_sequence`）。⑤ **驗證**：`tsc` **0 錯誤**；測試 **302 pass / 0 fail / 78,942 expects / 4 檔**；
 > coverage
 > **92.91% line / 96.03% function**；src LOC **36,806**／test LOC **49,072**；`git fsck --full` exit 0。
-> 剩餘未知全為環境性／設計性，非缺失。**CI `48895987712`（`ac60527`）success。**
+> 剩餘未知全為環境性／設計性，非缺失。**CI `48895987712`（`b752baa`）success。**
 
 ### #116（2026-12-11）
 
@@ -792,7 +792,7 @@
 > Bearer prom 恰 43 `# TYPE`、UDP `030002b3`、SIGTERM 乾淨停機、DB `0600`／`integrity_check=ok`；臨時 DB 已刪）。⑤
 > **驗證**：`tsc` **0 錯誤**；測試 **300 pass / 0 fail / 78,892 expects / 4 檔**；coverage **92.86% line /
 > 96.03% function**；src LOC **36,806**／test LOC **48,965**；`git fsck --full` exit 0；markdown 表格
-> **1,116 rows / 0 issues**。剩餘未知全為環境性／設計性，非缺失。**CI `48892705552`（`32ace7a`）success。**
+> **1,116 rows / 0 issues**。剩餘未知全為環境性／設計性，非缺失。**CI `48892705552`（`1c960c5`）success。**
 
 ### #115（2026-12-11）
 
@@ -811,7 +811,7 @@
 > DB `0600`／`integrity_check=ok`；臨時 DB 已刪）。⑤ **驗證**：`tsc` **0 錯誤**；測試
 > **299 pass / 0 fail / 78,878
 > expects / 4 檔**；coverage **92.87% line / 96.10% function**；src LOC **36,806**／test LOC **48,933**；
-> `git fsck --full` exit 0；markdown 表格 1,115 rows 0 issues；**CI `48889333966` success**（push `6c3df0e`
+> `git fsck --full` exit 0；markdown 表格 1,115 rows 0 issues；**CI `48889333966` success**（push `2ab413f`
 > ）。剩餘未知全為環境性／設計性，非缺失。
 
 ### #114（2026-12-11）
@@ -821,7 +821,7 @@
 > 中繼資料損毀修復**：`HEAD` 被重置為初始 commit `f31c03f`——`git fetch origin arena/4d7fcb9c-bnb-tw-34` 後
 > **先逐檔
 > `hash-object` 對帳 remote tree 106 檔（0 missing／0 mismatch／0 額外 untracked）**→
-> `git reset --hard FETCH_HEAD` → HEAD 回復 `af6f784`、工作樹 clean、fsck exit 0。② **工具鏈遺失重建**：bun 1.4.5（npm
+> `git reset --hard FETCH_HEAD` → HEAD 回復 `7cfb3b7`、工作樹 clean、fsck exit 0。② **工具鏈遺失重建**：bun 1.4.5（npm
 > registry）＋`bun install --frozen-lockfile`。③ **新增 Phase 189**：`config.example.json` 全 root keys（18）
 > ／巢狀集合項／`economy` 40／`settlement` 19／`rateLimits` 34 ⊆ `ALLOWED_*_KEYS`，`ALLOWED_SERVER_KEYS` 34
 > 釘死——新 checkout 不因示例與白名單漂移而 `config error`。④ **實機冒煙 7/7 PASS**（全新臨時實例 ports 389
@@ -830,7 +830,7 @@
 > 乾淨停機（清理瑕疵已補殺進程並關閉埠）、DB `0600`／`integrity_check=ok`；臨時 DB 已刪）。⑤ **驗證**：`tsc`
 > **0 錯誤**；測試 **298 pass /
 > 0 fail / 78,621 expects / 4 檔**；coverage **92.86% line / 96.03% function**（src 不變）；src LOC
-> **36,806**／test LOC **48,888**；fsck exit 0；**CI `48884848171` success**（push `9ea2a47`）。
+> **36,806**／test LOC **48,888**；fsck exit 0；**CI `48884848171` success**（push `9f3d9c1`）。
 > 剩餘未知全為環境性／設計性，非缺失。
 
 ### #113（2026-12-11）
@@ -848,7 +848,7 @@
 > **297 pass / 0 fail /
 > 78,439 expects / 4 檔**；coverage **92.86% line / 96.03% function**（src 不變）；src LOC **36,806**／test
 > LOC **48,826**；`git fsck --full` exit 0；markdown 表格 1,113 rows 0 issues；**CI `48847023444`
-> success**（push `c10d79e`）。剩餘未知全為環境性／設計性，非缺失。
+> success**（push `4e464c3`）。剩餘未知全為環境性／設計性，非缺失。
 
 ### #112（2026-12-11）
 
@@ -863,7 +863,7 @@
 > `tests/protocol_inventory.test.ts` **Phase 187** 守護此不變量。③ 新增 `git fsck --full` exit 0、
 > `adminCli stats` exit 0。④ **驗證**：`tsc` **0 錯誤**；測試 **296 pass / 0 fail / 78,389 expects / 4 檔**；
 > coverage **92.86% line / 96.03% function**（src 不變）；src LOC **36,806**／test LOC **48,782**；**CI
-> `48841897401` success**（push `736d7cc`）。剩餘未知全為環境性／設計性，非缺失。
+> `48841897401` success**（push `0f87107`）。剩餘未知全為環境性／設計性，非缺失。
 
 ### #111（2026-12-11）
 
@@ -1147,7 +1147,7 @@
 > ：根 README
 > 目錄表「Ghidra 輸出」→ 實際 **IDA Hex-Rays v9.5.0.261026**（`CA.exe.c` 檔頭自述）；`EXHAUSTIVE_INVENTORY`
 > §I-7「現行
-> `a43fe47`」→ 標註為 #66 當時值。② **路徑引用對帳**：654 個 path-like token 全數歸類至
+> `7911b38`」→ 標註為 #66 當時值。② **路徑引用對帳**：654 個 path-like token 全數歸類至
 > 已追蹤／刻意未入庫／client 資源字串／歷史誤稿刻意引用——**0
 > 個未解釋缺失引用**。③ **S→C 實送 opcode 重計＝199**（188 static − probe `0` ＋ 11 變數呼叫點）——文件一致。④
 > **SQLite schema**：

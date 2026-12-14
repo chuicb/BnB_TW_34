@@ -34,10 +34,10 @@ Argon2id 弱參），**無任何密鑰／憑證**；僅供對照，**已於 #72 
    29 packages），`Dockerfile` 之 `--frozen-lockfile` 建置與 fresh clone 一致；`npm` 產物 `package-lock.json` 不存在、
    未產生。
 7. ~~交付未 commit／未 push~~ **已解決（2026-12-10 #66 起）**：`docs/`、根目錄 `*.md`、`.github/workflows/ci.yml`、
-   `server/` 原始碼與資產均已入庫並推送至 `origin arena/4d7fcb9c-bnb-tw-34`（merge `2788458` 起；`a43fe47` 為 #66 當時之現行值，
+   `server/` 原始碼與資產均已入庫並推送至 `origin arena/4d7fcb9c-bnb-tw-34`（merge `2679cc9` 起；`7911b38` 為 #66 當時之現行值，
    其後每輪皆入庫並推送，現行 HEAD 見 `git log`）；`assets/` 重複目錄已於 #72 刪除。唯一不入庫者為 `.gitignore` 列舉之本機檔（
    `server/config.json`、`server/data/*.db*`、`node_modules/`、`coverage/` 等）。
-   - **2026-12-13 第十五輪勘誤**：上述「每輪皆入庫並推送」於**本 clone 原先不成立**——此 clone（2026-12-13 11:26 自 `github.com/chuicb/BnB_TW_34` clone）的 `HEAD`＝`f31c03f`「Initial commit」，僅 33 個客戶端二進位為 tracked，`README.md`／`docs/`／`server/` 等全部為 untracked（`git status` 全 `??`）；先前各輪 commit 記錄不在本 clone 中。**結案（同日）**：`git fetch` 後確認遠端 `arena/4d7fcb9c-bnb-tw-34` 實為完整歷史（178 commits，頂端 `dac068c` 第十三輪）；本樹工作成果以僅九檔差分 **`c753996`** 入庫並推送（`dac068c..c753996`；`da46cb3` 全量 import 暫存 commit 未推送，其樹與 `c753996` 相同）。**CI run `49108394024` success（build-and-test）**。
+   - **2026-12-13 第十五輪勘誤**：上述「每輪皆入庫並推送」於**本 clone 原先不成立**——此 clone（2026-12-13 11:26 自 `github.com/chuicb/BnB_TW_34` clone）的 `HEAD`＝`f31c03f`「Initial commit」，僅 33 個客戶端二進位為 tracked，`README.md`／`docs/`／`server/` 等全部為 untracked（`git status` 全 `??`）；先前各輪 commit 記錄不在本 clone 中。**結案（同日）**：`git fetch` 後確認遠端 `arena/4d7fcb9c-bnb-tw-34` 實為完整歷史（178 commits，頂端 `5507e55` 第十三輪）；本樹工作成果以僅九檔差分 **`0a0aeaa`** 入庫並推送（`5507e55..0a0aeaa`；`da46cb3` 全量 import 暫存 commit 未推送，其樹與 `0a0aeaa` 相同）。**CI run `49108394024` success（build-and-test）**。
 8. **Docker build 未實際執行**：沙箱無 `docker` daemon；Dockerfile 為靜態審核＋測試 `Docker & doc parity` 斷言（
    `net.createConnection`／`030002b3`／`/health`，通過）＋
    `bun install --frozen-lockfile --production --dry-run` 驗證依賴解析（通過）＋`makeMultisvr.ts` CLI
@@ -438,11 +438,11 @@ CLI／socket／服務工具進入點與錯誤回呼；於本沙箱（無真實�
 
 > 機器查核（`git show <commit>:server/tests/da0_handler_arms.test.ts | grep -cE '^\s*test\('`）＋diff 逐行核對，並與 `bun test` 通過總數交叉驗算。
 
-- **Phase 236（`5eedb1e`）實為新增 6 例**（不是 docs 記載的 7 例）：`5eedb1e` diff `^\+` 行匹配 `test(` 僅 **6 條**（strictMapTileValidation Fx.idx 降級／oversized drop metric／handlerErrors／guild apply 298 u8 3／guild quit 299 u32 0／admin delete-account fall-through）；全檔 `test(` 計數 **174 → 180**（非 181）。`list-coupon-redemptions 1901` 之第 8 例於開發中撤除（generic arity 閘先行拒絕），文件誤將「7 例（6 落測 + 註記）」寫成 7。
-- **Phase 237（`b75d97a`）**：全檔 **180 → 184**（`+4` 不變）；docs 記載「全檔現 185 例」差 1。
+- **Phase 236（`931e737`）實為新增 6 例**（不是 docs 記載的 7 例）：`931e737` diff `^\+` 行匹配 `test(` 僅 **6 條**（strictMapTileValidation Fx.idx 降級／oversized drop metric／handlerErrors／guild apply 298 u8 3／guild quit 299 u32 0／admin delete-account fall-through）；全檔 `test(` 計數 **174 → 180**（非 181）。`list-coupon-redemptions 1901` 之第 8 例於開發中撤除（generic arity 閘先行拒絕），文件誤將「7 例（6 落測 + 註記）」寫成 7。
+- **Phase 237（`99cba1b`）**：全檔 **180 → 184**（`+4` 不變）；docs 記載「全檔現 185 例」差 1。
 - **現行全檔 `tests/da0_handler_arms.test.ts`：184 例**（非 185）。
 - **`bun test` 通過總數（828 → 835 → 841 → 845）經交叉驗算一致**：835 = 828 + 7（Phase 235）；841 = 835 + **6**；845 = 841 + 4。歷輪 `bun test` 戳值**不需更動**。
-- **`5eedb1e` commit message「+7 tests」為歷史文字，不重寫已推送歷史**；本條目為權威勘誤。
+- **`931e737` commit message「+7 tests」為歷史文字，不重寫已推送歷史**；本條目為權威勘誤。
 - 歷史數字一律不動：`#157`／`#158` 及 II-9／II-10 原文保留，以上「更正」旗標與本節為準。
 
 ### §II-14 — `#166`（2026-12-14）DA:0 增量註記（`#166` 後現行值）

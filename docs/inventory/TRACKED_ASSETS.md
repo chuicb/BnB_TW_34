@@ -110,7 +110,7 @@ git ls-files -z | xargs -0 sha256sum
 
 對本節記載的 39 檔重新逐位元計算 SHA-256：**36/39 與記載值完全一致**（其中 **33 個官方客戶端二進位／資產全部 bit-perfect**——`CA.exe`／`CA.exe.c`／`CharTE`／`EmoTE`／`Fx.idd.zip`／`Fx.idx`／`Cx*.fft`／`csysstr.ssd`／`multisvr.ssd` 等，含 2 組同內容異名 `CxUni*.fft`，以及官方隨附之 Nexon/INCA/RAD 元件；僅 `PACKET_PROTOCOL.md`／`.gitignore`／`.editorconfig` 3 個倉庫自有文字檔一併位元一致）；**3 檔因已記載輪次的文件／設定變更而更新記載值**：
 
-- `FINAL_AUDIT_REPORT.md`（`7511f35`，`#169` 現行值降級勘誤輪有編輯）、`.gitattributes`（`7511f35`，`#169` 補 `*.sql`／`*.example`／`.dockerignore` 三規則）——**記載值早於同輪編輯**，屬記錄時點先後差異、非位元衝突；
+- `FINAL_AUDIT_REPORT.md`（`4013108`，`#169` 現行值降級勘誤輪有編輯）、`.gitattributes`（`4013108`，`#169` 補 `*.sql`／`*.example`／`.dockerignore` 三規則）——**記載值早於同輪編輯**，屬記錄時點先後差異、非位元衝突；
 - `README.md`（`#171`／`#172` 文件同步）。
 
 官方二進位／資產 **0 位元變更**（`git diff` 亦證明官方二進位自入庫後從未被修改）。
@@ -134,12 +134,20 @@ git ls-files -z | xargs -0 sha256sum
 
 ## F. `#172` 附記（2026-12-14）
 
-- **新增追蹤檔 `.github/dependabot.yml`**（GitHub Actions 供應鏈自動化：週更 SHA 釘選＋tag 註解同步 bump；`open-pull-requests-limit: 5`；僅 `github-actions` ecosystem）。用途＝CI 供應鏈維護，非遊戲資產；內容以文字檔直接入庫，本表未另列 SHA-256（無官方資產意義；以 `git show e3e7cac:.github/dependabot.yml` 可取）。
+- **新增追蹤檔 `.github/dependabot.yml`**（GitHub Actions 供應鏈自動化：週更 SHA 釘選＋tag 註解同步 bump；`open-pull-requests-limit: 5`；僅 `github-actions` ecosystem）。用途＝CI 供應鏈維護，非遊戲資產；內容以文字檔直接入庫，本表未另列 SHA-256（無官方資產意義；以 `git show afa8134:.github/dependabot.yml` 可取）。
 - **追蹤檔現行總數：142（`#171` 後）＋1＝143**；本檔覆蓋範圍自動涵蓋新檔（本節即為其用途裁定）。
 
 ## G. `#174` 勘誤（2026-12-14）
 
 - **日期戳全庫勘誤**：`#153`–`#173` 各輪 `2026-12-05` 輪次戳全改為 `2026-12-14`（git author date 佐證：各輪 commit 皆落在 2026-12-14；文件最早入庫 2026-12-10 `ca2ce29`）；保留唯一例外 `server/tests/e2e_server.test.ts` `2026-12-05T12:34:56.789Z`（fixture）。`FINAL_AUDIT_REPORT.md` Phase 177 兩處里程碑戳→`2026-12-10/11`（行內註明佐證、非逐位實測）；`docs/packets/09_SERVER_ARCHITECTURE_NOTES.md`「四個階段的功能已於 2026-12-05 前全部實作」→「2026-12-10 前（`ca2ce29`）」。詳見 `MAINTENANCE_LOG.md` `#174`／`F_CONCERNS_RESOLVED.md` `F-23`。
 - **§C 算式過期修正**：「其餘 102 檔（`docs/` 30）」→ **104 檔（`docs/` 31、`.github/` 2）**（143−39＝104；2026-12-14 `#174` 實測覆核；`#169` 時點之算式已過期）。
-- **`.git` 重建事件結案（非本檔變更，附記）**：本機 clone 曾被重建為 `f31c03f` 基底 shallow（tracked 僅 33 二進位、其餘 untracked）；已 `git reset --mixed origin/arena/4d7fcb9c-bnb-tw-34` 復原 `9cd110a`（tracked **143**、工作樹乾淨、位元組比對一致）。本檔 SHA-256 基準值自 `#169` 起未因二進位資產變動而改寫。
+- **`.git` 重建事件結案（非本檔變更，附記）**：本機 clone 曾被重建為 `f31c03f` 基底 shallow（tracked 僅 33 二進位、其餘 untracked）；已 `git reset --mixed origin/arena/4d7fcb9c-bnb-tw-34` 復原 `7b18b40`（tracked **143**、工作樹乾淨、位元組比對一致）。本檔 SHA-256 基準值自 `#169` 起未因二進位資產變動而改寫。
 - **現行追蹤檔總數**：**143**（`#174` 無新增；`git ls-files | wc -l` 覆核）。
+
+## H. `#175` 歷史改寫＋`SECURITY.md` 入庫（2026-12-14）
+
+- **`SECURITY.md` 入庫（2026-12-14，使用者裁決）**：新增於根目錄——root 39→**40** 檔用途裁定：**安全回報政策**（支援版本僅現行分支 HEAD；回報管道＝Security Advisories 頁面＋GitHub 個人資料頁 @chuicb 聯繫；協調式揭露；範圍限本倉庫自有程式碼）。**如實載明：本倉庫目前未啟用 GitHub private vulnerability reporting**（2026-12-14 以 API 啟用遭 `403 Resource not accessible by integration`；需有 repo admin 權限者於 Settings → Security 啟用）。
+- **git 歷史個 Gmail 改寫（使用者明確指示）**：`bd30d9b` author `chuicb <redacted-gmail>` → `364932275+chuicb@users.noreply.github.com`（name 不變；committer `GitHub <noreply@github.com>` 保留）。`git filter-repo --mailmap` 改寫 **全部 246 個 commit 重新雜湊**（root `f31c03f` 不變）；**246/246 tree 逐一比對不變**；filter-repo 自動改寫 78 則 commit message 內之 commit SHA 參照。`--force-with-lease` push（lease＝`823c161…`）。**master 分支未觸碰**（仍含改寫前 `bd30d9b`，其改寫與否需您另行裁決）→ merge-base 將成為 `f31c03f`；兩分支舊 SHA 參照不通用。
+- **文件 SHA 參照全自動對齊**：舊→新對照表（按 tree＋message＋author date 逐對驗證，246/246 配對）於 17 個追蹤文件中遞迴替換 **548 處**（前綴長度 7–40；最長優先）；測試零參照（expects 不變）；**`ca2ce29`、`f31c03f` 因不在 `bd30d9b` 之後代，SHA 不變**；`.github/`／Dockerfile 等無 SHA 參照；`CA.exe.c` 排除（僅掃描文件類文字檔）。
+- **現行追蹤檔總數**：**144**（root 40＋其餘 104；`#175`）。
+- **誠實限制**：GitHub 仍快取改寫前 commit／CI run 之舊 SHA（run `49319225015` 等紀錄頁顯示舊 SHA，無法移除）；改寫前之 CI 全綠紀錄與改寫後 tip `7b5772e` 之 CI **run `49322413187` success**（2m31s）並存；本地備份分支 `backup/pre-mailmap-823c161` 保留改寫前尖端（未推送；如需回滾以此為準）。

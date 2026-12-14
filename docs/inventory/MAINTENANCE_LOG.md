@@ -13,7 +13,7 @@
 - **bun 安裝說明**：本 clone 未含 `bun` 二進位；以 `npm install --no-save bun@1.4.5` 自 npm registry（`registry.npmjs.org`）取得，`node_modules/` 為 `.gitignore` 產物，`package.json`／`bun.lock` **未變更**。
 - **變更檔案**：`server/tests/da0_handler_arms.test.ts`、`docs/inventory/I_ENV_LIMITS.md`、`docs/inventory/MAINTENANCE_LOG.md`（本條目）、`docs/inventory/SUMMARY.md`、`docs/AUDIT_LOG.md`、`docs/EXHAUSTIVE_INVENTORY.md`、`docs/SERVER_AUDIT.md`、`FINAL_AUDIT_REPORT.md`、`README.md`、`server/README.md`。**src 零變更**。
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**（實跑，0.76 s）；`bun test` **736 pass／0 fail／2,338,804 expects／15 檔**（~101 s）；`da0_handler_arms.test.ts` **75 pass**。
-- **入庫**：`e4c8212` 已推送至 `arena/4d7fcb9c-bnb-tw-34`（`ee5a8f4..e4c8212`；15 檔差分）；**CI run `49176483177` success（build-and-test，~1m52s；`tsc --noEmit`＋全量 `bun test` 於 CI 內重跑通過）**。唯一註記：runner Node.js 20→24 提升 annotation（`.github#2`，非錯誤）。
+- **入庫**：`385c589` 已推送至 `arena/4d7fcb9c-bnb-tw-34`（`d38dccd..385c589`；15 檔差分）；**CI run `49176483177` success（build-and-test，~1m52s；`tsc --noEmit`＋全量 `bun test` 於 CI 內重跑通過）**。唯一註記：runner Node.js 20→24 提升 annotation（`.github#2`，非錯誤）。
 - **誠實聲明（不變）**：Docker daemon 未實跑（沙箱無 docker）；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範；`.ssd` 無官方簽章驗證。
 
 ## 文件維護紀錄（2026-12-13 第十九輪：四類竭盡交叉對帳 — S→C 199→204／132→127 勘誤＋ItemAttr 105/116 全解＋Phase 230 鎖定）
@@ -27,7 +27,7 @@
 - **測試計數**：全量 **470 pass／0 fail／2,337,788 expects／13 檔**（較第十七/十八輪 +1 test／+234 expects，來源＝Phase 230）；`bun test --coverage --coverage-reporter=lcov` 重生 lcov。
 - **變更檔案**：`tests/protocol_inventory.test.ts`（Phase 230）、`tests/e2e_server.test.ts`（2 處文件期望值 `189`→`194`／`199`→`204`，不刪斷言）、上述 docs 11 檔。**零 src 變更**。
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **470 pass／0 fail／2,337,788 expects**；`protocol_inventory` 23 pass。
-- **入庫**：commit `193d1af` 已推送至 `arena/4d7fcb9c-bnb-tw-34`；CI run `49121178399` **success**。
+- **入庫**：commit `b539ae9` 已推送至 `arena/4d7fcb9c-bnb-tw-34`；CI run `49121178399` **success**。
 - **誠實聲明（不變）**：Docker daemon 未實跑（沙箱無 docker CLI）；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範；ItemAttr 11 筆 icon 為**官方 pack 事實**（不可補、不臆造）。
 
 ## 文件維護紀錄（2026-12-13 第十八輪：安全／供應鏈／git 歷史機密竭盡稽核 — 全綠，零缺陷）
@@ -43,7 +43,7 @@
 - **儲存庫完整性**：`git fsck --full` **乾淨**（無 dangling/corrupt 輸出）；`git ls-files -s` 無 `100755` 可執行檔；`.gitignore` 覆蓋 `node_modules/`、`*.db*`、`.env`、`config.json`、`coverage/`；`.gitattributes` binary 標記齊全（第十七輪確認）。
 - **無硬編碼公網 IP**：`src/` 唯一非私網樣式為 `makeMultisvr.ts` 用法範例 `10.0.0.1`（RFC1918，文件示意用途，非真實端點）。
 - **驗證（全新實跑）**：本輪零 src／零 test 變更；`bun test` **469 pass／0 fail／2,337,554 expects／13 檔**（入庫前於本機重跑值一致）；`tsc --noEmit` 0 錯誤；DA:0 維持 **1,371 行／21 檔**。
-- **入庫**：commit `ed70ac8` 已推送至 `arena/4d7fcb9c-bnb-tw-34`；CI run `49118421140` **success**。
+- **入庫**：commit `afc4726` 已推送至 `arena/4d7fcb9c-bnb-tw-34`；CI run `49118421140` **success**。
 - **變更檔案**：`docs/inventory/MAINTENANCE_LOG.md`、`README.md`、`server/README.md`。**零 src／零 test 變更**。
 - **誠實聲明（不變）**：Docker daemon 未實跑（沙箱無 docker CLI）；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範；官方二進位「消毒驗證」不宣稱——本輪稽核的是**程式碼/歷史/供應鏈的攻擊面**，非二進位消毒。
 
@@ -56,7 +56,7 @@
 - **設定覆核**：`check-config config.example.json` → `Config OK`（`fxAssets: OK (12/12)`、`shopItems: 42 (+2)`、`packages: 3 bundles / 7 entries`、`quests: 13 (+1)`）。
 - **倉庫衛生**：`.gitattributes`（binary 標記 exe/dll/ssd/idx/idd/zip/fft/bik/asi/des）、`.dockerignore`（排除 node_modules/tests/coverage/data/*.db/.env* 但保留 .env.example）覆核正確；tracked 憑證樣式 0；`bun audit` 0 漏洞／28 packages（第十六輪重跑，本輪無依賴變更不重跑）。
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **469 pass／0 fail／2,337,554 expects／13 檔**（本輪無 src／test 變更）；DA:0 維持 **1,371 行／21 檔**。
-- **入庫**：commit `7a13717` 已推送至 `arena/4d7fcb9c-bnb-tw-34`；CI run `49115584474` **success**（唯一 annotation：`actions/checkout` 以 Node.js 24 強制執行，無錯誤）。
+- **入庫**：commit `6a89650` 已推送至 `arena/4d7fcb9c-bnb-tw-34`；CI run `49115584474` **success**（唯一 annotation：`actions/checkout` 以 Node.js 24 強制執行，無錯誤）。
 - **變更檔案**：`docs/inventory/MAINTENANCE_LOG.md`、`README.md`、`server/README.md`。**零 src／零 test 變更**。
 - **誠實聲明（不變）**：Docker daemon 未實跑（沙箱無 docker CLI）；Windows CA.exe 未實機點按驗證；無 LICENSE；官方營運資料為重建/示範；**不宣稱**「官方二進位已通過消毒驗證」——本輪覆核的是檔案結構/ CRC/ 解碼一致性。
 
@@ -67,7 +67,7 @@
 - **供應鏈新鮮複核**：`bun audit` → **0 漏洞／28 packages**；`rm -rf node_modules && bun install --frozen-lockfile` → **8 packages** 成功（鎖檔可重現）。
 - **機密機器掃描（`git grep`）**：`BEGIN PRIVATE KEY`／`AKIA…`／`ghp_`／`github_pat_`／`xox[baprs]-`／`sk_live_` — 命中僅為歷史稽核文件**引述掃描樣式本身**與 `.env.example` 官方範本，**0 真憑證**；tracked 檔**不含** `node_modules/`／`coverage/`／`.env`／`*.db*`（`.gitignore` 覆蓋）；tracked 文字絕對路徑 0。
 - **複核結論**：`tsc --noEmit` **0 錯誤**；`bun test` **469 pass／0 fail／2,337,554 expects／13 檔**（~87 s）；`bun test --coverage` 實跑（見上）。**Docker daemon 仍未實跑（沙箱無 docker CLI）；Windows CA.exe 仍未實機點按驗證；無 LICENSE；官方營運資料為重建/示範**——皆不變。
-- **變更檔案**：`server/tests/defensive_branches.test.ts`、`README.md`、`server/README.md`、`docs/inventory/MAINTENANCE_LOG.md`。**無 src 變更**。**已入庫並推送 `97f31fe`（`82daa46..97f31fe`）；CI run `49110804508` success**。
+- **變更檔案**：`server/tests/defensive_branches.test.ts`、`README.md`、`server/README.md`、`docs/inventory/MAINTENANCE_LOG.md`。**無 src 變更**。**已入庫並推送 `fd6a302`（`ac94cd8..fd6a302`）；CI run `49110804508` success**。
 
 ## 文件維護紀錄（2026-12-13 第十五輪：竭盡式四類全庫複核重驗＋DA:0 全量枚舉與新增 1 斷言＋機器連結稽核＋Git 事實勘誤）
 - **觸發**：使用者重申「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分，竭盡所能把它們全都徹底弄清楚並仔細實作完整，完畢後再確認是否真的完整且無誤無疑慮並做整理」。本輪為**逐一複核輪**（新角度＝覆蓋率 DA:0 全量枚舉分類＋文件機器連結稽核＋git 事態勘誤），非新功能輪。
@@ -79,7 +79,7 @@
   - **防禦冗餘死代碼（安全保留，保留不刪）**：`catalogs.ts` **1**（`total weight exceeds 0xffff_ffff_ffff`——受 256 入口上限 × 1e6 權重上限限制，理論不可達，純防禦）；`spritePng.ts` 的「Layered Sprite v2 has 0 frames」分支同理不可達（`parseSpriteV2` 於 `frameCount === 0` 即拋錯），計入上述 spritePng 10 行內。合計 450＋402＋525＋1＝**1,378** ✓。
   - **結論**：DA:0 無一為「缺失實作之證據」；皆為 CLI 進入、畸形輸入防禦臂、或標注之死代碼。**不虛報 100% coverage**。
 - **機器連結稽核（throwaway 腳本，不入庫）**：34 檔 md、**344 條相對連結（剝除 fenced code block 與 inline code span 後口徑）全部有效、0 斷鏈**——與歷輪「0 斷鏈」結論一致（口徑與歷輪不同：本輪逐字剝除 code span 後重掃，歷輪 359/357 條數字不可直接對比）。
-- **Git 事態勘誤（重要，已結案）**：`I_ENV_LIMITS.md` 項 7 稱「已入庫並推送至 `origin arena/4d7fcb9c-bnb-tw-34`（merge `2788458` 起…現行 HEAD 見 `git log`）」——對本 clone **原先不成立**（`HEAD`＝`f31c03f`「Initial commit」、僅 33 個二進位 tracked、其餘全 untracked）。**結案**：本輪後 `git fetch` 確認遠端分支實為完整歷史（178 commits，頂端 `dac068c` 第十三輪）；本工作樹與遠端頂端僅差本輪九檔——改以僅九檔差分 **`c753996`** 入庫並推送（`dac068c..c753996`）；`da46cb3`（全量 import 暫存 commit）**未推送**、其樹與 `c753996` 相同。**CI run `49108394024` success（build-and-test）**。`I_ENV_LIMITS.md` 項 7 已加勘誤註記並回填結案。
+- **Git 事態勘誤（重要，已結案）**：`I_ENV_LIMITS.md` 項 7 稱「已入庫並推送至 `origin arena/4d7fcb9c-bnb-tw-34`（merge `2679cc9` 起…現行 HEAD 見 `git log`）」——對本 clone **原先不成立**（`HEAD`＝`f31c03f`「Initial commit」、僅 33 個二進位 tracked、其餘全 untracked）。**結案**：本輪後 `git fetch` 確認遠端分支實為完整歷史（178 commits，頂端 `5507e55` 第十三輪）；本工作樹與遠端頂端僅差本輪九檔——改以僅九檔差分 **`0a0aeaa`** 入庫並推送（`5507e55..0a0aeaa`）；`da46cb3`（全量 import 暫存 commit）**未推送**、其樹與 `0a0aeaa` 相同。**CI run `49108394024` success（build-and-test）**。`I_ENV_LIMITS.md` 項 7 已加勘誤註記並回填結案。
 - **文件交叉複核結果**：① docs `S→C 13＝心跳` 之誤述**查無**（`00_INDEX`/`01`/`03`/`05` 皆正確：C→S 13 Ping → S→C 18 Pong）——先前記憶項已stale；② SQL 插值僅 3 處且皆有防線（`busy_timeout` 夾 100..60000／`hasColumn` 表名 regex／`adminCli stats` 表名 regex）；③ 機密／憑證寫死＝0；④ 「server should send」義務僅 208／137／199 三處，逐一對照程式碼**均已正確實作**（137 佔用人槽 `hasPeer=1 + 3×(u32 0,u16 0)` 正確；199 `okFlag=1` 正確）；⑤ `as any`／`@ts-ignore`／TODO＝0（歷輪結論複驗不變）。
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **468 pass／0 fail／2,337,545 expects／13 檔**（~86 s，含新斷言）；型別檢核涵蓋 tests。**Docker daemon 仍未實跑**；**Windows CA.exe 仍未實機點按驗證**；無 LICENSE；官方營運資料仍為重建/示範。
 - **未變動**：協定行為／DB／設定／二進位資產皆零變更（本輪唯一 src 變更＝無；僅 `tests/defensive_branches.test.ts`＋本文件／README／`I_ENV_LIMITS.md`）。
@@ -91,7 +91,7 @@
 - **測試同步（`tests/e2e_server.test.ts`）**：新增 `expectChannelEnterParams(reader, expectedMapHash?)` helper；`loginAndEnterChannel()` 精確解碼兩次 S→C 208——第一次（bootstrap）取 `mapHash`，`C→S 82` 後第二次斷言相同 `mapHash` 且 tail `remaining === 0`；斷言既有 `S→C 256 → 70 → 21` 序列改為 **208 → 256 → 70 → 21**；完整 e2e 期望序列與計數不變，未刪減任何斷言。
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **468 pass／0 fail／2,337,544 expects／13 檔**（~85 s）；`tests/e2e_server.test.ts` 單檔 **255 pass／52,307 expects**。**文件 `sub_…` 交叉引用檢核會隨文件變動使 expect 總數移動**——`2,337,544` 為本輪文件狀態下的實跑值，非前輪戳值可直接對比。
 - **誠實聲明**：仍**未在真實 Windows `CA.exe` 上點按驗證**——正確性依據為二進位逐行對照＋協定級 e2e；請在實機確認進入大廳後該對話框自動消失。Docker daemon 未實跑；無 LICENSE；官方營運資料（商城目錄/價格、MOTD）為重建/示範——皆維持不變。另：本輪實跑值 `2,337,544` 與工作樹既有文件戳值 `2,331,598` 落差不一致，未將該落差歸因於本次修復（本次程式改動僅新增十餘個斷言）；本文件歷史條目戳值保留不動。
-- **變更檔案**：`server/src/handlers/login.ts`、`server/tests/e2e_server.test.ts`、`docs/packets/05_SC_CONNECT_AND_COMMON.md`、`docs/packets/06_SC_LOBBY_ROOM_GAME.md`、`README.md`、`server/README.md`、`docs/inventory/MAINTENANCE_LOG.md`。**2026-12-13 已與第十五輪一併以 `c753996` 入庫並推送；CI run `49108394024` success**（第十五輪回填 commit 另計）。
+- **變更檔案**：`server/src/handlers/login.ts`、`server/tests/e2e_server.test.ts`、`docs/packets/05_SC_CONNECT_AND_COMMON.md`、`docs/packets/06_SC_LOBBY_ROOM_GAME.md`、`README.md`、`server/README.md`、`docs/inventory/MAINTENANCE_LOG.md`。**2026-12-13 已與第十五輪一併以 `0a0aeaa` 入庫並推送；CI run `49108394024` success**（第十五輪回填 commit 另計）。
 
 ## 文件維護紀錄（2026-12-13 第十三輪：內建商城目錄重建擴充——40 種道具全上架＋統一低價（重建/示範）＋`Attr/ItemAttr` 官方名稱對照）
 - **觸發**：使用者指示「仔細把所有物品上架商城」。經選項確認範圍＝**擴充內建目錄**（重建完整商城），**20~40 種**、CP950 安全字串、價格標注重建；定價決策＝**全部統一低價**（Lucci 商品 100 Lucci／sell-back 50、Cash 商品 10 cash／無 sell-back，測試友善）。
@@ -139,14 +139,14 @@
 - **連線上限**：`maxConnections`（全域遍歷 session 計數）＋`maxConnectionsPerIp`（同 IP 遍歷計數，env `BNB_MAX_CONNECTIONS(_PER_IP)` 可調, 0=停用）於 `open` 即拒絕（`tcpConnectionsRejected` 指標＋立即 `socket.end()`）；`initKey` 強制 `& 0x0f`（CA.exe `key < 16` 硬約束）。
 - **指標/日誌/不可否認性**：Prometheus 輸出僅固定 `service` 標籤（4 值），**無使用者標籤→無基數爆炸、無 PII**；text 日誌對 string 值＋event 名做 `[\x00-\x1f\x7f]` 替換，JSON 日誌靠 `JSON.stringify` 逸出控制字元——**兩種格式皆無 log 注入單行污染**。
 - **影響面聲明**：本輪只動 **1 支源碼檔（`adminCli.ts`，防禦性檢查＋註解/HELP 文字）**；零測試變更；協定行為不變（admin CLI 為離線工具，非線協定）。`bun audit` 本輪實跑：**No vulnerabilities found（28 packages）**。
-- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（~90 s）；`protocol_inventory` 22 pass／910 expects（隨全量套件）；前輪 CI 全綠（`64e6b3a`→`49071842486` success）。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（~90 s）；`protocol_inventory` 22 pass／910 expects（隨全量套件）；前輪 CI 全綠（`89c434a`→`49071842486` success）。
 - **文件完整性（第十輪收尾機器檢核）**：tracked md **34 檔**；**127 檔案連結＋225 錨點連結＝352 條相對連結、0 斷鏈**（heading slug 規則重現回驗）。
 - **誠實聲明**：Docker 未實跑；Windows CA.exe 未實機驗證；官方營運資料為重建/示範；無 LICENSE——皆維持不變。
 
 ## 文件維護紀錄（2026-12-13 第九輪：全新克隆可重現性／測試穩定性／文件錯誤勘誤（34 vs 46）；零 src 缺陷）
 - **觸發**：使用者第九次重申同一四類竭盡式盤點指令。本輪刻意聚焦**最終可重現性／穩定性／自述一致性**三類前輪未深究的維度。
 - **全新檢查與結果**：
-  - **全新克隆可重現性（終極完整性驗證）**：`git clone --depth 1`（branch HEAD `3ba06ec`）→ `bun install --frozen-lockfile`（od 輸出「Checked 8 installs across 29 packages」；lockfile 28 個套件條目、全 integrity hash、全 `registry.npmjs.org`）→ `tsc --noEmit` **0 錯誤** → `bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（fresh clone 實跑）——證明分支自含完整、無未入庫依賴；克隆已刪除。
+  - **全新克隆可重現性（終極完整性驗證）**：`git clone --depth 1`（branch HEAD `bb95f57`）→ `bun install --frozen-lockfile`（od 輸出「Checked 8 installs across 29 packages」；lockfile 28 個套件條目、全 integrity hash、全 `registry.npmjs.org`）→ `tsc --noEmit` **0 錯誤** → `bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（fresh clone 實跑）——證明分支自含完整、無未入庫依賴；克隆已刪除。
   - **測試穩定性**：本次連續 **2 次**重跑（連同先前 5+ 次與 fresh clone）皆 464 pass／0 fail／2,330,945 expects；無任何 flake 跡象（e2e 埠號全隨機 ephemeral、0 fixed port 依賴）。
   - **路由器重審**：235 `case` 標籤機器複核 → **0 重複 case 標籤**；`noFallthroughCasesInSwitch` strict 全開（編譯期強制）。
   - **`clampInt`/`parseIntEnv`/`parseFloatEnv` 邊界**：`Number.isFinite`/strict regex/區間 clamp＋fallback → **NaN/Infinity 不可能入庫**；全 `LIMIT ?` 參數綁定皆 `clampInt`。
@@ -156,7 +156,7 @@
   - **repo 體積**：`.git` ≈ 107 MB（size-pack 92.76 MiB、garbage 0）——為刻意入庫之客戶端二進位資產（CA.exe/CA.exe.c/Fx/ids），非異常膨脹。
 - **錯誤勘誤（本輪發現並修正，文件誠實更正）**：「全庫 **46 檔 md**」係誤計入 `server/node_modules/` 12 個相依套件 README；以 `git ls-files '*.md'` tracked 口徑重測＝**34 檔 md／126 檔案連結＋224 錨點連結（共 350 條）0 斷鏈**。修正：`README.md` 第六輪節、`server/README.md` 第六輪節、`MAINTENANCE_LOG` 第六輪條目皆加「第九輪勘誤」註記；現行計數全數同步（第九輪 tracked 精確口徑：126 檔案連結＋224 錨點連結＝350 條，0 斷鏈）。
 - **裁定**：**零新缺陷、零 src 變更、零 test 變更**；本輪唯一變更為上述文件勘誤與現況段。
-- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（~90 s）；fresh clone 全綠；前輪 CI 全綠（`3ba06ec`→`49069712005` success）。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（~90 s）；fresh clone 全綠；前輪 CI 全綠（`bb95f57`→`49069712005` success）。
 - **誠實聲明**：Docker 未實跑；Windows CA.exe 未實機驗證；官方營運資料為重建/示範；無 LICENSE——皆維持不變。
 
 ## 文件維護紀錄（2026-12-13 第八輪：全新角度再掃——UDP 中繼內部／密鑰落盤面／輸出有界性／路由器機器審計／依賴與鎖檔完整性／文件錨點；零 src 缺陷）
@@ -175,7 +175,7 @@
   - **`127.0.0.1`**：全數為預設值/註解/工具參數（`makeMultisvr` 範例、`smokeProbe` 預設、`isLoopbackHost` 判斷），無不當寫死。
   - **零暫時檔入庫**：`git ls-files` 139 檔無 .db／coverage／.log／.env（唯一 `.env*` 為 `.env.example` 官方範本）。
 - **裁定**：**零新缺陷、零 src 變更、零 test 變更。** 故「實作完整」之結論維持——已窮盡式確認；無需造出任何修補。
-- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**；`tests/protocol_inventory.test.ts` **22 pass／910 expects**；前輪 CI 全綠（`49068120766` a0b7b52）。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**；`tests/protocol_inventory.test.ts` **22 pass／910 expects**；前輪 CI 全綠（`49068120766` afe8dd8）。
 - **誠實聲明**：Docker 未實跑（環境無 docker）；Windows CA.exe 未實機驗證（decompile 推斷）；官方營運資料為重建/示範；無 LICENSE——皆維持不變。
 
 ## 文件維護紀錄（2026-12-13 第七輪：全新視角重驗——SQL 注入／交易完整性／zip-bomb／正規表示式／指標 timing-safety／前端供應鏈；零 src 缺陷；`.dockerignore` 補 `.git`）
@@ -191,14 +191,14 @@
   - **容器**：compose `read_only`＋`no-new-privileges`＋`cap_drop ALL`＋tmpfs；`/app/data` 為 bind mount（`./data`，UID 1000 權限註明於註解）故唯讀 rootfs 下 SQLite 仍可寫；Docker 仍**未實跑**（本環境無 docker 指令），不宣稱。
   - **TypeScript**：`strict`＋`noUnusedLocals`＋`noUncheckedIndexedAccess` 全開，`tsc --noEmit` 0 錯誤。
 - **裁定**：**零新缺陷、零 src 行為變更**；唯一變更為 `.dockerignore` 增列 `.git`。§A 33 NO-OP／§B 132 刻意不送／§C 4 類裁定／§I 8 項環境限制不變。
-- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（~91 s）；`protocol_inventory` 22 pass／910 expects；前輪 `a5698f7` CI **`49065836504`＝success**（本輪僅 `.dockerignore`＋本條目，docs-only／非程式碼變更）。test LOC／src LOC／coverage 數值與上輪一致（零程式碼變更）。
+- **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（~91 s）；`protocol_inventory` 22 pass／910 expects；前輪 `e740506` CI **`49065836504`＝success**（本輪僅 `.dockerignore`＋本條目，docs-only／非程式碼變更）。test LOC／src LOC／coverage 數值與上輪一致（零程式碼變更）。
 - **誠實聲明**：Docker 未實跑；Windows CA.exe 未實機驗證（decompile 推斷）；官方營運資料為重建；無 LICENSE——皆維持不變。
-- **收尾/整理（2026-12-13 同日稍晚）**：① `5375e49`：修正本條目兩處表述（`/metrics` 非 loopback 缺 token 為啟動**警告**非硬性拒絕；`bun audit` 改為本輪實跑 **0 漏洞／28 packages**）；② `0191d83`：`server/README.md` 新增第七輪 Verification status 段＋TOC 錨點、根 README 新增第七輪現況段；`docs/SERVER_AUDIT.md`（3 處）與 `docs/inventory/I_ENV_LIMITS.md`（1 處）「#152 現行值」改「#152 為當時值」（數字與歷史不動）；全庫 md **333 條相對連結 0 斷鏈**（第九輪以 `git ls-files '*.md'` tracked 精確口徑重測：檔案連結＋跨檔錨點＝**334 條**；含同頁錨點 16 條之完整計數為 **350 條**（126 檔案連結＋224 錨點連結）；兩者皆 0 斷鏈）。CI `4833c09`→**49067405594** success、`5375e49`→**49067577898** success、`0191d83`→**49067832413** success（皆 push 觸發）；本條目之後最終重跑：`tsc --noEmit` 0 錯誤、`bun test` 464 pass／2,330,945 expects／13 檔、工作樹乾淨。
+- **收尾/整理（2026-12-13 同日稍晚）**：① `c9c8f69`：修正本條目兩處表述（`/metrics` 非 loopback 缺 token 為啟動**警告**非硬性拒絕；`bun audit` 改為本輪實跑 **0 漏洞／28 packages**）；② `3f9fcb6`：`server/README.md` 新增第七輪 Verification status 段＋TOC 錨點、根 README 新增第七輪現況段；`docs/SERVER_AUDIT.md`（3 處）與 `docs/inventory/I_ENV_LIMITS.md`（1 處）「#152 現行值」改「#152 為當時值」（數字與歷史不動）；全庫 md **333 條相對連結 0 斷鏈**（第九輪以 `git ls-files '*.md'` tracked 精確口徑重測：檔案連結＋跨檔錨點＝**334 條**；含同頁錨點 16 條之完整計數為 **350 條**（126 檔案連結＋224 錨點連結）；兩者皆 0 斷鏈）。CI `9d02c03`→**49067405594** success、`c9c8f69`→**49067577898** success、`3f9fcb6`→**49067832413** success（皆 push 觸發）；本條目之後最終重跑：`tsc --noEmit` 0 錯誤、`bun test` 464 pass／2,330,945 expects／13 檔、工作樹乾淨。
 
 ## 文件維護紀錄（2026-12-13 第六輪：四類竭盡式全庫複核＋SmartStream 表格斷裂修復＋現行值文件同步）
 - **觸發**：使用者第六次重申同一四類竭盡式盤點指令（「未知／有疑慮／硬編碼／缺失未實作——竭盡所能徹底弄清並實作完整，完畢後再確認是否真的完整且無誤無疑慮並做整理」）。
-- **修復（文件結構）**：`docs/packets/02_SHARED_STRUCTS.md` 上輪（`4c4c701`）新增的「`S→C 10 頻道大項目欄位序`＋客戶端改寫規則」區塊被插入在 SmartStream 表（`| S→C Opcode | 處理函式 | …`）的 `| 10 |` 與 `| 11 |` 列之間，導致表格斷裂（後續列不再渲染為表格）。本輪將該區塊移至文末獨立節（`## SmartStream 表補註：\`10\` 伺服器／頻道清單表欄位序`），表格復原為單一連續表格；repo-wide markdown 表格 pipe 審計 **0 偏差**。
-- **修復（文件現行值）**：`4c4c701`（選服分頁籤）與 `d14ee54`（Square 335/336/338）、`bb1251a`（市集到期 289）未同步現行值區塊——已全部更新：README 快速開始與新增「現況（2026-12-13，第六輪…）」節、`docs/AUDIT_LOG.md`、`docs/EXHAUSTIVE_INVENTORY.md` 頂部現行值、`docs/SERVER_AUDIT.md`、`FINAL_AUDIT_REPORT.md`（3 處）、`server/README.md`（TOC＋新增 Verification status sixth-round 節）、`docs/inventory/SUMMARY.md`（TS 檔/行 39/36,907→45/37,413；S→C 已發送 199→**204**＝unique literals **194**（含 smokeProbe `0`；S→C 193）＋11 變數呼叫點；204/204 皆文件化）。歷史戳記一律不改寫。
+- **修復（文件結構）**：`docs/packets/02_SHARED_STRUCTS.md` 上輪（`9464650`）新增的「`S→C 10 頻道大項目欄位序`＋客戶端改寫規則」區塊被插入在 SmartStream 表（`| S→C Opcode | 處理函式 | …`）的 `| 10 |` 與 `| 11 |` 列之間，導致表格斷裂（後續列不再渲染為表格）。本輪將該區塊移至文末獨立節（`## SmartStream 表補註：\`10\` 伺服器／頻道清單表欄位序`），表格復原為單一連續表格；repo-wide markdown 表格 pipe 審計 **0 偏差**。
+- **修復（文件現行值）**：`9464650`（選服分頁籤）與 `f71b401`（Square 335/336/338）、`61504f1`（市集到期 289）未同步現行值區塊——已全部更新：README 快速開始與新增「現況（2026-12-13，第六輪…）」節、`docs/AUDIT_LOG.md`、`docs/EXHAUSTIVE_INVENTORY.md` 頂部現行值、`docs/SERVER_AUDIT.md`、`FINAL_AUDIT_REPORT.md`（3 處）、`server/README.md`（TOC＋新增 Verification status sixth-round 節）、`docs/inventory/SUMMARY.md`（TS 檔/行 39/36,907→45/37,413；S→C 已發送 199→**204**＝unique literals **194**（含 smokeProbe `0`；S→C 193）＋11 變數呼叫點；204/204 皆文件化）。歷史戳記一律不改寫。
 - **機器全量重驗（現行樹，全部重跑而非沿用舊結論）**：
   - 疑慮語彙／禁用語彙（`TODO|FIXME|HACK|XXX|placeholder|stub|notImplemented|tbd|workaround|未確認|疑似|存疑|待確認`）：src＋tests **0** 真實命中（命中皆為協定欄位名／正規字面）。
   - `as any`／`@ts-ignore`／`@ts-expect-error`／`eslint-disable`：**0**（僅 `protocol_inventory.test.ts` 守衛 regex 字面）。
@@ -214,7 +214,7 @@
   - 最近 4 commit 新增路徑之測試覆蓋：`squareRefresh.ts`（S→C 335/336/338）→ e2e **Phase 229**（equip→335、title-ticket→336、guild create/quit→338，對 Square 端入站與自己 socket）；`market.ts` 289 推播 → e2e **Phase 228**；`exchangeTaxBps`（S→C 129 case 14）→ e2e **Phase 42**；選服分頁籤（`tabSlot`／group 18／clamp）→ **`tests/channel_select_tabs.test.ts`（9 例，非 Phase 編號）**＋e2e 2 例修正（`Phase 164` shared Square、`Phase 166` crash-dump 改用 `channelWireIdentity`）。
 - **裁定（無需實作者）**：① `handleRaceCheckpoint`（`C→S 129` race checkpoint）— CA.exe 無伺服器端 lap 排名路徑，維持設計性 NO-OP；② Square(120) 對全部分頁籤隱藏 — 刻意設計；③ `S→C 337/339+` 未由伺服器合成 — 無客戶端等待路徑；④ §I 8 項環境限制（Windows 實機／Docker／官方營運資料／LICENSE）不變。
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **464 pass／0 fail／2,330,945 expects／13 檔**（88–92 s）；coverage lcov 重生 **94.56% line（23,946/25,323）／96.55% function（1,372/1,421）／files＝44**／DA:0 **1,377 行／21 檔**；src LOC **37,413**（**45 檔**；+schema.sql）／test LOC **53,015**／e2e LOC **47,442**；`bun install --frozen-lockfile` ✓；`check-config` → `Config OK`；工作樹變更：本條目涉及之 docs 檔（無 src、無 test）。
-- **CI 預期**：本輪 docs-only commit 推送後 `build-and-test` 應綠（前輪 `4c4c701` CI run `49063754515` success）；真機 CA.exe 驗證仍缺（不宣稱）；Docker 仍不宣稱；無 LICENSE 不變。
+- **CI 預期**：本輪 docs-only commit 推送後 `build-and-test` 應綠（前輪 `9464650` CI run `49063754515` success）；真機 CA.exe 驗證仍缺（不宣稱）；Docker 仍不宣稱；無 LICENSE 不變。
 
 ## 文件維護紀錄（2026-12-13 第五輪：補齊交易稅（ExLucciTax）實作＋文件全面同步）
 - **觸發**：使用者第五次重申同一四類竭盡式盤點指令。本輪自「文件對齊」進至「缺失未實作」修補：`S→C 129` case 14（`ExLucciTax`）此前為**客戶端已支援但伺服器從不送出**的協定訊息——已完整實作。
@@ -262,8 +262,8 @@
   3. `handlers/room.ts` — `handleExchangeAction` 取消交換路徑 `u8(6)` 補 `// case 6 (sub_5C6916): ExCanceled`。
   4. `handlers/social.ts` — `handleListMemos` `u8(15)` 補 `// code == 15: memo list (sub_49CDCF)`。
 - **數值勘誤（誠實更正）**：本檔 2026-12-13（S→C 11）條目記載 `bun test` ＝ **2,330,357 expects**；本輪兩次全新實跑（含 comment-only 改動後重跑）皆為 **452 pass／0 fail／2,330,361 expects／12 檔（88.3–88.5 s）**。`2,330,357` 應為當時中間態數值；現行值以本條目為準，歷史條目其餘戳記不改寫。
-- **現行值（本輪實測）**：`tsc --noEmit` **0 錯誤**；`bun test` **452 pass／0 fail／2,330,361 expects／12 檔**；src **37,181 行／44 檔**；tests **52,358 行／12 檔**；`bun install --frozen-lockfile` ✓；`check-config config.example.json` → `Config OK`（`fxAssets` 12/12）；coupon e2e 8 例全綠；CI `arena/4d7fcb9c-bnb-tw-34` 前次 push（`7cc519e`）**success**。
-- **lcov 重生（本輪，`--coverage-reporter=lcov`）**：**94.54% line（23,829/25,204）／96.54% function（1,367/1,416）／files＝43**；lcov `DA:0` **1,375 行／21 檔**（與 `d886fb8` 整理輪一致、優於 `#152` 之 94.43%／1,404；`#152` 值僅作歷史留存）。`coverage/` 為 `.gitignore` 產物，驗後已刪。
+- **現行值（本輪實測）**：`tsc --noEmit` **0 錯誤**；`bun test` **452 pass／0 fail／2,330,361 expects／12 檔**；src **37,181 行／44 檔**；tests **52,358 行／12 檔**；`bun install --frozen-lockfile` ✓；`check-config config.example.json` → `Config OK`（`fxAssets` 12/12）；coupon e2e 8 例全綠；CI `arena/4d7fcb9c-bnb-tw-34` 前次 push（`baa7d16`）**success**。
+- **lcov 重生（本輪，`--coverage-reporter=lcov`）**：**94.54% line（23,829/25,204）／96.54% function（1,367/1,416）／files＝43**；lcov `DA:0` **1,375 行／21 檔**（與 `20dee91` 整理輪一致、優於 `#152` 之 94.43%／1,404；`#152` 值僅作歷史留存）。`coverage/` 為 `.gitignore` 產物，驗後已刪。
 - **Fresh-clone 可重現性（本輪）**：`git clone --depth 1`（branch HEAD）→ `bun install --frozen-lockfile` ✓（29 packages）→ `tsc --noEmit` **0 錯誤** → `bun test` **452 pass／0 fail／2,330,361 expects**（89.7 s）→ `check-config config.example.json` → **Config OK**；clone 已刪除。
 - **實例實跑加驗（本輪，臨時 DB `data/livecheck.db`，驗後已刪）**：
   1. `/health` → **HTTP 200**（`{"status":"ok","protocolVersion":34,...}`）；`/metrics`（JSON 預設）→ 200、`counters` 全欄位輸出；`/metrics?format=prom` → **200、44 `# TYPE`、`bnb_schema_version 3`、`bnb_oversized_packets_dropped_total` 在列**。
@@ -295,7 +295,7 @@
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **452 pass／0 fail／2,330,357 expects／12 檔**；`Phase 49`（inline 登入）與 `loginAndEnterChannel` 皆改為先消費並**完整解碼斷言** `S→C 11`（`decodeSmartStream`＋`SmartStreamReader`：`str ""`、`u16×3=0`、`u8 0`、`u16 linkCount=0`、`u16 trailing=0`、`remaining===0`）再 `waitOpcode(10/12)`；既有斷言零削弱。註：**本輪無法在此環境實跑真實客戶端**——正確性依據為源碼逐行對齊＋實機截圖錯誤訊息對照（`ErrBadNetwork`＝`case 5` 逾時路徑）；使用者需在真實客戶端上確認登入可進入選服畫面。
 - **文件同步**：`docs/packets/05_SC_CONNECT_AND_COMMON.md`（`S→C 4` 成功段補充 `S→C 11` 說明與遮罩狀態機；op11 列補「伺服器登入成功主動送出」）、`docs/packets/02_SHARED_STRUCTS.md`（op11 列同步）。
 
-## 文件維護紀錄（2026-12-12 md 重組＋server import 值循環清零；`d886fb8`／`8633efc`）
+## 文件維護紀錄（2026-12-12 md 重組＋server import 值循環清零；`20dee91`／`6f25a9d`）
 
 - **範圍**：全庫 md 複核與整理（連結／孤立／空白行／標題層級／CJK 長行機械對帳）＋server 模組結構重構。**零行為變更；測試檔零變更；歷史戳記／版本／數值一字不改**（
   最新現值以本條目與 `server/README.md` 之「Import-cycle cleanup」驗證區塊為準）。
@@ -312,7 +312,7 @@
   coverage（lcov 重生）**94.54% line（23,815/25,190）／96.54% function（1,366/1,415）／files＝43**，lcov `DA:0` **1,375 行／21 檔**；src LOC **37,143**（**44 檔**）／test LOC **52,330**
   （本條目以 `find … | xargs wc -l` 實測；前節 52,323 為不同計數法，歷史值保留）。
 - **文件同步**：`docs/packets/09_SERVER_ARCHITECTURE_NOTES.md` §5 目錄樹更新（`protocol.ts`／handlers 共用 helper／clientLimits 定義域，原 2026-12-10 戳保留）；root `README.md` 新增
-  「現況（`d886fb8` 整理後）」節（append-only）；`server/README.md` 新增「Import-cycle cleanup」驗證區塊；packets／audit 歷史戳記不動。
+  「現況（`20dee91` 整理後）」節（append-only）；`server/README.md` 新增「Import-cycle cleanup」驗證區塊；packets／audit 歷史戳記不動。
 
 ## 文件維護紀錄（2026-12-12 `#147`）
 
@@ -362,7 +362,7 @@
   `18854`／`18870`-`18874`：probe `030005a6`→`030002b3`；`login_udp.port_mismatch` 於發散埠
   18899`（loginPort=18870）正確 warn、預設 +1 靜默；SIGTERM 乾淨停機；臨時 DB 已刪）。⑤ **`check-config config.example.json`** → `
   relayPeers=8192(ttl=60000ms,sweep=15000ms,trackers=16384,probeSweep=15000ms)`。
-- **CI**：commit `644fb30`（feat，11 files／+320−25）→ **CI run 48995874835 success**。
+- **CI**：commit `e85f7fc`（feat，11 files／+320−25）→ **CI run 48995874835 success**。
 
 ## 文件維護紀錄（2026-12-12 `#151`）
 
@@ -411,7 +411,7 @@
 - **實機冒煙 7/7 PASS**（全新臨時實例 ports `36000`-`36004`／metrics `36006`，anon `/metrics` **401**、Bearer prom 恰 **44** `# TYPE`
   （含 `bnb_oversized_packets_dropped_total`）、`/health` 200（36 B）、SIGTERM 乾淨停機、埠全關、臨時 DB `0600`
   已刪）。
-- **CI**：commit `772668d`（feat，13 files／+201−66）→ **CI run 48991402500 success**。
+- **CI**：commit `8c5e5e4`（feat，13 files／+201−66）→ **CI run 48991402500 success**。
 
 > **相位編號註記（`#152`／2026-12-12 追加，docs-only）**：本檔凡標示「Phase 227」者，對照表：`tests/defensive_branches.test.ts`
 > 的 Phase 227＝`#149`（TW34 名稱 code point）——即本節；`tests/e2e_server.test.ts` 的 Phase
@@ -440,7 +440,7 @@
   **46,867** 不變。
 - **實機冒煙 7/7 PASS**（全新臨時實例 ports `35990`-`35994`／metrics `35996`，anon `/metrics` **401**、Bearer
   prom 恰 **43** `# TYPE`、`/health` 200（36 B）、SIGTERM 乾淨停機、埠全關、臨時 DB `0600` 已刪）。
-- **CI**：commit `d2bf7ff`（feat，7 files／+72−22）→ **CI run 48987466653 success**。
+- **CI**：commit `235bd60`（feat，7 files／+72−22）→ **CI run 48987466653 success**。
 
 ## 文件維護紀錄（2026-12-12 `#148`）
 
@@ -464,7 +464,7 @@
 - **實機冒煙 7/7 PASS**（全新臨時實例 ports `34990`-`34995`／metrics `34996`，anon `/metrics` **401**、Bearer
   prom 恰 **43** `# TYPE`、`/health` 200（36 B）、SIGTERM 乾淨停機、埠全關、臨時 DB `0600` 已刪）；audit
   風險項目見本檔 §G #148 row 與 [`AUDIT_LOG.md`](../AUDIT_LOG.md) §C 第七十輪。
-- **CI**：commit `93b4d43`（feat，11 files／+131−31）→ **CI run 48984353975 success**；docs commit `2abb1b9` →
+- **CI**：commit `7b54475`（feat，11 files／+131−31）→ **CI run 48984353975 success**；docs commit `e8c94e6` →
   **CI run 48986487294 success**。
 
 ## 文件維護紀錄（2026-12-13 `#149`）
@@ -482,7 +482,7 @@
 - **驗證（全新實跑）**：`tsc --noEmit` 0 錯誤；`bun test` **751 pass／0 fail／2,338,903 expects／15 檔**；
   coverage（lcov 重生、驗後刪）**98.25% line（25,184/25,632）／98.04% function（1,397/1,425）**；
   DA:0 **489 → 448 行／20 檔**（-41：shop −9→9、common −4、room −8→23、game 局部；server.ts/udp.ts/tools 零變動）。
-- **CI**：commit `822ad2a` → **CI run 49179656973 success**。
+- **CI**：commit `dd7ee6f` → **CI run 49179656973 success**。
 
 ## 文件維護紀錄（2026-12-14 `#153`）
 
@@ -494,7 +494,7 @@
   - **移除不可測臂**：brick C->S 134 out-of-bounds（`metrics.mapTileRejected` 實測 0→0，與預期不符；fixture `assetsDir:""` 使 `mapDestructibleGrids` 為空，未硬修）。
 - **驗證（全新實跑）**：`tsc --noEmit` 0 錯誤；`bun test` **774 pass／0 fail／2,339,043 expects／15 檔**；coverage（lcov 重生、驗後刪）**98.47% line（25,241/25,632）／98.04% function（1,397/1,425）／files＝44**；DA:0 **448 → 391 行／19 檔**（-57：game 27／room 16／square 16／social 15／lobby 10／shop 7／world 6／packArchive 18／packSubformats 16／spritePng 10／server.ts 65／login 61／udp 40／smokeProbe 40／makeMultisvr 36／adminCli 5／catalogs 1／common 1／router 1）。
 - **號次註記**：本檔 `#149`／`#150` 已各存在兩筆（2026-12-12 與 2026-12-13，為既有撞號，未改寫歷史）；本輪以 `#153` 避免三度撞號。`#149`／`#150`／`#151`／`#152` 原始條目內文一律不動。
-- **CI**：commit `b387362` → **CI run 49183362763 success**。
+- **CI**：commit `7ec60d0` → **CI run 49183362763 success**。
 
 ## 文件維護紀錄（2026-12-14 `#154`）
 
@@ -506,7 +506,7 @@
   - **移除/修正**：`restoreChannels` 未用 helper 刪除（`tsc --noEmit` TS6133）；初版 channel square-deny 測試期望 SC 14 但被 `defaultBattleCh` fallback 解救 → 改為全頻道 `isSquare=true`（fallback 亦 square）才觸發 1176-1179；rename-2P-card test 初版 expect SC 6 u8 1 但 parse 呼叫 `getCharacterByNickname` 於 `createAccount` 的 null 返回（未 await）→ 改為 `const { character }` destructure＋await。
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **813 pass／0 fail／2,339,235 expects／15 檔**；coverage（lcov 重生、驗後刪）**98.80% line（25,324/25,632）／files＝44**；DA:0 **391 → 349 → 308 行／18 檔**（−141：login 61→6［310-312／615-617 為數學/結構不可達 D 級，如實列於 `I_ENV_LIMITS.md` §II-6］、lobby 10→0、game 16 不變、room 12 不變）。
 - **號次註記**：`#149`／`#150` 撞號史保留（未改寫）；本輪編號 `#154`（`#153` 為前一輪）。
-- **CI**：commit `d58d619` → **CI run 49192259693 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
+- **CI**：commit `cc72792` → **CI run 49192259693 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
 
 ## 文件維護紀錄（2026-12-14 `#155`）
 
@@ -518,7 +518,7 @@
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **828 pass／0 fail／2,339,383 expects／15 檔**；coverage（lcov 重生、驗後刪）**98.85% line（25,350/25,632）／files＝44**；DA:0 **308 → 294 → 282 行／17 檔**（−26：game 14、room 12→0；`room.ts` 達 **1,536/1,536 行全覆蓋**；`game.ts` 餘 2191/2192 D 級）。
 - **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-7**（實測數字與 2191-2192／3001 兩項裁定；歷史數字 489/448/391/349/308/294 保留不動）。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#155`。
-- **CI**：commit `bc06a9e` → **CI run 49195247719 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
+- **CI**：commit `6c84d18` → **CI run 49195247719 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
 
 ## 文件維護紀錄（2026-12-14 `#156`）
 
@@ -528,7 +528,7 @@
 - **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-8**（269 行／15 檔逐檔裁定；II-4 補充 A 類待補清單項次 9-14；歷史數字 489/448/391/349/308/294/282 保留不動）。
 - **註記**：`server/coverage/` 為未追蹤 lcov 產物，已於 commit 前 `rm -rf`。`II-4` 既有項（game/room/shop/social/world A 候選）本輪未落測，不外推為「已消化」。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#156`。
-- **CI**：commit `aa31234` → **CI run 49198714065 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
+- **CI**：commit `56fd839` → **CI run 49198714065 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
 
 ## 文件維護紀錄（2026-12-14 `#157`）
 
@@ -537,7 +537,7 @@
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **841 pass／0 fail／2,339,432 expects／15 檔**；coverage（lcov 重生、驗後刪）**99.06% line（25,391/25,632）／files＝44**；DA:0 **269 → 241 行／15 檔**（−28：server 64→45、social 15→7、adminCli 5→4）。
 - **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-9**（241 行／15 檔逐檔裁定；adminCli 1901 A→D 更正；歷史數字保留不動）。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#157`。
-- **CI**：commit `5eedb1e` → **CI run 49199498342 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
+- **CI**：commit `931e737` → **CI run 49199498342 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
 
 ## 文件維護紀錄（2026-12-14 `#158`）
 
@@ -547,7 +547,7 @@
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **845 pass／0 fail／2,339,471 expects／15 檔**；coverage（lcov 重生、驗後刪）**99.08% line（25,395/25,632）／files＝44**；DA:0 **241 → 237 行／15 檔**（square 13→12、social 7→4）。
 - **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-10**（237 行／15 檔逐檔裁定；494/770-771 A→D、1029 A→C；歷史數字保留不動）。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#158`。
-- **CI**：commit `b75d97a` → **CI run 49200297448 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
+- **CI**：commit `99cba1b` → **CI run 49200297448 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
 
 ## 文件維護紀錄（2026-12-14 `#159`）
 
@@ -556,8 +556,8 @@
   - **驗證**：`tsc --noEmit` **0 錯誤**；`bun test` 維持 **845 pass／0 fail**；DA:0 **237 行／15 檔**基準不變（未重跑 coverage，本輪無碼變更）。
 - **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-11**；歷史數字保留不動。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#159`。
-- **CI**：docs-only commit `142a0c4` → **CI run 49200732833 success**（`build-and-test`；
-  註：`5507217` 的 CI run 49200627494 因 `142a0c4` 推送而被自動取消，其內容已由本 run 的 checkout 涵蓋）。
+- **CI**：docs-only commit `2370c52` → **CI run 49200732833 success**（`build-and-test`；
+  註：`0f543f3` 的 CI run 49200627494 因 `2370c52` 推送而被自動取消，其內容已由本 run 的 checkout 涵蓋）。
 
 ## 文件維護紀錄（2026-12-14 `#160`）
 
@@ -567,8 +567,8 @@
   - **驗證**：`tsc --noEmit` **0 錯誤**；`bun test` 維持 **845 pass／0 fail／2,339,471 expects**；DA:0 **237 行／15 檔**基準沿用 #158（未重跑 coverage，本輪無碼變更）。
 - **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-12**；歷史數字保留不動。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#160`。
-- **CI**：docs-only commit `16f2f62` → **CI run 49201179240 success**（`build-and-test`；
-  註：`1981240` 的 CI run 49201052662 因本次推送被自動取消，其內容已由本 run 的 checkout 涵蓋）。
+- **CI**：docs-only commit `2986c05` → **CI run 49201179240 success**（`build-and-test`；
+  註：`d0e048f` 的 CI run 49201052662 因本次推送被自動取消，其內容已由本 run 的 checkout 涵蓋）。
 
 ## 文件維護紀錄（2026-12-14 `#161`）
 
@@ -580,44 +580,44 @@
   - `docs/AUDIT_LOG.md` 新增 §E「`#153`–`#161` DA:0 裁定輪」索引補記（無新增 audit 分檔條目；指向 MAINTENANCE_LOG / I_ENV_LIMITS）。
   - **驗證**：`tsc --noEmit` **0 錯誤**（文件變更未重跑 coverage）；`bun test` 維持 **845 pass／0 fail**。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#161`。
-- **CI**：docs-only commit `3fbebe3` → **CI run 49202165140 success**（`build-and-test`；
-  註：`842f0f1` 的 CI run 49201496989 success 為回填 commit 的獨立執行）。
+- **CI**：docs-only commit `e290f5a` → **CI run 49202165140 success**（`build-and-test`；
+  註：`b2da8b6` 的 CI run 49201496989 success 為回填 commit 的獨立執行）。
 
-- **`#161` 回填（docs-only）**：`4293752`（第三十七輪回填；CI run 49202487369 已被 `1896dab` 推送自動取消，docs-only）→ `1896dab`（EXHAUSTIVE_INVENTORY／server README 現行值同步；**CI run 49202667134 success**）。
+- **`#161` 回填（docs-only）**：`abf922e`（第三十七輪回填；CI run 49202487369 已被 `be4e25b` 推送自動取消，docs-only）→ `be4e25b`（EXHAUSTIVE_INVENTORY／server README 現行值同步；**CI run 49202667134 success**）。
 
 ## 文件維護紀錄（2026-12-14 `#162` — 測試例數勘誤）
 
 - **`#162` 第三十八輪 — `tests/da0_handler_arms.test.ts` 例數勘誤（純文件；不改碼）**
-  - **Phase 236（`5eedb1e`）實為新增 6 例**（docs 記載 7 例）：`git diff aa31234..5eedb1e -- server/tests/da0_handler_arms.test.ts` 之 `^+` 行匹配 `test(` 僅 **6**；全檔 `grep -cE '^\s*test\('` **174 → 180**（docs 記載 181，差 1）。`list-coupon-redemptions 1901` 撤除例之註記計入了「7 例」。
-  - **Phase 237（`b75d97a`）**：全檔 **180 → 184**（`+4` 正確）；docs 記載「全檔現 185 例」差 1。
+  - **Phase 236（`931e737`）實為新增 6 例**（docs 記載 7 例）：`git diff 56fd839..931e737 -- server/tests/da0_handler_arms.test.ts` 之 `^+` 行匹配 `test(` 僅 **6**；全檔 `grep -cE '^\s*test\('` **174 → 180**（docs 記載 181，差 1）。`list-coupon-redemptions 1901` 撤除例之註記計入了「7 例」。
+  - **Phase 237（`99cba1b`）**：全檔 **180 → 184**（`+4` 正確）；docs 記載「全檔現 185 例」差 1。
   - **現行全檔：184 例**（`grep -oE '\btest\(' | wc -l`＝184）。
   - **交叉驗算**：`bun test` 通過總數 828 → 835 → 841 → 845 與 +7/+6/+4 一致（841＝835+6）；歷輪 `bun test` 戳值**不更動**。
   - **更正位置**（本輪實際改動）：`I_ENV_LIMITS.md` II-9／II-10 原句加「更正」旗標＋新增 **§II-13**（完整勘誤）；`H_REVERIFICATION.md` #161 條目改「Phase 236 新增 6 例／全檔 184 例」；`AUDIT_LOG.md` §E 改「+7/+6/+4 例」；`README.md`「現況」段、`server/README.md`「Verification status (2026-12-14)」段改 **184 例**。
-  - **保留不動**：`#156`／`#157`／`#158` 原條目文字（歷史戳值，含 `5eedb1e` commit message「+7 tests」）；均以本條目與 §II-13 為準。
+  - **保留不動**：`#156`／`#157`／`#158` 原條目文字（歷史戳值，含 `931e737` commit message「+7 tests」）；均以本條目與 §II-13 為準。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#162`。
 - **驗證**：`tsc --noEmit` **0 錯誤**（未跑 coverage，無碼變更；`bun test` 維持 **845 pass／0 fail** — 純文件變更未重跑）。
-- **CI**：run `49256795811` **success**（2m 左右，與既有 baselines 一致）；HEAD `233d3df`。
+- **CI**：run `49256795811` **success**（2m 左右，與既有 baselines 一致）；HEAD `b39e27d`。
 
-- **`#162` 回填（docs-only）**：`609254b`（§II-13 勘誤入庫；**CI run 49203348625 success**）。
+- **`#162` 回填（docs-only）**：`2b2a3e6`（§II-13 勘誤入庫；**CI run 49203348625 success**）。
 
 ## 文件維護紀錄（2026-12-14 `#163` — coverage 全新重跑複驗）
 
 - **`#163` 第三十九輪 — coverage/`bun test` 全新重跑複驗（零碼變更；純確認）**
-  - HEAD `02d7b1c`（含 `#161`／`#162` 純文件輪）全新實跑：`rm -rf coverage && bun test --coverage --coverage-reporter=lcov` → **845 pass／0 fail／2,339,471 expects／15 檔**（142.5 s）；`tsc --noEmit` **0 錯誤**；lcov **99.08% line（25,395/25,632）／files＝44**；DA:0 **237 行／15 檔**（逐檔分佈 server 45／udp 40／smokeProbe 40／makeMultisvr 36／packArchive 18／packSubformats 16／square 12／spritePng 10／login 6／social 4／adminCli 4／game 2／shop 2／catalogs 1／router 1）——與 `#158` 記錄**完全一致**。
+  - HEAD `9a73cdd`（含 `#161`／`#162` 純文件輪）全新實跑：`rm -rf coverage && bun test --coverage --coverage-reporter=lcov` → **845 pass／0 fail／2,339,471 expects／15 檔**（142.5 s）；`tsc --noEmit` **0 錯誤**；lcov **99.08% line（25,395/25,632）／files＝44**；DA:0 **237 行／15 檔**（逐檔分佈 server 45／udp 40／smokeProbe 40／makeMultisvr 36／packArchive 18／packSubformats 16／square 12／spritePng 10／login 6／social 4／adminCli 4／game 2／shop 2／catalogs 1／router 1）——與 `#158` 記錄**完全一致**。
   - **結論**：`#161`／`#162` 純文件變更未造成任何數值漂移；`coverage/` 驗後即刪；工作樹乾淨。0 A 類、0 行未裁定（裁定窮盡，不宣稱清零）之結論不變。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#163`。
-- **CI**：run `49260508362` **success**（2m 左右）；HEAD `3537f42`。
+- **CI**：run `49260508362` **success**（2m 左右）；HEAD `ba34b6d`。
 
-- **`#163` 回填（docs-only）**：`4ea7470`（覆驗確認入庫；**CI run 49205883097 success**）。
+- **`#163` 回填（docs-only）**：`06b7fb4`（覆驗確認入庫；**CI run 49205883097 success**）。
 
 ## 文件維護紀錄（2026-12-14 `#164` — 竭盡式四類全庫複核（零 src 變更）＋環境重建事件）
 
 **環境重建事件（誠實揭露）**：本輪開場發現工作樹 `.git` 被平台重建為**淺 clone**（僅含 `f31c03f` 33 個二進位資產；所有程式碼/docs 檔案皆為 untracked；本機分支錯指 `f31c03f`）。完整診斷後：
-- 遠端 `origin/arena/4d7fcb9c-bnb-tw-34` 仍完整（`56922fa`）；以 `git hash-object` 逐檔比對，**141/141 檔與工作樹 byte-exact 一致**（108 個非資產檔＋33 個 `f31c03f` 資產），`git ls-files --others` 無多餘檔案；
-- 修復：`git fetch --unshallow origin` → `git reset --mixed 56922fa`（索引重建、**工作樹零改動**）→ `--set-upstream-to=origin/arena/4d7fcb9c-bnb-tw-34`；現 `git status` clean、歷史完整；
+- 遠端 `origin/arena/4d7fcb9c-bnb-tw-34` 仍完整（`8a5ec50`）；以 `git hash-object` 逐檔比對，**141/141 檔與工作樹 byte-exact 一致**（108 個非資產檔＋33 個 `f31c03f` 資產），`git ls-files --others` 無多餘檔案；
+- 修復：`git fetch --unshallow origin` → `git reset --mixed 8a5ec50`（索引重建、**工作樹零改動**）→ `--set-upstream-to=origin/arena/4d7fcb9c-bnb-tw-34`；現 `git status` clean、歷史完整；
 - Bun runtime 不在 PATH：`npm install -g bun@1.4.5`（registry.npmjs.org）＋ `bun install --frozen-lockfile` 後重驗：`tsc --noEmit` **0 錯誤**、`bun test` **845 pass／0 fail／2,339,471 expects／15 檔**。
 
-**竭盡式四類機器複核＋逐項源碼查核（`#164`，HEAD `56922fa`）結果：**
+**竭盡式四類機器複核＋逐項源碼查核（`#164`，HEAD `8a5ec50`）結果：**
 
 | 類別 | 掃描 | 結果 |
 |---|---|---|
@@ -645,9 +645,9 @@
 
 **覆驗（#164）**：`rm -rf coverage && bun test --coverage --coverage-reporter=lcov` → **845 pass／0 fail／2,339,471 expects／15 檔**；lcov **99.08%（25,395/25,632）／files＝44**；DA:0 **237 行／15 檔**（逐檔與 #158/#163 分佈完全一致：server 45/udp 40/smokeProbe 40/makeMultisvr 36/packArchive 18/packSubformats 16/square 12/spritePng 10/login 6/social 4/adminCli 4/game 2/shop 2/catalogs 1/router 1）；`coverage/` 驗後即刪；工作樹乾淨。不宣稱清零；0 A 類、0 未裁定。
 - **號次註記**：本輪編號 `#164`。
-- **CI**：本輪各 commit（`aa31234`／`5eedb1e`／`b75d97a` 補測、`142a0c4`／`16f2f62` 裁定、`3fbebe3`／`4293752` 文件同步）皆 **success**（見上節各輪）；docs 回填 `6f2efe8`（CI run `49215887421` success）。**勘誤**：本行原誤植 `#167` 之 run `49273690926`（`2m16s`、846→849 tests）——為 `#167` 回填時誤改，已於 `#168` 回合更正。
+- **CI**：本輪各 commit（`56fd839`／`931e737`／`99cba1b` 補測、`2370c52`／`2986c05` 裁定、`e290f5a`／`abf922e` 文件同步）皆 **success**（見上節各輪）；docs 回填 `6b49b27`（CI run `49215887421` success）。**勘誤**：本行原誤植 `#167` 之 run `49273690926`（`2m16s`、846→849 tests）——為 `#167` 回填時誤改，已於 `#168` 回合更正。
 
-- **`#164` 回填（docs-only）**：`6f2efe8`（四類複核紀錄入庫；**CI run 49215887421 success**）。
+- **`#164` 回填（docs-only）**：`6b49b27`（四類複核紀錄入庫；**CI run 49215887421 success**）。
 
 ## 文件維護紀錄（2026-12-14 `#165` — 實機商城進不去：TW v34 主連線 TCP 共用缺陷修復）
 
@@ -673,11 +673,11 @@
 - **號次註記**：本輪編號 `#165`；修復後 TW v34 客戶端商場流程（Stage 14 `CShopStageNew`）可真正進入。商城相關協定文件（`01_TRANSPORT_AND_CRYPTO.md`／`06` S→C 261 註記／`09`「Shop / Market TCP 可與 Channel 共用」）**原本即為正確，不需更動**——是 src 漂移。
 - **誠實聲明**：Phase 32 原「CS 37 channel 靜默丟棄」hardening 被刻意放寬（無資安損失：偽造 token 與 CS 6 一樣回 S→C 14 u8 2）；Docker 未實跑；真實 CA.exe 交互仍未點按驗證（協定一致性依反編譯逐行對齊＋本輪 e2e）；無 LICENSE。
 - **環境事件**：本輪沙箱 `.git` 再次重建為淺 clone、Bun 遺失；141/141 blob byte-exact 比對後以 `reset --mixed` 重建索引、工作樹零改動；`npm install -g bun@1.4.5` 恢復（registry.npmjs.org）。
-- **CI**：run `49257274930` **success**（docs 回填；程式碼 run `49256795811` success，HEAD `233d3df`）。
+- **CI**：run `49257274930` **success**（docs 回填；程式碼 run `49256795811` success，HEAD `b39e27d`）。
 
 ## 文件維護紀錄（2026-12-14 `#166` — 全庫再盤點：Prometheus `# HELP` 補齊＋README 勘誤＋現行值同步）
 
-**回填（#165 docs-only）**：`bffbe93`（`#165` CI run 回填入庫；**CI run `49257274930` success**，2m 左右——`#165` 程式碼提交 `233d3df` 之 run `49256795811` success 已入庫）。
+**回填（#165 docs-only）**：`dc8a8d5`（`#165` CI run 回填入庫；**CI run `49257274930` success**，2m 左右——`#165` 程式碼提交 `b39e27d` 之 run `49256795811` success 已入庫）。
 
 **使用者指示（第十六度）**：「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分——竭盡所能把它們全都徹底弄清楚並仔細實作完整；完畢後再確認是否真的完整且無誤無疑慮並做整理」。
 
@@ -705,7 +705,7 @@
 
 **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test --coverage --coverage-reporter=lcov` → **846 pass／0 fail／2,339,561 expects／15 檔**；coverage **99.08% line（25,440/25,676）／files＝44**；lcov `DA:0` **236 行／15 檔**（server.ts 45→**44**；其餘逐檔不變；0 A 類、0 未裁定，**不宣稱清零**）；`coverage/` 驗後即刪；src **37,847 行／45 檔**；test LOC **61,967**；prom **44 `# TYPE`＋44 `# HELP`**。
 
-- **CI**：run `49260508362` **success**（HEAD `3537f42`）。
+- **CI**：run `49260508362` **success**（HEAD `ba34b6d`）。
 ## 文件維護紀錄（2026-12-14 `#167` — 選地圖畫面清單空白根因修復（`S→C 206` 可見性閘門三位元組））
 
 **使用者回報**：實機（TW v34，`bun run` 啟動）全新帳號進入選地圖畫面，**清單一片空白**；環境無 `Fx.idd`（僅 `Fx.idd.zip`）。重現＝選地圖畫面／blank_list／無 `Fx.idd`／bun 啟動。
@@ -723,13 +723,13 @@
 
 **驗收口徑與模擬驗證**：以臨時腳本（用後即刪）依 `sub_50BADE`/`sub_509870`/`sub_50983F`/`sub_509F1A`/`sub_509B02` 述詞逐位元組解碼 `encodeMapListStream(DEFAULT_MAPS)` 的輸出——全新一般帳號視角 **12/12 可見**（修復前 0/12）。
 
-**環境修復（同輪）**：沙箱 `.git` 再度為 f31c03f 淺 clone 且索引只認 33 個二進位、`server/` 全數 untracked；`git fetch origin arena/4d7fcb9c-bnb-tw-34`（FETCH_HEAD=`569b151`）後工作樹與 `569b151` 逐檔比對，僅 `catalogs.ts` 為本輪修復（+48/−17），`git reset --mixed FETCH_HEAD` 重建索引（零工作樹改動、無任何 local commit 獨有內容丟失）。**`Fx.idd`（解壓產物，113,797,734 B）已刪**（`.gitignore` 已有 `/Fx.idd`；多數測試直接串流 `Fx.idd.zip`；刪除以符合 e2e Phase 146 斷言 `existsSync(repoRoot/Fx.idd) === false`）。`bun install` 補齊 `node_modules`（iconv-lite 等 8 套件；此前 `bun test` 整包中斷、僅 33 tests 跑完，19 pass/14 fail/14 errors——**不計為修復結論**）。
+**環境修復（同輪）**：沙箱 `.git` 再度為 f31c03f 淺 clone 且索引只認 33 個二進位、`server/` 全數 untracked；`git fetch origin arena/4d7fcb9c-bnb-tw-34`（FETCH_HEAD=`0cebd4b`）後工作樹與 `0cebd4b` 逐檔比對，僅 `catalogs.ts` 為本輪修復（+48/−17），`git reset --mixed FETCH_HEAD` 重建索引（零工作樹改動、無任何 local commit 獨有內容丟失）。**`Fx.idd`（解壓產物，113,797,734 B）已刪**（`.gitignore` 已有 `/Fx.idd`；多數測試直接串流 `Fx.idd.zip`；刪除以符合 e2e Phase 146 斷言 `existsSync(repoRoot/Fx.idd) === false`）。`bun install` 補齊 `node_modules`（iconv-lite 等 8 套件；此前 `bun test` 整包中斷、僅 33 tests 跑完，19 pass/14 fail/14 errors——**不計為修復結論**）。
 
 **驗證（全新實跑，環境重建後）**：`tsc --noEmit` **0 錯誤**；`bun test` **849 pass／0 fail／2,339,681 expects／15 檔**（repair 後全綠，含 e2e Phase 146 恢復 pass；另新增 `tests/crypto_codec.test.ts` `Phase 238` 3 例守衛 206 可見性閘門：bytes 斷言＋fresh-install 述詞重放 12/12 可見＋負向控制 0/12＋rawLen 1418 鎖定）；`bun audit` **0 漏洞**（28 packages）；coverage（lcov 重生、驗後即刪）**99.08% line（25,439/25,676）／files＝44**、lcov `DA:0` **237 行／15 檔**（本輪逐檔：server 45／udp 40／smokeProbe 40／makeMultisvr 36／packArchive 18／packSubformats 16／square 12／spritePng 10／login 6／social 4／adminCli 4／game 2／shop 2／catalogs 1／router 1——與 `#164` 分佈一致；`#166` 記 236（server 44），本輪 instrumentation 落點 server 回到 45，如實記錄，不改歷史數字）；src **37,878 行／45 檔**（`catalogs.ts` +31）；test LOC **62,085**（+118：`Phase 238` 守衛）。
 
 - **誠實聲明**：本輪**仍未在真實 Windows CA.exe 上點按驗證**；正確性依據為二進位逐行對照（`sub_50BBA1`/`sub_50BADE`/`sub_50AF68`/`sub_50A11E`/`sub_509870`/`sub_50983F`/`sub_5093F0`/`sub_5099DC`/`sub_5098DB`/`sub_509F1A`，CA.exe.c）＋協定級 e2e＋述詞模擬。請在真實客戶端確認進入房間/大廳後選地圖畫面出現 12 筆地圖。Docker 未實跑；無 LICENSE。
 - **變更**：`server/src/data/catalogs.ts`、`docs/packets/02_SHARED_STRUCTS.md`、`docs/inventory/MAINTENANCE_LOG.md`、README（本輪現況段）、`docs/EXHAUSTIVE_INVENTORY.md`／`docs/SERVER_AUDIT.md`（現行值）、`server/README.md`（導覽列）。
-- **CI**：run `49273690926` **success**（HEAD `8036dc4`，2m19s）。
+- **CI**：run `49273690926` **success**（HEAD `39aedc9`，2m19s）。
 ## 文件維護紀錄（2026-12-14 `#168` — 四類竭盡盤點第十八輪：機器掃描全綠＋新角度 4 項實測發現修復）
 
 **使用者指示（第十八度）**：「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分——竭盡所能把它們全都徹底弄清楚並仔細實作完整；完畢後再確認是否真的完整且無誤無疑慮並做整理。」
@@ -761,7 +761,7 @@
 
 - **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證；Docker daemon 未實跑（僅 Dockerfile/compose/CI 靜態對帳＋HEALTHCHECK 常數守門測試）；無 LICENSE；`CxUni*.fft` 重複內容組為官方套件事實，未動。
 - **變更**：`server/README.md`（錨點修復＋`extraMaps[]` 欄位語意區塊）、`server/src/data/externalConfig.ts`（註解）、`server/tests/e2e_server.test.ts`（Phase 123 延伸 Docker HEALTHCHECK 漂移守門）、`docs/inventory/F_CONCERNS_RESOLVED.md`（F-17）、README／server README／`docs/EXHAUSTIVE_INVENTORY.md`／`docs/SERVER_AUDIT.md`／`docs/inventory/SUMMARY.md`（現行值）。
-- **CI**：run `49278396015` **success**（HEAD `c57f50f`，2m35s；type-check strict＋850 tests 全綠）。
+- **CI**：run `49278396015` **success**（HEAD `e0e5d42`，2m35s；type-check strict＋850 tests 全綠）。
 
 ## 文件維護紀錄（2026-12-14 `#169` — 第十九輪：追蹤檔案用途盤點（零引用官方二進位裁定）＋`.gitattributes` 補齊＋現行值文件勘誤（零 src／零 tests 變更））
 
@@ -787,7 +787,7 @@
 
 - **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證（選地圖疑義之根本確認仍需使用者於實機點按）；Docker daemon 未實跑（沙箱無 docker；僅靜態對帳＋HEALTHCHECK 常數守門測試）；無 LICENSE；官方營運資料為重建/示範；「用途未經本倉庫獨立確認」清單（`DWK.dll`／`NDA.dll`／`NPA.dll`／`WFC.exe`／`mssogg.asi`／`Patcher.exe`）僅記錄可觀測特徵，**不宣稱其功能**。
 - **變更**：`docs/inventory/TRACKED_ASSETS.md`（**新增**，141 檔用途盤點）、`.gitattributes`（+3 規則）、README（`Map/*` 勘誤＋快速開始現行值＋`#169` 現況段＋稽核與盤點列表）、`docs/EXHAUSTIVE_INVENTORY.md`（分檔數 12→13＋結構＋目錄）、`docs/inventory/SUMMARY.md`（統計表 +1 列）、`docs/AUDIT_LOG.md`／`FINAL_AUDIT_REPORT.md`（現行值置換＋第二十輪降級）、`docs/inventory/F_CONCERNS_RESOLVED.md`（F-18）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）。**src／tests 零變更**。
-- **CI**：run `49283246492` **success**（HEAD `7511f35`，2m36s created→updated；type-check strict＋850 tests 全綠）。
+- **CI**：run `49283246492` **success**（HEAD `4013108`，2m36s created→updated；type-check strict＋850 tests 全綠）。
 
 ## 文件維護紀錄（2026-12-14 `#170` — 第二十輪：隱寫／參照完整性新角度掃描（1 項真實修正：測試註解 U+200B））
 
@@ -809,8 +809,8 @@
 **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證；Docker daemon 未實跑；無 LICENSE；官方營運資料為重建/示範；本輪對 `tests/protocol_inventory.test.ts` 的修改**僅移除 1 個零寬空格字元（註解內）**，無行為變更——測試數／expects／coverage 與 `#169` 逐位一致。
 
 - **變更**：`server/tests/protocol_inventory.test.ts`（註解 1 字元移除）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）、`docs/inventory/F_CONCERNS_RESOLVED.md`（F-19）、README／server README（`#170` 現況段）。
-- **CI**：run `49286329372` **success**（HEAD `fc1e002`，2m36s created→updated；type-check strict＋850 tests 全綠）。
-- **CI 續（#170 收尾時補記）**：docs-only 回填 commit `cb0f6b0` → run `49286832235` **cancelled**（`ci.yml` concurrency `cancel-in-progress`，被緊接的修正 push `7d1ff40` 取代，**非測試失敗**）；erratum push `7d1ff40` → run `49286844510` **success**。#170 於 `7d1ff40` 正式閉環。
+- **CI**：run `49286329372` **success**（HEAD `9b2c040`，2m36s created→updated；type-check strict＋850 tests 全綠）。
+- **CI 續（#170 收尾時補記）**：docs-only 回填 commit `9b79768` → run `49286832235` **cancelled**（`ci.yml` concurrency `cancel-in-progress`，被緊接的修正 push `0f5e365` 取代，**非測試失敗**）；erratum push `0f5e365` → run `49286844510` **success**。#170 於 `0f5e365` 正式閉環。
 
 ## 文件維護紀錄（2026-12-14 `#171` — 第二十一輪：fresh-clone 可重現性驗證（全綠）＋追蹤檔 141→142 漂移勘誤＋git 歷史個資疑慮記錄（零行為變更））
 
@@ -820,19 +820,19 @@
 
 | 類別 | 掃描／查核（新角度） | 結果 |
 |---|---|---|
-| 缺失未實作／有疑慮 | **fresh clone 可重現性**（HEAD `7d1ff40`，`--no-hardlinks`） | clone → `git fsck` exit **0** → `git ls-files` **142 檔** → `bun install`（8 packages）→ `tsc --noEmit` **0 錯誤** → `bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（157.5 s）→ `git status` 乾淨——**倉庫完整自足、可重現** |
-| 未知 | **tracked 檔絕對路徑／個資掃描**（`/home/user`、`/Users/`、`C:\Users`、`/mnt/`、常見個人 email 網域） | **0 真命中**（唯一命中為 `docs/inventory/G_PHASE178_CHANGES.md:1256` 描述本掃描本身之文字——假陽性）；惟 **git 歷史含 1 筆個人 Gmail**：`bd30d9b`（2026-12-10，`chuicb <kaokaocc@gmail.com>`，master 端 docs commit，shallow 邊界經 merge 入本分支，非本分支產物）——**不擅自改寫歷史**（破壞性；且須使用者明示）；`f31c03f` Initial commit 之 noreply `314798627+chuccb@users.noreply.github.com`（ID 與現行 `364932275+chuicb@…` 不同——疑為另一帳號或 typo，惟 noreply 非個資）；`arena-agent@localhost` 為 Arena 工作階段 commit（2026-12-12 ×3，`137974d`／`d126ad3`／`772668d`）——本工作階段 commit 皆以 chuicb GitHub noreply 入庫 |
+| 缺失未實作／有疑慮 | **fresh clone 可重現性**（HEAD `0f5e365`，`--no-hardlinks`） | clone → `git fsck` exit **0** → `git ls-files` **142 檔** → `bun install`（8 packages）→ `tsc --noEmit` **0 錯誤** → `bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（157.5 s）→ `git status` 乾淨——**倉庫完整自足、可重現** |
+| 未知 | **tracked 檔絕對路徑／個資掃描**（`/home/user`、`/Users/`、`C:\Users`、`/mnt/`、常見個人 email 網域） | **0 真命中**（唯一命中為 `docs/inventory/G_PHASE178_CHANGES.md:1256` 描述本掃描本身之文字——假陽性）；惟 **git 歷史含 1 筆個人 Gmail**：`7b9088a`（2026-12-10，`chuicb <redacted-gmail>`，master 端 docs commit，shallow 邊界經 merge 入本分支，非本分支產物）——**不擅自改寫歷史**（破壞性；且須使用者明示）；`f31c03f` Initial commit 之 noreply `314798627+chuccb@users.noreply.github.com`（ID 與現行 `364932275+chuicb@…` 不同——疑為另一帳號或 typo，惟 noreply 非個資）；`arena-agent@localhost` 為 Arena 工作階段 commit（2026-12-12 ×3，`96dd626`／`628d1dc`／`8c5e5e4`）——本工作階段 commit 皆以 chuicb GitHub noreply 入庫 |
 | 有疑慮 | **追蹤檔數量漂移**（`TRACKED_ASSETS.md` 入庫 → 141→**142**） | **新發現並修復**：`TRACKED_ASSETS.md` 本文、`SUMMARY.md` 覆核列、README 稽核與盤點／`#169` 現況段、`EXHAUSTIVE_INVENTORY.md` 兩處索引、README `.gitattributes` 條目——現況口徑同步為 142（含「本檔入庫」說明）；歷史區段之 141 當時值**不改寫**；`#171` fresh clone 覆驗 **142/142**（全 mode `100644`、0 零位元組、0 執行位元） |
 | 觀察（非缺陷） | `CA.exe.c` 含官方遊戲伺服器 IP `203.141.248.38`（`CA.exe.c:540592/540596/540600` `sub_436BE0`；`540808` `gethostbyname`） | 隨官方客戶端散布之**公開**官方營運位址；本專案**不連線、不使用**（連線由 `multisvr.ssd`／runtime config 驅動）；`CA.exe.c` 為反編譯參考，不修改——僅記錄 |
 | 觀察（非缺陷） | npm registry 對照（允許清單） | `iconv-lite` latest＝**0.7.3**（現行依賴已是最新）；`typescript` latest＝7.0.2 stable——本倉庫刻意釘選 **7.1.1-rc**（CI 全綠），**不降級** |
 | 未知 | **機器掃描複核（本輪全新重跑）** | 全綠：`TODO/FIXME/XXX/HACK` **0 真命中**（唯一命中 `tests/protocol_inventory.test.ts:139` 為註解中 `0xXXXX` 之 `XXXX`）；`as any` **0 真命中**（3 命中全為 `protocol_inventory.test.ts` 之自掃描器樣式表＋自測驗證字串）；`@ts-ignore/@ts-nocheck` **0 真命中**（4 命中同為自掃描器字串）；裸空 `catch {}` **0**；隱寫 Unicode（Python 全軌掃，tracked 可解碼文字）**0**；CR 位元組 **0**（tracked `.md/.ts/.sql/.yml/.json`）；md 相對連結＋同頁錨點 **0 斷鏈**（35 md；402 個候選連結；8 個皆 code-span 內 C 式偽呼叫/欄位標注「假陽性」`[+188](0=min,1=max)` 類，口徑同 `docs/inventory/G_PHASE178_CHANGES.md:435/937` 已記載；25 條同頁錨點全解析）；`git check-ignore` 追蹤檔 **0 命中**；md 表格 pipe 審計（剝 inline code、`\|` 轉義）**0 偏差**。方法與 `#170` 相同，但連結口徑為全新重跑（402 候選；`#170` 記 392 條——計數口徑不同，**皆 0 斷鏈**） |
 
-**驗證（全新實跑，雙軌分開記錄）**：① **fresh clone**（`--no-hardlinks`，HEAD `7d1ff40`）：`bun install`（8 packages）→ `tsc --noEmit` 0 錯誤 → `bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（157.5 s）→ `git status` 乾淨（未裝 coverage）；② **本 repo**（docs-only 差異）重新實跑 `bun test --coverage --coverage-reporter=lcov`：**850 pass**（159.3 s）、lcov **99.08%（25,439/25,676）／files＝44／DA:0 237／15 檔**（`server.ts` 45；`packArchive.ts` 18／`packSubformats.ts` 16／`makeMultisvr.ts` 36／`smokeProbe.ts` 40／`udp.ts` 40）——與 `#168` 定案現值**完全一致**（`#166` 曾記 236／server.ts 44，當時值保留；`#170` 未重裝 lcov）——`coverage/` 驗後即刪。**不是**兩軌各跑 coverage：fresh clone 僅跑全量測試，主 repo 跑 coverage。fresh clone 目錄已刪除。
+**驗證（全新實跑，雙軌分開記錄）**：① **fresh clone**（`--no-hardlinks`，HEAD `0f5e365`）：`bun install`（8 packages）→ `tsc --noEmit` 0 錯誤 → `bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（157.5 s）→ `git status` 乾淨（未裝 coverage）；② **本 repo**（docs-only 差異）重新實跑 `bun test --coverage --coverage-reporter=lcov`：**850 pass**（159.3 s）、lcov **99.08%（25,439/25,676）／files＝44／DA:0 237／15 檔**（`server.ts` 45；`packArchive.ts` 18／`packSubformats.ts` 16／`makeMultisvr.ts` 36／`smokeProbe.ts` 40／`udp.ts` 40）——與 `#168` 定案現值**完全一致**（`#166` 曾記 236／server.ts 44，當時值保留；`#170` 未重裝 lcov）——`coverage/` 驗後即刪。**不是**兩軌各跑 coverage：fresh clone 僅跑全量測試，主 repo 跑 coverage。fresh clone 目錄已刪除。
 
 - **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證；Docker daemon 未實跑；無 LICENSE；官方營運資料為重建/示範；**git 歷史個 Gmail 未更動**——修復需使用者明確指示（`git filter-repo --mailmap` 換成 noreply＋force push），本輪僅記錄與建議；noreply 身分無個資疑慮。
 - **變更**：`docs/inventory/TRACKED_ASSETS.md`（A 段註＋生成方式註）、`docs/inventory/SUMMARY.md`（覆核列）、`README.md`（現況 `#171` 段＋兩處 142 口徑＋`.gitattributes` 條目註）、`docs/EXHAUSTIVE_INVENTORY.md`（索引兩處 141→142 註）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**新增 `F-20`**）、`server/README.md`（`#171` fresh-clone 段落）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）。**src／tests／二進位零變更**。
-- **CI**：run `49291579213` **success**（HEAD `24574bd`，2026-12-14T12:58:05Z→13:00:39Z＝2m34s；type-check strict＋850 tests 全綠；唯一 annotation：Node.js 20 deprecation 警告（actions/checkout 被強制跑 Node 24，非錯誤））。
-- **CI 續（#171 收尾時補記）**：docs-only 回填 commit `2d1cb48` → run `49292111987` **success**（HEAD `2d1cb48`，2026-12-14T13:00:58Z→13:03:17Z＝2m19s）。#171 於 `2d1cb48` 正式閉環；本回填 commit 本身不再遞迴回填（`c132c7d` 先例；其 run 仍 watch 確認 success）。
+- **CI**：run `49291579213` **success**（HEAD `7034945`，2026-12-14T12:58:05Z→13:00:39Z＝2m34s；type-check strict＋850 tests 全綠；唯一 annotation：Node.js 20 deprecation 警告（actions/checkout 被強制跑 Node 24，非錯誤））。
+- **CI 續（#171 收尾時補記）**：docs-only 回填 commit `070cff0` → run `49292111987` **success**（HEAD `070cff0`，2026-12-14T13:00:58Z→13:03:17Z＝2m19s）。#171 於 `070cff0` 正式閉環；本回填 commit 本身不再遞迴回填（`5042c47` 先例；其 run 仍 watch 確認 success）。
 
 ## 文件維護紀錄（2026-12-14 `#172` — 第二十二輪：供應鏈自動化補強——CI `bun audit` 閘門＋Dependabot（零 src／零 test 變更））
 
@@ -848,7 +848,7 @@
 | 未知 | **檔名 Unicode NFC 不正規化**（macOS NFD 風險） | **0**（全 tracked 檔名 NFC 正規化恆等） |
 | 未知 | **tracked 文字檔缺尾端換行**（POSIX） | **0**（`.md/.ts/.sql/.yml/.json/.txt/.conf/.example/.gitattributes/.dockerignore/.c/.html/.sh/.env`） |
 | 未知 | **`bun install --frozen-lockfile` 新鮮度** | **無漂移**（8 installs／29 packages，no changes）；`bun audit` **0 漏洞**（28 packages，exit 0） |
-| 未知 | **commit message／trailers email 稽核**（全歷史） | `agent@arena.ai` ×3＝2026-12-12 的 3 筆 arena-agent@localhost commit（`772668d`/`d126ad3`/`137974d`，`#150`/`#151` 相關）body 中的 `Co-Authored-By` 軌跡——**非個資**；`bd30d9b` body 僅 noreply trailers；**kaokaocc@gmail.com 仍僅見於 `bd30d9b` author 欄**（同 `F-20`；歷史**未**改寫，修復需使用者明確指示） |
+| 未知 | **commit message／trailers email 稽核**（全歷史） | `agent@arena.ai` ×3＝2026-12-12 的 3 筆 arena-agent@localhost commit（`8c5e5e4`/`628d1dc`/`96dd626`，`#150`/`#151` 相關）body 中的 `Co-Authored-By` 軌跡——**非個資**；`7b9088a` body 僅 noreply trailers；**<redacted-gmail> 仍僅見於 `7b9088a` author 欄**（同 `F-20`；歷史**未**改寫，修復需使用者明確指示） |
 | 未知 | **文件命令 ↔ package.json scripts**（README／server README 引用的 `bun run …`／`bun test`／`bun audit`／`bun install`） | **全覆蓋**（7 scripts：`start`/`dev`/`test`/`typecheck`/`make-multisvr`/`admin`/`smoke`；引用 10 類命令皆有對應）；e2e 守衛斷言的 ci.yml（checkout／setup-bun SHA、`bun-version: "1.4.5"`）不受新步驟影響 |
 | 觀察（無缺口） | metrics HTTP server／Argon2id／authKey CSPRNG 覆核 | 文件所載已屬最佳狀態——`no-store`／`nosniff`＋Bearer SHA-256 digest＋`timingSafeEqual`（常數時間）；Argon2id floor（19456 KiB／time 2，production compose／Dockerfile 已釘選）；`allocateAuthKey()` CSPRNG＋64 次重試 fail-closed——**詳見 server.ts:309/416、world.ts:764、database.ts:22**；無變更 |
 | 缺失未實作 | **YAML 有效性**（ci.yml＋dependabot.yml 兩檔） | 全檔解析通過（`on:` 被 YAML 1.1 解析為 `True` 屬已知 quirk，GitHub 以字串處理，正常）；步驟序＝install→**audit**→typecheck→test |
@@ -857,8 +857,8 @@
 
 - **誠實聲明**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑（Dockerfile／compose／healthcheck 僅靜態覆核＋e2e 常數守衛）；無 LICENSE；git 歷史個 Gmail 未改寫（**需使用者明確指示**）；Dependabot 未實測、首次 PR 依週期觸發；CI `bun audit` 的「有漏洞時 fail」路徑僅以本地 fixture 實證，**未於線上真實失敗過**。
 - **變更**：`.github/workflows/ci.yml`（+`Audit dependencies` 步驟）、`.github/dependabot.yml`（**新增**）、`README.md`（`#172` 現況段）、`server/README.md`（`#172` 段落）、`docs/inventory/SUMMARY.md`（+`CI 供應鏈閘` 列）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**F-21**）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）。**src／tests／二進位零變更。**
-- **CI**：run `49296110325` **success**（HEAD `9edc545`，2026-12-14T13:22:06Z→13:24:46Z＝2m40s；含新 `Audit dependencies` 步驟線上首次實跑 ✓；type-check strict＋850 tests 全綠；唯一 annotation：Node.js 20 deprecation 警告，非錯誤）。
-- **CI 續（#172 收尾時補記）**：docs-only 回填 commit `87095da` → run `49296681903` **success**（HEAD `87095da`，2026-12-14T13:25:08Z→13:27:47Z＝2m39s）。#172 於 `87095da` 正式閉環；本回填 commit 本身不再遞迴回填（`c132c7d` 先例；其 run 仍 watch 確認 success）。
+- **CI**：run `49296110325` **success**（HEAD `66920e9`，2026-12-14T13:22:06Z→13:24:46Z＝2m40s；含新 `Audit dependencies` 步驟線上首次實跑 ✓；type-check strict＋850 tests 全綠；唯一 annotation：Node.js 20 deprecation 警告，非錯誤）。
+- **CI 續（#172 收尾時補記）**：docs-only 回填 commit `847ff78` → run `49296681903` **success**（HEAD `847ff78`，2026-12-14T13:25:08Z→13:27:47Z＝2m39s）。#172 於 `847ff78` 正式閉環；本回填 commit 本身不再遞迴回填（`5042c47` 先例；其 run 仍 watch 確認 success）。
 
 ### `#172` 勘誤（2026-12-14 推送後複核補記）
 
@@ -875,7 +875,7 @@
 |---|---|---|
 | 缺失未實作 | **`bun.lock` 溯源稽核**（28 個 package entries） | **全數合格**：每條 entry 皆有 `sha512-…` 完整性雜湊（**0 缺漏**）；`resolved` 欄位**全數空字串＝預設 registry.npmjs.org**（**0 個非預設主機、0 個 git/file/tarball 依賴**）；直接依賴 `iconv-lite ^0.7.3`（caret）＋devDependencies `@types/bun 1.4.5`／`typescript 7.1.1-rc`（皆 exact pin）；21 個 OS-scoped 平台件＝ typescript 原生安裝常態；**`bun install --frozen-lockfile` 無漂移**（29 packages） |
 | 缺失未實作 | **依賴授權清單**（node_modules 實裝之 `license` 欄位） | **全 permissive**：MIT ×6（`@types/bun`／`@types/node`／`bun-types`／`iconv-lite`／`safer-buffer`／`undici-types`）＋Apache-2.0 ×2（`typescript`／`@typescript/typescript-linux-x64`）；**無 copyleft／無 NOASSERTION**；與本倉庫「無 LICENSE」相容（下游重散布官方客戶端資產仍須依 README「法律與散布」評估） |
-| 未知 | **記載 SHA-256 全量重驗**（`TRACKED_ASSETS` C 節記載之 39 根目錄檔） | **36/39 與記載值逐位元一致**（**33 個官方客戶端檔案全數 bit-perfect**；另 `PACKET_PROTOCOL.md`／`.gitignore`／`.editorconfig` 亦一致）；**3 檔因已記載輪次變更**（`README.md`＋`#171/#172` 文件同步；`FINAL_AUDIT_REPORT.md`＋`.gitattributes` 皆 `7511f35` `#169` 同輪編輯、記載值早於編輯）——3 個記載值已更新至現行值並於 C 節新增「C-1 `#173` 全量重驗」註記；**官方資產 0 位元變更** |
+| 未知 | **記載 SHA-256 全量重驗**（`TRACKED_ASSETS` C 節記載之 39 根目錄檔） | **36/39 與記載值逐位元一致**（**33 個官方客戶端檔案全數 bit-perfect**；另 `PACKET_PROTOCOL.md`／`.gitignore`／`.editorconfig` 亦一致）；**3 檔因已記載輪次變更**（`README.md`＋`#171/#172` 文件同步；`FINAL_AUDIT_REPORT.md`＋`.gitattributes` 皆 `4013108` `#169` 同輪編輯、記載值早於編輯）——3 個記載值已更新至現行值並於 C 節新增「C-1 `#173` 全量重驗」註記；**官方資產 0 位元變更** |
 | 未知 | **Windows 非法檔名**（非法字元 `<>:"|?*`／尾端空白或點／保留裝置名 `CON/PRN/AUX/NUL/COM1-9/LPT1-9`） | **0**（含所有 path segments）；最長 tracked 路徑 **46 字元**（≪ 260 MAX_PATH） |
 | 未知 | **symlink／gitlink／submodule／hooks 入庫** | `git ls-files -s` 非 `100644` **0**（無 symlink、無 submodule gitlink）；`.gitmodules` 不存在；本地無 `core.hooksPath` 覆寫 |
 | 未知 | **行尾稽核**（`git ls-files --eol`） | `i/lf` **110**＋`i/-text` **33**＝143；**0 `crlf`／0 `mixed`** |
@@ -887,14 +887,14 @@
 
 - **誠實聲明**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；無 LICENSE；Dependabot 未觸發（同 `#172`）；git 歷史個 Gmail 未改寫（**需使用者明確指示**）；`CA.exe.c` 2 行尾端空白為刻意保留（參考文件）。
 - **變更**：`docs/inventory/TRACKED_ASSETS.md`（C 節 3 個記載值更新＋新增「C-1 `#173` 全量重驗」註記＋其餘檔案計數註）、`README.md`（`#173` 現況段）、`server/README.md`（`#173` 段落）、`docs/inventory/SUMMARY.md`（+「資產完整性重驗」列）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**F-22**）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）。**src／tests／二進位零變更；追蹤檔 143 不變。**
-- **CI**：run `49304642897` **success**（HEAD `e44615e`，2026-12-14T14:06:05Z→14:08:22Z＝2m17s；type-check strict＋850 tests 全綠；唯一 annotation：Node.js 20 deprecation 警告，非錯誤）。
-- **CI 續（#173 收尾時補記）**：docs-only 回填 commit `8868515` → run `49305167327` **success**（HEAD `8868515`，2026-12-14T14:08:39Z→14:11:19Z＝2m40s）。#173 於 `8868515` 正式閉環；本回填 commit 本身不再遞迴回填（`c132c7d` 先例；其 run 仍 watch 確認 success）。
+- **CI**：run `49304642897` **success**（HEAD `99963fa`，2026-12-14T14:06:05Z→14:08:22Z＝2m17s；type-check strict＋850 tests 全綠；唯一 annotation：Node.js 20 deprecation 警告，非錯誤）。
+- **CI 續（#173 收尾時補記）**：docs-only 回填 commit `26f744b` → run `49305167327` **success**（HEAD `26f744b`，2026-12-14T14:08:39Z→14:11:19Z＝2m40s）。#173 於 `26f744b` 正式閉環；本回填 commit 本身不再遞迴回填（`5042c47` 先例；其 run 仍 watch 確認 success）。
 
 ## 文件維護紀錄（2026-12-14 `#174` — 第二十四輪：工作區 `.git` 重建修復＋`#174` 無效量測重跑＋日期戳全庫勘誤（零 src／零 test 邏輯變更））
 
 **使用者指示（第二十四次）**：「繼續」——延續竭盡式盤點；本輪為 `#173` 收尾後的下一輪竭盡盤點，並先結案本機 clone 曾被重建（`git ls-files` 僅 33 個二進位、全部新檔 untracked、HEAD 降為 `f31c03f`）一事。
 
-**前提結案（`.git` 重建修復，細節見前文）**：以 `git ls-remote`＋`git fetch` 對齊遠端 `arena/4d7fcb9c-bnb-tw-34`＝`9cd110a`；磁碟工作樹與 origin **位元組一致**（`server/bun.lock`／README／MAINTENANCE_LOG／TRACKED_ASSETS 逐檔 cmp；備份 `/tmp/pre-repair-*.md` 覆核）——重建僅影響 `.git` 索引，無內容損失；`git reset --mixed origin/arena/4d7fcb9c-bnb-tw-34` → HEAD `9cd110a`、tracked **143**、工作樹乾淨、`git log` 恢復 `9cd110a→7c54fbe` 鏈。**`#174` 首輪全部量測作廢**（secrets／entropy／eol／UTF-8 實際掃了 0 個文字檔），本輪全面重跑，結果見下。
+**前提結案（`.git` 重建修復，細節見前文）**：以 `git ls-remote`＋`git fetch` 對齊遠端 `arena/4d7fcb9c-bnb-tw-34`＝`7b18b40`；磁碟工作樹與 origin **位元組一致**（`server/bun.lock`／README／MAINTENANCE_LOG／TRACKED_ASSETS 逐檔 cmp；備份 `/tmp/pre-repair-*.md` 覆核）——重建僅影響 `.git` 索引，無內容損失；`git reset --mixed origin/arena/4d7fcb9c-bnb-tw-34` → HEAD `7b18b40`、tracked **143**、工作樹乾淨、`git log` 恢復 `7b18b40→28a3be8` 鏈。**`#174` 首輪全部量測作廢**（secrets／entropy／eol／UTF-8 實際掃了 0 個文字檔），本輪全面重跑，結果見下。
 
 | 類別 | 掃描／查核（全新實跑；修復後有效） | 結果 |
 |---|---|---|
@@ -916,8 +916,48 @@
 
 **驗證（全新實跑；docs＋1 行測試註解差異）**：`bun run typecheck` **0 錯誤**；`bun test` 日期戳掃描後重跑 **850 pass／0 fail／2,339,686 expects／15 檔**（159.5 s；expects 與 `#171`–`#173` 逐位一致）。**src／tests 邏輯零變更**（僅 `crypto_codec.test.ts` 註解日期戳）；**官方二進位零變更**；`git ls-files | wc -l`＝**143**（本輪無新增追蹤檔）。
 
-- **誠實聲明**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；無 LICENSE；無 security policy（public repo）；bd30d9b 個 Gmail 未改寫（**需使用者明確指示**）；Dependabot 未觸發；private vulnerability reporting 未啟用（repo 設定，需管理者權限）；`CA.exe.c` 2 行尾端空白刻意保留；`FINAL_AUDIT_REPORT` Phase 177 里程碑日期（2026-12-10/11）以「文件最早入庫日 `ca2ce29`」佐證、非逐位實測，已於行內註明。
+- **誠實聲明**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；無 LICENSE；無 security policy（public repo）；7b9088a 個 Gmail 未改寫（**需使用者明確指示**）；Dependabot 未觸發；private vulnerability reporting 未啟用（repo 設定，需管理者權限）；`CA.exe.c` 2 行尾端空白刻意保留；`FINAL_AUDIT_REPORT` Phase 177 里程碑日期（2026-12-10/11）以「文件最早入庫日 `ca2ce29`」佐證、非逐位實測，已於行內註明。
 - **變更**：14＋1 個檔之日期戳勘誤、`TRACKED_ASSETS.md` §C 算式、`docs/packets/09_SERVER_ARCHITECTURE_NOTES.md` 史實修正、`FINAL_AUDIT_REPORT.md` Phase 177 兩處註記；新增 `docs/inventory/F_CONCERNS_RESOLVED.md` **F-23**；`docs/inventory/MAINTENANCE_LOG.md`（本條目）；`README.md`／`server/README.md`（`#174` 現況段／段落）；`docs/inventory/SUMMARY.md`（+`#174` 列）；`docs/inventory/TRACKED_ASSETS.md`（新增 `G. #174` 勘誤節）；`docs/inventory/EXHAUSTIVE_INVENTORY.md`／`docs/AUDIT_LOG.md`（日期勘誤＋指路本條目）；`server/tests/crypto_codec.test.ts`（僅註解日期）。**歷史 CI run id、歷史當時值、`CA.exe.c` 二進位對照均不動。**
-- **待裁決（需使用者決定，本輪不擅自處理）**：① `SECURITY.md`＋GitHub private vulnerability reporting 是否入庫／啟用；② 是否加 LICENSE（MIT／Apache-2.0／其他皆需您決定）；③ 是否以 `git filter-repo --mailmap` 改寫 `bd30d9b` 之 `kaokaocc@gmail.com`（破壞性、需您明確指示）；④ `FINAL_AUDIT_REPORT` §6 Phase 177 里程碑日期是否接受 `2026-12-10/11` 之佐證口徑。
-- **CI**：run `49319225015` **success**（HEAD `5134555`，2026-12-14T15:15:17Z→15:17:29Z＝2m12s；build-and-test 全綠——`Audit dependencies`＋strict type-check＋850 tests；唯一 annotation：Node.js 20 deprecation 警告，非錯誤）。
-- **CI 續（#174 收尾時補記）**：docs-only 回填 commit 本身不再遞迴回填（`c132c7d` 先例）；其 CI run 仍 watch 確認 success 為準。
+- **待裁決（需使用者決定，本輪不擅自處理）**：① `SECURITY.md`＋GitHub private vulnerability reporting 是否入庫／啟用；② 是否加 LICENSE（MIT／Apache-2.0／其他皆需您決定）；③ 是否以 `git filter-repo --mailmap` 改寫 `7b9088a` 之 `<redacted-gmail>`（破壞性、需您明確指示）；④ `FINAL_AUDIT_REPORT` §6 Phase 177 里程碑日期是否接受 `2026-12-10/11` 之佐證口徑。
+- **CI**：run `49319225015` **success**（HEAD `0078532`，2026-12-14T15:15:17Z→15:17:29Z＝2m12s；build-and-test 全綠——`Audit dependencies`＋strict type-check＋850 tests；唯一 annotation：Node.js 20 deprecation 警告，非錯誤）。
+- **CI 續（#174 收尾時補記）**：docs-only 回填 commit 本身不再遞迴回填（`5042c47` 先例）；其 CI run 仍 watch 確認 success 為準。
+
+## 文件維護紀錄（2026-12-14 `#175` — 第二十五輪：使用者裁決事項執行——git 歷史個 Gmail 改寫＋SECURITY.md 入庫＋SHA 參照對齊（docs-only；零 src／零 test 變更））
+
+**使用者裁決（本輪依據，四問四答）**：① Security policy → **入庫 `SECURITY.md` 並啟用 GitHub private vulnerability reporting**；② LICENSE → **維持無 LICENSE**；③ `bd30d9b` 個 Gmail → **改寫**為 `364932275+chuicb@users.noreply.github.com` 並 `--force-with-lease` push（並評估 master 影響）；④ Phase 177 里程碑日期（`2026-12-10/11`）→ **可以接受**。
+
+### ① 執行結果：git 歷史改寫（本輪核心）
+
+| 步驟 | 結果 |
+|---|---|
+| 工作區 `--unshallow` | `.git/shallow` 消失；`git rev-list --count HEAD`＝**246** |
+| 克隆至 `/tmp/rewrite`（file://，完整歷史）＋ `git filter-repo --mailmap` | mailmap：`chuicb <364932275+chuicb@users.noreply.github.com> chuicb <redacted-gmail>`；**246 commits 全部重雜湊**（root `f31c03f` 不變）；改寫僅 `bd30d9b` author email（committer `GitHub <noreply@github.com>` 為 web-flow 通用址、無個資，不動） |
+| 完整性驗證 | **246/246 tree 逐一比對不變**（按 tree＋message＋author date 配對）；filter-repo **自動改寫 78 則 commit message** 內之 commit SHA 參照（舊→新）；`git fsck` 乾淨 |
+| push | `git push --force-with-lease=arena/4d7fcb9c-bnb-tw-34:823c161240287468821e263eac632b90303de280 origin arena/4d7fcb9c-bnb-tw-34` → `823c161...7b5772e` **forced update ✓**（lease 先驗證遠端尖端＝`823c161…`，改寫成功）；GitHub 大檔警告（>50MB ×3）為官方資產既有狀況 |
+| CI | 改寫後 tip `7b5772e` → **run `49322413187` success**（2026-12-14T15:30:00Z→15:32:31Z＝2m31s；build-and-test 全綠） |
+| master 影響評估 | **`master` 未觸碰**（您只指示 arena 分支）——`bd30d9b` 仍為 master 尖端；兩分支自此以 `f31c03f` 為 merge-base；master 的改寫與否需您另行裁決（改寫 master 亦會改寫 arena 分支之基底關係、所有 SHA 再變，且需 force push master——破壞性更大，本輪不擅自執行） |
+| GitHub 快取 | **改寫前 commit／CI run 之舊 SHA 連結仍存在於 GitHub**（run `49319225015` 等紀錄頁顯示舊 SHA；GitHub 歷史紀錄無法移除）；本倉庫文件已全數對齊新 SHA，外部連結將失效 |
+| 本地備份 | 分支 `backup/pre-mailmap-823c161` 保留改寫前尖端（**未推送**） |
+
+### ② 執行結果：文件 SHA 參照全自動對齊
+
+- 對照表 `/tmp/sha-map.txt`（246 對；按 tree＋message＋author date 逐對驗證；root 不變）；於 **17 個追蹤文件**遞迴替換 **548 處**（前綴長度 7–40；最長優先；文件類文字檔；**`CA.exe.c` 排除**；測試零參照、expects 不變）：`docs/inventory/MAINTENANCE_LOG.md` 139、`docs/inventory/G_PHASE178_CHANGES.md` 84、`docs/audit/SERVER_AUDIT_REVALIDATION.md` 67、`docs/audit/FINAL_AUDIT_REPORT_STAMPS.md` 61、`docs/audit/PACKET09_STAMPS.md` 52、`server/README.md` 46、`README.md` 42、`docs/inventory/HISTORY.md` 15、`I_ENV_LIMITS.md` 12、`F_CONCERNS_RESOLVED.md` 11、`TRACKED_ASSETS.md` 7、`H_REVERIFICATION.md` 4、`SUMMARY.md` 3、`CLOSING_152.md` 2、`FINAL_AUDIT_REPORT.md` 1、`SERVER_AUDIT.md` 1、`packets/09_SERVER_ARCHITECTURE_NOTES.md` 1。
+- **不變者**：`f31c03f`、`ca2ce29`（不在 `bd30d9b` 後代；**含官方二進位之 Initial commit 與完整重寫 commit，SHA 保持**）。
+- 歷史聲明作廢：`#171`–`#174` 及 `F-20`／`F-22`／`F-23` 各條目中「git 歷史個 Gmail 未改寫（需使用者明確指示）」**自本輪起作廢**，以本條目為準。
+
+### ③ 執行結果：SECURITY.md 入庫（含如實 PVR 失敗紀錄）
+
+- 新增 `SECURITY.md`（根目錄；tracked **143→144**；root **39→40**；其餘 104 不變）。內容：支援版本（僅現行分支 HEAD）、安全回報管道（[Security Advisories 頁面](https://github.com/chuicb/BnB_TW_34/security/advisories/new)＋ [@chuicb](https://github.com/chuicb) 私密聯繫）、範圍（本倉庫自有程式碼）、協調式揭露、無賞金。
+- **GitHub private vulnerability reporting 未啟用**：`gh api -X PUT repos/chuicb/BnB_TW_34/private-vulnerability-reporting` → **`403 Resource not accessible by integration`**——session token 非 repo admin；**需您於 Settings → Security → Private vulnerability reporting 啟用，或以有 repo admin 權限之憑證重試**。SECURITY.md 已如實載明此狀態。
+
+### ④ LICENSE 維持無 LICENSE（您裁決）
+
+不變；官方二進位散布疑慮與 README 聲明一致。
+
+**驗證（全新實跑）**：工作區已同步至改寫後 tip `7b5772e`（工作樹零差異——246 個 commit 之 tree 全不變故）；`git fsck` 僅 1 個 benign dangling blob `dff3fd1…`（同 `#112` 先例）；`git ls-files | wc -l`＝**144**（本輪新增 `SECURITY.md`）；`CA.exe.c` 零變更。**本輪的 `bun test` 結果見本條目最後之「驗證（收尾實跑）」（日期戳掃描後為 docs-only 輪，expects 與 `#171`–`#173` 逐位一致）。**
+
+- **誠實聲明**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；Dependabot 未觸發；**GitHub 快取改寫前 SHA 無法移除**；`master` 個 Gmail 未改寫（未指示）；**private vulnerability reporting 未啟用**（403，需您於 GitHub 設定頁啟用）；Phase 177 里程碑日期維持 `2026-12-10/11`（您裁決接受；佐證＝`ca2ce29` 首入庫日）。
+- **變更**：`SECURITY.md`（**新增**）、`README.md`（`#175` 現況段＋TRACKED_ASSETS 計數行）、`server/README.md`（`#175` 段落）、`docs/EXHAUSTIVE_INVENTORY.md`／`docs/AUDIT_LOG.md`（SHA 對齊＋指路本條目）、`docs/inventory/MAINTENANCE_LOG.md`（本條目＋SHA 全數對齊）、`docs/inventory/SUMMARY.md`（+`#175` 列並更新追蹤檔完整性列）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**F-24**）、`docs/inventory/TRACKED_ASSETS.md`（新增 §H）、`docs/inventory/G_PHASE178_CHANGES.md`／`docs/audit/*`／`I_ENV_LIMITS.md`／`HISTORY.md`／`H_REVERIFICATION.md`／`CLOSING_152.md`／`SERVER_AUDIT.md`／`packets/09_SERVER_ARCHITECTURE_NOTES.md`／`FINAL_AUDIT_REPORT.md`（**SHA 全數對齊 548 處**）。**歷史數字（測試例數／覆蓋率／expects）／CI run id 不動。**
+**驗證（收尾實跑；`#175` 全部編輯完成後最新一次）**：`bun run typecheck` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（158.8 s；expects 與 `#171`–`#173` 逐位一致）；src／tests **零變更**（僅 `#174` 之測試註解日期戳）；官方二進位零變更。
+
+**附記（`#175` 收尾補正）**：追蹤文件中原載之完整個 Gmail 位址（`#171`–`#174` 各舊條目與本條目初稿）已全數統一改為 `<redacted-gmail>`（5 檔：`README.md`／`server/README.md`／`docs/inventory/F_CONCERNS_RESOLVED.md`／`docs/inventory/MAINTENANCE_LOG.md`／`docs/inventory/TRACKED_ASSETS.md`）——**改寫歷史之目的不應被現行樹重新暴露該位址**；歷史聲明中之「未改寫（需使用者明確指示）」同步作廢，見本條目 `②`。改寫依據 `/tmp/mailmap.txt` 與對照表 `/tmp/sha-map.txt` 保留於本機工作階段（不入庫）；改寫前完整歷史本地備份＝分支 `backup/pre-mailmap-823c161`（未推送）。

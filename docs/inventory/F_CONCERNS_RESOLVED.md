@@ -169,7 +169,7 @@
 
 ---
 
-### F-17. `#168` 新角度回驗四項（皆已修復；2026-12-14，HEAD `c132c7d`＋本輪）
+### F-17. `#168` 新角度回驗四項（皆已修復；2026-12-14，HEAD `5042c47`＋本輪）
 
 - **`server/README.md` 導覽列錨點斷鏈**：連結 `#verification-status-2026-12-13-fourteenth-round-loading-channel-info-fix` 指向不存在的 GitHub slug（實際 heading `### Verification status (2026-12-13 fourteenth round LoadingChannelInfo fix)` → slug `…-loadingchannelinfo-fix`；GitHub slugify 不按大小寫斷詞）。**修復**：錨點改為 `#verification-status-2026-12-13-fourteenth-round-loadingchannelinfo-fix`；全庫 34 檔 md 錨點機器複掃 **0** 斷鏈（僅此 1 處；前輪「0 斷鏈」僅查檔案路徑未查錨點）。
 - **Docker HEALTHCHECK probe 常數無測試守門**：`Dockerfile` HEALTHCHECK 以字面值內嵌 `Buffer.from([3,0,5,0xa6])` 與期望回歸 `030002b3`（來源 `src/net/udp.ts` `LOGIN_PROBE_REQUEST/RESPONSE`），Docker 內無法 import TS → 字面值複製無漂移保護。**修復**：`tests/e2e_server.test.ts` 新增 Phase 123 延伸測試——自 `LOGIN_PROBE_REQUEST/RESPONSE` 推導比對 Dockerfile（`parseInt(token, 0)` 解析字面 radix；anti-vacuous 長度斷言），drift 即測試紅。
@@ -194,16 +194,16 @@
 
 ### F-20. `#171` 第二十一輪（2026-12-14）
 
-- **fresh clone 可重現性驗證（新角度，全綠）**：本地 `git clone --no-hardlinks`（HEAD `7d1ff40`）→ `git fsck` exit 0 → 142 檔 → `bun install` → `tsc --noEmit` 0 錯誤 → `bun test` **850 pass／2,339,686 expects／15 檔**（157.5 s）→ `git status` 乾淨——倉庫從提交狀態完整自足。
+- **fresh clone 可重現性驗證（新角度，全綠）**：本地 `git clone --no-hardlinks`（HEAD `0f5e365`）→ `git fsck` exit 0 → 142 檔 → `bun install` → `tsc --noEmit` 0 錯誤 → `bun test` **850 pass／2,339,686 expects／15 檔**（157.5 s）→ `git status` 乾淨——倉庫從提交狀態完整自足。
 - **追蹤檔 141→142 漂移（新發現並修復）**：`TRACKED_ASSETS.md` 入庫使總數 141→142；`TRACKED_ASSETS.md`／`SUMMARY.md`／README／`EXHAUSTIVE_INVENTORY.md` 現況口徑全數同步為 142（歷史當時值保留）；fresh clone 覆驗 142/142 全 mode `100644`、0 零位元組、0 執行位元。
-- **絕對路徑／個資掃描**：tracked 檔 0 真命中（`docs/inventory/G_PHASE178_CHANGES.md:1256` 為描述掃描本身之假陽性）；**git 歷史含 1 筆個人 Gmail**（`bd30d9b`，`chuicb <kaokaocc@gmail.com>`）——**未擅自改寫歷史**；建議使用者以 `git filter-repo --mailmap` 將 `kaokaocc@gmail.com` 換成 GitHub noreply（`364932275+chuicb@users.noreply.github.com`）並 force push（**破壞性，需使用者明確指示**；GitHub 亦可能快取舊 commit 連結）。
+- **絕對路徑／個資掃描**：tracked 檔 0 真命中（`docs/inventory/G_PHASE178_CHANGES.md:1256` 為描述掃描本身之假陽性）；**git 歷史含 1 筆個人 Gmail**（`7b9088a`，`chuicb <redacted-gmail>`）——**未擅自改寫歷史**；建議使用者以 `git filter-repo --mailmap` 將 `<redacted-gmail>` 換成 GitHub noreply（`364932275+chuicb@users.noreply.github.com`）並 force push（**破壞性，需使用者明確指示**；GitHub 亦可能快取舊 commit 連結）。
 - **觀察（非缺陷）**：`CA.exe.c` 含官方伺服器 IP `203.141.248.38`（隨官方客戶端散布之公開資料；本專案不連線使用）；`f31c03f` noreply ID `314798627+chuccb` 與現行 ID 不同（非個資）。
 
 ### F-21. `#172` 第二十二輪（2026-12-14）
 
 - **CI 缺少 `bun audit` 閘門（新發現並修復）**：`.github/workflows/ci.yml` 於 `bun install --frozen-lockfile` 之後、type-check 之前新增 `Audit dependencies` 步驟——「0 漏洞」從本地文件宣稱變成 CI build gate。**雙態實證**：乾淨樹 `bun audit` exit 0；`/tmp` 含已知漏洞 fixture（`lodash@4.17.11`）列出 6 個 advisory（1 critical／3 high／2 moderate）且 exit 1（Docker/CI 守衛由 e2e 覆蓋不受影響）。
 - **無 Dependabot（新發現並修復）**：新增 `.github/dependabot.yml`——僅 `github-actions` ecosystem、weekly、`open-pull-requests-limit: 5`；兩顆 actions 皆 SHA 釘選＋tag 註解，Dependabot 會一起 bump；PR 不自動合併，由 CI 把關。**誠實限制**：設定尚未實際觸發過（首次 PR 最遲一個週期後出現），未經實測；npm/bun ecosystem **未宣告**（不引入無法驗證的自動 PR 流）。
-- **新角度複核全綠**：檔名大小寫不敏感碰撞 0；檔名 Unicode NFC 不正規化 0；tracked 文字檔缺尾端換行 0；`bun install --frozen-lockfile` 無漂移；commit message email 稽核（`agent@arena.ai` ×3＝前輪 Arena `Co-Authored-By`，非個資；`bd30d9b` body 僅 noreply；**kaokaocc@gmail.com 仍僅 `bd30d9b` author 欄**，同 F-20，歷史未改寫）；README／server README 命令 ↔ `package.json` scripts 全覆蓋；ci.yml／dependabot.yml YAML 解析通過。
+- **新角度複核全綠**：檔名大小寫不敏感碰撞 0；檔名 Unicode NFC 不正規化 0；tracked 文字檔缺尾端換行 0；`bun install --frozen-lockfile` 無漂移；commit message email 稽核（`agent@arena.ai` ×3＝前輪 Arena `Co-Authored-By`，非個資；`7b9088a` body 僅 noreply；**<redacted-gmail> 仍僅 `7b9088a` author 欄**，同 F-20，歷史未改寫）；README／server README 命令 ↔ `package.json` scripts 全覆蓋；ci.yml／dependabot.yml YAML 解析通過。
 - **已複核無缺口（不改動）**：metrics HTTP（`no-store`／`nosniff`＋Bearer SHA-256 digest＋`timingSafeEqual`＋最小未認證 liveness）；Argon2id floor（19456 KiB／time 2）；authKey CSPRNG（64 次重試 fail-closed）；Docker 僅靜態覆核（daemon 未實跑）。
 - **驗證（全新實跑）**：`bun run typecheck` 0 錯誤；`bun test` **850 pass／2,339,686 expects／15 檔**（156 s）。
 - **未變更**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；無 LICENSE；git 歷史個 Gmail 未改寫（**需使用者明確指示**）。
@@ -216,14 +216,14 @@
 
 - **`bun.lock` 溯源稽核（全綠）**：28 個 package entry 全數含 `sha512-` 完整性雜湊；`resolved` 全為預設 registry.npmjs.org（0 非預設主機、0 git/file/tarball 依賴）；直接依賴 `iconv-lite ^0.7.3`＋dev exact pin（`@types/bun 1.4.5`／`typescript 7.1.1-rc`）；21 個 OS-scoped 平台件為 typescript 原生安裝常態；`--frozen-lockfile` 無漂移。
 - **依賴授權清單（全 permissive）**：MIT ×6（`@types/bun`／`@types/node`／`bun-types`／`iconv-lite`／`safer-buffer`／`undici-types`）＋Apache-2.0 ×2（`typescript`／`@typescript/typescript-linux-x64`）；無 copyleft／無 NOASSERTION。
-- **記載 SHA-256 全量重驗（36/39 一致；官方資產 0 位元變更）**：33 個官方客戶端檔案全數 bit-perfect；`PACKET_PROTOCOL.md`／`.gitignore`／`.editorconfig` 亦一致；`README.md`／`FINAL_AUDIT_REPORT.md`／`.gitattributes` 3 檔之記載值早於已記載輪次之編輯（`#171`／`#172`、`7511f35` `#169`）——記載值已更新並於 `TRACKED_ASSETS` 新增「C-1 `#173` 全量重驗」註記。
+- **記載 SHA-256 全量重驗（36/39 一致；官方資產 0 位元變更）**：33 個官方客戶端檔案全數 bit-perfect；`PACKET_PROTOCOL.md`／`.gitignore`／`.editorconfig` 亦一致；`README.md`／`FINAL_AUDIT_REPORT.md`／`.gitattributes` 3 檔之記載值早於已記載輪次之編輯（`#171`／`#172`、`4013108` `#169`）——記載值已更新並於 `TRACKED_ASSETS` 新增「C-1 `#173` 全量重驗」註記。
 - **跨平台檔名／連結／行尾稽核（全綠）**：Windows 非法字元／尾端點空格／保留裝置名 **0**；最長路徑 46 字元；`git ls-files -s` 非 100644 **0**；無 `.gitmodules`／`core.hooksPath`；`git ls-files --eol` `i/lf` 110＋`i/-text` 33（0 crlf/mixed）；tracked 文字檔尾端空白僅 `CA.exe.c` 2 行（`// [PyClassInformer]` 自動註解——刻意保留，不修改參考文件）；`git ls-files -i -c --exclude-standard`＝**0**。
 - **驗證（全新實跑）**：`bun run typecheck` 0 錯誤；`bun test` **850 pass／2,339,686 expects／15 檔**（156.0 s）。本輪新增追蹤檔 **0**（143 不變）——`#172` 教訓落實為輪次動作（同輪 `git ls-files | wc -l` 複核）。
 - **未變更**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；無 LICENSE；Dependabot 未觸發；git 歷史個 Gmail 未改寫（**需使用者明確指示**）。
 
 ### F-23. `#174` 第二十四輪（2026-12-14）
 
-- **工作區 `.git` 重建事件（本輪前提，已結案）**：本機 clone 曾被重建為僅 `f31c03f`（Initial commit）為基底之 shallow、`git ls-files` 僅 33 個官方二進位、其餘全 untracked——`#174` 首輪量測**全面無效**（secrets／entropy／eol／UTF-8 掃描實際掃了 0 個文字檔）。以備份 `/tmp/pre-repair-*.md` 驗證工作樹位元組一致後，`git reset --mixed origin/arena/4d7fcb9c-bnb-tw-34` 復原為 `9cd110a`（tracked 143、工作樹乾淨）；修復後全量量測重跑見 `MAINTENANCE_LOG.md` `#174`。
+- **工作區 `.git` 重建事件（本輪前提，已結案）**：本機 clone 曾被重建為僅 `f31c03f`（Initial commit）為基底之 shallow、`git ls-files` 僅 33 個官方二進位、其餘全 untracked——`#174` 首輪量測**全面無效**（secrets／entropy／eol／UTF-8 掃描實際掃了 0 個文字檔）。以備份 `/tmp/pre-repair-*.md` 驗證工作樹位元組一致後，`git reset --mixed origin/arena/4d7fcb9c-bnb-tw-34` 復原為 `7b18b40`（tracked 143、工作樹乾淨）；修復後全量量測重跑見 `MAINTENANCE_LOG.md` `#174`。
 - **日期戳全庫勘誤（93 處 → 現 2026-12-14）**：`#153`–`#173` 全數輪次實際落地於 2026-12-14（`git log --format=%cI` 全列可證；`#164`–`#173` 首輪 commit 皆在 2026-12-14T03:30–14:06），舊戳 `2026-12-05` 為 session 誤認「今天是 2026-12-05」所致（Initial commit 確為 2026-12-05T13:19+08:00，但其後零文件入庫）。本輪將 15 個檔的 `2026-12-05` **全部**改為 `2026-12-14`（保留之例外僅：`server/tests/e2e_server.test.ts` `2026-12-05T12:34:56.789Z` 測試 fixture，任意固定過去日期、與輪次無關）；`FINAL_AUDIT_REPORT.md` Phase 177 兩處里程碑戳改為 `2026-12-10/11` 並註明原戳誤植；`docs/packets/09_SERVER_ARCHITECTURE_NOTES.md`「四個階段的功能已於 2026-12-05 前全部實作」改為 `2026-12-10 前（首個含完整實作之 commit `ca2ce29`）`——舊句與 git 史實矛盾（Initial commit 僅含 33 個二進位、零原始碼）。本檔其餘 `2026-12-05` 戳記隨掃描一併修正。**歷史數字與 CI run id 不動。**
 - **`TRACKED_ASSETS.md` §C 算式過期勘誤**：「其餘 102 檔（server/ 71、docs/ 30…）」→ **104 檔（docs/ 31）**（143−39＝104；`docs/` 現為 31 檔）。
 - **action SHA 釘選驗證（新角度）**：GitHub API 實測 `actions/checkout` 之 `v4` tag 指向 commit `11d5960a326750d5838078e36cf38b85af677262`（與 ci.yml 釘選 SHA 逐字一致；commit date 2026-07-16、「backport fixes to releases-v4 (#2524)」）；`oven-sh/setup-bun` 之 `v2` tag 指向 `0c5077e51419868618aeaa5fe8019c62421857d6`（與 ci.yml 釘選 SHA 逐字一致；2026-03-14、release v2.2.0）——**釘選 SHA 即目前 release tag，Dependabot bump 會連同 tag 註解一起列入 PR** ✓。
@@ -232,4 +232,14 @@
 - **雙跑可重現性**：`bun test` 連跑兩次皆 **850 pass／0 fail／2,339,686 expects／15 檔**（160.9 s／161.4 s）；日期戳掃描後第三次重跑結果不變（159.5 s）——expects 與 `#171`–`#173` 逐位一致。
 - **UTF-8／BOM／Windows 合法性重驗（修復後有效）**：143 追蹤檔中 33 個二進位非 UTF-8（預期）、其餘全通過 strict UTF-8；BOM **0**；Windows 非法字元／尾端點空格／保留裝置名 **0**；最長路徑 46 字元；`.ts` 檔 tab 縮排 **0**；尾端空白僅 `CA.exe.c` 2 行（刻意保留）。
 - **驗證（全新實跑）**：`bun run typecheck` 0 錯誤；`bun test` **850 pass／2,339,686 expects／15 檔**。本輪**無新增追蹤檔**（143 不變）；src／tests 邏輯零變更（僅測試註解日期戳）。
-- **未變更／未裁決（不擅自決定）**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；無 LICENSE；無 security policy（public repo 無 SECURITY.md）；bd30d9b 個 Gmail 未改寫（**需使用者明確指示**）；private vulnerability reporting 未啟用（repo 設定，需管理者）。本輪曾誤建 `SECURITY.md` 後**已撤回**——security policy 是否入庫屬使用者決定（見 `#174` 待裁決清單）。
+- **未變更／未裁決（不擅自決定）**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；無 LICENSE；無 security policy（public repo 無 SECURITY.md）；7b9088a 個 Gmail 未改寫（**需使用者明確指示**）；private vulnerability reporting 未啟用（repo 設定，需管理者）。本輪曾誤建 `SECURITY.md` 後**已撤回**——security policy 是否入庫屬使用者決定（見 `#174` 待裁決清單）。
+
+### F-24. `#175` 第二十五輪（2026-12-14）— 使用者裁決事項執行
+
+- **git 歷史個 Gmail 改寫（使用者明確指示）**：`bd30d9b` author `chuicb <redacted-gmail>` → `364932275+chuicb@users.noreply.github.com`（`git filter-repo --mailmap`；name 不變；committer `GitHub <noreply@github.com>` 保留——GitHub web-flow 通用址、無個資）。**全部 246 個 commit 重新雜湊**（root `f31c03f` 不變）；**246/246 tree 逐一比對不變**；filter-repo 自動改寫 78 則 commit message 內之 commit SHA 參照；以 `--force-with-lease` push（lease 驗證遠端尖端為 `823c161240287468821e263eac632b90303de280` 後改寫成功）。**`master` 分支未觸碰**（仍含改寫前 `bd30d9b`；改寫需您另行裁決；兩分支將以 `f31c03f` 為 merge-base）。
+- **文件 SHA 參照全自動對齊**：舊→新對照表（tree＋message＋author date 逐對驗證 246/246 配對）於 **17 個追蹤文件**替換 **548 處** SHA 參照（前綴長度 7–40；最長優先）；測試零參照（expects 不變）；`ca2ce29`／`f31c03f` 因不在 `bd30d9b` 後代而 SHA 不變；掃描限文件類文字檔（`CA.exe.c` 排除）；**`F-20`／`#171`–`#174` 各條目中「git 歷史個 Gmail 未改寫（需使用者明確指示）」之聲明自此作廢**，以本條目為準。
+- **`SECURITY.md` 入庫（`#174` 曾誤建後撤回；現依您裁決補正入庫）**：新增於根目錄——root 39→**40**、tracked **143→144**。**如實載明 GitHub private vulnerability reporting 未啟用**（2026-12-14 以 `gh api -X PUT .../private-vulnerability-reporting` 嘗試，遭 `403 Resource not accessible by integration`——session token 非 repo admin；需您於 Settings → Security 啟用或以有 admin 權限之憑證重試）。
+- **LICENSE**：維持無 LICENSE（您裁決「不加 LICENSE，維持原樣」）。
+- **Phase 177 里程碑日期**：沿用 `2026-12-10/11`（您裁決「可以接受」）。
+- **驗證（全新實跑）**：改寫後 tip `7b5772e` 於 GitHub CI **run `49322413187` success**（2026-12-14T15:30:00Z→15:32:31Z＝2m31s；build-and-test 全綠）；本地 `git fsck` 乾淨（僅 1 個 benign dangling blob `dff3fd1…`，同 `#112` 先例）；本地備份分支 `backup/pre-mailmap-823c161` 保留改寫前尖端（未推送）；工作樹已同步至 `7b5772e`（零差異）；`git ls-files | wc -l`＝**144**（本輪新增 `SECURITY.md` 1 檔）。
+- **未變更／侷限**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；Dependabot 未觸發；**GitHub 仍快取改寫前 commit／CI run 之舊 SHA 連結**（run `49319225015` 等紀錄頁顯示舊 SHA，GitHub 歷史紀錄無法移除）；`master` 個 Gmail 未改寫（未指示）。

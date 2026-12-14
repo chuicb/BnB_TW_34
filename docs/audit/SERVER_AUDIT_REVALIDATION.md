@@ -106,7 +106,7 @@
 
 - **修正 2 處文件事實錯誤**：根 `README.md` 目錄結構表將 `CA.exe.c` 誤標為「**Ghidra 輸出**」——實為 **IDA Hex-Rays
   v9.5.0.261026**（`CA.exe.c` 檔頭自述，其餘 9 處皆為 Hex-Rays）→ 已改寫；`docs/inventory/I_ENV_LIMITS.md` §I-7「現行
-  `a43fe47`」為 #66 當時 HEAD 值 → 標註為當時值。
+  `7911b38`」為 #66 當時 HEAD 值 → 標註為當時值。
 - **文件↔程式碼路徑引用對帳**：docs＋README 全掃 **654** 個 path-like code-span token，「missing」全數可歸類（已追蹤／刻意未入庫／client
   資源字串／歷史誤稿刻意引用）——**0 個未解釋缺失引用**。
 - **S→C 實送 opcode 重計＝199**（188 個靜態字面值 − smokeProbe 之 C→S `0` ＋ 11 個變數 opcode 呼叫點）——與文件一致；
@@ -463,8 +463,8 @@
   `TODO/FIXME/XXX/HACK/未實作` **0**；`console.log` 僅 index.ts／tools／util/logger（CLI 與啟動横幅，預期）；`.env` 及任何
   secrets 無入庫（`.gitignore` 覆蓋 `config.json`／`*.db*`／`coverage/`／`node_modules/`）。
 - **⑨ 文件機械審計**：markdown 表格 code-span 感知審計（17 檔、1,108 列）**0 問題**；相對連結審計（30 個）**0 斷鏈**；metrics 現行值（43
-  TYPE＝32+11）與實測一致；#109 現行值全數與 HEAD `8427932` 實測一致。
-- **⑩ 驗證（HEAD `8427932` 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **293 pass / 0 fail / 78,313
+  TYPE＝32+11）與實測一致；#109 現行值全數與 HEAD `3464a70` 實測一致。
+- **⑩ 驗證（HEAD `3464a70` 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **293 pass / 0 fail / 78,313
   expects / 4 檔**；coverage（lcov 重測）**92.86% line / 96.03% function**（23,279/25,068；files=37；functions
   1,329/1,384）；src LOC **36,806**（38 檔）、test LOC **48,651**（e2e_server.test.ts 46,516）；CI
   `48830575209` **success**（2026-12-11 push）。
@@ -548,8 +548,8 @@
 - **⑥ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon 實建、官方營運資料／
   `filterstr.ssd` 簽章；設計性決策（S→C 127 不發送、C→S 7/8/11 診斷性 no-op、C→S 137 探針、KR·CN-gated opcodes、GameGuard）
   不變——與 §I 相同。
-- **⑦ 交叉驗證（文件→CI）**：push `736d7cc` 後 CI `48841897401` **success**（2026-12-11 第三十四輪；docs 記錄 commit
-  `d0a6388` 被 concurrency 取消；`a2d00a0` CI `48842543895` success）。
+- **⑦ 交叉驗證（文件→CI）**：push `0f87107` 後 CI `48841897401` **success**（2026-12-11 第三十四輪；docs 記錄 commit
+  `d943700` 被 concurrency 取消；`2b08e14` CI `48842543895` success）。
 - **⑧ git 物件健康覆核**：`git fsck --full` exit **0**，列 **10 個 dangling blobs**（皆 cat-file 抽驗為文件／src 舊版快照，如
   `FINAL_AUDIT_REPORT` 舊版、`handlers/square.ts`、`tests/e2e_server.test.ts` 舊版等）——**0 憑證、無敏感資料**；
   先前「dangling blob 已不存在」筆記不精確，本輪首次以實測值校正並提及。`.git` 未擅動；不刪除/不重寫任何物件。
@@ -582,14 +582,14 @@
 - **⑥ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon 實建、官方營運資料／
   `filterstr.ssd` 簽章；設計性決策（S→C 127 不發送、C→S 7/8/11 診斷性 no-op、C→S 137 探針、KR·CN-gated opcodes、GameGuard）
   不變——與 §I 相同。
-- **⑦ 交叉驗證（文件→CI）**：push `c10d79e` 後 CI `48847023444` **success**（2026-12-11 第三十五輪）。
+- **⑦ 交叉驗證（文件→CI）**：push `4e464c3` 後 CI `48847023444` **success**（2026-12-11 第三十五輪）。
 ### 第三十六輪全庫複核（2026-12-11 本輪）
 
 - **本輪性質：沙箱 git 中繼資料損毀修復＋config 白名單守護實作（使用者三十六度指示同題盤點）。新增 1 項測試（Phase 189）；0 src 變更**——伺服器側可實施之修復面已達本環境可達上限。
 - **① 沙箱 `.git` 中繼資料損毀並修復（關鍵事件）**：本輪開場發現 `HEAD`＝固定初始 commit `f31c03f`（106 個追蹤檔全數變 untracked、
   本地分支及遠端追蹤參照遺失、`git ls-tree -r HEAD`=33）。依 `#85` 先例：`git fetch origin arena/4d7fcb9c-bnb-tw-34` →
-  `FETCH_HEAD`=`af6f784`；**先對帳再 reset**—— remote tree 106 檔逐一 `git hash-object` 比對：**0 missing／0
-  mismatch／0 額外 untracked**（工作樹位元組級相同）→ `git reset --hard FETCH_HEAD` → HEAD 回復 `af6f784`、工作樹 clean、
+  `FETCH_HEAD`=`7cfb3b7`；**先對帳再 reset**—— remote tree 106 檔逐一 `git hash-object` 比對：**0 missing／0
+  mismatch／0 額外 untracked**（工作樹位元組級相同）→ `git reset --hard FETCH_HEAD` → HEAD 回復 `7cfb3b7`、工作樹 clean、
   `git fsck --full` exit **0**（10 個既知 benign dangling blobs 不變）。
 - **② 沙箱工具鏈遺失並重建**：`/usr/local/bin/bun` 消失＋`server/node_modules` 僅賸 1 項目錄 → `npm i -g bun@1.4.5`＋
   `bun install --frozen-lockfile`（8 packages，與 CI 路徑一致；lint 進入點 0）。
@@ -609,8 +609,8 @@
 - **⑥ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon 實建、官方營運資料／
   `filterstr.ssd` 簽章；設計性決策（S→C 127 不發送、C→S 7/8/11 診斷性 no-op、C→S 137 探針、KR·CN-gated opcodes、GameGuard）
   不變——與 §I 相同。
-- **⑦ 交叉驗證（文件→CI）**：push `9ea2a47` 後 CI `48884848171` **success**（2026-12-11 第三十六輪）。
-- **⑧ 交叉驗證（文件→CI）**：push `6c3df0e` 後 CI `48889333966` **success**（2026-12-11 第三十七輪）。
+- **⑦ 交叉驗證（文件→CI）**：push `9f3d9c1` 後 CI `48884848171` **success**（2026-12-11 第三十六輪）。
+- **⑧ 交叉驗證（文件→CI）**：push `2ab413f` 後 CI `48889333966` **success**（2026-12-11 第三十七輪）。
 ### 第三十七輪全庫複核（2026-12-11 本輪）
 
 - **本輪性質：封包文件交叉引用完整性機器化＋Phase 引用一致性＋安全面覆核（使用者三十七度指示同題盤點）。新增 1 項測試（Phase 190）；0 src 變更**——伺服器側可實施之修復面已達本環境可達上限。
@@ -656,7 +656,7 @@
 - **⑥ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon 實建、官方營運資料／
   `filterstr.ssd` 簽章；設計性決策（S→C 127 不發送、C→S 7/8/11 診斷性 no-op、C→S 137 探針、KR·CN-gated opcodes、GameGuard）
   不變——與 §I 相同。
-- **⑦ CI**：run `48892705552`（commit `32ace7a`，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（`build-and-test` 全綠）。
+- **⑦ CI**：run `48892705552`（commit `1c960c5`，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（`build-and-test` 全綠）。
 ### 第三十九輪全庫複核（2026-12-11 本輪）
 
 - **本輪性質：機械掃描回歸＋repo-integrity 守護實作＋makeMultisvr 殘餘分支補覆蓋（使用者三十九度指示同題盤點）。新增 2 個守護測試（Phase 192/193）；0
@@ -683,7 +683,7 @@
 - **⑥ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon 實建、官方營運資料／
   `filterstr.ssd` 簽章；設計性決策（S→C 127 不發送、C→S 7/8/11 診斷性 no-op、C→S 137 探針、KR·CN-gated opcodes、GameGuard）
   不變——與 §I 相同。
-- **⑦ CI**：run `48895987712`（commit `ac60527`，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（`build-and-test` 全綠）。
+- **⑦ CI**：run `48895987712`（commit `b752baa`，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（`build-and-test` 全綠）。
 ### 第四十輪全庫複核（2026-12-11 本輪）
 
 - **本輪性質：Login UDP 專項再三交叉盤點＋probe per-IP 追蹤表洩漏修復（使用者第四十度指示同題盤點）。新增 1 個真缺失修復（src）＋Phase 194 ×3 守護測試**。
@@ -715,7 +715,7 @@
   **49,169**（e2e 46,613 行）；markdown 表格 **1,118 rows / 0 issues**；本地連結 **0 斷鏈**。
 - **⑦ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon 實建、官方營運資料／
   `filterstr.ssd` 簽章、GameGuard——與 §I 相同。
-- **⑧ CI**：run `48902988217`（commit `f505158`，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（`build-and-test` 全綠）。
+- **⑧ CI**：run `48902988217`（commit `dd09589`，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（`build-and-test` 全綠）。
 ### 第四十一輪全庫複核（2026-12-12 本輪）
 
 - **本輪性質：全新面機械核驗「Map/Set 有界性總表」（使用者第四十一度指示同題盤點）；0 src／0 test 變更**——
@@ -764,7 +764,7 @@
 - **⑦ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon
   實建、官方營運資料／
   `filterstr.ssd` 簽章、GameGuard——與 §I 相同。
-- **⑧ CI**：run `48905402479`（commit `7c3717c`，branch `arena/4d7fcb9c-bnb-tw-34`）
+- **⑧ CI**：run `48905402479`（commit `f81b34a`，branch `arena/4d7fcb9c-bnb-tw-34`）
   **success**（`build-and-test` 全綠）。
 ### 第四十二輪全庫複核（2026-12-12 本輪）
 
@@ -799,7 +799,7 @@
   unclosed**；本地連結 **0 斷鏈**。
 - **⑥ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon 實建、官方營運資料／
   `filterstr.ssd` 簽章、GameGuard——與 §I 相同。
-- **⑦ CI**：run `48908860966`（commit `cc1a580`，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（`build-and-test` 全綠）。
+- **⑦ CI**：run `48908860966`（commit `2e3734d`，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（`build-and-test` 全綠）。
 
 ### 第四十三輪全庫複核（2026-12-12 本輪）
 
@@ -837,11 +837,11 @@
   `idx_reports_reporter_id` 正確跳過、20 `idx_*`、`schema_version=3`。
 - **⑦ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／Beanfun IdP／金流、Docker daemon 實建、官方營運資料／
   `filterstr.ssd` 簽章、GameGuard——與 §I 相同。
-- **⑧ CI**：run `48914221799`（commit `3efb6ff`，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（`build-and-test` 全綠）。
+- **⑧ CI**：run `48914221799`（commit `e00fc1e`，branch `arena/4d7fcb9c-bnb-tw-34`）**success**（`build-and-test` 全綠）。
 
 ### 第四十四輪全庫複核（2026-12-12 本輪）
 
-**背景**：使用者第四十四度指示同題盤點（「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分」）；同時補登 `7c19ee7`（Phase 196）
+**背景**：使用者第四十四度指示同題盤點（「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分」）；同時補登 `3df870e`（Phase 196）
 落地後遺留之文件數值同步。**新角度＝客戶端 CCtrlEdit/CCtrlMultiEdit 欄位寬度證據閉環＋入站封包有界性終局裁決＋SQL 全量重比對。本輪零 src／零 test
 變更（純證據考古＋文件整理）。**
 
@@ -869,7 +869,7 @@
   `v2[61]=40`（標題/暱稱
   edit，this+184）／`v2[62]=120`（propose 訊息 edit）——
   **propose 訊息客戶端上限 ≈120，與伺服器 `handleCouplePropose`
-  `slice(0, 120)` 一致**（對應關係為推論，與 `7c19ee7` 裁決法一致，非新增伺服器語義）；
+  `slice(0, 120)` 一致**（對應關係為推論，與 `3df870e` 裁決法一致，非新增伺服器語義）；
   `CShopUserTitleDlg::possible_ctor_or_dtor_0`（`CA.exe.c` 152300+，@004A8B5A 起）`v14[61]=14`／
   `v14[62]=14`（子標題編輯；伺服器 `MAX_TARGET_NAME_LEN=32` 為寬鬆超集）；`CMyInfoWnd` else 分支（`CA.exe.c` 369551+，
   @0059C624 區）`v14[61]=30`／`v14[62]=90`（原始值入冊，語義未解，**不得引用**）；
@@ -888,7 +888,7 @@
   /4「標題與內文至少其一非空」、curse
   以 `world.filterChat()`（`filterstr.ssd` 遮罩；`enableChatFilter` 開啟時生效）**遮罩（mask）
   而非拒絕**——刻意設計差異（伺服器不可輕信客戶端驗證；遮罩不破壞舊客戶端；拒絕式對等會誤傷合法輸入），真上
-  限（72／40／200）已於 `7c19ee7` 對齊；**最小長度不構成安全邊界**；
+  限（72／40／200）已於 `3df870e` 對齊；**最小長度不構成安全邊界**；
   **不實作拒絕式對等**。
 - **⑤ 入站字串有界性終局裁決**：**222 處 `r.str()` 呼叫點全數有界**——`u16` 長度前綴 ≤65,535 B；socket RX 緩衝
   `MAX_RX_BUFFER_BYTES=262,144`（`crypto/framing.ts:34`；S→C 側 512 KiB）、C→S 逐幀 payload
@@ -904,16 +904,16 @@
   reports.reporter_id）→ **0 違例**（`schema.sql` 現為權威；`runMigrations()` 僅服務 legacy 且 `hasColumn` 防
   護）；
   `idx_reports_reporter_id` runtime-only 維持（file-level 會令 legacy 建索引失敗）。
-- **⑦ Phase 196（`7c19ee7`）補登**：megaphone 每行→**64**（`MAX_MEGAPHONE_LINE_LEN`，`CSpeakerDlg` a2[62]=64
+- **⑦ Phase 196（`3df870e`）補登**：megaphone 每行→**64**（`MAX_MEGAPHONE_LINE_LEN`，`CSpeakerDlg` a2[62]=64
   證據）／Guild BBS action 0 內文→**72**（`MAX_GUILD_BOARD_POST_LEN`，`CGuildBBSWnd` a2[61]=72）／公告 action
   2/4
   標題→**40**（`MAX_GUILD_NOTICE_TITLE_LEN`，`CGuildNoticeDlg` a2[61]=40）／內文→**200**（
   `MAX_GUILD_NOTICE_BODY_LEN`，a2[62]=200）；新增 e2e Phase 196 ×4 案例；`packets/03/04`
   已補欄位寬度與截斷口徑；**
-  `MAX_CHAT_TEXT_LEN=200` 裁決維持**；`7c19ee7` commit message 內 `78,018` 為誤植（實測 **79,018**）。
+  `MAX_CHAT_TEXT_LEN=200` 裁決維持**；`3df870e` commit message 內 `78,018` 為誤植（實測 **79,018**）。
 - **⑧ 驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test`
   **307 pass / 0 fail / 79,018 expects / 4 檔**（
-  `7c19ee7` 後首次全新實跑再確認）；`--coverage` lcov 重算
+  `3df870e` 後首次全新實跑再確認）；`--coverage` lcov 重算
   **92.91% line（23,325/25,104）／96.03% function（1,330/1,385）
   ／files＝38**（與 #121 一致，src 未動）；src LOC **36,901**（39 檔；`+21`＝`util/text.ts` 裁決常數）／test LOC
   **49,303**（e2e **46,687**）。
@@ -933,7 +933,7 @@
 - **⑫ 結論**：**剩餘未知全為環境性／設計性，非缺失；本輪零 src／零 test 變更**；所有先前「未解」
   之二進位問題（vftable slot、`[61]/[62]` 描述子家族、
   入站字串有界性、SQL↔schema 全量、BBS/公告對等）皆已閉環或裁決為設計差異。**CI**：run `48922913741`（commit
-  `b1245e9`，branch
+  `d0f61fc`，branch
   `arena/4d7fcb9c-bnb-tw-34`）**success**（`build-and-test` 全綠）。
 ### 第四十五輪全庫複核（2026-12-12 本輪）
 
@@ -984,7 +984,7 @@
   DB 已刪（另以第二實例 metrics `-1` 驗證）；fresh DB `integrity_check=ok`／`fk_check` 空／
   `schema_meta schema_version=3`（含 `equip_slot_v2=1`）／**21** `idx_*`／19 表。
 - **⑧ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
-- **⑨ 結論**：剩餘未知全為環境性／設計性，非缺失；本輪 0 缺陷、2 檔衛生改進。**CI**：run `48926526179`（commit `4444301`，branch
+- **⑨ 結論**：剩餘未知全為環境性／設計性，非缺失；本輪 0 缺陷、2 檔衛生改進。**CI**：run `48926526179`（commit `dfb6a3f`，branch
   `arena/4d7fcb9c-bnb-tw-34`）**success**（push 後回填）。
 ### 第四十六輪全庫複核（2026-12-12 本輪）
 
@@ -1045,7 +1045,7 @@ test／零協定／零行為變更**。
   `schema_meta schema_version=3`（含 `equip_slot_v2=1`）／**21** `idx_*`／19 表。
 - **⑪ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
 - **⑫ 結論**：本輪 **1 項真缺失（死狀態 `squareGlobalState`）已修**；時間戳/像素/rank/param_a/ sudden-death 全數裁決為安全；C→S
-  文件↔router 與 env 消費點完成首次機器閉環。**剩餘未知全為環境性／設計性，非缺失**。**CI**：run `48930868718`（commit `1bde4ce`，branch
+  文件↔router 與 env 消費點完成首次機器閉環。**剩餘未知全為環境性／設計性，非缺失**。**CI**：run `48930868718`（commit `f02e452`，branch
   `arena/4d7fcb9c-bnb-tw-34`）success（push 後回填）。
 ### 第四十七輪全庫複核（2026-12-12 本輪；`#125`）
 
@@ -1099,7 +1099,7 @@ test／零協定／零行為變更**。
   `schema_meta schema_version=3`（含 `equip_slot_v2=1`）／**21** `idx_*`／19 表。
 - **⑫ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
 - **⑬ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 197 守衛，已以負向控制證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。**CI**：run
-  `48933166512`（commit `f384c1e`，branch `arena/4d7fcb9c-bnb-tw-34`）success（push 後回填）。
+  `48933166512`（commit `eb02ec1`，branch `arena/4d7fcb9c-bnb-tw-34`）success（push 後回填）。
 ### 第四十八輪全庫複核（2026-12-12 本輪；`#126`）
 
 **背景**：使用者第四十七輪後「繼續」。**新角度＝CP950 byte-length／iconv decode 安全／metrics timing-safe 比較／`Math.random` 0
@@ -1152,7 +1152,7 @@ FIFO／normIp IPv4-mapped／`as any`＝0／handler 接線 184/184 機械閉環**
   `schema_meta schema_version=3`（含 `equip_slot_v2=1`）／**21** `idx_*`／19 表。
 - **⑯ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
 - **⑰ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 198 守衛，已以負向控制證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。**CI**：run
-  `48934818305`（commit `513f966`，branch `arena/4d7fcb9c-bnb-tw-34`）success（push 後回填）。
+  `48934818305`（commit `b6757f8`，branch `arena/4d7fcb9c-bnb-tw-34`）success（push 後回填）。
 ### 第四十九輪全庫複核（2026-12-12 本輪；`#127`）
 
 **背景**：使用者第四十八輪後「繼續」。**新角度＝金流/道具原子性（gacha／market list+buy／gift send+claim／coupon redeem／trade settle
@@ -1207,10 +1207,10 @@ FIFO／normIp IPv4-mapped／`as any`＝0／handler 接線 184/184 機械閉環**
   ）／**21** `idx_*`／19 表。
 - **⑭ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
 - **⑮ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 199 守衛，已以負向控制 ×3 證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。**CI**：run
-  `48936990601`（commit `1a0d264`，branch `arena/4d7fcb9c-bnb-tw-34`）success（push 後回填）。
+  `48936990601`（commit `40018e8`，branch `arena/4d7fcb9c-bnb-tw-34`）success（push 後回填）。
 ### 第四十九輪收尾復查（2026-12-12，本輪續；`#127`）
 
-**背景**：#127 提交（`1a0d264`）後之收尾核驗——將 `#127` 列為下一輪候選之三項（`handleMarketClaim`／weighted-
+**背景**：#127 提交（`40018e8`）後之收尾核驗——將 `#127` 列為下一輪候選之三項（`handleMarketClaim`／weighted-
 pool `rollFn`
 ／SmartStream inflate 上限）與 `#126` 遺留之三項未實查陳述逐一現場核對。
 **0 缺失；純查證，無檔案變更（本節除外）**。
@@ -1311,7 +1311,7 @@ pool `rollFn`
   `fk_check` 空／`schema_version=3`（含 `equip_slot_v2=1`）／**21** `idx_*`／19 表。
 - **⑫ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
 - **⑬ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 200 守衛，已以負向控制 ×2 證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。**CI**：run
-  `48938634399`（commit `1af27da`，branch `arena/4d7fcb9c-bnb-tw-34`）success（push 後回填）。
+  `48938634399`（commit `4bd6cbf`，branch `arena/4d7fcb9c-bnb-tw-34`）success（push 後回填）。
 
 ### 第五十一輪全庫複核（2026-12-12 本輪；`#129`）
 
@@ -1378,7 +1378,7 @@ pool `rollFn`
   已刪。
 - **⑫ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
 - **⑬ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 201 守衛（非缺陷修補），已以負向控制 ×3 證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。
-  **CI**：run `48941017973`（commit `db49bc8`，branch `arena/4d7fcb9c-bnb-tw-34`）success。
+  **CI**：run `48941017973`（commit `6a45630`，branch `arena/4d7fcb9c-bnb-tw-34`）success。
 
 ### 第五十二輪全庫複核（2026-12-12 本輪；`#130`）
 
@@ -1423,7 +1423,7 @@ pool `rollFn`
   anti-vacuous ≥50 keys／≥10 doc files；**負向控制 ×1**：注入未文件化 `BNB_PHASE202_FAKE_KNOB_SENTINEL` → **FAIL**
   → 還原 → **PASS**。
 - **⑪ workspace 重建說明**：2026-12-12 07:08 環境重新 clone 後，工作樹經暫存 index 比對確認與
-  `origin/arena/4d7fcb9c-bnb-tw-34`（`a70a0b0`）**逐位元組一致**；本地分支 `git reset --hard` 對齊遠端 tip（0 內容遺失）；
+  `origin/arena/4d7fcb9c-bnb-tw-34`（`87104f5`）**逐位元組一致**；本地分支 `git reset --hard` 對齊遠端 tip（0 內容遺失）；
   `bun` 1.4.5 與 `node_modules`（iconv-lite only）重裝；全套驗證重跑。
 - **⑫ 驗證（HEAD 全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **313 pass / 0 fail / 79,097 expects / 4
   檔**（+1 test／+3 expects）；`--coverage --coverage-reporter=lcov` 重生 **92.91% line（23,328/25,107）／96.03%
@@ -1434,7 +1434,7 @@ pool `rollFn`
   已刪。
 - **⑭ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
 - **⑮ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 202 守衛（非缺陷修補），已以負向控制 ×1 證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。
-  **CI**：run `48946191585`（commit `b6e1556`，branch `arena/4d7fcb9c-bnb-tw-34`）success。
+  **CI**：run `48946191585`（commit `109fc0d`，branch `arena/4d7fcb9c-bnb-tw-34`）success。
 
 ### 第五十三輪全庫複核（2026-12-12 本輪；`#131`）
 
@@ -1491,7 +1491,7 @@ pool `rollFn`
   `bun run src/index.ts` 補送 SIGTERM——同 #130 教訓）、埠全關閉、臨時 DB `0600` 已刪。
 - **⑭ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
 - **⑮ 結論**：本輪 **0 真缺失（全新角度全綠）；唯一交付為 Phase 203 守衛（非缺陷修補），已以負向控制 ×1 證非 vacuous；剩餘未知全為環境性／設計性，非缺失**。**CI
-  run `48947743510`（commit `0992f90`，branch `arena/4d7fcb9c-bnb-tw-34`）success**。
+  run `48947743510`（commit `1f0f253`，branch `arena/4d7fcb9c-bnb-tw-34`）success**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #131 戳、
 `docs/EXHAUSTIVE_INVENTORY.md` #131 row／line 5／§H 測試列。
@@ -1562,9 +1562,9 @@ pool `rollFn`
 - **⑭ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
 - **⑮ 結論**：本輪
   **1 項一致性偏差已修（net.ts bare parseInt → Number.parseInt；radix／行為不變）＋新增 Phase 204 守衛（12
-  條機械禁令，負向控制 ×4 全紅→綠）；0 真缺陷；剩餘未知全為環境性／設計性，非缺失**。**CI**（commit 7d21c9e（run 48950398291）＋
-  96c198e（48950616920）＋ 814c15e（48950767396）＋ 55d66db（48951073077）＋ e706087（48951200250）＋
-  a3391cb（48952426515）全 success。
+  條機械禁令，負向控制 ×4 全紅→綠）；0 真缺陷；剩餘未知全為環境性／設計性，非缺失**。**CI**（commit 592bbcc（run 48950398291）＋
+  b0526c8（48950616920）＋ 2a5e885（48950767396）＋ df62204（48951073077）＋ 6cb6df4（48951200250）＋
+  62aec85（48952426515）全 success。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #132 戳、
 `docs/EXHAUSTIVE_INVENTORY.md` #132 row／line 5／§H 測試列。
@@ -1690,7 +1690,7 @@ any）／Docker 加固對照／config.example.json 實測／秘密掃描／依�
 - **⑳ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I
   相同。
 - **㉑ 結論：0 真缺陷、0 檔案變更（src 未動）；新增 Phase 205 守衛；剩餘未知全為環境性/設計性，非缺失**。**CI**
-  （commit a3391cb；run 48952426515）success。
+  （commit 62aec85；run 48952426515）success。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #133 戳、
 `docs/EXHAUSTIVE_INVENTORY.md` #133 row／line 5／§H 測試列。
@@ -1737,7 +1737,7 @@ schema NOCASE／env regex 雙守衛／分頁 OFFSET 界**。
   **401**、Bearer prom 恰 **43** `# TYPE`、anon `/health` **200（36 B）**；SIGTERM 乾淨停機＋子進程補 TERM、埠全關閉、臨時 DB
   `0600` 已刪。
 - **⑯ 未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe 端對端、官方 SSO／金流、Docker daemon 實建——與 §I 相同。
-- **⑰ 結論：0 真缺陷（src 未動）；新增 Phase 206 守衛；唯一變更＝測試 1 檔（+38 行）；剩餘未知全為環境性／設計性，非缺失**。**CI**：commit `aff54ba`
+- **⑰ 結論：0 真缺陷（src 未動）；新增 Phase 206 守衛；唯一變更＝測試 1 檔（+38 行）；剩餘未知全為環境性／設計性，非缺失**。**CI**：commit `2d5e89f`
   （7 files／+73−5）→ **CI run 48953783415 success**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #134 戳、
@@ -1787,9 +1787,9 @@ schema NOCASE／env regex 雙守衛／分頁 OFFSET 界**。
 files／1,134＋rows／**0 broken links**；**實機冒煙 7/7 PASS**（全新臨時實例 ports `20990`-`20995`／metrics
 `21000`；
 token 下 anon `/metrics` **401**；anon `/health` **200**（36 B）；Bearer prom 恰 **43** `# TYPE`；SIGTERM
-乾淨停機＋子進程補 TERM；埠全關、臨時 DB `0600` 已刪）。**CI**：`aff54ba` → run **48953783415 success**；
+乾淨停機＋子進程補 TERM；埠全關、臨時 DB `0600` 已刪）。**CI**：`2d5e89f` → run **48953783415 success**；
 backfill
-`7ccc043` → run **48954079122 success**（backfill 本身即終端態，不再回填——終止遞迴）。
+`1bca1c4` → run **48954079122 success**（backfill 本身即終端態，不再回填——終止遞迴）。
 **未竟項（環境限制，不宣稱完成）**：Windows 實機
 CA.exe 端對端／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM `C→S 325`。
 
@@ -1841,7 +1841,7 @@ CA.exe 端對端／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／G
   line／96.03% function／files＝38**）；src LOC **36,907**／test LOC **49,757→49,860**／e2e **46,687**。
   **實機冒煙
   7/7 PASS**（全新臨時實例 ports `21990`-`21995`／metrics `22000`；anon `/metrics` **401**；Bearer prom 恰 **43**
-  `# TYPE`）。**CI**：commit `e4e7056`（7 files／+133−5）→ **CI run 48955210314 success**。**未竟項不變**：W
+  `# TYPE`）。**CI**：commit `8f25869`（7 files／+133−5）→ **CI run 48955210314 success**。**未竟項不變**：W
   indows
   CA.exe E2E／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM——如實標註**不宣稱完成**。
 
@@ -1876,7 +1876,7 @@ line 5／新增 #136 row／§H 測試列／§FK 值。
   **319 pass / 2,321,173 expects**（＋1 test／＋2,241,889 expects）；coverage 不變（**92.91% line／96.03%
   function／files＝38**）；src LOC **36,907**／test LOC **49,860→49,932**；e2e **46,687**；**實機冒煙 7/7
   PASS**（全新臨時實例 ports `22990`-`22995`／metrics `23000`；anon `/metrics` **401**；Bearer prom 恰 **43**
-  `# TYPE`）。**CI**：commit `db020a5`（7 files／+97−6）→ **CI run 48956375491 success**。**未竟項不變**：W
+  `# TYPE`）。**CI**：commit `04e27f5`（7 files／+97−6）→ **CI run 48956375491 success**。**未竟項不變**：W
   indows
   CA.exe E2E／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM——**不宣稱完成**。
 
@@ -1913,7 +1913,7 @@ ode 3，`src/crypto/framing.ts`）。
   function（1,330/1,385）／files＝38**；src LOC **36,907**／test LOC **49,932→50,069**；e2e **46,687**（不變）；
   **實機冒煙 7/7 PASS**（全新臨時實例 ports `23990`-`23995`／metrics `24000`；anon `/metrics` **401**；Bearer
   prom 恰
-  **43** `# TYPE`）。**CI**：commit `a10eeea`（7 files／+166−6）→ **CI run 48957552408 success**。
+  **43** `# TYPE`）。**CI**：commit `92ce638`（7 files／+166−6）→ **CI run 48957552408 success**。
   **未竟項不變**：
   Windows CA.exe E2E／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM——**不宣稱完成**。
 
@@ -1949,7 +1949,7 @@ line 5／#138 row／§H 測試列／§FK 值。
   主流程——維持 #123 裁決）；src LOC **36,907**／test LOC **50,069→50,254**；e2e **46,687**（不變）；
   **實機冒煙 7/7
   PASS**（全新臨時實例 ports `24990`-`24995`／metrics `25000`；anon `/metrics` **401**；Bearer prom 恰 **43**
-  `# TYPE`；DB `0600`、埠全關、臨時目錄已刪）。**CI**：commit `4cbf7ec`（7 files／+207−5）→
+  `# TYPE`；DB `0600`、埠全關、臨時目錄已刪）。**CI**：commit `e55d410`（7 files／+207−5）→
   **CI run 48959505695
   success**。**未竟項不變**：Windows CA.exe E2E／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM——**不宣稱完成**。
 
@@ -1985,7 +1985,7 @@ mode=1；reserved/legacy，CA.exe 相容面）**——server 本身不送 Mode 1
   `25990`-
   `25995`／metrics `26000`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`；DB `0600`、埠全關、
   臨時目錄已刪）。
-  **CI**：commit `5c2ea53`（7 files／+82−6）→ **CI run 48961098669 success**。**未竟項不變**：Windows CA.exe
+  **CI**：commit `03513ac`（7 files／+82−6）→ **CI run 48961098669 success**。**未竟項不變**：Windows CA.exe
   E2E／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM——**不宣稱完成**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #140 戳、`EXHAUSTIVE_INVENTORY`
@@ -2023,7 +2023,7 @@ payload byte 經 `sboxEnc(initKey, ·)`**。
   `26990`-
   `26995`／metrics `27000`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`；DB `0600`、埠全關、
   臨時目錄已刪）。
-  **CI**：commit `d82e74e`（7 files／+126−6）→ **CI run 48962217304 success**。**未竟項不變**：Windows CA.exe
+  **CI**：commit `8a0d5c5`（7 files／+126−6）→ **CI run 48962217304 success**。**未竟項不變**：Windows CA.exe
   E2E／官方 SSO／金流／Docker daemon／GameGuard／KR／CN／GM——**不宣稱完成**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #141 戳、`EXHAUSTIVE_INVENTORY`
@@ -2064,7 +2064,7 @@ line 5／#141 row／§H 測試列。
   實機 CA.exe E2E／官方
   SSO／金流／**Docker daemon**（`which docker` → command not found）／官方營運資料／GameGuard／KR／CN／GM）——
   **不宣稱完成**。
-  **CI**：commit `1b90bb5`（7 files／+29−11）→ **CI run 48964436404 success**。
+  **CI**：commit `a657cc9`（7 files／+29−11）→ **CI run 48964436404 success**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #142 戳、`packets/10` 570 地圖
 bullet 補 #142 實測、`EXHAUSTIVE_INVENTORY` line 5／#142 row／§C-14／§E-7／§I-3／§H 測試列。
@@ -2107,7 +2107,7 @@ build、lock 是否可重現、env 是否全消費、文件是否全對應」）
 - **結論：0 真缺陷、src 零變更、test 零變更**。**未經 daemon 實跑**：Docker HEALTHCHECK 邏輯經文件與常數對帳屬機械驗證，
   **Docker daemon
   不存在（`which docker` → command not found）——不宣稱 HEALTHCHECK 經 daemon 實測**；其餘未完成項全數為環境性或設計性——**不宣稱完成**。
-  **CI**：commit `9baca91`（7 files／+31−10）→ **CI run 48965634798 success**。
+  **CI**：commit `c2a9eab`（7 files／+31−10）→ **CI run 48965634798 success**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #143 戳、`EXHAUSTIVE_INVENTORY` #
 143 row／行 5／§H 測試列。
@@ -2146,7 +2146,7 @@ build、lock 是否可重現、env 是否全消費、文件是否全對應」）
   `/metrics?format=prom` 恰 **43** `# TYPE`、`/health` 200（36 B）；SIGTERM 乾淨停機；DB `0600`；臨時 DB 已刪）。
 - **結論：0 真缺陷、src 零變更、test 零變更**。**未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe E2E／官方 SSO
   ／金流／Docker
-  daemon／官方營運資料／GameGuard——與 §I 相同。**CI**：commit `fc8f450`（7 files／+29−10）→
+  daemon／官方營運資料／GameGuard——與 §I 相同。**CI**：commit `fd40990`（7 files／+29−10）→
   **CI run 48966307052
   success**。
 
@@ -2183,7 +2183,7 @@ build、lock 是否可重現、env 是否全消費、文件是否全對應」）
   `# TYPE`、`/health` 200（36 B）；SIGTERM 乾淨停機；DB `0600`；臨時 DB 已刪）。
 - **結論：0 真缺陷、src 零變更、test 零變更**。**未完成（環境限制，無法宣稱）**：Windows 實機 CA.exe E2E／官方 SSO
   ／金流／Docker
-  daemon／官方營運資料／GameGuard——與 §I 相同。**CI**：commit `a25855a`（7 files／+29−10）→
+  daemon／官方營運資料／GameGuard——與 §I 相同。**CI**：commit `500d3a7`（7 files／+29−10）→
   **CI run 48967138997
   success**。
 
@@ -2243,7 +2243,7 @@ build、lock 是否可重現、env 是否全消費、文件是否全對應」）
   索引＋test 斷言 3 處更名＋docs）。**未完成（環境限制，
   無法宣稱）**：Windows 實機 CA.exe E2E／官方 SSO／金流／Docker daemon／官方營運資料／GameGuard——與 §I 相同。**CI**：
   commit
-  `22a8b31`（9 files／+37−12）→ **CI run 48969531018 success**。
+  `6d1d976`（9 files／+37−12）→ **CI run 48969531018 success**。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／`packets/09` 新增 #146 戳、`EXHAUSTIVE_INVENTORY`
 #146 row／行 1／行 5／§H 測試列。
@@ -2307,7 +2307,7 @@ server，完畢後再確認是否真的完整且無誤無疑慮並做整理」�
 
 **結論：0 src 變更、0 協定變更、0 行為變更；覆蓋率量化提升
 （DA:0 −81 行／−1 檔；line +1.53pp、function +1.16pp）；docs 全面可讀化重組且內容
-逐 byte 保留；實機冒煙 7/7。** **CI**：commit `bbb3a84`＋`7e3191a` → **CI run 48979481094 success**（`#147`，head `7e3191a`）。
+逐 byte 保留；實機冒煙 7/7。** **CI**：commit `827978d`＋`5c51fef` → **CI run 48979481094 success**（`#147`，head `5c51fef`）。
 
 **文件同步**：README／`server/README.md` 現況段改寫（僅現行值＋連結）、
 FINAL_AUDIT_REPORT／`packets/09` 新增 #147 戳、`EXHAUSTIVE_INVENTORY`
@@ -2383,8 +2383,8 @@ FINAL_AUDIT_REPORT／`packets/09` 新增 #147 戳、`EXHAUSTIVE_INVENTORY`
   已刪）。未驗證 Windows 實機 CA.exe、官方 SSO／金流、Docker daemon——與 §I 相同，不宣稱。
 
 **結論：2 項效能缺陷已修（O(C×S)→O(S)）；5 項 logger 繞過已統一至 shared logger；3 項防禦縱深缺口已補（room-pwd join 正規化／keyword 消毒／coupon REJECT）；0 協定變更、0
- 行為變更（除控制字元邊界）。** **CI**：commit `93b4d43`（feat，11 files／+131−31）→ **CI run 48984353975 success**；docs commit `2abb1b9` → **CI
- run 48986487294 success**（`#148`，head `2abb1b9`）。
+ 行為變更（除控制字元邊界）。** **CI**：commit `7b54475`（feat，11 files／+131−31）→ **CI run 48984353975 success**；docs commit `e8c94e6` → **CI
+ run 48986487294 success**（`#148`，head `e8c94e6`）。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #148 戳、
 本文件 #148 段（§A／§B／§C／現行值速覽／目錄）、`EXHAUSTIVE_INVENTORY` #148 row／§H 測試列／§I-2 e2e 行數。
@@ -2441,7 +2441,7 @@ FINAL_AUDIT_REPORT／`packets/09` 新增 #147 戳、`EXHAUSTIVE_INVENTORY`
   不宣稱。
 
 **結論：1 項遺留缺陷已修（TW34 名稱 UTF-16→code point＋CP950 可編碼性，13 站）；4 類 `Number()`／`maxInventoryItems` 遺留全數源碼級查證安全、零變更；1 項統一化裁決（維持現狀）；0
- 協定變更、0 行為變更（除拒絕不可編碼暱稱/公會名之 fail-closed 收緊）。** **CI**：commit `d2bf7ff`（feat，7 files／+72−22）→ **CI run 48987466653
+ 協定變更、0 行為變更（除拒絕不可編碼暱稱/公會名之 fail-closed 收緊）。** **CI**：commit `235bd60`（feat，7 files／+72−22）→ **CI run 48987466653
  success**（`#149`）。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #149 戳、
@@ -2496,7 +2496,7 @@ FINAL_AUDIT_REPORT／`packets/09` 新增 #147 戳、`EXHAUSTIVE_INVENTORY`
   mon——與 §I 相同，不宣稱。
 
 **結論：1 項靜默丟包缺口已修（S→C 超載封包自此可觀測，metric＋warn log，hook 自我防護）；同類缺口複掃 0；0 協定變更、0 行為變更（除 metrics 多一列）；prom 恰 44 `# TYPE`。** **CI**：
-commit `772668d`（feat，13 files／+201−66）→ **CI run 48991402500 success**（`#150`）。
+commit `8c5e5e4`（feat，13 files／+201−66）→ **CI run 48991402500 success**（`#150`）。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #150 戳、
 本文件 #150 段（§A／§B／§C／現行值速覽／目錄）、`EXHAUSTIVE_INVENTORY` #150 row／§H 測試列／文件維護紀錄／§I-
@@ -2651,7 +2651,7 @@ commit `772668d`（feat，13 files／+201−66）→ **CI run 48991402500 succes
 **結論**：Login UDP 面之「未知／疑慮／硬編碼／缺失未實作」全數徹底弄清；可實作者（op5 exact-payload 閘、sweep
 外部化、port-mismatch advisory）已實作並附 e2e 守衛；其餘未知皆為**設計性**（probe 無 auth、Relay 唯一傳輸）
 或**環境性**（Windows 實機、TW 官方 Relay 實際下發值、KR 服務端是否回應 op5），非缺失；**TW 官方行為不宣稱**。**CI**：
-commit `644fb30`（feat，11 files／+320−25）→ **CI run `48995874835` success**（push 後回填）。
+commit `e85f7fc`（feat，11 files／+320−25）→ **CI run `48995874835` success**（push 後回填）。
 
 **文件同步**：README／`server/README.md`／FINAL_AUDIT_REPORT／SERVER_AUDIT／`packets/09` 新增 #152 戳、本文件 #
 152 段（§A／§B／§C／現行值速覽／目錄）、`EXHAUSTIVE_INVENTORY` #152 row／文件維護紀錄／§H 測試列／§I-2 e2e

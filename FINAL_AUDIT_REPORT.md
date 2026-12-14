@@ -19,7 +19,7 @@
 ／files＝38**
 （DA:0 **1,404／20** 不變）；src LOC **37,077**／test LOC **52,323**；**實機冒煙 PASS**（ports `18850`-`18854`
 ／`18870`-`18874`：probe `030005a6`→`030002b3`；advisory 於發散埠正確 warn、預設 +1 靜默；SIGTERM 乾淨停機；
-臨時 DB 已刪）；**CI** commit `644fb30` → run `48995874835` success。明細見 `docs/audit/SERVER_AUDIT_REVALIDATION.md` §C
+臨時 DB 已刪）；**CI** commit `e85f7fc` → run `48995874835` success。明細見 `docs/audit/SERVER_AUDIT_REVALIDATION.md` §C
 第七十四輪、`docs/packets/08_UDP_P2P_AND_SYNC.md` §3.0–3.6／§6.1／§6.4。
 
 **#151 覆核（2026-12-12，零 src／零 test 變更）**：13 項殘留疑慮逐一源碼佐證——全部「非缺陷／刻意設計／已守衛」

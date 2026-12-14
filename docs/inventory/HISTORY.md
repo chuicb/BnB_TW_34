@@ -17,7 +17,7 @@
    `NetSyncObject` 整體移除＋`adminCli send-memo` 內文截斷 200→300（`MAX_MEMO_BODY_LEN`）對齊 `C→S 300`＋房間標題（handler
    40／backstop 60→40）與房間密碼（handler 16／backstop 24→16）上限統一＋新增 `util/text.ts` 共用常數（約 36 處 inline 上限字面值歸名）
    ＋SQL↔schema 全量交叉驗證（INSERT/UPDATE/SELECT，含 migrations）＋catalogs 完整性審計（重複鍵／自參照／子項目 0 缺）＋Admin CLI
-   HELP↔arity↔flags 閉合，36,843→**36,874**（38→39 檔）；`#122` 第四十四輪：Phase 196 `7c19ee7` 落地後補登＋文件數值同步
+   HELP↔arity↔flags 閉合，36,843→**36,874**（38→39 檔）；`#122` 第四十四輪：Phase 196 `3df870e` 落地後補登＋文件數值同步
    36,880→**36,901**（`util/text.ts` 裁決常數；本輪零 src／test 變更）；`#123` 第四十五輪：created_at 單位一致性＋關閉流程完整性＋
    `PacketWriter.str()` >0x7fff 裁決（說明註解；刻意行為，e2e Phase 163 釘死）＋覆蓋率最低檔風險判讀（lcov）＋CI/Docker 最小權限複核（
    `ci.yml` 新增 checkout `persist-credentials:false`；真變更 2 檔：`packet.ts`＋`ci.yml`）；36,901→**36,908**（+7
@@ -101,7 +101,7 @@
    守衛**（router dispatcher 完整性：`src/handlers/router.ts` 全 `case N:` 無重複標籤且 ≤ 394；純謂詞＋內聯反向控制；**注入式負向控制**：
    追加重複 `case 13:` probe → **FAIL** → 還原 → **PASS**）＋**真變更＝0 src 檔**（僅 tests/protocol_inventory.test.ts
    +38 行）；**317 pass / 79,172 expects**（＋1 test／＋8 expects）；src 36,907（不變）／test 49,719→**49,757**）；**
-   `#134` commit `aff54ba`／CI run **48953783415** **success**；**`#138` 第六十輪（framing 分片窮舉）**：新角度＝**TCP
+   `#134` commit `2d5e89f`／CI run **48953783415** **success**；**`#138` 第六十輪（framing 分片窮舉）**：新角度＝**TCP
    framing 分片完整性機械窮舉**——`ServerFrameCodec.pushClientBytes`／`ClientFrameCodec.pushServerBytes` 在任意 TCP
    chunk 邊界下的解碼一致性：① **每個 2-way split point 窮舉**（4 種 payload 尺寸：2/5/64/300 B，逐一注入 i=1..frameLen-1）——**首
    feed 回 0 包、次 feed 恰回 1 包、payload 逐 byte 相同**；② **逐 byte 餵入**（byte-at-a-time）恰解碼一次且一致；③ **seam-split
@@ -114,7 +114,7 @@
    真缺陷、src 零變更**；**新增 Phase 209 守衛**（`tests/crypto_codec.test.ts` +137 行）。**320 pass / 2,322,457
    expects**（＋1 test／＋1,284 expects）；coverage **92.95% line（23,337/25,107，＋9 行）／96.03%
    function／files＝38**；src LOC 36,907／test LOC **49,932→50,069**；**實機冒煙 7/7 PASS**（ports `23990`-
-   `23995`／metrics `24000`）；**CI**：commit `a10eeea`（7 files／+166−6）→ **CI run 48957552408 success**；**
+   `23995`／metrics `24000`）；**CI**：commit `92ce638`（7 files／+166−6）→ **CI run 48957552408 success**；**
    `#137` 第五十九輪（SQLite／CP950 全盤）**：新角度＝**SQLite 寫入路徑機械閉環＋CP950 全字元窮舉**——① **SQLite pragmas 全核對**：
    `busy_timeout`（`clampInt` 100..60,000 插值安全）／`foreign_keys = ON`（bun:sqlite 預設 OFF！）／
    `journal_mode = WAL`（schema.sql 首行）／`table_info(${table})` 識別子 regex 白名單＋RangeError（Phase 203 既有守衛）／
@@ -127,7 +127,7 @@
    還原 → **PASS**）；④ metrics prom 值皆為**純數字模板插值＋4 個靜態 service label**（無使用者控制字串、無動態名稱、**cardinality 恆定**）；
    **0 真缺陷、src 零變更**。**319 pass / 2,321,173 expects**（＋1 test／＋2,241,889 expects，CP950 窮舉）；coverage
    不變（92.91% line／96.03% function／files＝38）；src LOC 36,907／test LOC **49,860→49,932**；**實機冒煙 7/7
-   PASS**（ports `22990`-`22995`／metrics `23000`）；**CI**：commit `db020a5`（7 files／+97−6）→ **CI run
+   PASS**（ports `22990`-`22995`／metrics `23000`）；**CI**：commit `04e27f5`（7 files／+97−6）→ **CI run
    48956375491 success**；**`#136` 第五十八輪（跨服務 opcode 作用域）**：新角度＝**cross-service opcode-scope
    完整性**——router gate 機械閉環：① `isOpcodeAllowedForService` 四 socket 全套語義重導（`LOGIN_SERVICE_OPCODES`／
    `LOGIN_ONLY_OPCODES`／`SQUARE_ONLY_OPCODES`／channel `!==37&&!SQUARE_ONLY`／shop `388/389`＋`74..199` 排除
@@ -141,7 +141,7 @@
    **UDP relay** 有界（MSG_TRUNC 偵測、11..MAX 位元組、雙端 token、同房間約束、`peersByAuthKey` TTL sweep）；**0 真缺陷、src
    零變更**；**新增 Phase 207 守衛**（語義＋注入式負向控制紅→綠）。**318 pass / 79,284 expects**（＋1 test／＋112 expects）；
    coverage 不變（92.91% line／96.03% function／files＝38）；src LOC 36,907／test LOC **49,757→49,860**；**實機冒煙
-   7/7 PASS**（ports `21990`-`21995`／metrics `22000`）；**CI**：commit `e4e7056`（7 files／+133−5）→ **CI run
+   7/7 PASS**（ports `21990`-`21995`／metrics `22000`）；**CI**：commit `8f25869`（7 files／+133−5）→ **CI run
    48955210314 success**；**`#135` 第五十七輪（再確認收尾）**：新角度＝**setTimeout 生命週期／sessions 上下限（
    `BNB_MAX_CONNECTIONS` 2048／`BNB_MAX_CONNECTIONS_PER_IP` 64，socket-open 拒絕＋`tcpConnectionsRejected`
    metric）／`sessionsByAuthKey` bucket 同步與懶清理／authTokens 雙重有界（`MAX_AUTH_TOKENS` 16,384＋TTL
@@ -149,7 +149,7 @@
    signal handler 冪等（`stopping` flag）／BigInt↔JSON（logger replacer `bigint→String`）／per-packet `.on(`
    ＝0／metrics HTTP GET・HEAD only（405／400／404／401）／`readFileCappedSync`＝stat-先-讀／`PacketWriter.zeros()`
    僅測試使用（非死碼）；**0 新問題、0 src／0 test 變更**；全新實機冒煙 7/7 PASS（ports `20990`-`20995`／metrics `21000`；anon
-   `/metrics` 401／`/health` 200／prom 43 `# TYPE`）；CI 回填 `aff54ba`（48953783415）→ backfill `7ccc043`（run
+   `/metrics` 401／`/health` 200／prom 43 `# TYPE`）；CI 回填 `2d5e89f`（48953783415）→ backfill `1bca1c4`（run
    **48954079122 success**）**：TODO/FIXME/HACK/placeholder/stub/`as any`/`@ts-ignore`/`eslint-disable`/
    `console.log`/重複旗標——全部有明確結論（見 §H）。（`#139` 第六十一輪：adminCli GM console arity／flags 契約閉環——HELP
    44＝dispatch 45（−`help`）／`COMMAND_MAX_POSITIONAL` 43 keys 0 死鍵／`COMMAND_FLAGS` 14 keys 全真命令／VALUE
@@ -158,7 +158,7 @@
    真缺陷、src 零變更**；**新增 Phase 210 守衛**（`tests/admin_cli_contract.test.ts` +185 行）；**329 pass / 2,322,941
    expects / 5 檔**；coverage（lcov 重生）**92.96% line（23,339/25,107，＋2 行）／96.03% function（1,330/1,385）
    ／files＝38**；src LOC 36,907／test LOC **50,069→50,254**；e2e **46,687**（不變）；**實機冒煙 7/7 PASS**（ports
-   `24990`-`24995`／metrics `25000`）；**CI**：commit `4cbf7ec`（7 files／+207−5）→ **CI run 48959505695
+   `24990`-`24995`／metrics `25000`）；**CI**：commit `e55d410`（7 files／+207−5）→ **CI run 48959505695
    success**）。（`#140` 第六十二輪：Mode 1（CRC-32，reserved）framing encoder 契約閉環——encodeGeneralFrame mode=1 逐
    byte wire layout 全釘死（7 種 payload 尺寸 0／1／6／255／256／1024／65,535＝u16 邊界：lead／pad 原樣回填／maskedLen
    big-endian／xorCbcDecrypt round-trip／trailing CRC-32 seed=seq big-endian）；0x10000 → RangeError（mode
@@ -167,7 +167,7 @@
    `tests/crypto_codec.test.ts` +58 net 行）；**330 pass / 2,323,025 expects / 5 檔**；coverage（lcov 重生）
    **93.00% line（23,350/25,107，＋11 行）／96.03% function（1,330/1,385）／files＝38**；src LOC 36,907／test LOC
    **50,254→50,312**；e2e **46,687**（不變）；**實機冒煙 7/7 PASS**（ports `25990`-`25995`／metrics `26000`）；
-   **CI**：commit `5c2ea53`（7 files／+82−6）→ **CI run 48961098669 success**）。（`#141` 第六十三輪：Mode 0 Connect
+   **CI**：commit `03513ac`（7 files／+82−6）→ **CI run 48961098669 success**）。（`#141` 第六十三輪：Mode 0 Connect
    frame 契約閉環——`encodeConnectFrame`／`tryDecodeConnectFrame` 逐 byte 釘死（initKey 0..15 RangeError／payload
    1..0xffff／lead／RAW u16 big-endian 無 mask／scSeq≠0 時首 byte sboxEnc／scSeq=0 全文原樣／decoder 3+len
    齊才回傳／零長度→FramingError／initKey>15→FramingError／sboxEnc↔sboxDec 互逆（4-bit key×256））；
@@ -176,14 +176,14 @@
    / 2,325,321 expects / 5 檔**；coverage（lcov 重生）**93.01% line（23,352/25,107，＋2 行）／96.03%
    function（1,330/1,385）／files＝38**（framing.ts **228/234＝97.44% line**）；src LOC 36,907／test LOC
    **50,312→50,412**；e2e **46,687**（不變）；**實機冒煙 7/7 PASS**（ports `26990`-`26995`／metrics `27000`）；
-   **CI**：commit `d82e74e`（7 files／+126−6）→ **CI run 48962217304 success**）；**`#142` 第六十四輪：
+   **CI**：commit `8a0d5c5`（7 files／+126−6）→ **CI run 48962217304 success**）；**`#142` 第六十四輪：
    全庫盤點收尾＋§C-14／§E-7／§I-3 關閉**——`renderMapTexturedFromAssets(..., { drawItems: true })` 對全部 **570/570**
    張 `Fx:Map/*` 逐一 2.5D 實渲（**9,958** 次 tile sprite 解析、**3,852** 固定道具全部繪製、**0 missingSprites／0
    failures**、510.7 s）；`inspect-assets --all-maps` 重跑 **570/570** CRC/parse OK；`--deep` 重跑 **0 errors／0
    warnings**（12,351/12,351 outer CRC、973/973 `mapTileLeavesOk`、11,452 sprites、40/40 fixed items）；**本輪
    0 src／0 test 變更**；`bun test` 新鮮重跑 **331 pass／2,325,321 expects／5 檔**；實機冒煙 **7/7 PASS**（ports `27990`
    -`27995`／metrics `28000`；anon `/metrics` 401；Bearer prom 恰 **43** `# TYPE`；DB `0600`）；**CI**：commit
-   `1b90bb5`（7 files／+29−11）→ **CI run 48964436404 success**；**`#143` 第六十五輪：供應鏈／build／env 閉環機械複核（0
+   `a657cc9`（7 files／+29−11）→ **CI run 48964436404 success**；**`#143` 第六十五輪：供應鏈／build／env 閉環機械複核（0
    src／0 test 變更）**——① CI 兩顆釘選 SHA 活體複驗：`actions/checkout@11d5960a…`（v4，
    `backport fixes to releases-v4 (#2524)`，2026-07-16）與 `oven-sh/setup-bun@0c5077e5…`（v2.2.0，
    2026-03-14）經 `gh api` 解析皆為上游真實 commit，與 ci.yml 一致；② `bun.lock` 28/28 packages 全為 sha512 integrity、0
@@ -197,7 +197,7 @@
    `bun test` 新鮮重跑 **331 pass／2,325,321 expects／5 檔**；`check-config` **Config OK**（fxAssets 12/12）；實機冒煙
    **7/7 PASS**（ports `28990`-`28995`／metrics `29000`；anon `/metrics` **401**；Bearer
    `/metrics?format=prom` 恰 **43** `# TYPE`；`/health` 200；SIGTERM 乾淨停機；臨時 DB 已刪）；**CI**：commit
-   `9baca91`（7 files／+31−10）→ **CI run 48965634798 success**；**`#144` 第六十六輪：倉庫衛生／分支全量對帳／二進位資產完整性閉環（0
+   `c2a9eab`（7 files／+31−10）→ **CI run 48965634798 success**；**`#144` 第六十六輪：倉庫衛生／分支全量對帳／二進位資產完整性閉環（0
    src／0 test 變更）**——① CA.exe.c **796,228 行／32,625 marker** 與文件一致；② `CA.exe` 5,244,882 B 等二進位資產大小與文件吻合；
    ③ `makeMultisvr` 新鮮實跑產出 md5 `4e1c25676a29b336c8c0bbf9ee9a9d76` 與追蹤檔 `server/data/multisvr.local.ssd`
    **逐位元組一致**（可重現 build）；④ `git ls-files --eol` 75 text files 全 `i/lf w/lf`、33 binary `-text`、**0 CRLF
@@ -206,7 +206,7 @@
    `server/coverage/` 1.1 M＋`server/node_modules/` 47 M）；`server/data/` 僅含追蹤之 `multisvr.local.ssd`；⑦
    `tsc` **0 錯誤**；`bun test` 新鮮重跑 **331 pass／2,325,321 expects／5 檔**；實機冒煙 **7/7 PASS**（ports `29990`-
    `29995`／metrics `30000`；anon `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`；DB `0600`；SIGTERM
-   乾淨停機；臨時 DB 已刪）；audit.py **17 files／1,145 rows／0 broken**；**CI**：commit `fc8f450`（7 files／+29−10）→
+   乾淨停機；臨時 DB 已刪）；audit.py **17 files／1,145 rows／0 broken**；**CI**：commit `fd40990`（7 files／+29−10）→
    **CI run 48966307052 success**；**`#145` 第六十七輪：README env 表↔src DEFAULT_* 預設值三方核對＋docs § 交叉引用機械對帳（0
    src／0 test 變更）**——① server/README env 表 **51 rows**（含 `BNB_PUBLIC_HOST` legacy alias＝52 keys）與
    `config.ts` 逐鍵核對：**51/51 一致、0 漂移**（13 條正則難抽之 row 逐一人工對源碼確認：BIND_HOST `0.0.0.0`／PUBLIC_IP `127.0.0.1`
@@ -218,7 +218,7 @@
    found（§I 維持）；⑤ `tsc` **0 錯誤**；`bun test` 新鮮重跑 **331 pass／2,325,321 expects／5 檔**；`check-config`
    **Config OK**（fxAssets 12/12）；實機冒煙 **7/7 PASS**（ports `30990`-`30995`／metrics `31000`；anon
    `/metrics` **401**；Bearer prom 恰 **43** `# TYPE`；DB `0600`；SIGTERM 乾淨停機；臨時 DB 已刪）；audit.py **17
-   files／1,146 rows／0 broken**；**CI**：commit `a25855a`（7 files／+29−10）→ **CI run 48967138997 success**）
+   files／1,146 rows／0 broken**；**CI**：commit `500d3a7`（7 files／+29−10）→ **CI run 48967138997 success**）
    ；**`#146` 第六十八輪：DB schema↔查詢↔索引覆蓋盤點（EXPLAIN QUERY PLAN 實測＋`idx_guilds_master_id` 補建；file-level
    `CREATE INDEX` 19→**20**／執行期 `idx_*` 21→**22**；FK 17 欄 leftmost 覆蓋 17/17）**——① **1 項真缺失已修**：
    `guilds.master_id` 為唯一無 leftmost 覆蓋之 FK 欄（16 條 CASCADE 由 Phase 195 守衛保證；NO ACTION 之 `master_id` 非
@@ -239,7 +239,7 @@
    **實機冒煙 7/7 PASS**（ports `31990`-`31995`／metrics `32000`；UDP `030002b3`、4×TCP ver=34（login ssdSync
    `[192,2,1,51]`）、anon `/metrics` **401**、Bearer prom 恰 **43** `# TYPE`、DB `0600`、SIGTERM 乾淨停機、臨時 DB
    已刪）；audit.py **17 files／1,147 rows／0 broken**；**真變更＝schema.sql +1 索引＋test 斷言 3 處＋docs；零 src TS 變更**；
-   **CI**：commit `22a8b31`（9 files／+37−12）→ **CI run 48969531018 success**）。
+   **CI**：commit `6d1d976`（9 files／+37−12）→ **CI run 48969531018 success**）。
 2. **opcode 雙向覆蓋驗證**：`docs/packets/03..06` 抽出的 C→S（235）= `router.ts` 的 `case` 標籤（235），逐 opcode 相等；S→C
    發送 opcode（`withOpcode(N)` 唯一字面值 189，含 smokeProbe 之 `withOpcode(0, 2)` C→S 探針；另 11 個變數 opcode 呼叫點
    `login.ts` syncTable `192/2/1/51`、`social.ts` `301/302`、`square.ts` `344/345`、`session.ts` sendEmpty

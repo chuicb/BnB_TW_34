@@ -22,6 +22,7 @@
 > 現行值速覽（2026-12-14 `#168`，lcov 重生）：`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**；`tsc --noEmit` **0 錯誤**；src **37,882 行／45 檔**；test LOC **62,099**；
 > coverage **99.08% line（25,439/25,676）／files＝44**；lcov `DA:0` **237 行／15 檔**（0 A 類、0 未裁定；裁定窮盡，不宣稱清零）。
 > **`#174` 日期戳勘誤（2026-12-14）**：本檔所有 `2026-12-05` 輪次戳已全改為 `2026-12-14`（git author date 佐證）；歷史數字與 CI run id 不動。詳見 `inventory/MAINTENANCE_LOG.md` `#174`。
+> **`#175` SHA 參照對齊（2026-12-14）**：`bd30d9b` 個 Gmail 改寫後本檔 commit SHA 參照已全數對齊至改寫後雜湊（`git filter-repo --mailmap`；246 commits 重雜湊；詳見 `inventory/MAINTENANCE_LOG.md` `#175`）；`ca2ce29`／`f31c03f` 不變。
 > 上一現值參考（2026-12-13 第二十輪，保留不動）：`bun test` **736 pass／0 fail／2,338,804 expects／15 檔**；src **37,795 行／45 檔**；coverage **98.09% line（25,143/25,632）／97.89% function（1,395/1,425）／files＝44**；DA:0 **489／20**。
 > 權威總覽見 [`docs/EXHAUSTIVE_INVENTORY.md`](./EXHAUSTIVE_INVENTORY.md) 統計總覽與 §H；盤點主體 §A–§I 同頁；
 > `#152` 明細見 [`inventory/G_PHASE178_CHANGES.md`](./inventory/G_PHASE178_CHANGES.md)「變更 152」段、`README.md`
