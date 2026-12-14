@@ -191,3 +191,10 @@
 - **`server/tests/protocol_inventory.test.ts:968` 含 U+200B（ZERO WIDTH SPACE）**：註解 `ont␣o`（「onto」中混入不可見字元）——隱寫掃描發現、**已移除**（非字串、非語意；非方向控制符，無 Trojan Source 風險；惟不可見字元不應入庫）。修復後**全 repo 文字檔 0 隱寫字元**。
 - **docs 引用 commit SHA 全量核對（112 筆含 a–f 者）**：104 筆存在於 git 歷史；8 筆假陽性（2 probe packet bytes／4 GitHub action 釘選 SHA／1 md5／1 文件明記之未推送暫存 commit `da46cb3`）——**0 缺失引用**。
 - **其餘新角度全綠**：md 現行值跨檔一致（`#168` 口徑）、md 表格 pipe 審計 0 偏差（2 筆 `\|` 刻意轉義假陽性）、35 md 檔 0 orphan、`git check-ignore` 0 矛盾、npm registry 對照（`iconv-lite` 0.7.3＝latest 無可升；`typescript` 7.1.1-rc 刻意釘選超前 stable）；測試執行不污染 repo（`coverage/` 驗後即刪）。
+
+### F-20. `#171` 第二十一輪（2026-12-05）
+
+- **fresh clone 可重現性驗證（新角度，全綠）**：本地 `git clone --no-hardlinks`（HEAD `7d1ff40`）→ `git fsck` exit 0 → 142 檔 → `bun install` → `tsc --noEmit` 0 錯誤 → `bun test` **850 pass／2,339,686 expects／15 檔**（157.5 s）→ `git status` 乾淨——倉庫從提交狀態完整自足。
+- **追蹤檔 141→142 漂移（新發現並修復）**：`TRACKED_ASSETS.md` 入庫使總數 141→142；`TRACKED_ASSETS.md`／`SUMMARY.md`／README／`EXHAUSTIVE_INVENTORY.md` 現況口徑全數同步為 142（歷史當時值保留）；fresh clone 覆驗 142/142 全 mode `100644`、0 零位元組、0 執行位元。
+- **絕對路徑／個資掃描**：tracked 檔 0 真命中（`docs/inventory/G_PHASE178_CHANGES.md:1256` 為描述掃描本身之假陽性）；**git 歷史含 1 筆個人 Gmail**（`bd30d9b`，`chuicb <kaokaocc@gmail.com>`）——**未擅自改寫歷史**；建議使用者以 `git filter-repo --mailmap` 將 `kaokaocc@gmail.com` 換成 GitHub noreply（`364932275+chuicb@users.noreply.github.com`）並 force push（**破壞性，需使用者明確指示**；GitHub 亦可能快取舊 commit 連結）。
+- **觀察（非缺陷）**：`CA.exe.c` 含官方伺服器 IP `203.141.248.38`（隨官方客戶端散布之公開資料；本專案不連線使用）；`f31c03f` noreply ID `314798627+chuccb` 與現行 ID 不同（非個資）。

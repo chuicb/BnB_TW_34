@@ -810,3 +810,25 @@
 
 - **變更**：`server/tests/protocol_inventory.test.ts`（註解 1 字元移除）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）、`docs/inventory/F_CONCERNS_RESOLVED.md`（F-19）、README／server README（`#170` 現況段）。
 - **CI**：run `49286329372` **success**（HEAD `fc1e002`，2m36s created→updated；type-check strict＋850 tests 全綠）。
+- **CI 續（#170 收尾時補記）**：docs-only 回填 commit `cb0f6b0` → run `49286832235` **cancelled**（`ci.yml` concurrency `cancel-in-progress`，被緊接的修正 push `7d1ff40` 取代，**非測試失敗**）；erratum push `7d1ff40` → run `49286844510` **success**。#170 於 `7d1ff40` 正式閉環。
+
+## 文件維護紀錄（2026-12-05 `#171` — 第二十一輪：fresh-clone 可重現性驗證（全綠）＋追蹤檔 141→142 漂移勘誤＋git 歷史個資疑慮記錄（零行為變更））
+
+**使用者指示（第二十一次）**：「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分；竭盡所能把它們全都徹底弄清楚並仔細實作完整；完畢後再確認是否真的完整且無誤無疑慮並做整理。」
+
+**本輪方法（全新實跑；新角度）**：以**全新 fresh clone** 驗證「倉庫從提交狀態完整自足」——本地 `git clone --no-hardlinks` → 檢核 → `bun install` → typecheck → 全量測試；並掃描絕對路徑／個人資訊、核對追蹤檔數量。**src／tests／二進位零變更。**
+
+| 類別 | 掃描／查核（新角度） | 結果 |
+|---|---|---|
+| 缺失未實作／有疑慮 | **fresh clone 可重現性**（HEAD `7d1ff40`，`--no-hardlinks`） | clone → `git fsck` exit **0** → `git ls-files` **142 檔** → `bun install`（8 packages）→ `tsc --noEmit` **0 錯誤** → `bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（157.5 s）→ `git status` 乾淨——**倉庫完整自足、可重現** |
+| 未知 | **tracked 檔絕對路徑／個資掃描**（`/home/user`、`/Users/`、`C:\Users`、`/mnt/`、常見個人 email 網域） | **0 真命中**（唯一命中為 `docs/inventory/G_PHASE178_CHANGES.md:1256` 描述本掃描本身之文字——假陽性）；惟 **git 歷史含 1 筆個人 Gmail**：`bd30d9b`（2026-12-10，`chuicb <kaokaocc@gmail.com>`，master 端 docs commit，shallow 邊界經 merge 入本分支，非本分支產物）——**不擅自改寫歷史**（破壞性；且須使用者明示）；`f31c03f` Initial commit 之 noreply `314798627+chuccb@users.noreply.github.com`（ID 與現行 `364932275+chuicb@…` 不同——疑為另一帳號或 typo，惟 noreply 非個資）；`arena-agent@localhost` 為 Arena 工作階段 commit（2026-12-12 ×3，`137974d`／`d126ad3`／`772668d`）——本工作階段 commit 皆以 chuicb GitHub noreply 入庫 |
+| 有疑慮 | **追蹤檔數量漂移**（`TRACKED_ASSETS.md` 入庫 → 141→**142**） | **新發現並修復**：`TRACKED_ASSETS.md` 本文、`SUMMARY.md` 覆核列、README 稽核與盤點／`#169` 現況段、`EXHAUSTIVE_INVENTORY.md` 兩處索引、README `.gitattributes` 條目——現況口徑同步為 142（含「本檔入庫」說明）；歷史區段之 141 當時值**不改寫**；`#171` fresh clone 覆驗 **142/142**（全 mode `100644`、0 零位元組、0 執行位元） |
+| 觀察（非缺陷） | `CA.exe.c` 含官方遊戲伺服器 IP `203.141.248.38`（`CA.exe.c:540592/540596/540600` `sub_436BE0`；`540808` `gethostbyname`） | 隨官方客戶端散布之**公開**官方營運位址；本專案**不連線、不使用**（連線由 `multisvr.ssd`／runtime config 驅動）；`CA.exe.c` 為反編譯參考，不修改——僅記錄 |
+| 觀察（非缺陷） | npm registry 對照（允許清單） | `iconv-lite` latest＝**0.7.3**（現行依賴已是最新）；`typescript` latest＝7.0.2 stable——本倉庫刻意釘選 **7.1.1-rc**（CI 全綠），**不降級** |
+| 未知 | **機器掃描複核（本輪全新重跑）** | 全綠：`TODO/FIXME/XXX/HACK` **0 真命中**（唯一命中 `tests/protocol_inventory.test.ts:139` 為註解中 `0xXXXX` 之 `XXXX`）；`as any` **0 真命中**（3 命中全為 `protocol_inventory.test.ts` 之自掃描器樣式表＋自測驗證字串）；`@ts-ignore/@ts-nocheck` **0 真命中**（4 命中同為自掃描器字串）；裸空 `catch {}` **0**；隱寫 Unicode（Python 全軌掃，tracked 可解碼文字）**0**；CR 位元組 **0**（tracked `.md/.ts/.sql/.yml/.json`）；md 相對連結＋同頁錨點 **0 斷鏈**（35 md；402 個候選連結；8 個皆 code-span 內 C 式偽呼叫/欄位標注「假陽性」`[+188](0=min,1=max)` 類，口徑同 `docs/inventory/G_PHASE178_CHANGES.md:435/937` 已記載；25 條同頁錨點全解析）；`git check-ignore` 追蹤檔 **0 命中**；md 表格 pipe 審計（剝 inline code、`\|` 轉義）**0 偏差**。方法與 `#170` 相同，但連結口徑為全新重跑（402 候選；`#170` 記 392 條——計數口徑不同，**皆 0 斷鏈**） |
+
+**驗證（全新實跑，雙軌分開記錄）**：① **fresh clone**（`--no-hardlinks`，HEAD `7d1ff40`）：`bun install`（8 packages）→ `tsc --noEmit` 0 錯誤 → `bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（157.5 s）→ `git status` 乾淨（未裝 coverage）；② **本 repo**（docs-only 差異）重新實跑 `bun test --coverage --coverage-reporter=lcov`：**850 pass**（159.3 s）、lcov **99.08%（25,439/25,676）／files＝44／DA:0 237／15 檔**（`server.ts` 45；`packArchive.ts` 18／`packSubformats.ts` 16／`makeMultisvr.ts` 36／`smokeProbe.ts` 40／`udp.ts` 40）——與 `#168` 定案現值**完全一致**（`#166` 曾記 236／server.ts 44，當時值保留；`#170` 未重裝 lcov）——`coverage/` 驗後即刪。**不是**兩軌各跑 coverage：fresh clone 僅跑全量測試，主 repo 跑 coverage。fresh clone 目錄已刪除。
+
+- **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證；Docker daemon 未實跑；無 LICENSE；官方營運資料為重建/示範；**git 歷史個 Gmail 未更動**——修復需使用者明確指示（`git filter-repo --mailmap` 換成 noreply＋force push），本輪僅記錄與建議；noreply 身分無個資疑慮。
+- **變更**：`docs/inventory/TRACKED_ASSETS.md`（A 段註＋生成方式註）、`docs/inventory/SUMMARY.md`（覆核列）、`README.md`（現況 `#171` 段＋兩處 142 口徑＋`.gitattributes` 條目註）、`docs/EXHAUSTIVE_INVENTORY.md`（索引兩處 141→142 註）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**新增 `F-20`**）、`server/README.md`（`#171` fresh-clone 段落）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）。**src／tests／二進位零變更**。
+- **CI**：commit → 推送後回填 run id。

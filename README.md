@@ -243,6 +243,17 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **誠實聲明**：本輪**仍未在真實 Windows CA.exe 上點按驗證**；正確性依據為二進位逐行對照＋協定級 e2e。請在真實客戶端確認進入大廳後該 no-button 對話框消失；Docker 未實跑；無 LICENSE；官方營運資料仍為重建/示範。另：工作樹既有文件戳值 `2,331,598 expects` 與本次實跑 `2,337,544` 相差不一致，本輪僅確認當前全綠；未將該落差歸因於本次修復（本次程式改動本身只新增十餘個斷言）。
 - **變更**：`server/src/handlers/login.ts`、`server/tests/e2e_server.test.ts`、`docs/packets/05_SC_CONNECT_AND_COMMON.md`、`docs/packets/06_SC_LOBBY_ROOM_GAME.md`、README/server README/`MAINTENANCE_LOG.md`。**2026-12-13 已併第十五輪一併以 `c753996` 入庫並推送；CI run `49108394024` success**。
 
+## 現況（2026-12-05，`#171` 第二十一輪：fresh-clone 可重現性驗證通過＋git 歷史隱私疑慮記錄）
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-20`）。
+
+- **Fresh clone 可重現性（本輪中心驗證）**：以本地路徑全新 `git clone`（`--no-hardlinks`，HEAD `7d1ff40`）→ `git fsck` exit 0 → `bun install` → `tsc --noEmit` **0 錯誤** → `bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（157.5 s）→ `git status` 乾淨——**倉庫從提交狀態完整自足**（不需任何本機未提交物）。
+- **追蹤檔數量漂移勘誤**：`TRACKED_ASSETS.md` 入庫使追蹤檔 **141→142**；現況口徑已全數同步（`SUMMARY.md` 覆核列、README 稽核與盤點、`EXHAUSTIVE_INVENTORY`、本檔）；`#171` fresh clone 覆驗 **142/142** 全 mode `100644`、0 零位元組、0 執行位元。
+- **絕對路徑／個資掃描**：tracked 檔僅 1 命中（`docs/inventory/G_PHASE178_CHANGES.md` 描述本掃描本身之假陽性）；**git 歷史含 1 筆個人 Gmail**（`bd30d9b`，`kaokaocc@gmail.com`）——**不擅自改寫歷史**（破壞性操作）；建議使用者自行評估以 `git filter-repo`＋mailmap 換成 GitHub noreply（詳見 `F-20`）。GitHub noreply 身分（`364932275+chuicb@…`）無個資；本工作階段 commit 皆以該 noreply 身分入庫。
+- **觀察（非缺陷）**：`CA.exe.c:540592/540596/540600/540808` 有官方遊戲伺服器 IP `203.141.248.38`（`gethostbyname`）——隨官方客戶端散布之公開資料；本專案不連線、不使用（連線由 `multisvr.ssd`／runtime config 驅動）；不修改 `CA.exe.c`。
+- **npm registry 對照**：`iconv-lite` latest＝**0.7.3**；`typescript` **7.1.1-rc** 為刻意釘選（超前 stable 7.0.2）——不降級。
+- **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證；Docker daemon 未實跑；無 LICENSE。
+
 ## 現況（2026-12-05，`#170` 第二十輪：隱寫 Unicode／docs commit-SHA 存在性等新角度掃描）
 
 > 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-19`）。
@@ -258,7 +269,7 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 
 - **新角度**：先前文件核對只證明「文件提到的檔案存在」——本輪反向證明「**追蹤的 141 個檔案各自是什麼**」。
 - **零引用官方二進位用途裁定**（`DWK.dll`／`Mss32.dll`／`NDA.dll`／`NPA.dll`／`WFC.exe`／`dbghelp.dll`／`ijl15.dll`／`mssogg.asi`，先前全庫 0 提及）：以 PE 版本資源字串（`strings -e l`）＋`CA.exe.c` 交叉引用逐一裁定——`Mss32.dll`＝Miles Sound System 7.0s ©1991-2006 RAD Game Tools、`ijl15.dll`＝Intel JPEG Library ©1998-2001 Intel、`dbghelp.dll`＝Microsoft Corporation；`DWK.dll`（`InstallDWK`/`UninstallDWK` 間接關聯）／`NDA.dll`／`NPA.dll`／`WFC.exe`／`mssogg.asi`【推定】／`Patcher.exe` **無足夠證據，明確標「不臆測」**。其餘低引用檔亦完成裁定（`nmco3.dll`／`NMCOSrv.exe`＝Nexon Messenger ©2004、`NewPatcher.exe`＝Nexon Game Launcher `NGLC_Nexon` ©2005、`GameGuard.des`＝INCA GameGuard 2000-2008、`binkw32.dll`＝Bink 1.5J ©1994-2002 RAD Game Tools、`nm.bik`＝開場 Bink 影片、`CharTE`／`EmoTE`／`Fx`／`Cx*.fft`／`.ssd` 皆有 `CA.exe.c` 交叉證據）。完整 39 根目錄檔案用途＋SHA-256 清單見 [`docs/inventory/TRACKED_ASSETS.md`](docs/inventory/TRACKED_ASSETS.md)；`Fx.idd.zip` `testzip()` 完整性 **PASS**；`Fx.idd` 113,797,734 B。
-- **`.gitattributes` 缺口修復**：`*.sql`／`*.example`／`.dockerignore` 三類追蹤檔案先前未宣告 `text eol=lf`（Windows `core.autocrlf=true` 檢出可能引入 CRLF，`.env.example` 值尾 `\r` 有真實解析風險）——已補齊；141 檔全數被規則涵蓋；repo 內文字檔 0 CR 位元組。
+- **`.gitattributes` 缺口修復**：`*.sql`／`*.example`／`.dockerignore` 三類追蹤檔案先前未宣告 `text eol=lf`（Windows `core.autocrlf=true` 檢出可能引入 CRLF，`.env.example` 值尾 `\r` 有真實解析風險）——已補齊；141 檔全數被規則涵蓋（`#171` fresh clone 覆驗 142 檔——涵蓋本檔）；repo 內文字檔 0 CR 位元組。
 - **README 目錄結構勘誤**：`Map/*` 原列為追蹤資產但 **0 個 Map 檔入庫**——已改註明「不入庫」（官方客戶端自備；`Fx.idd.zip` 內含 `Fx.idd`）。
 - **現行值文件勘誤**：`FINAL_AUDIT_REPORT.md`／`docs/AUDIT_LOG.md` 兩處「現行值（2026-12-13 第二十輪）」降級為「上一現值參考（保留不動）」並置入 `#168` 現行值；README 快速開始 `bun test` 736→**850 pass／2,339,686 expects**（`#168` 現行值）。
 - **驗證（全新實跑）**：見 `docs/inventory/MAINTENANCE_LOG.md` `#169` 條目（本輪 src／tests **零變更**）。
@@ -320,6 +331,6 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - `docs/SERVER_AUDIT.md`：逐項追蹤主體（Phase 166–177，38 項審查清單）。
 - `docs/AUDIT_LOG.md`：逐輪稽核紀錄彙編（`#79`–`#152`，本索引＋`docs/audit/` 四個分檔 §A／§B／§C／§D，最新在各節最上）。
 - `docs/packets/`：協定規格分冊（`00_INDEX`–`10_PACK_ARCHIVE_AND_ASSETS`），含覆蓋率稽核與型別清單。
-- `docs/inventory/TRACKED_ASSETS.md`：141 個追蹤檔案之用途裁定（含根目錄官方二進位之零引用檔逐一佐證、完整 SHA-256、尺寸核對、不臆測清單）。
+- `docs/inventory/TRACKED_ASSETS.md`：142 個追蹤檔案之用途裁定（含根目錄官方二進位之零引用檔逐一佐證、完整 SHA-256、尺寸核對、不臆測清單）。
 - 歷次逐輪數值（測試數／coverage／冒煙／CI run）以 `docs/inventory/H_REVERIFICATION.md` §H 與 `docs/AUDIT_LOG.md`
   各輪紀錄為權威；本 README 僅保留現行值。

@@ -14,7 +14,7 @@
 > - **本文件結構**（2026-12-12 拆分為本索引＋ `docs/inventory/` 13 個分檔）：
 >   - 現行值速覽與更新紀錄 → [`inventory/MAINTENANCE_LOG.md`](./inventory/MAINTENANCE_LOG.md)（`#147`–`#152`，最新在上方）
 >   - 歷史沿革（2026-12-10 原始盤點背景）→ [`inventory/HISTORY.md`](./inventory/HISTORY.md)
->   - 追蹤檔案用途盤點（141 檔逐一裁定＋根目錄官方資產 SHA-256；`#169` 新增）→ [`inventory/TRACKED_ASSETS.md`](./inventory/TRACKED_ASSETS.md)
+>   - 追蹤檔案用途盤點（141 檔逐一裁定＋根目錄官方資產 SHA-256；本檔入庫後 142 檔；`#169` 新增）→ [`inventory/TRACKED_ASSETS.md`](./inventory/TRACKED_ASSETS.md)
 >   - 統計總覽 → [`inventory/SUMMARY.md`](./inventory/SUMMARY.md)
 >   - 盤點分類 → §A（靜默 NO-OP）＝[`inventory/A_NOOP_OPCODES.md`](./inventory/A_NOOP_OPCODES.md)／§B（文件列但不發送）
 >     ＝[`inventory/B_SC_NOT_SENT.md`](./inventory/B_SC_NOT_SENT.md)／§C（缺失／刻意）
@@ -32,7 +32,7 @@
 
 - [文件維護紀錄（`#147`–`#152`，最新在上方）](./inventory/MAINTENANCE_LOG.md)
 - [歷史沿革（2026-12-10 原始盤點背景）](./inventory/HISTORY.md)
-- [追蹤檔案用途盤點（141 檔逐一裁定＋根目錄官方資產 SHA-256）](./inventory/TRACKED_ASSETS.md)
+- [追蹤檔案用途盤點（141 檔逐一裁定＋根目錄官方資產 SHA-256；本檔入庫後 142 檔）](./inventory/TRACKED_ASSETS.md)
 - [統計總覽](./inventory/SUMMARY.md)
 - [A. 靜默 NO-OP 之 C→S opcode（33 個）— 全部有文件或註解理由](./inventory/A_NOOP_OPCODES.md)
 - [B. 文件有列、伺服器刻意不發送之 S→C opcode（127 個）](./inventory/B_SC_NOT_SENT.md)
