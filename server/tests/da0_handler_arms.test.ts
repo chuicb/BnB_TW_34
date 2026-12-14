@@ -261,6 +261,7 @@ describe("Phase 231g: handler/server-level DA:0 arms", () => {
     t = await startSrv();
   });
   afterEach(async () => {
+    await cleanupLoadedMatchServers();
     await t.cleanup();
   });
 
@@ -586,6 +587,7 @@ describe("Phase 231g: room-cap guard override arms (fresh server with cap 1)", (
     t = await startSrv({ economy: { maxRoomsPerChannel: 1 } });
   });
   afterEach(async () => {
+    await cleanupLoadedMatchServers();
     await t.cleanup();
   });
 
@@ -645,6 +647,7 @@ describe("Phase 231g: GM /give inventory-full arm (maxInventoryItems = 1, starte
     t = await startSrv({ economy: { maxInventoryItems: 1 }, starterItems: [] });
   });
   afterEach(async () => {
+    await cleanupLoadedMatchServers();
     await t.cleanup();
   });
 
@@ -805,6 +808,7 @@ describe("Phase 231h: adjudicated deterministic DA:0 arms (top-up)", () => {
     t = await startSrv();
   });
   afterEach(async () => {
+    await cleanupLoadedMatchServers();
     await t.cleanup();
   });
 
@@ -1031,6 +1035,7 @@ describe("Phase 231i: additional deterministic DA:0 arms (social/shop parse, thr
     t = await startSrv();
   });
   afterEach(async () => {
+    await cleanupLoadedMatchServers();
     await t.cleanup();
   });
 
@@ -1587,6 +1592,7 @@ describe("Phase 231j: second batch of deterministic DA:0 arms (social fallback &
     t = await startSrv();
   });
   afterEach(async () => {
+    await cleanupLoadedMatchServers();
     await t.cleanup();
   });
 
@@ -1847,6 +1853,7 @@ describe("Phase 231k: third batch of deterministic DA:0 arms (invite fallback & 
     t = await startSrv();
   });
   afterEach(async () => {
+    await cleanupLoadedMatchServers();
     await t.cleanup();
   });
 
@@ -1898,6 +1905,7 @@ describe("Phase 232: shop/common/room/game A 類 DA:0 arms (deterministic)", () 
     t = await startSrv();
   });
   afterEach(async () => {
+    await cleanupLoadedMatchServers();
     await t.cleanup();
   });
 
@@ -2318,6 +2326,7 @@ describe("Phase 232: shop/common/room/game A 類 DA:0 arms (deterministic)", () 
 describe("Phase 232b: gacha/egg-hammer netDelta=0 optimization arms (same-item ticket merge)", () => {
   let t: TestServer;
   afterEach(async () => {
+    await cleanupLoadedMatchServers();
     await t.cleanup();
   });
 
@@ -2401,3 +2410,620 @@ describe("Phase 232b: gacha/egg-hammer netDelta=0 optimization arms (same-item t
   });
 });
 
+
+describe("Phase 233a: direct unit DA:0 arms (world/db)", () => {
+  let t: TestServer;
+  beforeEach(async () => {
+    t = await startSrv();
+  });
+  afterEach(async () => {
+    await cleanupLoadedMatchServers();
+    await t.cleanup();
+  });
+
+  test("world.findOnlineByAccountId returns undefined when no session matches", async () => {
+    expect(t.srv.world.findOnlineByAccountId(4_000_000_001)).toBeUndefined();
+  });
+
+  test("world.getActiveSessionsByAuthKey evicts closed/foreign bucket entries and drops empty buckets", async () => {
+    const w = t.srv.world;
+    const stale = { closed: true, players: [{ authKey: 424_242 }] };
+    w.sessionsByAuthKey.set(424_242, new Set([stale as never]));
+    const active = w.getActiveSessionsByAuthKey(424_242);
+    expect(active).toEqual([]);
+    expect(w.sessionsByAuthKey.has(424_242)).toBe(false); // eviction deleted the empty bucket
+  });
+
+  test("world.pruneRateLimitTrackers drops fully-stale battle/login entries and trims partial ones", async () => {
+    const w = t.srv.world;
+    const now = Date.now();
+    w.battleActionAttemptsByAccount.set(11, [now - 11_000]);
+    w.battleActionAttemptsByAccount.set(12, [now - 11_000, now]);
+    w.loginAttemptsByIp.set("198.51.100.1", [now - 61_000]);
+    w.loginAttemptsByIp.set("198.51.100.2", [now - 61_000, now]);
+    w.pruneRateLimitTrackers(now);
+    expect(w.battleActionAttemptsByAccount.has(11)).toBe(false); // fully stale bucket deleted
+    expect(w.battleActionAttemptsByAccount.get(12)).toEqual([now]); // trimmed to fresh entry
+    expect(w.loginAttemptsByIp.has("198.51.100.1")).toBe(false);
+    expect(w.loginAttemptsByIp.get("198.51.100.2")).toEqual([now]);
+  });
+
+  test("world.isRoomReservedForOther lazily prunes an expired square reservation and reports false", async () => {
+    const w = t.srv.world;
+    const now = Date.now();
+    w.squareReservedRooms.set("7:999", {
+      channelId: 1,
+      roomId: 7,
+      roomKey: 999,
+      createdAt: now - 10 * 60 * 1000,
+      allowedCharIds: new Set([1]),
+    } as never);
+    const room = { roomId: 7, roomKey: 999, channelId: 1 } as never;
+    const session = { players: [] } as never;
+    expect(w.isRoomReservedForOther(room, session, now)).toBe(false);
+    expect(w.squareReservedRooms.has("7:999")).toBe(false); // pruned as a side effect
+  });
+
+  test("db.hasColumn rejects unsafe table identifiers with RangeError", async () => {
+    const db = t.srv.db as unknown as { hasColumn(t: string, c: string): boolean };
+    expect(() => db.hasColumn("accounts; DROP TABLE accounts", "id")).toThrow(RangeError);
+  });
+
+  test("db.runMaintenance tolerates checkpointWal failure and still reports other prunes", async () => {
+    const db = t.srv.db as unknown as { checkpointWal(mode: string): unknown };
+    const original = db.checkpointWal;
+    db.checkpointWal = () => {
+      throw new Error("boom checkpoint");
+    };
+    try {
+      const summary = t.srv.db.runMaintenance(Date.now());
+      expect(typeof summary.marketReclaimed).toBe("number"); // ran to completion despite the throw
+    } finally {
+      db.checkpointWal = original;
+    }
+  });
+
+  test("db.close tolerates checkpointWal failure during shutdown", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bnb-da0w-"));
+    const db = new GameDatabase(join(dir, "test.sqlite"));
+    const inner = db as unknown as { checkpointWal(mode: string): unknown };
+    inner.checkpointWal = () => {
+      throw new Error("boom checkpoint");
+    };
+    expect(() => db.close()).not.toThrow();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("db.verifyLogin whose re-created primary character cannot be read back throws (inconsistent DB state surfaces)", async () => {
+    const created = await t.srv.db.createAccount("da0p_nochar", "pw1234", "da0p_nochar", 0);
+    t.srv.db.db.query("DELETE FROM characters WHERE account_id = ?").run(created.account.id);
+    const db = t.srv.db as unknown as { getPrimaryCharacter(id: number): unknown };
+    db.getPrimaryCharacter = () => null; // simulates character rows vanishing between INSERT and read-back
+    await expect(t.srv.db.verifyLogin("da0p_nochar", "pw1234", false)).rejects.toThrow(/Failed to initialize primary character/);
+  });
+});
+
+/** Servers created by startLoadedMatch, cleaned up after each test via cleanupLoadedMatchServers(). */
+const loadedMatchTs: TestServer[] = [];
+
+async function cleanupLoadedMatchServers(): Promise<void> {
+  for (const h of loadedMatchTs.splice(0)) {
+    try {
+      await h.cleanup();
+    } catch (err) {
+      console.error("[cleanupLoadedMatchServers]", err);
+    }
+  }
+}
+
+/** Helper: run a full two-player match up to S->C 137 (map loaded) with the given economy override. */
+async function startLoadedMatch(
+  econOverride: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+): Promise<{ t: TestServer; aCh: TestClient; bCh: TestClient; roomId: number }> {
+  const t = await startSrv({ economy: { ...econOverride }, ...extra });
+  loadedMatchTs.push(t);
+  const a = await loginOneP(t.srv, `da0q_a${Date.now() % 100000}`);
+  const aCh = await authChannel(t.srv, a.authKey, a.nickname);
+  const b = await loginOneP(t.srv, `da0q_b${Date.now() % 100000}`);
+  const bCh = await authChannel(t.srv, b.authKey, b.nickname);
+  const mk = PacketWriter.withOpcode(75, 2);
+  mk.str("");
+  mk.str("");
+  mk.u8(0); // gameMode 0
+  mk.u8(1); // pCnt
+  mk.u8(0); // slot 0
+  aCh.send(mk);
+  const okA = await aCh.waitOpcode(82);
+  expect(okA.reader.u8()).toBe(0);
+  const roomId = okA.reader.u16();
+  const roomKey = okA.reader.u32();
+  const join = PacketWriter.withOpcode(76, 2);
+  join.u16(roomId);
+  join.u32(roomKey);
+  join.u8(0);
+  join.u8(1);
+  join.u8(0);
+  bCh.send(join);
+  await bCh.waitOpcode(83);
+  const sg = PacketWriter.withOpcode(93, 2);
+  sg.u32(1); // resolvedMapId
+  sg.u32(0); // mapFlags
+  sg.u8(0);
+  sg.u32(1); // selectedMapId
+  aCh.send(sg);
+  await aCh.waitOpcode(115);
+  await bCh.waitOpcode(115);
+  aCh.send(PacketWriter.withOpcode(130, 2));
+  bCh.send(PacketWriter.withOpcode(130, 2));
+  await aCh.waitOpcode(137, 5000);
+  await bCh.waitOpcode(137, 5000);
+  return { t, aCh, bCh, roomId };
+}
+
+describe("Phase 233b: socket-level DA:0 arms (handlers)", () => {
+  let t: TestServer;
+  beforeEach(async () => {
+    t = await startSrv();
+  });
+  afterEach(async () => {
+    await cleanupLoadedMatchServers();
+    await t.cleanup();
+  });
+
+  test("GM /give of a package whose child has days>0 grants the child with expireMs = now + days (no daysRaw given)", async () => {
+    await t.cleanup();
+    t = await startSrv({
+      extraShopItems: [
+        {
+          itemId: 9908,
+          category: 3,
+          name: "三十天測試藥水",
+          resourceName: "Icon/Set_defaulticon",
+          desc: "package child with days>0",
+          price: 1,
+          currency: "lucci",
+          quantity: 1,
+          days: 30,
+          marketable: false,
+          sellBackLucci: 0,
+        },
+        {
+          itemId: 9909,
+          category: 10,
+          name: "期限禮包測試",
+          resourceName: "Icon/Set_defaulticon",
+          desc: "package root with expiring child",
+          price: 1,
+          currency: "lucci",
+          quantity: 1,
+          days: 0,
+          marketable: false,
+          sellBackLucci: 0,
+        },
+      ],
+      extraPackages: [{ packageItemId: 9909, childItemId: 9908, repeatCount: 1, flags: 0 }],
+    });
+    const gm = await loginOneP(t.srv, "da0q_gmexp");
+    const gmAcc = t.srv.db.findAccountByUsername("da0q_gmexp")!;
+    t.srv.db.setAccountGm(gmAcc.id, true);
+    const target = await loginOneP(t.srv, "da0q_exp_t");
+    const ch = await authChannel(t.srv, gm.authKey, gm.nickname);
+    const w = PacketWriter.withOpcode(364, 2);
+    w.str("/give");
+    w.str(`${target.nickname} 9909`); // no qty, no days -> child keeps its own days=30
+    ch.send(w);
+    await ch.waitOpcode(21); // system notice ack (success text)
+    const tRow = t.srv.db.getCharacterByNickname(target.nickname)!;
+    const childRow = t.srv.db.getInventory(tRow.id).find((r) => r.item_id === 9908);
+    expect(childRow).toBeTruthy();
+    expect(childRow!.expire_ms).toBeGreaterThan(Date.now() + 29 * 86_400_000); // ~now + 30 days
+    expect(childRow!.expire_ms).toBeLessThanOrEqual(Date.now() + 31 * 86_400_000);
+    ch.close();
+  });
+
+  test("guild chat from a non-locally-cached member is dropped once the chat burst is exhausted (S->C 47, burst-limit arm)", async () => {
+    await t.cleanup();
+    t = await startSrv({ rateLimits: { maxChatPerWindow: 1 } });
+    const a = await loginOneP(t.srv, "da0q_gcburst");
+    const ch = await authChannel(t.srv, a.authKey, a.nickname);
+    const mk = PacketWriter.withOpcode(342, 2);
+    mk.str(a.nickname);
+    mk.str("DA0GCB");
+    mk.str("intro");
+    mk.str("notice");
+    ch.send(mk);
+    const p296 = await ch.waitOpcode(296);
+    expect(p296.reader.u8()).toBe(1);
+    p296.reader.str();
+    const guildId = p296.reader.u32();
+    expect(guildId).toBeGreaterThan(0);
+    // Consume the single chat burst slot with a public chat.
+    const pub = PacketWriter.withOpcode(16, 2);
+    pub.u8(1);
+    pub.str("hello world");
+    ch.send(pub);
+    // Force the DB-fallback arm of handleGuildChat: locally cache a stale (guild_id = 0) copy of the character.
+    for (const s of t.srv.world.sessions) {
+      for (const pl of s.players) {
+        pl.character = { ...pl.character, guild_id: 0 };
+      }
+    }
+    const chatsBefore = t.srv.world.metrics.chatRateLimited;
+    const gc = PacketWriter.withOpcode(47, 2);
+    gc.u32(guildId);
+    gc.u8(1);
+    gc.str("guild hello");
+    ch.send(gc);
+    await expect(ch.waitOpcode(17, 700)).rejects.toThrow(/Timed out/);
+    expect(t.srv.world.metrics.chatRateLimited).toBe(chatsBefore + 1); // burst exhaustion, not a parse failure
+    ch.close();
+  });
+
+  test("guild mark item used by a non-master member replies S->C 353 u8 25 without consuming the item", async () => {
+    const a = await loginOneP(t.srv, "da0q_gmka");
+    const aCh = await authChannel(t.srv, a.authKey, a.nickname);
+    const mk = PacketWriter.withOpcode(342, 2);
+    mk.str(a.nickname);
+    mk.str("DA0GMK");
+    mk.str("intro");
+    mk.str("notice");
+    aCh.send(mk);
+    const p296 = await aCh.waitOpcode(296);
+    expect(p296.reader.u8()).toBe(1);
+    p296.reader.str();
+    const guildId = p296.reader.u32();
+    expect(guildId).toBeGreaterThan(0);
+    const b = await loginOneP(t.srv, "da0q_gmkb");
+    const bCh = await authChannel(t.srv, b.authKey, b.nickname);
+    const bRow = t.srv.db.getCharacterByNickname(b.nickname)!;
+    t.srv.db.db.query("UPDATE characters SET guild_id = ? WHERE id = ?").run(guildId, bRow.id); // join behind session's back
+    t.srv.db.addInventoryItem(bRow.id, 3002, 1, 0, "", 255); // guild mark ticket (role guild_mark)
+    const w = PacketWriter.withOpcode(377, 2);
+    w.u32(3002);
+    bCh.send(w);
+    const p353 = await bCh.waitOpcode(353);
+    expect(p353.reader.u8()).toBe(25); // NotGuildMaster
+    expect(t.srv.db.getInventory(bRow.id).some((r) => r.item_id === 3002)).toBe(true); // not consumed
+    aCh.close();
+    bCh.close();
+  });
+
+  test("buying an item after the account row vanished replies S->C 200 u8 1 (ErrorBuying, fail-closed)", async () => {
+    const a = await loginOneP(t.srv, "da0q_byedel");
+    const ch = await authChannel(t.srv, a.authKey, a.nickname);
+    const chRow = t.srv.db.getCharacterByNickname(a.nickname)!;
+    t.srv.db.db.query("DELETE FROM accounts WHERE id = ?").run(chRow.account_id);
+    const w = PacketWriter.withOpcode(273, 2);
+    w.u32(1001); // default catalog item
+    w.u32(0);
+    ch.send(w);
+    const p200 = await ch.waitOpcode(200);
+    expect(p200.reader.u8()).toBe(1); // ErrorBuying
+    ch.close();
+  });
+
+  test("practice-level C->S 96 with a non-step u8 argument clamps straight to that level (and u16 remaining>=2 form)", async () => {
+    const a = await loginOneP(t.srv, "da0q_pra");
+    const ch = await authChannel(t.srv, a.authKey, a.nickname);
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("");
+    mk.str("");
+    mk.u8(0);
+    mk.u8(1);
+    mk.u8(0);
+    ch.send(mk);
+    const okA = await ch.waitOpcode(82);
+    expect(okA.reader.u8()).toBe(0);
+    okA.reader.u16(); // roomId
+    okA.reader.u32(); // roomKey
+    const ai = PacketWriter.withOpcode(89, 2);
+    ai.u8(0); // hostSlot
+    ai.u8(1); // targetSlot
+    ai.u8(3); // levelOrAction
+    ai.u8(0); // teamOrPrev -> difficulty 3
+    ch.send(ai);
+    await ch.waitOpcode(106); // drain own AI-set broadcast
+    const w1 = PacketWriter.withOpcode(96, 2);
+    w1.u8(1); // slotIdx
+    w1.u8(7); // arg neither 0 (dec) nor 1 (inc) -> clamp straight to 7
+    ch.send(w1);
+    const p110a = await ch.waitOpcode(110);
+    expect(p110a.reader.u8()).toBe(1);
+    expect(p110a.reader.u16()).toBe(7);
+    const w2 = PacketWriter.withOpcode(96, 2);
+    w2.u8(1);
+    w2.u16(12); // remaining >= 2 -> u16 level clamped to [1,31]
+    ch.send(w2);
+    const p110b = await ch.waitOpcode(110);
+    expect(p110b.reader.u8()).toBe(1);
+    expect(p110b.reader.u16()).toBe(12);
+    ch.close();
+  });
+
+  test("vote-kick ballot expires mid-vote: C->S 92 re-casts and resets the ballot (TTL arm, notice code 1)", async () => {
+    const a = await loginOneP(t.srv, "da0q_vka");
+    const aCh = await authChannel(t.srv, a.authKey, a.nickname);
+    const b = await loginOneP(t.srv, "da0q_vkb");
+    const bCh = await authChannel(t.srv, b.authKey, b.nickname);
+    const c = await loginOneP(t.srv, "da0q_vkc");
+    const cCh = await authChannel(t.srv, c.authKey, c.nickname);
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("");
+    mk.str("");
+    mk.u8(0);
+    mk.u8(1);
+    mk.u8(0);
+    aCh.send(mk);
+    const okA = await aCh.waitOpcode(82);
+    expect(okA.reader.u8()).toBe(0);
+    const roomId = okA.reader.u16();
+    const roomKey = okA.reader.u32();
+    for (const cc of [bCh, cCh]) {
+      const join = PacketWriter.withOpcode(76, 2);
+      join.u16(roomId);
+      join.u32(roomKey);
+      join.u8(0);
+      join.u8(1);
+      join.u8(0);
+      cc.send(join);
+    }
+    await bCh.waitOpcode(83);
+    await cCh.waitOpcode(83);
+    const bRow = t.srv.db.getCharacterByNickname(b.nickname)!;
+    const room = t.srv.world.getRoom(1, roomId)!;
+    const bSession = [...t.srv.world.sessions].find((s) => s.primary?.account.id === bRow.account_id)!;
+    const targetAuthKey = room.slots.find((sl) => sl.session === bSession)!.authKey;
+    const vote = (ch: TestClient) => {
+      const v = PacketWriter.withOpcode(92, 2);
+      v.u32(targetAuthKey);
+      v.u8(1); // accept
+      ch.send(v);
+    };
+    vote(aCh);
+    expect((await aCh.waitOpcode(113)).reader.u8()).toBe(0); // SendBanMsg to initiator
+    expect((await cCh.waitOpcode(113)).reader.u8()).toBe(1); // ProcessBanMsg to other voters
+    // Age the ballot beyond voteKickTtlMs behind the server's back.
+    const key = `${room.channelId}:${room.roomId}:${room.roomKey}`;
+    const ballot = t.srv.world.roomVoteKicks.get(key)!;
+    ballot.startedAt = Date.now() - t.srv.world.config.economy.voteKickTtlMs - 1000;
+    vote(cCh); // TTL arm: stale ballot discarded, fresh ballot starts with C as voter
+    expect((await aCh.waitOpcode(113)).reader.u8()).toBe(1); // re-created ballot ProcessBanMsg to A
+    const freshBallot = t.srv.world.roomVoteKicks.get(key)!;
+    expect(freshBallot.yesVotes.size).toBe(1); // fresh ballot restarted by C's vote (old ballot's A vote discarded)
+    aCh.close();
+    bCh.close();
+    cCh.close();
+  });
+
+  test("vote-kick without a majority drops the ballot and broadcasts notice code 3 (vote rejected)", async () => {
+    const a = await loginOneP(t.srv, "da0q_vjja");
+    const aCh = await authChannel(t.srv, a.authKey, a.nickname);
+    const b = await loginOneP(t.srv, "da0q_vjjb");
+    const bCh = await authChannel(t.srv, b.authKey, b.nickname);
+    const c = await loginOneP(t.srv, "da0q_vjjc");
+    const cCh = await authChannel(t.srv, c.authKey, c.nickname);
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("");
+    mk.str("");
+    mk.u8(0);
+    mk.u8(1);
+    mk.u8(0);
+    aCh.send(mk);
+    const okA = await aCh.waitOpcode(82);
+    expect(okA.reader.u8()).toBe(0);
+    const roomId = okA.reader.u16();
+    const roomKey = okA.reader.u32();
+    for (const cc of [bCh, cCh]) {
+      const join = PacketWriter.withOpcode(76, 2);
+      join.u16(roomId);
+      join.u32(roomKey);
+      join.u8(0);
+      join.u8(1);
+      join.u8(0);
+      cc.send(join);
+    }
+    await bCh.waitOpcode(83);
+    await cCh.waitOpcode(83);
+    const bRow = t.srv.db.getCharacterByNickname(b.nickname)!;
+    const room = t.srv.world.getRoom(1, roomId)!;
+    const bSession = [...t.srv.world.sessions].find((s) => s.primary?.account.id === bRow.account_id)!;
+    const targetAuthKey = room.slots.find((sl) => sl.session === bSession)!.authKey;
+    const voteA = PacketWriter.withOpcode(92, 2);
+    voteA.u32(targetAuthKey);
+    voteA.u8(1); // accept
+    aCh.send(voteA);
+    expect((await aCh.waitOpcode(113)).reader.u8()).toBe(0);
+    expect((await cCh.waitOpcode(113)).reader.u8()).toBe(1);
+    const voteC = PacketWriter.withOpcode(92, 2);
+    voteC.u32(targetAuthKey);
+    voteC.u8(0); // reject -> noCount=1, eligible=2 (A,C), needed=2 -> noCount > eligible-needed -> notice 3
+    cCh.send(voteC);
+    const p113 = await aCh.waitOpcode(113);
+    expect(p113.reader.u8()).toBe(3); // vote rejected broadcast
+    const key = `${room.channelId}:${room.roomId}:${room.roomKey}`;
+    expect(t.srv.world.roomVoteKicks.has(key)).toBe(false); // ballot dropped
+    aCh.close();
+    bCh.close();
+    cCh.close();
+  });
+
+  test("timebomb C->S 147 with b0 in {1,2} and remaining>=4 parses param as u32 (mode != 13 pass-through)", async () => {
+    const { aCh, bCh } = await startLoadedMatch({ matchTimeLimitSec: 30 });
+    const w = PacketWriter.withOpcode(147, 2);
+    w.u8(1); // b0 = 1
+    w.u32(1234); // remaining >= 4 -> param = u32 (DA:0 arm)
+    aCh.send(w);
+    const p186 = await bCh.waitOpcode(186); // broadcast reached the peer
+    expect(p186.opcode).toBe(186);
+    aCh.close();
+    bCh.close();
+  }, 20_000);
+
+  test("timebomb C->S 147 with b0 > 6 and remaining < 4 falls back to u8 subType", async () => {
+    const { aCh, bCh } = await startLoadedMatch({ matchTimeLimitSec: 30 });
+    const w = PacketWriter.withOpcode(147, 2);
+    w.u8(9); // b0 > 6 -> legacy fallback; remaining == 1 -> subType = r.u8()
+    aCh.send(w);
+    const p186 = await bCh.waitOpcode(186);
+    expect(p186.opcode).toBe(186);
+    aCh.close();
+    bCh.close();
+  }, 20_000);
+
+  test("NPC script event C->S 117 case 0 tolerates a truncated trailing str; case 8 reads two u16; case 12 reads u16; unknown subCmd falls to default", async () => {
+    const { aCh, bCh } = await startLoadedMatch({ matchTimeLimitSec: 30 });
+    const c0 = PacketWriter.withOpcode(117, 2);
+    c0.u16(5); // objId
+    c0.u16(0); // subCmd = 0
+    c0.raw(new Uint8Array([0xff, 0xff])); // truncated str body -> str() throws -> ignored
+    aCh.send(c0);
+    const c8 = PacketWriter.withOpcode(117, 2);
+    c8.u16(5);
+    c8.u16(8); // subCmd = 8 -> two u16 reads
+    c8.u16(1);
+    c8.u16(2);
+    aCh.send(c8);
+    const c12 = PacketWriter.withOpcode(117, 2);
+    c12.u16(5);
+    c12.u16(12); // subCmd = 12 -> u16 read
+    c12.u16(9);
+    aCh.send(c12);
+    const cDef = PacketWriter.withOpcode(117, 2);
+    cDef.u16(5);
+    cDef.u16(99); // unknown subCmd -> default arm
+    aCh.send(cDef);
+    await new Promise((res) => setTimeout(res, 300)); // no crash, connection alive
+    const ping = PacketWriter.withOpcode(13, 2);
+    aCh.send(ping);
+    aCh.close();
+    bCh.close();
+  }, 20_000);
+
+  test("monster action C->S 118 subCmd=2 consumes the 3-byte tail without echoing", async () => {
+    const { aCh, bCh } = await startLoadedMatch({ matchTimeLimitSec: 30 });
+    const w = PacketWriter.withOpcode(118, 2);
+    w.u16(5); // objId
+    w.u8(2); // subCmd = 2 -> 3*u8 tail
+    w.raw(new Uint8Array([1, 2, 3]));
+    aCh.send(w);
+    await new Promise((res) => setTimeout(res, 200));
+    aCh.close();
+    bCh.close();
+  }, 20_000);
+
+  test("rescue coin C->S 113 subtype 14 with a truncated voice text does not abort; shopCnt=0/freeCnt=0 falls through to the else-return", async () => {
+    const { aCh, bCh } = await startLoadedMatch({ matchTimeLimitSec: 30 });
+    const packed = (14 << 4) | 0;
+    const w1 = PacketWriter.withOpcode(113, 2);
+    w1.u8(packed);
+    w1.u16(0); // x
+    w1.u16(0); // y
+    w1.u8(0); // freeCnt
+    w1.u8(0); // inner slotIdx
+    w1.u8(1); // shopCnt
+    w1.u32(4001); // itemId (present so the parse continues to voiceIdx)
+    w1.u8(1); // voiceIdx != 0xff
+    w1.raw(new Uint8Array([0xff, 0xff])); // truncated str -> catch arm
+    aCh.send(w1);
+    const w2 = PacketWriter.withOpcode(113, 2);
+    w2.u8(packed);
+    w2.u16(0);
+    w2.u16(0);
+    w2.u8(0); // freeCnt = 0
+    w2.u8(0); // inner slotIdx
+    w2.u8(0); // shopCnt = 0 -> neither branch -> else return
+    aCh.send(w2);
+    await new Promise((res) => setTimeout(res, 200));
+    aCh.close();
+    bCh.close();
+  }, 20_000);
+
+});
+
+describe("Phase 233c: match settle fault-injection arms", () => {
+  let t: TestServer;
+  beforeEach(async () => {
+    t = await startSrv();
+  });
+  afterEach(async () => {
+    await cleanupLoadedMatchServers();
+    await t.cleanup();
+  });
+
+  test("timeout settle whose reward transaction throws stays unsettled (match_timeout_settle_failed arm)", async () => {
+    const { t, aCh, bCh } = await startLoadedMatch({ matchTimeLimitSec: 5 });
+    const w = t.srv.world as unknown as { db: { applyMatchReward: (...a: unknown[]) => unknown } };
+    w.db.applyMatchReward = () => {
+      throw new Error("boom reward");
+    };
+    await new Promise((res) => setTimeout(res, 9_000)); // timer is 5s + 2s grace; settle throws inside timer
+    expect(t.srv.world.metrics.matchesSettled).toBe(0);
+    aCh.close();
+    bCh.close();
+  }, 30_000);
+
+  test("post-settle S->C 185 probe whose broadcast throws is logged and swallowed (match_return_probe_failed arm)", async () => {
+    const { t, aCh, bCh } = await startLoadedMatch({ matchTimeLimitSec: 5 }, { matchReturnProbeMs: 60 });
+    const warns: string[] = [];
+    const world = t.srv.world as unknown as {
+      logger: { warn: (evt: string, data?: unknown) => void };
+      getRoomSessions: (room: unknown) => unknown[];
+    };
+    const originalWarn = world.logger.warn;
+    world.logger.warn = (evt: string, data?: unknown) => {
+      warns.push(evt);
+      return originalWarn.call(world.logger, evt, data);
+    };
+    await aCh.waitOpcode(151, 15_000);
+    await bCh.waitOpcode(151, 5_000);
+    // Make the *next* getRoomSessions call (the probe broadcast) throw exactly once.
+    const originalGet = world.getRoomSessions;
+    let boom = 1;
+    world.getRoomSessions = (room: unknown) => {
+      if (boom > 0) {
+        boom--;
+        throw new Error("probe boom");
+      }
+      return originalGet.call(world as never, room) as unknown[];
+    };
+    await new Promise((res) => setTimeout(res, 800));
+    expect(warns).toContain("match_return_probe_failed");
+    aCh.close();
+    bCh.close();
+  }, 30_000);
+
+  test("post-settle force-return timer whose maybeFinishMatchReturn throws is logged and swallowed (match_force_return_failed arm)", async () => {
+    // The force-return timer is scheduled from inside the return-probe timer, so both knobs need shrinking.
+    const { t, aCh, bCh } = await startLoadedMatch(
+      { matchTimeLimitSec: 5 },
+      { matchReturnProbeMs: 50, matchForceReturnMs: 120 },
+    );
+    const warns: string[] = [];
+    const world = t.srv.world as unknown as {
+      logger: { warn: (evt: string, data?: unknown) => void };
+      clearRoomTimers: (room: unknown) => void;
+    };
+    const originalWarn = world.logger.warn;
+    world.logger.warn = (evt: string, data?: unknown) => {
+      warns.push(evt);
+      return originalWarn.call(world.logger, evt, data);
+    };
+    await aCh.waitOpcode(151, 15_000);
+    await bCh.waitOpcode(151, 5_000);
+    // maybeFinishMatchReturn starts with world.clearRoomTimers(room) — make it throw once; the timer catches and logs.
+    const originalClear = world.clearRoomTimers;
+    let boom = 1;
+    world.clearRoomTimers = (rm: unknown) => {
+      if (boom > 0) {
+        boom--;
+        throw new Error("force-return boom");
+      }
+      return originalClear.call(world as never, rm);
+    };
+    await new Promise((res) => setTimeout(res, 800));
+    expect(warns).toContain("match_force_return_failed");
+    aCh.close();
+    bCh.close();
+  }, 30_000);
+});

@@ -483,3 +483,15 @@
   coverage（lcov 重生、驗後刪）**98.25% line（25,184/25,632）／98.04% function（1,397/1,425）**；
   DA:0 **489 → 448 行／20 檔**（-41：shop −9→9、common −4、room −8→23、game 局部；server.ts/udp.ts/tools 零變動）。
 - **CI**：commit `822ad2a` → **CI run 49179656973 success**。
+
+## 文件維護紀錄（2026-12-05 `#153`）
+
+- **`#153` 第二十二輪 — DA:0 補測 Phase 233／233a／233b／233c**：`tests/da0_handler_arms.test.ts` 新增 **23 例**確定性臂測試（全檔現 **113 例**；src 零變更）。
+  - Phase 233a（8 例，world/db 直測）：`findOnlineByAccountId` 無匹配→undefined；`getActiveSessionsByAuthKey` 驅逐 closed／外來 bucket 條目並刪空桶；`pruneRateLimitTrackers` 全 stale battle/login bucket 刪除＋部分保留新條目；`isRoomReservedForOther` 惰性清除過期 square 預約並回 false；`db.hasColumn` 識別子注入→RangeError；`db.runMaintenance` 容忍 `checkpointWal` throw（其餘 prune 仍完成）；`db.close` 容忍 `checkpointWal` throw；`verifyLogin` 重建後讀不回 primary character→throw（`Failed to initialize primary character`）。
+  - Phase 233b（12 例，socket 級 handlers）：GM `/give` days>0 子禮包 grant（expireMs = now+days，無 daysRaw 路徑）；guild chat burst 耗盡→drop；guild mark 非 master→353 u8 25 不消耗；buy 帳號 row 消失→200 u8 1；practice-level 非 step 的 u8 直 clamp（u16 remaining≥2）；vote-kick TTL 重投（notice 1）；無多數→notice 3 且 ballot 丟棄；timebomb b0∈{1,2}／remaining≥4→u32 param；timebomb b0>6／remaining<4→u8 subType 回退；NPC script 117 case0 truncated str 容忍／case8 兩 u16／case12 u16／default；monster action 118 subCmd=2 三位元組尾巴；rescue coin 113 subtype14 truncated voice str＋shopCnt=0&&freeCnt=0 else-return。
+  - Phase 233c（3 例，結算 fault-injection）：match timeout settle 內 `applyMatchReward` throw→`matchesSettled` 保持 0；settle 後 S->C 185 return-probe 廣播之 `getRoomSessions` 單拋→warn `match_return_probe_failed` 且照常 swallow；return-probe timer 觸發後再排程之 force-return timer 內 `maybeFinishMatchReturn` 首呼 `world.clearRoomTimers` 單拋→warn `match_force_return_failed` 且照常 swallow——兩警皆以 `world.logger.warn` 包裝捕捉；注意 **force-return timer 實由 return-probe timer 觸發後才排程**（`checkAndSettleMatch` 於 settle 結尾先建 `matchReturnTimer`，probe 回呼內再建 `matchForceReturnTimer`），故該例須同時縮短 `matchReturnProbeMs` 與 `matchForceReturnMs`；settle 前等價路徑（endAcked）無法單獨命中 timer 臂。
+  - `startLoadedMatch` helper 改為**自建 server**（不再借用 `beforeEach` 預設實例），並以模組級 `loadedMatchTs`＋`cleanupLoadedMatchServers()` 於各 `afterEach` 統一清理（全檔 12 處 `afterEach` 同步補上）——杜絕 match 測試洩漏額外 server／臨時 DB（原實作於 helper 內重綁本地 `t`，外層仍指向預設實例且 double-cleanup）。
+  - **移除不可測臂**：brick C->S 134 out-of-bounds（`metrics.mapTileRejected` 實測 0→0，與預期不符；fixture `assetsDir:""` 使 `mapDestructibleGrids` 為空，未硬修）。
+- **驗證（全新實跑）**：`tsc --noEmit` 0 錯誤；`bun test` **774 pass／0 fail／2,339,043 expects／15 檔**；coverage（lcov 重生、驗後刪）**98.47% line（25,241/25,632）／98.04% function（1,397/1,425）／files＝44**；DA:0 **448 → 391 行／19 檔**（-57：game 27／room 16／square 16／social 15／lobby 10／shop 7／world 6／packArchive 18／packSubformats 16／spritePng 10／server.ts 65／login 61／udp 40／smokeProbe 40／makeMultisvr 36／adminCli 5／catalogs 1／common 1／router 1）。
+- **號次註記**：本檔 `#149`／`#150` 已各存在兩筆（2026-12-12 與 2026-12-13，為既有撞號，未改寫歷史）；本輪以 `#153` 避免三度撞號。`#149`／`#150`／`#151`／`#152` 原始條目內文一律不動。
+- **CI**：commit `TBA` → CI run `TBA`。
