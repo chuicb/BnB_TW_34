@@ -989,15 +989,15 @@ test("Phase 207: router cross-service opcode scope is closed (no dead cases; LOG
   const serviceAllows = (service: string, op: number): boolean => {
     if (service === "login") return LOGIN_SERVICE.has(op);
     if (LOGIN_ONLY.has(op)) return false;
-    if (service === "channel") return op !== 37 && !SQUARE_ONLY.has(op);
+    if (service === "channel") return !SQUARE_ONLY.has(op);
     if (service === "shop") {
       if (op === 388 || op === 389 || SQUARE_ONLY.has(op)) return false;
       if (op >= 74 && op <= 199 && op !== 105 && op !== 106) return false;
       return true;
     }
     if (service === "square") {
-      if (op === 37 || op === 388) return false;
-      if (op >= 74 && op <= 199 && op !== 76 && op !== 105 && op !== 106) return false;
+      if (op === 388) return false;
+      if (op >= 74 && op <= 199 && op !== 37 && op !== 76 && op !== 105 && op !== 106) return false;
       return true;
     }
     return false;
@@ -1029,11 +1029,11 @@ test("Phase 207: router cross-service opcode scope is closed (no dead cases; LOG
   const fidelitySnippets = [
     'if (service === "login") return LOGIN_SERVICE_OPCODES.has(opcode);',
     'if (LOGIN_ONLY_OPCODES.has(opcode)) return false;',
-    'if (service === "channel") return opcode !== 37 && !SQUARE_ONLY_OPCODES.has(opcode);',
+    'if (service === "channel") return !SQUARE_ONLY_OPCODES.has(opcode);',
     'if (opcode === 388 || opcode === 389 || SQUARE_ONLY_OPCODES.has(opcode)) return false;',
     'if (opcode >= 74 && opcode <= 199 && opcode !== 105 && opcode !== 106) return false;',
-    'if (opcode === 37 || opcode === 388) return false;',
-    'if (opcode >= 74 && opcode <= 199 && opcode !== 76 && opcode !== 105 && opcode !== 106) return false;',
+    'if (opcode === 388) return false;',
+    'if (opcode >= 74 && opcode <= 199 && opcode !== 37 && opcode !== 76 && opcode !== 105 && opcode !== 106) return false;',
     'if (!session.isAuthenticated && !PRE_AUTH_OPCODES.has(opcode)) {',
     'if (!isOpcodeAllowedForService(session.service, opcode)) {',
   ];
@@ -1046,9 +1046,9 @@ test("Phase 207: router cross-service opcode scope is closed (no dead cases; LOG
   expect(serviceAllows("channel", 2), "channel rejects login-credential opcode 2").toBe(false);
   expect(serviceAllows("shop", 2), "shop rejects login-credential opcode 2").toBe(false);
   expect(serviceAllows("square", 2), "square rejects login-credential opcode 2").toBe(false);
-  expect(serviceAllows("channel", 37), "channel blocks shop handoff 37").toBe(false);
+  expect(serviceAllows("channel", 37), "channel rides shop handoff 37 on the shared main TCP (TW v34)").toBe(true);
   expect(serviceAllows("shop", 37), "shop accepts token-handoff 37").toBe(true);
-  expect(serviceAllows("square", 37), "square blocks handoff 37").toBe(false);
+  expect(serviceAllows("square", 37), "square rides shop handoff 37 on the active socket (TW v34)").toBe(true);
   expect(serviceAllows("square", 76), "square accepts PK room join 76").toBe(true);
   expect(serviceAllows("square", 74), "square blocks battle gameplay 74").toBe(false);
   expect(serviceAllows("shop", 76), "shop blocks 74..199 except 105/106").toBe(false);

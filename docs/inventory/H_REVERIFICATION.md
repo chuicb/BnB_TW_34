@@ -265,3 +265,9 @@
   lcov **99.08% line（25,395/25,632）／files＝44**；DA:0 **237 行／15 檔**（分佈同 `#158`／`#163`）。`coverage/` 驗後即刪。
 - 四類機器複核（TODO/FIXME/XXX/HACK=0、`as any`/ts-ignore=0、空 catch=0、靜默 catch 逐一歸因＝全刻意、switch default 8/8、JSON.parse 有 guard ×2、
   非空斷言 23 處全先界限檢查、`process.env` config.ts 外僅 4 處刻意且有註解、env 交叉核對 undocumented＝0）——**零 src 變更**；`bun audit` **0 漏洞**；md 相對連結 **0 斷鏈**。
+
+### 測試套件（`#165` 商城共用主連線修復＋覆驗，2026-12-05）
+
+- HEAD `707b6e8` 基礎上 src 修復（`router.ts` ACL gate）＋ e2e 回歸測試新增 1 例：`tsc --noEmit` **0 錯誤**；
+  全新實跑 `bun test --coverage` → **846 pass／0 fail／2,339,559 expects／15 檔**；
+  lcov **99.08% line（25,395/25,632）／files＝44**；DA:0 **237 行／15 檔**（與 `#158`／`#163`／`#164` 分佈一致）。`coverage/` 驗後即刪。

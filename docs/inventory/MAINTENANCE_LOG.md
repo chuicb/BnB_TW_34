@@ -648,3 +648,29 @@
 - **CI**：commit → 推送後回填 run id。
 
 - **`#164` 回填（docs-only）**：`6f2efe8`（四類複核紀錄入庫；**CI run 49215887421 success**）。
+
+## 文件維護紀錄（2026-12-05 `#165` — 實機商城進不去：TW v34 主連線 TCP 共用缺陷修復）
+
+**問題回報**：使用者回報「無法進入商城」（點商城按鈕無反應）。
+
+**根因（反編譯 CA.exe.c 三重佐證＋雙 TCP Socket 架構文件）**：
+1. `CShopConnectionMan`（`dword_8D8EAC`，singleton；`sub_577A6C` L339984）在 `*(dword_8D1AC0+39)!=0`（由 **S→C 263** 解鎖商場按鈕；本服 bootstrap 已下發）時送出 **C→S 319**；
+2. **S→C 261** 客戶端處理器 `sub_577CA3`（L340110）：`R_u8!=0`（`sub_7228C0`）且 `this+12==2`（319 已送出之標記）→ 呼叫 `sub_577B7D`（L340048）送出 **C→S 37**；
+3. **C→S 37 在「活動 Socket」＝主連線 TCP 上**（見 `docs/packets/01_TRANSPORT_AND_CRYPTO.md`「雙 TCP Socket 架構」：Login／Channel／Game／Shop／Market **共用** `*(this+13)` 主連線 Socket；`sub_5FDCA3`→`sub_6612CC`→`activeSock`；`sub_62F011(pkt)`＝`pkt->vtable[+96]`＝SEND_TCP）；
+4. 本服 `isOpcodeAllowedForService("channel"/"square")` 卻**封鎖 37**（`opcode !== 37` / `opcode === 37 || opcode === 388`）→ C→S 37 被靜默丟棄 → **S→C 16 永不送出 → 客戶端卡在 Lobby，商城無法進入**。既有 shopTcp（:3841）為「相容舊版 C→S 6」路徑與冒煙探測使用，TW v34 客戶端根本不會連它（舊 e2e 皆直接對 shopTcp 送 37，未覆蓋真實主連線路徑）。
+
+**修復（`server/src/handlers/router.ts`，src 零邏輯變更、僅 ACL gate）**：
+- `service === "channel"`：移除 `opcode !== 37` 封鎖（TW v34 正規商場流程 rides channel socket）；
+- `service === "square"`：移除 `opcode === 37`，並把 `opcode !== 37` 加入 74..199 白名單排除（stage 20 在廣場 socket 上亦可進商城，與協定一致）；
+- shop service 不變；login service 37 維持拒絕。
+
+**測試**：
+- 新增 e2e 回歸測試「shop transition rides the main channel socket」（`tests/e2e_server.test.ts`）：chClient 送 319（subParam 0）→ 期待 S→C 261 u8 1 → 同連線送 37（destType 1）→ 期待 S→C 64/65/66/201/196/198/199（`u8 1`）→ S→C 16（lucci=DB lucci、三個 streamHash、`remaining===0`）。
+- 更新 Phase 32 (8)「cross-service」：舊斷言「CS 37 在 channel 被靜默忽略」改為**與 CS 6 一致**：偽造 authKey → **S→C 14 u8 2**（`denyLoginWithFailure`；此前為 Phase 32 刻意 hardening，與真實 TW v34 客戶端流程不相容，已由本輪 superseded 並在測試名稱註明）。
+- 更新 Phase 207（`tests/protocol_inventory.test.ts`）：(g) fidelity 三個 snippet 改為新 gate；`serviceAllows` 鏡像一併更新；負向控制「channel/square 37 blocked」改為 `true`（shared main TCP）。
+
+**驗證（全新實跑，環境重建後）**：`tsc --noEmit` **0 錯誤**；`bun test` **846 pass／0 fail／2,339,559 expects／15 檔**（+1 回歸測試）；coverage（驗後即刪）**99.08% line（25,395/25,632）／files＝44**、lcov `DA:0` **237 行／15 檔**（逐檔與 #158/#163/#164 完全一致，router.ts 維持 1 行）。
+- **號次註記**：本輪編號 `#165`；修復後 TW v34 客戶端商場流程（Stage 14 `CShopStageNew`）可真正進入。商城相關協定文件（`01_TRANSPORT_AND_CRYPTO.md`／`06` S→C 261 註記／`09`「Shop / Market TCP 可與 Channel 共用」）**原本即為正確，不需更動**——是 src 漂移。
+- **誠實聲明**：Phase 32 原「CS 37 channel 靜默丟棄」hardening 被刻意放寬（無資安損失：偽造 token 與 CS 6 一樣回 S→C 14 u8 2）；Docker 未實跑；真實 CA.exe 交互仍未點按驗證（協定一致性依反編譯逐行對齊＋本輪 e2e）；無 LICENSE。
+- **環境事件**：本輪沙箱 `.git` 再次重建為淺 clone、Bun 遺失；141/141 blob byte-exact 比對後以 `reset --mixed` 重建索引、工作樹零改動；`npm install -g bun@1.4.5` 恢復（registry.npmjs.org）。
+- **CI**：commit → 推送後回填 run id。

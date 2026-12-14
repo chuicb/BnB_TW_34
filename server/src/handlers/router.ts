@@ -34,19 +34,27 @@ const SQUARE_ONLY_OPCODES = new Set([
   366, 367, 368, 369, 370, 371, 372, 373, 374, 375, 376, 379, 380, 382, 390, 391, 392,
 ]);
 
+/**
+ * TW v34 keeps a SINGLE main TCP connection (Login / Channel / Game / Shop / Market —
+ * see `docs/packets/01_TRANSPORT_AND_CRYPTO.md` "雙 TCP Socket 架構"). The shop transition
+ * (S→C 261 → C→S 37 → S→C 16) therefore rides the same channel (or, from stage 20, the square)
+ * socket — exactly like GameGuard opcodes. Rejecting C→S 37 there deadlocks the client's
+ * 商城 (CShopStageNew) entry. The dedicated shop TCP remains a legacy compatibility path.
+ */
 function isOpcodeAllowedForService(service: ClientSession["service"], opcode: number): boolean {
   if (service === "login") return LOGIN_SERVICE_OPCODES.has(opcode);
   if (LOGIN_ONLY_OPCODES.has(opcode)) return false;
-  if (service === "channel") return opcode !== 37 && !SQUARE_ONLY_OPCODES.has(opcode);
+  if (service === "channel") return !SQUARE_ONLY_OPCODES.has(opcode);
   if (service === "shop") {
     if (opcode === 388 || opcode === 389 || SQUARE_ONLY_OPCODES.has(opcode)) return false;
     if (opcode >= 74 && opcode <= 199 && opcode !== 105 && opcode !== 106) return false;
     return true;
   }
   if (service === "square") {
-    if (opcode === 37 || opcode === 388) return false;
-    // Allow C->S 76 (PK/shortcut room join) and common 105/106; block lobby/match gameplay ops on Square socket.
-    if (opcode >= 74 && opcode <= 199 && opcode !== 76 && opcode !== 105 && opcode !== 106) return false;
+    if (opcode === 388) return false;
+    // Allow C->S 37 (shop transition rides the active socket), C->S 76 (PK/shortcut room join)
+    // and common 105/106; block lobby/match gameplay ops on Square socket.
+    if (opcode >= 74 && opcode <= 199 && opcode !== 37 && opcode !== 76 && opcode !== 105 && opcode !== 106) return false;
     return true;
   }
   return false;

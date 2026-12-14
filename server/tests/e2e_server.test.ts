@@ -1874,6 +1874,49 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     p2.chClient.close();
   });
 
+  test("shop transition rides the main channel socket (TW v34 shared connection): C->S 319 -> S->C 261 -> C->S 37 -> S->C 16", async () => {
+    const p = await loginAndEnterChannel(srv, "shopmain", "pw-shop");
+    // CA.exe (sub_577A6C) gates the Shop button on *(dword_8D1AC0 + 39) != 0 (set by S->C 263 at bootstrap),
+    // then sends C->S 319 on the ACTIVE socket (channel for stage 11), then S->C 261 handler
+    // (sub_577CA3) sees u8 != 0 and follows up with C->S 37 on the SAME socket (sub_577B7D).
+    const c319 = PacketWriter.withOpcode(319, 2);
+    c319.u8(0); // subParam: 0 = shop
+    p.chClient.send(c319);
+    const p261 = await p.chClient.waitOpcode(261);
+    expect(p261.reader.u8()).toBe(1); // 0 == CannotConnectToShopServer
+    expect(p261.reader.remaining).toBe(0);
+    const s37 = PacketWriter.withOpcode(37, 2);
+    s37.u8(1); // destType: 1 = shop, 2 = market
+    s37.u8(1); // player count (1P)
+    s37.str("shopmain");
+    s37.u32(p.authKey); // echoed authKey (sub_662276)
+    s37.u8(0); // subParam
+    s37.u32(0); // fxstockVer mismatch -> server re-sends S->C 64
+    p.chClient.send(s37);
+    await p.chClient.waitOpcode(64);
+    await p.chClient.waitOpcode(65);
+    await p.chClient.waitOpcode(66);
+    await p.chClient.waitOpcode(201);
+    await p.chClient.waitOpcode(196);
+    await p.chClient.waitOpcode(198);
+    const p199 = await p.chClient.waitOpcode(199);
+    p199.reader.u32(); // cash balance
+    expect(p199.reader.u8()).toBe(1); // 1 = done (0 would trigger the client's Sleep(5)+CS 272 retry loop!)
+    // S->C 16 (sub_4DD3B1): EnterShopStageNew (lucci, NOT cash_balance; NEVER S->C 202!)
+    const p16 = await p.chClient.waitOpcode(16);
+    expect(p16.reader.u8()).toBe(0); // playerIdx
+    expect(p16.reader.u8()).toBe(0); // flag (sub_676A06)
+    expect(p16.reader.u32()).toBe(0); // (sub_676A1C)
+    expect(p16.reader.u32()).toBe(srv.db.getCharacterByNickname("shopmain")!.lucci);
+    expect(p16.reader.u32()).toBe(srv.world.shopStockStream.streamHash);
+    expect(p16.reader.u32()).toBe(srv.world.shopStringTableStream.streamHash);
+    expect(p16.reader.u32()).toBe(srv.world.packageMapStream.streamHash);
+    expect(p16.reader.str()).toBe("");
+    expect(p16.reader.u32()).toBe(0);
+    expect(p16.reader.remaining).toBe(0);
+    p.chClient.close();
+  });
+
   test("2P dual-account login, practice room (S->C 90), password room (S->C 83 code 1), quick join (S->C 84), delete (S->C 89)", async () => {
     const lc = await TestClient.open(srv.ports.loginTcp);
     const auth = PacketWriter.withOpcode(2, 2);
@@ -8199,7 +8242,7 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
     await Bun.sleep(25);
   });
 
-  test("48. Phase 32 P2 hardening & ops: matchForceReturnTimer, CS 6 maxUsers/level recheck, CS 3/34 dup-check rate-limit, minPasswordLength + legacy login, configurable Argon2id, UDP issuedIp binding, cross-service/in-room 388/389/37 guards, opt-in filterstr.ssd masking, adminCli maintenance", async () => {
+  test("48. Phase 32 P2 hardening & ops: matchForceReturnTimer, CS 6 maxUsers/level recheck, CS 3/34 dup-check rate-limit, minPasswordLength + legacy login, configurable Argon2id, UDP issuedIp binding, cross-service/in-room 388/389 guards + shared-main-TCP CS 37 auth, opt-in filterstr.ssd masking, adminCli maintenance", async () => {
     // (1) Configurable Argon2id memoryCost & timeCost encoded in stored hash
     const strongDb = new GameDatabase(":memory:", {
       seedWelcomeCoupon: false,
@@ -8374,11 +8417,15 @@ describe("End-to-End Phases 1–4 (Byte-Exact CA.exe TW v34 Wire Protocol)", () 
       u1Recon.send(bubPkt);
       expect((await u2.chClient.waitOpcode(25)).reader.str()).toBe(`x${"*".repeat(sampleBad.length)}y`);
 
-      // (8) Cross-service isolation: CS 37 ignored on channel; CS 388/389 ignored on shop; CS 388/389 ignored in room
+      // (8) Cross-service isolation: CS 388/389 ignored on shop; CS 388/389 ignored in room.
+      //     TW v34 keeps Login/Channel/Game/Shop/Market on ONE main TCP connection
+      //     (docs/packets/01_TRANSPORT_AND_CRYPTO.md "雙 TCP Socket 架構", *(this+13)), so CS 37 rides
+      //     the channel socket for stage 11 and is authenticated like CS 6: a forged authKey
+      //     is denied with S->C 14 u8 2 (it is NOT silently dropped anymore).
       const bad37OnCh = PacketWriter.withOpcode(37, 2);
       bad37OnCh.u8(1); bad37OnCh.u8(1); bad37OnCh.str("p32_u1"); bad37OnCh.u32(0x1111);
       u1Recon.send(bad37OnCh);
-      expect(await u1Recon.waitOpcode(14, 60).then(() => true, () => false)).toBe(false);
+      expect((await u1Recon.waitOpcode(14)).reader.u8()).toBe(2);
 
       const mkR = PacketWriter.withOpcode(75, 2);
       mkR.str("ForceRet"); mkR.str(""); mkR.u8(0); mkR.u8(1); mkR.u8(0); mkR.u32(1);
