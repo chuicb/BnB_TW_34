@@ -258,3 +258,15 @@
 - [`#152` 文件收尾（2026-12-12）](./audit/CLOSING_152.md#d-152-文件收尾2026-12-12晚於上段-⑤-寫入docs-only)
 
 ---
+
+### E. `#153`–`#161` DA:0 裁定輪（2026-12-05；本索引補記，無對應 audit 分檔條目）
+
+> 本段為 2026-12-05 補記的索引入口；完整內容見 [`inventory/MAINTENANCE_LOG.md`](inventory/MAINTENANCE_LOG.md)
+> `#153`–`#161` 與 [`inventory/I_ENV_LIMITS.md`](inventory/I_ENV_LIMITS.md) §II-6～§II-12。歷史分檔 §A–§D 保留不動。
+
+- `#153` — 第二十二輪 DA:0 補測 Phase 233/233a/233b/233c（+23 例；DA:0 448→391）— MAINTENANCE_LOG `#153`
+- `#154` — 第三十輪 補測 Phase 234c–234f（+36 例；DA:0 391→349→308）— MAINTENANCE_LOG `#154`；H §測試套件
+- `#155` — 第三十一輪 補測 Phase 234g/234h（+15 例；DA:0 308→282；room.ts 全覆蓋）— MAINTENANCE_LOG `#155`
+- `#156`/`#157`/`#158` — 第三十二～三十四輪 補測 Phase 235/236/237（+7/+7/+4 例；DA:0 282→269→241→237）— MAINTENANCE_LOG 同號；I_ENV_LIMITS §II-8～§II-10
+- `#159`/`#160`/`#161` — 第三十五～三十七輪 覆核與文件同步（udp 509/511-512 → D；smokeProbe 209-210 → D；A 類待補清單結案；README/H 現值同步）— MAINTENANCE_LOG 同號；I_ENV_LIMITS §II-11～§II-12
+- 現行實測（`#161` 時點）：**845 pass／0 fail／2,339,471 expects／15 檔；lcov 99.08% line（25,395/25,632）；DA:0 237 行／15 檔，0 行 A 類、0 行未裁定**（不宣稱清零）；src 零變更。

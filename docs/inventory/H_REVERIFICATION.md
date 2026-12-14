@@ -238,3 +238,15 @@
   本輪 Phase 234c/234d/234e/234f 新增 36 條 DA:0 確定性臂測試（`tests/da0_handler_arms.test.ts` 全檔現 153 例；
   src 零變更）；game.ts 16、login.ts 6、room.ts 12、square.ts 13、social.ts 15、shop.ts 7、world.ts 6 為現行裁定
   剩餘（詳見 `I_ENV_LIMITS.md` §II-6）
+
+### 測試套件（`#155`–`#160` 第三十一～第三十六輪複驗，2026-12-05）
+
+- **方法**：`rm -rf coverage && bun test --coverage --coverage-reporter=lcov` 全新實跑（×3：#156/#157/#158）；
+  `tsc --noEmit`；`coverage/` 驗後即刪；`git status --short` 確認僅預期檔案變更。
+- **結果**：`tsc --noEmit` **0 錯誤**；`bun test` **845 pass／0 fail／2,339,471 expects／15 檔**；
+  lcov **99.08% line（25,395/25,632）／files＝44**；DA:0 **282 → 269 → 241 → 237 行／15 檔**
+  （`#154` 值 308／18 檔；`#153` 391／19 檔；歷史數字保留不動）；
+  `#155` Phase 234g/234h 新增 15 例、`#156` Phase 235 新增 7 例、`#157` Phase 236 新增 7 例、
+  `#158` Phase 237 新增 4 例（`tests/da0_handler_arms.test.ts` 全檔現 **185 例**；src 零變更）；
+  **DA:0 現存 237 行：0 行 A 類、0 行未裁定**（逐行裁定見 `I_ENV_LIMITS.md` §II-3～§II-12；
+  A 類待補清單已於 `#160` 全數落測或改判 B/C/D）；裁定窮盡，**不宣稱 DA:0 清零**。
