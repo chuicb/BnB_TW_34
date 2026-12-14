@@ -985,3 +985,24 @@
 - **變更**：`docs/inventory/MAINTENANCE_LOG.md`（本條目）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**F-25**）、`docs/inventory/TRACKED_ASSETS.md`（§C 2 處記載值更新＋新增 §I）、`docs/inventory/SUMMARY.md`（+`#176` 列）、`README.md`／`server/README.md`（`#176` 現況段／段落）。**src／tests／二進位零變更；歷史數字／CI run id 不動。**
 - **CI**：run `49327140161` **success**（HEAD `dbce1f6`，2026-12-14T15:51:32Z→15:54:00Z＝2m28s；build-and-test 全綠；唯一 annotation：Node.js 20 deprecation 警告，非錯誤）。
 - **CI 續（#176 收尾時補記）**：docs-only 回填 commit 本身不再遞迴回填（`c132c7d` 先例）；其 CI run 仍 watch 確認 success 為準。
+
+## 文件維護紀錄（2026-12-14 `#177` — 第二十七輪：改寫後歷史 metadata 最終稽核＋GitHub repo 安全姿態唯讀盤點（read-only；零 src／零 test 變更））
+
+**使用者指示（第二十七次）**：「繼續」——延續竭盡式盤點；本輪覆核歷史改寫的完整性（metadata 層）並唯讀盤點 GitHub repo 安全姿態；**未對 repo 設定做任何變更**。
+
+| 類別 | 查核（全新實跑） | 結果 |
+|---|---|---|
+| 未知 | **全歷史 commit message 全文掃描**（`git log %B` × 246 commits） | 個 Gmail 位址 **0 命中**；僅 3 處描述性 `Gmail` 字樣（`#171`／`#172`／`#175` 相關敘述），無位址 |
+| 未知 | **全歷史作者／提交者身分 census** | `364932275+chuicb@users.noreply.github.com`（author 246／committer 242）、`314798627+chuccb@users.noreply.github.com` ×1（author／committer）、`arena-agent@localhost` ×3（author／committer）、`noreply@github.com` ×4（committer；master web-flow）——**0 個 Gmail 網域位址**（總歷史 250 commits） |
+| 未知 | **`master` 分歧定量** | merge-base(HEAD, master)＝`f31c03f`；arena 領先 **249** commits；**master 獨有 5 commits**：`2e223b4`（#1）、`41ba289`（#2）、`46bfaf2`（#3）、`af379bd`、`bd30d9b`（#5）——其內容皆已以改寫形式存在於 arena 歷史（merge `2679cc93` 帶入改寫後 master 線）。**master 本身仍含個 Gmail 於 4 commits 之 author 欄**（`2e223b4`／`41ba289`／`46bfaf2`／`bd30d9b`；`af379bd` 為 noreply）——全倉庫清除需您指示改寫 master |
+| 有疑慮 | **GitHub Dependabot alerts** | **disabled**（"Dependabot alerts are disabled for this repository"；需 Settings → Code security 啟用；admin 權限） |
+| 有疑慮 | **GitHub vulnerability-alerts API** | **403**（session token 非 admin scope）——無法讀寫 |
+| 有疑慮 | **default branch＝`master` 之 community profile** | **health 0%**——master 缺 README／SECURITY.md／CONTRIBUTING／issue templates、另含 `fix_docs.ts`／`fix_externalConfig.ts`／`fix_game.ts` 一次性腳本；arena 分支齊備（README／SECURITY.md），**合併 arena→master 即可補齊預設分支**（需您裁決；本 session 不動 master） |
+| 未知 | **`bun audit`（重跑）** | **exit 0、0 vulnerabilities**（28 packages）✓ |
+| 未知 | **`bun install --frozen-lockfile`** | **無漂移**（8 installs／29 packages；`git status` 0 變更）✓ |
+| 未知 | **`git check-attr text eol -- SECURITY.md`** | `SECURITY.md: text=set, eol=lf` ✓ |
+
+**驗證**：docs-only（本輪無碼變更）；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（與 `#176` 一致）；**src／tests／lockfile／官方資產零變更**；tracked **144** 不變。
+
+- **誠實聲明**：master 個 Gmail 未改寫（未指示；4 commits，詳上表）；Dependabot alerts 未啟用（disabled，需 admin）；vulnerability-alerts 403；PVR 未啟用（403）；LICENSE 不加（您裁決）；community profile 0%（預設分支缺口，需您裁決併分支）；Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；Dependabot 未觸發（config 從未被實際觸發過）；GitHub 快取舊 SHA 仍存在；本地備份分支 `backup/pre-mailmap-823c161` 仍含改寫前位址（**建議您刪除**）。
+- **變更**：`docs/inventory/MAINTENANCE_LOG.md`（本條目）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**F-26**）、`docs/inventory/TRACKED_ASSETS.md`（新增 §J）、`docs/inventory/SUMMARY.md`（+`#177` 列）、`README.md`／`server/README.md`（`#177` 現況段／段落）。**src／tests／二進位／lockfile 零變更；歷史數字／CI run id 不動。**

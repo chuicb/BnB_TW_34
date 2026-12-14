@@ -255,6 +255,19 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **驗證（全新實跑；docs-only）**：`bun run typecheck` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（156.0 s）。**src／tests／官方二進位零變更。**
 - **未變更（不虛標）**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑（僅靜態覆核）；無 LICENSE；Dependabot 未觸發（`#172`）；git 歷史個 Gmail 未改寫（**需您明確指示**才處理）。
 
+## 現況（2026-12-14，`#177` 第二十七輪：改寫後歷史 metadata 最終稽核＋GitHub repo 安全姿態唯讀盤點（read-only））
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目 `#177` 與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-26`）。**本輪零檔案內容變更（docs 同步除外）**。
+
+- **歷史 metadata 最終稽核（全綠）**：`git log %B` 全文＋作者／提交者身分兩管道掃描——**個 Gmail 位址 0 命中**（僅 3 處描述性 `Gmail` 字樣，無位址）；身分 census＝`364932275+chuicb@…`／`314798627+chuccb@…`（noreply）＋`arena-agent@localhost`，**無任何 Gmail 網域位址**。
+- **`master` 分歧分析（重要發現）**：merge-base(HEAD, master)＝`f31c03f`；arena 領先 **249** commits；master 獨有 **5** commits（`2e223b4`／`41ba289`／`46bfaf2`／`af379bd`／`bd30d9b`），其內容皆以改寫形式存在於 arena 歷史（merge `2679cc93` 帶入改寫後的 master 線）。**master 本身仍含個 Gmail 於 4 個 commit**：`2e223b4`、`41ba289`、`46bfaf2`、`bd30d9b`（author 欄；`af379bd` 為 noreply）——如要全倉庫清除，需另以相同 mailmap 改寫 master 並 force push（**需您明確指示**）。
+- **GitHub repo 安全姿態（唯讀）**：`dependabot/alerts` → **disabled**（「Dependabot alerts are disabled for this repository」；啟用屬 admin 設定、本 session 無權啟用）；`vulnerability-alerts` → 403（同權限限制）；default branch＝`master`、issues 啟用、public。
+- **community profile health：0%**（預設分支 master 缺 README／SECURITY.md／CONTRIBUTING／issue templates；另含 3 個一次性修正腳本 `fix_docs.ts`／`fix_externalConfig.ts`／`fix_game.ts`）——arena 分支齊備 README／SECURITY.md 等，**要讓預設分支達標需您裁決是否將 arena 併入 master**（本 session 不會也未動 master）。
+- **供應鏈複核（全綠）**：`bun audit` **0 vulnerabilities**（28 packages，2026-12-14 重跑 exit 0）；`bun install --frozen-lockfile` 無漂移（8 installs／29 packages）。
+- **官方 33 個二進位與 src／tests／lockfile byte-identity**：與 `#176` 一致，空 diff ✓。
+- **驗證（docs-only；本輪無碼變更）**：`bun test` **850 pass／2,339,686 expects／15 檔**（`#176` 後重跑一致）。**tracked 144 不變。**
+- **未變更／需您裁決**：`master` 不動（個 Gmail 仍存在其中）；Dependabot alerts 未啟用；PVR 未啟用（403）；LICENSE 不加（您裁決）；GitHub 快取舊 SHA 仍存在。
+
 ## 現況（2026-12-14，`#176` 第二十六輪：改寫＋機械替換後全量完整性覆驗（零 src／零 test 邏輯變更））
 
 > 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目 `#176` 與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-25`）。

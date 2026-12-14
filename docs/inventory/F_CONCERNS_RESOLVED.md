@@ -253,3 +253,12 @@
 - **byte-identity**：`git diff 823c161..HEAD -- server/src server/tests server/bun.lock server/package.json CA.exe Fx.idx .github`＝**空**——改寫與文件替換未觸碰任何程式碼、測試、依賴或官方資產。
 - **驗證（全新實跑；docs-only）**：`bun run typecheck` 0 錯誤；`bun test` **850 pass／2,339,686 expects／15 檔**。tracked **144** 不變。
 - **未變更／侷限**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；Dependabot 未觸發；`master` 仍含改寫前 `bd30d9b`（未指示，不擅自改寫）；GitHub 仍快取改寫前 SHA 連結；private vulnerability reporting 未啟用（`403`，需您於 Settings 啟用）；LICENSE 維持無。
+
+### F-26. `#177` 第二十七輪（2026-12-14）— 歷史 metadata 最終稽核＋GitHub 安全姿態唯讀盤點
+
+- **全歷史 metadata 掃描（全綠）**：`git log --format=%B` 全文與作者／提交者身分兩管道——**個 Gmail 位址 0 命中**；僅 3 處描述性 `Gmail` 字樣（`70349…`「#171 …git 歷史個 Gmail 疑慮記錄」、`#172`／`#175` 相關段落），無位址；身分 census 全為 GitHub noreply 或 `arena-agent@localhost`。
+- **`master` 分歧定量（關鍵發現）**：merge-base(HEAD, master)＝`f31c03f`；arena 領先 **249** commits；**master 獨有 5 commits**（`2e223b4`／`41ba289`／`46bfaf2`／`af379bd`／`bd30d9b`），其內容皆已以改寫形式併入 arena（`2679cc93` merge 帶入改寫後的 master 線；`ca2ce29` 基底 SHA 不變）。**master 分支本身仍公開含個 Gmail 於 4 個 commit 之 author 欄**：`2e223b4`（#1）、`41ba289`（#2）、`46bfaf2`（#3）、`bd30d9b`（#5）（`af379bd` 為 chuicb noreply）——全倉庫級清除需以相同 mailmap 改寫 master 並 force push（**需您明確指示**；影響：master 全歷史重雜湊、GitHub 快取殘留、arena 與 master 的 merge-base 已是 `f31c03f`）。
+- **GitHub repo 安全姿態（唯讀，未改任何設定）**：`dependabot/alerts` → **disabled**（"Dependabot alerts are disabled for this repository"；需您於 Settings → Code security 啟用或以 admin token 啟用）；`vulnerability-alerts` → 403（admin 權限需求）；default branch＝`master`、issues 啟用、public；**community profile health＝0%**（master 分支無 README／SECURITY.md／CONTRIBUTING／issue templates；且含 `fix_docs.ts`／`fix_externalConfig.ts`／`fix_game.ts` 一次性修正腳本）——arena 分支具備 README／SECURITY.md，**將 arena 併入 master 即可使預設分支補齊**（本 session 不動 master；需您裁決）。
+- **供應鏈（重跑全綠）**：`bun audit` **exit 0、0 vulnerabilities**（28 packages）；`bun install --frozen-lockfile` 無漂移（8 installs／29 packages）；`git check-attr text eol -- SECURITY.md`→`text=set`、`eol=lf` ✓。
+- **驗證**：docs-only；`bun test` **850 pass／2,339,686 expects／15 檔**（與 `#176` 一致）；src／tests／lockfile／官方資產零變更；tracked **144** 不變。
+- **未變更／需您裁決**：`master` 不動；Dependabot alerts 未啟用；PVR 未啟用（403）；LICENSE 不加（您裁決）；GitHub 快取舊 SHA 仍存在；本地備份分支 `backup/pre-mailmap-823c161` 仍含改寫前位址（可自行刪除）。

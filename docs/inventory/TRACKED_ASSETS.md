@@ -162,3 +162,10 @@ git ls-files -z | xargs -0 sha256sum
 - **anchor 覆核**：36 md 檔以 GitHub 相容 slugger 全量檢查——**0 斷鏈**（初驗以自製 slugger 誤報 2 筆 CJK anchor，係 `_` 處理差異；改用正確演算法後全綠）；相對連結重掃 **0** 真斷鏈。
 - **src／tests／lockfile／官方二進位 byte-identity**：`git diff 823c161..HEAD -- server/src server/tests server/bun.lock server/package.json CA.exe Fx.idx .github` ＝**空**（`#175` 以來僅文件差異）。
 - **現行追蹤檔總數**：**144**（`SECURITY.md` 計入；root **40**＋其餘 **104**）。
+
+## J. `#177` 歷史 metadata 最終稽核補記（2026-12-14）
+
+- **全歷史訊息/身分掃描**：個 Gmail 位址 **0 命中**；身分 census 全為 GitHub noreply／`arena-agent@localhost`。
+- **master 分歧定量**：merge-base `f31c03f`；arena +249；master 獨有 5 commits（其中 **4 含個 Gmail**：`2e223b4`／`41ba289`／`46bfaf2`／`bd30d9b`；`af379bd` 為 noreply）——**master 未改寫**（未指示）。
+- **供應鏈重跑**：`bun audit` 0 vulnerabilities；`--frozen-lockfile` 無漂移。
+- **tracked 總數**：**144**（不變）。
