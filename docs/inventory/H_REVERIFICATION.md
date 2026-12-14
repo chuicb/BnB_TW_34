@@ -250,3 +250,11 @@
   `#158` Phase 237 新增 4 例（`tests/da0_handler_arms.test.ts` 全檔現 **184 例**；src 零變更）；
   **DA:0 現存 237 行：0 行 A 類、0 行未裁定**（逐行裁定見 `I_ENV_LIMITS.md` §II-3～§II-12；
   A 類待補清單已於 `#160` 全數落測或改判 B/C/D）；裁定窮盡，**不宣稱 DA:0 清零**。
+
+### 測試套件（`#163` 全新重跑複驗，2026-12-05）
+
+- **方法**：`rm -rf coverage && bun test --coverage --coverage-reporter=lcov` 全新實跑（HEAD `02d7b1c`）；`tsc --noEmit`；`coverage/` 驗後即刪；`git status --short` 確認工作樹乾淨。
+- **結果**：`tsc --noEmit` **0 錯誤**；`bun test` **845 pass／0 fail／2,339,471 expects／15 檔**；
+  lcov **99.08% line（25,395/25,632）／files＝44**；DA:0 **237 行／15 檔**逐檔分佈與 `#158` 記錄**完全一致**
+  （server.ts 45／udp.ts 40／smokeProbe.ts 40／makeMultisvr.ts 36／packArchive.ts 18／packSubformats.ts 16／square.ts 12／spritePng.ts 10／login.ts 6／social.ts 4／adminCli.ts 4／game.ts 2／shop.ts 2／catalogs.ts 1／router.ts 1）。
+  `#161`／`#162` 為純文件輪，無碼變更——本次重跑**確認基準值未漂移**（不變動歷史裁定；0 A 類、0 未裁定；不宣稱清零）。
