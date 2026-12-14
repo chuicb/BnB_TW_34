@@ -41,6 +41,12 @@ jobs:
         working-directory: server
         run: bun install --frozen-lockfile
 
+      - name: Audit dependencies (fail the build on known vulnerabilities)
+        # Exit code is 0 with a clean tree and 1 when any advisory is found by the registry
+        # (verified locally with a known-vulnerable fixture), so this gates the build.
+        working-directory: server
+        run: bun audit
+
       - name: Type-check (strict)
         working-directory: server
         run: bun run typecheck

@@ -198,3 +198,12 @@
 - **追蹤檔 141→142 漂移（新發現並修復）**：`TRACKED_ASSETS.md` 入庫使總數 141→142；`TRACKED_ASSETS.md`／`SUMMARY.md`／README／`EXHAUSTIVE_INVENTORY.md` 現況口徑全數同步為 142（歷史當時值保留）；fresh clone 覆驗 142/142 全 mode `100644`、0 零位元組、0 執行位元。
 - **絕對路徑／個資掃描**：tracked 檔 0 真命中（`docs/inventory/G_PHASE178_CHANGES.md:1256` 為描述掃描本身之假陽性）；**git 歷史含 1 筆個人 Gmail**（`bd30d9b`，`chuicb <kaokaocc@gmail.com>`）——**未擅自改寫歷史**；建議使用者以 `git filter-repo --mailmap` 將 `kaokaocc@gmail.com` 換成 GitHub noreply（`364932275+chuicb@users.noreply.github.com`）並 force push（**破壞性，需使用者明確指示**；GitHub 亦可能快取舊 commit 連結）。
 - **觀察（非缺陷）**：`CA.exe.c` 含官方伺服器 IP `203.141.248.38`（隨官方客戶端散布之公開資料；本專案不連線使用）；`f31c03f` noreply ID `314798627+chuccb` 與現行 ID 不同（非個資）。
+
+### F-21. `#172` 第二十二輪（2026-12-05）
+
+- **CI 缺少 `bun audit` 閘門（新發現並修復）**：`.github/workflows/ci.yml` 於 `bun install --frozen-lockfile` 之後、type-check 之前新增 `Audit dependencies` 步驟——「0 漏洞」從本地文件宣稱變成 CI build gate。**雙態實證**：乾淨樹 `bun audit` exit 0；`/tmp` 含已知漏洞 fixture（`lodash@4.17.11`）列出 6 個 advisory（1 critical／3 high／2 moderate）且 exit 1（Docker/CI 守衛由 e2e 覆蓋不受影響）。
+- **無 Dependabot（新發現並修復）**：新增 `.github/dependabot.yml`——僅 `github-actions` ecosystem、weekly、`open-pull-requests-limit: 5`；兩顆 actions 皆 SHA 釘選＋tag 註解，Dependabot 會一起 bump；PR 不自動合併，由 CI 把關。**誠實限制**：設定尚未實際觸發過（首次 PR 最遲一個週期後出現），未經實測；npm/bun ecosystem **未宣告**（不引入無法驗證的自動 PR 流）。
+- **新角度複核全綠**：檔名大小寫不敏感碰撞 0；檔名 Unicode NFC 不正規化 0；tracked 文字檔缺尾端換行 0；`bun install --frozen-lockfile` 無漂移；commit message email 稽核（`agent@arena.ai` ×3＝前輪 Arena `Co-Authored-By`，非個資；`bd30d9b` body 僅 noreply；**kaokaocc@gmail.com 仍僅 `bd30d9b` author 欄**，同 F-20，歷史未改寫）；README／server README 命令 ↔ `package.json` scripts 全覆蓋；ci.yml／dependabot.yml YAML 解析通過。
+- **已複核無缺口（不改動）**：metrics HTTP（`no-store`／`nosniff`＋Bearer SHA-256 digest＋`timingSafeEqual`＋最小未認證 liveness）；Argon2id floor（19456 KiB／time 2）；authKey CSPRNG（64 次重試 fail-closed）；Docker 僅靜態覆核（daemon 未實跑）。
+- **驗證（全新實跑）**：`bun run typecheck` 0 錯誤；`bun test` **850 pass／2,339,686 expects／15 檔**（156 s）。
+- **未變更**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；無 LICENSE；git 歷史個 Gmail 未改寫（**需使用者明確指示**）。

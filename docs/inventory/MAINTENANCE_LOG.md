@@ -833,3 +833,28 @@
 - **變更**：`docs/inventory/TRACKED_ASSETS.md`（A 段註＋生成方式註）、`docs/inventory/SUMMARY.md`（覆核列）、`README.md`（現況 `#171` 段＋兩處 142 口徑＋`.gitattributes` 條目註）、`docs/EXHAUSTIVE_INVENTORY.md`（索引兩處 141→142 註）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**新增 `F-20`**）、`server/README.md`（`#171` fresh-clone 段落）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）。**src／tests／二進位零變更**。
 - **CI**：run `49291579213` **success**（HEAD `24574bd`，2026-12-14T12:58:05Z→13:00:39Z＝2m34s；type-check strict＋850 tests 全綠；唯一 annotation：Node.js 20 deprecation 警告（actions/checkout 被強制跑 Node 24，非錯誤））。
 - **CI 續（#171 收尾時補記）**：docs-only 回填 commit `2d1cb48` → run `49292111987` **success**（HEAD `2d1cb48`，2026-12-14T13:00:58Z→13:03:17Z＝2m19s）。#171 於 `2d1cb48` 正式閉環；本回填 commit 本身不再遞迴回填（`c132c7d` 先例；其 run 仍 watch 確認 success）。
+
+## 文件維護紀錄（2026-12-05 `#172` — 第二十二輪：供應鏈自動化補強——CI `bun audit` 閘門＋Dependabot（零 src／零 test 變更））
+
+**使用者指示（第二十二次）**：「繼續」——延續竭盡式四類盤點，本輪改取先前未用過的角度：**供應鏈自動化與 CI 閘門完整性、檔名跨平台安全、commit／作者元資料稽核、命令↔scripts 覆蓋**。
+
+**本輪方法（全新實跑；新角度）**：供應鏈／CI 稽核＋跨平台檔名掃描＋commit message email 稽核＋YAML 解析驗證＋雙態 `bun audit` fixture——**src／tests／官方二進位零變更**（僅 `.github/**`＋文件）。
+
+| 類別 | 掃描／查核（新角度） | 結果 |
+|---|---|---|
+| 缺失未實作 | **CI 未執行 `bun audit`**（「0 漏洞」僅為本地文件宣稱，無任何自動閘門） | **新發現並修復**：ci.yml 於 `bun install --frozen-lockfile` 後、type-check 前新增 `Audit dependencies (fail the build on known vulnerabilities)` 步驟；**雙態實證**——乾淨樹 exit 0；/tmp fixture（`lodash@4.17.11`）列出 6 advisory（1 critical／3 high／2 moderate）exit **1** |
+| 缺失未實作 | **無 Dependabot**（actions 以 SHA 釘選卻無自動更新機制） | **新發現並修復**：新增 `.github/dependabot.yml`——僅 `github-actions` ecosystem、weekly、`open-pull-requests-limit: 5`；同步 bump SHA 與 tag 註解（ci.yml 慣例）；PR 不自動合併、由 CI 把關。**誠實限制：尚未實際觸發過（首次 PR 最遲一個週期），未經實測**；npm ecosystem 刻意不宣告（不引入無法驗證的自動 PR 流） |
+| 未知 | **檔名跨平台碰撞**（大小寫不敏感；Windows/macOS FS） | **0**（`git ls-files` 全小寫去重無衝突） |
+| 未知 | **檔名 Unicode NFC 不正規化**（macOS NFD 風險） | **0**（全 tracked 檔名 NFC 正規化恆等） |
+| 未知 | **tracked 文字檔缺尾端換行**（POSIX） | **0**（`.md/.ts/.sql/.yml/.json/.txt/.conf/.example/.gitattributes/.dockerignore/.c/.html/.sh/.env`） |
+| 未知 | **`bun install --frozen-lockfile` 新鮮度** | **無漂移**（8 installs／29 packages，no changes）；`bun audit` **0 漏洞**（28 packages，exit 0） |
+| 未知 | **commit message／trailers email 稽核**（全歷史） | `agent@arena.ai` ×3＝2026-12-12 的 3 筆 arena-agent@localhost commit（`772668d`/`d126ad3`/`137974d`，`#150`/`#151` 相關）body 中的 `Co-Authored-By` 軌跡——**非個資**；`bd30d9b` body 僅 noreply trailers；**kaokaocc@gmail.com 仍僅見於 `bd30d9b` author 欄**（同 `F-20`；歷史**未**改寫，修復需使用者明確指示） |
+| 未知 | **文件命令 ↔ package.json scripts**（README／server README 引用的 `bun run …`／`bun test`／`bun audit`／`bun install`） | **全覆蓋**（7 scripts：`start`/`dev`/`test`/`typecheck`/`make-multisvr`/`admin`/`smoke`；引用 10 類命令皆有對應）；e2e 守衛斷言的 ci.yml（checkout／setup-bun SHA、`bun-version: "1.4.5"`）不受新步驟影響 |
+| 觀察（無缺口） | metrics HTTP server／Argon2id／authKey CSPRNG 覆核 | 文件所載已屬最佳狀態——`no-store`／`nosniff`＋Bearer SHA-256 digest＋`timingSafeEqual`（常數時間）；Argon2id floor（19456 KiB／time 2，production compose／Dockerfile 已釘選）；`allocateAuthKey()` CSPRNG＋64 次重試 fail-closed——**詳見 server.ts:309/416、world.ts:764、database.ts:22**；無變更 |
+| 缺失未實作 | **YAML 有效性**（ci.yml＋dependabot.yml 兩檔） | 全檔解析通過（`on:` 被 YAML 1.1 解析為 `True` 屬已知 quirk，GitHub 以字串處理，正常）；步驟序＝install→**audit**→typecheck→test |
+
+**驗證（全新實跑；docs＋`.github/**` 之差異）**：本 repo `bun run typecheck` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（156 s；src／tests 零變更，expects 與 `#171` 逐位一致）。新 `bun audit` CI 步驟於本輪 push 首次線上實跑（clean tree，預期 success，待 watch 確認）。
+
+- **誠實聲明**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑（Dockerfile／compose／healthcheck 僅靜態覆核＋e2e 常數守衛）；無 LICENSE；git 歷史個 Gmail 未改寫（**需使用者明確指示**）；Dependabot 未實測、首次 PR 依週期觸發；CI `bun audit` 的「有漏洞時 fail」路徑僅以本地 fixture 實證，**未於線上真實失敗過**。
+- **變更**：`.github/workflows/ci.yml`（+`Audit dependencies` 步驟）、`.github/dependabot.yml`（**新增**）、`README.md`（`#172` 現況段）、`server/README.md`（`#172` 段落）、`docs/inventory/SUMMARY.md`（+`CI 供應鏈閘` 列）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**F-21**）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）。**src／tests／二進位零變更。**
+- **CI**：commit → 推送後回填 run id。

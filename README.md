@@ -243,6 +243,16 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **誠實聲明**：本輪**仍未在真實 Windows CA.exe 上點按驗證**；正確性依據為二進位逐行對照＋協定級 e2e。請在真實客戶端確認進入大廳後該 no-button 對話框消失；Docker 未實跑；無 LICENSE；官方營運資料仍為重建/示範。另：工作樹既有文件戳值 `2,331,598 expects` 與本次實跑 `2,337,544` 相差不一致，本輪僅確認當前全綠；未將該落差歸因於本次修復（本次程式改動本身只新增十餘個斷言）。
 - **變更**：`server/src/handlers/login.ts`、`server/tests/e2e_server.test.ts`、`docs/packets/05_SC_CONNECT_AND_COMMON.md`、`docs/packets/06_SC_LOBBY_ROOM_GAME.md`、README/server README/`MAINTENANCE_LOG.md`。**2026-12-13 已併第十五輪一併以 `c753996` 入庫並推送；CI run `49108394024` success**。
 
+## 現況（2026-12-05，`#172` 第二十二輪：供應鏈自動化補強——CI `bun audit` 閘＋Dependabot（零 src／零 test 變更））
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-21`）。
+
+- **新發現並修復（缺失）**：CI 每次從零安裝依賴卻**從未執行 `bun audit`**——「0 漏洞」僅是本地文件宣稱，未進入任何自動閘門 → ci.yml 於 `bun install --frozen-lockfile` 之後、type-check 之前新增 `Audit dependencies` 步驟。閘門真實性已雙態實證：乾淨樹 `bun audit` exit **0**；含已知漏洞 fixture（`lodash@4.17.11`）`bun audit` 列出 6 個 advisory（1 critical／3 high／2 moderate）且 exit **1**。
+- **新增 `.github/dependabot.yml`**：僅 `github-actions` ecosystem、weekly、`open-pull-requests-limit: 5`——本 repo 兩顆 actions 皆以 SHA 釘選＋tag 註解，Dependabot 會同步 bump SHA 與 tag 註解（符合 ci.yml 的「bump together with the tag comment」慣例）；PR **不會自動合併**，一律由 CI 把關。**誠實限制：此設定尚未實際觸發過**（首次 PR 最遲一個週期後出現），未經實測。
+- **本輪新角度複核（全綠）**：檔名大小寫不敏感碰撞 **0**；檔名 Unicode NFC 不正規化 **0**；tracked 文字檔缺尾端換行 **0**；`bun install --frozen-lockfile` 無漂移（8 installs／29 packages）；commit message 內 email 稽核——`agent@arena.ai` ×3 為前輪 Arena 段落之 `Co-Authored-By` 軌跡（非個資）、`bd30d9b` body 僅 noreply trailers、**kaokaocc@gmail.com 仍僅見於 `bd30d9b` author 欄**（同 `F-20`；歷史**未**改寫）；README／server README 的 `bun run …`／`bun test`／`bun audit` 命令 ↔ `package.json` scripts 全覆蓋；YAML 全檔通過解析（ci.yml 步驟序＝install→**audit**→typecheck→test）。
+- **已複核無缺口（不改動）**：metrics HTTP server＝`no-store`／`nosniff`＋Bearer token SHA-256 digest＋`timingSafeEqual`（常數時間比較）＋最小未認證 liveness payload；Argon2id（config floor 19456 KiB／time 2，production compose/Dockerfile 已釘選）；session／authKey 全由 `crypto.getRandomValues` CSPRNG；Docker 僅靜態覆核（non-root／`read_only`／`cap_drop: ALL`／`no-new-privileges`／tmpfs `noexec`／HEALTHCHECK 常數由 e2e 守衛）——**daemon 未實跑**；Windows CA.exe 實機點按**未驗證**；**無 LICENSE**；git 歷史個 Gmail 未改寫（**需您明確指示**才處理）。
+- **驗證（全新實跑）**：`bun run typecheck` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（156 s）。本輪 push 將是新 `bun audit` 步驟的首次線上實跑（clean tree 預期 success）。
+
 ## 現況（2026-12-05，`#171` 第二十一輪：fresh-clone 可重現性驗證通過＋git 歷史隱私疑慮記錄）
 
 > 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-20`）。

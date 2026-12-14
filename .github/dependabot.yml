@@ -1,0 +1,15 @@
+# Dependabot keeps the two GitHub Actions (pinned to commit SHAs with trailing tag
+# comments in ci.yml) current. It bumps the pinned SHA and the tag comment together,
+# matching the "bump together with the tag comment" convention noted in ci.yml.
+#
+# Only the github-actions ecosystem is declared: the server itself uses bun.lock via
+# `bun install --frozen-lockfile`, and the CI audit step (`bun audit`) already fails
+# the build on known advisories against the full dependency tree. Dependabot PRs are
+# opened, never auto-merged — CI (including e2e) gates them like any other PR.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
