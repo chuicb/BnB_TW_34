@@ -247,7 +247,7 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 
 > 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/I_ENV_LIMITS.md`](docs/inventory/I_ENV_LIMITS.md) §II-7～§II-12 與 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) `#155`–`#160`）。
 
-- **src 零變更**：本段全部輪次僅 `tests/da0_handler_arms.test.ts`（現 **185 例**）＋ docs 變更；src 維持 **37,795 行／45 檔**，test **61,914 行**。
+- **src 零變更**：本段全部輪次僅 `tests/da0_handler_arms.test.ts`（現 **184 例**）＋ docs 變更；src 維持 **37,795 行／45 檔**，test **61,914 行**。
 - **驗證（最終實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **845 pass／0 fail／2,339,471 expects／15 檔**；`bun --coverage` **99.08% line（25,395/25,632）／files＝44**（驗後 `coverage/` 已刪）。
 - **DA:0 裁定窮盡**：lcov `DA:0` **237 行／15 檔，0 行 A 類、0 行未裁定**（489→448→391→349→308→294→282→269→241→237 演進；每行皆落測或歸入 B/C/D，詳見 I_ENV_LIMITS §II-3～§II-12）。**不宣稱清零**。
 - **新增守衛（`tests/da0_handler_arms.test.ts` Phase 234g–237）**：room eviction/vote-kick 空目標、C→S 101 超限吞包、mapDefMap 清空 fallback、exchange title-ticket/ExLucciTax 全鏈、`allocateAuthKey` 碰撞/64 次耗盡 throw、`createRoom` 通道滿額→reaper 回收復用、`Fx.idx` 不可讀 fallback、GM `/give` days=0 子項、guild mark/limit 券 tx 失敗→353/356 u8 27、guild open-join tx 失敗→298 u8 3、退會 `removeGuildMember` 失敗→299 u32 0、domino **head** 爆破臂、stale-cache board 靜默/309 u8 0、strictMapTileValidation 空 `Fx.idx` 啟動降級、oversized packet drop metric、non-RangeError handler→`handlerErrors++`、admin `delete-account` fall-through。

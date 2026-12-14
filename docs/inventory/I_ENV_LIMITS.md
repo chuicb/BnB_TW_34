@@ -322,7 +322,7 @@ CLI／socket／服務工具進入點與錯誤回呼；於本沙箱（無真實�
 > 覆蓋率口徑隨補測演進（#156 269 行／15 檔 → 本輪實測）：DA:0 **241 行／15 檔（本輪實測）**；
 > 測試 **835 → 841 pass／0 fail**；expects **2,339,408 → 2,339,432**；15 檔；`tsc --noEmit` **0 錯誤**；
 > lcov **99.06% line（25,391/25,632）／files＝44**（驗後 `coverage/` 已刪）。src **零變更**（本輪
-> `tests/da0_handler_arms.test.ts` 新增 **7 例**；全檔現 **181 例**）。
+> `tests/da0_handler_arms.test.ts` 新增 **7 例**；全檔現 **181 例**（**更正**：實為 **6 例**／全檔 **180 例**；見 §II-13）。
 
 - **`server.ts` 64 → 45 行（−19）**：
   - 已落測：`89-96`（`strictMapTileValidation: true`＋空 `Fx.idx`（0 B→`Pack index too short` throw）＋空 `Fx.idd` →
@@ -359,7 +359,7 @@ CLI／socket／服務工具進入點與錯誤回呼；於本沙箱（無真實�
 > 覆蓋率口徑隨補測演進（#157 241 行／15 檔 → 本輪實測）：DA:0 **237 行／15 檔（本輪實測）**；
 > 測試 **841 → 845 pass／0 fail**；expects **2,339,432 → 2,339,471**；15 檔；`tsc --noEmit` **0 錯誤**；
 > lcov **99.08% line（25,395/25,632）／files＝44**（驗後 `coverage/` 已刪）。src **零變更**（本輪
-> `tests/da0_handler_arms.test.ts` 新增 **4 例**；全檔現 **185 例**）。
+> `tests/da0_handler_arms.test.ts` 新增 **4 例**；全檔現 **185 例**（**更正**：全檔 **184 例**；見 §II-13）。
 
 - **`square.ts` 13 → 12 行**：
   - 已落測：`506`（**domino head 爆破臂**：先以 C→S 375 放鏈 (5,3)、C→S 376 延伸至 head=(6,3)，再以 C→S 369
@@ -434,3 +434,13 @@ CLI／socket／服務工具進入點與錯誤回呼；於本沙箱（無真實�
   逐檔逐行裁定見 II-3／II-4／II-4 補充／II-8／II-9／II-10／II-11；現狀為 **0 行 A 類、0 行未裁定**。
 - 本章**不**宣稱「DA:0 已清零」；宣稱的是**裁定窮盡**：每一行皆有 A/B/C/D 歸類，且 A 類全數落測或改判。
   歷史數字（489/448/391/349/308/294/282/269/241/237）一律保留不動。
+## II-13. 測試例數勘誤（`#162`，2026-12-05）
+
+> 機器查核（`git show <commit>:server/tests/da0_handler_arms.test.ts | grep -cE '^\s*test\('`）＋diff 逐行核對，並與 `bun test` 通過總數交叉驗算。
+
+- **Phase 236（`5eedb1e`）實為新增 6 例**（不是 docs 記載的 7 例）：`5eedb1e` diff `^\+` 行匹配 `test(` 僅 **6 條**（strictMapTileValidation Fx.idx 降級／oversized drop metric／handlerErrors／guild apply 298 u8 3／guild quit 299 u32 0／admin delete-account fall-through）；全檔 `test(` 計數 **174 → 180**（非 181）。`list-coupon-redemptions 1901` 之第 8 例於開發中撤除（generic arity 閘先行拒絕），文件誤將「7 例（6 落測 + 註記）」寫成 7。
+- **Phase 237（`b75d97a`）**：全檔 **180 → 184**（`+4` 不變）；docs 記載「全檔現 185 例」差 1。
+- **現行全檔 `tests/da0_handler_arms.test.ts`：184 例**（非 185）。
+- **`bun test` 通過總數（828 → 835 → 841 → 845）經交叉驗算一致**：835 = 828 + 7（Phase 235）；841 = 835 + **6**；845 = 841 + 4。歷輪 `bun test` 戳值**不需更動**。
+- **`5eedb1e` commit message「+7 tests」為歷史文字，不重寫已推送歷史**；本條目為權威勘誤。
+- 歷史數字一律不動：`#157`／`#158` 及 II-9／II-10 原文保留，以上「更正」旗標與本節為準。

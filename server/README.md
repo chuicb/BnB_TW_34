@@ -653,7 +653,7 @@ entry. Actual Windows client verification remains outstanding.
 
 > src/test 零變更輪次的當時值為 2026-12-05 實測；歷史各輪戳值保留不動，最新 superset 見 `docs/inventory/I_ENV_LIMITS.md` §II-3～§II-12 與 `docs/inventory/MAINTENANCE_LOG.md` `#155`–`#161`。
 
-- **845 pass / 0 fail / 2,339,471 expects / 15 files** (`bun test`; `tests/da0_handler_arms.test.ts` now **185 cases**).
+- **845 pass / 0 fail / 2,339,471 expects / 15 files** (`bun test`; `tests/da0_handler_arms.test.ts` now **184 cases**).
 - **Coverage** (`bun test --coverage --coverage-reporter=lcov`, fresh `lcov` 2026-12-05):
   **99.08 % line (25,395/25,632)**, files = 44; `tsc --noEmit` **0 errors**.
 - lcov `DA:0` **237 lines / 15 files** (`#154` 308/18 → `#155` 282 → `#156` 269 → `#157` 241 → `#158` 237/15); **0 A 類行、0 未裁定行**（逐行裁定窮盡，**不宣稱清零**；裁定演進 489→448→391→349→308→282→269→241→237）。

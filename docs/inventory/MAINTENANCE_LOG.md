@@ -584,3 +584,16 @@
   註：`842f0f1` 的 CI run 49201496989 success 為回填 commit 的獨立執行）。
 
 - **`#161` 回填（docs-only）**：`4293752`（第三十七輪回填；CI run 49202487369 已被 `1896dab` 推送自動取消，docs-only）→ `1896dab`（EXHAUSTIVE_INVENTORY／server README 現行值同步；**CI run 49202667134 success**）。
+
+## 文件維護紀錄（2026-12-05 `#162` — 測試例數勘誤）
+
+- **`#162` 第三十八輪 — `tests/da0_handler_arms.test.ts` 例數勘誤（純文件；不改碼）**
+  - **Phase 236（`5eedb1e`）實為新增 6 例**（docs 記載 7 例）：`git diff aa31234..5eedb1e -- server/tests/da0_handler_arms.test.ts` 之 `^+` 行匹配 `test(` 僅 **6**；全檔 `grep -cE '^\s*test\('` **174 → 180**（docs 記載 181，差 1）。`list-coupon-redemptions 1901` 撤除例之註記計入了「7 例」。
+  - **Phase 237（`b75d97a`）**：全檔 **180 → 184**（`+4` 正確）；docs 記載「全檔現 185 例」差 1。
+  - **現行全檔：184 例**（`grep -oE '\btest\(' | wc -l`＝184）。
+  - **交叉驗算**：`bun test` 通過總數 828 → 835 → 841 → 845 與 +7/+6/+4 一致（841＝835+6）；歷輪 `bun test` 戳值**不更動**。
+  - **更正位置**（本輪實際改動）：`I_ENV_LIMITS.md` II-9／II-10 原句加「更正」旗標＋新增 **§II-13**（完整勘誤）；`H_REVERIFICATION.md` #161 條目改「Phase 236 新增 6 例／全檔 184 例」；`AUDIT_LOG.md` §E 改「+7/+6/+4 例」；`README.md`「現況」段、`server/README.md`「Verification status (2026-12-05)」段改 **184 例**。
+  - **保留不動**：`#156`／`#157`／`#158` 原條目文字（歷史戳值，含 `5eedb1e` commit message「+7 tests」）；均以本條目與 §II-13 為準。
+- **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#162`。
+- **驗證**：`tsc --noEmit` **0 錯誤**（未跑 coverage，無碼變更；`bun test` 維持 **845 pass／0 fail** — 純文件變更未重跑）。
+- **CI**：commit → 推送後回填 run id。
