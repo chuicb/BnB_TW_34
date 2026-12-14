@@ -645,6 +645,10 @@ function parseMapDef(raw: unknown, idx: number): MapDef {
   const p = `extraMaps[${idx}]`;
   if (!isRecord(raw)) throw new Error(`${p} must be an object`);
   assertAllowedKeys(raw, ALLOWED_MAP_DEF_KEYS, p);
+  // NOTE: `themeType` is a client *visibility tier* (S->C 206 entry offset +4), NOT the graphic
+  // theme (that is `themeFile`). The TW v34 client lists an entry only when it equals the
+  // account-permission bucket (`sub_50BADE`; 0 for normal accounts) — a non-zero value hides the
+  // map from normal accounts entirely. Keep the default 0 unless you deliberately want a hidden map.
   const minPlayers = readInt(raw, "minPlayers", 1, 10, p);
   const maxPlayers = readInt(raw, "maxPlayers", minPlayers, 10, p);
   return {

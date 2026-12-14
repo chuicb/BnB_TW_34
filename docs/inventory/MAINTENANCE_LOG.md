@@ -730,3 +730,35 @@
 - **誠實聲明**：本輪**仍未在真實 Windows CA.exe 上點按驗證**；正確性依據為二進位逐行對照（`sub_50BBA1`/`sub_50BADE`/`sub_50AF68`/`sub_50A11E`/`sub_509870`/`sub_50983F`/`sub_5093F0`/`sub_5099DC`/`sub_5098DB`/`sub_509F1A`，CA.exe.c）＋協定級 e2e＋述詞模擬。請在真實客戶端確認進入房間/大廳後選地圖畫面出現 12 筆地圖。Docker 未實跑；無 LICENSE。
 - **變更**：`server/src/data/catalogs.ts`、`docs/packets/02_SHARED_STRUCTS.md`、`docs/inventory/MAINTENANCE_LOG.md`、README（本輪現況段）、`docs/EXHAUSTIVE_INVENTORY.md`／`docs/SERVER_AUDIT.md`（現行值）、`server/README.md`（導覽列）。
 - **CI**：commit → 推送後回填 run id。
+## 文件維護紀錄（2026-12-05 `#168` — 四類竭盡盤點第十八輪：機器掃描全綠＋新角度 4 項實測發現修復）
+
+**使用者指示（第十八度）**：「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分——竭盡所能把它們全都徹底弄清楚並仔細實作完整；完畢後再確認是否真的完整且無誤無疑慮並做整理。」
+
+**本輪方法（全新實跑）**：四類機器掃描全量重跑＋新角度（錨點驗證、健康檢查常數對帳、工具產出→config round-trip、追蹤檔 content-hash 去重、文件行號漂移、docs 中未實作 script/檔案對帳），發現 4 項實測問題並全數修復；其餘全數既有裁定再次確認。
+
+| 類別 | 掃描／查核 | 結果 |
+|---|---|---|
+| 未知 | TODO/FIXME/XXX/HACK/WIP（word-boundary）、`not implemented`/`placeholder`、`@ts-ignore`/`@ts-nocheck`、顯式 `as any`（protocol_inventory 守門）、測試 `.skip`/`.todo`/`.only`、`child_process`/`eval`/`new Function`/`Math.random`（src） | **全 0**（唯一命中為測試字串 `"hack"`） |
+| 未知 | src 匯出符號 **528** 個 ↔ src/tests 全域引用掃描 | **死匯出 0** |
+| 未知 | 控制字元（<0x09／0x0E-0x1F／0x7F）掃描 src | **0** |
+| 有疑慮 | `catch {`（無 binding）67 處、空 catch | 逐一確認皆刻意（teardown close-race／verifier errors.push／best-effort rollback／tx-failure→錯誤回覆；與 `#163`/`#164` 裁定一致）；**裸空 catch 0** |
+| 有疑慮 | `process.env`（config.ts 外） | 4 處刻意有註解（udp LOG_FORMAT、adminCli/smokeProbe 路徑）——非缺陷 |
+| 有疑慮 | `process.exit`（index.ts 外的 tools 外） | index.ts 入口 5 處（啟動失敗/訊號退出，設計如此）；tools 內屬 CLI 設計 |
+| 有疑慮 | `console.*`（logger/index/tools 之外） | 0 |
+| 有疑慮 | `127.0.0.1`/`localhost`/ports 字面值（src） | 全數為註解/預設值/CLI 說明——非硬編碼行為 |
+| 硬編碼 | `BNB_*` env：src 56 token ↔ `.env.example` 53 ↔ docs corpus | 3 個差額＝TS 常數（`BNB_ANIM_TICK_MS`/`BNB_ITEM_ANIM_TICKS`/`BNB_PLAYER_COLORS`）——與 `#166` 裁定一致；**0 缺 0 多**；文件化例外僅 `BNB_PHASE202_FAKE_KNOB_SENTINEL` 測試 sentinel（`Phase 202` anti-vacuous 負向控制） |
+| 硬編碼 | Docker/CI 一致性：EXPOSE＝6 服務預設埠、compose 參數化同埠、HEALTHCHECK probe 常數 | **新發現並修復**：HEALTHCHECK 以字面值內嵌 `[3,0,5,0xa6]`/`030002b3`，無測試守門 → 新增 Phase 123 延伸測試（從 `LOGIN_PROBE_REQUEST/RESPONSE` 推導對帳） |
+| 缺失未實作 | documented opcodes ↔ router `case` | **235 = 235**（`Phase 202`/`207` 守門，全綠不變） |
+| 缺失未實作 | 無界 `while (true)`（2 處） | framing/packSubformats：皆有界終止（buffer 耗盡／LCID 0 哨兵／truncation throw）——刻意，非缺陷 |
+| 缺失未實作 | **錨點斷鏈**（新角度，前輪未掃） | **新發現並修復**：`server/README.md` 導覽列 `#…-fourteenth-round-loading-channel-info-fix` ↔ 實際 heading slug `…-loadingchannelinfo-fix`（GitHub slugify 規則）——已修正；全庫 34 檔錨點機器複掃 **0** 斷鏈（僅此 1 處） |
+| 缺失未實作 | `extraMaps[]` 運算子文件（`BNB_CONFIG_FILE` 對外面） | **新發現並補齊**：`server/README.md` 新增 `extraMaps[]` 欄位語意區塊（特別是 `themeType`＝客戶端可見性 tier，`0`＝一般帳號可見；generated catalog 恆 `0`）＋`externalConfig.ts` `extraMaps` 解析點註解；語意與 `#167` 根因直接相關（當初即 operator 級誤配同類） |
+| 缺失未實作 | `export-map-catalog --wrap-config` → `check-config` round-trip | 既有 e2e（Phase 155）覆蓋——generate→validate 鏈完整，無需新碼 |
+| 缺失未實作 | Prom `# TYPE` 44／`# HELP` 44 | 不變（src 無指標變更） |
+| 觀察（非缺陷） | 追蹤檔 content-hash 去重 | 2 組重複內容：`CxUni.fft`≡`CxUniGulim.fft`、`CxUniBold.fft`≡`CxUniGulimBold.fft`——原始客戶端字型同內容異名（官方套件事實），**不得刪改原始資產**，僅記錄 |
+| 勘誤 | 文件引用 `catalogs.ts:757`／`:1206`／`:687-980` 等行號 | 皆為 `#167` 前狀態；`#167` 起 `catalogs.ts` +31 行（`~99`／`~226`／`~1349` 三處註解，後續行號依位置位移）；**歷史行號不改寫**（`#163`/`#164` 裁定紀錄引用的是當時檔案狀態） |
+
+**驗證（全新實跑，環境重建後）**：`tsc --noEmit` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（新增 1 例 Phase 123 延伸守門）；`bun audit` **0 漏洞**（28 packages）；coverage（lcov 重生、驗後即刪）**99.08% line（25,439/25,676）／files＝44**、lcov `DA:0` **237 行／15 檔**（逐檔分佈與 `#167` 完全一致——server 45／udp 40／smokeProbe 40／makeMultisvr 36／packArchive 18／packSubformats 16／square 12／spritePng 10／login 6／social 4／adminCli 4／game 2／shop 2／catalogs 1／router 1）；src **37,882 行／45 檔**（`externalConfig.ts` +4 註解行）；test LOC **62,099**；`git fsck` **exit 0**；追蹤檔 **141**（0 執行位、0 零位元組）；md 相對連結＋錨點複掃 **0 斷鏈**。
+
+- **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證；Docker daemon 未實跑（僅 Dockerfile/compose/CI 靜態對帳＋HEALTHCHECK 常數守門測試）；無 LICENSE；`CxUni*.fft` 重複內容組為官方套件事實，未動。
+- **變更**：`server/README.md`（錨點修復＋`extraMaps[]` 欄位語意區塊）、`server/src/data/externalConfig.ts`（註解）、`server/tests/e2e_server.test.ts`（Phase 123 延伸 Docker HEALTHCHECK 漂移守門）、`docs/inventory/F_CONCERNS_RESOLVED.md`（F-17）、README／server README／`docs/EXHAUSTIVE_INVENTORY.md`／`docs/SERVER_AUDIT.md`／`docs/inventory/SUMMARY.md`（現行值）。
+- **CI**：commit → 推送後回填 run id。

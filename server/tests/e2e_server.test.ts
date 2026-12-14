@@ -45604,6 +45604,20 @@ describe("Orphan-reaper externalization, CI SHA pins & /health detail gating (Ph
     expect(ci).toContain("actions/checkout@11d5960a326750d5838078e36cf38b85af677262");
     expect(ci).toContain("oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6");
   });
+
+  test("Docker HEALTHCHECK embeds the exact LOGIN_PROBE_REQUEST/RESPONSE bytes (drift guard)", () => {
+    // The healthcheck runs inside the image without access to src/net/udp.ts, so it hardcodes
+    // the probe bytes. Pin the Dockerfile copy to the constants so the two can never drift.
+    const dockerfile = readFileSync(join(import.meta.dir, "..", "Dockerfile"), "utf8");
+    expect(LOGIN_PROBE_REQUEST.length).toBeGreaterThan(0); // anti-vacuous
+    expect(LOGIN_PROBE_RESPONSE.length).toBeGreaterThan(0); // anti-vacuous
+    const m = /Buffer\.from\(\[([0-9a-fx,\s]+)\]\)/i.exec(dockerfile);
+    expect(m, "healthcheck must send a hardcoded probe request").not.toBeNull();
+    const sentBytes = m![1]!.split(",").map((t) => Number.parseInt(t.trim(), 0));
+    expect(sentBytes).toEqual([...LOGIN_PROBE_REQUEST]);
+    const respHex = [...LOGIN_PROBE_RESPONSE].map((b) => b.toString(16).padStart(2, "0")).join("");
+    expect(dockerfile).toContain(`"${respHex}"`);
+  });
 });
 
 describe("Phase 168: UDP coverage adjudication (2026-12-11 第十八輪)", () => {

@@ -168,3 +168,12 @@
   無法觸發，未虛報覆蓋。
 
 ---
+
+### F-17. `#168` 新角度回驗四項（皆已修復；2026-12-05，HEAD `c132c7d`＋本輪）
+
+- **`server/README.md` 導覽列錨點斷鏈**：連結 `#verification-status-2026-12-13-fourteenth-round-loading-channel-info-fix` 指向不存在的 GitHub slug（實際 heading `### Verification status (2026-12-13 fourteenth round LoadingChannelInfo fix)` → slug `…-loadingchannelinfo-fix`；GitHub slugify 不按大小寫斷詞）。**修復**：錨點改為 `#verification-status-2026-12-13-fourteenth-round-loadingchannelinfo-fix`；全庫 34 檔 md 錨點機器複掃 **0** 斷鏈（僅此 1 處；前輪「0 斷鏈」僅查檔案路徑未查錨點）。
+- **Docker HEALTHCHECK probe 常數無測試守門**：`Dockerfile` HEALTHCHECK 以字面值內嵌 `Buffer.from([3,0,5,0xa6])` 與期望回歸 `030002b3`（來源 `src/net/udp.ts` `LOGIN_PROBE_REQUEST/RESPONSE`），Docker 內無法 import TS → 字面值複製無漂移保護。**修復**：`tests/e2e_server.test.ts` 新增 Phase 123 延伸測試——自 `LOGIN_PROBE_REQUEST/RESPONSE` 推導比對 Dockerfile（`parseInt(token, 0)` 解析字面 radix；anti-vacuous 長度斷言），drift 即測試紅。
+- **`extraMaps[]` 運算子面零文件**：`BNB_CONFIG_FILE` `extraMaps` 的 per-key 語意無任何文件（含 `themeType`＝客戶端可見性 tier 的 `#167` 教訓語境）；operator 手寫 extraMaps 可能重演「清單全空白」。**修復**：`server/README.md` 新增 `extraMaps[]` 欄位語意區塊（`themeType` 保留 `0`；generated catalog 恆 `0`）＋`externalConfig.ts` 解析點註解。
+- **`catalogs.ts` 行號漂移勘誤**：`#167` 起 `catalogs.ts` +31 行，`SERVER_AUDIT_REVALIDATION`／`G_PHASE178_CHANGES`／`PACKET09_STAMPS` 引用之 `catalogs.ts:757`／`:1206`／`:687-980` 等基於 `#167` 前狀態；**歷史行號不改寫**（引用段為當時紀錄）。另記錄觀察：`CxUni.fft`≡`CxUniGulim.fft`、`CxUniBold.fft`≡`CxUniGulimBold.fft`（官方套件同內容異名，不刪不改）。
+
+- 追蹤檔行號/內容引用漂移政策：今後所有 docs 中 `src/...:LINE` 引用皆以「當時 HEAD」為準，跨 commit 不更新；本條為勘誤紀錄。

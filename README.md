@@ -243,6 +243,16 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **誠實聲明**：本輪**仍未在真實 Windows CA.exe 上點按驗證**；正確性依據為二進位逐行對照＋協定級 e2e。請在真實客戶端確認進入大廳後該 no-button 對話框消失；Docker 未實跑；無 LICENSE；官方營運資料仍為重建/示範。另：工作樹既有文件戳值 `2,331,598 expects` 與本次實跑 `2,337,544` 相差不一致，本輪僅確認當前全綠；未將該落差歸因於本次修復（本次程式改動本身只新增十餘個斷言）。
 - **變更**：`server/src/handlers/login.ts`、`server/tests/e2e_server.test.ts`、`docs/packets/05_SC_CONNECT_AND_COMMON.md`、`docs/packets/06_SC_LOBBY_ROOM_GAME.md`、README/server README/`MAINTENANCE_LOG.md`。**2026-12-13 已併第十五輪一併以 `c753996` 入庫並推送；CI run `49108394024` success**。
 
+## 現況（2026-12-05，`#168` 四類竭盡盤點第十八輪：機器掃描全綠＋新角度 4 項實測發現修復）
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-17`）。
+
+- **機器掃描全綠（全新實跑）**：TODO/FIXME/`as any`/ts-ignore/空 catch **0**；死匯出 **0**（528 個 src 匯出符號全域引用掃描）；混合控制字元 **0**；`BNB_*` env src 56 token ↔ `.env.example` 53 **0 缺 0 多**（3 個差額＝TS 常數）；documented opcode ↔ router case **235 = 235**；md 相對連結＋**錨點**複掃 **0 斷鏈**（新角度：此前僅查檔案路徑）；`git fsck` **exit 0**；追蹤檔 **141**（0 執行位／0 零位元組）；`bun audit` **0 漏洞**。
+- **新發現並修復（4 項）**：① `server/README.md` 導覽列錨點斷鏈（`…loading-channel-info-fix` → 實際 GitHub slug `…loadingchannelinfo-fix`）；② Docker HEALTHCHECK probe 常數（`Buffer.from([3,0,5,0xa6])`／`030002b3`）此前無測試守門——新增 Phase 123 延伸測試自 `LOGIN_PROBE_REQUEST/RESPONSE` 推導對帳，drift 即紅；③ `extraMaps[]` 運算子面零文件——新增 `server/README.md` 欄位語意區塊＋`externalConfig.ts` 註解，明確載明 `themeType`＝客戶端可見性 tier（一般帳號 `0` 可見，非 0 隱藏），重演 `#167` 誤配的文件缺口已補齊；④ 文件引用 `catalogs.ts` 行號基於 `#167` 前狀態——記錄為勘誤（歷史行號不改寫），並記錄 `CxUni.fft`≡`CxUniGulim.fft`、`CxUniBold.fft`≡`CxUniGulimBold.fft` 為官方套件同內容異名（不刪不改）。
+- **新增測試**：`tests/e2e_server.test.ts` Phase 123 延伸 1 例（Docker HEALTHCHECK 漂移守門）——`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生、驗後即刪）**99.08% line（25,439/25,676）／files＝44**、lcov `DA:0` **237 行／15 檔**（逐檔分佈與 `#167` 完全一致）；src **37,882 行／45 檔**；test LOC **62,099**。
+- **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證；Docker daemon 未實跑（僅 Dockerfile/compose/CI 靜態對帳＋HEALTHCHECK 常數守門測試）；無 LICENSE。
+- **變更**：`server/README.md`、`server/src/data/externalConfig.ts`（註解）、`server/tests/e2e_server.test.ts`、`docs/inventory/F_CONCERNS_RESOLVED.md`、`docs/inventory/MAINTENANCE_LOG.md`、README／`docs/EXHAUSTIVE_INVENTORY.md`／`docs/SERVER_AUDIT.md`／`docs/inventory/SUMMARY.md`（現行值）。
+
 ## 現況（2026-12-05，`#167` 選地圖畫面清單空白根因修復）
 
 > 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/packets/02_SHARED_STRUCTS.md`](docs/packets/02_SHARED_STRUCTS.md) §13「206 地圖清單表欄位序與客戶端可見性閘門」）。
