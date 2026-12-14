@@ -572,9 +572,12 @@
 
 ## 文件維護紀錄（2026-12-05 `#161`）
 
-- **`#161` 第三十七輪 — README / H 現值同步（src/tests 零變更，純文件）**
+- **`#161` 第三十七輪 — README / H / EXHAUSTIVE_INVENTORY / server\README 現值同步（src/tests 零變更，純文件）**
   - `README.md` 新增「現況（2026-12-05，`#155`–`#160` DA:0 裁定輪）」段：實測值（845 pass／2,339,471 expects／99.08% line／DA:0 **237 行／15 檔、0 A 類、0 未裁定**）、Phase 234g–237 新增守衛清單、六項裁定更正（1901／770-771／494／1029／509-512／209-210）同步揭露；歷史 `現況` 章節一律不動。
   - `docs/inventory/H_REVERIFICATION.md` §測試套件新增「#155–#160 第三十一～三十六輪複驗」條目（98.95 → 99.06 → 99.08% line 演進；DA:0 282→237）。
+  - `docs/EXHAUSTIVE_INVENTORY.md` 「現行值／最新狀態先看這裡」兩處改為 `#161` 實測值（736 pass／489 DA:0 等第二十輪值降級為「保留不動」參考，不刪除）；test LOC 更新 58,303 → **61,914**。
+  - `server/README.md` 導覽列新增「Verification status (2026-12-05)」列（現行現值 845 pass／2,339,471 expects／DA:0 237），`#152` 列降級為「當時值」；Quick Start 末尾新增「Verification status (2026-12-05, #155-#161 DA:0 adjudication rounds)」節（845 pass／99.08% line／DA:0 237、Phase 234g–237 守衛、六項裁定更正、CI 鏈）；`#152` 及各輪戳值保留不動。
+  - `docs/AUDIT_LOG.md` 新增 §E「`#153`–`#161` DA:0 裁定輪」索引補記（無新增 audit 分檔條目；指向 MAINTENANCE_LOG / I_ENV_LIMITS）。
   - **驗證**：`tsc --noEmit` **0 錯誤**（文件變更未重跑 coverage）；`bun test` 維持 **845 pass／0 fail**。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#161`。
 - **CI**：docs-only commit `3fbebe3` → **CI run 49202165140 success**（`build-and-test`；

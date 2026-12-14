@@ -9,7 +9,8 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
 |---|---|
 | [Features](#features) | 協定實作、6 個網路服務、目錄與可靠性現況（逐功能對應） |
 | [Quick Start](#quick-start) | 安裝、測試、型別檢查、啟動 |
-| [Verification status](#verification-status-2026-12-12-152) | 現行測試／覆蓋率／DA:0 數值（逐輪歷史見 `docs/AUDIT_LOG.md`） |
+| [Verification status (2026-12-05)](#verification-status-2026-12-05-155-161-da0-adjudication-rounds) | 現行現值（845 pass／2,339,471 expects；`#155`–`#161`：DA:0 裁定輪；逐輪歷史見 `docs/AUDIT_LOG.md`） |
+| [Verification status](#verification-status-2026-12-12-152) | `#152` 當時值（452 pass／2,325,956 expects；逐輪歷史見 `docs/AUDIT_LOG.md`） |
 | [Verification status (2026-12-13)](#verification-status-2026-12-13-exhaustive-re-inventory-sweep) | 上輪現值（453 pass／2,330,515 expects；第五輪） |
 | [Verification status (2026-12-13 sixth round)](#verification-status-2026-12-13-sixth-round-exhaustive-re-inventory-sweep) | 現值（464 pass／2,330,945 expects；第六輪；逐類機器掃描結果） |
 | [Verification status (2026-12-13 seventh round)](#verification-status-2026-12-13-seventh-round-fresh-angle-re-sweep) | 現值（464 pass／2,330,945 expects；第七輪：全新攻擊面重掃零缺陷＋docs/dockerignore；bun audit 0） |
@@ -647,6 +648,29 @@ high ID). `S→C 10`, `12`, selection, redirects and metrics include it. If all 
 already occupied and none is Square, redirects and direct Square authentication are denied;
 configure an explicit Square entry or free one slot. `check-config` reports the effective Square
 entry. Actual Windows client verification remains outstanding.
+
+### Verification status (2026-12-05, #155-#161 DA:0 adjudication rounds)
+
+> src/test 零變更輪次的當時值為 2026-12-05 實測；歷史各輪戳值保留不動，最新 superset 見 `docs/inventory/I_ENV_LIMITS.md` §II-3～§II-12 與 `docs/inventory/MAINTENANCE_LOG.md` `#155`–`#161`。
+
+- **845 pass / 0 fail / 2,339,471 expects / 15 files** (`bun test`; `tests/da0_handler_arms.test.ts` now **185 cases**).
+- **Coverage** (`bun test --coverage --coverage-reporter=lcov`, fresh `lcov` 2026-12-05):
+  **99.08 % line (25,395/25,632)**, files = 44; `tsc --noEmit` **0 errors**.
+- lcov `DA:0` **237 lines / 15 files** (`#154` 308/18 → `#155` 282 → `#156` 269 → `#157` 241 → `#158` 237/15); **0 A 類行、0 未裁定行**（逐行裁定窮盡，**不宣稱清零**；裁定演進 489→448→391→349→308→282→269→241→237）。
+- New white-box guards in `tests/da0_handler_arms.test.ts` (Phase 234g–237): room eviction/vote-kick empty targets,
+  C→S 101 oversized-packet drop, `mapDefMap` empty fallback, exchange title-ticket/`ExLucciTax` chain,
+  `allocateAuthKey` collision/64-exhaustion throw, `createRoom` channel-full → reaper recycle, `Fx.idx` unreadable
+  fallback, GM `/give` days=0 subitem, guild mark/limit coupon tx failure → 353/356 u8 27, guild open-join tx
+  failure → 298 u8 3, leave-guild `removeGuildMember` failure → 299 u32 0, domino **head** detonation arm,
+  stale-cache board silent/309 u8 0, `strictMapTileValidation` empty `Fx.idx` startup degradation,
+  oversized-packet drop metric, non-RangeError handler → `handlerErrors++`, admin `delete-account` fall-through.
+- Adjudication corrections (honest disclosures): `adminCli 1901` (A→D), `square.ts 770-771` (A→D),
+  `social.ts 494` (A→D), `square.ts 1029` (A→C), `udp.ts 509/511-512` (A/B→D, MTUDPBase 254 B hard limit),
+  `smokeProbe.ts 209-210` (A→D, Mode-0 Connect decode-only before key).
+- src LOC **37,795 / 45 files** (src zero changes this cycle); test LOC **61,914**.
+- **CI**: `aa31234`/`5eedb1e`/`b75d97a`（補測）／`142a0c4`/`16f2f62`（裁定）／`3fbebe3`/`4293752`（文件同步）皆 **success**。
+- Known boundaries unchanged: Docker daemon not run; real Windows `CA.exe` not interactively verified; no LICENSE;
+  official operations data remains reconstructed/demo.
 
 ## Generating a Local `multisvr.ssd`
 
