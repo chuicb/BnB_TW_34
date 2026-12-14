@@ -556,4 +556,5 @@
   - **驗證**：`tsc --noEmit` **0 錯誤**；`bun test` 維持 **845 pass／0 fail**；DA:0 **237 行／15 檔**基準不變（未重跑 coverage，本輪無碼變更）。
 - **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-11**；歷史數字保留不動。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#159`。
-- **CI**：docs-only commit → 推送後回填 run id。
+- **CI**：docs-only commit `142a0c4` → **CI run 49200732833 success**（`build-and-test`；
+  註：`5507217` 的 CI run 49200627494 因 `142a0c4` 推送而被自動取消，其內容已由本 run 的 checkout 涵蓋）。
