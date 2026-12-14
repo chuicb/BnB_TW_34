@@ -252,6 +252,7 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **新增測試**：`tests/e2e_server.test.ts` Phase 123 延伸 1 例（Docker HEALTHCHECK 漂移守門）——`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**；`tsc --noEmit` **0 錯誤**；coverage（lcov 重生、驗後即刪）**99.08% line（25,439/25,676）／files＝44**、lcov `DA:0` **237 行／15 檔**（逐檔分佈與 `#167` 完全一致）；src **37,882 行／45 檔**；test LOC **62,099**。
 - **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證；Docker daemon 未實跑（僅 Dockerfile/compose/CI 靜態對帳＋HEALTHCHECK 常數守門測試）；無 LICENSE。
 - **變更**：`server/README.md`、`server/src/data/externalConfig.ts`（註解）、`server/tests/e2e_server.test.ts`、`docs/inventory/F_CONCERNS_RESOLVED.md`、`docs/inventory/MAINTENANCE_LOG.md`、README／`docs/EXHAUSTIVE_INVENTORY.md`／`docs/SERVER_AUDIT.md`／`docs/inventory/SUMMARY.md`（現行值）。
+- **CI**：run `49278396015` **success**（HEAD `c57f50f`，2m35s）。
 
 ## 現況（2026-12-05，`#167` 選地圖畫面清單空白根因修復）
 

@@ -645,7 +645,7 @@
 
 **覆驗（#164）**：`rm -rf coverage && bun test --coverage --coverage-reporter=lcov` → **845 pass／0 fail／2,339,471 expects／15 檔**；lcov **99.08%（25,395/25,632）／files＝44**；DA:0 **237 行／15 檔**（逐檔與 #158/#163 分佈完全一致：server 45/udp 40/smokeProbe 40/makeMultisvr 36/packArchive 18/packSubformats 16/square 12/spritePng 10/login 6/social 4/adminCli 4/game 2/shop 2/catalogs 1/router 1）；`coverage/` 驗後即刪；工作樹乾淨。不宣稱清零；0 A 類、0 未裁定。
 - **號次註記**：本輪編號 `#164`。
-- **CI**：run `49273690926` **success**（HEAD `8036dc4`，2m16s；build-and-test 全綠：type-check strict＋846→849 tests）。
+- **CI**：本輪各 commit（`aa31234`／`5eedb1e`／`b75d97a` 補測、`142a0c4`／`16f2f62` 裁定、`3fbebe3`／`4293752` 文件同步）皆 **success**（見上節各輪）；docs 回填 `6f2efe8`（CI run `49215887421` success）。**勘誤**：本行原誤植 `#167` 之 run `49273690926`（`2m16s`、846→849 tests）——為 `#167` 回填時誤改，已於 `#168` 回合更正。
 
 - **`#164` 回填（docs-only）**：`6f2efe8`（四類複核紀錄入庫；**CI run 49215887421 success**）。
 
@@ -673,7 +673,7 @@
 - **號次註記**：本輪編號 `#165`；修復後 TW v34 客戶端商場流程（Stage 14 `CShopStageNew`）可真正進入。商城相關協定文件（`01_TRANSPORT_AND_CRYPTO.md`／`06` S→C 261 註記／`09`「Shop / Market TCP 可與 Channel 共用」）**原本即為正確，不需更動**——是 src 漂移。
 - **誠實聲明**：Phase 32 原「CS 37 channel 靜默丟棄」hardening 被刻意放寬（無資安損失：偽造 token 與 CS 6 一樣回 S→C 14 u8 2）；Docker 未實跑；真實 CA.exe 交互仍未點按驗證（協定一致性依反編譯逐行對齊＋本輪 e2e）；無 LICENSE。
 - **環境事件**：本輪沙箱 `.git` 再次重建為淺 clone、Bun 遺失；141/141 blob byte-exact 比對後以 `reset --mixed` 重建索引、工作樹零改動；`npm install -g bun@1.4.5` 恢復（registry.npmjs.org）。
-- **CI**：commit → 推送後回填 run id。
+- **CI**：run `49257274930` **success**（docs 回填；程式碼 run `49256795811` success，HEAD `233d3df`）。
 
 ## 文件維護紀錄（2026-12-05 `#166` — 全庫再盤點：Prometheus `# HELP` 補齊＋README 勘誤＋現行值同步）
 
@@ -705,7 +705,7 @@
 
 **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test --coverage --coverage-reporter=lcov` → **846 pass／0 fail／2,339,561 expects／15 檔**；coverage **99.08% line（25,440/25,676）／files＝44**；lcov `DA:0` **236 行／15 檔**（server.ts 45→**44**；其餘逐檔不變；0 A 類、0 未裁定，**不宣稱清零**）；`coverage/` 驗後即刪；src **37,847 行／45 檔**；test LOC **61,967**；prom **44 `# TYPE`＋44 `# HELP`**。
 
-- **CI**：commit → 推送後回填 run id。
+- **CI**：run `49260508362` **success**（HEAD `3537f42`）。
 ## 文件維護紀錄（2026-12-05 `#167` — 選地圖畫面清單空白根因修復（`S→C 206` 可見性閘門三位元組））
 
 **使用者回報**：實機（TW v34，`bun run` 啟動）全新帳號進入選地圖畫面，**清單一片空白**；環境無 `Fx.idd`（僅 `Fx.idd.zip`）。重現＝選地圖畫面／blank_list／無 `Fx.idd`／bun 啟動。
@@ -729,7 +729,7 @@
 
 - **誠實聲明**：本輪**仍未在真實 Windows CA.exe 上點按驗證**；正確性依據為二進位逐行對照（`sub_50BBA1`/`sub_50BADE`/`sub_50AF68`/`sub_50A11E`/`sub_509870`/`sub_50983F`/`sub_5093F0`/`sub_5099DC`/`sub_5098DB`/`sub_509F1A`，CA.exe.c）＋協定級 e2e＋述詞模擬。請在真實客戶端確認進入房間/大廳後選地圖畫面出現 12 筆地圖。Docker 未實跑；無 LICENSE。
 - **變更**：`server/src/data/catalogs.ts`、`docs/packets/02_SHARED_STRUCTS.md`、`docs/inventory/MAINTENANCE_LOG.md`、README（本輪現況段）、`docs/EXHAUSTIVE_INVENTORY.md`／`docs/SERVER_AUDIT.md`（現行值）、`server/README.md`（導覽列）。
-- **CI**：commit → 推送後回填 run id。
+- **CI**：run `49273690926` **success**（HEAD `8036dc4`，2m19s）。
 ## 文件維護紀錄（2026-12-05 `#168` — 四類竭盡盤點第十八輪：機器掃描全綠＋新角度 4 項實測發現修復）
 
 **使用者指示（第十八度）**：「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分——竭盡所能把它們全都徹底弄清楚並仔細實作完整；完畢後再確認是否真的完整且無誤無疑慮並做整理。」
@@ -761,4 +761,4 @@
 
 - **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證；Docker daemon 未實跑（僅 Dockerfile/compose/CI 靜態對帳＋HEALTHCHECK 常數守門測試）；無 LICENSE；`CxUni*.fft` 重複內容組為官方套件事實，未動。
 - **變更**：`server/README.md`（錨點修復＋`extraMaps[]` 欄位語意區塊）、`server/src/data/externalConfig.ts`（註解）、`server/tests/e2e_server.test.ts`（Phase 123 延伸 Docker HEALTHCHECK 漂移守門）、`docs/inventory/F_CONCERNS_RESOLVED.md`（F-17）、README／server README／`docs/EXHAUSTIVE_INVENTORY.md`／`docs/SERVER_AUDIT.md`／`docs/inventory/SUMMARY.md`（現行值）。
-- **CI**：commit → 推送後回填 run id。
+- **CI**：run `49278396015` **success**（HEAD `c57f50f`，2m35s；type-check strict＋850 tests 全綠）。
