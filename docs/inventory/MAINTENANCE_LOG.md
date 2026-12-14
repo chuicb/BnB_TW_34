@@ -809,4 +809,4 @@
 **誠實聲明**：真實 Windows CA.exe 實機點按仍未驗證；Docker daemon 未實跑；無 LICENSE；官方營運資料為重建/示範；本輪對 `tests/protocol_inventory.test.ts` 的修改**僅移除 1 個零寬空格字元（註解內）**，無行為變更——測試數／expects／coverage 與 `#169` 逐位一致。
 
 - **變更**：`server/tests/protocol_inventory.test.ts`（註解 1 字元移除）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）、`docs/inventory/F_CONCERNS_RESOLVED.md`（F-19）、README／server README（`#170` 現況段）。
-- **CI**：commit → 推送後回填 run id。
+- **CI**：run `49286329372` **success**（HEAD `fc1e002`，2m24s created→updated；type-check strict＋850 tests 全綠）。
