@@ -864,3 +864,27 @@
 
 - **追蹤檔再次漂移 142→143**：`#172` 入庫 `.github/dependabot.yml`（本輪推送後以 `git ls-files | wc -l` 複核才發現——**#172 初版條目未及記載**）。現行值文件已全數同步：`docs/EXHAUSTIVE_INVENTORY.md`（索引兩處）、`docs/inventory/SUMMARY.md`（覆核列→**143/143**）、`docs/inventory/TRACKED_ASSETS.md`（A 段註三處＋新增「F. #172 附記」——已裁定新檔用途、SHA-256 非官方資產意義未列）、README 稽核與盤點（143 個）＋`#172` 現況段、`server/README.md`（`#172` 段落）、`F_CONCERNS_RESOLVED.md`（`F-21` 勘誤 bullet）。**歷史當時值（141／142）保留不改**（141＝#169 原始裁定時；142＝#171 覆驗值）。
 - **教訓／規則**：此為**第二次**追蹤檔漂移（`#171` 修過 141→142）。往後凡輪次新增追蹤檔，**同輪內必須跑 `git ls-files | wc -l` 並同步現行值文件**，不得留到推送後才補——本次以新 commit 補記屬事後勘誤。
+
+## 文件維護紀錄（2026-12-05 `#173` — 第二十三輪：供應鏈溯源／完整性全量重驗＋跨平台檔名稽核（零 src／零 test 變更））
+
+**使用者指示（第二十三次）**：「繼續」——延續竭盡式盤點，本輪改用先前未用過的角度：**lockfile 溯源與依賴授權、記載 SHA-256 全量重驗、跨平台檔名合法性、symlink/gitlink、行尾/尾端空白、ignore↔tracked 矛盾**。
+
+**本輪方法（全新實跑；新角度）**：完整性／溯源／跨平台稽核；**src／tests／官方二進位零變更**（僅文件）。**本輪新增追蹤檔數＝`git ls-files | wc -l`＝143（與 `#172` 收尾值一致，無漂移）**——`#172` 之教訓本輪落實為輪次動作。
+
+| 類別 | 掃描／查核（新角度） | 結果 |
+|---|---|---|
+| 缺失未實作 | **`bun.lock` 溯源稽核**（28 個 package entries） | **全數合格**：每條 entry 皆有 `sha512-…` 完整性雜湊（**0 缺漏**）；`resolved` 欄位**全數空字串＝預設 registry.npmjs.org**（**0 個非預設主機、0 個 git/file/tarball 依賴**）；直接依賴 `iconv-lite ^0.7.3`（caret）＋devDependencies `@types/bun 1.4.5`／`typescript 7.1.1-rc`（皆 exact pin）；21 個 OS-scoped 平台件＝ typescript 原生安裝常態；**`bun install --frozen-lockfile` 無漂移**（29 packages） |
+| 缺失未實作 | **依賴授權清單**（node_modules 實裝之 `license` 欄位） | **全 permissive**：MIT ×6（`@types/bun`／`@types/node`／`bun-types`／`iconv-lite`／`safer-buffer`／`undici-types`）＋Apache-2.0 ×2（`typescript`／`@typescript/typescript-linux-x64`）；**無 copyleft／無 NOASSERTION**；與本倉庫「無 LICENSE」相容（下游重散布官方客戶端資產仍須依 README「法律與散布」評估） |
+| 未知 | **記載 SHA-256 全量重驗**（`TRACKED_ASSETS` C 節記載之 39 根目錄檔） | **36/39 與記載值逐位元一致**（**33 個官方客戶端檔案全數 bit-perfect**；另 `PACKET_PROTOCOL.md`／`.gitignore`／`.editorconfig` 亦一致）；**3 檔因已記載輪次變更**（`README.md`＋`#171/#172` 文件同步；`FINAL_AUDIT_REPORT.md`＋`.gitattributes` 皆 `7511f35` `#169` 同輪編輯、記載值早於編輯）——3 個記載值已更新至現行值並於 C 節新增「C-1 `#173` 全量重驗」註記；**官方資產 0 位元變更** |
+| 未知 | **Windows 非法檔名**（非法字元 `<>:"|?*`／尾端空白或點／保留裝置名 `CON/PRN/AUX/NUL/COM1-9/LPT1-9`） | **0**（含所有 path segments）；最長 tracked 路徑 **46 字元**（≪ 260 MAX_PATH） |
+| 未知 | **symlink／gitlink／submodule／hooks 入庫** | `git ls-files -s` 非 `100644` **0**（無 symlink、無 submodule gitlink）；`.gitmodules` 不存在；本地無 `core.hooksPath` 覆寫 |
+| 未知 | **行尾稽核**（`git ls-files --eol`） | `i/lf` **110**＋`i/-text` **33**＝143；**0 `crlf`／0 `mixed`** |
+| 未知 | **尾端空白掃描**（tracked 文字檔：`.ts/.sql/.yml/.yaml/.json/.c/.h/.js/.sh/.example/.gitattributes/.dockerignore`） | **僅 `CA.exe.c` 2 行**（反編譯參考、`// [PyClassInformer]` 自動註解行尾）——**不修改**（參考文件，保持原樣）；其餘 **0** |
+| 未知 | **tracked↔ignored 矛盾**（`git ls-files -i -c --exclude-standard`） | **0**（無任何 tracked 檔被 gitignore 規則命中）；`.gitignore` 涵蓋 `coverage/`／`server/config.json`／`server/data/*.db*`／`node_modules/` 等 |
+| 缺失未實作 | **ignore 涵蓋性** | `.gitignore` 覆蓋當前所有瞬態產物（coverage／db sidecar／config.json／.env／log／IDE／swap／`server/dist/`／`/Fx.idd`）——未發現遺漏；`*.tsbuildinfo` 不會產生（tsconfig 無 incremental） |
+
+**驗證（全新實跑；docs-only 差異）**：`bun run typecheck` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（156.0 s；expects 與 `#171`／`#172` 逐位一致）。官方二進位與 src／tests **零變更**（`git diff --stat` 僅文件＋本輪無新檔）。
+
+- **誠實聲明**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；無 LICENSE；Dependabot 未觸發（同 `#172`）；git 歷史個 Gmail 未改寫（**需使用者明確指示**）；`CA.exe.c` 2 行尾端空白為刻意保留（參考文件）。
+- **變更**：`docs/inventory/TRACKED_ASSETS.md`（C 節 3 個記載值更新＋新增「C-1 `#173` 全量重驗」註記＋其餘檔案計數註）、`README.md`（`#173` 現況段）、`server/README.md`（`#173` 段落）、`docs/inventory/SUMMARY.md`（+「資產完整性重驗」列）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**F-22**）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）。**src／tests／二進位零變更；追蹤檔 143 不變。**
+- **CI**：commit → 推送後回填 run id。

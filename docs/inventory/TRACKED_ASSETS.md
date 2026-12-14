@@ -92,19 +92,28 @@ dfe0cf5f7eedc9a76deb1456ab8a3bdea1331ede86053895043f5531237598d7  NPA.dll
 f6c695636ac68ce48ce7436e741c68c6eecf24f0d574a2b610e4426bea38adac  WFC.exe
 594fa43f962e9bd1f661f8488d105dbc4aa2e9dc11a8295838afbe7fed9b24c1  Patcher.exe
 08a1d08ea0bdb79dffa83302647f7ebc79e8aa14d890ca4ab7695431e6f18b4c  NewPatcher.exe
-abf33a5141f8ac558aad360e44733f34308f08cba341c58c5015a5661198bcb7  README.md
+8cefabde3d106b62a84565f04a023e705230ac8f151a314ebbec4094d810bd7d  README.md
 4e0c99c12b511f3660c1bb5ba992423dac9c0ce493da5df8c57b49628130f7f0  PACKET_PROTOCOL.md
-a306324162c8307b00c494edd1894568bd2af97fb0d5c9b7959fbfde16525211  FINAL_AUDIT_REPORT.md
+bb40603f1688ddf2cd6d3d56f2cb95c4412cfa18c289470abf445bef08986a97  FINAL_AUDIT_REPORT.md
 b629567a418e374e5d79fbbd78c805a644afe515a2ef5dd8fb284090b37b3cf5  .gitignore
-9b3fda03d7589215e0d1904ecdfedc5791bf02e27719631d4972dcddebe7155c  .gitattributes
+fcf700fc9c5e05c34c688b7bfad4b2f37f95c2a9afb5ef4e8ce8a30bd92d501e  .gitattributes
 f5b251297d36f483e33aedf591b35c19809093bcce665a148225afb9ea56f83d  .editorconfig
 ```
 
-其餘 102 檔（`server/` 71、`docs/` 30、`.github/workflows/ci.yml` 1）合計 6,095,308 B，為倉庫自有源碼／測試／文件／CI，完整性由 git 內容定址保證（`git fsck` exit 0）；如需複核：
+其餘 102 檔（`server/` 71、`docs/` 30、`.github/workflows/ci.yml` 1；`#172` 起 `.github/dependabot.yml` 入庫，以新 F 節裁定、合計現行 143 檔），為倉庫自有源碼／測試／文件／CI，完整性由 git 內容定址保證（`git fsck` exit 0）；如需複核：
 
 ```bash
 git ls-files -z | xargs -0 sha256sum
 ```
+
+## C-1. `#173` 全量重驗（2026-12-05）
+
+對本節記載的 39 檔重新逐位元計算 SHA-256：**36/39 與記載值完全一致**（其中 **33 個官方客戶端二進位／資產全部 bit-perfect**——`CA.exe`／`CA.exe.c`／`CharTE`／`EmoTE`／`Fx.idd.zip`／`Fx.idx`／`Cx*.fft`／`csysstr.ssd`／`multisvr.ssd` 等，含 2 組同內容異名 `CxUni*.fft`，以及官方隨附之 Nexon/INCA/RAD 元件；僅 `PACKET_PROTOCOL.md`／`.gitignore`／`.editorconfig` 3 個倉庫自有文字檔一併位元一致）；**3 檔因已記載輪次的文件／設定變更而更新記載值**：
+
+- `FINAL_AUDIT_REPORT.md`（`7511f35`，`#169` 現行值降級勘誤輪有編輯）、`.gitattributes`（`7511f35`，`#169` 補 `*.sql`／`*.example`／`.dockerignore` 三規則）——**記載值早於同輪編輯**，屬記錄時點先後差異、非位元衝突；
+- `README.md`（`#171`／`#172` 文件同步）。
+
+官方二進位／資產 **0 位元變更**（`git diff` 亦證明官方二進位自入庫後從未被修改）。
 
 ## D. 「用途未經本倉庫獨立確認」檔案（不臆測原則）
 

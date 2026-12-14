@@ -211,3 +211,12 @@
 ### F-21 勘誤（2026-12-14，#172 推送後複核補記）
 
 - **追蹤檔再次漂移 142→143**：`#172` 入庫 `.github/dependabot.yml` 後現行 143 檔——`#172` 初版未及記載（推送後以 `git ls-files | wc -l` 複核才發現）。現行值文件已全數同步（`EXHAUSTIVE_INVENTORY`／`SUMMARY`→**143/143**／`TRACKED_ASSETS`＝A 段註＋新增「F. #172 附記」／README／server/README／本檔／`MAINTENANCE_LOG`）；歷史當時值（141／142）不改。此為第二次追蹤檔漂移（`#171` 曾修 141→142）——往後新增追蹤檔之輪次須同輪同步現行值文件。
+
+### F-22. `#173` 第二十三輪（2026-12-05）
+
+- **`bun.lock` 溯源稽核（全綠）**：28 個 package entry 全數含 `sha512-` 完整性雜湊；`resolved` 全為預設 registry.npmjs.org（0 非預設主機、0 git/file/tarball 依賴）；直接依賴 `iconv-lite ^0.7.3`＋dev exact pin（`@types/bun 1.4.5`／`typescript 7.1.1-rc`）；21 個 OS-scoped 平台件為 typescript 原生安裝常態；`--frozen-lockfile` 無漂移。
+- **依賴授權清單（全 permissive）**：MIT ×6（`@types/bun`／`@types/node`／`bun-types`／`iconv-lite`／`safer-buffer`／`undici-types`）＋Apache-2.0 ×2（`typescript`／`@typescript/typescript-linux-x64`）；無 copyleft／無 NOASSERTION。
+- **記載 SHA-256 全量重驗（36/39 一致；官方資產 0 位元變更）**：33 個官方客戶端檔案全數 bit-perfect；`PACKET_PROTOCOL.md`／`.gitignore`／`.editorconfig` 亦一致；`README.md`／`FINAL_AUDIT_REPORT.md`／`.gitattributes` 3 檔之記載值早於已記載輪次之編輯（`#171`／`#172`、`7511f35` `#169`）——記載值已更新並於 `TRACKED_ASSETS` 新增「C-1 `#173` 全量重驗」註記。
+- **跨平台檔名／連結／行尾稽核（全綠）**：Windows 非法字元／尾端點空格／保留裝置名 **0**；最長路徑 46 字元；`git ls-files -s` 非 100644 **0**；無 `.gitmodules`／`core.hooksPath`；`git ls-files --eol` `i/lf` 110＋`i/-text` 33（0 crlf/mixed）；tracked 文字檔尾端空白僅 `CA.exe.c` 2 行（`// [PyClassInformer]` 自動註解——刻意保留，不修改參考文件）；`git ls-files -i -c --exclude-standard`＝**0**。
+- **驗證（全新實跑）**：`bun run typecheck` 0 錯誤；`bun test` **850 pass／2,339,686 expects／15 檔**（156.0 s）。本輪新增追蹤檔 **0**（143 不變）——`#172` 教訓落實為輪次動作（同輪 `git ls-files | wc -l` 複核）。
+- **未變更**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；無 LICENSE；Dependabot 未觸發；git 歷史個 Gmail 未改寫（**需使用者明確指示**）。

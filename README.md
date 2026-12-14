@@ -243,6 +243,18 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **誠實聲明**：本輪**仍未在真實 Windows CA.exe 上點按驗證**；正確性依據為二進位逐行對照＋協定級 e2e。請在真實客戶端確認進入大廳後該 no-button 對話框消失；Docker 未實跑；無 LICENSE；官方營運資料仍為重建/示範。另：工作樹既有文件戳值 `2,331,598 expects` 與本次實跑 `2,337,544` 相差不一致，本輪僅確認當前全綠；未將該落差歸因於本次修復（本次程式改動本身只新增十餘個斷言）。
 - **變更**：`server/src/handlers/login.ts`、`server/tests/e2e_server.test.ts`、`docs/packets/05_SC_CONNECT_AND_COMMON.md`、`docs/packets/06_SC_LOBBY_ROOM_GAME.md`、README/server README/`MAINTENANCE_LOG.md`。**2026-12-13 已併第十五輪一併以 `c753996` 入庫並推送；CI run `49108394024` success**。
 
+## 現況（2026-12-05，`#173` 第二十三輪：供應鏈溯源／完整性全量重驗＋跨平台檔名稽核（零 src／零 test 變更））
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-22`、[`docs/inventory/TRACKED_ASSETS.md`](docs/inventory/TRACKED_ASSETS.md) §C-1）。
+
+- **記載 SHA-256 全量重驗（新角度核心）**：C 節 39 根目錄檔逐位元重算 → **36/39 與記載值一致**（**33 個官方客戶端檔案全數 bit-perfect**，含全部官方二進位/資產；另 3 倉庫自有文字檔亦一致）；**3 檔記載值早於已記載輪次編輯**（`README.md`＋`#171/#172`；`FINAL_AUDIT_REPORT.md`、`.gitattributes` 皆 `7511f35` `#169` 同輪）→ 記載值已更新並新增「C-1 `#173` 全量重驗」註記。**官方資產 0 位元變更**。
+- **`bun.lock` 溯源稽核（全綠）**：28 個 package entry 全數含 `sha512-` 完整性雜湊；`resolved` 全為預設 registry.npmjs.org（**0 個非預設主機、0 個 git/file/tarball 依賴**）；直接依賴 `iconv-lite ^0.7.3`、dev `@types/bun 1.4.5`／`typescript 7.1.1-rc`（exact pin）；`--frozen-lockfile` 無漂移。
+- **依賴授權清單（全 permissive）**：MIT ×6（`@types/bun`／`@types/node`／`bun-types`／`iconv-lite`／`safer-buffer`／`undici-types`）＋Apache-2.0 ×2（`typescript`、`@typescript/typescript-linux-x64`）——**無 copyleft／無 NOASSERTION**。
+- **跨平台檔名／連結／行尾（全綠）**：Windows 非法字元／尾端點空格／保留裝置名 **0**；最長路徑 46 字元；`git ls-files -s` 非 `100644` **0**；無 `.gitmodules`；`git ls-files --eol`＝`i/lf` 110＋`i/-text` 33（0 crlf/mixed）；tracked 文字檔尾端空白僅 `CA.exe.c` 2 行（反編譯參考，刻意保留）；`git ls-files -i -c --exclude-standard`＝**0**。
+- **追蹤檔計數複核**：`git ls-files | wc -l`＝**143**（與 `#172` 收尾一致；本輪新增 **0**——`#172` 之教訓已落實為輪次動作）。
+- **驗證（全新實跑；docs-only）**：`bun run typecheck` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（156.0 s）。**src／tests／官方二進位零變更。**
+- **未變更（不虛標）**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑（僅靜態覆核）；無 LICENSE；Dependabot 未觸發（`#172`）；git 歷史個 Gmail 未改寫（**需您明確指示**才處理）。
+
 ## 現況（2026-12-05，`#172` 第二十二輪：供應鏈自動化補強——CI `bun audit` 閘＋Dependabot（零 src／零 test 變更））
 
 > 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) 最新條目與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-21`）。
