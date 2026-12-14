@@ -252,6 +252,7 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - **本輪新角度複核（全綠）**：檔名大小寫不敏感碰撞 **0**；檔名 Unicode NFC 不正規化 **0**；tracked 文字檔缺尾端換行 **0**；`bun install --frozen-lockfile` 無漂移（8 installs／29 packages）；commit message 內 email 稽核——`agent@arena.ai` ×3 為前輪 Arena 段落之 `Co-Authored-By` 軌跡（非個資）、`bd30d9b` body 僅 noreply trailers、**kaokaocc@gmail.com 仍僅見於 `bd30d9b` author 欄**（同 `F-20`；歷史**未**改寫）；README／server README 的 `bun run …`／`bun test`／`bun audit` 命令 ↔ `package.json` scripts 全覆蓋；YAML 全檔通過解析（ci.yml 步驟序＝install→**audit**→typecheck→test）。
 - **已複核無缺口（不改動）**：metrics HTTP server＝`no-store`／`nosniff`＋Bearer token SHA-256 digest＋`timingSafeEqual`（常數時間比較）＋最小未認證 liveness payload；Argon2id（config floor 19456 KiB／time 2，production compose/Dockerfile 已釘選）；session／authKey 全由 `crypto.getRandomValues` CSPRNG；Docker 僅靜態覆核（non-root／`read_only`／`cap_drop: ALL`／`no-new-privileges`／tmpfs `noexec`／HEALTHCHECK 常數由 e2e 守衛）——**daemon 未實跑**；Windows CA.exe 實機點按**未驗證**；**無 LICENSE**；git 歷史個 Gmail 未改寫（**需您明確指示**才處理）。
 - **驗證（全新實跑）**：`bun run typecheck` **0 錯誤**；`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（156 s）。本輪 push 將是新 `bun audit` 步驟的首次線上實跑（clean tree 預期 success）。
+- **追蹤檔再次漂移（推送後複核發現並勘誤）**：`.github/dependabot.yml` 入庫使追蹤檔 **142→143**（`#171` 才剛修完 141→142）；現行值文件全數同步（`EXHAUSTIVE_INVENTORY`／`SUMMARY`／`TRACKED_ASSETS`＋本段＋`server/README.md`／`F-21`／`MAINTENANCE_LOG` 勘誤）；此漂移為**本輪推送後才複核發現**，已誠實補記——凡新增追蹤檔的輪次，都必須同步現行值文件。
 
 ## 現況（2026-12-05，`#171` 第二十一輪：fresh-clone 可重現性驗證通過＋git 歷史隱私疑慮記錄）
 
@@ -341,6 +342,6 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - `docs/SERVER_AUDIT.md`：逐項追蹤主體（Phase 166–177，38 項審查清單）。
 - `docs/AUDIT_LOG.md`：逐輪稽核紀錄彙編（`#79`–`#152`，本索引＋`docs/audit/` 四個分檔 §A／§B／§C／§D，最新在各節最上）。
 - `docs/packets/`：協定規格分冊（`00_INDEX`–`10_PACK_ARCHIVE_AND_ASSETS`），含覆蓋率稽核與型別清單。
-- `docs/inventory/TRACKED_ASSETS.md`：142 個追蹤檔案之用途裁定（含根目錄官方二進位之零引用檔逐一佐證、完整 SHA-256、尺寸核對、不臆測清單）。
+- `docs/inventory/TRACKED_ASSETS.md`：143 個追蹤檔案之用途裁定（`#172` 新增 `.github/dependabot.yml` 後 142+1；原 142 檔於 `#171` 覆驗）（含根目錄官方二進位之零引用檔逐一佐證、完整 SHA-256、尺寸核對、不臆測清單）。
 - 歷次逐輪數值（測試數／coverage／冒煙／CI run）以 `docs/inventory/H_REVERIFICATION.md` §H 與 `docs/AUDIT_LOG.md`
   各輪紀錄為權威；本 README 僅保留現行值。

@@ -1,12 +1,12 @@
 # 追蹤檔案用途盤點（`#169`，2026-12-05）
 
-> 先前所有文件核對只證明「文件提到的檔案存在」；本檔補齊反向證明：**追蹤的 141 個檔案各自是什麼、為何追蹤**（本檔入庫後追蹤檔為 **142** 個；`#171` fresh clone 覆驗 142/142 全 mode `100644`）。
-> 生成方式（`#169` 全新實跑）：`git ls-files -s`（141 檔全 mode `100644`；0 執行位元、0 零位元組；`#171` fresh clone 覆驗擴及 **142 檔**）＋ `sha256sum` ＋ PE 版本資源字串（`strings -e l`）＋ `CA.exe.c` 交叉引用 ＋ 文件尺寸核對。
+> 先前所有文件核對只證明「文件提到的檔案存在」；本檔補齊反向證明：**追蹤的檔案各自是什麼、為何追蹤**（本檔入庫後 142 個；`#171` fresh clone 覆驗 142/142 全 mode `100644`；`#172` 再入庫 `.github/dependabot.yml` 後現行 **143**）。
+> 生成方式（`#169` 全新實跑）：`git ls-files -s`（141 檔全 mode `100644`；0 執行位元、0 零位元組；`#171` fresh clone 覆驗擴及 **142 檔**；`#172` 再入庫 `.github/dependabot.yml`，現行 **143**）＋ `sha256sum` ＋ PE 版本資源字串（`strings -e l`）＋ `CA.exe.c` 交叉引用 ＋ 文件尺寸核對。
 > **本專案不產生、不修改任何官方二進位**；下表裁定僅依倉庫內可驗證證據，凡無證據者明確標示「不臆測」。
 
 ## A. 機器實證（`#169`）
 
-- `git ls-files -s`：**141 檔全數 mode 100644**（`#171` fresh clone 覆驗 **142/142**）；0 執行位元；0 零位元組；`git fsck` **exit 0**。
+- `git ls-files -s`：**141 檔全數 mode 100644**（`#171` fresh clone 覆驗 **142/142**；`#172` 後現行 **143**）；0 執行位元；0 零位元組；`git fsck` **exit 0**。
 - `Fx.idd.zip` 完整性：`python zipfile.testzip()` → **PASS**（單一 entry `Fx.idd`，解壓後 113,797,734 B）。
 - `CxUni.fft`≡`CxUniGulim.fft`、`CxUniBold.fft`≡`CxUniGulimBold.fft`（sha256 完全一致；官方套件同內容異名，不刪不改——`#168` 記錄）。
 - 文件記載尺寸核對全數吻合：`CharTE.idd` 58,602,212 B／`Fx.idd.zip` 55,842,724 B／`CxUni*.fft` 2,949,107 B ×4／`d3dx9_30.dll` 2,388,176 B。
@@ -122,3 +122,8 @@ git ls-files -z | xargs -0 sha256sum
 ## E. 法律與散布
 
 根目錄官方客戶端二進位／資產僅為逆向與互通性研究目的追蹤於本倉庫；重新散布前請自行評估當地法律（無 LICENSE；見 README「現況與限制」）。
+
+## F. `#172` 附記（2026-12-05）
+
+- **新增追蹤檔 `.github/dependabot.yml`**（GitHub Actions 供應鏈自動化：週更 SHA 釘選＋tag 註解同步 bump；`open-pull-requests-limit: 5`；僅 `github-actions` ecosystem）。用途＝CI 供應鏈維護，非遊戲資產；內容以文字檔直接入庫，本表未另列 SHA-256（無官方資產意義；以 `git show e3e7cac:.github/dependabot.yml` 可取）。
+- **追蹤檔現行總數：142（`#171` 後）＋1＝143**；本檔覆蓋範圍自動涵蓋新檔（本節即為其用途裁定）。

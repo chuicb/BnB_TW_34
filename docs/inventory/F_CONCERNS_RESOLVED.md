@@ -207,3 +207,7 @@
 - **已複核無缺口（不改動）**：metrics HTTP（`no-store`／`nosniff`＋Bearer SHA-256 digest＋`timingSafeEqual`＋最小未認證 liveness）；Argon2id floor（19456 KiB／time 2）；authKey CSPRNG（64 次重試 fail-closed）；Docker 僅靜態覆核（daemon 未實跑）。
 - **驗證（全新實跑）**：`bun run typecheck` 0 錯誤；`bun test` **850 pass／2,339,686 expects／15 檔**（156 s）。
 - **未變更**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；無 LICENSE；git 歷史個 Gmail 未改寫（**需使用者明確指示**）。
+
+### F-21 勘誤（2026-12-14，#172 推送後複核補記）
+
+- **追蹤檔再次漂移 142→143**：`#172` 入庫 `.github/dependabot.yml` 後現行 143 檔——`#172` 初版未及記載（推送後以 `git ls-files | wc -l` 複核才發現）。現行值文件已全數同步（`EXHAUSTIVE_INVENTORY`／`SUMMARY`→**143/143**／`TRACKED_ASSETS`＝A 段註＋新增「F. #172 附記」／README／server/README／本檔／`MAINTENANCE_LOG`）；歷史當時值（141／142）不改。此為第二次追蹤檔漂移（`#171` 曾修 141→142）——往後新增追蹤檔之輪次須同輪同步現行值文件。

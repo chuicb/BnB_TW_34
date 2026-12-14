@@ -859,3 +859,8 @@
 - **變更**：`.github/workflows/ci.yml`（+`Audit dependencies` 步驟）、`.github/dependabot.yml`（**新增**）、`README.md`（`#172` 現況段）、`server/README.md`（`#172` 段落）、`docs/inventory/SUMMARY.md`（+`CI 供應鏈閘` 列）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**F-21**）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）。**src／tests／二進位零變更。**
 - **CI**：run `49296110325` **success**（HEAD `9edc545`，2026-12-14T13:22:06Z→13:24:46Z＝2m40s；含新 `Audit dependencies` 步驟線上首次實跑 ✓；type-check strict＋850 tests 全綠；唯一 annotation：Node.js 20 deprecation 警告，非錯誤）。
 - **CI 續（#172 收尾時補記）**：docs-only 回填 commit `87095da` → run `49296681903` **success**（HEAD `87095da`，2026-12-14T13:25:08Z→13:27:47Z＝2m39s）。#172 於 `87095da` 正式閉環；本回填 commit 本身不再遞迴回填（`c132c7d` 先例；其 run 仍 watch 確認 success）。
+
+### `#172` 勘誤（2026-12-14 推送後複核補記）
+
+- **追蹤檔再次漂移 142→143**：`#172` 入庫 `.github/dependabot.yml`（本輪推送後以 `git ls-files | wc -l` 複核才發現——**#172 初版條目未及記載**）。現行值文件已全數同步：`docs/EXHAUSTIVE_INVENTORY.md`（索引兩處）、`docs/inventory/SUMMARY.md`（覆核列→**143/143**）、`docs/inventory/TRACKED_ASSETS.md`（A 段註三處＋新增「F. #172 附記」——已裁定新檔用途、SHA-256 非官方資產意義未列）、README 稽核與盤點（143 個）＋`#172` 現況段、`server/README.md`（`#172` 段落）、`F_CONCERNS_RESOLVED.md`（`F-21` 勘誤 bullet）。**歷史當時值（141／142）保留不改**（141＝#169 原始裁定時；142＝#171 覆驗值）。
+- **教訓／規則**：此為**第二次**追蹤檔漂移（`#171` 修過 141→142）。往後凡輪次新增追蹤檔，**同輪內必須跑 `git ls-files | wc -l` 並同步現行值文件**，不得留到推送後才補——本次以新 commit 補記屬事後勘誤。

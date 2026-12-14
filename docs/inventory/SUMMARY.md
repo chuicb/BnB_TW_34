@@ -18,6 +18,6 @@
 | `as any` / `@ts-ignore` / TODO | **0** | src 與 tests 全文 |
 | 寫死的憑證/金鑰/密碼 | **0** | 全文掃描 |
 | CI 供應鏈閘（`#172`） | **`bun audit`＝CI build gate；Dependabot 週更（僅 github-actions）** | audit 乾淨樹 exit 0／含漏洞 fixture exit 1（已雙態實證）；Dependabot 首次 PR 依週期觸發，**尚未實測** |
-| 追蹤檔案完整性（`#169`／`#171`） | **142 / 142** | 根目錄 39 檔逐一用途＋SHA-256 見 [`TRACKED_ASSETS.md`](./TRACKED_ASSETS.md)；`#171` fresh clone 覆驗 142 檔全 mode `100644`、0 零位元組、`git fsck` exit 0、`bun install`→`tsc`→`bun test`（850 pass）全綠 |
+| 追蹤檔案完整性（`#169`／`#171`／`#172`） | **143 / 143** | 根目錄 39 檔逐一用途＋SHA-256 見 [`TRACKED_ASSETS.md`](./TRACKED_ASSETS.md)；`#171` fresh clone 覆驗 142 檔全 mode `100644`、0 零位元組、`git fsck` exit 0、`bun install`→`tsc`→`bun test`（850 pass）全綠；`#172` 新增 `.github/dependabot.yml` 後現行 **143** 檔（142+1） |
 
 ---
