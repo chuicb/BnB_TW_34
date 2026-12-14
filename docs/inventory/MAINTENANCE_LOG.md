@@ -887,4 +887,4 @@
 
 - **誠實聲明**：Windows CA.exe 實機點按未驗證；Docker daemon 未實跑；無 LICENSE；Dependabot 未觸發（同 `#172`）；git 歷史個 Gmail 未改寫（**需使用者明確指示**）；`CA.exe.c` 2 行尾端空白為刻意保留（參考文件）。
 - **變更**：`docs/inventory/TRACKED_ASSETS.md`（C 節 3 個記載值更新＋新增「C-1 `#173` 全量重驗」註記＋其餘檔案計數註）、`README.md`（`#173` 現況段）、`server/README.md`（`#173` 段落）、`docs/inventory/SUMMARY.md`（+「資產完整性重驗」列）、`docs/inventory/F_CONCERNS_RESOLVED.md`（**F-22**）、`docs/inventory/MAINTENANCE_LOG.md`（本條目）。**src／tests／二進位零變更；追蹤檔 143 不變。**
-- **CI**：commit → 推送後回填 run id。
+- **CI**：run `49304642897` **success**（HEAD `e44615e`，2026-12-14T14:06:05Z→14:08:22Z＝2m17s；type-check strict＋850 tests 全綠；唯一 annotation：Node.js 20 deprecation 警告，非錯誤）。
