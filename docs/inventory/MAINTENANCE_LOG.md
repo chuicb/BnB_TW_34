@@ -518,4 +518,4 @@
 - **驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test` **828 pass／0 fail／2,339,383 expects／15 檔**；coverage（lcov 重生、驗後刪）**98.85% line（25,350/25,632）／files＝44**；DA:0 **308 → 294 → 282 行／17 檔**（−26：game 14、room 12→0；`room.ts` 達 **1,536/1,536 行全覆蓋**；`game.ts` 餘 2191/2192 D 級）。
 - **新文件**：`docs/inventory/I_ENV_LIMITS.md` 新增 **II-7**（實測數字與 2191-2192／3001 兩項裁定；歷史數字 489/448/391/349/308/294 保留不動）。
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#155`。
-- **CI**：commit `<待回填>` → CI run `<待回填>`（待 CI 綠後回填）。
+- **CI**：commit `bc06a9e` → **CI run 49195247719 success**（`build-and-test`，Node.js 20 deprecation annotation 無害）。
