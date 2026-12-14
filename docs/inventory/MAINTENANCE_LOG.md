@@ -582,3 +582,5 @@
 - **號次註記**：`#149`／`#150` 撞號史保留；本輪編號 `#161`。
 - **CI**：docs-only commit `3fbebe3` → **CI run 49202165140 success**（`build-and-test`；
   註：`842f0f1` 的 CI run 49201496989 success 為回填 commit 的獨立執行）。
+
+- **`#161` 回填（docs-only）**：`4293752`（第三十七輪回填；CI run 49202487369 已被 `1896dab` 推送自動取消，docs-only）→ `1896dab`（EXHAUSTIVE_INVENTORY／server README 現行值同步；**CI run 49202667134 success**）。
