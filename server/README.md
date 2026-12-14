@@ -9,7 +9,7 @@ documented in `../PACKET_PROTOCOL.md` and `../docs/packets/`.
 |---|---|
 | [Features](#features) | 協定實作、6 個網路服務、目錄與可靠性現況（逐功能對應） |
 | [Quick Start](#quick-start) | 安裝、測試、型別檢查、啟動 |
-| [Verification status (2026-12-05)](#verification-status-2026-12-05-155-161-da0-adjudication-rounds) | 現行現值（845 pass／2,339,471 expects；`#155`–`#161`：DA:0 裁定輪；逐輪歷史見 `docs/AUDIT_LOG.md`） |
+| [Verification status (2026-12-05)](#verification-status-2026-12-05-155-161-da0-adjudication-rounds) | 現行現值（846 pass／2,339,561 expects；`#155`–`#166`；`#166` Prometheus HELP 補齊；逐輪歷史見 `docs/AUDIT_LOG.md`） |
 | [Verification status](#verification-status-2026-12-12-152) | `#152` 當時值（452 pass／2,325,956 expects；逐輪歷史見 `docs/AUDIT_LOG.md`） |
 | [Verification status (2026-12-13)](#verification-status-2026-12-13-exhaustive-re-inventory-sweep) | 上輪現值（453 pass／2,330,515 expects；第五輪） |
 | [Verification status (2026-12-13 sixth round)](#verification-status-2026-12-13-sixth-round-exhaustive-re-inventory-sweep) | 現值（464 pass／2,330,945 expects；第六輪；逐類機器掃描結果） |
@@ -226,7 +226,7 @@ bun run start       # Launch all 6 services
   `ALLOWED_*` whitelists (`bun run admin -- check-config config.example.json` → `Config OK`,
   `fxAssets` 12/12; `economy` now 41 keys incl. `exchangeTaxBps`; `protocol_inventory` mechanically
   verifies example↔whitelist parity); `.env.example` ↔ `BNB_*` references in 1:1 parity.
-- Metrics dimension: all 33 counters are referenced; `# TYPE` lines = 44 (11 gauges + 33 counters).
+- Metrics dimension: all 33 counters are referenced; `# TYPE` lines = 44 (11 gauges + 33 counters); since `#166` every metric also ships a `# HELP` line (44 `# HELP`).
 - Notes: `bun.lock` verified with `bun install --frozen-lockfile` (29 packages); Markdown docs 34/34
   referenced with all relative links resolving; no `LICENSE` file ships in the repo (owner's call).
 
@@ -242,7 +242,7 @@ bun run start       # Launch all 6 services
 - **lcov regenerated** (`--coverage-reporter=lcov`): **94.56% line (23,946/25,323) / 96.55% function
   (1,372/1,421) / files = 44**; `DA:0` 1,377 lines / 21 files.
 - src LOC **37,413** (**45** .ts files) / test LOC **53,015** (e2e LOC **47,442**); prom metrics
-  still **44** `# TYPE` lines (11 gauges + all 33 counters referenced).
+  still **44** `# TYPE` lines and (since `#166`) **44** `# HELP` lines (11 gauges + all 33 counters referenced).
 - S→C opcodes sent: **204** (unique `withOpcode(N)` literals **193**, excluding `tools/smokeProbe.ts`'s
   C→S probe `0` — `bb1251a` added `289`, `d14ee54` added `335/336/338` — plus the 11 variable call-site
   opcodes); 204/204 are enumerated in `docs/packets/` (0 missing).
@@ -502,7 +502,7 @@ bun run start       # Launch all 6 services
 - **Current values re-measured (20th round)**: `bun test` **736 pass / 0 fail / 2,338,804 expects / 15 files**;
   `tsc --noEmit` **0 errors**; lcov regenerated: **98.09% line (25,143/25,632) / 97.89% function (1,395/1,425) /
   44 files**; DA:0 **489 lines / 20 files**; src LOC **37,795 / 45 files** (no src changes this round); test LOC
-  **58,303** (e2e **47,460**); prom **44 `# TYPE`** (11 gauge / 33 counter).
+  **61,967**; prom **44 `# TYPE`** (11 gauge / 33 counter) + **44 `# HELP`** (`#166`).
 - **Zero src changes**; only `protocol_inventory.test.ts` (Phase 230) and two e2e doc-parity expectation strings changed.
 - **Landed**: commit `193d1af` pushed; CI run `49121178399` **success**.
 - **Honesty (unchanged)**: Docker daemon not run; Windows CA.exe not click-tested; no LICENSE; official operations
@@ -657,6 +657,8 @@ entry. Actual Windows client verification remains outstanding.
 - **Re-verified at HEAD `02d7b1c` (`#163`, 2026-12-05)**: fresh `bun test --coverage --coverage-reporter=lcov` → **845 pass / 0 fail / 2,339,471 expects** (142.5 s); **99.08 % line (25,395/25,632)**, files = 44; lcov `DA:0` still **237 / 15 files** with identical per-file distribution to `#158` (server 45/udp 40/smokeProbe 40/makeMultisvr 36/packArchive 18/packSubformats 16/square 12/spritePng 10/login 6/social 4/adminCli 4/game 2/shop 2/catalogs 1/router 1); `tsc --noEmit` 0 errors; `coverage/` deleted after measurement.
 - **Exhaustive four-category re-sweep (`#164`, 2026-12-05, HEAD `56922fa`)**: machine scans + line-by-line adjudication — TODO/FIXME/`as any`/ts-ignore/empty catch = **0**; 79 quiet catches all adjudicated as deliberate (teardown close-race / verifier `errors.push` / best-effort rollback / tx-failure → error reply, spot-checked); switch `default` **8/8**; `process.env` outside config.ts only 4 deliberate, commented sites; all **51** `BNB_*` env vars documented; `bun audit` **0 vulnerabilities** (28 packages); md relative links **0 broken**; `tsc --noEmit` 0 errors; `bun test` **845 pass / 2,339,471 expects**; lcov **99.08% line / files = 44**; lcov `DA:0` still **237 / 15 files** (identical distribution); **zero src changes**. (This round also recovered a rebuilt sandbox whose `.git` was re-created as a shallow clone — all 141 tracked files verified byte-exact vs `56922fa` before `git reset --mixed`.)
 - **Shop entry on the shared main TCP connection fixed (`#165`, 2026-12-05)**: root cause — TW v34 keeps Login/Channel/Game/Shop/Market on ONE main socket (`docs/packets/01_TRANSPORT_AND_CRYPTO.md`), while this server's opcode ACL dropped C→S 37 on channel/square sockets, so `CShopStageNew` could never be entered (S→C 16 never sent). Fix is the gate only (`router.ts`): channel/square now authenticate 37 like CS 6; new e2e regression covers 319→261→37→16 end-to-end on the channel socket. Verification: `tsc --noEmit` 0 errors; `bun test` **846 pass / 2,339,559 expects / 15 files**; lcov **99.08% line / files = 44**; lcov `DA:0` **237 / 15 files** (unchanged). Phase 32 (8) cross-service and Phase 207 fidelity tests updated (forged-token channel 37 now yields S→C 14 u8 2, aligned with CS 6). CI run `49256795811` **success**（HEAD `233d3df`）。
+
+- **Exhaustive re-sweep + Prometheus HELP completion (`#166`, 2026-12-05)**: four-category machine re-audit — TODO/FIXME/`as any`/ts-ignore/empty catch = **0**; `adminCli stats` SQL identifiers already guarded by `/^[A-Za-z_][A-Za-z0-9_]*$/`; `.env.example` ↔ src reconciles **53 real `BNB_*` env vars, 0 missing / 0 extra** (56 tokens − 3 TS constants); documented C→S opcodes ↔ router `case` **234/234**; **prometheus exposition now emits `# HELP` for every one of the 44 metrics** (`formatPrometheusMetrics`), with a new e2e assertion (HELP count = 44 and HELP/TYPE name sets equal); README `#164` duplicated-line typo fixed; current-value docs re-synchronized to the `#165`/`#166` reality. Fresh: `tsc --noEmit` 0 errors; `bun test` **846 pass / 0 fail / 2,339,561 expects / 15 files**; lcov **99.08% line (25,440/25,676) / files = 44**; lcov `DA:0` **236 / 15 files** (server.ts 45→**44**, per-file unchanged otherwise; 0 A-class, 0 unadjudicated; **not zero**); src **37,847 LOC / 45 files**; test LOC **61,967**; `bun audit` **0 vulnerabilities**.
 - **Coverage** (`bun test --coverage --coverage-reporter=lcov`, fresh `lcov` 2026-12-05):
   **99.08 % line (25,395/25,632)**, files = 44; `tsc --noEmit` **0 errors**.
 - lcov `DA:0` **237 lines / 15 files** (`#154` 308/18 → `#155` 282 → `#156` 269 → `#157` 241 → `#158` 237/15); **0 A 類行、0 未裁定行**（逐行裁定窮盡，**不宣稱清零**；裁定演進 489→448→391→349→308→282→269→241→237）。

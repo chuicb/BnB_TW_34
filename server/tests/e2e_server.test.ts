@@ -45382,6 +45382,13 @@ describe("UDP operational caps, capacity gauges & probe malformed counter (Phase
     expect((prom.match(/# TYPE bnb_[a-z0-9_]+_total counter/g) ?? []).length).toBe(33);
     expect((prom.match(/# TYPE bnb_[a-z0-9_]+ gauge/g) ?? []).length).toBe(11);
     expect((prom.match(/# TYPE bnb_[a-z0-9_]+/g) ?? []).length).toBe(44);
+    // #166: Prometheus exposition emits a # HELP line for every # TYPE metric,
+    // and the HELP/TYPE metric name sets are identical.
+    const helpLines = prom.match(/^# HELP bnb_[a-z0-9_]+ .+$/gm) ?? [];
+    expect(helpLines.length).toBe(44);
+    const helpNames = new Set(helpLines.map((l) => l.split(" ")[2]));
+    const typeNames = new Set((prom.match(/^# TYPE bnb_[a-z0-9_]+/gm) ?? []).map((l) => l.split(" ")[2]));
+    expect([...typeNames].every((n) => helpNames.has(n))).toBe(true);
   });
 });
 

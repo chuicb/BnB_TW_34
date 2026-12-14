@@ -674,3 +674,35 @@
 - **誠實聲明**：Phase 32 原「CS 37 channel 靜默丟棄」hardening 被刻意放寬（無資安損失：偽造 token 與 CS 6 一樣回 S→C 14 u8 2）；Docker 未實跑；真實 CA.exe 交互仍未點按驗證（協定一致性依反編譯逐行對齊＋本輪 e2e）；無 LICENSE。
 - **環境事件**：本輪沙箱 `.git` 再次重建為淺 clone、Bun 遺失；141/141 blob byte-exact 比對後以 `reset --mixed` 重建索引、工作樹零改動；`npm install -g bun@1.4.5` 恢復（registry.npmjs.org）。
 - **CI**：commit → 推送後回填 run id。
+
+## 文件維護紀錄（2026-12-05 `#166` — 全庫再盤點：Prometheus `# HELP` 補齊＋README 勘誤＋現行值同步）
+
+**回填（#165 docs-only）**：`bffbe93`（`#165` CI run 回填入庫；**CI run `49257274930` success**，2m 左右——`#165` 程式碼提交 `233d3df` 之 run `49256795811` success 已入庫）。
+
+**使用者指示（第十六度）**：「仔細再三交叉確認來盤點總共有哪些未知的部分和有疑慮的部分和硬編碼和缺失未實作的部分——竭盡所能把它們全都徹底弄清楚並仔細實作完整；完畢後再確認是否真的完整且無誤無疑慮並做整理」。
+
+**本輪新角度**：Prometheus exposition 格式完整性（`# TYPE` 有而 `# HELP` 全無）＋環境變數對帳精確化＋README 行內重複句勘誤＋現行值文件與 `#165` 後現實對齊（EXHAUSTIVE/server·README 導覽列仍寫 845，屬漂移）。
+
+| 類別 | 掃描／查核 | 結果 |
+|---|---|---|
+| 未知 | TODO/FIXME/XXX/HACK/WIP（word-boundary）、`not[- ]implemented`、`@ts-ignore`/`as any`/`as unknown as`/顯式 `: any`、測試 `.skip`/`.todo`、`child_process`/`eval`/`new Function`/`Math.random` | **全 0** |
+| 有疑慮 | `adminCli stats` SQL 識別字插值 | 已有 `/^[A-Za-z_][A-Za-z0-9_]*$/` 防護＋RangeError；呼叫點僅字串字面量——**非缺陷** |
+| 有疑慮 | `JSON.parse` 無 try（2 處：externalConfig／smokeProbe） | 皆有 try/guard——**0 洩漏** |
+| 有疑慮 | `.then(` 無 `.catch` | 僅 session FIFO `.then(run, run)`（雙參，拒絕不中斷佇列）——**刻意** |
+| 有疑慮 | 固定 `while (true)`（2 處：framing／packSubformats） | 皆有界終止——**刻意** |
+| 有疑慮 | `getMetricsSnapshot()` 消費點 | `/health`、`/healthz`、`/metrics`（JSON 快照）皆真實消費；`catalogItems/catalogMaps` 為 JSON body 專用——**非死碼** |
+| 有疑慮 | metrics HELP 缺失 | **已實修**（見下） |
+| 硬編碼 | 53 個真實 `BNB_*` env ↔ `.env.example`／server README／docs | **0 缺 0 多**（56 個 token 扣 3 個 TS 常數 `BNB_ANIM_TICK_MS`／`BNB_ITEM_ANIM_TICKS`／`BNB_PLAYER_COLORS`；`#164` 之「51」為當時統計口徑保留） |
+| 硬編碼 | `bun audit` | **0 漏洞**（28 packages） |
+| 缺失未實作 | 文件化 C→S opcode ↔ router `case` | **234/234 全有 case**（`338` 亦收錄；非 opcode switch 之 `case 1/14/17`＝structs／game／catalogs 之模式常數，非 opcode） |
+| 缺失未實作 | **Prometheus exposition 無 `# HELP`**（44 `# TYPE` 全無配對 `# HELP`） | **已實修**：`world.ts formatPrometheusMetrics` 補齊 44 條 `# HELP`（固定英文描述）；新增 e2e 斷言（HELP 44 條且 HELP/TYPE 指標名集合一致） |
+
+**新發現並修正之文件缺陷（皆為本輪勘誤，歷史數字保留）**：
+1. `README.md` `#164` 條目**行內重複句**（同一段落兩次）——已刪除重複；
+2. `docs/EXHAUSTIVE_INVENTORY.md`／`server/README.md` 導覽列／`docs/SERVER_AUDIT.md` 現行值段仍寫 **845 pass／2,339,471**（`#165` 已升為 846／2,339,559）——已對齊現值並保留當時值；
+3. `#164` 複核表中「`grep -c '# TYPE' src/metrics.ts`」之 `src/metrics.ts` 路徑有誤（現行指標定義於 `src/state/world.ts`）——記錄勘誤，不改寫歷史；
+4. `docs/EXHAUSTIVE_INVENTORY.md`「src 零變更」口徑於 `#165` 後已不成立——現行值段已改寫。
+
+**驗證（全新實跑）**：`tsc --noEmit` **0 錯誤**；`bun test --coverage --coverage-reporter=lcov` → **846 pass／0 fail／2,339,561 expects／15 檔**；coverage **99.08% line（25,440/25,676）／files＝44**；lcov `DA:0` **236 行／15 檔**（server.ts 45→**44**；其餘逐檔不變；0 A 類、0 未裁定，**不宣稱清零**）；`coverage/` 驗後即刪；src **37,847 行／45 檔**；test LOC **61,967**；prom **44 `# TYPE`＋44 `# HELP`**。
+
+- **CI**：commit → 推送後回填 run id。

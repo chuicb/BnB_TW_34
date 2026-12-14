@@ -271,3 +271,9 @@
 - HEAD `707b6e8` 基礎上 src 修復（`router.ts` ACL gate）＋ e2e 回歸測試新增 1 例：`tsc --noEmit` **0 錯誤**；
   全新實跑 `bun test --coverage` → **846 pass／0 fail／2,339,559 expects／15 檔**；
   lcov **99.08% line（25,395/25,632）／files＝44**；DA:0 **237 行／15 檔**（與 `#158`／`#163`／`#164` 分佈一致）。`coverage/` 驗後即刪。
+
+### 測試套件（`#166` Prometheus HELP 補齊＋全庫再盤點，2026-12-05）
+
+- HEAD `bffbe93` 基礎上 src 變更僅 `state/world.ts`（+44 `# HELP` 指標描述；零邏輯改動）＋ e2e 斷言（HELP==44、HELP/TYPE 名集合一致）：`tsc --noEmit` **0 錯誤**；
+  全新實跑 `bun test --coverage` → **846 pass／0 fail／2,339,561 expects／15 檔**；
+  lcov **99.08% line（25,440/25,676）／files＝44**；DA:0 **236 行／15 檔**（server.ts 45→**44**；其餘逐檔不變；不宣稱清零）。`coverage/` 驗後即刪。

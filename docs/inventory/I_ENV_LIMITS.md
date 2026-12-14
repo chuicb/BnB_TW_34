@@ -444,3 +444,7 @@ CLI／socket／服務工具進入點與錯誤回呼；於本沙箱（無真實�
 - **`bun test` 通過總數（828 → 835 → 841 → 845）經交叉驗算一致**：835 = 828 + 7（Phase 235）；841 = 835 + **6**；845 = 841 + 4。歷輪 `bun test` 戳值**不需更動**。
 - **`5eedb1e` commit message「+7 tests」為歷史文字，不重寫已推送歷史**；本條目為權威勘誤。
 - 歷史數字一律不動：`#157`／`#158` 及 II-9／II-10 原文保留，以上「更正」旗標與本節為準。
+
+### §II-14 — `#166`（2026-12-05）DA:0 增量註記（`#166` 後現行值）
+
+- **DA:0 現行 236 行／15 檔**（server.ts **44**；udp 40／smokeProbe 40／makeMultisvr 36／packArchive 18／packSubformats 16／square 12／spritePng 10／login 6／social 4／adminCli 4／game 2／shop 2／catalogs 1／router 1）；0 A 類、0 未裁定；**不宣稱清零**。`#166` 之 Prometheus `# HELP` 補齊為既有測試路徑覆蓋 server.ts 一行，無新增未裁定行。§II-13 及之前數字保留不動。
