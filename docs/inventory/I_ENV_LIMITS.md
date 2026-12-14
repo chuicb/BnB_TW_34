@@ -154,6 +154,39 @@ CLI／socket／服務工具進入點與錯誤回呼；於本沙箱（無真實�
 - 本章**不**宣稱「DA:0 已清零」或「全覆蓋」；僅宣稱 489 行已逐檔裁定，且其中可直測者之處置如上。
 - CI 綠燈不外推至官方環境；`bun test` 為 TW v34 協定級黑箱 E2E＋單元，不等於 Windows 實機 GUI 驗證。
 
+### II-6. 現況更新（2026-12-05，`#154` 第三十輪實測）
+
+> 覆蓋率口徑已隨補測演進（#153→本輪）：DA:0 **391 行／19 檔（#153）→ 349 行／19 檔（Phase 234c–234e）→ 308 行／18 檔（本輪實測）**；
+> 測試 **774 → 798 → 812 → 813 pass／0 fail**；expects **2,339,043 → 2,339,235**；15 檔；`tsc --noEmit` **0 錯誤**；
+> lcov **98.80% line（25,324/25,632）／files＝44**（驗後 `coverage/` 已刪）。src **零變更**（本輪全部為
+> `tests/da0_handler_arms.test.ts` 新增 16 例 deterministic 測試；全檔現 153 例）。
+
+- **`login.ts` 61 → 6 行**（本輪 Phase 234c/234e/234f 共消化 55 行）：
+  - 已落測：TW rename-card 交易 1P/2P 消費失敗與 2P rename 衝突（`642/645-649` 系，white-box 注入
+    `consumeOneInventoryItem` false／`renameCharacter` false，交易回滾、SC 6 u8 1）；Beanfun create 失敗
+    三態（首筆 throw、第二筆 throw＋orphan rollback｜orphan rollback 的 DELETE 亦 throw → best-effort 吞掉，
+    `693-705` 系）；C→S 29 str 宣告長度超限 → `796-798` SC 33 u8 7；password-change socket 於
+    `updatePassword` 後、revoke 前關閉 → `941-942`（撤銷 token 靜默返回）；channel 重驗 token 指向
+    方形/未知頻道且「預設 battle ch」亦為 square 時 `1176-1179` SC 14 u8 2；TW Beanfun mode 2 無
+    secondary／第二 nickname 預存／rename tx `consumeOneInventoryItem` throw／截斷 n2 吞包＋session 續答／
+    C→S 4 截斷吞包／C→S 29 截斷 username／C→S 6 重認證先 leaveCurrentRoom／`allocateSquareSlot()=-1` →
+    `564-565/615-618/642-714/796-798/882-888/941-942/1176-1179/1219/1247-1250` 系全部消化（Phase 234d 十一行
+    中的十行＋`1219/1247-1250`）。
+  - 仍存（**D 級縱深防禦，數學/結構不可達**）：`310-312`（`until` 恆為 `(Date.now(), Date.now()+10年)`
+    有限 ms 值，`new Date(until + TW_TZ_OFFSET_MS)` 恆為有效 Date——內層 `else` 無效日期臂不可達）；
+    `615-617`（mode 2 且 `session.players[1]` 缺失於 `:571` 先行拒絕，到達處恆 `secondary !== undefined`——
+    雙重檢查之下層防禦臂）。
+- **`lobby.ts` 10 → 0 行**（`241-242`：invitedRooms 超出 32 筆驅逐最舊者——white-box 預填 32 筆 stale 條目後
+  以 C→S 21 邀請觸發，pass）。
+- **`game.ts` 16 行、`room.ts` 12 行、`square.ts` 13 行、`social.ts` 15 行、`shop.ts` 7 行、`world.ts` 6 行、
+  `packArchive.ts` 18 行、`packSubformats.ts` 16 行、`spritePng.ts` 10 行、`server.ts` 65 行、`udp.ts` 40 行、
+  `smokeProbe.ts`／`makeMultisvr.ts`／`adminCli.ts`／`catalogs.ts`／`common.ts`／`router.ts`（共 95 行）**：
+  裁定分類沿用 II-3（B/C/D 為主）；其中 `game.ts`、`room.ts` 的 A 候選（II-4 §1–§4）與 `shop.ts`、`social.ts`、
+  `world.ts` 之 A 候選（II-4 §6–§7）仍未落測，列於 II-4 不變。
+- **II-4 第 5 項（login.ts 796–798、882–888、1247–1250）已全部落測完畢**，此後 II-4 原第 5 項不再列待補；
+  II-4 其餘項不變。
+- 本章**不**宣稱「DA:0 已清零」；現行 308 行已更新裁定如上；歷史數字（489/530/448/391/349）一律保留不動。
+
 ---
 
 *本文件為 Phase 178 竭盡式盤點之權威清單；後續若發現新項目標，請更新本表並重跑 §H 驗證。*

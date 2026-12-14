@@ -227,3 +227,14 @@
 - **結果**：
   **570/570 成功、0 missingSprites、0 failures、9,958 次 sprite 解析、3,852 固定道具全部繪製（510.7 s）**；
   `--all-maps` 570/570 CRC/parse OK；`--deep` 0 errors／0 warnings
+
+### 測試套件（`#154` 第三十輪全量複驗，2026-12-05）
+
+- **方法**：`rm -rf coverage && bun test --coverage --coverage-reporter=lcov` 全新實跑；`tsc --noEmit`；
+  `coverage/` 驗後即刪；`git status --short` 確認僅預期檔案變更
+- **結果**：`tsc --noEmit` **0 錯誤**；`bun test` **813 pass／0 fail／2,339,235 expects／15 檔 [139s]**；
+  lcov **98.80% line（25,324/25,632）／files＝44**；DA:0 **308 行／18 檔**（`#153` 值 391／19 檔；
+  `#152` 值 1,404／20；`#151`／`#150`／`#149`／`#148` 皆當時值，歷史不動）；
+  本輪 Phase 234c/234d/234e/234f 新增 36 條 DA:0 確定性臂測試（`tests/da0_handler_arms.test.ts` 全檔現 153 例；
+  src 零變更）；game.ts 16、login.ts 6、room.ts 12、square.ts 13、social.ts 15、shop.ts 7、world.ts 6 為現行裁定
+  剩餘（詳見 `I_ENV_LIMITS.md` §II-6）

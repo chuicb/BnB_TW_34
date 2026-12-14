@@ -3027,3 +3027,1102 @@ describe("Phase 233c: match settle fault-injection arms", () => {
     bCh.close();
   }, 30_000);
 });
+
+/** Square TCP login + S->C 327 ack, mirroring tests/e2e_server.test.ts. */
+async function authSquare(
+  srv: RunningServer,
+  authKey: number,
+  nickname: string,
+): Promise<TestClient> {
+  const sq = await TestClient.open(srv.ports.squareTcp);
+  const c6 = PacketWriter.withOpcode(6, 2);
+  c6.u8(1);
+  c6.str(nickname);
+  c6.u32(authKey);
+  sq.send(c6);
+  await sq.waitOpcode(327, 4000);
+  return sq;
+}
+
+describe("Phase 234: DA:0 white-box arms (allocation caps & stale-cache fallbacks)", () => {
+  let t: TestServer;
+  beforeEach(async () => {
+    t = await startSrv();
+  });
+  afterEach(async () => {
+    await cleanupLoadedMatchServers();
+    await t.cleanup();
+  });
+
+  test("battle pickup (C->S 111) with non-zero p1..p3 and a truncated trailing tag str is tolerated and emits the extra reward tail", async () => {
+    const { aCh, bCh } = await startLoadedMatch({});
+    const w = PacketWriter.withOpcode(111, 2);
+    w.u8(0); // slotIdx
+    w.u8(2); // tileY
+    w.u8(3); // tileX
+    w.u8(5); // objIdx
+    w.u8(5); // itemId
+    w.u32(0x0a); // p1 (slot)
+    w.u32(0x0b); // p2 (param)
+    w.u32(0x0c); // p3 (val)
+    w.u16(7); // tag str claims 7 payload bytes...
+    w.u8(0xaa); // ...but only 1 is present -> r.str() throws mid-parse -> tolerated
+    aCh.send(w);
+    const r = (await bCh.waitOpcode(144, 4000)).reader;
+    expect([r.u8(), r.u8(), r.u8(), r.u8(), r.u8()]).toEqual([0, 2, 3, 5, 5]);
+    expect([r.u8(), r.u8()]).toEqual([0x0a, 0x0b]); // extraReward slot/param
+    expect(r.u32()).toBe(0x0c); // extraReward val
+    expect(r.remaining).toBe(0);
+    aCh.close();
+    bCh.close();
+  });
+
+  test("placing a bomb while room.bombs is at the 512 cap evicts exactly the oldest tracked bomb", async () => {
+    const { t: lt, aCh, bCh, roomId } = await startLoadedMatch({});
+    const room = lt.srv.world.getRoom(1, roomId)!;
+    // Fill the room-bomb cap with synthetic entries owned by another slot (owner cap unaffected).
+    for (let i = 0; i < 512; i++) {
+      room.bombs.set(70_000 + i, {
+        bombId: 70_000 + i,
+        ownerSlot: 7,
+        x: 0,
+        y: 0,
+        style: 0,
+        flags: 0,
+        placedAt: i,
+      });
+    }
+    expect(room.bombs.size).toBe(512);
+    const w = PacketWriter.withOpcode(107, 2);
+    w.u16(1); // mapSeq
+    w.u8(0); // ownerSlot (self)
+    w.u32(424242); // clientBombId
+    w.u8(2); // tileY
+    w.u8(3); // tileX
+    w.u8(0); // bombStyle
+    w.u8(0); // flagsAndPower
+    aCh.send(w);
+    await bCh.waitOpcode(140, 4000); // S->C 140 broadcast confirms placement
+    expect(room.bombs.size).toBe(512);
+    expect(room.bombs.has(70_000)).toBe(false); // oldest synthetic bomb evicted
+    expect(room.bombs.has(70_001)).toBe(true);
+    aCh.close();
+    bCh.close();
+  });
+
+  test("square snapshot (C->S 366) skips a player whose cached charId is stale in both cache and DB", async () => {
+    const a = await loginOneP(t.srv, "da0q_sqa");
+    const sqA = await authSquare(t.srv, a.authKey, a.nickname);
+    const b = await loginOneP(t.srv, "da0q_sqb");
+    const sqB = await authSquare(t.srv, b.authKey, b.nickname);
+    const sessA = [...t.srv.world.sessions].find(
+      (s) => s.service === "square" && s.primary?.character.nickname === a.nickname,
+    )!;
+    t.srv.world.squarePlayers.get(sessA.squareSlot)!.charId = 0xffffffff; // cache + DB both miss
+    sqB.send(PacketWriter.withOpcode(366, 2));
+    const r = (await sqB.waitOpcode(328, 4000)).reader;
+    expect(r.u16()).toBe(1); // only sqB's own entry remains in the snapshot
+    sqA.close();
+    sqB.close();
+  });
+
+  test("square domino extend (C->S 376) on a chain at MAX_DOMINO_LINKS links fails with DominoFull (345 u8 4)", async () => {
+    const a = await loginOneP(t.srv, "da0q_dma");
+    const sq = await authSquare(t.srv, a.authKey, a.nickname);
+    t.srv.world.squareDominoes.set(4242, {
+      id: 4242,
+      startX: 0,
+      startY: 3,
+      headX: 3,
+      headY: 3,
+      lastDir: 0,
+      // MAX_DOMINO_LINKS in src/handlers/square.ts; 256 links already recorded.
+      dirs: Array.from({ length: 256 }, () => 0),
+      state: 0,
+      igniteTick: 0,
+      ownerCharId: 999_999, // not the requesting player (per-player cap irrelevant here)
+      updatedAtMs: Date.now(),
+    });
+    const w = PacketWriter.withOpcode(376, 2);
+    w.u16(0); // client slotIdx (server uses authoritative squareSlot)
+    w.u32(4242); // dominoId
+    w.u8(4); // tileX (adjacent to headX=3)
+    w.u8(3); // tileY
+    sq.send(w);
+    const r = (await sq.waitOpcode(345, 4000)).reader;
+    expect(r.u8()).toBe(4); // DominoFull
+    expect(t.srv.world.squareDominoes.get(4242)!.dirs).toHaveLength(256); // chain untouched
+    sq.close();
+  });
+
+  test("room detail (C->S 67) with a stale slot charId falls back to DB and emits an empty nickname instead of crashing", async () => {
+    const a = await loginOneP(t.srv, "da0q_rda");
+    const aCh = await authChannel(t.srv, a.authKey, a.nickname);
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("");
+    mk.str("");
+    mk.u8(0); // gameMode 0
+    mk.u8(1); // pCnt
+    mk.u8(0); // slot 0
+    aCh.send(mk);
+    const ok = await aCh.waitOpcode(82);
+    expect(ok.reader.u8()).toBe(0);
+    const roomId = ok.reader.u16();
+    const roomKey = ok.reader.u32();
+    const room = t.srv.world.getRoom(1, roomId)!;
+    room.slots[0]!.charId = 0xffffffff; // slot cache + players cache + DB all miss this id
+    const rq = PacketWriter.withOpcode(67, 2);
+    rq.u16(roomId);
+    rq.u32(roomKey);
+    aCh.send(rq);
+    const r = (await aCh.waitOpcode(86, 4000)).reader;
+    expect(r.u8()).toBe(1); // 1 = ok
+    expect(r.u8()).toBe(1); // slot 0 occupied
+    r.u8(); // selectedChar
+    expect(r.str()).toBe(""); // stale charId -> DB miss -> empty nickname, no crash
+    aCh.close();
+  });
+});
+
+describe("Phase 234b: DA:0 white-box arms (reservation TTL, dead-host brick reward, exchange truncated password, rabbit subType 1/4)", () => {
+  let t: TestServer;
+  beforeEach(async () => {
+    t = await startSrv();
+  });
+  afterEach(async () => {
+    await cleanupLoadedMatchServers();
+    await t.cleanup();
+  });
+
+  test("square-reserved join: future reservation is refreshed in place; expired reservation is deleted (CantJoinRoom both times)", async () => {
+    const a = await loginOneP(t.srv, "da0q_rsv");
+    const aCh = await authChannel(t.srv, a.authKey, a.nickname);
+    // No room 9001 exists on channel 999 — the reservation branch alone decides the outcome.
+    t.srv.world.squareReservedRooms.set("9001:424242", {
+      createdAt: Date.now() + 120_000, // future createdAt -> refreshed in place (line 417)
+      channelId: 999,
+      allowedCharIds: new Set<number>(),
+    });
+    const j1 = PacketWriter.withOpcode(76, 2);
+    j1.u16(9001);
+    j1.u32(424242);
+    j1.u8(0);
+    j1.u8(1);
+    j1.u8(0);
+    aCh.send(j1);
+    const r1 = (await aCh.waitOpcode(83, 4000)).reader;
+    expect(r1.u8()).toBe(2); // CantJoinRoom: reservation refreshed, room still absent
+    const res = t.srv.world.squareReservedRooms.get("9001:424242");
+    expect(res).toBeDefined();
+    expect(res!.createdAt).toBeLessThanOrEqual(Date.now());
+
+    res!.createdAt = Date.now() - 120_000; // past SQUARE_RESERVATION_TTL_MS (60_000)
+    const j2 = PacketWriter.withOpcode(76, 2);
+    j2.u16(9001);
+    j2.u32(424242);
+    j2.u8(0);
+    j2.u8(1);
+    j2.u8(0);
+    aCh.send(j2);
+    const r2 = (await aCh.waitOpcode(83, 4000)).reader;
+    expect(r2.u8()).toBe(2); // CantJoinRoom: expired reservation pruned (line 420)
+    expect(t.srv.world.squareReservedRooms.has("9001:424242")).toBe(false);
+    aCh.close();
+  });
+
+  test("brick reward (C->S 134) from a host with no alive slot broadcasts S->C 173 without crediting anyone", async () => {
+    const { t: lt, aCh, bCh, roomId } = await startLoadedMatch({});
+    const room = lt.srv.world.getRoom(1, roomId)!;
+    room.slots[0]!.alive = false; // aCh is the room host but has no alive slot -> rewardPlayer === undefined
+    const w = PacketWriter.withOpcode(134, 2);
+    w.u8(0); // kind (item attr index 0)
+    w.u32(100); // lucciA
+    w.u32(200); // lucciB
+    w.u8(2); // tileY
+    w.u8(3); // tileX
+    aCh.send(w);
+    const r = (await bCh.waitOpcode(173, 4000)).reader;
+    expect(r.u8()).toBe(0); // kind
+    r.u8(); // brickId (allocItemBoxObjId)
+    expect(r.u32()).toBe(100);
+    expect(r.u32()).toBe(200);
+    expect([r.u8(), r.u8()]).toEqual([2, 3]);
+    expect(r.remaining).toBe(0);
+    expect(room.brokenBricks.size).toBe(0); // nothing credited without a reward source
+    aCh.close();
+    bCh.close();
+  });
+
+  test("rabbit script event (C->S 120) subType 1/4 payloads are consumed without side effects and the match continues", async () => {
+    const { aCh, bCh } = await startLoadedMatch({});
+    const sc120a = PacketWriter.withOpcode(120, 2);
+    sc120a.u16(1); // subType 1
+    sc120a.u32(777); // npcId
+    sc120a.u16(3);
+    sc120a.u16(4);
+    aCh.send(sc120a);
+    const sc120b = PacketWriter.withOpcode(120, 2);
+    sc120b.u16(4); // subType 4
+    sc120b.u32(888);
+    sc120b.u16(5);
+    sc120b.u16(6);
+    aCh.send(sc120b);
+    // Session is still fully functional afterwards: a bomb placement round-trips.
+    const bomb = PacketWriter.withOpcode(107, 2);
+    bomb.u16(1); // mapSeq
+    bomb.u8(0); // ownerSlot (self)
+    bomb.u32(555666); // clientBombId
+    bomb.u8(2); // tileY
+    bomb.u8(3); // tileX
+    bomb.u8(0); // bombStyle
+    bomb.u8(0); // flagsAndPower
+    aCh.send(bomb);
+    await bCh.waitOpcode(140, 4000);
+    aCh.close();
+    bCh.close();
+  });
+
+  test("exchange join (C->S 76) with a truncated password string is silently ignored and emits no S->C 83", async () => {
+    const a = await loginOneP(t.srv, "da0q_exn");
+    // White-box retarget the auth token to 交易聊天頻道 (id 4, channelType 128) so the session lands on the exchange channel.
+    const tok = t.srv.world.authTokens.get(a.authKey)!;
+    tok.targetChannelId = 4;
+    tok.targetChannelType = 128;
+    const aCh = await authChannel(t.srv, a.authKey, a.nickname);
+    const j = PacketWriter.withOpcode(76, 2);
+    j.u16(1); // roomId
+    j.u32(123456); // roomKey
+    j.u8(1); // mode != 0 -> password form
+    j.u16(5); // password str claims 5 bytes...
+    j.u8(0xaa); // ...but only 1 is present -> r.str() throws -> silent return
+    aCh.send(j);
+    const got = await aCh.waitOpcode(83, 300).then(
+      () => "packet",
+      () => "timeout",
+    );
+    expect(got).toBe("timeout");
+    aCh.close();
+  });
+});
+
+describe("Phase 234c: DA:0 white-box arms (couple-needle owner fallback, square bomb on domino origin tile)", () => {
+  let t: TestServer;
+  beforeEach(async () => {
+    t = await startSrv();
+  });
+  afterEach(async () => {
+    await cleanupLoadedMatchServers();
+    await t.cleanup();
+  });
+
+  test("couple needle (C->S 113 case 0xB) by a stale-charId slot falls back to the session primary account and is consumed safely", async () => {
+    const { t: lt, aCh, bCh, roomId } = await startLoadedMatch({});
+    const room = lt.srv.world.getRoom(1, roomId)!;
+    // Stale slot charId: players cache + DB both miss; resolveSlotAccountId falls back to
+    // the activating session's primary account (the only sane attribution left).
+    room.slots[0]!.charId = 0xffffffff;
+    const w = PacketWriter.withOpcode(113, 2);
+    w.u8((0xb << 4) | 0); // subType 0xB, local slot 0
+    w.u16(10);
+    w.u16(10);
+    w.u8(1); // partnerSlot
+    w.u32(1099); // couple needle itemId
+    aCh.send(w);
+    // Consumption fails (no inventory under the bogus charId) so nothing is relayed, but the
+    // handler must not crash and the session must stay functional.
+    const bomb = PacketWriter.withOpcode(107, 2);
+    bomb.u16(1);
+    bomb.u8(0);
+    bomb.u32(313131);
+    bomb.u8(2);
+    bomb.u8(3);
+    bomb.u8(0);
+    bomb.u8(0);
+    aCh.send(bomb);
+    await bCh.waitOpcode(140, 4000);
+    aCh.close();
+    bCh.close();
+  });
+
+  test("square bomb detonating on a domino chain origin tile ignites the chain (S->C 339 + 348)", async () => {
+    const a = await loginOneP(t.srv, "da0q_dbm");
+    const sqA = await authSquare(t.srv, a.authKey, a.nickname);
+    const b = await loginOneP(t.srv, "da0q_dbm2");
+    const sqB = await authSquare(t.srv, b.authKey, b.nickname);
+    // Clear FIFO noise from the join burst first.
+    const mk = PacketWriter.withOpcode(375, 2);
+    mk.u16(0); // client slotIdx (authoritative squareSlot used)
+    mk.u8(5); // tileX
+    mk.u8(5); // tileY
+    sqA.send(mk);
+    const r346 = (await sqA.waitOpcode(346, 4000)).reader;
+    const chainId = r346.u32();
+    expect([r346.u8(), r346.u8()]).toEqual([5, 5]);
+    const sessA = [...t.srv.world.sessions].find(
+      (s) => s.service === "square" && s.primary?.character.nickname === a.nickname,
+    )!;
+    const bombOwnerSlot = sessA.squareSlot;
+    const bm = PacketWriter.withOpcode(369, 2);
+    bm.u16(0); // client slotIdx
+    bm.u32(9001); // clientBombId
+    bm.u8(5); // tileY
+    bm.u8(5); // tileX (same tile as the chain origin)
+    bm.u8(0); // bombStyle
+    bm.u8(0); // flagsAndPower
+    sqA.send(bm);
+    await sqA.waitOpcode(340, 4000);
+    await sqB.waitOpcode(340, 4000);
+    // Fuse is 2.5 s; both the detonation pop and the ignite broadcast must reach observers.
+    await sqB.waitOpcode(339, 5000);
+    const r348 = (await sqB.waitOpcode(348, 5000)).reader;
+    expect(r348.u16()).toBe(1); // exactly one ignited chain
+    expect(r348.u32()).toBe(chainId);
+    expect(r348.u32()).toBeGreaterThan(0); // igniteTick
+    expect(r348.u16()).toBe(1); // winCnt = 1 (live owner)
+    expect(r348.u16()).toBe(bombOwnerSlot); // winning slot = the bomb owner's square slot
+    expect(r348.u8()).toBe(0); // fresh chain has no links yet -> isEventComplete = 0
+    expect(r348.remaining).toBe(0);
+    sqA.close();
+    sqB.close();
+  }, 15_000);
+});
+
+describe("Phase 234d: DA:0 deterministic arms (register/rename/auth re-entry/square-full)", () => {
+  let t: TestServer;
+  beforeEach(async () => {
+    t = await startSrv();
+  });
+  afterEach(async () => {
+    await cleanupLoadedMatchServers();
+    await t.cleanup();
+  });
+
+  test("TW Beanfun register mode 2 with only a 1P session fails cleanly (SC 6 u8 1, no side effects)", async () => {
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const auth = PacketWriter.withOpcode(2, 2);
+    auth.u8(1);
+    auth.encStr("da0q_tw2p", ENC_STR_KEY_USER);
+    auth.encStr(TEST_PASSWORD, ENC_STR_KEY_PASS);
+    auth.raw(new Uint8Array(16));
+    auth.u32(0);
+    auth.u32(0x7f000001);
+    lc.send(auth);
+    expect((await lc.waitOpcode(4)).reader.u8()).toBe(0);
+    const twRen = PacketWriter.withOpcode(4, 2);
+    twRen.u8(2); // mode 2 (wants 2P rename) but this session has no secondary player
+    twRen.str("da0q_tw2pNew");
+    twRen.u8(0);
+    twRen.str("da0q_tw2pOther");
+    twRen.u8(0);
+    lc.send(twRen);
+    const p6 = await lc.waitOpcode(6, 4000);
+    expect(p6.reader.u8()).toBe(1); // rejected: no secondary player on this session
+    expect(t.srv.db.getCharacterByNickname("da0q_tw2p")!.nickname).toBe("da0q_tw2p"); // unchanged
+    lc.close();
+  });
+
+  test("TW Beanfun register mode 2 with a pre-existing second nickname rolls back the first account (SC 6 u8 1)", async () => {
+    await t.srv.db.createAccount("da0q_rb2", TEST_PASSWORD, "da0q_rb2", 0); // pre-existing conflicting account
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const w = PacketWriter.withOpcode(4, 2);
+    w.u8(2); // mode 2 (Beanfun 2P nickname creation)
+    w.str("da0q_rb1"); // n1 — would succeed on its own
+    w.u8(0); // g1
+    w.str("da0q_rb2"); // n2 — unique constraint violation on second createAccount
+    w.u8(0); // g2
+    lc.send(w);
+    const p6 = await lc.waitOpcode(6, 4000);
+    expect(p6.reader.u8()).toBe(1);
+    expect(t.srv.db.findAccountByUsername("da0q_rb1")).toBeNull(); // rolled back, no orphan account
+    lc.close();
+  });
+
+  test("TW Beanfun rename transaction whose consumeOneInventoryItem throws is reported as failure (SC 6 u8 1) and rolled back", async () => {
+    const { character: ch } = await t.srv.db.createAccount("da0q_rtx", TEST_PASSWORD, "da0q_rtx", 0);
+    const cardId = t.srv.world.getShopItemIdsByRole("rename_card")[0]!;
+    t.srv.db.addInventoryItem(ch.id, cardId, 1, 0); // unexpired rename card
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const auth = PacketWriter.withOpcode(2, 2);
+    auth.u8(1);
+    auth.encStr("da0q_rtx", ENC_STR_KEY_USER);
+    auth.encStr(TEST_PASSWORD, ENC_STR_KEY_PASS);
+    auth.raw(new Uint8Array(16));
+    auth.u32(0);
+    auth.u32(0x7f000001);
+    lc.send(auth);
+    expect((await lc.waitOpcode(4)).reader.u8()).toBe(0);
+    const original = t.srv.db.consumeOneInventoryItem.bind(t.srv.db);
+    t.srv.db.consumeOneInventoryItem = (() => {
+      throw new Error("simulated consume failure");
+    }) as typeof t.srv.db.consumeOneInventoryItem;
+    const twRen = PacketWriter.withOpcode(4, 2);
+    twRen.u8(1); // mode 1 (1P rename)
+    twRen.str("da0q_rtxNew");
+    twRen.u8(0);
+    lc.send(twRen);
+    const p6 = await lc.waitOpcode(6, 4000);
+    expect(p6.reader.u8()).toBe(1); // failure reported, not a crash
+    expect(t.srv.db.getCharacterByNickname("da0q_rtxNew")).toBeNull(); // rename rolled back with the card
+    expect(t.srv.db.getCharacterByNickname("da0q_rtx")!.nickname).toBe("da0q_rtx");
+    t.srv.db.consumeOneInventoryItem = original;
+    lc.close();
+  });
+
+  test("TW Beanfun register with mode 2 and no bytes for the second nickname is rejected internally and swallowed as malformed; the session stays responsive", async () => {
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const w = PacketWriter.withOpcode(4, 2);
+    w.u8(2); // mode 2
+    w.str("da0q_tw3"); // valid n1
+    w.u8(0); // g1 — leaves < 3 bytes for n2 -> TW parse rejects (validTw=false) -> standard parse throws RangeError -> malformed
+    lc.send(w);
+    await new Promise((res) => setTimeout(res, 100));
+    expect(t.srv.db.findAccountByUsername("da0q_tw3")).toBeNull(); // nothing created
+    // Session must still answer a benign version sync.
+    const sync = PacketWriter.withOpcode(0, 2);
+    sync.u32(0);
+    sync.u32(0);
+    sync.u32(0);
+    sync.u32(0);
+    lc.send(sync);
+    const p192 = await lc.waitOpcode(192, 4000);
+    expect(p192.opcode).toBe(192);
+    lc.close();
+  });
+
+  test("truncated pre-auth C->S 4 packet is swallowed as malformed; the session stays connected and responsive", async () => {
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const w = PacketWriter.withOpcode(4, 2);
+    w.u8(2); // mode 2 — byte 0 decodes <= 2 so the TW path is attempted
+    w.u16(5); // str claims 5 payload bytes...
+    w.u8(0xaa); // ...only 1 present -> RangeError inside the TW parse (line 714 catch) -> standard parse throws -> malformed
+    lc.send(w);
+    await new Promise((res) => setTimeout(res, 100));
+    // Session must still answer a benign version sync.
+    const sync = PacketWriter.withOpcode(0, 2);
+    sync.u32(0);
+    sync.u32(0);
+    sync.u32(0);
+    sync.u32(0);
+    lc.send(sync);
+    const p192 = await lc.waitOpcode(192, 4000);
+    expect(p192.opcode).toBe(192);
+    lc.close();
+  });
+
+  test("secondary auth (C->S 29) with a truncated username string fails with NCFailed (33 u8 7)", async () => {
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const w = PacketWriter.withOpcode(29, 2);
+    w.u16(9); // username str claims 9 bytes...
+    w.u8(0x62); // ...only 1 present
+    lc.send(w);
+    const p33 = await lc.waitOpcode(33, 4000);
+    expect(p33.reader.u8()).toBe(7); // NCFailed
+    lc.close();
+  });
+
+  test("re-authenticating (C->S 6) on the same channel socket leaves the current room first", async () => {
+    const a = await loginOneP(t.srv, "da0q_reauth");
+    const aCh = await authChannel(t.srv, a.authKey, a.nickname);
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("");
+    mk.str("");
+    mk.u8(0);
+    mk.u8(1);
+    mk.u8(0);
+    aCh.send(mk);
+    const ok = await aCh.waitOpcode(82);
+    expect(ok.reader.u8()).toBe(0);
+    const roomId = ok.reader.u16();
+    expect(t.srv.world.getRoom(1, roomId)).toBeTruthy();
+    const reauth = PacketWriter.withOpcode(6, 2);
+    reauth.u8(1);
+    reauth.str(a.nickname);
+    reauth.u32(a.authKey);
+    reauth.u32(0); // guildId
+    aCh.send(reauth);
+    await aCh.waitOpcode(263, 4000); // re-auth accepted
+    const sess = [...t.srv.world.sessions].find(
+      (s) => s.service === "channel" && s.primary?.character.nickname === a.nickname,
+    )!;
+    expect(sess.roomId).toBeNull(); // left the old room during re-auth
+    expect(t.srv.world.getRoom(1, roomId)).toBeUndefined(); // emptied room torn down
+    aCh.close();
+  });
+
+  test("square auth (C->S 6 on the Square socket) is denied when the slot allocator is exhausted (SC 14 u8 2)", async () => {
+    const a = await loginOneP(t.srv, "da0q_sqfull");
+    const originalAlloc = t.srv.world.allocateSquareSlot.bind(t.srv.world);
+    t.srv.world.allocateSquareSlot = () => -1; // allocator exhausted
+    const sq = await TestClient.open(t.srv.ports.squareTcp);
+    const c6 = PacketWriter.withOpcode(6, 2);
+    c6.u8(1);
+    c6.str(a.nickname);
+    c6.u32(a.authKey);
+    sq.send(c6);
+    const p14 = await sq.waitOpcode(14, 4000);
+    expect(p14.reader.u8()).toBe(2); // denied
+    t.srv.world.allocateSquareSlot = originalAlloc;
+    sq.close();
+  });
+
+  test("extended register (C->S 35) whose account creation throws is reported as failure (SC 36 u8 1)", async () => {
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const original = t.srv.db.createAccount.bind(t.srv.db);
+    t.srv.db.createAccount = (() => {
+      throw new Error("simulated create failure");
+    }) as typeof t.srv.db.createAccount;
+    const w = PacketWriter.withOpcode(35, 2);
+    w.str("da0q_xr9");
+    w.str(TEST_PASSWORD);
+    w.u8(0); // gender
+    lc.send(w);
+    const p36 = await lc.waitOpcode(36, 4000);
+    expect(p36.reader.u8()).toBe(1);
+    t.srv.db.createAccount = original;
+    lc.close();
+  });
+});
+
+describe("Phase 234e: DA:0 — return-from-square destination fallback chain (C->S 389)", () => {
+  let t: TestServer;
+  beforeEach(async () => {
+    t = await startSrv();
+  });
+  afterEach(async () => {
+    await cleanupLoadedMatchServers();
+    await t.cleanup();
+  });
+
+  test("previous channel full but fitting: falls back to it anyway (prevDef arm, line 429)", async () => {
+    const a = await loginOneP(t.srv, "da0q_r1a");
+    const b = await loginOneP(t.srv, "da0q_r1b");
+    const bCh = await authChannel(t.srv, b.authKey, b.nickname); // b occupies ch1
+    const aSq = await authSquare(t.srv, a.authKey, a.nickname);
+    const ch1 = t.srv.world.getChannel(1)!;
+    const savedMax = ch1.maxUsers;
+    ch1.maxUsers = 1; // b alone fills it; a's self would exceed capacity
+    // ch2-4 must not fit (level gate), or the fits+capacity fallback (line 428) would pick them first.
+    const savedOthers: Array<{ ch: (typeof t.srv.world.config.channels)[number]; minLevel: number }> = [];
+    for (const ch of t.srv.world.config.channels) {
+      if (ch.id === 1) continue;
+      savedOthers.push({ ch, minLevel: ch.minLevel });
+      ch.minLevel = 10;
+    }
+    const tok = t.srv.world.authTokens.get(a.authKey)!;
+    tok.previousChannelId = 1;
+    tok.previousChannelType = ch1.channelType;
+    aSq.send(PacketWriter.withOpcode(389, 2));
+    await aSq.waitOpcode(13, 4000);
+    expect(tok.targetChannelId).toBe(1); // capacity ignored on this fallback arm
+    ch1.maxUsers = savedMax;
+    for (const { ch, minLevel } of savedOthers) ch.minLevel = minLevel;
+    bCh.close();
+    aSq.close();
+  });
+
+  test("no previous channel and every fitting nonSquare channel full: picks the first fitting one (line 430)", async () => {
+    const a = await loginOneP(t.srv, "da0q_r2a");
+    const b = await loginOneP(t.srv, "da0q_r2b");
+    const bCh = await authChannel(t.srv, b.authKey, b.nickname); // b fills ch1
+    const aSq = await authSquare(t.srv, a.authKey, a.nickname);
+    const ch1 = t.srv.world.getChannel(1)!;
+    const savedMax = ch1.maxUsers;
+    ch1.maxUsers = 1; // hasCapacity(ch1) fails for the shared 2-user count
+    // ch2-4 must not fit, or the fits+capacity fallback (line 428) would win before line 430.
+    const savedOthers: Array<{ ch: (typeof t.srv.world.config.channels)[number]; minLevel: number }> = [];
+    for (const ch of t.srv.world.config.channels) {
+      if (ch.id === 1) continue;
+      savedOthers.push({ ch, minLevel: ch.minLevel });
+      ch.minLevel = 10;
+    }
+    delete t.srv.world.authTokens.get(a.authKey)!.previousChannelId; // prevDef undefined -> 429 falls through
+    aSq.send(PacketWriter.withOpcode(389, 2));
+    await aSq.waitOpcode(13, 4000);
+    expect(t.srv.world.authTokens.get(a.authKey)!.targetChannelId).toBe(1); // first fitting (capacity ignored)
+    ch1.maxUsers = savedMax;
+    for (const { ch, minLevel } of savedOthers) ch.minLevel = minLevel;
+    bCh.close();
+    aSq.close();
+  });
+
+  test("no previous channel, all nonSquare channels level-mismatched, curDef pinned non-square: picks curDef (line 432)", async () => {
+    const a = await loginOneP(t.srv, "da0q_r3a");
+    const aSq = await authSquare(t.srv, a.authKey, a.nickname);
+    const saved: Array<{ ch: (typeof t.srv.world.config.channels)[number]; minLevel: number }> = [];
+    for (const ch of t.srv.world.config.channels) {
+      saved.push({ ch, minLevel: ch.minLevel });
+      ch.minLevel = 10; // level-1 player fits nowhere
+    }
+    delete t.srv.world.authTokens.get(a.authKey)!.previousChannelId;
+    const sess = [...t.srv.world.sessions].find(
+      (s) => s.service === "square" && s.primary?.character.nickname === a.nickname,
+    )!;
+    const savedChId = sess.channelId;
+    sess.channelId = 1; // stale non-square id on the square session (white-box)
+    aSq.send(PacketWriter.withOpcode(389, 2));
+    await aSq.waitOpcode(13, 4000);
+    expect(t.srv.world.authTokens.get(a.authKey)!.targetChannelId).toBe(1); // curDef fallback
+    sess.channelId = savedChId;
+    for (const { ch, minLevel } of saved) ch.minLevel = minLevel;
+    aSq.close();
+  });
+
+  test("all channels are Square: falls through to config.channels[0] (lines 433-434)", async () => {
+    const a = await loginOneP(t.srv, "da0q_r4a");
+    const aSq = await authSquare(t.srv, a.authKey, a.nickname);
+    const saved: Array<{ ch: (typeof t.srv.world.config.channels)[number]; isSquare: boolean }> = [];
+    for (const ch of t.srv.world.config.channels) {
+      saved.push({ ch, isSquare: Boolean((ch as { isSquare?: boolean }).isSquare) });
+      (ch as { isSquare?: boolean }).isSquare = true; // nonSquare becomes empty
+    }
+    delete t.srv.world.authTokens.get(a.authKey)!.previousChannelId;
+    aSq.send(PacketWriter.withOpcode(389, 2));
+    await aSq.waitOpcode(13, 4000);
+    expect(t.srv.world.authTokens.get(a.authKey)!.targetChannelId).toBe(t.srv.world.config.channels[0]!.id);
+    for (const { ch, isSquare } of saved) (ch as { isSquare?: boolean }).isSquare = isSquare;
+    aSq.close();
+  });
+});
+
+describe("Phase 234f: DA:0 — login.ts race/fallback arms + lobby invite-eviction (white-box, deterministic)", () => {
+  let t: TestServer;
+  beforeEach(async () => {
+    t = await startSrv();
+  });
+  afterEach(async () => {
+    await cleanupLoadedMatchServers();
+    await t.cleanup();
+  });
+
+  test("permanent (far-future sentinel) ban on login displays 0/0 month/day (SC 4 u8 4, u16 0, u16 0)", async () => {
+    const { account } = await t.srv.db.createAccount("da0f_pban", TEST_PASSWORD, "da0f_pban", 0);
+    t.srv.db.db.query("UPDATE accounts SET ban_until = ? WHERE id = ?").run(PERMANENT_BAN_SENTINEL_MS, account.id);
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const w = PacketWriter.withOpcode(2, 2);
+    w.u8(1);
+    w.encStr("da0f_pban", ENC_STR_KEY_USER);
+    w.encStr(TEST_PASSWORD, ENC_STR_KEY_PASS);
+    w.raw(new Uint8Array(16));
+    w.u32(0);
+    w.u32(0x7f000001);
+    lc.send(w);
+    const p4 = await lc.waitOpcode(4, 4000);
+    expect(p4.reader.u8()).toBe(4); // ErrLoginConnectionForbidden family
+    expect(p4.reader.u8()).toBe(0); // banned slot index
+    expect(p4.reader.u16()).toBe(0); // permanent display: month 0
+    expect(p4.reader.u16()).toBe(0); // permanent display: day 0
+    lc.close();
+  });
+
+  test("auto-register quota exhausted but the account appeared mid-await reports SC 4 u8 1 (quota-race arm)", async () => {
+    // Fill the per-IP auto-register window (maxRegistersPerIp = 20).
+    t.srv.world.registerAttemptsByIp.set("127.0.0.1", Array.from({ length: 20 }, () => Date.now()));
+    const origV = t.srv.db.verifyLogin.bind(t.srv.db);
+    t.srv.db.verifyLogin = (async (username: string, password: string, allowCreate: boolean) => {
+      if (username === "da0f_raceok" && allowCreate === false) {
+        // Simulate an account that was inserted by a racing socket during the await.
+        return { ok: true, created: false, account: { id: 900001 }, character: { id: 900002 } };
+      }
+      return origV(username, password, allowCreate);
+    }) as unknown as typeof t.srv.db.verifyLogin;
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const w = PacketWriter.withOpcode(2, 2);
+    w.u8(1);
+    w.encStr("da0f_raceok", ENC_STR_KEY_USER);
+    w.encStr(TEST_PASSWORD, ENC_STR_KEY_PASS);
+    w.raw(new Uint8Array(16));
+    w.u32(0);
+    w.u32(0x7f000001);
+    lc.send(w);
+    const p4 = await lc.waitOpcode(4, 4000);
+    expect(p4.reader.u8()).toBe(1); // ErrLoginNotRegistered — no account created, race absorbed
+    expect(t.srv.db.findAccountByUsername("da0f_raceok")).toBeNull();
+    t.srv.db.verifyLogin = origV;
+    lc.close();
+  });
+
+  test("auto-register with a failing second slot rolls back the first created account (delete swallowed) -> SC 4 u8 1", async () => {
+    const origV = t.srv.db.verifyLogin.bind(t.srv.db);
+    t.srv.db.verifyLogin = (async (username: string, password: string, allowCreate: boolean) => {
+      if (username === "da0f_rbfail") return { ok: false, code: "not_found" }; // races to a vanishing account
+      return origV(username, password, allowCreate);
+    }) as unknown as typeof t.srv.db.verifyLogin;
+    const origQuery = t.srv.db.db.query.bind(t.srv.db.db);
+    // Force the best-effort rollback DELETE to throw so the catch arm is exercised;
+    // the failure must still surface as a clean SC 4, not a crash.
+    t.srv.db.db.query = ((sql: unknown) => {
+      if (typeof sql === "string" && sql.startsWith("DELETE FROM accounts")) {
+        throw new Error("simulated delete failure");
+      }
+      return origQuery(sql as string);
+    }) as typeof t.srv.db.db.query;
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const w = PacketWriter.withOpcode(2, 2);
+    w.u8(2);
+    w.encStr("da0f_rbok", ENC_STR_KEY_USER); // 1P — would create fine
+    w.encStr(TEST_PASSWORD, ENC_STR_KEY_PASS);
+    w.encStr("da0f_rbfail", ENC_STR_KEY_USER); // 2P — fails mid-verify
+    w.encStr(TEST_PASSWORD, ENC_STR_KEY_PASS);
+    w.raw(new Uint8Array(16));
+    w.u32(0);
+    w.u32(0x7f000001);
+    lc.send(w);
+    const p4 = await lc.waitOpcode(4, 4000);
+    expect(p4.reader.u8()).toBe(1);
+    t.srv.db.verifyLogin = origV;
+    t.srv.db.db.query = origQuery;
+    lc.close();
+  });
+
+  test("session closing mid auto-register rolls back the 1P account and bails silently", async () => {
+    const origV = t.srv.db.verifyLogin.bind(t.srv.db);
+    t.srv.db.verifyLogin = (async (username: string, password: string, allowCreate: boolean) => {
+      const r = await origV(username, password, allowCreate);
+      // Kill the server-side session right after the 1P verify completes.
+      const sess = [...t.srv.world.sessions].find((s) => s.service === "login" && !s.isAuthenticated);
+      if (sess) sess.closed = true;
+      return r;
+    }) as unknown as typeof t.srv.db.verifyLogin;
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const w = PacketWriter.withOpcode(2, 2);
+    w.u8(2);
+    w.encStr("da0f_sclosed1", ENC_STR_KEY_USER);
+    w.encStr(TEST_PASSWORD, ENC_STR_KEY_PASS);
+    w.encStr("da0f_sclosed2", ENC_STR_KEY_USER);
+    w.encStr(TEST_PASSWORD, ENC_STR_KEY_PASS);
+    w.raw(new Uint8Array(16));
+    w.u32(0);
+    w.u32(0x7f000001);
+    lc.send(w);
+    await new Promise((res) => setTimeout(res, 300));
+    expect(t.srv.db.findAccountByUsername("da0f_sclosed1")).toBeNull(); // rolled back
+    t.srv.db.verifyLogin = origV;
+    lc.close();
+  });
+
+  test("both auto-register slots resolving to the same account sends SC 4 u8 2 (duplicate-binding race arm)", async () => {
+    const twin = { ok: true, created: true, account: { id: 910001 }, character: { id: 910002 } };
+    const origV = t.srv.db.verifyLogin.bind(t.srv.db);
+    t.srv.db.verifyLogin = (async (username: string, password: string, allowCreate: boolean) => {
+      if (username === "da0f_dupduo1" || username === "da0f_dupduo2") return twin;
+      return origV(username, password, allowCreate);
+    }) as unknown as typeof t.srv.db.verifyLogin;
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const w = PacketWriter.withOpcode(2, 2);
+    w.u8(2);
+    w.encStr("da0f_dupduo1", ENC_STR_KEY_USER);
+    w.encStr(TEST_PASSWORD, ENC_STR_KEY_PASS);
+    w.encStr("da0f_dupduo2", ENC_STR_KEY_USER);
+    w.encStr(TEST_PASSWORD, ENC_STR_KEY_PASS);
+    w.raw(new Uint8Array(16));
+    w.u32(0);
+    w.u32(0x7f000001);
+    lc.send(w);
+    const p4 = await lc.waitOpcode(4, 4000);
+    expect(p4.reader.u8()).toBe(2); // duplicate binding rejected
+    t.srv.db.verifyLogin = origV;
+    lc.close();
+  });
+
+  test("1P rename whose card vanish check fails is rolled back and reported as failure (SC 6 u8 1)", async () => {
+    const { character } = await t.srv.db.createAccount("da0f_cvanish", TEST_PASSWORD, "da0f_cvanish", 0);
+    const cardId = t.srv.world.getShopItemIdsByRole("rename_card")[0]!;
+    t.srv.db.addInventoryItem(character.id, cardId, 1, 0);
+    const origC = t.srv.db.consumeOneInventoryItem.bind(t.srv.db);
+    t.srv.db.consumeOneInventoryItem = (() => false) as unknown as typeof t.srv.db.consumeOneInventoryItem;
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const auth = PacketWriter.withOpcode(2, 2);
+    auth.u8(1);
+    auth.encStr("da0f_cvanish", ENC_STR_KEY_USER);
+    auth.encStr(TEST_PASSWORD, ENC_STR_KEY_PASS);
+    auth.raw(new Uint8Array(16));
+    auth.u32(0);
+    auth.u32(0x7f000001);
+    lc.send(auth);
+    expect((await lc.waitOpcode(4)).reader.u8()).toBe(0);
+    const twRen = PacketWriter.withOpcode(4, 2);
+    twRen.u8(1); // mode 1 rename
+    twRen.str("da0f_cvanishNew");
+    twRen.u8(0);
+    lc.send(twRen);
+    const p6 = await lc.waitOpcode(6, 4000);
+    expect(p6.reader.u8()).toBe(1);
+    expect(t.srv.db.getCharacterByNickname("da0f_cvanish")!.nickname).toBe("da0f_cvanish");
+    t.srv.db.consumeOneInventoryItem = origC;
+    lc.close();
+  });
+
+  async function loginTwoP(userA: string, userB: string): Promise<{ lc: TestClient; keys: number[] }> {
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const auth = PacketWriter.withOpcode(2, 2);
+    auth.u8(2);
+    auth.encStr(userA, ENC_STR_KEY_USER);
+    auth.encStr(TEST_PASSWORD, ENC_STR_KEY_PASS);
+    auth.encStr(userB, ENC_STR_KEY_USER);
+    auth.encStr(TEST_PASSWORD, ENC_STR_KEY_PASS);
+    auth.raw(new Uint8Array(16));
+    auth.u32(0);
+    auth.u32(0x7f000001);
+    lc.send(auth);
+    const p4 = await lc.waitOpcode(4, 4000);
+    expect(p4.reader.u8()).toBe(0);
+    const rdr = p4.reader;
+    rdr.u16(); // serverFlag
+    const pc = rdr.u8();
+    expect(pc).toBe(2);
+    const keys: number[] = [];
+    for (let i = 0; i < 2; i++) {
+      rdr.u32(); rdr.u32(); rdr.u16(); rdr.u16(); rdr.u32();
+      keys.push(rdr.u32());
+      rdr.str(); rdr.u8(); rdr.str(); rdr.u32(); rdr.u8(); rdr.u16(); rdr.u8(); rdr.u16(); rdr.u16(); rdr.u32(); rdr.u8(); rdr.u8(); rdr.u32(); rdr.u8();
+    }
+    return { lc, keys };
+  }
+
+  test("2P rename conflict rolls back BOTH players' renames (transaction) -> SC 6 u8 1", async () => {
+    await t.srv.db.createAccount("da0f_r2a", TEST_PASSWORD, "da0f_r2a", 0);
+    await t.srv.db.createAccount("da0f_r2b", TEST_PASSWORD, "da0f_r2b", 0);
+    const chA = t.srv.db.getCharacterByNickname("da0f_r2a")!;
+    const chB = t.srv.db.getCharacterByNickname("da0f_r2b")!;
+    const cardId = t.srv.world.getShopItemIdsByRole("rename_card")[0]!;
+    t.srv.db.addInventoryItem(chA.id, cardId, 1, 0);
+    t.srv.db.addInventoryItem(chB.id, cardId, 1, 0);
+    const { lc } = await loginTwoP("da0f_r2a", "da0f_r2b");
+    const origRen = t.srv.db.renameCharacter.bind(t.srv.db);
+    t.srv.db.renameCharacter = ((charId: number, nick: string) => {
+      if (nick === "da0f_r2bNew") return false; // simulate unique-collision on the 2P rename inside tx
+      return origRen(charId, nick);
+    }) as typeof t.srv.db.renameCharacter;
+    const twRen = PacketWriter.withOpcode(4, 2);
+    twRen.u8(2); // mode 2 — 2P rename
+    twRen.str("da0f_r2aNew");
+    twRen.u8(0);
+    twRen.str("da0f_r2bNew");
+    twRen.u8(0);
+    lc.send(twRen);
+    const p6 = await lc.waitOpcode(6, 4000);
+    expect(p6.reader.u8()).toBe(1);
+    expect(t.srv.db.getCharacterByNickname("da0f_r2a")!.nickname).toBe("da0f_r2a"); // 1P rename rolled back too
+    expect(t.srv.db.getCharacterByNickname("da0f_r2b")!.nickname).toBe("da0f_r2b");
+    t.srv.db.renameCharacter = origRen;
+    lc.close();
+  });
+
+  test("2P rename card vanish on the secondary returns false inside tx -> SC 6 u8 1, both renames rolled back", async () => {
+    await t.srv.db.createAccount("da0f_v2a", TEST_PASSWORD, "da0f_v2a", 0);
+    await t.srv.db.createAccount("da0f_v2b", TEST_PASSWORD, "da0f_v2b", 0);
+    const chA = t.srv.db.getCharacterByNickname("da0f_v2a")!;
+    const chB = t.srv.db.getCharacterByNickname("da0f_v2b")!;
+    const cardId = t.srv.world.getShopItemIdsByRole("rename_card")[0]!;
+    t.srv.db.addInventoryItem(chA.id, cardId, 1, 0);
+    t.srv.db.addInventoryItem(chB.id, cardId, 1, 0);
+    const { lc } = await loginTwoP("da0f_v2a", "da0f_v2b");
+    const origC = t.srv.db.consumeOneInventoryItem.bind(t.srv.db);
+    let calls = 0;
+    t.srv.db.consumeOneInventoryItem = ((...args: Parameters<typeof t.srv.db.consumeOneInventoryItem>) => {
+      calls += 1;
+      if (calls === 2) return false; // card vanished under us -> explicit throw arm inside the tx
+      return origC(...args);
+    }) as typeof t.srv.db.consumeOneInventoryItem;
+    const twRen = PacketWriter.withOpcode(4, 2);
+    twRen.u8(2); // mode 2 — 2P rename
+    twRen.str("da0f_v2aNew");
+    twRen.u8(0);
+    twRen.str("da0f_v2bNew");
+    twRen.u8(0);
+    lc.send(twRen);
+    const p6 = await lc.waitOpcode(6, 4000);
+    expect(p6.reader.u8()).toBe(1);
+    expect(t.srv.db.getCharacterByNickname("da0f_v2a")!.nickname).toBe("da0f_v2a");
+    expect(t.srv.db.getCharacterByNickname("da0f_v2b")!.nickname).toBe("da0f_v2b");
+    t.srv.db.consumeOneInventoryItem = origC;
+    lc.close();
+  });
+
+  test("Beanfun 2P create failure whose orphan-rollback DELETE throws is swallowed -> SC 6 u8 1", async () => {
+    const origCreate = t.srv.db.createAccount.bind(t.srv.db);
+    let calls = 0;
+    t.srv.db.createAccount = (async (...args: Parameters<typeof t.srv.db.createAccount>) => {
+      calls += 1;
+      if (calls === 2) throw new Error("simulated second-create failure");
+      return origCreate(...args);
+    }) as typeof t.srv.db.createAccount;
+    const origQuery = t.srv.db.db.query.bind(t.srv.db.db);
+    t.srv.db.db.query = ((sql: unknown) => {
+      if (typeof sql === "string" && sql.startsWith("DELETE FROM accounts")) {
+        throw new Error("simulated orphan-rollback failure");
+      }
+      return origQuery(sql as string);
+    }) as typeof t.srv.db.db.query;
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const w = PacketWriter.withOpcode(4, 2);
+    w.u8(2);
+    w.str("da0f_rbq1ok");
+    w.u8(0);
+    w.str("da0f_rbq2fail");
+    w.u8(0);
+    lc.send(w);
+    const p6 = await lc.waitOpcode(6, 4000);
+    expect(p6.reader.u8()).toBe(1); // swallowed rollback still surfaces as a clean failure
+    t.srv.db.createAccount = origCreate;
+    t.srv.db.db.query = origQuery;
+    lc.close();
+  });
+
+  test("Beanfun create failure on the FIRST account sends SC 6 u8 1 with nothing created (createAccount throw arm)", async () => {
+    const origCreate = t.srv.db.createAccount.bind(t.srv.db);
+    t.srv.db.createAccount = (() => {
+      throw new Error("simulated first-create failure");
+    }) as unknown as typeof t.srv.db.createAccount;
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const w = PacketWriter.withOpcode(4, 2);
+    w.u8(2); // 2P Beanfun creation
+    w.str("da0f_c1new");
+    w.u8(0);
+    w.str("da0f_c2new");
+    w.u8(0);
+    lc.send(w);
+    const p6 = await lc.waitOpcode(6, 4000);
+    expect(p6.reader.u8()).toBe(1);
+    expect(t.srv.db.findAccountByUsername("da0f_c1new")).toBeNull();
+    t.srv.db.createAccount = origCreate;
+    lc.close();
+  });
+
+  test("Beanfun 2P create failure on the SECOND account rolls back the first (orphan cleanup) -> SC 6 u8 1", async () => {
+    const origCreate = t.srv.db.createAccount.bind(t.srv.db);
+    let calls = 0;
+    t.srv.db.createAccount = (async (...args: Parameters<typeof t.srv.db.createAccount>) => {
+      calls += 1;
+      if (calls === 2) throw new Error("simulated second-create failure");
+      return origCreate(...args);
+    }) as typeof t.srv.db.createAccount;
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const w = PacketWriter.withOpcode(4, 2);
+    w.u8(2);
+    w.str("da0f_rb1ok");
+    w.u8(0);
+    w.str("da0f_rb2fail");
+    w.u8(0);
+    lc.send(w);
+    const p6 = await lc.waitOpcode(6, 4000);
+    expect(p6.reader.u8()).toBe(1);
+    expect(t.srv.db.findAccountByUsername("da0f_rb1ok")).toBeNull(); // rolled back, no orphan
+    t.srv.db.createAccount = origCreate;
+    lc.close();
+  });
+
+  test("C->S 29 with declared string length exceeding remaining bytes answers SC 33 u8 7 (str-throw arm)", async () => {
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const w = PacketWriter.withOpcode(29, 2);
+    w.u16(0x1234); // username str declared length — exceeds remaining
+    w.u16(0x0002); // only 2 bytes follow
+    lc.send(w);
+    const p33 = await lc.waitOpcode(33, 4000);
+    expect(p33.reader.u8()).toBe(7); // NCFailed
+    lc.close();
+  });
+
+  test("password change whose socket closed mid-flight revokes auth tokens and bails silently (970/941 arm)", async () => {
+    const a = await loginOneP(t.srv, "da0f_pwmid");
+    const acc = t.srv.db.findAccountByUsername("da0f_pwmid")!;
+    const sess = [...t.srv.world.sessions].find(
+      (s) => s.service === "login" && s.primary?.character.nickname === a.nickname,
+    );
+    expect(sess).toBeTruthy();
+    const origUpd = t.srv.db.updatePassword.bind(t.srv.db);
+    t.srv.db.updatePassword = (async (id: number, np: string) => {
+      const r = await origUpd(id, np);
+      for (const s of t.srv.world.sessions) {
+        if (s.service === "login" && s.primary?.character.nickname === a.nickname) s.closed = true;
+      }
+      return r;
+    }) as unknown as typeof t.srv.db.updatePassword;
+    const lc = await TestClient.open(t.srv.ports.loginTcp);
+    const auth = PacketWriter.withOpcode(2, 2);
+    auth.u8(1);
+    auth.encStr("da0f_pwmid", ENC_STR_KEY_USER);
+    auth.encStr(TEST_PASSWORD, ENC_STR_KEY_PASS);
+    auth.raw(new Uint8Array(16));
+    auth.u32(0);
+    auth.u32(0x7f000001);
+    lc.send(auth);
+    expect((await lc.waitOpcode(4)).reader.u8()).toBe(0);
+    const chg = PacketWriter.withOpcode(36, 2);
+    chg.str(TEST_PASSWORD);
+    chg.str("da0f_pwmid_pw2");
+    lc.send(chg);
+    await new Promise((res) => setTimeout(res, 300));
+    expect(await t.srv.db.verifyAccountPassword(acc.id, "da0f_pwmid_pw2")).toBe(true); // UPDATE really committed
+    expect(t.srv.world.authTokens.get(a.authKey)).toBeUndefined(); // tokens revoked on the closed path
+    t.srv.db.updatePassword = origUpd;
+    lc.close();
+  });
+
+  test("channel re-auth whose resolved channel def is square/unknown is denied with SC 14 u8 2", async () => {
+    const a = await loginOneP(t.srv, "da0f_sqdeny");
+    const tok = t.srv.world.authTokens.get(a.authKey)!;
+    tok.targetChannelId = 99; // stale Square sentinel — the fallback has to rescue it
+    // Flip every configured channel to square so the "default battle channel" fallback itself is square:
+    // the ACL re-check must then refuse (no non-square def to land on).
+    const saved: Array<{ ch: { id: number } & Record<string, unknown>; isSquare: unknown }> = [];
+    for (const ch of t.srv.world.config.channels) {
+      saved.push({ ch: ch as never, isSquare: (ch as unknown as Record<string, unknown>).isSquare });
+      (ch as unknown as Record<string, unknown>).isSquare = true;
+    }
+    const ch = await TestClient.open(t.srv.ports.channelTcp);
+    const c6 = PacketWriter.withOpcode(6, 2);
+    c6.u8(1);
+    c6.str(a.nickname);
+    c6.u32(a.authKey);
+    c6.u32(0); // guildId
+    ch.send(c6);
+    const deny = await ch.waitOpcode(14, 4000);
+    expect(deny.reader.u8()).toBe(2);
+    for (const { ch: savedCh, isSquare } of saved) {
+      if (isSquare === undefined) delete savedCh.isSquare;
+      else savedCh.isSquare = isSquare;
+    }
+    ch.close();
+  });
+
+  test("room invite to a player whose invitedRooms is full evicts the oldest entry", async () => {
+    const a = await loginOneP(t.srv, "da0f_invA");
+    const b = await loginOneP(t.srv, "da0f_invB");
+    const aCh = await authChannel(t.srv, a.authKey, a.nickname);
+    const bCh = await authChannel(t.srv, b.authKey, b.nickname);
+    // A creates a room.
+    const mk = PacketWriter.withOpcode(75, 2);
+    mk.str("");
+    mk.str("");
+    mk.u8(0); // gameMode 0
+    mk.u8(1); // pCnt
+    mk.u8(0); // slot 0
+    aCh.send(mk);
+    const ok = await aCh.waitOpcode(82);
+    expect(ok.reader.u8()).toBe(0);
+    const roomId = ok.reader.u16();
+    const roomKey = ok.reader.u32();
+    // Pre-fill B's invitedRooms with 32 stale entries.
+    const bSess = [...t.srv.world.sessions].find(
+      (s) => s.service === "channel" && s.primary?.character.nickname === b.nickname,
+    )!;
+    const oldest = "1:9777:111111";
+    bSess.invitedRooms.add(oldest);
+    for (let i = 1; i < 32; i++) bSess.invitedRooms.add(`1:9777:${1000 + i}`);
+    expect(bSess.invitedRooms.size).toBe(32);
+    // A invites B.
+    const invite = PacketWriter.withOpcode(21, 2);
+    invite.u16(roomId);
+    invite.u32(roomKey);
+    invite.str(b.nickname);
+    aCh.send(invite);
+    const p24 = await bCh.waitOpcode(24, 4000); // invite delivered
+    expect(p24.opcode).toBe(24);
+    expect(bSess.invitedRooms.size).toBe(32); // still capped
+    expect(bSess.invitedRooms.has(oldest)).toBe(false); // oldest evicted
+    expect(bSess.invitedRooms.has(`1:${roomId}:${roomKey}`)).toBe(true); // fresh invite recorded
+    aCh.close();
+    bCh.close();
+  });
+});
