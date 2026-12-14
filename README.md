@@ -406,6 +406,16 @@ bun run start       # 啟動 6 個服務（預設 127.0.0.1:3838..3850）
 - `docs/SERVER_AUDIT.md`：逐項追蹤主體（Phase 166–177，38 項審查清單）。
 - `docs/AUDIT_LOG.md`：逐輪稽核紀錄彙編（`#79`–`#152`，本索引＋`docs/audit/` 四個分檔 §A／§B／§C／§D，最新在各節最上）。
 - `docs/packets/`：協定規格分冊（`00_INDEX`–`10_PACK_ARCHIVE_AND_ASSETS`），含覆蓋率稽核與型別清單。
-- `docs/inventory/TRACKED_ASSETS.md`：144 個追蹤檔案之用途裁定（`#172` 新增 `.github/dependabot.yml` 後 142+1→143；`#175` 入庫 `SECURITY.md` 後 143+1→**144**；原 142 檔於 `#171` 覆驗）（含根目錄官方二進位之零引用檔逐一佐證、完整 SHA-256、尺寸核對、不臆測清單）。
+- `docs/inventory/TRACKED_ASSETS.md`：148 個追蹤檔案之用途裁定（`#172` 新增 `.github/dependabot.yml` 後 142+1→143；`#175` 入庫 `SECURITY.md` 後 143+1→144；`#177` 第六段入庫 4 個 community-health 文件後 144+4→**148**；原 142 檔於 `#171` 覆驗）（含根目錄官方二進位之零引用檔逐一佐證、完整 SHA-256、尺寸核對、不臆測清單）。
 - 歷次逐輪數值（測試數／coverage／冒煙／CI run）以 `docs/inventory/H_REVERIFICATION.md` §H 與 `docs/AUDIT_LOG.md`
   各輪紀錄為權威；本 README 僅保留現行值。
+
+## 現況（2026-12-14，`#177` 第六段：owner 裁決落文 — community health 文件＋備份刪除（tracked 144→148））
+
+> 上節戳值保留不動；本節只追加本輪實測現值（詳見 [`docs/inventory/MAINTENANCE_LOG.md`](docs/inventory/MAINTENANCE_LOG.md) `#177` 第六段與 [`docs/inventory/F_CONCERNS_RESOLVED.md`](docs/inventory/F_CONCERNS_RESOLVED.md) `F-29`）。**本輪零 src／零 test 變更。**
+
+- **裁決（您於 2026-12-14 明示）**：① `master` **完全不動**——不改寫、不併入；`#176`／`#177` 所列 master 4 個含個 Gmail commit 保持原樣，不另行裁處。② 備份分支 `backup/pre-mailmap-823c161`（尖端 `823c161`，僅本地、遠端從無）已依指示**刪除**；`/tmp/sha-map.txt`／`/tmp/mailmap.txt`（含個 Gmail 之對照表）已**刪除**。③ LICENSE 維持**不加**。④ community health 文件——**本輪採最優自定**：僅加工程事實類文件（`CONTRIBUTING.md`／`.github/PULL_REQUEST_TEMPLATE.md`／`.github/ISSUE_TEMPLATE/bug_report.md`／`.github/ISSUE_TEMPLATE/feature_request.md`）；**不含政策文本**（CODE_OF_CONDUCT／LICENSE 屬維護者政策裁決，不代為採用；如需請開 issue 徵詢）。⑤ Settings 項目（PVR／Dependabot alerts／wiki／projects／branch protection）session token 無 admin 權限（403／disabled），**不動**；最優可行動作＝完整如實記載＋owner checklist（見下）。⑥「只動 `arena/4d7fcb9c-bnb-tw-34`」——本輪全部變更均於該分支，master 未觸碰。
+- **新增文件（4 檔，+6,267 B）**：`CONTRIBUTING.md`（工程事實：環境、開發命令、PR 鐵律、env 一致性四處、裁決事項）、`PULL_REQUEST_TEMPLATE.md`（資產零變更／docs 現行值同步／CI 全綠檢查表）、`ISSUE_TEMPLATE/bug_report.md`（含「安全性漏洞改走 SECURITY.md」警示）、`ISSUE_TEMPLATE/feature_request.md`。
+- **tracked：144→148**；官方資產／src／tests／lockfile **零變更**；表單與連結已隨提交同過 md anchor／LF／BOM 複掃（0 斷鏈）。
+- **歷史條目保留**：`#175`／`#176`／`#177` 各條目中「備份分支保留」為**歷史當時值**，不改；現況以本節為準（備份已依您指示刪除）。
+- **仍需您裁決／Settings 操作（不變）**：PVR 啟用（403）；Dependabot alerts 啟用（disabled）；wiki／projects 如未使用建議關閉（公共 wiki 攻擊面）；branch protection 是否已設（403，未知）；CoC 採用與否；arena→master 合併時機（您現指示不動 master）。

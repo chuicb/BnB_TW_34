@@ -279,3 +279,11 @@
 - **tracked 隱藏檔清點**：`.editorconfig`／`.gitattributes`／`.github/dependabot.yml`／`.github/workflows/ci.yml`／`.gitignore`／`server/.dockerignore`／`server/.env.example`——僅預期檔 7 個；**資料庫／WAL／log 檔 0**；mode 非 `100644` **0**；markdown 表格 pipe 審計（edited docs，剝 inline code）**0 偏差**。
 - **官方資產不變**：本輪零 src／零 test／零二進位變更；tracked **144** 不變。
 - **需您裁決**：wiki／projects enable 與否；branch protection 是否已設（403，未知）；其餘同 `F-26`（master 改寫／併入、PVR、Dependabot alerts、刪除備份分支）。
+
+### F-29. `#177` 第六段（2026-12-14）— owner 裁決落文：community health 文件＋備份刪除
+
+- **裁決彙總（2026-12-14 您明示）**：① **`master` 完全不動**——不改寫、不併入；4 個含個 Gmail commit（`2e223b4`／`41ba289`／`46bfaf2`／`bd30d9b`）保持原樣；② 備份分支 `backup/pre-mailmap-823c161`（尖端 `823c161`，僅本地、遠端從無）**已刪除**；`/tmp/sha-map.txt`／`/tmp/mailmap.txt`（含個 Gmail 之 SHA 對照／mailmap 表）**已刪除**；③ LICENSE 維持**不加**；④ community health 文件採**最優自定**：僅工程事實類；**不含政策文本**（CODE_OF_CONDUCT／LICENSE 不代為採用）；⑤ Settings（PVR／Dependabot alerts／wiki／projects／branch protection）session token 無 admin 權限（403／disabled），**不動**，最優可行動作＝如實記載＋owner checklist；⑥ 全部變更僅於 `arena/4d7fcb9c-bnb-tw-34`。
+- **新增文件（4 檔，+6,267 B）**：`CONTRIBUTING.md`（3,554 B；工程事實：Bun 1.4.5、`bun install --frozen-lockfile`／`typecheck`／`test`／`audit`／`check-config`、PR 鐵律、env 一致性四處、`server/src` 禁 `as any`、維護者裁決事項）、`.github/PULL_REQUEST_TEMPLATE.md`（1,378 B；資產零變更／docs 現行值同步／CI 全綠／env 四處同步檢查表）、`.github/ISSUE_TEMPLATE/bug_report.md`（848 B；含「安全性漏洞不放此表單，改走 SECURITY.md」警示、附環境欄位）、`.github/ISSUE_TEMPLATE/feature_request.md`（487 B；情境／方案／相容性影響）。markdown 全檔 LF 結尾、無 BOM／CR；相對連結（`../../SECURITY.md`）經 anchor 複掃驗證存在。
+- **tracked：144→148**；官方資產／src／tests／lockfile **零變更**；README／`server/README.md`／SUMMARY（+第六段列）／TRACKED_ASSETS（新增 §K）／EXHAUSTIVE_INVENTORY（近況指針＋2 處 144→148）同輪同步。
+- **設計依據（why these four, not more）**：community profile 所需之 CONTRIBUTING／issue templates／PR template 全為**可檢驗的工程事實**，採用風險趨近於零；**CODE_OF_CONDUCT 屬行為政策**（含檢舉通道與執法承諾），**LICENSE 屬授權宣告**——皆由維護者一人裁決、非工程文件，故**不代為採用**；merge 至 master 之權同樣保留給您。wiki／projects 攻擊面與 branch protection 未知狀態維持已記載（需 Settings admin）。
+- **注意**：本輪刪除之備份分支為改寫前歷史之唯一本地留存（`#175` 至 `#177` 期間用以驗證 `823c161→7b5772e` tree 等價性）；其刪除由您明示授權，且遠端從未存在該分支。GitHub 端叢集快取／舊 SHA 仍不可移除（不變）。

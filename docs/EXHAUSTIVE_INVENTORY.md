@@ -3,7 +3,7 @@
 > 現行值（2026-12-14 `#168`，見 [`docs/inventory/MAINTENANCE_LOG.md`](inventory/MAINTENANCE_LOG.md) 最新條目；`#163`／`#164`／`#165`／`#166`／`#167`／`#168` 六輪全新重跑複驗確認（`#165` src 修復僅 ACL gate；`#166` 僅 Prometheus `# HELP` 補齊＋e2e 斷言＋README 勘誤；`#167` `S→C 206` 選地圖清單空白修復：`DEFAULT_MAPS` themeType→0、`encodeMapListStream` +152/+205→1，src 37,847→37,878；`#168` 四類竭盡盤點第十八輪：錨點斷鏈修復＋Docker HEALTHCHECK probe 常數守門＋`extraMaps[]` 欄位語意文件，src 37,878→37,882）；`#153`–`#161` 為 DA:0 裁定／文件同步輪）：`bun test` **850 pass／0 fail／2,339,686 expects／15 檔**（+`Phase 238` 3 例＋Phase 123 延伸 1 例）；`tsc --noEmit` **0 錯誤**；src **37,882 行／45 檔**；test LOC **62,099**；coverage **99.08% line（25,439/25,676）／files＝44**；lcov `DA:0` **237 行／15 檔**（0 行 A 類、0 行未裁定；裁定窮盡，**不宣稱清零**；本輪 instrumentation 落點 server.ts 回到 45，與 `#164` 分佈一致；`#166` 記 236 為當時值保留）；prom 現行 **44** `# TYPE`（11 gauge／33 counter）＋ **44** `# HELP`。下方第二十輪及 `#152` 數值為當時記錄，保留不動。
 > **`#174` 日期戳勘誤（2026-12-14）**：本檔所有 `2026-12-05` 輪次戳（含上行 `#155`–`#168` 現值戳）已全改為 `2026-12-14`（git author date 佐證；原戳為 session 誤認，詳見 `inventory/MAINTENANCE_LOG.md` `#174`）；歷史數字與 CI run id 不動。
 > **`#175` SHA 參照對齊（2026-12-14）**：`bd30d9b` 個 Gmail 經 `git filter-repo --mailmap` 改寫（全部 246 commits 重雜湊），本檔變更前之 commit SHA 參照已全數對齊至改寫後雜湊（詳見 `inventory/MAINTENANCE_LOG.md` `#175`）；`ca2ce29`／`f31c03f` 不變。
-> **`#176`／`#177` 近況（2026-12-14）**：`#176` 改寫後全量完整性覆驗全綠；`#177` 歷史 metadata 最終稽核＋GitHub 安全姿態唯讀盤點（master 分歧定量：merge-base `f31c03f`、arena +249、master 獨有 5 commits，其中 4 含個 Gmail——**master 未改寫，需您裁決**）；tracked **144**；現行值一貫以 [`inventory/MAINTENANCE_LOG.md`](inventory/MAINTENANCE_LOG.md) 最新條目為準。
+> **`#176`／`#177` 近況（2026-12-14）**：`#176` 改寫後全量完整性覆驗全綠；`#177` 歷史 metadata 最終稽核＋GitHub 安全姿態唯讀盤點（master 分歧定量：merge-base `f31c03f`、arena +249、master 獨有 5 commits，其中 4 含個 Gmail——**依您裁決：只動 arena 分支，master 不動**）；`#177` 第六段依裁決落文：新增 4 community-health 檔（`CONTRIBUTING.md`／`PULL_REQUEST_TEMPLATE.md`／`ISSUE_TEMPLATE/bug_report.md`／`feature_request.md`）、刪除備份分支與 /tmp 對照表——tracked **144→148**；現行值一貫以 [`inventory/MAINTENANCE_LOG.md`](inventory/MAINTENANCE_LOG.md) 最新條目為準。
 > 上一現值參考（2026-12-13 第二十輪，保留不動）：`bun test` **736 pass／0 fail／2,338,804 expects／15 檔**；`tsc --noEmit` **0 錯誤**；src **37,795 行／45 檔**；test LOC **58,303**（e2e **47,460**）；coverage **98.09% line（25,143/25,632）／97.89% function（1,395/1,425）／files＝44**；lcov `DA:0` **489 行／20 檔**；prom 現行 **44** `# TYPE`（11 gauge／33 counter）。
 > **本文件怎麼讀**（2026-12-12 `#152` 整理；2026-12-13 現行值見前段）
 >
@@ -17,7 +17,7 @@
 > - **本文件結構**（2026-12-12 拆分為本索引＋ `docs/inventory/` 13 個分檔）：
 >   - 現行值速覽與更新紀錄 → [`inventory/MAINTENANCE_LOG.md`](./inventory/MAINTENANCE_LOG.md)（`#147`–`#152`，最新在上方）
 >   - 歷史沿革（2026-12-10 原始盤點背景）→ [`inventory/HISTORY.md`](./inventory/HISTORY.md)
->   - 追蹤檔案用途盤點（141 檔逐一裁定＋根目錄官方資產 SHA-256；本檔入庫後 142 檔；`#172` 新增 `.github/dependabot.yml` 後 143；`#175` 新增 `SECURITY.md` 後 **144**；`#169` 新增）→ [`inventory/TRACKED_ASSETS.md`](./inventory/TRACKED_ASSETS.md)
+>   - 追蹤檔案用途盤點（141 檔逐一裁定＋根目錄官方資產 SHA-256；本檔入庫後 142 檔；`#172` 新增 `.github/dependabot.yml` 後 143；`#175` 新增 `SECURITY.md` 後 144、`#177` 第六段新增 4 community-health 檔後 **148**；`#169` 新增）→ [`inventory/TRACKED_ASSETS.md`](./inventory/TRACKED_ASSETS.md)
 >   - 統計總覽 → [`inventory/SUMMARY.md`](./inventory/SUMMARY.md)
 >   - 盤點分類 → §A（靜默 NO-OP）＝[`inventory/A_NOOP_OPCODES.md`](./inventory/A_NOOP_OPCODES.md)／§B（文件列但不發送）
 >     ＝[`inventory/B_SC_NOT_SENT.md`](./inventory/B_SC_NOT_SENT.md)／§C（缺失／刻意）
@@ -35,7 +35,7 @@
 
 - [文件維護紀錄（`#147`–`#152`，最新在上方）](./inventory/MAINTENANCE_LOG.md)
 - [歷史沿革（2026-12-10 原始盤點背景）](./inventory/HISTORY.md)
-- [追蹤檔案用途盤點（141 檔逐一裁定＋根目錄官方資產 SHA-256；本檔入庫後 142 檔、`#172` 後 143、`#175` 後 **144**）](./inventory/TRACKED_ASSETS.md)
+- [追蹤檔案用途盤點（141 檔逐一裁定＋根目錄官方資產 SHA-256；本檔入庫後 142 檔、`#172` 後 143、`#175` 後 144、`#177` 第六段後 **148**）](./inventory/TRACKED_ASSETS.md)
 - [統計總覽](./inventory/SUMMARY.md)
 - [A. 靜默 NO-OP 之 C→S opcode（33 個）— 全部有文件或註解理由](./inventory/A_NOOP_OPCODES.md)
 - [B. 文件有列、伺服器刻意不發送之 S→C opcode（127 個）](./inventory/B_SC_NOT_SENT.md)

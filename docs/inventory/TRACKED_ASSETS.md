@@ -172,3 +172,16 @@ git ls-files -z | xargs -0 sha256sum
 
 - **`#177` 精度修正（`F-27`）**：Gmail 描述性字樣計數 3→5（`7034945f`×2／`0b635b6`×1／`4df590f`×2）；`@gmail.com` 位址全歷史 0；250 commits（`4b6b7fb` 實測）。tracked **144** 不變。
 - **`#177` fresh-clone（`5ce05c6`）官方資產逐位元一致**：`CA.exe` `f1128774…`／`Fx.idx` `6908c82f…`／`CharTE.idd` `43266e92…`／`EmoTE.idd` `df0b5123…` 與工作樹 diff 空。
+
+## K. `#177` 第六段 community health 文件（2026-12-14；+4）
+
+| 檔案 | 尺寸 | 用途 |
+|---|---:|---|
+| `CONTRIBUTING.md` | 3,554 B | 工程事實貢獻指南（環境／命令／PR 鐵律／env 四處同步／裁決事項） |
+| `.github/PULL_REQUEST_TEMPLATE.md` | 1,378 B | PR 檢查表（官方資產零變更、docs 現行值同步、CI 全綠） |
+| `.github/ISSUE_TEMPLATE/bug_report.md` | 848 B | bug 回報表單（安全性改走 SECURITY.md） |
+| `.github/ISSUE_TEMPLATE/feature_request.md` | 487 B | 功能請求表單 |
+
+- tracked 144 → **148**（top-level **40→41**（`CONTRIBUTING.md`）、`.github/` **2→5**（+PR template、+2 issue templates）；其餘 104 不變）。
+- CODE_OF_CONDUCT／LICENSE **未加**（政策文本，維護者裁決）。
+- 備份分支 `backup/pre-mailmap-823c161` 與 `/tmp/{sha-map,mailmap}.txt` 已依您指示**刪除**。
